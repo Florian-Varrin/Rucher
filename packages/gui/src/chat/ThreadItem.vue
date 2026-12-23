@@ -91,7 +91,7 @@ function contextLabel(lines: string[]): string {
         }}</pre>
       </template>
       <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
-      <JobEvents v-else-if="item.kind === 'events'" :item="item" :received-of="received" />
+      <JobEvents v-else-if="item.kind === 'job'" :item="item" :received-of="received" />
       <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     </div>
   </li>

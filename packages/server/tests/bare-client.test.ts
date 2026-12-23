@@ -79,8 +79,10 @@ async function bare() {
   const told = new Set<string>();
   const attention: string[] = [];
   client.on('chat.message', (payload) => {
-    if (payload.kind === 'agent') told.add(payload.about!);
-    else if (payload.agent) briefed.add(payload.agent);
+    if (payload.agent) briefed.add(payload.agent);
+  });
+  client.on('job.changed', ({ line }) => {
+    for (const event of line.events) told.add(event.agent);
   });
   client.on('attention', (payload) => attention.push(payload.reason));
   await client.request('state.subscribe', {});
@@ -302,8 +304,8 @@ test('a bare client drives a session end to end', async () => {
   // The main's history tells what the agents did and what was replied, and the server said when
   // to look.
   const history = await client.request('chat.history', { session: id });
-  const lines = history.messages.filter((message) => message.kind === 'agent');
-  expect(lines.map((line) => line.about)).toEqual(
+  const lines = history.jobs!.flatMap((job) => job.events);
+  expect(lines.map((line) => line.agent)).toEqual(
     expect.arrayContaining([implement, 'look', review]),
   );
   const replies = history.messages.flatMap((message) => message.reply ?? []);

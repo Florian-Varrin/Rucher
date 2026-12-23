@@ -184,7 +184,7 @@ test('a thread resumes its agent, which stays discussing until the answer settle
   client.on('agent.done', (payload) => ended.push(payload.agent));
   const chat: { agent?: string | undefined; thread?: number | undefined }[] = [];
   client.on('chat.message', (payload) => {
-    if (payload.kind !== 'agent') chat.push(payload);
+    chat.push(payload);
   });
 
   const { thread } = await client.request('discussion.open', {

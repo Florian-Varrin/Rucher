@@ -31,7 +31,7 @@ export {
   planWorkspaceMerge,
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
-export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
+export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export {
   contextSettings,
   permissionModeSetting,

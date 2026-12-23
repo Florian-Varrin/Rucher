@@ -26,6 +26,8 @@ async function boot() {
   const received: EventPayload<'line.received'>['lines'] = [];
   const messages: EventPayload<'chat.message'>[] = [];
   const queued: EventPayload<'chat.queued'>[] = [];
+  const jobs: EventPayload<'job.changed'>['line'][] = [];
+  client.on('job.changed', (event) => jobs.push(event.line));
   client.on('line.received', (event) => received.push(...event.lines));
   client.on('chat.message', (event) => messages.push(event));
   client.on('chat.queued', (event) => queued.push(event));
@@ -69,8 +71,16 @@ async function boot() {
     await done;
   };
   const passOn = (name: string, text: string) => say(call('pass_to_session', { name, text }), name);
-  const agentLines = (name: string) =>
-    messages.filter((message) => message.kind === 'agent' && message.about === name);
+  // Each event of the agent once, as its job's line told it.
+  const agentLines = (name: string) => [
+    ...new Map(
+      jobs.flatMap(({ job, events }) =>
+        events
+          .filter((event) => event.agent === name)
+          .map((event) => [event.id, { messageId: event.id, job }] as const),
+      ),
+    ).values(),
+  ];
   const history = async () => (await client.request('chat.history', { session: id })).messages;
   // What the session calls, and the text its tool answered.
   const tool = async (name: string, args: Record<string, unknown>) => {
@@ -88,6 +98,7 @@ async function boot() {
   return {
     host,
     client,
+    jobs,
     id,
     main,
     say,
@@ -106,20 +117,24 @@ async function boot() {
 }
 
 test('a line is marked once the session has read it, with the text it read', async () => {
-  const { say, main, launch, agentLines, history, received } = await boot();
+  const { client, id, say, main, launch, agentLines, received } = await boot();
   await say('hello');
   await launch('look');
   await expect.poll(() => agentLines('look').length).toBeGreaterThan(0);
   const [line] = agentLines('look');
   expect(line).toMatchObject({ job: expect.any(Number) });
-  const entry = async () => (await history()).find((message) => message.id === line!.messageId);
-  expect(await entry()).toMatchObject({ job: expect.any(Number), received: null });
+  const entry = async () =>
+    (await client.request('chat.history', { session: id })).jobs
+      ?.flatMap((job) => job.events)
+      .find((event) => event.id === line!.messageId);
+  expect(await entry()).toMatchObject({ pending: true });
+  expect((await entry())?.received).toBeUndefined();
 
   main().holding = true;
   await say('hi');
   expect(main().sent.at(-1)!.text).toContain('agent look launched');
   expect(received).toEqual([]);
-  expect(await entry()).toMatchObject({ received: null });
+  expect((await entry())?.received).toBeUndefined();
 
   await main().read('prompt');
   await expect.poll(() => received.length).toBe(1);
@@ -513,4 +528,42 @@ test('a message to all and one in a thread leave a line, a pending.reply only it
     text: 'Redis is back.',
   });
   expect((await replies()).slice(count)).toEqual(['Redis is back.']);
+});
+
+test('a close by the session is never sent to it, and waits for nothing', async () => {
+  const { say, launch, handIn, tool, jobs, received } = await boot();
+  await say('hello');
+  await launch('look');
+  await handIn('look');
+  await say('read it');
+  await expect.poll(() => received.length).toBeGreaterThan(0);
+  await tool('agent_drop', { name: 'look', reason: 'read' });
+  await expect.poll(() => jobs.at(-1)!.events.at(-1)!.text).toBe('closed');
+  const events = jobs.at(-1)!.events;
+  expect(events.at(-1)).not.toHaveProperty('received');
+  expect(events.at(-1)).not.toHaveProperty('pending');
+  expect(events.findLast((event) => event.received || event.pending)?.received).toBeDefined();
+});
+
+test('a job has one line, told whole on each change', async () => {
+  const { client, id, say, launch, handIn, jobs, history } = await boot();
+  await say('hello');
+  await launch('look');
+  await expect.poll(() => jobs.length).toBeGreaterThan(0);
+  const first = jobs[0]!;
+  expect(first).toMatchObject({ id: `job-${first.job}`, text: 'look is researching' });
+  await handIn('look');
+  await expect.poll(() => jobs.at(-1)!.events.length).toBeGreaterThan(1);
+  const last = jobs.at(-1)!;
+  expect(last).toMatchObject({ id: first.id, at: first.at, title: first.title });
+  expect(last.text).toBe('look finished the research');
+
+  await client.request('agent.close', { session: id, agent: 'look' });
+  await expect.poll(() => jobs.at(-1)!.events.at(-1)!.text).toBe('closed');
+  expect(jobs.at(-1)!.text).toBe('look finished the research');
+
+  const page = await client.request('chat.history', { session: id });
+  expect(page.jobs).toMatchObject([{ id: first.id, events: jobs.at(-1)!.events.map((e) => e) }]);
+  const placed = (await history()).filter((entry) => entry.kind === 'job');
+  expect(placed).toMatchObject([{ id: first.id, at: first.at }]);
 });

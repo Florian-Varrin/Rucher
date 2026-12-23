@@ -12,7 +12,7 @@ export function gutterLabel(item: ViewItem, who: string, agent: boolean, brief: 
     case 'notice':
       return '!';
     case 'reply':
-    case 'events':
+    case 'job':
     case 'tools':
     case 'work':
       return '';

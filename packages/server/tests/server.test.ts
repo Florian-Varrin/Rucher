@@ -176,11 +176,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   expect(runner.opts.systemAppend).toContain('cache');
 
   const reasoning = next(client, 'chat.reasoning');
-  const reply = next(
-    client,
-    'chat.message',
-    (payload) => payload.kind !== 'agent' && payload.role === 'assistant',
-  );
+  const reply = next(client, 'chat.message', (payload) => payload.role === 'assistant');
   expect(
     await client.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' }),
   ).toEqual({ accepted: true, messageId: expect.any(String), state: 'sent' });
@@ -901,11 +897,7 @@ test('a runner that never stops is released once the close times out', async () 
     attachedTo: null,
   });
   expect((await client.request('server.status', {})).runners).toBe(0);
-  const reply = next(
-    client,
-    'chat.message',
-    (payload) => payload.kind !== 'agent' && payload.role === 'assistant',
-  );
+  const reply = next(client, 'chat.message', (payload) => payload.role === 'assistant');
   await client.request('chat.send', { session: 'stuck', target: { to: 'main' }, text: 'back' });
   expect((await reply).text).toBe('echo: back');
 });
@@ -1190,7 +1182,7 @@ test("a message sent during the main's turn is queued, and told where the main r
   client.on('chat.queued', (event) => events.push(`queued ${event.text}`));
   client.on('chat.withdrawn', (event) => events.push(`${event.reason} ${event.text}`));
   client.on('chat.message', (event) => {
-    if (event.kind !== 'agent') events.push(`${event.role} ${event.text}`);
+    events.push(`${event.role} ${event.text}`);
   });
   const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
   const send = (text: string, messageId: string) =>

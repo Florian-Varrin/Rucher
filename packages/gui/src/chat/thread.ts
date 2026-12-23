@@ -1,4 +1,4 @@
-import type { ChatImage, EventPayload, MethodResult, ReplyLine } from '@rucher/protocol';
+import type { ChatImage, EventPayload, JobLine, MethodResult, ReplyLine } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -60,16 +60,12 @@ export interface EventItem {
   received?: Received | undefined;
 }
 
-// What happened on one of the session's agents: a line of the server's log, the main is not told.
-export interface AgentItem {
-  kind: 'agent';
+// What happened on the agents of one job, updated in place. `at`: the line's place.
+export interface JobItem {
+  kind: 'job';
   id: string;
   at: string;
-  agent: string;
-  text: string;
-  job: number | null;
-  jobTitle?: string | undefined;
-  received?: Received | undefined;
+  line: JobLine;
 }
 
 // Where a reply of the supervisor went; the server updates it under the same id.
@@ -87,7 +83,7 @@ export type ThreadItem =
   | NoticeItem
   | ContextItem
   | EventItem
-  | AgentItem
+  | JobItem
   | ReplyItem;
 
 // A stretch of work between two texts, derived from the items: its thoughts, then its calls.
@@ -100,17 +96,7 @@ export interface WorkItem {
   tools: ToolCall[];
 }
 
-// Consecutive agent lines of one job, shown as one line. `at`: the last one's.
-export interface JobEventsItem {
-  kind: 'events';
-  id: string;
-  at: string;
-  job: number | null;
-  jobTitle?: string | undefined;
-  events: AgentItem[];
-}
-
-export type ViewItem = Exclude<ThreadItem, AgentItem> | WorkItem | JobEventsItem;
+export type ViewItem = ThreadItem | WorkItem;
 
 export type HistoryPage = MethodResult<'chat.history'>;
 type HistoryEntry = HistoryPage['messages'][number];
@@ -304,20 +290,6 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       break;
     }
     case 'message': {
-      if (event.kind === 'agent') {
-        if (!thread.items.some((item) => item.id === event.messageId)) {
-          thread.items.push({
-            kind: 'agent',
-            id: event.messageId,
-            at: event.at,
-            agent: event.about,
-            text: event.text,
-            job: event.job ?? null,
-            jobTitle: event.jobTitle,
-          });
-        }
-        break;
-      }
       if (event.kind === 'event') {
         thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
         if (thread.items.some((item) => item.id === event.messageId)) break;
@@ -402,6 +374,29 @@ export function applyReply(thread: Thread, line: ReplyLine): void {
   }
 }
 
+export function applyJob(thread: Thread, line: JobLine): void {
+  const known = thread.items.find((item) => item.kind === 'job' && item.id === line.id);
+  if (known?.kind === 'job') known.line = line;
+  // A line older than what is loaded comes with its chunk of history.
+  else if (!thread.oldestAt || line.at >= thread.oldestAt || thread.start === 0) {
+    const later = thread.items.findIndex((item) => 'at' in item && (item.at ?? '') > line.at);
+    const at = later < 0 ? thread.items.length : later;
+    thread.items.splice(at, 0, { kind: 'job', id: line.id, at: line.at, line });
+  }
+}
+
+const lastEventAt = (line: JobLine): string => line.events.at(-1)?.at ?? '';
+
+// A page can be older than what the live stream told meanwhile: a line only moves forward.
+function refreshJobs(thread: Thread, jobs: readonly JobLine[] = []): void {
+  const read = new Map(jobs.map((line) => [line.id, line]));
+  for (const item of thread.items) {
+    if (item.kind !== 'job') continue;
+    const line = read.get(item.id);
+    if (line && lastEventAt(line) >= lastEventAt(item.line)) item.line = line;
+  }
+}
+
 export function receivedOf(
   thread: Thread | undefined,
   item: { id: string; received?: Received | undefined },
@@ -458,7 +453,12 @@ interface EntryItems {
   items: ThreadItem[];
 }
 
-function entryItems(entry: HistoryEntry): EntryItems {
+function pageEntries(page: HistoryPage): EntryItems[] {
+  const jobs = new Map(page.jobs?.map((line) => [line.id, line]));
+  return page.messages.map((entry) => entryItems(entry, jobs));
+}
+
+function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): EntryItems {
   const text = entry.text;
   const time = entry.at ? { at: entry.at } : {};
   const key = `${entry.role}\n${text}`;
@@ -473,18 +473,10 @@ function entryItems(entry: HistoryEntry): EntryItems {
     };
     return { entry, key, at: entry.at, items: [item] };
   }
-  if (entry.kind === 'agent') {
-    const item: AgentItem = {
-      kind: 'agent',
-      id: entry.id,
-      at: entry.at ?? '',
-      agent: entry.about ?? '',
-      text,
-      job: entry.job ?? null,
-      jobTitle: entry.jobTitle,
-      ...received,
-    };
-    return { entry, key, at: entry.at, items: [item] };
+  if (entry.kind === 'job') {
+    const line = jobs.get(entry.id);
+    const items: JobItem[] = line ? [{ kind: 'job', id: line.id, at: line.at, line }] : [];
+    return { entry, key, at: entry.at, items };
   }
   if (entry.kind === 'event') {
     const item: EventItem = { kind: 'event', id: entry.id, text, ...time, ...received };
@@ -545,7 +537,7 @@ function merges(text: string, message: MessageItem): boolean {
 
 // A line Carnet keeps: the live stream and the history give it the same id.
 function isLogged(item: ThreadItem): boolean {
-  return item.kind === 'agent' || item.kind === 'reply';
+  return item.kind === 'job' || item.kind === 'reply';
 }
 
 // Whether the live stream already shows the entry: a human's message by its id, any other by its
@@ -564,7 +556,7 @@ function liveHas(items: ThreadItem[], skip: number) {
   let next = keys.length - 1 - skip;
   const logged = new Set(items.filter(isLogged).map((item) => item.id));
   const shown = ({ entry, key }: EntryItems): boolean => {
-    if (entry.kind === 'reply' || entry.kind === 'agent') return logged.has(entry.id);
+    if (entry.kind === 'reply' || entry.kind === 'job') return logged.has(entry.id);
     if (entry.text !== '') {
       if (entry.role === 'user' && ids.has(entry.id)) {
         const place = messages.findLastIndex((item) => item.id === entry.id);
@@ -614,10 +606,10 @@ function received(thread: Thread, page: HistoryPage): void {
   if (page.total !== undefined) thread.total = page.total;
 }
 
-// History comes from the harness transcript, under other ids than the live stream (the agents'
+// History comes from the harness transcript, under other ids than the live stream (Carnet's
 // lines keep theirs): what the live stream already shows is dropped from the history's tail.
 export function loadHistory(thread: Thread, page: HistoryPage): void {
-  const entries = page.messages.map(entryItems);
+  const entries = pageEntries(page);
   let keep = entries.length;
   if (thread.fromHistory.size === 0) {
     const live = liveHas(thread.items, 0);
@@ -626,16 +618,22 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   }
   const kept = entries.slice(0, keep);
   const placed = new Set(kept.flatMap((each) => each.items.map((item) => item.id)));
-  const live = thread.items.filter((item) => !isLogged(item) || !placed.has(item.id));
+  // A job line streamed from before this page comes with its chunk.
+  const from = page.start ? page.messages[0]?.at : null;
+  const live = thread.items.filter(
+    (item) =>
+      (!isLogged(item) || !placed.has(item.id)) && !(item.kind === 'job' && from && item.at < from),
+  );
   const added = fresh({ ...thread, items: live }, kept);
-  // A reply line only moves forward: the live one is the newest.
+  // A live line may be newer than the page's.
   for (const item of added.flatMap((each) => each.items)) {
-    if (item.kind !== 'reply') continue;
     const shown = thread.items.find((one) => one.id === item.id);
-    if (shown?.kind === 'reply') item.line = shown.line;
+    if (item.kind === 'reply' && shown?.kind === 'reply') item.line = shown.line;
+    if (item.kind === 'job' && shown?.kind === 'job') item.line = shown.line;
   }
   thread.items = [...added.flatMap((each) => each.items), ...live];
   markHistory(thread, added);
+  refreshJobs(thread, page.jobs);
   if (page.queued) {
     const known = new Map(thread.queued.map((each) => [each.id, each]));
     thread.queued = page.queued.map((each) => {
@@ -661,7 +659,7 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
 export function prependHistory(thread: Thread, page: HistoryPage): void {
   // A thread that streamed before it was opened may already show the newest of these entries, as
   // long as no history was kept: later chunks end where the history begins.
-  const entries = page.messages.map(entryItems);
+  const entries = pageEntries(page);
   let keep = entries.length;
   if (thread.fromHistory.size === 0) {
     const live = liveHas(thread.items, thread.liveMatched);
@@ -671,6 +669,7 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
   const added = fresh(thread, entries.slice(0, keep));
   thread.items = [...added.flatMap((each) => each.items), ...thread.items];
   markHistory(thread, added);
+  refreshJobs(thread, page.jobs);
   thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
   if (page.messages[0]) {
     thread.oldest = page.messages[0].id;
@@ -680,23 +679,44 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
   if (page.total !== undefined) thread.total = page.total;
 }
 
+// Whether a thread item is what an entry tells, under its history id or its live one.
+function shows(item: ThreadItem, entry: HistoryEntry): boolean {
+  if (item.kind === 'tools') {
+    return item.tools.some((call) => entry.tools?.some((tool) => tool.id === call.id));
+  }
+  const id = item.kind === 'context' ? item.ref : item.id;
+  return id === entry.id || id === entry.ref;
+}
+
+// An entry read late goes before the first one after it that the thread shows.
+function insert(thread: Thread, item: ThreadItem, after: readonly HistoryEntry[]): void {
+  for (const entry of after) {
+    const at = thread.items.findIndex((shown) => shows(shown, entry));
+    if (at < 0) continue;
+    thread.items.splice(at, 0, item);
+    return;
+  }
+  thread.items.push(item);
+}
+
 // Entries that land in the transcript after the first history load (agent finished, slash
 // command), for a live thread: the rest it already has from the stream.
 export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
   const seen = new Set(thread.items.map((item) => item.id));
-  for (const entry of page.messages) {
+  for (const [index, { entry, items }] of pageEntries(page).entries()) {
     if (entry.kind === undefined || seen.has(entry.id)) continue;
-    thread.items.push(...entryItems(entry).items);
+    for (const item of items) insert(thread, item, page.messages.slice(index + 1));
     thread.fromHistory.add(entry.id);
     seen.add(entry.id);
   }
+  refreshJobs(thread, page.jobs);
   received(thread, page);
 }
 
 // A followed transcript read again: the entries not shown yet are added, and the calls shown
 // take their status.
 export function appendHistory(thread: Thread, page: HistoryPage): void {
-  const entries = page.messages.map(entryItems);
+  const entries = pageEntries(page);
   for (const call of entries.flatMap((each) => each.items.flatMap(callsOf))) {
     const known = findTool(thread, call.id);
     if (!known) continue;
@@ -705,11 +725,15 @@ export function appendHistory(thread: Thread, page: HistoryPage): void {
   }
   const freshEntries = fresh(thread, entries);
   markHistory(thread, freshEntries);
-  const added = freshEntries.flatMap((each) => each.items);
-  for (const item of added) {
-    if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call);
-    else thread.items.push(item);
+  for (const { entry, items } of freshEntries) {
+    const following = page.messages.slice(page.messages.indexOf(entry) + 1);
+    for (const item of items) {
+      if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call);
+      else if (entry.kind === undefined) thread.items.push(item);
+      else insert(thread, item, following);
+    }
   }
+  refreshJobs(thread, page.jobs);
   received(thread, page);
 }
 
@@ -719,35 +743,13 @@ function callsOf(item: ThreadItem): ToolCall[] {
 
 // What the messages view keeps: the text of each message.
 export function visibleItems(thread: Thread): ViewItem[] {
-  if (thread.mode === 'full') return groupEvents(thread.items);
-  return groupEvents(thread.items).filter(
+  if (thread.mode === 'full') return [...thread.items];
+  return thread.items.filter(
     (item) =>
       item.kind !== 'tools' &&
       (item.kind !== 'event' || thread.receipts[item.id] !== undefined || !!item.received) &&
       (item.kind !== 'message' || item.text !== '' || (item.images?.length ?? 0) > 0),
   );
-}
-
-function groupEvents(items: readonly (ThreadItem | WorkItem)[]): ViewItem[] {
-  const view: ViewItem[] = [];
-  for (const item of items) {
-    const last = view.at(-1);
-    if (item.kind !== 'agent') view.push(item);
-    else if (last?.kind === 'events' && last.job === item.job) {
-      last.events.push(item);
-      last.at = item.at;
-    } else {
-      view.push({
-        kind: 'events',
-        id: `events-${item.id}`,
-        at: item.at,
-        job: item.job,
-        jobTitle: item.jobTitle,
-        events: [item],
-      });
-    }
-  }
-  return view;
 }
 
 function hasText(item: MessageItem): boolean {
@@ -758,7 +760,7 @@ function hasText(item: MessageItem): boolean {
 // message's thinking goes into the stretch just before it. Derived, so a stretch cut by a chunk
 // edge joins up once the older chunk is there.
 export function workItems(items: ThreadItem[]): ViewItem[] {
-  const view: (ThreadItem | WorkItem)[] = [];
+  const view: ViewItem[] = [];
   let run: WorkItem | null = null;
   const said = new Set<string>();
   const open = (id: string): WorkItem => {
@@ -790,7 +792,7 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
       view.push(item);
     }
   }
-  return groupEvents(view);
+  return view;
 }
 
 export function runningTool(thread: Thread): ToolCall | undefined {

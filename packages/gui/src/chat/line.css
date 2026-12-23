@@ -37,8 +37,7 @@
 .state.failed {
   color: var(--danger);
 }
-.chevron,
-.more {
+.chevron {
   flex: none;
 }
 .detail {

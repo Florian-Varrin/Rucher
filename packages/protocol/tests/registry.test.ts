@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
   ChatMessageSchema,
+  JobLineSchema,
   EVENTS,
   isEventName,
   isMethodName,
@@ -193,20 +194,22 @@ test('no source still names the server by its old name', () => {
   }
 });
 
-test("a history entry may be a line of the agents' log, about an agent", () => {
-  const entry = {
-    id: 'line-1',
-    role: 'assistant',
-    text: 'finished · apply',
-    at: '2026-12-06T10:00:01.000Z',
-    kind: 'agent',
-    about: 'cache-tests',
-    context: [],
+test('a history entry may stand for a job line, told whole beside the page', () => {
+  const at = '2026-12-06T10:00:01.000Z';
+  const entry = { id: 'job-3', role: 'assistant', text: 'redis-plan is planning', at, context: [] };
+  expect(ChatMessageSchema.safeParse({ ...entry, kind: 'job' }).success).toBe(true);
+  const line = {
+    id: 'job-3',
+    job: 3,
+    title: 'Redis',
+    text: entry.text,
+    at,
+    events: [{ id: 'e1', agent: 'redis-plan', text: 'is planning', at, pending: true }],
   };
-  expect(ChatMessageSchema.safeParse(entry).success).toBe(true);
+  expect(JobLineSchema.parse(line)).toEqual(line);
 });
 
-test('a history entry may be a reply line, and an agent line says what the session read', () => {
+test('a history entry may be a reply line, which says what the session read', () => {
   const entry = { id: 'reply-1', role: 'assistant', text: '', at: null, context: [] };
   const reply = {
     id: 'reply-1',
@@ -220,7 +223,7 @@ test('a history entry may be a reply line, and an agent line says what the sessi
   };
   expect(ChatMessageSchema.parse({ ...entry, kind: 'reply', reply }).reply).toEqual(reply);
   for (const received of [null, { at: reply.at, text: 'redis-plan finished' }]) {
-    const line = { ...entry, kind: 'agent', about: 'redis-plan', job: 3, received };
+    const line = { ...entry, kind: 'reply', reply, received };
     expect(ChatMessageSchema.parse(line)).toEqual(line);
   }
 });

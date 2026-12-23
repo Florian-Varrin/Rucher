@@ -21,6 +21,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyJob,
   applyReply,
   type ChatEvent,
   endTurn,
@@ -484,12 +485,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         feed(event.session, event.agent, { type: 'delta', ...event }, event.thread),
       );
       client.on('chat.message', (event) =>
-        feed(
-          event.session,
-          event.agent,
-          { type: 'message', ...event },
-          'thread' in event ? event.thread : undefined,
-        ),
+        feed(event.session, event.agent, { type: 'message', ...event }, event.thread),
       );
       client.on('chat.queued', (event) =>
         feed(event.session, event.agent, { type: 'queued', ...event }, event.thread),
@@ -524,6 +520,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       });
       client.on('reply.changed', ({ session, line }) => {
         applyReply(thread({ session, agent: null }), line);
+      });
+      client.on('job.changed', ({ session, line }) => {
+        applyJob(thread({ session, agent: null }), line);
       });
       client.on('line.received', ({ session, lines }) => {
         const { receipts } = thread({ session, agent: null });

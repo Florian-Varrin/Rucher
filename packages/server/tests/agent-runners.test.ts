@@ -893,8 +893,7 @@ test("a message queued for an agent keeps its runner at its turn's end, and is t
   const events: string[] = [];
   client.on('chat.queued', (event) => events.push(`${event.agent} queued ${event.text}`));
   client.on('chat.message', (event) => {
-    if (event.kind !== 'agent' && event.role === 'user')
-      events.push(`${event.agent} ${event.text}`);
+    if (event.role === 'user') events.push(`${event.agent} ${event.text}`);
   });
   const send = (text: string) =>
     client.request('chat.send', {

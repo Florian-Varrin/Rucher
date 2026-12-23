@@ -1,5 +1,6 @@
 import type { AgentFeed, Change, CarnetStore, FeedOutput, Turn } from '@rucher/core';
 import type { EventName, EventPayload } from '@rucher/protocol';
+import { jobLines } from './job-lines.ts';
 
 export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
 
@@ -65,17 +66,12 @@ export class Relay {
   }
 
   private publish({ lines, attention }: FeedOutput, notify: Notify): void {
-    for (const line of lines) {
-      notify('chat.message', {
-        session: line.session,
-        messageId: line.id,
-        kind: 'agent',
-        about: line.agent,
-        ...(line.job ? { job: line.job } : {}),
-        ...(line.jobTitle ? { jobTitle: line.jobTitle } : {}),
-        text: line.text,
-        at: line.at,
-      });
+    for (const session of new Set(lines.map((line) => line.session))) {
+      const moved = new Set(lines.map((line) => line.id));
+      for (const line of jobLines(this.store.forSession(session), session)) {
+        if (!line.events.some((event) => moved.has(event.id))) continue;
+        notify('job.changed', { session, line });
+      }
     }
     for (const item of attention) notify('attention', item);
   }

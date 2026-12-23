@@ -8,6 +8,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyJob,
   endTurn,
   loadHistory,
   mergeTool,
@@ -19,7 +20,6 @@ import {
   visibleItems,
   workItems,
   applyReply,
-  receivedOf,
 } from '../src/chat/thread.ts';
 import { failureDetail, failureText, lineParts, rawText, workSummary } from '../src/chat/tools.ts';
 
@@ -167,27 +167,111 @@ test('a reply line is one line, updated in place from history and live', () => {
   expect(thread.items.at(-1)).toMatchObject({ line: { text: 'go on → cart, again' } });
 });
 
-test('consecutive agent lines of a job are one line, marked once the session read them', () => {
+const jobLine = (id: string, at: string, ...texts: string[]) => ({
+  id,
+  job: 1,
+  title: 'Cache',
+  text: `a ${texts.at(-1)}`,
+  at,
+  events: texts.map((text, index) => ({
+    id: `${id}-${index}`,
+    agent: 'a',
+    text,
+    at: `2026-12-0${index + 2}T00:00:00.000Z`,
+  })),
+});
+const jobEntry = (id: string, at: string) => ({
+  id,
+  role: 'assistant' as const,
+  kind: 'job' as const,
+  text: id,
+  at,
+  context: [],
+});
+
+test("a job's line is updated where it stands, and a page read before the change leaves it", () => {
+  const at = '2026-12-02T00:00:00.000Z';
   const thread = newThread('full');
-  const line = (id: string, job: number) => ({
-    type: 'message' as const,
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  applyEvent(thread, {
+    type: 'message',
     session: 's1',
-    messageId: id,
-    kind: 'agent' as const,
-    about: 'a',
-    job,
-    text: id,
-    at: '2026-12-02T00:00:00.000Z',
+    messageId: 'm1',
+    role: 'assistant',
+    text: 'ok',
   });
-  thread.receipts['ag2'] = { at: '2026-12-02T00:00:01.000Z', text: 'agent a done' };
-  for (const event of [line('ag1', 1), line('ag2', 1), line('ag3', 2)]) applyEvent(thread, event);
-  const view = workItems(thread.items);
-  expect(view.map((item) => item.kind === 'events' && [item.job, item.events.length])).toEqual([
-    [1, 2],
-    [2, 1],
-  ]);
-  expect(receivedOf(thread, thread.items[1]!)?.text).toBe('agent a done');
-  expect(receivedOf(thread, thread.items[0]!)).toBeUndefined();
+  applyJob(thread, jobLine('job-1', at, 'is planning', 'has 2 questions'));
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'm1']);
+  loadHistory(thread, {
+    messages: [jobEntry('job-1', at)],
+    jobs: [jobLine('job-1', at, 'is planning')],
+    start: 0,
+    total: 1,
+  });
+  expect(thread.items[0]).toMatchObject({ line: { text: 'a has 2 questions' } });
+});
+
+test('a job line told late goes where its time puts it, as a reload would', () => {
+  const thread = newThread('full');
+  const said = (messageId: string, at: string) =>
+    applyEvent(
+      thread,
+      { type: 'message', session: 's1', messageId, role: 'assistant', text: messageId },
+      at,
+    );
+  said('m1', '2026-12-01T00:00:00.000Z');
+  said('m2', '2026-12-03T00:00:00.000Z');
+  applyJob(thread, jobLine('job-1', '2026-12-02T00:00:00.000Z', 'is planning'));
+  expect(thread.items.map((item) => item.id)).toEqual(['m1', 'job-1', 'm2']);
+});
+
+test('a job line above the loaded page waits for its chunk, which gives its latest state', () => {
+  const at = '2026-12-02T00:00:00.000Z';
+  const thread = newThread('full');
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  const line = jobLine('job-1', at, 'is planning', 'finished the plan');
+  loadHistory(thread, {
+    messages: [{ id: 'h9', role: 'user', text: 'hi', at: '2026-12-05T00:00:00.000Z', context: [] }],
+    jobs: [line],
+    start: 2,
+    total: 3,
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['h9']);
+  applyJob(thread, line);
+  expect(thread.items.map((item) => item.id)).toEqual(['h9']);
+  prependHistory(thread, { messages: [jobEntry('job-1', at)], jobs: [line], start: 0, total: 3 });
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'h9']);
+});
+
+test('an event read after the next reply goes before the message that followed it', () => {
+  const thread = newThread('full');
+  loadHistory(thread, { messages: [], start: 0, total: 0 });
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'sent-1',
+    role: 'user',
+    text: 'mango',
+  });
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'api-2',
+    role: 'assistant',
+    text: 'mango',
+  });
+  const entry = (id: string, more: object) =>
+    ({ id, role: 'user', text: id, at: null, context: [], ...more }) as never;
+  appendHistoryEvents(thread, {
+    messages: [
+      entry('cut', { kind: 'event', text: 'Interrupted' }),
+      entry('sent-1', { text: 'mango' }),
+      entry('h4', { role: 'assistant', ref: 'api-2', text: 'mango' }),
+    ],
+    start: 0,
+    total: 3,
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['cut', 'sent-1', 'api-2']);
 });
 
 test('a later history load appends events the live stream never sent', () => {
@@ -696,53 +780,41 @@ test('a chunk landing while the turn streams touches the head only', () => {
   expect(thread.items[2]).toMatchObject({ text: 'Writing', streaming: true });
 });
 
-test('the server logs the agents between the history entries, and a live line is not shown twice', () => {
-  const line = (id: string, at: string, about: string, body: string) =>
-    ({ id, role: 'assistant', text: body, at, kind: 'agent', about }) as never;
+test('a job line comes between the history entries, and a live one is not shown twice', () => {
+  const at = '2026-12-02T00:00:00.000Z';
   const thread = newThread('full');
-  applyEvent(thread, {
-    type: 'message',
-    session: 's1',
-    messageId: 'ag2',
-    kind: 'agent',
-    about: 'a',
-    text: 'done',
-    at: '2026-12-05T00:00:00.000Z',
-  });
+  applyJob(thread, jobLine('job-2', '2026-12-05T00:00:00.000Z', 'is planning'));
   loadHistory(thread, {
     messages: [
-      line('ag1', '2026-12-02T00:00:00.000Z', 'a', 'launched'),
+      jobEntry('job-1', at),
       { ...text('h3', 'user', 'three'), at: '2026-12-03T00:00:00.000Z' },
-      line('ag2', '2026-12-05T00:00:00.000Z', 'a', 'done'),
+      jobEntry('job-2', '2026-12-05T00:00:00.000Z'),
+    ],
+    jobs: [
+      jobLine('job-1', at, 'is planning'),
+      jobLine('job-2', '2026-12-05T00:00:00.000Z', 'is planning'),
     ],
     start: 0,
     total: 3,
   });
-  expect(thread.items.map((item) => item.id)).toEqual(['ag1', 'h3', 'ag2']);
-  expect(thread.items[0]).toMatchObject({ kind: 'agent', agent: 'a', text: 'launched' });
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'h3', 'job-2']);
 });
 
-test('an agent line shown live is not added again when the history stops short of it', () => {
+test('a job line shown live is not added again when the history stops short of it', () => {
+  const at = '2026-12-02T00:00:00.000Z';
   const thread = newThread('full');
-  applyEvent(thread, {
-    type: 'message',
-    session: 's1',
-    messageId: 'ag1',
-    kind: 'agent',
-    about: 'a',
-    text: 'launched',
-    at: '2026-12-02T00:00:00.000Z',
-  });
-  const entry = (id: string, kind: 'agent' | 'event') =>
-    ({ id, role: 'assistant', text: id, at: null, kind, about: 'a' }) as never;
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  const event = { ...text('ev1', 'user', 'Interrupted'), kind: 'event' as const };
+  const jobs = [jobLine('job-1', at, 'is planning'), jobLine('job-9', at, 'is planning')];
   loadHistory(thread, {
-    messages: [entry('ev1', 'event'), entry('ag1', 'agent')],
+    messages: [event, jobEntry('job-1', at)],
+    jobs,
     start: 0,
     total: 2,
   });
-  expect(thread.items.map((item) => item.id)).toEqual(['ev1', 'ag1']);
-  appendHistoryEvents(thread, { messages: [entry('ag9', 'agent')], start: 2, total: 3 });
-  expect(thread.items.map((item) => item.id)).toContain('ag9');
+  expect(thread.items.map((item) => item.id)).toEqual(['ev1', 'job-1']);
+  appendHistoryEvents(thread, { messages: [jobEntry('job-9', at)], jobs, start: 2, total: 3 });
+  expect(thread.items.map((item) => item.id)).toContain('job-9');
 });
 
 test('refreshes ask after the newest entry: calls get their status, events are added', () => {
@@ -981,20 +1053,4 @@ test('the snapshot tells a compaction begun before the client came, until an eve
   expect(isCompacting({ snapshot, compactions: {} }, 's1', 'a')).toBe(true);
   expect(isCompacting({ snapshot, compactions: {} }, 's1', null)).toBe(false);
   expect(isCompacting({ snapshot, compactions: { 's1/a': false } }, 's1', 'a')).toBe(false);
-});
-
-test("grouped job lines carry the job's title, open or closed", () => {
-  const thread = newThread('full');
-  applyEvent(thread, {
-    type: 'message',
-    session: 's1',
-    messageId: 'ag1',
-    kind: 'agent',
-    about: 'a',
-    job: 1,
-    jobTitle: 'Cache layer',
-    text: 'closed',
-    at: '2026-12-02T00:00:00.000Z',
-  });
-  expect(workItems(thread.items)[0]).toMatchObject({ kind: 'events', jobTitle: 'Cache layer' });
 });

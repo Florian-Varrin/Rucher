@@ -12,6 +12,7 @@ import {
   ChatToolEventSchema,
   ChatWithdrawnEventSchema,
   ContextEventSchema,
+  JobChangedEventSchema,
   JournalAppendedEventSchema,
   LineReceivedEventSchema,
   PendingChangedEventSchema,
@@ -52,6 +53,7 @@ export const EVENTS = {
   'pending.changed': finalEvent(PendingChangedEventSchema),
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
+  'job.changed': finalEvent(JobChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

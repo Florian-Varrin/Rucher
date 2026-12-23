@@ -59,7 +59,7 @@ async function serve({ root, env } = home(), transcript: string[] = []) {
   client.on('chat.queued', (event) => events.push(`${event.state} ${event.text}`));
   client.on('chat.withdrawn', (event) => events.push(`${event.reason} ${event.text}`));
   client.on('chat.message', (event) => {
-    if (event.kind !== 'agent' && event.role === 'user') events.push(`user ${event.text}`);
+    if (event.role === 'user') events.push(`user ${event.text}`);
   });
   return { client, harness, events, stop, home: { root, env } };
 }
@@ -270,7 +270,7 @@ test('an agent woken during its turn is not told as ended while the text waits',
   const heard: string[] = [];
   client.on('chat.queued', (event) => heard.push(event.text));
   client.on('chat.message', (event) => {
-    if (event.agent === 'look' && event.kind !== 'agent') heard.push(event.text);
+    if (event.agent === 'look') heard.push(event.text);
   });
   await client.request('agent.modify', { session: SESSION, agent: 'look', text: 'Also the cron.' });
   await vi.waitFor(() => expect(agent.unread).toHaveLength(1));

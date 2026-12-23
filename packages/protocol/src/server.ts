@@ -211,17 +211,13 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
-  // `event`: a line the harness injected. `agent`: a line of the agents' log, about the agent in
-  // `about`. `reply`: what a reply of the supervisor did, in `reply`. The last two are merged in by
-  // time on the main's history (`at` is the time of the change).
-  kind: z.enum(['event', 'agent', 'reply']).optional(),
-  about: z.string().min(1).optional(),
+  // `event`: a line the harness injected. `job`: the place of a job's line, told whole in `jobs`
+  // under the same id. `reply`: what a reply of the supervisor did, in `reply`. The last two are
+  // merged in by time on the main's history.
+  kind: z.enum(['event', 'job', 'reply']).optional(),
   reply: ReplyLineSchema.optional(),
-  // On an `agent` line: the agent's job and its title, the job open or not. `received`: what the
-  // session read about an `agent` or `reply` line, or on the event that woke it; null or absent
-  // until it has.
-  job: z.number().int().positive().nullable().optional(),
-  jobTitle: z.string().optional(),
+  // What the session read about a `reply` line, or on the event that woke it; null or absent until
+  // it has.
   received: z.object({ at: z.string(), text: z.string() }).nullable().optional(),
   // The message's id in the live stream, when the entry's is another one.
   ref: z.string().min(1).optional(),
@@ -267,6 +263,31 @@ export const ChatHistoryParamsSchema = z
     message: 'agent and thread are exclusive',
     path: ['thread'],
   });
+// What happened to the agents of one job, as one line of the main's chat. An agent without a job
+// has its own.
+export const JobLineSchema = z.object({
+  // `job-<number>`, `agent-<name>` without a job.
+  id: z.string(),
+  job: z.number().int().positive().nullable(),
+  title: z.string().nullable(),
+  text: z.string(),
+  // When its job was opened, else its first event's: the line's place.
+  at: z.string(),
+  // Oldest first. `received`: what the session read about one; `pending`: it goes to the session
+  // with the next message. Most events have neither: they are never sent.
+  events: z.array(
+    z.object({
+      id: z.string(),
+      agent: z.string().min(1),
+      text: z.string(),
+      at: z.string(),
+      received: z.object({ at: z.string(), text: z.string() }).optional(),
+      pending: z.literal(true).optional(),
+    }),
+  ),
+});
+export type JobLine = z.infer<typeof JobLineSchema>;
+
 export const ChatHistoryResultSchema = z.object({
   messages: z.array(ChatMessageSchema),
   // Entries of the whole conversation before the first one returned, and in all.
@@ -276,6 +297,8 @@ export const ChatHistoryResultSchema = z.object({
   queued: z.array(QueuedMessageSchema).optional(),
   // The cursor was not found: the answer is the newest chunk.
   restarted: z.literal(true).optional(),
+  // The main's only: every job line of the session as it stands, in the page or not.
+  jobs: z.array(JobLineSchema).optional(),
 });
 
 export const ChatCompactParamsSchema = z.object({
@@ -419,27 +442,8 @@ export const ChatWithdrawnEventSchema = z.object({
 // A compaction starts or ends, whether or not a turn runs. A finished one is told by a
 // `chat.message` of kind `event`, under the id its entry has in `chat.history`.
 export const ChatCompactingEventSchema = z.object({ ...fromRunner, active: z.boolean() });
-// A line of the agents' log, in the conversation of the runner that emits it (the main's: no
-// `agent`), about the agent `about` names.
-export const ChatAgentMessageEventSchema = z.object({
-  ...fromRunner,
-  messageId: z.string(),
-  kind: z.literal('agent'),
-  // The agent the line is about; `agent` stays the runner that emits.
-  about: z.string().min(1),
-  // Its job, absent for an agent without one.
-  job: z.number().int().positive().optional(),
-  jobTitle: z.string().optional(),
-  text: z.string(),
-  at: z.string(),
-});
-export const ChatMessageEventSchema = z.union([
-  ChatTextMessageEventSchema,
-  ChatAgentMessageEventSchema,
-]);
+export const ChatMessageEventSchema = ChatTextMessageEventSchema;
 export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
-export type ChatAgentMessageEvent = z.infer<typeof ChatAgentMessageEventSchema>;
-
 export const ChatReasoningEventSchema = z.object({
   ...fromChat,
   messageId: z.string(),
@@ -490,6 +494,8 @@ export const PendingChangedEventSchema = z.object({
 });
 // A new or updated line, under the same `id`.
 export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });
+// A new or changed job line, whole, under the same `id`.
+export const JobChangedEventSchema = z.object({ ...fromSession, line: JobLineSchema });
 // What the session read, as it read it.
 export const LineReceivedEventSchema = z.object({
   ...fromSession,

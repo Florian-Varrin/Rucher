@@ -25,7 +25,7 @@ function atOf(item: ViewItem): string | null {
 // The human's own messages, notices, context and work alone are never new.
 function raises(item: ViewItem): boolean {
   if (item.kind === 'message') return item.role === 'assistant' && item.text !== '';
-  return item.kind === 'event' || item.kind === 'events';
+  return item.kind === 'event' || item.kind === 'job';
 }
 
 export function markerOf(

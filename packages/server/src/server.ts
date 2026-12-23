@@ -95,14 +95,13 @@ import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
+import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
 import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
 const HISTORY_CHUNK = 50;
-const AGENT_LINES_HISTORY = 2000;
-const RECEIVED_HISTORY = 2000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -689,11 +688,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : { messages: [], start: 0, total: 0 };
         return { ...page, messages: timed(page), ...waiting(agent.name) };
       }
-      const received = receivedLines(carnet, session.id, RECEIVED_HISTORY);
+      const received = receivedLines(carnet, session.id, RECEIVED_LINES);
+      const jobs = jobLines(carnet, session.id);
       const lines: KeptLine[] = [
-        ...carnet.agentLines
-          .list(session.id, AGENT_LINES_HISTORY)
-          .map((line) => ({ ...line, received: received.get(line.id) })),
+        ...jobs,
         ...carnet.replies
           .list(session.id)
           .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
@@ -710,7 +708,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         query,
         HISTORY_MAX,
       );
-      return { ...page, messages, ...waiting() };
+      return { ...page, messages, jobs, ...waiting() };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);

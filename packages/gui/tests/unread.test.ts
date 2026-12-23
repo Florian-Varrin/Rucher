@@ -94,8 +94,12 @@ test('the separator goes above the first unseen reply, never above own messages 
   expect(place([reply(1), typed(3), call(4)])).toBeNull();
   expect(place([reply(1), reply(2)])).toBeNull();
   expect(place([reply(1), { ...reply(3), kind: 'event', role: 'user' }])).toEqual({ id: 'h3' });
-  expect(place([reply(1), { ...reply(3), kind: 'agent', about: 'plan' }])).toEqual({
-    id: 'events-h3',
+  // A job line is new by its first event: an update leaves it where it was read.
+  const jobs = [{ id: 'h3', job: 1, title: null, text: 'plan is planning', at: at(3), events: [] }];
+  const thread = newThread('full');
+  loadHistory(thread, { messages: [reply(1), { ...reply(3), kind: 'job' }], jobs });
+  expect(markerOf(workItems(thread.items), visit, { start: 0, oldestAt: at(1) })).toEqual({
+    id: 'h3',
   });
   expect(place([reply(40)], { start: 0, oldestAt: at(40) })).toBeNull();
 });

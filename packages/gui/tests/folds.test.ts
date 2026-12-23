@@ -13,6 +13,7 @@ import {
 import {
   addContext,
   applyEvent,
+  applyJob,
   applyReply,
   type HistoryPage,
   loadHistory,
@@ -45,8 +46,15 @@ const tool = (id: string) => ({
   status: 'done' as const,
 });
 
-const agentLine = (id: string, job: number, text: string) =>
-  entry(id, { kind: 'agent', about: 'nuxt-player', job, text, at: '2026-01-01T10:00:00Z' });
+const AT = '2026-01-01T10:00:00Z';
+const jobLine = (...texts: string[]) => ({
+  id: 'job-3',
+  job: 3,
+  title: 'Video player',
+  text: `nuxt-player ${texts.at(-1)}`,
+  at: AT,
+  events: texts.map((text, index) => ({ id: `line-${index}`, agent: 'nuxt-player', text, at: AT })),
+});
 
 const reply = {
   id: 'reply-1',
@@ -67,8 +75,9 @@ const page = (): HistoryPage => ({
     entry('h2', { ref: 'api-1', tools: [tool('call-1'), tool('call-2')] }),
     entry('h3', { ref: 'api-2', text: 'Found it.' }),
     entry('h4', { ref: 'api-3', tools: [tool('call-3')] }),
-    agentLine('line-1', 3, 'is planning'),
+    entry('job-3', { kind: 'job', text: 'nuxt-player is planning', at: AT }),
   ],
+  jobs: [jobLine('is planning')],
   start: 4,
   total: 10,
 });
@@ -88,15 +97,7 @@ function live(): Thread {
     text: 'Found it.',
   } as never);
   applyEvent(thread, { type: 'tool', ...tool('call-3') } as never);
-  applyEvent(thread, {
-    type: 'message',
-    kind: 'agent',
-    messageId: 'line-1',
-    about: 'nuxt-player',
-    job: 3,
-    text: 'is planning',
-    at: '2026-01-01T10:00:00Z',
-  } as never);
+  applyJob(thread, jobLine('is planning'));
   applyReply(thread, reply);
   return thread;
 }
@@ -136,20 +137,7 @@ function changes(): [string, (thread: Thread) => void][] {
     ],
     [
       'an event joining the job',
-      (thread) => {
-        applyEvent(thread, {
-          type: 'message',
-          kind: 'agent',
-          messageId: 'line-2',
-          about: 'nuxt-player',
-          job: 3,
-          text: 'finished the plan',
-          at: '2026-01-01T10:00:00Z',
-        } as never);
-        const joined = thread.items.pop()!;
-        const after = thread.items.findIndex((item) => item.id === 'line-1') + 1;
-        thread.items.splice(after, 0, joined);
-      },
+      (thread) => applyJob(thread, jobLine('is planning', 'finished the plan')),
     ],
     [
       'a call joining the last group',
@@ -183,7 +171,7 @@ const LINES = [
   'thought:api-1',
   'tool:call-1',
   'tool:call-3',
-  'job:line-1',
+  'job:job-3',
   'reply:reply-1',
 ];
 
@@ -340,4 +328,20 @@ test('Alt+arrows select lines, in a window too, and leave the sessions their Shi
   expect(run(free, false)).toBeUndefined();
   expect(free.preventDefault).not.toHaveBeenCalled();
   expect(run(press('ArrowUp', { altKey: true, shiftKey: true }))).toBeUndefined();
+});
+
+test("a job's mark is that of its last event sent to the session, the never sent ones aside", async () => {
+  const got = { at: AT, text: 'agent nuxt-player ended' };
+  const marked = async (more: object) => {
+    const thread = newThread('full');
+    const line = jobLine('finished the plan', 'closed');
+    Object.assign(line.events[0]!, { received: got });
+    Object.assign(line.events[1]!, more);
+    applyJob(thread, line);
+    const [item] = workItems(thread.items);
+    const app = createSSRApp(ThreadItem, { item, label: '', waiting: () => false });
+    return (await renderToString(app)).includes('data-testid="received-mark"');
+  };
+  expect(await marked({})).toBe(true);
+  expect(await marked({ pending: true })).toBe(false);
 });

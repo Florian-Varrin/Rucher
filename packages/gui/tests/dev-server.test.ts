@@ -260,7 +260,7 @@ test('an agent launched from a client runs its own thread, and its launch reache
   const replies: string[] = [];
   const waiters: (() => void)[] = [];
   client.on('chat.message', (event) => {
-    if (event.agent !== 'cache-lib' || event.kind === 'agent' || event.role === 'user') return;
+    if (event.agent !== 'cache-lib' || event.role === 'user') return;
     replies.push(event.text);
     waiters.shift()?.();
   });
