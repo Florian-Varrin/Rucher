@@ -17,6 +17,8 @@ const props = defineProps<{
   enterSubmits?: boolean;
   // Ctrl+Enter does nothing.
   enterOnly?: boolean;
+  // Never vim: a single Esc belongs to what holds the field.
+  plain?: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -40,6 +42,7 @@ function modeOf(): VimMode {
 }
 
 function report(mode: VimMode = modeOf()): void {
+  if (props.plain) return;
   if (host.value?.contains(document.activeElement)) vimStore.report(host.value, mode);
 }
 
@@ -100,7 +103,7 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         escape,
-        vimSlot.of(vimExtension(vimStore.on)),
+        vimSlot.of(vimExtension(vimStore.on && !props.plain)),
         Prec.high(
           keymap.of([
             {
@@ -147,7 +150,7 @@ onMounted(() => {
 });
 
 onMounted(() => {
-  if (!vimStore.on) return;
+  if (!vimStore.on || props.plain) return;
   enterInsert();
   watchMode();
 });
@@ -168,8 +171,8 @@ watch(
 watch(
   () => vimStore.on,
   (on) => {
-    view?.dispatch({ effects: vimSlot.reconfigure(vimExtension(on)) });
-    if (!on) return;
+    view?.dispatch({ effects: vimSlot.reconfigure(vimExtension(on && !props.plain)) });
+    if (!on || props.plain) return;
     enterInsert();
     watchMode();
   },
@@ -179,15 +182,7 @@ watch(
   (text) => view?.dispatch({ effects: hint.reconfigure(placeholderText(text ?? '')) }),
 );
 
-// What was typed outside the field goes at its end.
-function type(text: string): void {
-  if (!view) return;
-  view.focus();
-  const at = view.state.doc.length;
-  view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
-}
-
-defineExpose({ focus: () => view?.focus(), type });
+defineExpose({ focus: () => view?.focus() });
 </script>
 
 <template>

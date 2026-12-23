@@ -90,6 +90,30 @@ export function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+export type Direction = 'up' | 'down' | 'left' | 'right';
+
+const DIRECTIONS: Record<string, Direction> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  k: 'up',
+  j: 'down',
+  h: 'left',
+  l: 'right',
+};
+
+// Where a key moves in a list: the arrows, or hjkl by the character typed. Never for text fields.
+export function direction(
+  event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing'>,
+): Direction | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return null;
+  if (event.key.length > 1) return DIRECTIONS[event.key] ?? null;
+  return event.shiftKey ? null : (DIRECTIONS[event.key.toLowerCase()] ?? null);
+}
+
+export const stepOf = (way: Direction): -1 | 1 => (way === 'up' || way === 'left' ? -1 : 1);
+
 const plain = (chord: Chord): boolean => !chord.mod && !chord.alt && chord.shift !== true;
 
 // Ctrl+S, O and R would save, open and reload the page wherever no field takes them. It must run

@@ -20,11 +20,12 @@ import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import TextEditor from '../ui/TextEditor.vue';
+import { cardKey, isTextField } from './keys.ts';
 import OptionList from './OptionList.vue';
 import QuestionForm from './QuestionForm.vue';
 import { heldCall } from './raw.ts';
 import { cutBelow, optionRows } from './rows.ts';
-import { asksForm, digitRow, isHeldPick, recommendedRow } from './series.ts';
+import { asksForm, isHeldPick, recommendedRow } from './series.ts';
 import { CHANGED_NOTICE, GONE_NOTICE, type Series } from './store.ts';
 
 // One waiting item, in place of the composer: what the server says of it and what it offers.
@@ -59,6 +60,12 @@ const active = computed({
   },
 });
 const asking = ref<PendingOption | null>(null);
+const hasFree = computed(() => Boolean(props.item.freeText) && !form.value && !asking.value);
+// The free answer's row is selected like an option, and only entered on demand.
+const onFree = ref(rows.value.length === 0 && Boolean(props.item.freeText));
+const writing = ref(false);
+const freeKey = ref<HTMLButtonElement | null>(null);
+const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
 const position = computed(() => state.ids.indexOf(props.item.id) + 1);
 const locked = computed(() => state.busy || state.frozen !== null);
@@ -120,6 +127,7 @@ const waits = (option: PendingOption): boolean =>
 function pick(index: number): void {
   const row = rows.value[index];
   if (!row || locked.value || Date.now() < state.armedAt) return;
+  onFree.value = false;
   active.value = index;
   if (waits(row.option)) return;
   if (row.option.role === 'edit') emit('edit', props.item);
@@ -148,15 +156,32 @@ function sendText(): void {
 
 function back(): void {
   asking.value = null;
-  void nextTick(focus);
+  void nextTick(() => (rows.value.length > 0 ? options.value?.focus() : focus()));
+}
+
+// Past the options comes the free answer's row.
+function select(index: number): void {
+  onFree.value = hasFree.value && index === rows.value.length;
+  if (onFree.value) freeKey.value?.focus();
+  else {
+    active.value = index;
+    options.value?.focus();
+  }
+}
+
+function selected(index: number): void {
+  onFree.value = false;
+  active.value = index;
 }
 
 function move(delta: number): void {
-  const count = rows.value.length;
+  const count = rows.value.length + (hasFree.value ? 1 : 0);
   if (count === 0) return;
-  active.value = (active.value + delta + count) % count;
-  options.value?.focus();
+  const at = onFree.value ? rows.value.length : active.value;
+  select((at + delta + count) % count);
 }
+
+const write = (): void => field.value?.focus();
 
 const about = ref<HTMLElement | null>(null);
 const overflows = ref(false);
@@ -207,6 +232,32 @@ function page(event: KeyboardEvent): void {
   about.value.scrollTop += down ? step : -step;
 }
 
+// The key that entered a field: held, it must not type or send there.
+let entered: string | null = null;
+
+// Before the fields, which would take these keys.
+function capture(event: KeyboardEvent): void {
+  page(event);
+  if (event.isComposing) return;
+  const take = (): void => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  if (event.repeat) {
+    if ((event.key === 'Enter' && !event.shiftKey) || event.key === entered) take();
+    return;
+  }
+  entered = null;
+  const element = event.target as HTMLElement;
+  if (event.key !== 'Escape' || !isTextField(element)) return;
+  // One Esc goes back to the row the field belongs to, its text kept there.
+  const row = element.closest('[data-row]')?.querySelector<HTMLElement>('[data-enter]');
+  if (row) row.focus();
+  else if (element.closest('[data-ask]')) back();
+  else return;
+  take();
+}
+
 function keydown(event: KeyboardEvent): void {
   const key = event.key;
   if (event.ctrlKey || event.metaKey) {
@@ -223,30 +274,39 @@ function keydown(event: KeyboardEvent): void {
     return;
   }
   const element = event.target as HTMLElement;
-  if (isTyping(element) || asking.value || form.value) return;
+  if (asking.value || isTextField(element)) return;
+  if (form.value) {
+    if (key.toLowerCase() === 'i' && !event.shiftKey) {
+      event.preventDefault();
+      entered = key;
+      questions.value?.write();
+    }
+    return;
+  }
+  if (isTyping(element)) return;
   if (isHeldPick(event)) {
     event.preventDefault();
     return;
   }
-  const digit = digitRow(event);
-  const button = element.tagName === 'BUTTON';
-  if (key === 'ArrowDown' || key === 'ArrowUp') {
-    event.preventDefault();
-    move(key === 'ArrowDown' ? 1 : -1);
-  } else if (digit !== null) {
-    event.preventDefault();
-    if (digit < rows.value.length) active.value = digit;
-    options.value?.focus();
-  } else if (key === 'Enter' && !button) {
-    event.preventDefault();
-    pick(active.value);
-  } else if (key === 'Tab' && !event.shiftKey && field.value) {
-    event.preventDefault();
-    field.value.focus();
-  } else if (key.length === 1 && key !== ' ' && field.value) {
-    event.preventDefault();
-    field.value.type(key);
-  }
+  const action = cardKey(event, {
+    button: element.tagName === 'BUTTON',
+    option: element.closest('.options') !== null,
+    free: hasFree.value,
+    onFree: onFree.value,
+  });
+  if (action === null) return;
+  event.preventDefault();
+  if (action === 'ignore') return;
+  if (action === 'write') {
+    entered = key;
+    write();
+  } else if (action === 'choose') pick(active.value);
+  else if ('step' in action) move(action.step);
+  else if (action.row < rows.value.length) select(action.row);
+}
+
+function focused(event: FocusEvent): void {
+  writing.value = isTextField(event.target as Element);
 }
 
 defineExpose({ focus });
@@ -263,7 +323,9 @@ defineExpose({ focus });
     :data-item="item.id"
     :data-type="item.type"
     @keydown="keydown"
-    @keydown.capture="page"
+    @keydown.capture="capture"
+    @focusin="focused"
+    @focusout="writing = false"
   >
     <header>
       <span class="title"
@@ -320,6 +382,7 @@ defineExpose({ focus });
     <div ref="choices" class="choices" @scroll.capture="measureChoices">
       <QuestionForm
         v-if="form"
+        ref="questions"
         :questions="item.question!.questions"
         :options="item.options.filter((option) => option.role !== 'act')"
         :disabled="locked"
@@ -352,6 +415,7 @@ defineExpose({ focus });
               @update:model-value="(value) => writeField(ask.field, value)"
               :label="ask.label"
               :testid="`ask-${ask.field}`"
+              plain
               enter-submits
               enter-only
               @submit="sendAsked"
@@ -367,10 +431,10 @@ defineExpose({ focus });
         v-else
         ref="options"
         :rows="rows"
-        :active="active"
+        :active="onFree ? -1 : active"
         :disabled="locked"
         @pick="pick"
-        @select="(index) => (active = index)"
+        @select="selected"
       />
     </div>
 
@@ -378,15 +442,34 @@ defineExpose({ focus });
       {{ form ? 'More below' : `${below} more · ↓` }}
     </p>
 
-    <div v-if="item.freeText && !form && !asking" class="free">
-      <span aria-hidden="true">›</span>
+    <div
+      v-if="hasFree"
+      class="free"
+      :class="{ active: onFree }"
+      data-row
+      @focusin="onFree = true"
+      @click="write"
+    >
+      <button
+        ref="freeKey"
+        type="button"
+        data-enter
+        data-testid="item-free"
+        :tabindex="onFree ? 0 : -1"
+        :aria-current="onFree ? 'true' : undefined"
+        :aria-label="`Write: ${item.freeText}`"
+        aria-keyshortcuts="i"
+      >
+        i
+      </button>
       <TextEditor
         ref="field"
         v-model="written"
         :rows="1"
-        :label="item.freeText"
+        :label="item.freeText!"
         placeholder="or type your answer"
         testid="item-text-field"
+        plain
         enter-submits
         enter-only
         @submit="sendText"
@@ -404,8 +487,15 @@ defineExpose({ focus });
         Your text goes to the drafts when you move on.
       </template>
     </p>
-    <p class="hint">
-      <template v-if="form">Space to select · Enter to answer ·</template>
+    <p class="hint" data-testid="item-hint">
+      <template v-if="asking">Enter to send ·</template>
+      <template v-else-if="form">
+        <template v-if="writing">Enter to answer ·</template>
+        <template v-else>Space to select · Enter to answer · i to write ·</template>
+      </template>
+      <template v-else-if="writing">Enter to send · Shift+Enter for a new line ·</template>
+      <template v-else-if="onFree">Enter to write ·</template>
+      <template v-else-if="hasFree">Enter to select · i to write ·</template>
       <template v-else>Enter to select ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">
@@ -413,7 +503,10 @@ defineExpose({ focus });
         </button>
         ·
       </template>
-      Esc to go back
+      {{ ' ' }}
+      <template v-if="asking">Esc to the options</template>
+      <template v-else-if="writing">Esc to the choices</template>
+      <template v-else>Esc to go back</template>
     </p>
   </section>
 </template>
@@ -555,14 +648,19 @@ pre {
   padding: 5px 12px;
   border-radius: 8px;
 }
-.free:focus-within {
+.free.active {
   background: #33363e;
 }
-.dock:has(.free:focus-within) :deep(.options button.active) {
-  background: none;
+.free.active > button:focus-visible {
+  outline: none;
 }
-.free > span {
+.free > button {
+  flex: none;
   width: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
   color: var(--muted);
 }
 .free :deep(.cm-editor) {

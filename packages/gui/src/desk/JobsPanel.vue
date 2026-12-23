@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
 import { computed, ref } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
   activityLine,
@@ -85,11 +86,10 @@ function focus(): void {
 defineExpose({ focus });
 
 function move(event: KeyboardEvent): void {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-  if (!step) return;
+  const way = direction(event);
+  if (way !== 'up' && way !== 'down') return;
   const all = rows();
-  all[all.indexOf(event.target as HTMLElement) + step]?.focus();
+  all[all.indexOf(event.target as HTMLElement) + stepOf(way)]?.focus();
   event.preventDefault();
 }
 </script>

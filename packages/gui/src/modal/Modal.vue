@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { direction, isTyping, stepOf } from '../shell/commands.ts';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
@@ -104,6 +105,20 @@ function switchTo(type: ModalView['type']): void {
   if (view.value) props.modal.open({ ...view.value, type });
 }
 
+// The arrows scroll a reading by themselves.
+function scrollKey(event: KeyboardEvent): void {
+  const way = event.key.length === 1 ? direction(event) : null;
+  if ((way !== 'up' && way !== 'down') || event.defaultPrevented || isTyping(event.target)) return;
+  let box = event.target as HTMLElement | null;
+  while (box && !scrolls(box)) box = box.parentElement;
+  if (!box) return;
+  event.preventDefault();
+  box.scrollBy({ top: stepOf(way) * 40 });
+}
+
+const scrolls = (box: HTMLElement): boolean =>
+  box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY);
+
 function keydown(event: KeyboardEvent): void {
   // The browser's own save and open.
   if ((event.ctrlKey || event.metaKey) && ['s', 'o'].includes(event.key.toLowerCase())) {
@@ -111,6 +126,7 @@ function keydown(event: KeyboardEvent): void {
   }
   if (event.key !== 'Escape') {
     layer.value?.keydown?.(event);
+    scrollKey(event);
     return;
   }
   // A field that keeps its Esc, leaving a vim mode, marks it.

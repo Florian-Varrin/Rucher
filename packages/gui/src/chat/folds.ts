@@ -7,6 +7,7 @@ import {
   onUpdated,
   reactive,
 } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 import { focusComposer } from './focus.ts';
 
 export type FoldKind = 'thought' | 'tool' | 'call' | 'job' | 'reply' | 'event' | 'context';
@@ -95,9 +96,13 @@ export function lineKey(event: KeyboardEvent): void {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  const way = direction(event);
+  if (way === 'up' || way === 'down') {
     take();
-    selectLine(event.key === 'ArrowUp' ? -1 : 1);
+    selectLine(stepOf(way));
+  } else if (way) {
+    take();
+    if (line.getAttribute('aria-expanded') === String(way === 'left')) line.click();
   } else if (event.key === 'Escape') {
     take();
     leave(line);

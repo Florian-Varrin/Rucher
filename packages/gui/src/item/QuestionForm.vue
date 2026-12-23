@@ -2,6 +2,7 @@
 import type { PendingOption, PermissionQuestion } from '@rucher/protocol';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { permissionAnswers } from '../desk/permission.ts';
+import { direction, stepOf } from '../shell/commands.ts';
 
 // The harness's questions when one pick cannot answer them.
 const props = defineProps<{
@@ -37,11 +38,36 @@ function submit(): void {
   if (answers.value && !props.disabled) emit('answer', answers.value);
 }
 
+// The rows of the choices, without picking: Space picks.
+function move(event: KeyboardEvent): void {
+  const element = event.target as HTMLElement;
+  const way = element.matches('[data-choice]') ? direction(event) : null;
+  if (!way) return;
+  const rows = [...form.value!.querySelectorAll<HTMLElement>('[data-choice]')];
+  const at = rows.indexOf(element) + stepOf(way);
+  rows[(at + rows.length) % rows.length]!.focus();
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+// Not the focus: WebKit leaves it where it was on a click.
+function enter(event: Event): void {
+  (event.currentTarget as HTMLElement).parentElement!.querySelector('input')!.focus();
+}
+
+// The free answer of the question in focus, else of the first one.
+function write(): void {
+  const held = document.activeElement?.closest('fieldset');
+  (held ?? form.value)?.querySelector<HTMLElement>('.other input')?.focus();
+}
+
+defineExpose({ write });
+
 onMounted(() => void nextTick(() => form.value?.querySelector('input')?.focus()));
 </script>
 
 <template>
-  <form ref="form" data-testid="ask-form" @submit.prevent="submit">
+  <form ref="form" data-testid="ask-form" @submit.prevent="submit" @keydown="move">
     <div class="questions">
       <fieldset
         v-for="(question, index) in questions"
@@ -51,6 +77,7 @@ onMounted(() => void nextTick(() => form.value?.querySelector('input')?.focus())
         <legend>{{ question.header ? `${question.header} · ` : '' }}{{ question.text }}</legend>
         <label v-for="(option, at) in question.options" :key="option.label">
           <input
+            data-choice
             :type="question.multiSelect ? 'checkbox' : 'radio'"
             :name="`ask-${index}`"
             :checked="picks[index]?.includes(option.label) ?? false"
@@ -62,14 +89,25 @@ onMounted(() => void nextTick(() => form.value?.querySelector('input')?.focus())
             <span v-if="option.description" class="muted">· {{ option.description }}</span>
           </span>
         </label>
-        <input
-          :value="free[index] ?? ''"
-          @input="emit('write', index, ($event.target as HTMLInputElement).value)"
-          class="other"
-          :aria-label="`Other answer to: ${question.text}`"
-          placeholder="Other: your own answer"
-          :data-testid="`ask-other-${index + 1}`"
-        />
+        <div class="other" data-row>
+          <button
+            type="button"
+            data-enter
+            data-choice
+            :aria-label="`Write another answer to: ${question.text}`"
+            aria-keyshortcuts="i"
+            @click="enter"
+          >
+            i
+          </button>
+          <input
+            :value="free[index] ?? ''"
+            @input="emit('write', index, ($event.target as HTMLInputElement).value)"
+            :aria-label="`Other answer to: ${question.text}`"
+            placeholder="Other: your own answer"
+            :data-testid="`ask-other-${index + 1}`"
+          />
+        </div>
       </fieldset>
     </div>
     <div class="buttons">
@@ -118,9 +156,24 @@ label {
   padding: 3px 12px;
 }
 .other {
-  box-sizing: border-box;
-  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
   margin-top: 4px;
+  padding-left: 12px;
+}
+.other button {
+  flex: none;
+  width: 13px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.other input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
   padding: 3px 8px;
 }
 .muted {

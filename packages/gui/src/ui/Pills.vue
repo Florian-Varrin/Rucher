@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 
 const props = defineProps<{
   options: readonly string[];
@@ -16,10 +17,12 @@ function tabbable(option: string): boolean {
   return option === checked;
 }
 
-function move(event: KeyboardEvent, by: -1 | 1): void {
+function move(event: KeyboardEvent): void {
+  const way = event.shiftKey ? null : direction(event);
+  if (!way) return;
   const buttons = [...(group.value?.querySelectorAll<HTMLElement>('button') ?? [])];
   const index = buttons.indexOf(event.target as HTMLElement);
-  const next = (index + by + buttons.length) % buttons.length;
+  const next = (index + stepOf(way) + buttons.length) % buttons.length;
   buttons[next]?.focus();
   emit('update:modelValue', props.options[next]!);
   event.preventDefault();
@@ -38,10 +41,7 @@ function move(event: KeyboardEvent, by: -1 | 1): void {
       :class="{ on: modelValue === option }"
       :data-testid="testid ? `${testid}-${option}` : undefined"
       @click="emit('update:modelValue', option)"
-      @keydown.right.exact="move($event, 1)"
-      @keydown.down.exact="move($event, 1)"
-      @keydown.left.exact="move($event, -1)"
-      @keydown.up.exact="move($event, -1)"
+      @keydown="move"
     >
       {{ option }}
     </button>

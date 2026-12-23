@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { direction } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
@@ -188,11 +189,12 @@ function key(
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
   if (event.key !== 'c' && event.key !== 'a') confirm.value = null;
-  switch (event.key) {
-    case 'ArrowDown':
+  const way = direction(event);
+  switch (way ?? event.key) {
+    case 'down':
       focus(current + 1);
       break;
-    case 'ArrowUp':
+    case 'up':
       focus(current - 1);
       break;
     case 'Home':
@@ -201,10 +203,10 @@ function key(
     case 'End':
       focus(all.length - 1);
       break;
-    case 'ArrowRight':
+    case 'right':
       toggle?.(true);
       break;
-    case 'ArrowLeft':
+    case 'left':
       toggle?.(false);
       break;
     case 'Enter':

@@ -514,19 +514,22 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     editing: editing.value !== null,
   });
   if (!action || action === 'newline') return action;
+  // A letter that left the list would be followed by ones typed into the field.
+  const letter = event.key.length === 1;
   if (action === 'type') {
     pickedId.value = undefined;
     draftsOpen.value = false;
   } else if (action === 'submit') {
     void send();
   } else if (drafting) {
-    void draftKey(action);
+    void draftKey(action, letter);
   } else if (action === 'previous' || action === 'next') {
     pickedId.value =
       neighbour(
         queued.value.map((each) => each.id),
         picked.value?.id,
         action === 'previous' ? -1 : 1,
+        letter,
       ) ?? undefined;
   } else if (action === 'leave') {
     if (picked.value) pickedId.value = undefined;
@@ -538,12 +541,12 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
   return action;
 }
 
-async function draftKey(action: ComposerAction): Promise<void> {
+async function draftKey(action: ComposerAction, letter: boolean): Promise<void> {
   const ids = draftList.value.map((each) => each.id);
   const current = draftList.value.find((each) => each.id === draftPick.value);
   if (action === 'leave') draftsOpen.value = false;
   else if (action === 'previous' || action === 'next') {
-    const next = neighbour(ids, current?.id, action === 'previous' ? -1 : 1);
+    const next = neighbour(ids, current?.id, action === 'previous' ? -1 : 1, letter);
     if (next === null) draftsOpen.value = false;
     else draftPick.value = next;
   } else if (current && action === 'open') {
@@ -764,6 +767,9 @@ const addressee = computed(() => {
       </button>
     </li>
   </ul>
+  <p v-if="draftsOpen && draftList.length > 0" class="drafts-hint" data-testid="drafts-hint">
+    {{ empty ? 'j k to move · ' : '' }}Enter edits · Delete removes · Esc goes back
+  </p>
   <p class="sr" aria-live="polite" data-testid="draft-announced">{{ announcedDraft }}</p>
   <p v-if="editing" class="editing" role="status" data-testid="editing">
     Editing a queued message · Enter saves · Esc cancels
@@ -817,6 +823,7 @@ p {
 }
 .notice,
 .editing,
+.drafts-hint,
 .addressee {
   padding: 0 4px;
   font-size: var(--fs);
@@ -824,7 +831,8 @@ p {
 .notice {
   color: var(--danger);
 }
-.editing {
+.editing,
+.drafts-hint {
   color: var(--muted);
 }
 .addressee {

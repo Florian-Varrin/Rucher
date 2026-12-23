@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 import type { Workspaces } from './store.ts';
 
 const props = defineProps<{ workspaces: Workspaces }>();
@@ -45,8 +46,9 @@ onUnmounted(() => document.removeEventListener('pointerdown', onPointerDown));
 function onKey(event: KeyboardEvent, name: string): void {
   const order = props.workspaces.opened.value;
   const index = order.indexOf(name);
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    const next = order[index + (event.key === 'ArrowRight' ? 1 : -1)];
+  const way = direction(event);
+  if (way === 'left' || way === 'right') {
+    const next = order[index + stepOf(way)];
     if (!next) return;
     event.preventDefault();
     props.workspaces.activate(next);

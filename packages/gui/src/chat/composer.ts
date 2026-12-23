@@ -1,3 +1,5 @@
+import { direction } from '../shell/commands.ts';
+
 export type VimMode = 'insert' | 'normal' | 'visual' | 'replace';
 
 export type EscapeAction = 'vim' | 'leave';
@@ -60,7 +62,10 @@ export function composerAction(event: Key, state: KeyState): ComposerAction | nu
     return state.picking ? 'open' : 'submit';
   }
   const normal = state.vim === 'normal';
-  const up = event.key === 'ArrowUp' || (normal && event.key === 'k');
+  // Elsewhere a letter is text the person means to write.
+  const letters = normal || (state.picking && state.empty);
+  const way = event.key.length > 1 || letters ? direction(event) : null;
+  const up = way === 'up';
   if (event.shiftKey && !state.picking) return null;
   if (up && (state.picking || (state.empty && state.queued > 0))) return 'previous';
   if (event.key === 'Escape') {
@@ -68,14 +73,20 @@ export function composerAction(event: Key, state: KeyState): ComposerAction | nu
     return state.editing && (state.vim === null || normal) ? 'leave' : null;
   }
   if (!state.picking) return null;
-  if (event.key === 'ArrowDown' || (normal && event.key === 'j')) return 'next';
+  if (way === 'down') return 'next';
   if (event.key === 'Delete') return 'remove';
   return event.key.length === 1 ? 'type' : null;
 }
 
-// The row next to `current`: from none, the last one. Past the last row there is none.
-export function neighbour<T>(rows: readonly T[], current: T | undefined, delta: -1 | 1): T | null {
+// The row next to `current`: from none, the last one. Past the last row there is none, unless
+// `stays`.
+export function neighbour<T>(
+  rows: readonly T[],
+  current: T | undefined,
+  delta: -1 | 1,
+  stays = false,
+): T | null {
   const at = current === undefined ? -1 : rows.indexOf(current);
   if (at < 0) return delta === -1 ? (rows.at(-1) ?? null) : null;
-  return rows[Math.max(0, at + delta)] ?? null;
+  return rows[Math.max(0, at + delta)] ?? (stays ? current! : null);
 }

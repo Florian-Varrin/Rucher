@@ -30,10 +30,12 @@ const next = computed(() => {
 const hint = computed(() => {
   const picked = props.messages.find((message) => message.id === props.picked);
   if (!picked) return null;
-  if (!props.session || picked.label !== undefined) return 'Delete removes · Esc goes back';
+  if (!props.session || picked.label !== undefined) {
+    return 'j k to move · Delete removes · Esc goes back';
+  }
   return picked.state === 'forced'
-    ? 'Ctrl+Enter interrupts the turn · Delete removes · Esc goes back'
-    : 'Enter edits · Delete removes · Ctrl+Enter sends now · Esc goes back';
+    ? 'j k to move · Ctrl+Enter interrupts the turn · Delete removes · Esc goes back'
+    : 'j k to move · Enter edits · Delete removes · Ctrl+Enter sends now · Esc goes back';
 });
 </script>
 

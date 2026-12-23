@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
@@ -177,17 +178,28 @@ function layerMark(layer: string): string {
 
 function listKey(event: KeyboardEvent): void {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-  const last = choices.value.length - 1;
-  const next = {
-    ArrowDown: moveActive(active.value, 1, choices.value.length),
-    ArrowUp: moveActive(active.value, -1, choices.value.length),
-    Home: 0,
-    End: last,
-  }[event.key];
+  const way = direction(event);
+  const next =
+    way === 'up' || way === 'down'
+      ? moveActive(active.value, stepOf(way), choices.value.length)
+      : { Home: 0, End: choices.value.length - 1 }[event.key];
   if (next === undefined) return;
   event.preventDefault();
   form.pick = choices.value[next]?.name ?? '';
   void nextTick(() => list.value?.children[next]?.scrollIntoView({ block: 'nearest' }));
+}
+
+// The arrows move a radio group by themselves.
+function radioKey(event: KeyboardEvent): void {
+  const way = event.key.length === 1 ? direction(event) : null;
+  if (!way) return;
+  const group = event.currentTarget as HTMLElement;
+  const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]:enabled')];
+  const at = radios.indexOf(event.target as HTMLInputElement);
+  const next = radios[(at + stepOf(way) + radios.length) % radios.length];
+  event.preventDefault();
+  next?.focus();
+  next?.click();
 }
 
 function typing(target: EventTarget | null): boolean {
@@ -388,7 +400,7 @@ function key(event: KeyboardEvent): void {
               @input="launcher.setName(($event.target as HTMLInputElement).value)"
             />
           </label>
-          <div class="field" role="radiogroup" aria-label="Context">
+          <div class="field" role="radiogroup" aria-label="Context" @keydown="radioKey">
             <span>Context</span>
             <label v-for="mode in ['fork', 'cold'] as const" :key="mode" class="inline">
               <input
