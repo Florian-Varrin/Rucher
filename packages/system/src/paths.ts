@@ -80,6 +80,18 @@ export function reportsDirectory(workspace: RunDirectoryOwner): string {
   return join(workspace.runDirectory, 'reports');
 }
 
+export function notesDirectory(workspace: RunDirectoryOwner): string {
+  return join(workspace.runDirectory, 'notes');
+}
+
+export function notesPath(
+  workspace: RunDirectoryOwner,
+  agentName: string,
+  agentId: number,
+): string {
+  return join(notesDirectory(workspace), `${agentName}-${agentId}.md`);
+}
+
 export function sandboxesDirectory(workspace: RunDirectoryOwner): string {
   return join(workspace.runDirectory, 'sandboxes');
 }

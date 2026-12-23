@@ -7,7 +7,7 @@ import {
   workspaceInterfaces,
 } from './workspace/workspace.ts';
 import { interfaceById } from './harnesses/registry.ts';
-import { reportsDirectory } from '@rucher/system';
+import { notesDirectory, reportsDirectory } from '@rucher/system';
 
 export interface RenderResult {
   runDirectory: string;
@@ -28,6 +28,7 @@ export function renderRunDirectory(
 ): RenderResult {
   mkdirSync(workspace.runDirectory, { recursive: true });
   mkdirSync(reportsDirectory(workspace), { recursive: true });
+  mkdirSync(notesDirectory(workspace), { recursive: true });
   const result: RenderResult = {
     runDirectory: workspace.runDirectory,
     written: [],

@@ -19,7 +19,7 @@ export const SERVER_RULES = `- The human handles results one at a time, in the o
 export const SERVER_AGENT_RULES = `- You are an agent of a Rucher server session: the human follows your status in Carnet, through the server.
 - Write your report to the path your first message names, not to a scratchpad: the server keeps it there.
 - \`agent_update\` at meaningful progress, \`agent_done\` as your last tool action, then one line that carries no results.
-- Writes outside your workspace and report are refused.`;
+- Writes outside your workspace, report and notes are refused.`;
 
 export const CODE_RULES = {
   core: `- Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.`,

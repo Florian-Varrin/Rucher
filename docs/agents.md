@@ -150,13 +150,17 @@ When an agent can't go on until another one is done, the main agent marks it `bl
 
 Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>-<id>.md`, outside the repos and never committed; the id keeps a reused name from overwriting an earlier report. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's previous report is kept beside it as `<name>-<id>.<kind>.md`, after the kind it had, like `<name>-<id>.plan.md`. Every report ends with a `## Learnings` section, the candidate learnings the main agent sorts (see [memory.md](memory.md)).
 
+## Notes
+
+A read-only agent of a workspace (plan, research, review, free by default, custom kinds alike) also keeps working notes, in `<run directory>/notes/<name>-<id>.md`, named in the `## Notes` section of its brief. They hold what would be lost to a compaction: findings, decisions, rejected options, open questions and what is left to do. It is the one file, besides its report, that the guard lets such an agent write, and no agent may write another's. A worktree agent is told of none, but one promoted in place keeps the notes it had.
+
 ## The guard
 
 A `PreToolUse` hook enforces each agent's `access`, read from the definition kept on it, on its own tool calls. With a list of accesses, the first applies, and `worktree` when the agent started with a worktree:
 
 | Access                             | Edit, Write, NotebookEdit                                                                        | Bash                                                                         |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| read-only (research, plan, review) | only under Claude Code's per-user temporary folder, where scratchpads live                       | refused on `git commit`, `git push` and `git stash`                          |
+| read-only (research, plan, review) | only its own notes file and Claude Code's per-user temporary folder, where scratchpads live      | refused on `git commit`, `git push` and `git stash`                          |
 | read-only with a sandbox           | also in its sandbox                                                                              | `git commit` and `git stash` pass in the sandbox only; `git push` is refused |
 | worktree (implement)               | only in its worktree and the temporary folder; a cold one with no row, only the temporary folder | refused on `git commit`, `git push` and `git stash`                          |
 | the main agent, an unknown agent   | untouched                                                                                        | untouched                                                                    |

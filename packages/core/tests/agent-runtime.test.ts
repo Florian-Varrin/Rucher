@@ -1,5 +1,5 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
-import { reportPath, sandboxesDirectory } from '@rucher/system';
+import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -135,9 +135,10 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start).toMatchObject({
     cwd: carnet.workspace!.runDirectory,
     access: 'read-only',
-    roots: [report],
+    roots: [report, notesPath(carnet.workspace!, 'expiry', agent.id)],
     reportPath: report,
   });
+  expect(start.firstMessage()).toContain('## Notes');
   expect(start.forkOf).toBeUndefined();
   expect(start.dirs).toEqual(carnet.workspace!.repos.map((entry) => entry.path));
   expect(carnet.events.read(session).at(-1)).toMatchObject({ type: 'briefed', agent: 'expiry' });

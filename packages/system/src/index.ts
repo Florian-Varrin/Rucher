@@ -1,6 +1,12 @@
 export { editorCommand, openInEditor } from './editor.ts';
 export { readFile, removeFile, writeFileAtomic } from './files.ts';
-export { expandHome, realPath, removeInside, strictlyInside } from './folders.ts';
+export {
+  expandHome,
+  plainFileOrAbsent,
+  realPath,
+  removeInside,
+  strictlyInside,
+} from './folders.ts';
 export { findGitTrees, type GitTree, type GitTreeKind, repairWorktree } from './git-trees.ts';
 export {
   backupFolder,
@@ -8,6 +14,8 @@ export {
   corePromptPath,
   databasePath,
   defaultRunDirectory,
+  notesDirectory,
+  notesPath,
   promptsDirectory,
   reportPath,
   reportsDirectory,

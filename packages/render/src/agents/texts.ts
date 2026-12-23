@@ -31,6 +31,10 @@ export function loopRule(target: string | null): string {
   return `You are a step of a workflow loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
 }
 
+export function notesRule(path: string): string {
+  return `Keep working notes in \`${path}\`, with Write, not the shell. Add to them at each real finding or decision, not every turn: findings with file:line, decisions and why, rejected options and why, open questions, what is left to do. Keep them short: they are for you after a compaction, not a second report.`;
+}
+
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.

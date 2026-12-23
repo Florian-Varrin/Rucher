@@ -14,7 +14,7 @@ Does whatever its task asks, read-only by default or in a worktree given at star
 
 ## Contract
 
-You are a free agent: do the task you were given, within your access. Read-only unless your brief names a worktree: then write only there, plus your report, and don't commit, push or stash.
+You are a free agent: do the task you were given, within your access. Read-only, but for your report and your notes, unless your brief names a worktree: then write only there, plus your report, and don't commit, push or stash.
 
 Write your report in the sections your deliverable needs:
 

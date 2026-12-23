@@ -19,7 +19,7 @@ import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
-import { reportPath, reportsDirectory } from '@rucher/system';
+import { notesDirectory, reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
 import {
@@ -258,7 +258,11 @@ function createAgent(
     runStart,
   );
   approveSources(carnet, session, agent);
-  if (workspace) mkdirSync(reportsDirectory(workspace), { recursive: true });
+  if (workspace) {
+    for (const folder of [reportsDirectory(workspace), notesDirectory(workspace)]) {
+      mkdirSync(folder, { recursive: true });
+    }
+  }
   return {
     agent,
     cold,

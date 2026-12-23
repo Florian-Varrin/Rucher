@@ -10,6 +10,7 @@ import {
 } from '../guard.ts';
 import type { HarnessToolPayload } from '../harnesses/registry.ts';
 import { launchVerdict } from '../launch.ts';
+import { agentNotes } from '../notes.ts';
 
 export function handleToolUse(carnet: Carnet, payload: HarnessToolPayload): void {
   // The turn tracks the main conversation; a subagent's context is not it.
@@ -76,6 +77,7 @@ export function subagentVerdict(
     }
     return ALLOW;
   }
+  const notes = agent && carnet.workspace && agentNotes(carnet.workspace, agent);
   return checkToolCall(
     access,
     {
@@ -88,7 +90,8 @@ export function subagentVerdict(
       label: `the ${kind} contract`,
       worktree: agent?.worktree,
       sandbox: agent?.sandbox,
-      scratchRoots,
+      notes: notes ?? undefined,
+      scratchRoots: notes ? [...scratchRoots, notes] : scratchRoots,
       unpaired: !agent,
     },
   );

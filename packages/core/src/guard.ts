@@ -27,6 +27,8 @@ export interface CallContext {
   worktree?: string | null | undefined;
   // A read-only agent's throwaway folder, where it may write, install and commit.
   sandbox?: string | null | undefined;
+  // The agent's notes file, to name in a deny reason; being writable comes from scratchRoots.
+  notes?: string | undefined;
   // Claude Code's per-user temporary folders, where agents write their reports.
   scratchRoots: string[];
   // A cold implement has no Carnet row. A paired implement with no worktree works in the main repo.
@@ -121,12 +123,18 @@ function fileToolVerdict(access: Access, call: ToolCall, ctx: CallContext): Verd
     );
   }
   if (call.filePath && writable(absolute(call.filePath, call.cwd), ctx)) return ALLOW;
+  const notes = ctx.notes ? ` and your notes ${ctx.notes}` : '';
   return ctx.sandbox
     ? deny(
         'write-outside-sandbox',
-        `${ctx.label} limits writes to its sandbox ${ctx.sandbox} and the scratchpad`,
+        ctx.notes
+          ? `${ctx.label} limits writes to its sandbox ${ctx.sandbox}, the scratchpad${notes}`
+          : `${ctx.label} limits writes to its sandbox ${ctx.sandbox} and the scratchpad`,
       )
-    : deny('write-read-only', `${ctx.label} is read-only: write only the report in the scratchpad`);
+    : deny(
+        'write-read-only',
+        `${ctx.label} is read-only: write only the report in the scratchpad${notes}`,
+      );
 }
 
 // Only exact checks: file paths and git publishing. Other shell writes are left to the contract,

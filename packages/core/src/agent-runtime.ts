@@ -19,6 +19,7 @@ import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
+import { agentNotes } from './notes.ts';
 import { agentResources } from './resources.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
@@ -142,10 +143,11 @@ export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
   const report = reportPath(workspace, agent.name, agent.id);
   const place = agent.worktree ?? agent.sandbox;
+  const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
     cwd: place ?? workspace.runDirectory,
-    roots: [...(place ? [place] : []), report],
+    roots: [...(place ? [place] : []), report, ...(notes ? [notes] : [])],
     reportPath: report,
   };
 }
@@ -164,7 +166,12 @@ export function agentCallContext(
       label: `the ${agent.kind} contract`,
       worktree: agent.worktree,
       sandbox: agent.sandbox,
-      scratchRoots: [fence.reportPath, ...scratchRoots(carnet.env)],
+      notes: carnet.workspace ? agentNotes(carnet.workspace, agent) : undefined,
+      // Every root but the worktree and sandbox is a file of the agent's own.
+      scratchRoots: [
+        ...fence.roots.filter((root) => root !== agent.worktree && root !== agent.sandbox),
+        ...scratchRoots(carnet.env),
+      ],
       roots: fence.roots,
     },
   };

@@ -12,7 +12,7 @@ export const BUILT_IN_KINDS: readonly BuiltInKind[] = [
       supervisor: ['read'],
       then: ['inject', 'promote plan', 'promote implement'],
     },
-    contract: `You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
+    contract: `You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit or NotebookEdit, no Write except your report in the scratchpad and your notes, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -35,7 +35,7 @@ End with \`agent_done\` (your name, the report path) as your last tool action, t
       supervisor: ['question', 'plan'],
       then: ['waves', 'promote implement'],
     },
-    contract: `You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
+    contract: `You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad and your notes, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -100,7 +100,7 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
         'none',
       ],
     },
-    contract: `You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with \`git -C <worktree> diff <base>\` for an agent, or \`git diff\` / \`git diff <range>\` in the main repo. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
+    contract: `You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with \`git -C <worktree> diff <base>\` for an agent, or \`git diff\` / \`git diff <range>\` in the main repo. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad and your notes, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -121,7 +121,7 @@ End with \`agent_done\` (your name, the report path, \`findings\`) as your last 
       produces: { declared: 'all' },
       deliver: { level: 'apply', target: 'main' },
     },
-    contract: `You are a free agent: do the task you were given, within your access. Read-only unless your brief names a worktree: then write only there, plus your report, and don't commit, push or stash.
+    contract: `You are a free agent: do the task you were given, within your access. Read-only, but for your report and your notes, unless your brief names a worktree: then write only there, plus your report, and don't commit, push or stash.
 
 Write your report in the sections your deliverable needs:
 

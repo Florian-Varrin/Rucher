@@ -62,6 +62,7 @@ export interface MergePlan {
   reposRenamed: [string, string][];
   settingsConflicts: string[];
   reports: FileMove[];
+  notes: FileMove[];
   sandboxes: FileMove[];
   trees: TreeMove[];
   files: FileMove[];
@@ -164,9 +165,9 @@ function reportMoves(from: Workspace, into: Workspace): FileMove[] {
   });
 }
 
-function sandboxMoves(from: Workspace, into: Workspace): FileMove[] {
-  const source = join(from.runDirectory, 'sandboxes');
-  const target = join(into.runDirectory, 'sandboxes');
+function folderMoves(folder: string, from: Workspace, into: Workspace): FileMove[] {
+  const source = join(from.runDirectory, folder);
+  const target = join(into.runDirectory, folder);
   return entries(source).map((name) => ({
     from: join(source, name),
     to: join(target, existsSync(join(target, name)) ? `${from.name}-${name}` : name),
@@ -178,7 +179,7 @@ function generated(path: string): boolean {
   return readFileSync(path, 'utf8').includes(GENERATED_MARKER);
 }
 
-const OWN_FOLDERS = ['reports', 'sandboxes'];
+const OWN_FOLDERS = ['reports', 'notes', 'sandboxes'];
 
 // A git tree keeps its place (where worktrees are looked for), with the from- prefix if taken.
 function treeMoves(db: DatabaseSync, from: Workspace, into: Workspace): TreeMove[] {
@@ -251,7 +252,8 @@ export function planWorkspaceMerge(
     reposRenamed: repos.renamed,
     settingsConflicts: conflicts(settingsOf(readFile(into)), settingsOf(readFile(from))),
     reports: reportMoves(from, into),
-    sandboxes: sandboxMoves(from, into),
+    notes: folderMoves('notes', from, into),
+    sandboxes: folderMoves('sandboxes', from, into),
     trees,
     files: fileMoves(from, into, trees),
     instructions,
@@ -381,7 +383,7 @@ export function mergeWorkspaces(
       mkdirSync(dirname(tree.to), { recursive: true });
       moveWithTrees(undo, { from: tree.path, to: tree.to }, [tree]);
     }
-    for (const move of [...plan.reports, ...plan.sandboxes, ...plan.files]) {
+    for (const move of [...plan.reports, ...plan.notes, ...plan.sandboxes, ...plan.files]) {
       mkdirSync(dirname(move.to), { recursive: true });
       moveTracked(undo, move);
     }

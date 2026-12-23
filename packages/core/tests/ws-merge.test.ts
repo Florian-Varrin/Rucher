@@ -68,6 +68,9 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
     sandbox: 'sandboxes/spike',
   });
   writeFileSync(join(workspace.runDirectory, 'notes.txt'), `${name} notes\n`);
+  const notes = join(workspace.runDirectory, 'notes');
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, `${name}-1.md`), `${name} working notes\n`);
   const project = claudeProjectFolder(workspace.runDirectory, env);
   mkdirSync(join(project, 'memory'), { recursive: true });
   writeFileSync(join(project, `${session}.jsonl`), '{}\n');
@@ -137,6 +140,9 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
     { report_path: null, sandbox: join(store.runDirectory, 'sandboxes', 'shop-spike') },
   ]);
   expect(existsSync(join(store.runDirectory, 'sandboxes', 'shop-spike'))).toBe(true);
+  expect(readFileSync(join(store.runDirectory, 'notes', 'shop-1.md'), 'utf8')).toBe(
+    'shop working notes\n',
+  );
   expect(rows(carnet, `SELECT path FROM reference_docs WHERE session = '${FROM_SESSION}'`)).toEqual(
     [{ path: join(reports, 'shop-cache.md') }],
   );

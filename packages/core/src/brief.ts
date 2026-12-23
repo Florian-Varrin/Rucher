@@ -18,6 +18,8 @@ import { extractSection, keptReportPath, keptReports, readReport } from './repor
 import { builtInKind } from '@rucher/config';
 import { agentTag } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
+import type { RunDirectoryOwner } from '@rucher/system';
+import { agentNotes } from './notes.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -48,6 +50,8 @@ export interface Brief {
   task: string | null;
   mission: string | null;
   contract?: string | undefined;
+  // Where a read-only agent of a workspace keeps what must survive a compaction.
+  notesPath?: string | undefined;
   // A cold agent's own contract, when its definition holds another one.
   replacesDefinition?: boolean | undefined;
   // The agent is a loop step of its workflow run, looping with this target.
@@ -247,7 +251,13 @@ function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
   ];
 }
 
-export function buildBrief(ctx: Ctx, agentId: number): Brief {
+function notesOf(agent: Agent, workspace: RunDirectoryOwner | undefined): Pick<Brief, 'notesPath'> {
+  if (!workspace || agentAccess(agent) !== 'read-only') return {};
+  const notesPath = agentNotes(workspace, agent);
+  return notesPath ? { notesPath } : {};
+}
+
+export function buildBrief(ctx: Ctx, agentId: number, workspace?: RunDirectoryOwner): Brief {
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
@@ -283,6 +293,7 @@ export function buildBrief(ctx: Ctx, agentId: number): Brief {
     mission: agent.mission,
     ...contractOf(agent),
     ...loopOf(ctx, agent),
+    ...notesOf(agent, workspace),
     parts,
   };
 }

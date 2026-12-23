@@ -7,7 +7,7 @@ import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { ENVIRONMENT_RULE, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
+import { ENVIRONMENT_RULE, notesRule, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -542,6 +542,12 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       ENVIRONMENT_RULE,
       '',
       RESOURCES_RULE,
+      '',
+      '## Notes',
+      '',
+      notesRule(
+        join(root, 'notes', `hook-check-${carnet.agents.require(SESSION, 'hook-check').id}.md`),
+      ),
       '',
       '## Target hook',
       '',
