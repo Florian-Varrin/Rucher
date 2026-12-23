@@ -18,6 +18,7 @@ import { formatTokens } from '../usage.ts';
 import { renderReportHeader } from '../status/render.ts';
 import { type RunStep, runLabel } from './run-step.ts';
 import { promotingText } from './next-steps.ts';
+import { compactionsText } from './compaction.ts';
 
 // Said once for every kind: a workaround would hand in a wrong result as a good one.
 export const ENVIRONMENT_RULE =
@@ -318,6 +319,8 @@ export type ReportSummary = Omit<ReportSummaryData, 'agent' | 'step'> & {
 // A preview before the kind's action, so the main agent never reads a whole report into its context.
 export function renderReportSummary(summary: ReportSummary): string {
   const lines = [renderReportHeader(summary.agent)];
+  const compacted = compactionsText(summary.agent.compactions);
+  if (compacted) lines.push(compacted);
   if (summary.step) lines.push(runLabel(summary.step));
   if (summary.blocked) lines.push(...block('Blocked', summary.blocked));
   if (summary.report) {

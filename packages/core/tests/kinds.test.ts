@@ -823,6 +823,18 @@ test('agent_report summarises a research and inject echo false only confirms', a
   expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('review');
 });
 
+test('agent_report says how often the agent was compacted, under its header', async () => {
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  await call('agent_done', { name: 'auth', report_path: report('auth', '# auth\n') });
+  const lines = async () => (await call('agent_report', { name: 'auth' })).text.split('\n');
+  expect((await lines()).some((line) => line.startsWith('compacted'))).toBe(false);
+  const agent = carnet.agents.require(SESSION, 'auth');
+  carnet.events.compacted(agent, [{ uuid: 'a' }]);
+  expect((await lines())[1]).toBe('compacted once');
+  carnet.events.compacted(agent, [{ uuid: 'b' }, { uuid: 'c' }]);
+  expect((await lines())[1]).toBe('compacted 3 times');
+});
+
 test('extractSection skips a heading inside a code fence', () => {
   const markdown =
     '## Plan\n\n### 1. Doc\n\n```\n## Understanding\n```\n\n### 2. Tool\n\n## Learnings\n\nnone';

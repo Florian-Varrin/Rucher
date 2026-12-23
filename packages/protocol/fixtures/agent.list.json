@@ -40,7 +40,9 @@
           "actionText": null,
           "runTag": null,
           "job": null,
-          "contextTokens": null
+          "contextTokens": null,
+          "compactions": 3,
+          "compactionsText": "compacted 3 times"
         },
         {
           "id": 13,
@@ -70,7 +72,9 @@
           "actionText": null,
           "runTag": null,
           "job": null,
-          "contextTokens": null
+          "contextTokens": null,
+          "compactions": 1,
+          "compactionsText": "compacted once"
         },
         {
           "id": 14,

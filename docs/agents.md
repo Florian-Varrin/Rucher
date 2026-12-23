@@ -159,6 +159,8 @@ After a compaction, manual or automatic, an agent is told what to reread before 
 
 Each compaction of an agent is recorded once, as a `compacted` event, which `rucher log` leaves out. The server records it as it happens. In a terminal session the plugin's hooks read it from the subagent's transcript, after its next tool call or, at the latest, when it stops.
 
+Once an agent has been compacted, the count shows as `compacted once` or `compacted 3 times` where you read or decide: in the `agent_report` summary, on the first line `rucher report <name>` prints, and in the app on the agent's row and in its report. A compacted agent may have lost details, so its report deserves a closer look. Nothing shows at zero, and no action, option or order depends on it.
+
 On the server, an agent whose context passes [`context.compactAbove`](config.md) percent of its compaction threshold is told, with the result of a tool call, to bring its notes up to date and go on. It is told once, and again only after a compaction; no message is sent and no turn opened. The server answers from the last context it read and reads it again behind the call, at most every 30 seconds, so the text comes a tool call or more after the threshold. A worktree agent is told nothing, but the warning is recorded for it too, as a `context_warned` event, which `rucher log` leaves out. Nothing is said or recorded while auto-compaction is off. Terminal sessions give no such warning.
 
 ## The guard

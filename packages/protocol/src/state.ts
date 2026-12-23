@@ -76,6 +76,9 @@ export const AgentViewSchema = z.object({
   doing: z.string().nullable().optional(),
   job: z.number().int().positive().nullable(),
   contextTokens: count.nullable(),
+  // How often its conversation was compacted, and the same as a line; null at zero.
+  compactions: count.optional(),
+  compactionsText: z.string().nullable().optional(),
 });
 
 export const AttachableSchema = z.object({

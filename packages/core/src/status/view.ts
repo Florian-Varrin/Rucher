@@ -10,6 +10,7 @@ import type { Attachable, PendingItem, SessionCan, SessionHolder } from '@rucher
 import {
   agentAction,
   agentDoing,
+  compactionsText,
   runLongTag,
   runTag,
   sessionTitle,
@@ -29,6 +30,7 @@ export type EnrichedAgentView = AgentView & {
   runLabel: string | null;
   doing: string;
   contextTokens: number | null;
+  compactionsText: string | null;
 };
 
 export type EnrichedProposalView = LaunchProposalView & { label: string };
@@ -162,6 +164,7 @@ export function enrichAgent(
     runLabel: runLongTag(agent),
     doing: agentDoing(agent),
     contextTokens: contextTokens?.(agent.id) ?? null,
+    compactionsText: compactionsText(agent.compactions),
   };
 }
 

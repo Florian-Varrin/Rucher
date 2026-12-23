@@ -189,6 +189,17 @@ test('a context warning is recorded once until the next compaction, and left out
   ]);
 });
 
+test("a view carries each agent's compaction count, closed ones included", () => {
+  const { carnet } = withSession();
+  const dig = carnet.agents.start(SESSION, { name: 'dig', task: 'Dig', kind: 'research' });
+  const map = carnet.agents.start(SESSION, { name: 'map', task: 'Map', kind: 'research' });
+  carnet.events.compacted(dig, [{ uuid: 'a' }, { uuid: 'b' }]);
+  carnet.agents.drop(SESSION, 'dig');
+  const views = carnet.status.agents(SESSION, [carnet.agents.byId(dig.id)!, map]);
+  expect(views.map((view) => view.compactions)).toEqual([2, 0]);
+  expect(carnet.status.agent(map).compactionsText).toBeNull();
+});
+
 test('events.read returns the last N in chronological order', () => {
   const { carnet } = withSession();
   for (let index = 0; index < 5; index++)

@@ -331,6 +331,21 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(html).toContain('data-testid="finished-old-plan"');
 });
 
+test("an agent row says how often it was compacted, and nothing when it wasn't", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  Object.assign(agent, { compactions: 3, compactionsText: 'compacted 3 times' });
+  const compacted = await renderPanel(desk);
+  Object.assign(agent, { compactions: 0, compactionsText: null });
+  const never = await renderPanel(desk);
+  desk.stop();
+  const testid = `data-testid="compactions-${agent.name}"`;
+  expect(compacted).toMatch(new RegExp(`${testid}[^>]*>compacted 3 times<`));
+  expect(compacted).toContain(`, ${agent.status}, compacted 3 times`);
+  expect(never).not.toContain(testid);
+});
+
 test('agents no job lists are kept under their own group', () => {
   const agents = [{ name: 'a' }, { name: 'b' }] as never;
   const job = { id: 4, title: 'Cache', agents: ['b'], finished: [] } as never;

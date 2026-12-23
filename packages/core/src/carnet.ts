@@ -257,6 +257,7 @@ import { renderSections, renderStatus } from '@rucher/render';
 import { enrichAgent } from './status/view.ts';
 import {
   agentView,
+  agentViews,
   heldTargets,
   sessionView,
   statusView,
@@ -1164,6 +1165,7 @@ export class Carnet {
     session: (session: Session, kind?: string) =>
       sessionView(this.ctx, session, kind, this.ageThresholds()),
     agent: (agent: Agent) => enrichAgent(agentView(this.ctx, agent)),
+    agents: (session: string, agents: readonly Agent[]) => agentViews(this.ctx, session, agents),
     held: (session: string) => heldTargets(this.ctx, session),
     waitingCount: (session: Session) => waitingCount(this.ctx, session),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),

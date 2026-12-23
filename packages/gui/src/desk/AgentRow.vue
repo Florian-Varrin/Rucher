@@ -31,7 +31,9 @@ const tag = computed(() => {
       type="button"
       class="row agent"
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
-      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${unread ? ', unread' : ''}`"
+      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${
+        agent.compactionsText ? `, ${agent.compactionsText}` : ''
+      }${unread ? ', unread' : ''}`"
       :title="title"
       @click="emit('open')"
     >
@@ -52,6 +54,12 @@ const tag = computed(() => {
         <span class="tag"
           ><span class="head">{{ tag.head }}</span
           ><span class="tail">{{ tag.tail }}</span></span
+        >
+        <span
+          v-if="agent.compactionsText"
+          class="compactions"
+          :data-testid="`compactions-${agent.name}`"
+          >{{ agent.compactionsText }}</span
         >
         <span
           v-if="context"
@@ -136,13 +144,14 @@ const tag = computed(() => {
   color: var(--accent);
 }
 .second {
-  gap: 8px;
+  flex-wrap: wrap;
+  column-gap: 8px;
   padding-left: 26px;
   font-size: var(--fs);
   color: var(--muted);
 }
 .tag {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   min-width: 0;
   white-space: nowrap;
@@ -155,6 +164,7 @@ const tag = computed(() => {
 .tail {
   flex: none;
 }
+.compactions,
 .context {
   flex: none;
 }

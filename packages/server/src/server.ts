@@ -782,9 +782,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const efforts = runners.observedEfforts;
       return {
         agents: (params.all
-          ? carnet.agents
-              .list(session.id, { includeClosed: true })
-              .map((agent) => enrichAgent(carnet.status.agent(agent), undefined, efforts))
+          ? carnet.status
+              .agents(session.id, carnet.agents.list(session.id, { includeClosed: true }))
+              .map((agent) => enrichAgent(agent, undefined, efforts))
           : carnet.status
               .session(session)
               .agents.map((agent) => enrichAgent(agent, (id) => runners.contextTokens(id), efforts))

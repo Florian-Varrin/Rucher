@@ -227,6 +227,18 @@ export function logContextWarning(
   return true;
 }
 
+/** By agent id, for a session's agents; one never compacted has no entry. */
+export function compactionCounts(ctx: Ctx, session: string): Map<number, number> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT agent_id, COUNT(*) AS count FROM events
+       WHERE type = 'compacted' AND agent_id IN (SELECT id FROM agents WHERE session = ?)
+       GROUP BY agent_id`,
+    )
+    .all(session) as { agent_id: number; count: number }[];
+  return new Map(rows.map((row) => [Number(row.agent_id), Number(row.count)]));
+}
+
 /** The last plan version an agent was sent, 0 when none. */
 export function sentPlanVersion(ctx: Ctx, agentId: number): number {
   const row = ctx.db

@@ -94,6 +94,13 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
   }
 
   const plan = agentView(PLAN, 'plan', 'answer', 'answer');
+  Object.assign(plan, {
+    runTag: 'cc·fork·opus·medium',
+    runLabel: 'claude·fork·opus·medium',
+    contextTokens: 312_000,
+    compactions: 3,
+    compactionsText: 'compacted 3 times',
+  });
   const review = agentView(REVIEW, 'review', 'review', 'triage');
   review.target = IMPLEMENT;
   const implement = agentView(IMPLEMENT, 'implement', 'running', 'running');
