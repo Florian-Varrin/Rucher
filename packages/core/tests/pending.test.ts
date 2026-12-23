@@ -67,6 +67,14 @@ test('a session the server does not run offers only what Carnet completes alone'
   expect(carnet.agents.require(SESSION, 'digest').status).toBe('closed');
 });
 
+test('a context warning adds nothing to what waits on the user', () => {
+  const { carnet } = withSession();
+  const dig = carnet.agents.start(SESSION, { name: 'dig', task: 't', kind: 'research' });
+  const before = pendingItems(carnet, SESSION, []);
+  carnet.events.contextWarned(dig);
+  expect(pendingItems(carnet, SESSION, [])).toEqual(before);
+});
+
 test('a waiting plan asks one line and notes its excerpt, code kept as written', () => {
   const { carnet, root } = withSession();
   carnet.agents.create(SESSION, { name: 'ttl', task: 't', kind: 'plan' });

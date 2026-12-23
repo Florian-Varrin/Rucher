@@ -346,6 +346,25 @@ test("an agent row says how often it was compacted, and nothing when it wasn't",
   expect(never).not.toContain(testid);
 });
 
+test('an agent row colours the context and names the hint, outside what waits on the user', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  const hint = 'Consider splitting redis-client';
+  Object.assign(agent, { contextTokens: 340_000, contextHint: null });
+  const plain = await renderPanel(desk);
+  Object.assign(agent, { contextHint: hint });
+  const warned = await renderPanel(desk);
+  desk.stop();
+  expect(plain).not.toContain(hint);
+  expect(warned).toMatch(
+    new RegExp(`class="warn context"[^>]*data-testid="context-${agent.name}" title="${hint}"`),
+  );
+  expect(warned).toMatch(new RegExp(`aria-label="Agent ${agent.name},[^"]*, ${hint}"`));
+  // The label and the tooltip of its own row, and nowhere else.
+  expect(warned.split(hint)).toHaveLength(3);
+});
+
 test('agents no job lists are kept under their own group', () => {
   const agents = [{ name: 'a' }, { name: 'b' }] as never;
   const job = { id: 4, title: 'Cache', agents: ['b'], finished: [] } as never;

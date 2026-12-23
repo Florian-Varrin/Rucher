@@ -33,7 +33,7 @@ const tag = computed(() => {
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${
         agent.compactionsText ? `, ${agent.compactionsText}` : ''
-      }${unread ? ', unread' : ''}`"
+      }${agent.contextHint ? `, ${agent.contextHint}` : ''}${unread ? ', unread' : ''}`"
       :title="title"
       @click="emit('open')"
     >
@@ -64,8 +64,9 @@ const tag = computed(() => {
         <span
           v-if="context"
           class="context"
-          :class="{ warn: warning }"
+          :class="{ warn: warning || agent.contextHint }"
           :data-testid="`context-${agent.name}`"
+          :title="agent.contextHint ?? undefined"
           >{{ context }}</span
         >
       </span>

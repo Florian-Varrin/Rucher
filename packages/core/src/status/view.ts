@@ -11,6 +11,7 @@ import {
   agentAction,
   agentDoing,
   compactionsText,
+  contextHint,
   runLongTag,
   runTag,
   sessionTitle,
@@ -31,6 +32,7 @@ export type EnrichedAgentView = AgentView & {
   doing: string;
   contextTokens: number | null;
   compactionsText: string | null;
+  contextHint: string | null;
 };
 
 export type EnrichedProposalView = LaunchProposalView & { label: string };
@@ -165,6 +167,7 @@ export function enrichAgent(
     doing: agentDoing(agent),
     contextTokens: contextTokens?.(agent.id) ?? null,
     compactionsText: compactionsText(agent.compactions),
+    contextHint: contextHint(agent),
   };
 }
 

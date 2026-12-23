@@ -210,21 +210,32 @@ export function compactionCount(ctx: Ctx, agentId: number): number {
   return Number(row.count);
 }
 
+const WARNINGS_SINCE_COMPACTION = `FROM events AS warning
+  WHERE warning.type = 'context_warned' AND warning.id > COALESCE(
+    (SELECT MAX(id) FROM events WHERE agent_id = warning.agent_id AND type = 'compacted'), 0)`;
+
 // False when the agent was already warned since its last compaction.
 export function logContextWarning(
   ctx: Ctx,
   agent: { id: number; name: string; session: string },
 ): boolean {
   const warned = ctx.db
-    .prepare(
-      `SELECT 1 FROM events
-       WHERE agent_id = ?1 AND type = 'context_warned' AND id > COALESCE(
-         (SELECT MAX(id) FROM events WHERE agent_id = ?1 AND type = 'compacted'), 0)`,
-    )
+    .prepare(`SELECT 1 ${WARNINGS_SINCE_COMPACTION} AND warning.agent_id = ?`)
     .get(agent.id);
   if (warned) return false;
   logEvent(ctx, agent.session, { type: 'context_warned', agent: agent.name, agentId: agent.id });
   return true;
+}
+
+/** The ids of a session's agents warned since their last compaction. */
+export function warnedAgents(ctx: Ctx, session: string): Set<number> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT warning.agent_id ${WARNINGS_SINCE_COMPACTION}
+       AND warning.agent_id IN (SELECT id FROM agents WHERE session = ?)`,
+    )
+    .all(session) as { agent_id: number }[];
+  return new Set(rows.map((row) => Number(row.agent_id)));
 }
 
 /** By agent id, for a session's agents; one never compacted has no entry. */

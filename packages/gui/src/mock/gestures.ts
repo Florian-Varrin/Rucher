@@ -104,6 +104,14 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
   const review = agentView(REVIEW, 'review', 'review', 'triage');
   review.target = IMPLEMENT;
   const implement = agentView(IMPLEMENT, 'implement', 'running', 'running');
+  Object.assign(implement, {
+    runTag: 'cc·fork·opus·medium',
+    runLabel: 'claude·fork·opus·medium',
+    contextTokens: 340_000,
+    compactions: 1,
+    compactionsText: 'compacted once',
+    contextHint: 'Context nearly full: the scope may be too wide, consider splitting it',
+  });
   const research = agentView(RESEARCH, 'research', 'review', 'inject');
   const blocked = agentView(BLOCKED, 'research', 'blocked', 'unblock');
   blocked.blockedCause = 'no Redis on localhost:6379';

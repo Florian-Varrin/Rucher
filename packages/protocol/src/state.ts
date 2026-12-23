@@ -79,6 +79,8 @@ export const AgentViewSchema = z.object({
   // How often its conversation was compacted, and the same as a line; null at zero.
   compactions: count.optional(),
   compactionsText: z.string().nullable().optional(),
+  // Set while a running agent's context is nearly full.
+  contextHint: z.string().nullable().optional(),
 });
 
 export const AttachableSchema = z.object({

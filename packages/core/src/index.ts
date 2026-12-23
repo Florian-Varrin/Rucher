@@ -307,6 +307,7 @@ export {
   renderAgentListLine,
   renderReportHeader,
   renderSections,
+  CONTEXT_HINT_SUFFIX,
   renderStatus,
   renderMainLine,
   renderTableLine,

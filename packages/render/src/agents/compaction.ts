@@ -20,6 +20,13 @@ export function compactionsText(count: number): string | null {
   return count === 1 ? 'compacted once' : `compacted ${count} times`;
 }
 
+export const CONTEXT_HINT = 'Context nearly full: the scope may be too wide, consider splitting it';
+
+/** For the supervisor, on an agent still at work only. */
+export function contextHint(agent: { status: string; contextWarned: boolean }): string | null {
+  return agent.status === 'running' && agent.contextWarned ? CONTEXT_HINT : null;
+}
+
 export function compactionFailedLabel(error: string): string {
   return `Compaction failed: ${error}`;
 }

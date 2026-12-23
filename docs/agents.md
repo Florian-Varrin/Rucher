@@ -163,6 +163,8 @@ Once an agent has been compacted, the count shows as `compacted once` or `compac
 
 On the server, an agent whose context passes [`context.compactAbove`](config.md) percent of its compaction threshold is told, with the result of a tool call, to bring its notes up to date and go on. It is told once, and again only after a compaction; no message is sent and no turn opened. The server answers from the last context it read and reads it again behind the call, at most every 30 seconds, so the text comes a tool call or more after the threshold. A worktree agent is told nothing, but the warning is recorded for it too, as a `context_warned` event, which `rucher log` leaves out. Nothing is said or recorded while auto-compaction is off. Terminal sessions give no such warning.
 
+While a warned agent runs and has not been compacted since, you are told too, as `Context nearly full: the scope may be too wide, consider splitting it`: in the app the context on the agent's row turns amber, with that line as its tooltip and accessible label, and `rucher status` adds it, muted, to the end of the agent's line. It is a hint only: it never joins what waits on you and sends no notification.
+
 ## The guard
 
 A `PreToolUse` hook enforces each agent's `access`, read from the definition kept on it, on its own tool calls. With a list of accesses, the first applies, and `worktree` when the agent started with a worktree:

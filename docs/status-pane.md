@@ -57,6 +57,8 @@ Each agent line shows its kind as a tag, the `abbr` of the kind it runs (`[rs]` 
 
 After its name, each agent line and the Main header show the run, dimmed in a terminal: `harness·fork|cold·model·effort` (`cc` for claude-code, `gb` for grok-build; `fork` or `cold` is how the agent was started, left out when unknown and for the Main; a model without its `claude-` prefix and date suffix). What is not known is left out, so a line may show only `cc`. A fork runs with the main's model and effort. In the Rucher server the values come from the launch, then the model the harness reports for one that had none; in Claude Code, from the Agent call that launches the agent, the effort its tool calls report, and the model of the `SessionStart` hook for the main. Lines are cut on the right, so a narrow pane loses the note before the run. `agent_list` and the Claude Code line below leave the run out; the header of `/rucher:next` shows it, without the fork or cold mode.
 
+A running agent warned that its context is nearly full, and not compacted since, ends its line with `· Context nearly full: the scope may be too wide, consider splitting it`, dimmed in a terminal ([agents.md](agents.md)). On a line too long for the pane, the text before it is cut first, so at least `· Context nearly full…` stays; a pane too narrow to hold that beside the agent cuts it like the rest. `agent_list` and the Claude Code line below leave it out.
+
 On a narrow terminal only the workspace is cut on the clock line, never the clock or the name.
 
 The pane, the Claude Code line below, `agent_list` and the `/rucher:next` queue all read one status view from Carnet, so they always agree on the order and the counts.

@@ -1,7 +1,7 @@
 import { type AgentRunStep, type JobView, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
-import { compactionCounts, hasAgentEvent } from '../events.ts';
+import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { listJobs } from '../jobs.ts';
@@ -80,6 +80,8 @@ export interface AgentView {
   step: AgentRunStep | null;
   job: number | null;
   compactions: number;
+  // Warned that its context is nearly full, and not compacted since.
+  contextWarned: boolean;
 }
 
 export interface LaunchProposalView {
@@ -186,6 +188,7 @@ interface OpenAgents {
   held: ReadonlyMap<string, Agent>;
   runs: Map<number, WorkflowRun | undefined>;
   compactions: ReadonlyMap<number, number>;
+  warned: ReadonlySet<number>;
 }
 
 // Deferring every finding is the human's choice to move on.
@@ -229,6 +232,7 @@ function openAgents(ctx: Ctx, session: string, agents: readonly Agent[]): OpenAg
     held: loopHeld(ctx, agents),
     runs: new Map(),
     compactions: compactionCounts(ctx, session),
+    warned: warnedAgents(ctx, session),
   };
 }
 
@@ -292,6 +296,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     step: withStep ? stepOf(ctx, agent, open) : null,
     job: agent.job,
     compactions: open.compactions.get(agent.id) ?? 0,
+    contextWarned: open.warned.has(agent.id),
   };
 }
 

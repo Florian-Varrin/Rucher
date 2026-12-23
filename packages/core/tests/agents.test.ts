@@ -200,6 +200,22 @@ test("a view carries each agent's compaction count, closed ones included", () =>
   expect(carnet.status.agent(map).compactionsText).toBeNull();
 });
 
+test('the context hint shows on a running agent warned since its last compaction', () => {
+  const { carnet } = withSession();
+  const dig = carnet.agents.start(SESSION, { name: 'dig', task: 'Dig', kind: 'research' });
+  const map = carnet.agents.start(SESSION, { name: 'map', task: 'Map', kind: 'research' });
+  const hints = () =>
+    carnet.agents.list(SESSION).map((agent) => carnet.status.agent(agent).contextHint);
+  carnet.events.contextWarned(dig);
+  expect(hints()).toEqual([expect.stringMatching(/^Context nearly full/), null]);
+  carnet.events.compacted(dig, [{ uuid: 'a' }]);
+  expect(hints()).toEqual([null, null]);
+  carnet.events.contextWarned(dig);
+  carnet.events.contextWarned(map);
+  carnet.agents.update(SESSION, 'dig', { status: 'review' });
+  expect(hints()).toEqual([null, expect.any(String)]);
+});
+
 test('events.read returns the last N in chronological order', () => {
   const { carnet } = withSession();
   for (let index = 0; index < 5; index++)

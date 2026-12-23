@@ -46,6 +46,51 @@ test('colors headers and the main working line when color is on', () => {
   expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
 });
 
+test('a running agent warned about its context carries a muted hint until compacted or done', () => {
+  const { carnet } = seeded();
+  const banner = carnet.agents.require(SESSION, 'banner');
+  const hint = ' · Context nearly full: the scope may be too wide, consider splitting it';
+  const plain = () => renderStatusView(carnet, makeIo({ columns: 200 }), {});
+
+  carnet.events.contextWarned(banner);
+  expect(plain()).toContain(`  ⏳ [pl] banner cc${hint}\n`);
+  expect(plain().split(hint)).toHaveLength(2);
+  expect(renderStatusView(carnet, makeIo({ columns: 200, color: true }), {})).toContain(
+    `banner \x1b[2mcc\x1b[22m\x1b[2m${hint}\x1b[22m`,
+  );
+  expect(renderStatusView(carnet, makeIo({ columns: 40, color: true }), {})).toContain(
+    '\x1b[2m · Context nearly',
+  );
+
+  carnet.events.compacted(banner, [{ uuid: 'a' }]);
+  expect(plain()).not.toContain(hint);
+  carnet.events.contextWarned(banner);
+  carnet.agents.finish(SESSION, 'banner', { reportPath: 'b.md', hasQuestions: false });
+  expect(plain()).not.toContain(hint);
+});
+
+test('a narrow pane cuts the note before the context hint', () => {
+  const { carnet } = seeded();
+  const note = 'writing the status tests, then the GUI and docs';
+  carnet.agents.update(SESSION, 'banner', { status: 'running', note });
+  carnet.events.contextWarned(carnet.agents.require(SESSION, 'banner'));
+  const line = (columns: number) =>
+    renderStatusView(carnet, makeIo({ columns }), {})
+      .split('\n')
+      .find((candidate) => candidate.includes('⏳'))!;
+
+  expect(line(80)).toBe(
+    '  ⏳ [pl] banner cc — writing the status tests, then the … · Context nearly full…',
+  );
+  expect(Array.from(line(80))).toHaveLength(80);
+  expect(line(100)).toContain(`${note} · Context nearly full`);
+  expect(Array.from(line(100))).toHaveLength(100);
+  expect(line(30)).toBe('  ⏳ [pl] banner cc — writing …');
+  expect(renderStatusView(carnet, makeIo({ columns: 80, color: true }), {})).toContain(
+    '\x1b[2m · Context nearly full…\x1b[22m',
+  );
+});
+
 test('dims the kind tag so the agent name stands out', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
