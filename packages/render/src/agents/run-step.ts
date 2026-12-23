@@ -12,7 +12,18 @@ export interface RunStep {
   // Past its step: the spawn it gave, no longer a next step of its own.
   taken?: string | undefined;
   // Current on a loop step: the rounds it may send back and those already sent.
-  loop?: { back: string; rounds: number; used: number } | undefined;
+  loop?:
+    | {
+        back: string;
+        rounds: number;
+        used: number;
+        exhausted?: string | undefined;
+        // False: no findings to send back per item, so a round is the supervisor's send-back of
+        // the deliverable, and the next step leads unless the agent recommends it.
+        findings?: boolean | undefined;
+        recommended?: boolean | undefined;
+      }
+    | undefined;
   // A loop sent work back to this agent: once it finishes, this reviewer is resumed.
   backTo?: Agent | undefined;
 }
@@ -23,10 +34,11 @@ export function runThen(step: RunStep | undefined): {
 } {
   if (!step) return {};
   if (!step.current) return { drop: step.taken };
-  const roundsLeft = step.loop && step.loop.used < step.loop.rounds;
-  const first = [roundsLeft ? step.loop!.back : undefined, step.transition].filter(
-    (text): text is string => text !== undefined,
-  );
+  const loop = step.loop;
+  const offersBack = loop?.findings !== false || loop.recommended === true;
+  const lead =
+    loop && (loop.used < loop.rounds ? (offersBack ? loop.back : undefined) : loop.exhausted);
+  const first = [lead, step.transition].filter((text): text is string => text !== undefined);
   return first.length ? { first } : {};
 }
 

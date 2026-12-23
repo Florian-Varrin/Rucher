@@ -17,12 +17,26 @@
         "name": "cache",
         "workspace": "shop",
         "kind": "active",
-        "status": "idle",
+        "activity": "idle",
+        "age": "recent",
+        "archivedAt": null,
         "interface": "rucher",
         "mode": "server",
         "harness": "claude-code",
         "model": "opus",
-        "attachedTo": null
+        "attachedTo": null,
+        "holder": "none",
+        "title": "cache [rucher]",
+        "runTag": "cc·opus",
+        "waitingCount": 0,
+        "can": {
+          "resume": true,
+          "takeOver": false,
+          "close": false,
+          "archive": true,
+          "message": true,
+          "compact": false
+        }
       }
     }
   }

@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import { parseChatInput } from '../src/index.ts';
 
-const context = { agents: ['cache', 'api-v2'], kinds: ['research', 'plan', 'implement', 'review'] };
+const context = { agents: ['cache', 'api-v2'] };
 
 test('plain text and unknown mentions go to the main', () => {
   expect(parseChatInput('  where are we?  ', context)).toEqual({
@@ -26,30 +26,6 @@ test('mentions route to an agent or to every agent', () => {
     type: 'message',
     target: { to: 'all' },
     text: 'stop',
-  });
-});
-
-test('/agent takes an optional kind, a name and the instructions', () => {
-  expect(parseChatInput('/agent plan cache do x\n then y', context)).toEqual({
-    type: 'agent',
-    kind: 'plan',
-    name: 'cache',
-    instructions: 'do x\n then y',
-  });
-  expect(parseChatInput('/agent cache do x', context)).toEqual({
-    type: 'agent',
-    name: 'cache',
-    instructions: 'do x',
-  });
-  expect(parseChatInput('/agent plan', context)).toEqual({
-    type: 'incomplete',
-    command: 'agent',
-    missing: 'name',
-  });
-  expect(parseChatInput('/agent plan cache', context)).toEqual({
-    type: 'incomplete',
-    command: 'agent',
-    missing: 'instructions',
   });
 });
 

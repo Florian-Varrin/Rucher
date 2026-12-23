@@ -15,6 +15,7 @@ import {
 import {
   type AgentMode,
   DEFAULT_HARNESS,
+  KIND_ALIASES,
   type KindAccess,
   type KindCatalog,
   type KindDefinition,
@@ -24,11 +25,14 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
+import { requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
-import { logEvent, type LogEventInput } from './events.ts';
-import { endRunsOf } from './workflow-runs.ts';
+import { logEvent, type LogEventInput, markActive } from './events.ts';
+import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
+import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
+import { type ObservedRun, observedColumns } from './observed-run.ts';
 
 export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
 
@@ -63,8 +67,6 @@ export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>)
   return accessOf(kindDefOf(agent), agent.worktree);
 }
 
-// Words that still read as a built-in kind, beside each kind's name and abbr.
-const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
 const NAME_SEPARATOR = /[-_.\s]+/;
 
 function segmentsOf(text: string): string[] {
@@ -125,7 +127,7 @@ export interface Agent {
   promotedFrom: string | null;
   // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
   target: string | null;
-  // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
+  // Another open agent of the session this one waits on; the view holds it until that one closes.
   blockedOn: string | null;
   task: string | null;
   status: AgentStatus;
@@ -135,12 +137,15 @@ export interface Agent {
   worktree: string | null;
   sandbox: string | null;
   queueOrder: number | null;
+  // Put off: to the end of the queue, or until `laterAfter` has handed in or closed (then recalled).
+  later: 'plain' | 'after' | 'recalled' | null;
+  laterAfter: string | null;
   harnessAgentId: string | null;
   pendingStatus: AgentStatus | null;
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
-  // When the status last changed, so Waiting on you can put the longest waiting first.
+  // When the status last changed, so Waiting on supervisor can put the longest waiting first.
   statusSince: string;
   harness: string | null;
   model: string | null;
@@ -158,6 +163,14 @@ export interface Agent {
   stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
+  effort: string | null;
+  // A fork waiting for its main's turn; kept across a server restart.
+  deferred: boolean;
+  // It ended with nothing changed in its worktree.
+  nothingToApply: boolean;
+  // Every question is answered, one at least since it ended: it has not read the answers.
+  answered: boolean;
+  job: number | null;
 }
 
 export interface StartAgentInput {
@@ -177,8 +190,17 @@ export interface StartAgentInput {
   kinds?: KindCatalog | undefined;
   harness?: string | undefined;
   model?: string | undefined;
+  effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
+  job?: number | undefined;
+  // The agent a cold promotion replaces: recorded in the journal and shown on the line.
+  origin?: AgentOrigin | undefined;
+}
+
+export interface AgentOrigin {
+  kind: string;
+  agent: string;
 }
 
 export interface UpdateAgentInput {
@@ -197,6 +219,7 @@ export interface FinishAgentInput {
   recommendedThen?: RecommendedThen | undefined;
   // Ends blocked by its environment instead of handing work in.
   blockedCause?: string | undefined;
+  nothingToApply?: boolean | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -219,6 +242,8 @@ export interface AgentRow {
   worktree: string | null;
   sandbox: string | null;
   queue_order: number | null;
+  later: 'plain' | 'after' | 'recalled' | null;
+  later_after: string | null;
   harness_agent_id: string | null;
   pending_status: AgentStatus | null;
   done_at: string | null;
@@ -237,6 +262,11 @@ export interface AgentRow {
   workflow_run: number | null;
   step_index: number | null;
   blocked_cause: string | null;
+  effort: string | null;
+  deferred: number;
+  nothing_to_apply: number;
+  answered?: number;
+  job: number | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -256,6 +286,8 @@ export function toAgent(row: AgentRow): Agent {
     worktree: row.worktree,
     sandbox: row.sandbox,
     queueOrder: row.queue_order,
+    later: row.later ?? null,
+    laterAfter: row.later_after ?? null,
     harnessAgentId: row.harness_agent_id,
     pendingStatus: row.pending_status,
     doneAt: row.done_at,
@@ -274,25 +306,32 @@ export function toAgent(row: AgentRow): Agent {
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
+    effort: row.effort ?? null,
+    deferred: row.deferred === 1,
+    nothingToApply: row.nothing_to_apply === 1,
+    answered: row.answered === 1,
+    job: row.job === null ? null : Number(row.job),
   };
 }
 
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
-// A pin and a waiting age belong to one status: both reset when it changes.
+// A pin, a Later and a waiting age belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
-    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END`;
+    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
+    later = CASE WHEN status = ${next} THEN later ELSE NULL END,
+    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next];
+  return [next, at, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
-const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL,
-  status_since = ?, updated_at = ?`;
+const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
+  later_after = NULL, blocked_on = NULL, status_since = ?, updated_at = ?`;
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -301,11 +340,13 @@ export function closeAgentsWhere(
   params: SQLInputValue[],
   at: string,
 ): number {
-  return Number(
-    db
+  return transaction(db, () => {
+    const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
-      .run(at, at, ...params).changes,
-  );
+      .run(at, at, ...params).changes;
+    leaveRunsOf(db, where, params, at);
+    return Number(closed);
+  });
 }
 
 export function moveAgentStatus(
@@ -360,8 +401,14 @@ export function sweepOverdue(ctx: Ctx, session?: string): Pick<Agent, 'id' | 'se
   return rows.map((row) => ({ id: Number(row.id), session: row.session }));
 }
 
+const AGENT_COLUMNS = `agents.*, (
+    EXISTS (SELECT 1 FROM agent_questions
+      WHERE agent_id = agents.id AND answered_at >= agents.done_at)
+    AND NOT EXISTS (SELECT 1 FROM agent_questions WHERE agent_id = agents.id AND answer IS NULL)
+  ) AS answered`;
+
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
-export const AGENT_BY_NAME_SQL = `SELECT * FROM agents WHERE session = ? AND name = ?
+export const AGENT_BY_NAME_SQL = `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? AND name = ?
   ORDER BY status = 'closed', id DESC LIMIT 1`;
 
 export function getAgent(ctx: Ctx, session: string, name: string): Agent | undefined {
@@ -382,7 +429,9 @@ export function requireAgentId(ctx: Ctx, session: string, name: string): number 
 }
 
 export function getAgentById(ctx: Ctx, id: number): Agent | undefined {
-  const row = ctx.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined;
+  const row = ctx.db.prepare(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`).get(id) as
+    | AgentRow
+    | undefined;
   return row && toAgent(row);
 }
 
@@ -399,24 +448,35 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 }
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
-function checkTarget(ctx: Ctx, session: string, target: string): void {
-  if (mainTargetRange(target) !== undefined) return;
+// A loop step works with any open agent, whatever it hands in.
+function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
+  if (mainTargetRange(target) !== undefined) return null;
   const agent = getAgent(ctx, session, target);
-  if (!agent || agentAccess(agent) !== 'worktree') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
-    );
+  if (!agent || (!anyAgent && agentAccess(agent) !== 'worktree')) {
+    return `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`;
   }
-  if (agent.status === 'running') {
-    throw new RucherError('INVALID_TARGET', `Target "${target}" is still running`);
-  }
+  if (agent.status === 'running') return `Target "${target}" is still running`;
   if (agent.status === 'closed') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is closed; target main[:<range>] instead`,
-    );
+    return `Target "${target}" is closed; target main[:<range>] instead`;
   }
+  return null;
+}
+
+/** Why this kind cannot take the given target; null when it can. */
+export function targetProblem(
+  ctx: Ctx,
+  session: string,
+  kind: string,
+  kindDef: Pick<KindDefinition, 'target'>,
+  raw: string | undefined,
+  anyAgent = false,
+): string | null {
+  const target = raw?.trim() || null;
+  if (kindDef.target === 'required' && !target) {
+    return `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`;
+  }
+  if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
+  return target ? checkTarget(ctx, session, target, anyAgent) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -426,19 +486,11 @@ function targetFor(
   kind: string,
   kindDef: KindDefinition,
   raw: string | undefined,
+  anyAgent = false,
 ): string | null {
-  const target = raw?.trim() || null;
-  if (kindDef.target === 'required' && !target) {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
-    );
-  }
-  if (kindDef.target === 'none' && target) {
-    throw new RucherError('INVALID_TARGET', `A ${kind} agent takes no target`);
-  }
-  if (target) checkTarget(ctx, session, target);
-  return target;
+  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent);
+  if (problem) throw new RucherError('INVALID_TARGET', problem);
+  return raw?.trim() || null;
 }
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
@@ -454,20 +506,28 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
   }
-  const target = targetFor(ctx, session, kind, kindDef, input.target);
+  const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
+  const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
+  const onLoop =
+    input.stepIndex !== undefined &&
+    !!run?.workflow.steps[input.stepIndex]?.loop &&
+    !!previous &&
+    input.target?.trim() === previous.name;
+  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
+  if (input.job !== undefined) requireOpenJob(ctx, session, input.job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at, status_since, harness, model, context, mission,
-         attachments, kind_def, workflow_run, step_index)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
+         attachments, kind_def, workflow_run, step_index, job)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -483,15 +543,23 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       input.harness ?? DEFAULT_HARNESS,
       input.model ?? null,
+      input.effort ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
       input.workflowRun ?? null,
       input.stepIndex ?? null,
+      input.job ?? null,
     );
   const id = Number(result.lastInsertRowid);
-  logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
+  logEvent(ctx, session, {
+    type: 'started',
+    agent: name,
+    agentId: id,
+    note: input.task,
+    ...(input.origin ? { payload: { origin: input.origin } } : {}),
+  });
   return agentById(ctx, id);
 }
 
@@ -584,6 +652,52 @@ function checkSandbox(
 }
 
 // Cleared once the folder is gone, so a later agent may take the same path.
+// The agent's conversation on its harness, to resume it there.
+export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string | null): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
+  return agentById(ctx, id);
+}
+
+export function setAgentEffort(ctx: Ctx, id: number, effort: string | null): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET effort = ? WHERE id = ?').run(effort, id);
+  return agentById(ctx, id);
+}
+
+/** True when the row changed. */
+export function recordAgentRun(ctx: Ctx, id: number, run: ObservedRun): boolean {
+  const columns = observedColumns(agentById(ctx, id), run);
+  if (!columns) return false;
+  ctx.db
+    .prepare('UPDATE agents SET model = ?, effort = ? WHERE id = ?')
+    .run(columns.model, columns.effort, id);
+  return true;
+}
+
+export function setAgentDeferred(ctx: Ctx, id: number, deferred: boolean): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET deferred = ? WHERE id = ?').run(deferred ? 1 : 0, id);
+  return agentById(ctx, id);
+}
+
+export function checkAgentInSession(ctx: Ctx, session: string, agentId: number): void {
+  const row = ctx.db.prepare('SELECT session FROM agents WHERE id = ?').get(agentId) as
+    | { session: string }
+    | undefined;
+  if (row?.session !== session) {
+    throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${agentId} in session ${session}`);
+  }
+}
+
+/** The sandbox goes on with another agent; the first no longer holds it. */
+export function moveSandbox(ctx: Ctx, from: number, to: number): void {
+  ctx.db
+    .prepare('UPDATE agents SET sandbox = (SELECT sandbox FROM agents WHERE id = ?) WHERE id = ?')
+    .run(from, to);
+  clearSandbox(ctx, from);
+}
+
 export function clearSandbox(ctx: Ctx, id: number): void {
   ctx.db.prepare('UPDATE agents SET sandbox = NULL WHERE id = ?').run(id);
 }
@@ -656,7 +770,9 @@ export function updateAgent(
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
          report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ?,
-         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END
+         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END,
+         nothing_to_apply =
+           CASE WHEN ? IN ('running', 'apply', 'test') THEN 0 ELSE nothing_to_apply END
        WHERE id = ?`,
     )
     .run(
@@ -667,8 +783,10 @@ export function updateAgent(
       blockedOn,
       nowIso(ctx),
       input.status,
+      input.status,
       current.id,
     );
+  markActive(ctx, session);
   return agentById(ctx, current.id);
 }
 
@@ -679,16 +797,21 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
+  const nothingToApply = input.nothingToApply === true;
   const status = input.blockedCause
     ? 'blocked'
-    : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
+    : statusWhenDone(
+        { ...agent, produced: input.produced ?? agent.produced, nothingToApply },
+        input.hasQuestions,
+      );
   const at = nowIso(ctx);
-  // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
+  // A paired fork, or an agent a server runs, keeps writing its final message after agent_done; the
+  // end of its turn marks the real end.
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
          produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
-         blocked_cause = ?
+         blocked_cause = ?, nothing_to_apply = ?
        WHERE id = ?`,
     )
     .run(
@@ -700,9 +823,10 @@ export function finishAgent(
       toJsonColumn(producedSchema, input.produced, 'produced'),
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
       input.blockedCause ?? null,
+      nothingToApply ? 1 : 0,
       agent.id,
     );
-  if (!agent.harnessAgentId) publishPending(ctx, agent.id);
+  if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
 
@@ -741,7 +865,7 @@ export interface PromoteAgentInput {
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
   kindDef?: Snapshot | undefined;
-  // A cold promotion is a new launch of the same agent, briefed instead of resumed.
+  // A cold promotion starts a new agent instead: the fork flags only route it.
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
@@ -753,12 +877,13 @@ export interface PromoteAgentInput {
   worktreeRequired?: string | undefined;
 }
 
-export function promoteAgent(
+/** The checked target kind of a promotion, whether the same agent continues or a new one starts. */
+export function checkPromotion(
   ctx: Ctx,
   session: string,
   name: string,
   input: PromoteAgentInput,
-): Agent {
+): { agent: Agent; target: string; targetDef: KindDefinition } {
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
   if (!target) throw new RucherError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
@@ -787,14 +912,57 @@ export function promoteAgent(
       `Target "${name}" is the agent being promoted; name another, or main[:<range>]`,
     );
   }
+  return { agent, target, targetDef };
+}
+
+/** The first free name derived from an agent's own: sso, sso-2, sso-3. */
+export function successorName(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  kinds?: KindCatalog,
+): string {
+  const base = name.replace(/-\d+$/, '');
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base}-${n}`;
+    const taken = ctx.db
+      .prepare('SELECT 1 FROM agents WHERE session = ? AND name = ?')
+      .get(session, candidate);
+    if (!taken && !(kinds && kindWordIn(candidate, kinds))) return candidate;
+  }
+}
+
+/** The agent a cold-started one replaced, from its first journal entry. */
+export function originOf(ctx: Ctx, agentId: number): AgentOrigin | undefined {
+  const row = ctx.db
+    .prepare(
+      "SELECT payload FROM events WHERE agent_id = ? AND type = 'started' ORDER BY id LIMIT 1",
+    )
+    .get(agentId) as { payload: string | null } | undefined;
+  const origin = (row?.payload ? (JSON.parse(row.payload) as { origin?: unknown }) : {}).origin as
+    | Partial<AgentOrigin>
+    | undefined;
+  return typeof origin?.kind === 'string' && typeof origin.agent === 'string'
+    ? { kind: origin.kind, agent: origin.agent }
+    : undefined;
+}
+
+export function promoteAgent(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  input: PromoteAgentInput,
+): Agent {
+  const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
   const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
       `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL,
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
+         later_after = NULL, status_since = ?, updated_at = ?,
+         kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )
@@ -811,15 +979,6 @@ export function promoteAgent(
       input.stepIndex ?? null,
       agent.id,
     );
-  if (input.cold) {
-    ctx.db
-      .prepare(
-        `UPDATE agents SET context = 'cold', harness_agent_id = NULL, launch_requested_at = NULL,
-           mission = COALESCE(?, mission)
-         WHERE id = ?`,
-      )
-      .run(input.mission?.trim() || null, agent.id);
-  }
   logEvent(ctx, session, {
     type: 'promoted',
     agent: agent.name,
@@ -852,6 +1011,8 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
   let since: string | null = agent.startedAt;
   for (const row of rows) {
     const payload = fromJsonColumn(snapshot, row.payload);
+    // A cold promotion closes the agent: its kind never changed.
+    if (payload?.successor) continue;
     const kind = typeof payload?.from === 'string' ? payload.from : (agent.promotedFrom ?? '');
     const kindDef = snapshot.safeParse(payload?.kind_def);
     steps.push({ kind, kindDef: kindDef.success ? kindDef.data : null, at: since });
@@ -864,7 +1025,9 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
 export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions = {}): Agent[] {
   const where = options.includeClosed ? '' : "AND status != 'closed'";
   const rows = ctx.db
-    .prepare(`SELECT * FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`)
+    .prepare(
+      `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`,
+    )
     .all(session) as unknown as unknown as AgentRow[];
   return rows.map(toAgent);
 }
@@ -905,6 +1068,24 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
     own: row.own === 1,
     pr: row.pr === 1,
   }));
+}
+
+/**
+ * Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. Its
+ * pin ends: the latest gesture wins.
+ */
+export function setAgentLater(
+  ctx: Ctx,
+  id: number,
+  later: 'plain' | 'after',
+  after: string | null,
+): Agent {
+  ctx.db
+    .prepare(
+      'UPDATE agents SET later = ?, later_after = ?, queue_order = NULL, updated_at = ? WHERE id = ?',
+    )
+    .run(later, after, nowIso(ctx), id);
+  return agentById(ctx, id);
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

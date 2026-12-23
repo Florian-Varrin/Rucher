@@ -17,8 +17,11 @@ export type {
   Access,
   Harness,
   HarnessId,
-  Brief,
   Capabilities,
+  ContextGauge,
+  ToolCategory,
+  HarnessCommand,
+  LiveUsage,
   Effort,
   ModelInfo,
   Runner,
@@ -26,7 +29,13 @@ export type {
   RunnerInput,
   StartOpts,
 } from './harness.ts';
-export { type ChatContext, type ChatInput, type ChatTarget, parseChatInput } from './chat.ts';
+export {
+  type ChatContext,
+  type ChatInput,
+  type ChatTarget,
+  parseChatInput,
+  slashName,
+} from './chat.ts';
 export {
   type Client,
   type ClientOptions,
@@ -35,7 +44,16 @@ export {
   handshake,
   type RequestOptions,
 } from './client.ts';
-export { ERROR_CODES, type ErrorName, type ErrorObject, ProtocolError } from './errors.ts';
+export {
+  ERROR_CODES,
+  type ErrorName,
+  type ErrorObject,
+  INVALID_RESULT,
+  invalidResultMethod,
+  ProtocolError,
+  type ProtocolMismatchData,
+  protocolMismatch,
+} from './errors.ts';
 export { RucherError, type RucherErrorCode } from './rucher-error.ts';
 export {
   ACCESSES,
@@ -59,6 +77,14 @@ export {
   kindDefOf,
   type KindCatalog,
   DEFAULT_DELIVER,
+  KIND_DEFAULTS,
+  KindDefaultsSchema,
+  KindDraftDefinitionSchema,
+  type KindDraftDefinition,
+  WORKFLOW_STEP_DEFAULTS,
+  WorkflowDefaultsSchema,
+  WorkflowDraftDefinitionSchema,
+  type WorkflowDraftDefinition,
   type Deliver,
   type DeliverInput,
   DeliverInputSchema,
@@ -79,6 +105,8 @@ export {
   SUPERVISOR_GESTURES,
   type SupervisorGesture,
   SupervisorGestureSchema,
+  type ChainStep,
+  ChainStepSchema,
   THEN_PRIMITIVES,
   ThenSchema,
   type ThenPrimitive,
@@ -93,6 +121,15 @@ export {
   WorkflowStepSchema,
 } from './kinds.ts';
 export { type EventName, type EventPayload, EVENTS, type Events, isEventName } from './events.ts';
+export {
+  imageMark,
+  imageMarks,
+  type ImageNumbers,
+  imageRange,
+  renumberImages,
+  replaceImageMarks,
+  shownMessage,
+} from './image-marks.ts';
 export { createLineDecoder, encodeLine, type LineDecoder, MAX_LINE_LENGTH } from './framing.ts';
 export {
   classify,
@@ -122,6 +159,7 @@ export {
   METHODS,
   type MethodName,
   type MethodParams,
+  type ParsedMethodParams,
   type MethodResult,
   type Methods,
   ServerInfoSchema,
@@ -152,9 +190,14 @@ export {
   ModeSchema,
   modeOf,
 } from './interface.ts';
+export { PARITY, type ParityEntry, TOOLS_WITHOUT_METHOD } from './parity.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
+export * from './agents.ts';
+export * from './attachments.ts';
+export * from './catalog.ts';
+export * from './pending.ts';
 export * from './server.ts';
 export * from './state.ts';

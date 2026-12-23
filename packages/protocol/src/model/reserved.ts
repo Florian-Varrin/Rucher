@@ -1,4 +1,4 @@
-// Drafts: names fixed so the server and the GUI can code against them; each shape is finalised,
+// Drafts: names fixed so the server and its clients can code against them; each shape is finalised,
 // as a zod schema, by the item that owns it.
 import type { BuiltInProfile, Gesture } from '../autonomy.ts';
 

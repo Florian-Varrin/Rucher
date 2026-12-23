@@ -22,7 +22,7 @@ Every agent has a kind: it sets what the agent may do, what it hands in and its 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
 - **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
-- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on you". When the agent meant is unclear, ask back.
+- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on supervisor". When the agent meant is unclear, ask back.
 
 - **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
 
@@ -35,21 +35,21 @@ Update statuses before and after each piece of work, not at the end of the turn,
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
 - A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
-- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. Remove the worktree and its branch once the work is committed on the main checkout; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
+- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 
-An agent can continue under another kind (research into plan or implement, a validated plan into implement), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
+An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept). As a fork it is the same agent, keeping its name, its context and its history, its previous report beside the new one. Cold, a new agent starts and the old one closes: the new one has its own name (the old one numbered, `sso` then `sso-2`, or `new_name`), its own run and its own journal, and starts from the old one's report, plan or kept findings, attached as the main would; the old one's report stays readable. An agent that ran cold is always promoted cold.
 
-1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`.
-2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true` and a `mission` to continue cold. Its result says how to continue.
+1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
+2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true`, a `mission` and optionally `new_name` to start a new cold agent. Its result says how to continue.
 3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
-4. Cold: launch `rucher:<root>` with ``You are agent `<name>`.`` and the report path; the brief gives the rest.
+4. Cold: launch the new agent as the result's `Launch:` line says, `rucher:<root>` with ``You are agent `<new name>`.`` and the report path; the brief gives the rest.
 
 ## When an agent finishes
 
 - `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
-- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓, review 👀 triage, free from what it declares.
+- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓ (👀 close when its worktree holds nothing to apply, resume when it asked first and has its answers), review 👀 triage, free from what it declares.
 - An agent its environment stops (a service down, a missing dependency, a tool failing) ends with `agent_done` `blocked: { on: 'environment', cause, tried }` instead of working around it, and waits 🚧 blocked with its cause. Once the human fixed the environment, `agent_step answered` puts it back to running, and `SendMessage` resumes it.
 - `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
 - Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.

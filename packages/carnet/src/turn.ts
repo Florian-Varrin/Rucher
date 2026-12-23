@@ -1,4 +1,5 @@
 import { type Ctx, nowIso } from './context.ts';
+import { markActive } from './events.ts';
 
 export const TURNS = ['working', 'waiting', 'failed'] as const;
 export type Turn = (typeof TURNS)[number];
@@ -19,7 +20,8 @@ function setTurn(ctx: Ctx, session: string, turn: Turn | null): void {
          turn_started_at = CASE
            WHEN ?1 IS NULL THEN NULL
            WHEN ?1 <> 'failed' AND turn IN ('working', 'waiting') THEN turn_started_at
-           ELSE ?2 END
+           ELSE ?2 END,
+         last_active_at = ?2
        WHERE id = ?3 AND turn IS NOT ?1`,
     )
     .run(turn, nowIso(ctx), session);
@@ -27,6 +29,7 @@ function setTurn(ctx: Ctx, session: string, turn: Turn | null): void {
 
 export function startTurn(ctx: Ctx, session: string): void {
   setTurn(ctx, session, 'working');
+  markActive(ctx, session);
 }
 
 export function waitTurn(ctx: Ctx, session: string): void {

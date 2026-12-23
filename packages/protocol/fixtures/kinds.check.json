@@ -1,0 +1,58 @@
+{
+  "method": "kinds.check",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 58,
+    "method": "kinds.check",
+    "params": {
+      "workspace": "shop",
+      "draft": {
+        "layer": "workspace",
+        "name": "security-review",
+        "extends": "review",
+        "fields": {
+          "abbr": "sr",
+          "supervisor": ["plan"]
+        },
+        "body": "Review the worktree for security: injections, secrets, authorization."
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 58,
+    "result": {
+      "problems": [
+        {
+          "name": "security-review",
+          "layer": "workspace",
+          "path": "/home/dev/.config/rucher/workspaces/shop/kinds/security-review.md",
+          "message": "supervisor plan needs produces plan"
+        }
+      ],
+      "resolved": {
+        "name": "security-review",
+        "layer": "workspace",
+        "root": "review",
+        "abbr": "sr",
+        "mode": "cold",
+        "access": ["read-only"],
+        "target": "required",
+        "produces": ["findings"],
+        "supervisor": ["plan"],
+        "then": ["resume source", "none"],
+        "contract": "Review the worktree for security: injections, secrets, authorization."
+      },
+      "sources": {
+        "abbr": "security-review",
+        "mode": "review",
+        "access": "review",
+        "target": "review",
+        "produces": "review",
+        "supervisor": "security-review",
+        "then": "review",
+        "contract": "security-review"
+      }
+    }
+  }
+}

@@ -110,7 +110,15 @@ test('a populated v19 database migrates to the current schema whole', () => {
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as { name: string }[]
   ).map((row) => row.name);
   expect(triggers).toEqual(
-    expect.arrayContaining([...SEARCH_TRIGGER_NAMES, ...CHANGE_TRIGGER_NAMES]),
+    expect.arrayContaining([
+      ...SEARCH_TRIGGER_NAMES,
+      ...CHANGE_TRIGGER_NAMES,
+      'agents_later_release',
+      'agents_job_state',
+      'agents_job_state_insert',
+      'workflow_runs_job_state',
+      'workflow_runs_job_state_insert',
+    ]),
   );
   db.close();
 });
@@ -126,7 +134,6 @@ test('Carnet reads and writes a database migrated from v19', () => {
   const view = carnet.status.session(session);
   expect(view.waiting.map((line) => line.name).sort()).toEqual([
     'audit',
-    'cache-impl',
     'cache-impl-check',
     'ttl',
   ]);

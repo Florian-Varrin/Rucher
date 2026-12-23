@@ -81,10 +81,6 @@ test('launch commands, env, notices and prompt files stay byte-identical', () =>
   const forked = planFork(carnet, io(), 'shop-auth', { name: 'shop-alt' });
   const activeFork = planFork(carnet, io(), 'shop-auth', { name: 'shop-keep', active: true });
 
-  carnet.sessions.drop(tempId);
-  const archivedIo = io();
-  const archived = planResume(carnet, archivedIo, tempId);
-
   const gone = join(tempDirectory('gone-'), 'repo');
   mkdirSync(gone);
   carnet.sessions.create({ id: 'shop-gone-id', kind: 'active', name: 'shop-gone', cwd: gone });
@@ -115,9 +111,6 @@ test('launch commands, env, notices and prompt files stay byte-identical', () =>
   expect(captured(fresh, normalise)).toMatchSnapshot('resume fresh');
   expect(captured(forked, normalise)).toMatchSnapshot('fork');
   expect(captured(activeFork, normalise)).toMatchSnapshot('fork active');
-  expect(captured(archived, normalise)).toMatchSnapshot('resume archived');
-  expect(
-    normalise([...resumeIo.errors, ...freshIo.errors, ...archivedIo.errors].join('')),
-  ).toMatchSnapshot('notices');
+  expect(normalise([...resumeIo.errors, ...freshIo.errors].join(''))).toMatchSnapshot('notices');
   expect(normalise(errors.join(''))).toMatchSnapshot('errors');
 });

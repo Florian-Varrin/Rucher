@@ -48,6 +48,18 @@ test('a transcript counts each message once, with the context it started and end
   expect(claudeTranscriptUsage(transcript(['{}']))).toBeUndefined();
 });
 
+test('a compaction since the last message gives the context, when it says its size', () => {
+  const compacted = (compactMetadata?: object) =>
+    JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata });
+  const before = assistant('m1', 0, 180_000, 200);
+  const sized = compacted({ trigger: 'auto', preTokens: 180_000, postTokens: 25_000 });
+  expect(claudeLastContext(transcript([before, sized]))).toBe(25_000);
+  expect(claudeLastContext(transcript([before, compacted()]))).toBeUndefined();
+  expect(claudeLastContext(transcript([before, sized, assistant('m2', 0, 31_000, 9)]))).toBe(
+    31_000,
+  );
+});
+
 test('the stop of a paired agent records its token use on the finished event', () => {
   const root = tempDirectory();
   const carnet = new Carnet(openDatabase(MEMORY_DB), workspaceAt(root, 'g', []));

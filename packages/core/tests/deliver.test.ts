@@ -8,7 +8,7 @@ import { beforeEach, expect, test } from 'vite-plus/test';
 import { kindDefOf } from '@rucher/protocol';
 import { globalConfigPath, NEXT_ACTIONS, parseConfig } from '@rucher/config';
 import { type Carnet, pullRequestText } from '../src/index.ts';
-import { mainCheckoutBranch } from '../src/git-branches.ts';
+import { mainCheckoutBranch } from '../src/code/git-branches.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { deliverOf as deliverOfAgent } from '@rucher/carnet';
 import { builtInDef, makeCarnet, SESSION } from './helpers.ts';
@@ -200,6 +200,7 @@ test('deliver commit on main offers the commit right after the checks', async ()
 
 test('deliver pr on own: commit, push and PR, each a step, then the agent closes', async () => {
   const worktree = repoWithWorktree('rucher/s/fix-ab12');
+  writeFileSync(join(worktree, 'a.txt'), 'b\n');
   await call('agent_start', {
     name: 'fix',
     task: 't',
@@ -246,6 +247,7 @@ test('deliver pr on own: commit, push and PR, each a step, then the agent closes
 
 test('a branch outside the prefix is never committed nor pushed', async () => {
   const worktree = repoWithWorktree('feature/fix');
+  writeFileSync(join(worktree, 'a.txt'), 'b\n');
   await call('agent_start', {
     name: 'fix',
     task: 't',

@@ -11,13 +11,18 @@
     "id": 2,
     "result": {
       "version": "0.4.0",
-      "protocolVersion": 1,
+      "protocolVersion": 5,
       "pid": 41213,
       "startedAt": "2026-12-05T09:12:44.000Z",
       "socketPath": "/run/user/1000/rucher/server.sock",
       "clients": 2,
       "runners": 3,
-      "sessions": [{ "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "name": "cache" }],
+      "sessions": [
+        {
+          "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+          "name": "cache"
+        }
+      ],
       "logPath": "/home/me/.local/state/rucher/server.log",
       "mcp": {
         "url": "http://127.0.0.1:41877/mcp"
@@ -29,7 +34,31 @@
         "minimum": "2.1.345",
         "source": "bundled",
         "warning": null
-      }
+      },
+      "compact": true,
+      "harnesses": [
+        {
+          "id": "claude-code",
+          "capabilities": {
+            "fork": true,
+            "resume": true,
+            "steer": "full",
+            "permission": "callback",
+            "permissionModes": ["default", "auto", "acceptEdits", "plan"],
+            "worktree": "rucher",
+            "recovery": ["resume"],
+            "multiRoot": true,
+            "writeFence": true,
+            "subagents": false,
+            "images": true,
+            "cost": true,
+            "compact": true,
+            "reasoning": true,
+            "delivery": true,
+            "setCompactAt": true
+          }
+        }
+      ]
     }
   }
 }

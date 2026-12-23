@@ -1,10 +1,19 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { Ref } from './model/reserved.ts';
 import type { EFFORTS } from './server.ts';
+import type {
+  HarnessCapabilities,
+  PermissionCause,
+  PermissionQuestion,
+  PermissionScope,
+  TOOL_CATEGORIES,
+  ToolAct,
+} from './state.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
 
 export type Effort = (typeof EFFORTS)[number];
+
+export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
 
 export interface ModelInfo {
   id: string;
@@ -13,30 +22,12 @@ export interface ModelInfo {
   default?: boolean;
 }
 
-export interface Capabilities {
-  fork: boolean;
-  resume: boolean;
-  steer: boolean;
-  permission: 'callback' | 'hook';
-  multiRoot: boolean;
-  writeFence: boolean;
-  subagents: boolean;
-  images: boolean;
-  cost: boolean;
-  // Compaction on demand, with an optional focus.
-  compact: boolean;
-  // The model's thinking reaches the stream.
-  reasoning: boolean;
+// What the harness declares, as the schema says it, plus what depends on the model.
+export interface Capabilities extends HarnessCapabilities {
   effort(model: string): Effort[];
 }
 
 export type Access = 'read-only' | 'worktree' | 'main';
-
-// The server joins the attachments itself, so the main never copies them.
-export interface Brief {
-  mission: string;
-  attachments: Ref[];
-}
 
 export interface StartOpts {
   cwd: string;
@@ -48,12 +39,35 @@ export interface StartOpts {
   systemAppend: string;
   // Added to the agent's environment.
   env?: Record<string, string>;
-  brief?: Brief;
+  // The Carnet agent this runner is; absent for a main. The server sends its first message.
+  agent?: { session: string; id: number };
+  // A fork resumes its parent up to this harness message id instead of its whole conversation.
+  forkAt?: string;
   // The Rucher MCP over HTTP; the token is the agent's identity.
   mcp: { url: string; token: string };
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // The harness's own permission mode, picked by the autonomy profile.
+  permissionMode: string;
+  // A request: the harness's own config may override it, the effective value comes back in `context`.
+  compactAt?: number;
+}
+
+// The conversation's context against its compaction threshold; compactAt is absent when
+// auto-compaction is off or unknown.
+export interface ContextGauge {
+  tokens: number;
+  compactAt?: number;
+  window?: number;
+  autoCompact: boolean;
+}
+
+// Read on demand, mid-turn included: a turn's usage event comes only at its end.
+export interface LiveUsage {
+  context?: ContextGauge;
+  // Input and output of the turn in progress.
+  turnTokens: number;
 }
 
 export interface Harness {
@@ -63,12 +77,27 @@ export interface Harness {
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;
   fork?(parentId: string, opts: StartOpts): Runner;
-  contextSize?(id: string): Promise<number>;
+  // Its commands that empty the conversation, which Carnet's session is bound to.
+  clearCommands?: readonly string[];
+  // The highest image number in a conversation's record; 0 when it has none.
+  lastImage?(id: string, cwd: string): number;
+}
+
+// A command or skill the harness runs when a message starts with `/<name>`.
+export interface HarnessCommand {
+  name: string;
+  description: string;
+  // Its arguments, as the harness hints them.
+  args?: string;
+  aliases?: string[];
 }
 
 export interface RunnerInput {
+  // A uuid: with `capabilities.delivery`, the runner reports the message `delivered` under it.
+  id?: string;
   text: string;
-  images?: { mediaType: string; data: string }[];
+  // `number`: the one of its label, 1 and up in order when absent.
+  images?: { mediaType: string; data: string; number?: number | undefined }[];
 }
 
 export interface Runner {
@@ -79,25 +108,64 @@ export interface Runner {
   interrupt(): Promise<void>;
   close(): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
-  // Answers a `permission` event; false when that request is no longer pending.
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean;
+  // Answers a `permission` event; false when that request is no longer pending. answers go to an
+  // allowed question, by the index of each question in the event's `question`.
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string | string[]>,
+    scope?: PermissionScope,
+  ): boolean;
   compact?(focus?: string): Promise<void>;
+  // Adds a message to the running turn. delivered: the harness took it, and its read still comes as
+  // the `delivered` event. requeue: it did not.
+  steer?(input: RunnerInput): Promise<'delivered' | 'requeue'>;
+  // Takes back a message the model has not read; false when it is too late.
+  withdraw?(id: string): Promise<boolean>;
+  // What a message may call by name; undefined when the harness does not say.
+  commands?(): Promise<HarnessCommand[] | undefined>;
   setEffort?(effort: Effort): Promise<void>;
+  readUsage?(): Promise<LiveUsage>;
 }
 
 export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
   | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
+  // The model reads this message now: the events before it came first, the ones after it next.
+  | { type: 'delivered'; id: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
   | {
       type: 'tool';
       id: string;
       name: string;
-      input: unknown;
+      // The call in words, and its kind, for a client that does not know the tool.
+      line: string;
+      category: ToolCategory;
+      target?: string;
+      act?: ToolAct;
+      args?: string;
+      // The harness's own input, whole; null on the result of a call already announced.
+      raw: unknown;
       status: 'started' | 'done' | 'failed';
       output?: unknown;
     }
-  | { type: 'permission'; id: string; tool: string; input: unknown; reason?: string }
+  | {
+      type: 'permission';
+      id: string;
+      tool: string;
+      line: string;
+      category: ToolCategory;
+      target?: string;
+      act?: ToolAct;
+      args?: string;
+      raw: unknown;
+      toolCallId: string;
+      question?: PermissionQuestion;
+      reason?: string;
+      cause?: PermissionCause;
+      sessionGrants?: string[];
+    }
   // The runner settled a pending permission itself, on an interrupt or an abort.
   | { type: 'permission-cancelled'; id: string }
   | {
@@ -109,6 +177,18 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
-  | { type: 'compacted'; trigger: 'manual' | 'auto' }
+  // A compaction starts or ends, in a turn or between two; `error` when it failed.
+  | { type: 'compacting'; active: boolean; error?: string }
+  // The conversation was compacted; `id` is its entry's in the harness's transcript.
+  | {
+      type: 'compacted';
+      id: string;
+      trigger: 'manual' | 'auto';
+      preTokens?: number;
+      postTokens?: number;
+    }
+  | ({ type: 'context' } & ContextGauge)
+  // What the harness runs, once it says.
+  | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

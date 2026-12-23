@@ -5,13 +5,16 @@ import {
   WorkflowDefinitionSchema,
   type WorkflowFields,
   WorkflowFieldsSchema,
+  WorkflowStepSchema,
   type WorkflowStep,
+  type WorkflowDraftDefinition,
 } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
 import { kindDirectories, type KindRegistry } from './kind-registry.ts';
 import {
   type DefinitionOwner,
   definitionDirectories,
+  type DraftFile,
   type Layered,
   loadLayered,
   type Resolved,
@@ -36,6 +39,23 @@ function workflowFields(meta: Record<string, unknown>): WorkflowFields {
       .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ` : '') + issue.message)
       .join('; '),
   );
+}
+
+// A step keeps the fields that parse, so the steps after it keep their place.
+function workflowFieldsPartial(meta: Record<string, unknown>): WorkflowFields {
+  if (!Array.isArray(meta.steps)) return {};
+  const steps = meta.steps.map((step: unknown) => {
+    const fields: Record<string, unknown> = {};
+    if (step === null || typeof step !== 'object') return fields;
+    for (const [key, schema] of Object.entries(WorkflowStepSchema.shape)) {
+      const value = (step as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      const parsed = schema.safeParse(value);
+      if (parsed.success) fields[key] = parsed.data;
+    }
+    return fields;
+  });
+  return steps.length ? { steps } : {};
 }
 
 function builtIns(): { name: string; value: WorkflowFields; body: string }[] {
@@ -69,7 +89,10 @@ function mergeSteps(
   return [...merged, ...child.slice(base.length)];
 }
 
-function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): string[] {
+export function workflowStepProblems(
+  steps: readonly WorkflowStep[],
+  kinds: KindRegistry,
+): string[] {
   const problems: string[] = [];
   // The step whose agent a promotion continues: its run is the agent's.
   let origin = 0;
@@ -120,36 +143,45 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
       if (step.via !== 'spawn') {
         problems.push(`${label}: loop needs via spawn, a new agent looping with the one before`);
       }
-      const produces = kind.value.produces;
-      if (
-        parseThen(step.loop.back)?.primitive !== 'resume source' ||
-        !Array.isArray(produces) ||
-        !produces.includes('findings')
-      ) {
+      if (parseThen(step.loop.back)?.primitive !== 'resume source') {
         problems.push(
-          `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
+          `${label}: loop back must be resume source: only it sends work back to the step before`,
         );
+      }
+      const exhausted = step.loop.exhausted;
+      if (exhausted && kindThen && !kindThen.includes(exhausted)) {
+        problems.push(`${label}: loop exhausted ${exhausted} is not in ${step.kind}'s then`);
+      }
+      if (exhausted && parseThen(exhausted)?.primitive === 'resume source') {
+        problems.push(`${label}: loop exhausted resume source would send back past the rounds`);
       }
     }
   });
   return problems;
 }
 
-/** Built-in, user then workspace workflows, checked against the kinds they chain. */
+/**
+ * Built-in, user then workspace workflows, checked against the kinds they chain.
+ * `draftKinds`: the kinds were loaded with a draft, so this load is not cached either.
+ */
 export function loadWorkflows(
   kinds: KindRegistry,
   userFolder: string,
   workspace?: DefinitionOwner | null,
+  { draft, draftKinds = false }: { draft?: DraftFile | undefined; draftKinds?: boolean } = {},
 ): WorkflowRegistry {
   return loadLayered<WorkflowFields>({
     builtIns: builtIns(),
     directories: definitionDirectories(WORKFLOWS_DIRECTORY, userFolder, workspace),
     parse: (meta) => workflowFields(meta),
+    parsePartial: workflowFieldsPartial,
     merge: (base, child) => {
       const steps = mergeSteps(base.steps, child.steps);
       return steps ? { steps } : {};
     },
     reads: kindDirectories(userFolder, workspace).map(({ path }) => path),
+    draft,
+    uncached: draftKinds,
     check: (fields, name) => {
       if (!fields.steps) return ['steps is required'];
       const clash = kinds.top.has(name) ? [`a kind is named ${name} too`] : [];
@@ -157,7 +189,7 @@ export function loadWorkflows(
         step.kind === undefined ? [`step ${index + 1}: kind is required`] : [],
       );
       if (kindless.length) return [...clash, ...kindless];
-      return [...clash, ...stepProblems(fields.steps as WorkflowStep[], kinds)];
+      return [...clash, ...workflowStepProblems(fields.steps as WorkflowStep[], kinds)];
     },
   });
 }
@@ -169,6 +201,16 @@ export function workflowSnapshot(resolved: Resolved<WorkflowFields>): WorkflowDe
     steps: resolved.value.steps,
     notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
+}
+
+/** What a definition holds once merged with its bases, its steps as far as they are set. */
+export function workflowMerged(resolved: Resolved<WorkflowFields>): WorkflowDraftDefinition {
+  return {
+    name: resolved.name,
+    layer: resolved.layer,
+    steps: resolved.value.steps ?? [],
+    notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
+  };
 }
 
 export function findWorkflow(

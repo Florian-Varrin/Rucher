@@ -1,0 +1,58 @@
+{
+  "method": "find",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "method": "find",
+    "params": {
+      "question": "webhook retries",
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "result": {
+      "sessions": [
+        {
+          "session": {
+            "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+            "name": "cache",
+            "workspace": "shop",
+            "kind": "active",
+            "activity": "idle",
+            "age": "recent",
+            "archivedAt": null,
+            "interface": "rucher",
+            "mode": "server",
+            "harness": "claude-code",
+            "model": "opus",
+            "attachedTo": null,
+            "holder": "none",
+            "title": "cache [rucher]",
+            "runTag": "cc·opus",
+            "waitingCount": 0,
+            "can": {
+              "resume": true,
+              "takeOver": false,
+              "close": false,
+              "archive": true,
+              "message": false,
+              "compact": false
+            }
+          },
+          "hits": [
+            {
+              "source": "agent",
+              "title": "webhooks",
+              "agent": "webhooks",
+              "snippet": "retry the webhook with a backoff",
+              "at": "2026-05-21T09:41:00.000Z"
+            }
+          ],
+          "partial": false
+        }
+      ]
+    }
+  }
+}

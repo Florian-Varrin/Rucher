@@ -5,6 +5,7 @@ import {
   type Carnet,
   createWorkspace,
   gitCleanup,
+  stepText,
   loadWorkspace,
   openWorkspaceCarnet,
   type Workspace,
@@ -51,8 +52,10 @@ function start(carnet: Carnet, name: string, path: string, session = SESSION): v
   carnet.agents.start(session, { name, task: 't', kind: 'implement', worktree: path });
 }
 
+// Committed and closed with its worktree left behind, as a release that could not run leaves it.
 function committed(carnet: Carnet, name: string, session = SESSION): void {
-  carnet.agents.step(session, { name, step: 'committed', commit: 'abc1234' });
+  carnet.events.log(session, { type: 'committed', agent: name, commit: 'abc1234' });
+  carnet.agents.drop(session, name, 'committed abc1234');
 }
 
 function branches(api: string): string[] {
@@ -79,6 +82,46 @@ test('a committed agent loses its worktree and branch; an open one keeps them, s
   expect(existsSync(done)).toBe(false);
   expect(existsSync(busy)).toBe(true);
   expect(branches(api)).toEqual(['main', 'rucher/main/feat-cd34']);
+});
+
+test('the committed step removes the worktree, with its uncommitted work, and its merged branch', () => {
+  const { api, workspace, carnet } = setup();
+  const done = worktree(api, workspace, 'fix-ab12');
+  const busy = worktree(api, workspace, 'feat-cd34');
+  start(carnet, 'fix', done);
+  start(carnet, 'feat', busy);
+  writeFileSync(join(done, 'a.txt'), 'two\n');
+  const result = carnet.agents.step(SESSION, { name: 'fix', step: 'committed', commit: 'abc' });
+  expect(stepText(result)).toBe('✅ fix committed abc, closed, worktree and branch removed');
+  expect(existsSync(done)).toBe(false);
+  expect(existsSync(busy)).toBe(true);
+  expect(branches(api)).toEqual(['main', 'rucher/main/feat-cd34']);
+});
+
+test('the committed step keeps a branch with commits of its own, and an own branch whole', () => {
+  const { api, workspace, carnet } = setup();
+  const ahead = worktree(api, workspace, 'fix-ab12');
+  const own = worktree(api, workspace, 'feat-cd34');
+  start(carnet, 'fix', ahead);
+  carnet.agents.create(SESSION, {
+    name: 'feat',
+    task: 't',
+    kind: 'implement',
+    worktree: own,
+    deliver: { level: 'commit', target: 'own' },
+  });
+  writeFileSync(join(ahead, 'b.txt'), 'b\n');
+  git(ahead, 'add', 'b.txt');
+  git(ahead, 'commit', '-q', '-m', 'b');
+  const result = carnet.agents.step(SESSION, { name: 'fix', step: 'committed', commit: 'abc' });
+  expect(stepText(result)).toBe(
+    '✅ fix committed abc, closed, worktree removed, branch rucher/main/fix-ab12 kept: not merged',
+  );
+  expect(existsSync(ahead)).toBe(false);
+  const kept = carnet.agents.step(SESSION, { name: 'feat', step: 'committed', commit: 'def' });
+  expect(stepText(kept)).toBe('✅ feat committed def, closed');
+  expect(existsSync(own)).toBe(true);
+  expect(branches(api)).toEqual(['main', 'rucher/main/feat-cd34', 'rucher/main/fix-ab12']);
 });
 
 test('closed without committed or dirty is kept unless --force', () => {
@@ -123,8 +166,8 @@ test('a branch committed by its own agent stays until a PR holds it', () => {
     worktree: shipped,
     deliver: { level: 'pr', target: 'own' },
   });
-  committed(carnet, 'fix');
-  committed(carnet, 'feat');
+  carnet.agents.step(SESSION, { name: 'fix', step: 'committed', commit: 'abc1234' });
+  carnet.agents.step(SESSION, { name: 'feat', step: 'committed', commit: 'abc1234' });
   carnet.agents.step(SESSION, { name: 'feat', step: 'pushed' });
   carnet.agents.step(SESSION, { name: 'feat', step: 'pr', link: 'https://example.test/pr/1' });
   const output = clean(carnet, env);
@@ -196,7 +239,7 @@ test('--dry-run lists without removing', () => {
   expect(branches(api)).toContain('rucher/main/fix-ab12');
 });
 
-test('sessions clean cleans git after archiving, even with no stale session', () => {
+test('sessions clean cleans git after archiving, even with no aged session', () => {
   const { env, api, workspace, carnet } = setup();
   const done = worktree(api, workspace, 'fix-ab12');
   start(carnet, 'fix', done);
@@ -204,7 +247,7 @@ test('sessions clean cleans git after archiving, even with no stale session', ()
   const io = makeIo({ env });
   sessionsClean(carnet, io, { isAlive: () => true });
   expect(io.output.join('')).toBe(
-    `no temp session idle for more than 7d\nremoved rucher/main/fix-ab12 and its worktree ${done}\n`,
+    `no session reached the archive age\nremoved rucher/main/fix-ab12 and its worktree ${done}\n`,
   );
 });
 

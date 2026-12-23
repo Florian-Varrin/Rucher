@@ -3,6 +3,7 @@ import {
   type Agent,
   type AgentContext,
   type AgentRow,
+  getAgentById,
   publishPending,
   toAgent,
 } from '@rucher/carnet';
@@ -11,6 +12,8 @@ import type { TranscriptUsage } from './harnesses/registry.ts';
 
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
 export const STOPPED_NOTE = 'turn ended without agent_done, waiting';
+export const STOP_NUDGE =
+  'Call agent_done with your report as your last tool action, then reply with one line. If you are waiting on a background task, call agent_update with what you wait on and stop.';
 
 export function byHarnessAgentId(
   ctx: Ctx,
@@ -202,16 +205,37 @@ export function stopSubagent(
 ): Agent | undefined {
   repairByName(ctx, session, harnessAgentId, names);
   const agent = byHarnessAgentId(ctx, session, harnessAgentId);
-  if (agent && agent.status !== 'running' && usage) attachUsage(ctx, agent.id, usage);
-  if (!agent || agent.status !== 'running') return undefined;
-  const payload = usage ? { usage } : undefined;
+  return agent && agentTurnEnded(ctx, agent, usage);
+}
+
+/** What keeps a stopping agent going once: it is still running with its end not yet declared. */
+export function stopNudge(agent: Agent | undefined): string | undefined {
+  return agent?.status === 'running' && !agent.pendingStatus ? STOP_NUDGE : undefined;
+}
+
+export function nudgeSubagent(
+  ctx: Ctx,
+  session: string,
+  harnessAgentId: string,
+  names: string[] = [],
+): string | undefined {
+  repairByName(ctx, session, harnessAgentId, names);
+  return stopNudge(byHarnessAgentId(ctx, session, harnessAgentId));
+}
+
+/** The end of an agent's turn, whatever runs it: its pending end is published, else it is noted stopped. */
+export function agentTurnEnded(ctx: Ctx, agent: Agent, usage?: TranscriptUsage): Agent | undefined {
   if (agent.pendingStatus) {
-    publishPending(ctx, agent.id, payload);
-    return byHarnessAgentId(ctx, session, harnessAgentId);
+    publishPending(ctx, agent.id, usage ? { usage } : undefined);
+    return getAgentById(ctx, agent.id);
+  }
+  if (agent.status !== 'running') {
+    if (usage) attachUsage(ctx, agent.id, usage);
+    return undefined;
   }
   // Only agent_done finishes an agent: one that ended its turn may be waiting on background tasks.
   setNote(ctx, agent.id, STOPPED_NOTE);
-  return byHarnessAgentId(ctx, session, harnessAgentId);
+  return getAgentById(ctx, agent.id);
 }
 
 function setNote(ctx: Ctx, id: number, note: string | null): void {

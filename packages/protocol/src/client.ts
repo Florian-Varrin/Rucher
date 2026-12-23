@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 import type { ClientInfo } from './actor.ts';
-import { ERROR_CODES, ProtocolError } from './errors.ts';
+import { ERROR_CODES, INVALID_RESULT, ProtocolError } from './errors.ts';
 import { type EventName, type EventPayload } from './events.ts';
 import { encodeLine } from './framing.ts';
 import { failure, type Id, parseLine, type Request, request, type Response } from './jsonrpc.ts';
@@ -105,6 +105,7 @@ export function createClient(transport: Transport, options: ClientOptions = {}):
         new ProtocolError(
           ERROR_CODES.INTERNAL_ERROR,
           `Invalid ${entry.method} result: ${z.prettifyError(parsed.error)}`,
+          { kind: INVALID_RESULT, method: entry.method },
         ),
       );
     }
@@ -189,7 +190,11 @@ export async function handshake(
     throw new ProtocolError(
       ERROR_CODES.PROTOCOL_MISMATCH,
       `Server speaks protocol ${result.protocolVersion}, this client ${PROTOCOL_VERSION}`,
-      { server: result.protocolVersion, client: PROTOCOL_VERSION },
+      {
+        server: result.protocolVersion,
+        client: PROTOCOL_VERSION,
+        version: result.server.version,
+      },
     );
   }
   return result;

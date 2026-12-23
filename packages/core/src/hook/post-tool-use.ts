@@ -1,4 +1,4 @@
-import { agentAccess } from '@rucher/carnet';
+import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import {
   ALLOW,
@@ -15,6 +15,20 @@ export function handleToolUse(carnet: Carnet, payload: HarnessToolPayload): void
   // The turn tracks the main conversation; a subagent's context is not it.
   if (payload.agent_id) return;
   carnet.turn.start(payload.session_id);
+  if (payload.effort && carnet.sessions.get(payload.session_id)) {
+    carnet.sessions.recordRun(payload.session_id, { effort: payload.effort });
+  }
+}
+
+// A fork runs at the main's effort and model; a cold agent at what the Agent call names.
+function recordLaunchRun(carnet: Carnet, payload: HarnessToolPayload, agent: Agent): void {
+  if (payload.effort) carnet.sessions.recordRun(payload.session_id, { effort: payload.effort });
+  carnet.agents.recordRun(
+    agent.id,
+    (agent.context ?? (payload.subagent_type === 'fork' ? 'fork' : 'cold')) === 'fork'
+      ? { effort: payload.effort }
+      : { model: payload.launch_model, effort: payload.launch_effort },
+  );
 }
 
 export const WAITING_TOOL = 'AskUserQuestion';
@@ -34,6 +48,12 @@ export function subagentVerdict(
 ): Verdict {
   if (!payload.agent_id || !payload.tool_name) return ALLOW;
   const agent = carnet.agents.confirmSubagent(payload.session_id, payload.agent_id, names);
+  if (agent && payload.effort) {
+    // Only shown: failing to record it must not open the guard.
+    try {
+      carnet.agents.recordRun(agent.id, { effort: payload.effort });
+    } catch {}
+  }
   const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
   // A hook error opens the guard, so an unreadable snapshot closes writes instead of throwing.
   let access;
@@ -109,6 +129,10 @@ export function mainLaunchVerdict(
   );
   if (verdict.allow && named && !planMode) {
     carnet.agents.requestLaunch(payload.session_id, named.name);
+    // Only shown: failing to record it must not open the guard.
+    try {
+      recordLaunchRun(carnet, payload, named);
+    } catch {}
   }
   return verdict;
 }

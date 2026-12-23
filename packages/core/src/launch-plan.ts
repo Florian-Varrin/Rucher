@@ -1,6 +1,8 @@
 import { RucherError } from '@rucher/protocol';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Carnet } from './carnet.ts';
 import type { Mode } from '@rucher/protocol';
 import {
@@ -198,12 +200,25 @@ export interface PreparedResume {
   notices: string[];
 }
 
+// Resolves the age first, so every entry point refuses the same sessions.
+function refuseArchived(carnet: Carnet, current: Session): void {
+  carnet.sessions.sweepAged();
+  const session = carnet.sessions.require(current.id);
+  if (session.archivedAt === null) return;
+  throw new RucherError(
+    'SESSION_ARCHIVED',
+    `Session ${sessionLabel(session)} is archived: it was cleaned and cannot be resumed`,
+    withWorkspace('rucher sessions --all', session.workspace),
+  );
+}
+
 export function prepareResume(
   carnet: Carnet,
   session: Session,
   env: NodeJS.ProcessEnv,
   options: { model?: string | undefined; injection: RucherInjection },
 ): PreparedResume {
+  refuseArchived(carnet, session);
   const workspace = prepareSession(carnet, session, env);
   const cwd = sessionDirectory(session);
   const systemAppend = appendPromptFile(workspace, session, env);
@@ -309,6 +324,7 @@ export interface PrepareServerNewOptions {
   name?: string | undefined;
   harness: string;
   model?: string | undefined;
+  effort?: string | undefined;
   env: NodeJS.ProcessEnv;
 }
 
@@ -345,6 +361,7 @@ export function prepareServerNew(carnet: Carnet, options: PrepareServerNewOption
     interface: 'rucher',
     harness: options.harness,
     model: options.model,
+    effort: options.effort,
   });
   return serverStart(workspace, session, options.env, false);
 }
@@ -354,6 +371,7 @@ export function prepareServerResume(
   session: Session,
   env: NodeJS.ProcessEnv,
 ): ServerStart {
+  refuseArchived(carnet, session);
   if (interfaceById(session.interface).mode !== 'server') {
     const label = sessionLabel(session);
     throw new RucherError(
@@ -369,6 +387,56 @@ export function prepareServerResume(
   sessionDirectory(session);
   const files = sessionFiles(session);
   return serverStart(workspace, session, env, files?.hasConversation(session, env) ?? false);
+}
+
+export interface TakeOverOptions {
+  // The harness the server runs: the session's conversation must be one it can resume.
+  harness: string;
+  env: NodeJS.ProcessEnv;
+  probe?: ProcessProbe | undefined;
+}
+
+// A detached terminal session moves to the server for good: same conversation, now the server's.
+export function prepareServerTakeOver(
+  carnet: Carnet,
+  session: Session,
+  options: TakeOverOptions,
+): ServerStart {
+  if (interfaceById(session.interface).mode === 'server') {
+    return prepareServerResume(carnet, session, options.env);
+  }
+  const label = sessionLabel(session);
+  const resume = withWorkspace(`rucher resume ${label}`, session.workspace);
+  if (session.harness !== options.harness) {
+    throw new RucherError(
+      'INTERFACE_MISMATCH',
+      `Session ${label} runs on ${session.harness ?? 'another harness'}, not ${options.harness}, the harness of the Rucher server`,
+      resume,
+    );
+  }
+  const workspace = sessionWorkspace(carnet, session, options.env);
+  if (!workspace) {
+    throw new RucherError('NO_WORKSPACE', `Session ${label} has no workspace`);
+  }
+  if (session.cwd && resolve(session.cwd) !== resolve(workspace.runDirectory)) {
+    throw new RucherError(
+      'INTERFACE_MISMATCH',
+      `Session ${label} runs in ${session.cwd}; the server runs sessions in the workspace's run directory`,
+      resume,
+    );
+  }
+  const probe = options.probe ?? localProcesses(options.env);
+  const moved = carnet.sessions.setInterface(session.id, 'rucher', options.harness, (current) => {
+    checkDetached(current, probe);
+    if (!current.attachedTo && current.harnessPid !== null && probe.alive(current.harnessPid)) {
+      throw new RucherError(
+        'ATTACHED',
+        `Session ${label} is still open in process ${current.harnessPid}`,
+        'quit it there first',
+      );
+    }
+  });
+  return prepareServerResume(carnet, moved, options.env);
 }
 
 export function launchStarted(carnet: Carnet, plan: LaunchPlan): void {

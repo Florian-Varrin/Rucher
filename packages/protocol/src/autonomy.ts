@@ -2,7 +2,6 @@ import * as z from 'zod/v4';
 
 // Same names as the kinds' `supervisor` field and `autonomy.gestures`.
 export const GESTURES = [
-  'permission',
   'read',
   'question',
   'launch',

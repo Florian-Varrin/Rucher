@@ -1,0 +1,116 @@
+{
+  "method": "kinds.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 50,
+    "method": "kinds.list",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 50,
+    "result": {
+      "defaults": {
+        "abbr": "",
+        "mode": "fork",
+        "access": ["read-only"],
+        "target": "none",
+        "produces": ["report"],
+        "supervisor": [],
+        "then": [],
+        "deliver": {
+          "level": "apply",
+          "target": "main"
+        }
+      },
+      "kinds": [
+        {
+          "name": "research",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "abbr": "rs",
+          "mode": "fork",
+          "access": ["read-only"],
+          "target": "none",
+          "problems": false
+        },
+        {
+          "name": "plan",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "abbr": "pl",
+          "mode": "fork",
+          "access": ["read-only"],
+          "target": "none",
+          "problems": false
+        },
+        {
+          "name": "implement",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "abbr": "im",
+          "mode": "fork",
+          "access": ["worktree"],
+          "target": "none",
+          "problems": false
+        },
+        {
+          "name": "review",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "abbr": "rv",
+          "mode": "cold",
+          "access": ["read-only"],
+          "target": "required",
+          "problems": false
+        },
+        {
+          "name": "free",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "abbr": "fr",
+          "mode": "fork",
+          "access": ["read-only", "worktree"],
+          "target": "none",
+          "problems": false
+        },
+        {
+          "name": "migration",
+          "layer": "workspace",
+          "extends": "implement",
+          "path": "/home/dev/.config/rucher/workspaces/shop/kinds/migration.md",
+          "valid": true,
+          "abbr": "mg",
+          "mode": "cold",
+          "access": ["worktree"],
+          "target": "none",
+          "problems": false
+        },
+        {
+          "name": "audit",
+          "layer": "user",
+          "extends": null,
+          "path": "/home/dev/.config/rucher/kinds/audit.md",
+          "valid": false,
+          "abbr": null,
+          "mode": null,
+          "access": null,
+          "target": null,
+          "problems": false
+        }
+      ]
+    }
+  }
+}

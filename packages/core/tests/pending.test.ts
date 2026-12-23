@@ -1,0 +1,82 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import { pendingItems } from '../src/pending.ts';
+import { SESSION, withSession } from './helpers.ts';
+
+const host = {
+  forkUnavailable: null,
+  permissions: [],
+};
+
+test('a session the server does not run offers only what Carnet completes alone', () => {
+  const { carnet, root } = withSession();
+  const handIn = (name: string, kind: 'research' | 'plan', extra: object = {}) => {
+    carnet.agents.create(SESSION, { name, task: 't', kind });
+    const reportPath = join(root, `${name}.md`);
+    writeFileSync(reportPath, '## For the main\n\nDone.\n');
+    carnet.agents.finishWith(SESSION, name, { reportPath, ...extra });
+  };
+  handIn('digest', 'research');
+  handIn('stuck', 'research', { blocked: { on: 'environment', cause: 'down', tried: 'ping' } });
+  handIn('ttl', 'plan', { questions: [{ text: 'Which?', recommendation: 'ioredis' }] });
+  carnet.agents.create(SESSION, {
+    name: 'check',
+    task: 't',
+    kind: 'review',
+    mission: 'm',
+    target: 'main',
+  });
+  const review = join(root, 'check.md');
+  writeFileSync(review, '## Verdict\n\nOne gap.\n');
+  carnet.agents.finishWith(SESSION, 'check', {
+    reportPath: review,
+    findings: [{ severity: 'blocking', text: 'expiry never set' }],
+  });
+  const items = () => pendingItems(carnet, SESSION, []);
+  const of = (name: string) => items().find((item) => item.agent === name)!;
+  const ids = (name: string) => of(name).options.map((option) => option.id);
+
+  expect(ids('digest')).toEqual(['next:close', 'next:later']);
+  expect(ids('stuck')).toEqual(['next:close', 'next:later']);
+  expect(ids('ttl')).toEqual(['answer:0', 'later']);
+  expect(ids('check')).toEqual(['dismiss', 'later']);
+  expect(of('check').freeText).toBeNull();
+  expect(of('digest').freeText).toBeNull();
+  expect(of('ttl').freeText).not.toBeNull();
+
+  const refused = [
+    { item: of('digest').id, text: 'dig further' },
+    { item: of('stuck').id, option: 'next:resume' },
+    { item: of('digest').id, option: 'next:inject' },
+    { item: of('check').id, option: 'route:in main' },
+    { item: of('check').id, text: 'set it' },
+  ];
+  const agents = () => carnet.agents.list(SESSION);
+  const before = agents();
+  for (const input of refused) {
+    expect(() => carnet.supervisor.reply(SESSION, input, host)).toThrow(
+      expect.objectContaining({ code: 'INTERFACE_MISMATCH' }),
+    );
+  }
+  expect(agents()).toEqual(before);
+
+  const answered = carnet.supervisor.reply(SESSION, { item: of('ttl').id, text: 'node' }, host);
+  expect(answered.line).toMatchObject({ sent: 'node', state: 'done' });
+  carnet.supervisor.reply(SESSION, { item: of('digest').id, option: 'next:close' }, host);
+  expect(carnet.agents.require(SESSION, 'digest').status).toBe('closed');
+});
+
+test('a waiting plan asks one line and notes its excerpt, code kept as written', () => {
+  const { carnet, root } = withSession();
+  carnet.agents.create(SESSION, { name: 'ttl', task: 't', kind: 'plan' });
+  const reportPath = join(root, 'ttl.md');
+  writeFileSync(reportPath, '## Plan\n\n### Cache\n\n```sh\n# install\n```\n');
+  carnet.agents.finishWith(SESSION, 'ttl', {
+    reportPath,
+    recommendedThen: { then: 'promote implement', reason: 'one step' },
+  });
+  const [item] = pendingItems(carnet, SESSION, []);
+  expect(item!.text).toBe('Approve the plan?');
+  expect(item!.note).toBe('Cache\n```sh\n# install\n```\n\none step');
+});

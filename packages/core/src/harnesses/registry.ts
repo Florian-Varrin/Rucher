@@ -23,6 +23,8 @@ export interface HarnessSubagentPayload {
   cwd?: string | undefined;
   description?: string | undefined;
   agent_transcript_path?: string | undefined;
+  // Set when the stop follows a hook that already kept the agent going.
+  stop_hook_active?: boolean | undefined;
   // The main session's transcript, from which the subagent's own files are found at its start.
   transcript_path?: string | undefined;
 }
@@ -67,6 +69,11 @@ export interface HarnessToolPayload {
   // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
   subagent_type?: string | undefined;
   launched_names?: string[] | undefined;
+  // The effort the caller runs at: the subagent's, else the main's.
+  effort?: string | undefined;
+  // What an Agent call asks its subagent to run.
+  launch_model?: string | undefined;
+  launch_effort?: string | undefined;
 }
 
 export interface HarnessCommand {

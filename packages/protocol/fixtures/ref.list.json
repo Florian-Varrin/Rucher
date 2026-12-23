@@ -1,0 +1,41 @@
+{
+  "method": "ref.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 56,
+    "method": "ref.list",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 56,
+    "result": {
+      "references": [
+        {
+          "id": 4,
+          "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+          "scope": "session",
+          "path": "/home/dev/src/shop-api/docs/cache.md",
+          "title": "Cache design",
+          "bytes": 5120,
+          "missing": false,
+          "addedAt": "2026-12-18T10:02:00.000Z",
+          "removedAt": null
+        },
+        {
+          "id": 5,
+          "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+          "scope": "agent",
+          "path": "/home/dev/src/shop-api/docs/redis-limits.md",
+          "title": null,
+          "bytes": null,
+          "missing": true,
+          "addedAt": "2026-12-18T10:05:00.000Z",
+          "removedAt": null
+        }
+      ]
+    }
+  }
+}

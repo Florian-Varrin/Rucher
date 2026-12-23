@@ -3,6 +3,7 @@ export { runServer, type RunServerOptions } from './run.ts';
 export {
   type HarnessStatus,
   type HistoryReader,
+  type MainChannel,
   type RunningServer,
   type ServerOptions,
   startServer,

@@ -5,8 +5,11 @@
     "id": 20,
     "method": "permission.resolve",
     "params": {
-      "id": "perm-3",
-      "decision": "allow"
+      "id": "perm-5",
+      "decision": "allow",
+      "answers": {
+        "0": "ioredis"
+      }
     }
   },
   "response": {

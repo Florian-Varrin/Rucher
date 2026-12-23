@@ -73,7 +73,7 @@ test('the line is written to a file per session, and removed once the session is
   writeStatusLine(carnet, SESSION, { env: home });
   const path = statusLinePath(SESSION, home);
   expect(readFileSync(path, 'utf8')).toBe('⚙️ working\n');
-  carnet.sessions.setStatus(SESSION, 'archived');
+  carnet.sessions.drop(SESSION);
   writeStatusLine(carnet, SESSION, { env: home });
   expect(existsSync(path)).toBe(false);
 });

@@ -38,6 +38,8 @@ A typical day:
 3. Let the main agent launch agents; handle their results one by one from "Waiting on you".
 4. Quit when done; `rucher resume shop-auth` the next day; `rucher log --md` when you want the day's trace in a file.
 
+A server session runs without a Claude Code terminal: `rucher new shop-auth --interface rucher` opens it in the desktop app (`rucher-desktop`, or `rucher server chat` when the app is not on the PATH). See [the Rucher server](server.md).
+
 ## Shell completion
 
 `rucher complete <shell>` prints a completion script for zsh, bash, fish or powershell. Add the line for your shell to its rc file:
@@ -59,3 +61,14 @@ npm install -g @rucher/cli@beta     # back to stable: npm install -g @rucher/cli
 ```
 
 Restart your Claude Code sessions after each switch.
+
+## Desktop app (beta)
+
+Linux amd64 only. Download the `.deb` from a `gui-v<version>` GitHub Release (name the tag: a download with no tag takes the latest stable release, which fails while only betas exist) and install it:
+
+```sh
+gh release download gui-v<version> --repo <owner>/rucher -p '*.deb'
+sudo apt install ./rucher-desktop_<version>_amd64.deb
+```
+
+It starts the server through `rucher`, so install `@rucher/cli` too. When the app is opened from the desktop menu, it looks `rucher` up in your login shell if the PATH lacks it; otherwise set `RUCHER_CLI` in `~/.config/environment.d/rucher.conf`. Remove it with `sudo apt remove rucher-desktop`.

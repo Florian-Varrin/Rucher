@@ -1,0 +1,257 @@
+import {
+  type Agent,
+  DISCUSS,
+  type Discussion,
+  type EnqueueMainContextInput,
+  type Job,
+  type LaunchProposal,
+  type MainContextVia,
+} from '@rucher/carnet';
+import { LATER } from '@rucher/protocol';
+import {
+  type AnsweredLine,
+  type ClosedLine,
+  type DiscussionLine,
+  type EndedLine,
+  type InjectedLine,
+  type JobRenamedLine,
+  type MessagedLine,
+  type PutOffLine,
+  type LaunchedLine,
+  type ModifiedLine,
+  type PromotedLine,
+  type PlanEditedLine,
+  type ProposalLine,
+  type TriagedLine,
+  renderMainContext,
+} from '@rucher/render';
+import type { AnswerResult } from './actions/agents.ts';
+import type { DecideResult } from './actions/findings.ts';
+import type { InjectResult } from './actions/report.ts';
+import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
+import type { Carnet } from './carnet.ts';
+
+// What reached the server's main without it (spec §9.5). Only a client's or the server's own
+// events are queued: what the main did itself, its tool's answer already told it.
+
+export function launchedContext(agent: Agent, cold: boolean): EnqueueMainContextInput {
+  const data: LaunchedLine = {
+    name: agent.name,
+    kind: agent.kind,
+    mode: cold ? 'cold' : 'fork',
+    task: agent.task,
+  };
+  return { kind: 'agent.launched', agentId: agent.id, data };
+}
+
+export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextInput {
+  const questions = carnet.questions.list(agent.session, agent.name, true).length;
+  const findings = carnet.findings.list(agent.session, agent.name, 'open');
+  const data: EndedLine = {
+    name: agent.name,
+    status: agent.status,
+    produced: [...(agent.produced ?? [])],
+    ...(questions ? { questions } : {}),
+    ...(findings.length > 0
+      ? {
+          findings: findings.length,
+          blocking: findings.filter((finding) => finding.severity === 'blocking').length,
+        }
+      : {}),
+    ...(agent.recommendedThen ? { recommendedThen: agent.recommendedThen.then } : {}),
+    ...(agent.blockedCause ? { blockedCause: agent.blockedCause } : {}),
+  };
+  return { kind: 'agent.ended', agentId: agent.id, data };
+}
+
+export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {
+  const data: PlanEditedLine = { name: agent.name, version };
+  return { kind: 'plan.edited', agentId: agent.id, data };
+}
+
+export function injectedContext(result: InjectResult): EnqueueMainContextInput {
+  const data: InjectedLine = { name: result.agent.name, part: result.part, text: result.text };
+  return { kind: 'agent.injected', agentId: result.agent.id, data };
+}
+
+export function promotedContext(
+  agent: Agent,
+  cold: boolean,
+  replaced?: string,
+): EnqueueMainContextInput {
+  const data: PromotedLine = {
+    name: agent.name,
+    kind: agent.kind,
+    mode: cold ? 'cold' : 'fork',
+    ...(replaced ? { replaced } : {}),
+  };
+  return { kind: 'agent.promoted', agentId: agent.id, data };
+}
+
+export function modifiedContext(agent: Agent, text: string): EnqueueMainContextInput {
+  const data: ModifiedLine = { name: agent.name, text };
+  return { kind: 'agent.modified', agentId: agent.id, data };
+}
+
+export function messagedContext(agent: Agent, text: string): EnqueueMainContextInput {
+  const data: MessagedLine = { name: agent.name, text };
+  return { kind: 'agent.messaged', agentId: agent.id, data };
+}
+
+export function jobRenamedContext({ id, title }: Job, from: string): EnqueueMainContextInput {
+  const data: JobRenamedLine = { job: id, from, title };
+  return { kind: 'job.renamed', data };
+}
+
+export function laterContext(agent: Agent): EnqueueMainContextInput {
+  const data: PutOffLine = { name: agent.name };
+  return { kind: 'agent.later', agentId: agent.id, data };
+}
+
+export function proposalContext(
+  gesture: 'dismissed' | 'later',
+  { id, fields }: LaunchProposal,
+): EnqueueMainContextInput {
+  const data: ProposalLine = { proposal: id, agent: fields?.name };
+  return { kind: `launch.${gesture}`, data };
+}
+
+export function discussionContexts(discussions: readonly Discussion[]): EnqueueMainContextInput[] {
+  return discussions.map((discussion) => {
+    const data: DiscussionLine = {
+      name: discussion.agent,
+      item: discussion.item,
+      n: discussion.n,
+      total: discussion.total,
+    };
+    return { kind: 'discussion.opened', agentId: discussion.agentId, data };
+  });
+}
+
+// A call that only opened discussions or put nothing in leaves no line: its discussions tell it.
+export function answeredContexts(
+  result: AnswerResult,
+  given: readonly { n: number; answer: string }[] = [],
+): EnqueueMainContextInput[] {
+  const answers = given.filter(
+    ({ answer }) => ![LATER, DISCUSS].includes(answer.trim().toLowerCase()),
+  );
+  if (result.answered === 0 && result.later === 0) return [];
+  const data: AnsweredLine = {
+    name: result.agent.name,
+    answered: result.answered,
+    later: result.later,
+    open: result.open,
+    status: result.status,
+    ...(answers.length > 0 ? { answers: answers.map(({ n, answer }) => ({ n, answer })) } : {}),
+  };
+  return [{ kind: 'questions.answered', agentId: result.agent.id, data }];
+}
+
+export function closedContext(agent: Agent, reason?: string): EnqueueMainContextInput {
+  const data: ClosedLine = { name: agent.name, ...(reason ? { reason } : {}) };
+  return { kind: 'agent.closed', agentId: agent.id, data };
+}
+
+export function triagedContexts(result: DecideResult): EnqueueMainContextInput[] {
+  if (result.decided === 0 && result.outcome === 'pending') return [];
+  const data: TriagedLine = {
+    name: result.agent.name,
+    decided: result.decided,
+    toDecide: result.toDecide,
+    toRoute: result.toRoute,
+    deferred: result.deferred,
+    outcome: result.outcome,
+    sent: result.sent.length,
+    ...(result.note ? { note: result.note } : {}),
+    ...(result.agent.target ? { target: result.agent.target } : {}),
+    ...(result.round ? { round: result.round } : {}),
+  };
+  return [{ kind: 'findings.triaged', agentId: result.agent.id, data }];
+}
+
+/** Queues a client's gesture for the main of a session the server runs; actor names the client. */
+export function queueForMain(
+  runtime: AgentRuntime,
+  carnet: Carnet,
+  session: string,
+  inputs: readonly EnqueueMainContextInput[],
+  actor: string,
+): void {
+  if (!runsAgents(carnet, session)) return;
+  for (const input of inputs) runtime.enqueueMain(session, { ...input, actor });
+}
+
+// The protocol's names for how a delivery reached the main.
+const EVENT_VIA = { message: 'prompt', tool: 'tool-result', compaction: 'compaction' } as const;
+
+export interface MainContextDelivery {
+  ids: number[];
+  text: string;
+  lines: string[];
+  via: (typeof EVENT_VIA)[MainContextVia];
+  at: string;
+  // What each row is read as, and the reply or agent line it belongs to.
+  read: { id: number; line: string | null; text: string }[];
+}
+
+/**
+ * The session's pending lines as the block the main reads, marked delivered once built: a line
+ * leaves the queue once, whatever the route.
+ */
+export function takeMainContext(
+  carnet: Carnet,
+  session: string,
+  via: MainContextVia,
+): MainContextDelivery | undefined {
+  const pending = carnet.mainContext.pending(session);
+  if (pending.length === 0) return undefined;
+  const built = renderMainContext(pending);
+  const marked = carnet.mainContext.deliver(
+    session,
+    via,
+    pending.map((item) => item.id),
+  );
+  if (marked.length === 0) return undefined;
+  const { text, lines, items } =
+    marked.length === pending.length ? built : renderMainContext(marked);
+  const read = marked.flatMap(({ id, line }) => {
+    const told = items.get(id);
+    return told === undefined ? [] : [{ id, line, text: told }];
+  });
+  const ids = marked.map((item) => item.id);
+  return { ids, text, lines, read, via: EVENT_VIA[via], at: marked[0]!.deliveredAt! };
+}
+
+/** Keeps what the model read and returns it by line. */
+export function confirmMainContext(
+  carnet: Carnet,
+  session: string,
+  { read, at }: MainContextDelivery,
+): { id: string; text: string; at: string }[] {
+  const lines = new Map<string, Set<string>>();
+  for (const { id, line, text } of read) {
+    carnet.mainContext.setText(session, id, text);
+    if (line === null) continue;
+    lines.set(line, (lines.get(line) ?? new Set()).add(text));
+  }
+  return [...lines].map(([id, texts]) => ({ id, text: [...texts].join('\n'), at }));
+}
+
+/** What the session read about each reply or agent line, by line id. */
+export function receivedLines(
+  carnet: Carnet,
+  session: string,
+  limit: number,
+): Map<string, { at: string; text: string }> {
+  const rows = carnet.mainContext.list(session, { delivered: true, limit });
+  const lines = new Map<string, { at: string; texts: Set<string> }>();
+  for (const { line, text, deliveredAt } of rows.toReversed()) {
+    if (line === null || text === null) continue;
+    const known = lines.get(line)?.texts ?? new Set<string>();
+    lines.set(line, { at: deliveredAt!, texts: known.add(text) });
+  }
+  return new Map(
+    [...lines].map(([id, { at, texts }]) => [id, { at, text: [...texts].join('\n') }]),
+  );
+}

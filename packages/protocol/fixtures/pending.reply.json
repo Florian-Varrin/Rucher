@@ -1,0 +1,33 @@
+{
+  "method": "pending.reply",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 73,
+    "method": "pending.reply",
+    "params": {
+      "session": "cache",
+      "item": "question:3:1",
+      "option": "1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 73,
+    "result": {
+      "line": {
+        "id": "reply-1",
+        "item": "question:3:1",
+        "job": 3,
+        "at": "2026-12-06T10:00:06.000Z",
+        "to": {
+          "type": "agent",
+          "name": "redis-plan"
+        },
+        "text": "ioredis → redis-plan · resuming the plan",
+        "sent": "Use ioredis",
+        "state": "sent"
+      },
+      "next": null
+    }
+  }
+}

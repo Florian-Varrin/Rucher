@@ -1,0 +1,274 @@
+import type { MainContextItem } from '@rucher/carnet';
+
+// The short lines the server passes to its main (spec §9.5): one entry per event kind, so a new
+// event is a new entry here, not a new mechanism.
+
+export const MAIN_CONTEXT_LIMIT = 10;
+const TASK_LIMIT = 80;
+const TEXT_LIMIT = 80;
+
+export interface LaunchedLine {
+  name: string;
+  kind: string;
+  mode: string;
+  task: string | null;
+}
+
+export interface EndedLine {
+  name: string;
+  status: string;
+  produced: string[];
+  questions?: number | undefined;
+  findings?: number | undefined;
+  blocking?: number | undefined;
+  recommendedThen?: string | undefined;
+  blockedCause?: string | undefined;
+}
+
+export interface PlanEditedLine {
+  name: string;
+  version: number;
+}
+
+export interface InjectedLine {
+  name: string;
+  part: string;
+  text: string;
+}
+
+export interface DiscussionLine {
+  name: string;
+  item: string;
+  n: number;
+  total: number;
+}
+
+export interface JobRenamedLine {
+  job: number;
+  from: string;
+  title: string;
+}
+
+export interface MessagedLine {
+  name: string;
+  text: string;
+}
+
+export interface PutOffLine {
+  name: string;
+}
+
+export interface ProposalLine {
+  proposal: number;
+  // The agent it would have launched, once prepared.
+  agent?: string | undefined;
+}
+
+export interface AnsweredLine {
+  answers?: { n: number; answer: string }[] | undefined;
+  name: string;
+  answered: number;
+  later: number;
+  open: number;
+  // Where the agent moved once every question was answered.
+  status: string | null;
+}
+
+export interface PromotedLine {
+  name: string;
+  kind: string;
+  mode: string;
+  // The agent a cold promotion closed.
+  replaced?: string;
+}
+
+export interface ModifiedLine {
+  name: string;
+  text: string;
+}
+
+export interface ClosedLine {
+  name: string;
+  reason?: string | undefined;
+}
+
+export interface TriagedLine {
+  name: string;
+  decided: number;
+  toDecide: number;
+  toRoute: number;
+  deferred: number;
+  outcome: string;
+  note?: string | undefined;
+  sent: number;
+  target?: string | null | undefined;
+  round?: { used: number; rounds: number } | undefined;
+}
+
+const short = (text: string, limit: number) =>
+  text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+
+const by = (actor: string | null) => (actor ? ` by the human (${actor})` : '');
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function ended(data: EndedLine): string {
+  if (data.status === 'blocked')
+    return `blocked${data.blockedCause ? `: ${data.blockedCause}` : ''}`;
+  const parts = [`ended · ${data.status}`];
+  if (data.produced.length > 0) parts.push(data.produced.join(', '));
+  if (data.questions) parts.push(plural(data.questions, 'question'));
+  if (data.findings) {
+    parts.push(
+      `${plural(data.findings, 'finding')}${data.blocking ? `, ${data.blocking} blocking` : ''}`,
+    );
+  }
+  if (data.recommendedThen) parts.push(`recommends ${data.recommendedThen}`);
+  return parts.join(' · ');
+}
+
+function answered(data: AnsweredLine, actor: string | null): Fragment {
+  const parts = [
+    `${plural(data.answered, 'question')} answered${by(actor)}`,
+    ...(data.answers ?? []).map(({ n, answer }) => `${n}. ${short(answer, TEXT_LIMIT)}`),
+  ];
+  if (data.later) parts.push(`${data.later} put off`);
+  if (data.open) return { line: [...parts, `${data.open} still open`].join(' · '), waits: true };
+  if (data.status) parts.push(`next: ${data.status}`);
+  return { line: parts.join(' · '), waits: false };
+}
+
+function triaged(data: TriagedLine, actor: string | null): Fragment {
+  if (data.outcome === 'pending') {
+    return {
+      line: `${plural(data.decided, 'finding')} decided${by(actor)} · ${data.toDecide} to decide, ${data.toRoute} to route`,
+      waits: true,
+    };
+  }
+  const parts = [`triaged${by(actor)}`];
+  if (data.outcome === 'looping' && data.round) {
+    parts.push(`round ${data.round.used} of ${data.round.rounds} sent back, stays open`);
+  } else if (data.outcome === 'promoting') parts.push('kept to fix once promoted, stays open');
+  else if (data.outcome === 'deferred') parts.push(`${data.deferred} deferred, stays open`);
+  else if (data.outcome === 'corrected') parts.push('corrected, already closed');
+  else parts.push(data.note ? `${short(data.note, TASK_LIMIT)}, closed` : 'closed');
+  if (data.sent && data.target)
+    parts.push(`${plural(data.sent, 'finding')} sent to ${data.target}`);
+  return { line: parts.join(' · '), waits: false };
+}
+
+// The part after `agent <name>`, and a text that follows the line, such as an injected report.
+// waits is the agent's state the event leaves: a later event that sets it settles an earlier one.
+interface Fragment {
+  line: string;
+  body?: string;
+  waits?: boolean;
+}
+
+const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
+  'agent.launched': (data: LaunchedLine, actor) => ({
+    line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
+  }),
+  'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: true }),
+  'agent.injected': (data: InjectedLine, actor) => ({
+    line: `report injected${by(actor)} (${data.part}), below`,
+    body: data.text.trim(),
+  }),
+  'discussion.opened': (data: DiscussionLine) => ({
+    line: `${data.item} ${data.n}/${data.total} is being discussed by the supervisor with ${data.name} in its thread; wait for the decision or answer`,
+  }),
+  'agent.promoted': (data: PromotedLine, actor) => ({
+    line: `promoted${by(actor)} · ${data.kind} · ${data.mode}${data.replaced ? ` · replaces ${data.replaced}` : ''}`,
+  }),
+  'agent.modified': (data: ModifiedLine, actor) => ({
+    line: `modified${by(actor)}${data.text ? ` · ${short(data.text, TASK_LIMIT)}` : ''}`,
+  }),
+  'job.renamed': (data: JobRenamedLine, actor) => ({
+    line: `job ${data.job} "${data.from}" renamed "${data.title}"${by(actor)}`,
+  }),
+  'agent.messaged': (data: MessagedLine, actor) => ({
+    line: `messaged${by(actor)} · ${short(data.text, TEXT_LIMIT)}`,
+    waits: false,
+  }),
+  'plan.edited': (data: PlanEditedLine, actor) => ({
+    line: `plan edited${by(actor)} · version ${data.version}`,
+  }),
+  'agent.later': (_data: PutOffLine, actor) => ({ line: `put off${by(actor)}` }),
+  'launch.dismissed': (data: ProposalLine, actor) => ({
+    line: `${proposal(data)} dismissed${by(actor)}`,
+  }),
+  'launch.later': (data: ProposalLine, actor) => ({
+    line: `${proposal(data)} put off${by(actor)}`,
+  }),
+  'questions.answered': answered,
+  'agent.closed': (data: ClosedLine, actor) => ({
+    line: `closed${by(actor)}${data.reason ? `: ${short(data.reason, TASK_LIMIT)}` : ''}`,
+    waits: false,
+  }),
+  'findings.triaged': triaged,
+};
+
+const proposal = (data: ProposalLine) =>
+  `launch proposal ${data.proposal}${data.agent ? ` (${data.agent})` : ''}`;
+
+const WAITS = ' · waits on the human';
+
+// Only the last state an event set is told: what an agent waited for is stale once settled.
+function lineOf(fragments: readonly Fragment[]): string {
+  const last = fragments.findLastIndex((part) => part.waits !== undefined);
+  return fragments
+    .map((part, index) => (part.waits && index === last ? `${part.line}${WAITS}` : part.line))
+    .join('; then ');
+}
+
+function fragment(item: MainContextItem): Fragment {
+  const render = REGISTRY[item.kind] as
+    | ((data: unknown, actor: string | null) => Fragment)
+    | undefined;
+  return render ? render(item.data, item.actor) : { line: item.kind };
+}
+
+function nameOf(item: MainContextItem): string | undefined {
+  const data = item.data as { name?: unknown } | null;
+  return typeof data?.name === 'string' ? data.name : undefined;
+}
+
+export interface MainContextText {
+  lines: string[];
+  // The block the main reads, marked as information.
+  text: string;
+  // The line each item is told in, by item id; none for those past the limit.
+  items: Map<number, string>;
+}
+
+/** One line per agent, its events merged in order; past the limit, a count of the rest. */
+export function renderMainContext(
+  items: readonly MainContextItem[],
+  limit = MAIN_CONTEXT_LIMIT,
+): MainContextText {
+  const groups: { name: string | undefined; items: MainContextItem[] }[] = [];
+  const byAgent = new Map<number, (typeof groups)[number]>();
+  for (const item of items) {
+    const known = item.agentId === null ? undefined : byAgent.get(item.agentId);
+    if (known) {
+      known.items.push(item);
+      continue;
+    }
+    const group = { name: nameOf(item), items: [item] };
+    groups.push(group);
+    if (item.agentId !== null) byAgent.set(item.agentId, group);
+  }
+  const shown = groups.slice(0, limit);
+  const lines = shown.map((group) => {
+    const fragments = group.items.map(fragment);
+    const line = lineOf(fragments);
+    const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
+    return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
+  });
+  const told = new Map(
+    shown.flatMap((group, index) => group.items.map((item) => [item.id, lines[index]!])),
+  );
+  const rest = groups.slice(limit).reduce((count, group) => count + group.items.length, 0);
+  if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
+  return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
+}

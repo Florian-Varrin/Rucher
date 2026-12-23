@@ -19,12 +19,28 @@
         "name": "cache",
         "workspace": "shop",
         "kind": "active",
-        "status": "running",
+        "activity": "running",
+        "age": "recent",
+        "archivedAt": null,
         "interface": "rucher",
         "mode": "server",
         "harness": "claude-code",
         "model": "opus",
-        "attachedTo": { "kind": "server" }
+        "attachedTo": {
+          "kind": "server"
+        },
+        "holder": "server",
+        "title": "cache [rucher]",
+        "runTag": "cc·opus",
+        "waitingCount": 0,
+        "can": {
+          "resume": false,
+          "takeOver": false,
+          "close": true,
+          "archive": false,
+          "message": true,
+          "compact": false
+        }
       }
     }
   }

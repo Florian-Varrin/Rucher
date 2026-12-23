@@ -1,0 +1,19 @@
+{
+  "method": "chat.withdraw",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "method": "chat.withdraw",
+    "params": {
+      "session": "cache",
+      "messageId": "5cb6dd16-9d61-4f03-af20-75ac62b67b97"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "result": {
+      "withdrawn": true
+    }
+  }
+}

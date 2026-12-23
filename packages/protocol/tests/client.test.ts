@@ -3,8 +3,10 @@ import {
   createClient,
   ERROR_CODES,
   handshake,
+  invalidResultMethod,
   memoryTransportPair,
-  type ProtocolError,
+  ProtocolError,
+  protocolMismatch,
 } from '../src/index.ts';
 import { fakeServer, INITIALIZE, NO_REPLY, STATUS } from './helpers.ts';
 
@@ -30,15 +32,17 @@ test('a final method validates its params and its result', async () => {
   expect(server.received.map((request) => request.method)).toEqual(['server.status']);
   const invalidResult = await rejection(client.request('session.close', { session: 'cache' }));
   expect(invalidResult.code).toBe(ERROR_CODES.INTERNAL_ERROR);
+  expect(invalidResultMethod(invalidResult)).toBe('session.close');
+  expect(invalidResultMethod(invalidParams)).toBeNull();
 });
 
 test('a server error is rejected with its code and data', async () => {
   const [left, right] = memoryTransportPair();
   fakeServer(right, {});
   const client = createClient(left);
-  const error = await rejection(client.request('agent.create', { kind: 'plan' }));
+  const error = await rejection(client.request('waves.launch', { plan: 1 }));
   expect(error.code).toBe(ERROR_CODES.METHOD_NOT_FOUND);
-  expect(error.message).toBe('agent.create');
+  expect(error.message).toBe('waves.launch');
 });
 
 test('a request times out, and closing rejects what is pending', async () => {
@@ -75,16 +79,16 @@ test('the handshake refuses another protocol version', async () => {
   const [left, right] = memoryTransportPair();
   const server = fakeServer(right, { initialize: INITIALIZE });
   expect((await handshake(createClient(left), { name: 'test' })).server.name).toBe('rucher');
-  expect(server.received[0]?.params).toEqual({ protocolVersion: 1, client: { name: 'test' } });
+  expect(server.received[0]?.params).toEqual({ protocolVersion: 5, client: { name: 'test' } });
 
   const [other, otherServer] = memoryTransportPair();
   fakeServer(otherServer, {
-    initialize: () => ({ protocolVersion: 2, server: { name: 'rucher', version: '9.0.0' } }),
+    initialize: () => ({ protocolVersion: 6, server: { name: 'rucher', version: '9.0.0' } }),
   });
   const client = createClient(other);
   const error = await rejection(handshake(client, { name: 'test' }));
   expect(error.code).toBe(ERROR_CODES.PROTOCOL_MISMATCH);
-  expect(error.data).toEqual({ server: 2, client: 1 });
+  expect(error.data).toEqual({ server: 6, client: 5, version: '9.0.0' });
 });
 
 test('a request the transport could not send fails at once', async () => {
@@ -96,4 +100,31 @@ test('a request the transport could not send fails at once', async () => {
   });
   const error = await rejection(client.request('server.status', {}, { timeoutMs: 60_000 }));
   expect(error.code).toBe(ERROR_CODES.SERVER_UNAVAILABLE);
+});
+
+test('a mismatch error is read back, with or without the server details', () => {
+  const full = new ProtocolError(ERROR_CODES.PROTOCOL_MISMATCH, 'm', {
+    server: 1,
+    client: 2,
+    version: '0.7.0',
+    runners: 2,
+    busy: 1,
+  });
+  expect(protocolMismatch(full)).toEqual({
+    server: 1,
+    client: 2,
+    version: '0.7.0',
+    runners: 2,
+    busy: 1,
+  });
+  expect(
+    protocolMismatch(
+      new ProtocolError(ERROR_CODES.PROTOCOL_MISMATCH, 'm', { server: 1, client: 2 }),
+    ),
+  ).toEqual({
+    server: 1,
+    client: 2,
+  });
+  expect(protocolMismatch(new ProtocolError(ERROR_CODES.PROTOCOL_MISMATCH, 'm'))).toBeNull();
+  expect(protocolMismatch(new Error('x'))).toBeNull();
 });

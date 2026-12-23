@@ -44,7 +44,7 @@ export function sessionDigest(
     [
       `Rucher session ${view.name ?? view.id}, current state:`,
       ...(main ? [main] : []),
-      ...section('Waiting on you', waiting, shownWaiting),
+      ...section('Waiting on supervisor', waiting, shownWaiting),
       ...section('Open discussions', discussing, shownDiscussing),
       ...(agents ? [agents] : []),
     ].join('\n');

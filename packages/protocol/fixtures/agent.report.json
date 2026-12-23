@@ -1,0 +1,93 @@
+{
+  "method": "agent.report",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "agent.report",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "result": {
+      "summary": {
+        "agent": {
+          "id": 12,
+          "name": "redis-plan",
+          "kind": "plan",
+          "abbr": "pl",
+          "status": "answer",
+          "gesture": "validate",
+          "action": "answer",
+          "detail": {
+            "questions": 2
+          },
+          "blockedOn": null,
+          "blocked": false,
+          "blockedCause": null,
+          "note": "2 questions on the client",
+          "pinned": false,
+          "later": null,
+          "laterAfter": null,
+          "recalled": false,
+          "promotedFrom": null,
+          "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
+          "sandbox": null,
+          "target": null,
+          "step": null,
+          "actionText": null,
+          "runTag": null,
+          "job": null,
+          "contextTokens": null
+        },
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
+        "plan": {
+          "understanding": ["shop-api reads products from Postgres on every request."],
+          "steps": ["1. Add a Redis client", "2. Cache product reads", "3. Invalidate on write"],
+          "document": "# redis-plan [pl]: the plan as answered\n\n## Understanding\n\nshop-api reads products from Postgres on every request.\n\n## Plan\n\n1. Add a Redis client in `src/cache.ts`:\n\n   ```ts\n   export const redis = new Redis(process.env.REDIS_URL);\n   ```\n\n2. Cache product reads\n3. Invalidate on write"
+        },
+        "questions": {
+          "open": 2,
+          "total": 2
+        },
+        "recommendedThen": {
+          "then": "promote implement",
+          "reason": "the plan is small enough for one agent"
+        },
+        "then": ["promote implement", "waves"],
+        "next": "1. agent_questions redis-plan, then ask each question.",
+        "options": [
+          {
+            "type": "answer",
+            "label": "Answer the questions",
+            "recommended": true
+          },
+          {
+            "type": "promote",
+            "label": "Implement next",
+            "recommended": false,
+            "kind": "implement"
+          },
+          {
+            "type": "close",
+            "label": "Close",
+            "recommended": false
+          },
+          {
+            "type": "later",
+            "label": "Later",
+            "recommended": false
+          },
+          {
+            "type": "later-after",
+            "label": "Later, after redis-cache",
+            "recommended": false,
+            "after": "redis-cache"
+          }
+        ]
+      }
+    }
+  }
+}

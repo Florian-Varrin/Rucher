@@ -1,0 +1,293 @@
+import {
+  type AgentMode,
+  type AttachmentInput,
+  type ChainStep,
+  type DeliverInput,
+  type Effort,
+  type HarnessId,
+  type LaunchProposalView,
+  type MethodParams,
+  type MethodResult,
+} from '@rucher/protocol';
+
+export type Suggestion = MethodResult<'launch.suggest'>;
+export type KindRow = MethodResult<'kinds.list'>['kinds'][number];
+export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
+
+export interface LaunchForm {
+  // The instruction: what the human wrote, and a direct launch's brief.
+  task: string;
+  // The one-line label of the agent; empty until the suggestion gives it.
+  label: string;
+  name: string;
+  // A kind or a workflow.
+  pick: string;
+  // The run of a workflow whose next step this launch takes.
+  workflowRun: number | null;
+  // The agent it works on, for a spawn from a finished agent.
+  target: string | null;
+  // null: what launch.suggest resolves.
+  mode: AgentMode | null;
+  harness: HarnessId | null;
+  model: string;
+  effort: Effort | null;
+  repo: string | null;
+  mission: string;
+  attachments: AttachmentInput[];
+  deliver: DeliverInput | null;
+  // The steps after the pick, fixed now; null: none.
+  then: ChainStep[] | null;
+}
+
+export function emptyForm(): LaunchForm {
+  return {
+    task: '',
+    label: '',
+    name: '',
+    pick: '',
+    workflowRun: null,
+    target: null,
+    mode: null,
+    harness: null,
+    model: '',
+    effort: null,
+    repo: null,
+    mission: '',
+    attachments: [],
+    deliver: null,
+    then: null,
+  };
+}
+
+export function suggestParams(
+  session: string,
+  form: LaunchForm,
+  // The mission as the human edited it: a blank one is a problem the server reports.
+  mission?: string,
+): MethodParams<'launch.suggest'> | null {
+  if (!form.pick && form.workflowRun === null) return null;
+  return {
+    session,
+    ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
+    ...(form.mode ? { mode: form.mode } : {}),
+    ...(form.harness ? { harness: form.harness } : {}),
+    ...(form.model.trim() ? { model: form.model.trim() } : {}),
+    ...(form.effort ? { effort: form.effort } : {}),
+    ...(form.repo ? { repo: form.repo } : {}),
+    ...(form.task.trim() ? { task: form.task.trim() } : {}),
+    ...(form.target ? { target: form.target } : {}),
+    ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+    ...(form.then ? { then: form.then } : {}),
+    ...(mission !== undefined ? { mission } : {}),
+  };
+}
+
+// The mode is the suggestion's, so the agent starts as the proposal shows it.
+export function createParams(
+  session: string,
+  form: LaunchForm,
+  suggestion: Suggestion,
+  proposal?: number | null,
+): MethodParams<'agent.create'> {
+  return {
+    session,
+    name: form.name.trim(),
+    ...(form.label.trim() ? { task: form.label.trim() } : {}),
+    ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
+    ...(form.then ? { then: form.then } : {}),
+    ...(form.target ? { target: form.target } : {}),
+    mode: suggestion.mode,
+    ...(form.harness ? { harness: form.harness } : {}),
+    ...(form.model.trim() ? { model: form.model.trim() } : {}),
+    ...(form.effort ? { effort: form.effort } : {}),
+    ...(form.repo ? { repo: form.repo } : {}),
+    ...(suggestion.mode === 'cold' ? { mission: form.mission.trim() } : {}),
+    ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+    ...(form.deliver ? { deliver: form.deliver } : {}),
+    ...(proposal ? { proposal } : {}),
+  };
+}
+
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
+}
+
+// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · session ctx 38k`.
+export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
+  const kind = suggestion.workflow
+    ? `${suggestion.workflow} › ${suggestion.kind}`
+    : suggestion.kind;
+  const run = suggestion.model ? `${suggestion.harness}/${suggestion.model}` : suggestion.harness;
+  return [
+    form.name.trim() || '…',
+    kind,
+    suggestion.mode,
+    run,
+    suggestion.effort,
+    suggestion.mainContext && `session ctx ${formatTokens(suggestion.mainContext.tokens)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function sameChain(left: readonly ChainStep[], right: readonly ChainStep[] | null): boolean {
+  if (!right || left.length !== right.length) return false;
+  return left.every((step, index) => {
+    const other = right[index]!;
+    return (
+      step.kind === other.kind &&
+      step.via === other.via &&
+      step.mode === other.mode &&
+      step.run?.harness === other.run?.harness &&
+      step.run?.model === other.run?.model &&
+      step.loop?.rounds === other.loop?.rounds &&
+      step.loop?.exhausted === other.loop?.exhausted &&
+      Boolean(step.loop) === Boolean(other.loop)
+    );
+  });
+}
+
+// The chains the suggestion offers, and the one the proposal already carries when it is not among
+// them, under the label the server gave it.
+export function thenChoices(
+  suggestion: Suggestion | null,
+  then: readonly ChainStep[] | null,
+): Suggestion['chains'] {
+  const chains = suggestion?.chains ?? [];
+  if (!then || !suggestion?.thenLabel || chains.some((chain) => sameChain(chain.then, then))) {
+    return chains;
+  }
+  return [{ label: suggestion.thenLabel, then: [...then] }, ...chains];
+}
+
+// The targets the suggestion offers, and the preset one when the server no longer lists it.
+export function targetOptions(suggestion: Suggestion | null, current: string | null): string[] {
+  const targets = suggestion?.targets ?? [];
+  return current && !targets.includes(current) ? [...targets, current] : targets;
+}
+
+export const LAUNCH_GROUPS = ['Agents', 'Workflows'] as const;
+export type LaunchGroup = (typeof LAUNCH_GROUPS)[number];
+
+export interface LaunchOption {
+  // Empty: the main chooses.
+  name: string;
+  hint: string;
+  layer: string | null;
+}
+
+// The rows of the first step's list: leaving the choice to the main, then the group's own.
+export function launchOptions(
+  kinds: readonly KindRow[],
+  workflows: readonly WorkflowRow[],
+  group: LaunchGroup,
+): LaunchOption[] {
+  const rows =
+    group === 'Agents'
+      ? kinds.map((row) => ({ name: row.name, hint: '', layer: row.layer }))
+      : workflows.map((row) => ({
+          name: row.name,
+          hint: (row.steps ?? []).join(' › '),
+          layer: row.layer,
+        }));
+  return [{ name: '', hint: '', layer: null }, ...rows];
+}
+
+export function groupOf(
+  pick: string,
+  kinds: readonly Pick<KindRow, 'name'>[],
+  workflows: readonly Pick<WorkflowRow, 'name'>[],
+): LaunchGroup {
+  const isKind = kinds.some((row) => row.name === pick);
+  return !isKind && workflows.some((row) => row.name === pick) ? 'Workflows' : 'Agents';
+}
+
+// The next index of a list the arrows walk, stopping at its ends.
+export function moveActive(at: number, delta: 1 | -1, count: number): number {
+  if (count === 0) return -1;
+  return Math.min(count - 1, Math.max(0, at + delta));
+}
+
+export function requestParams(
+  session: string,
+  form: LaunchForm,
+): MethodParams<'launch.request'> | null {
+  const instruction = form.task.trim();
+  if (!instruction) return null;
+  return {
+    session,
+    instruction,
+    ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.target ? { target: form.target } : {}),
+    ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+  };
+}
+
+export function targetLabel(target: string): string {
+  return target === 'main' ? 'uncommitted changes' : target;
+}
+
+// The proposal as the main prepared it: the form the confirmation step shows and edits.
+export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
+  const fields = proposal.fields;
+  return {
+    ...emptyForm(),
+    task: proposal.request.instruction,
+    label: fields?.task ?? '',
+    name: fields?.name ?? '',
+    pick: fields?.kind ?? proposal.request.kind ?? '',
+    workflowRun: fields?.workflowRun ?? null,
+    target: fields?.target ?? proposal.request.target ?? null,
+    mode: fields?.mode ?? null,
+    harness: fields?.harness ?? null,
+    model: fields?.model ?? '',
+    effort: fields?.effort ?? null,
+    repo: fields?.repo ?? null,
+    mission: fields?.mission ?? '',
+    attachments: fields?.attachments ?? proposal.request.attachments ?? [],
+    deliver: fields?.deliver ?? null,
+    then: fields?.then ?? null,
+  };
+}
+
+export function requestedProposals(
+  view: { proposals: readonly LaunchProposalView[] } | null,
+): LaunchProposalView[] {
+  return (view?.proposals ?? []).filter((proposal) => proposal.status === 'requested');
+}
+
+export function requestedLine(proposal: LaunchProposalView): string {
+  return `preparing · ${proposal.label}`;
+}
+
+// The models a proposal offers: the harness's, and the chosen one when the harness does not list it.
+export function modelChoices(
+  suggestion: Suggestion | null,
+  current: string,
+): { id: string; label: string }[] {
+  const models = (suggestion?.models ?? []).map((model) => ({
+    id: model.id,
+    label: model.label ?? model.id,
+  }));
+  return current && !models.some((model) => model.id === current)
+    ? [{ id: current, label: current }, ...models]
+    : models;
+}
+
+export function attachmentKey(attachment: AttachmentInput): string {
+  switch (attachment.type) {
+    case 'deliverable':
+      return `${attachment.section}:${String(attachment.agent)}`;
+    case 'for_main':
+      return `for_main:${String(attachment.agent)}`;
+    case 'doc':
+      return `doc:${attachment.path}`;
+    case 'ref':
+      return `ref:${attachment.id}`;
+    case 'findings':
+      return `findings:${String(attachment.review)}:${attachment.n.join(',')}`;
+  }
+}

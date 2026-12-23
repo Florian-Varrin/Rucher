@@ -10,14 +10,22 @@ export {
   type VersionReader,
 } from './claude-binary.ts';
 export {
+  BLOCKED_TOOLS,
+  causeOf,
   claudeCodeHarness,
   type ClaudeCodeHarnessOptions,
   type ClaudeCodeHooks,
   ClaudeCodeRunner,
   claudeHistory,
   createTranslator,
+  gaugeOf,
+  permissionResult,
   type HistoryMessage,
+  type HistoryPage,
+  type HistoryQuery,
   rucherPluginsOff,
+  sandboxAvailable,
+  sessionGrants,
   sessionOptions,
-  SUBAGENT_TOOLS,
 } from './harness.ts';
+export { describeTool } from './tool-line.ts';

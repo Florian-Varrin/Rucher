@@ -3,7 +3,9 @@ import {
   type Agent,
   type Discussion,
   gesturesOf,
+  onlyCloses,
   recommendedStep,
+  resumesWithAnswers,
   type WorkflowRun,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
@@ -12,8 +14,11 @@ import { type RunStep, runThen } from './run-step.ts';
 
 const ACTION_FILE: Readonly<Record<string, string>> = { 'resume source': 'resume-source' };
 
-function part(action: string, name: string): string | undefined {
-  return NEXT_ACTIONS[ACTION_FILE[action] ?? action]?.[name];
+// A server session's main has the server run its agents: a part's server wording, when it has one,
+// replaces the launch and SendMessage steps of the interactive one.
+function part(action: string, name: string, server = false): string | undefined {
+  const parts = NEXT_ACTIONS[ACTION_FILE[action] ?? action];
+  return (server ? parts?.[`${name}_server`] : undefined) ?? parts?.[name];
 }
 
 export interface FillValues {
@@ -44,18 +49,23 @@ export function fill(text: string, values: FillValues): string {
 }
 
 // A kind that works in a worktree by default gets one before it starts.
-function worktreeHint(worktreeKinds: readonly string[], kind: string | undefined): string {
-  return kind && worktreeKinds.includes(kind) ? (part('workflow', 'worktree') ?? '') : '';
+function worktreeHint(
+  worktreeKinds: readonly string[],
+  kind: string | undefined,
+  server: boolean,
+): string {
+  return kind && worktreeKinds.includes(kind) ? (part('workflow', 'worktree', server) ?? '') : '';
 }
 
 function stepText(
   text: string,
   name: string,
   agent: Agent,
+  server: boolean,
   values: FillValues = {},
 ): string | undefined {
   const step = parseThen(text);
-  const found = step && part(step.primitive, name);
+  const found = step && part(step.primitive, name, server);
   return found && fill(found, { kind: step.kind, target: agent.target, ...values });
 }
 
@@ -65,10 +75,15 @@ export function workflowStepText(
   agent: Agent,
   run: number,
   worktreeKinds: readonly string[],
+  server = false,
+  extra: FillValues = {},
 ): string | undefined {
   const kind = parseThen(text)?.kind;
-  const values = { run, worktree: worktreeHint(worktreeKinds, kind) };
-  return stepText(text, 'workflow', agent, values) ?? stepText(text, 'option', agent, values);
+  const values = { run, worktree: worktreeHint(worktreeKinds, kind, server), ...extra };
+  return (
+    stepText(text, 'workflow', agent, server, values) ??
+    stepText(text, 'option', agent, server, values)
+  );
 }
 
 const RECOMMENDED = ' (Recommended)';
@@ -82,9 +97,33 @@ function loopBackLine(
   agentName: string,
   round: number | undefined,
   rounds: number | undefined,
+  server: boolean,
 ): string | undefined {
-  const text = part('workflow', 'back');
+  const text = part('workflow', 'back', server);
   return text && recommend(fill(text, { agent: agentName, round, rounds }));
+}
+
+/** The then step an agent's options lead with: its run's step, else its recommendation. */
+export function leadingThen(
+  agent: Agent,
+  applicable: readonly string[],
+  step: RunStep | undefined,
+): { workflowStep?: string | undefined; recommended?: string | undefined } {
+  const back = step?.backTo;
+  const runStep = step?.current
+    ? runThen(step).first?.find((text) => applicable.includes(text))
+    : undefined;
+  // A looping run refuses a spawn into it until Back is taken.
+  const workflowStep =
+    back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
+  const closes = onlyCloses(agent) ? 'none' : undefined;
+  const recommended =
+    back !== undefined ? undefined : (closes ?? workflowStep ?? recommendedStep(agent, applicable));
+  return { workflowStep, recommended };
+}
+
+export function orderedThen(applicable: readonly string[], leading: string | undefined): string[] {
+  return leading ? [leading, ...applicable.filter((text) => text !== leading)] : [...applicable];
 }
 
 /**
@@ -99,19 +138,12 @@ function optionsBlock(
   own?: { option: string; steps: string },
 ): string[] {
   const { agent } = input;
+  const server = input.server === true;
   const back = step?.backTo;
-  const runStep = step?.current
-    ? runThen(step).first?.find((text) => applicable.includes(text))
-    : undefined;
-  // A looping run refuses a spawn into it until Back is taken.
-  const workflowStep =
-    back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
-  const recommended =
-    back !== undefined || own ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
-  const leading = recommended ?? workflowStep;
-  const ordered = leading
-    ? [leading, ...applicable.filter((text) => text !== leading)]
-    : [...applicable];
+  const leading = leadingThen(agent, applicable, step);
+  const { workflowStep } = leading;
+  const recommended = own ? undefined : leading.recommended;
+  const ordered = orderedThen(applicable, recommended ?? workflowStep);
   const lead: string[] = own ? [recommend(own.option)] : [];
   const options: string[] = [];
   const steps: string[] = own ? [own.steps] : [];
@@ -119,47 +151,59 @@ function optionsBlock(
     const loopStep = step.run.workflow.steps[step.index + 1];
     const rounds = step.loop?.rounds ?? (loopStep ? input.nextLoopRounds : undefined);
     const round = step.loop?.used ?? step.run.reviewRounds;
-    const line = loopBackLine(back.name, round, rounds);
+    const line = loopBackLine(back.name, round, rounds, server);
     if (line) lead.push(line);
   }
+  // A round of a loop with no findings is counted by the send-back step, not by a plain resume.
+  const loop = step?.current ? step.loop : undefined;
+  const loopValues = loop && { agent: agent.name, round: loop.used + 1, rounds: loop.rounds };
   for (const text of ordered) {
+    const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
     const option =
-      text === workflowStep
-        ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds)
-        : stepText(text, 'option', agent);
+      text === workflowStep || sendsBack
+        ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds, server, loopValues)
+        : stepText(text, 'option', agent, server);
     if (!option) continue;
     if (text === recommended) lead.push(recommend(option));
     else options.push(option);
-    const extra = stepText(text, 'steps', agent);
+    const extra = stepText(text, 'steps', agent, server);
     if (extra) steps.push(extra);
   }
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
-  const close = part('close', 'option');
+  const close = part('close', 'option', server);
   // One step can offer several options, like inject and inject and summarize.
   const [head, ...rest] = [...lead, ...options].flatMap((option) => option.split(/\n(?=- )/));
   // Back leads a resumed loop step, the run's own step right after it.
   const runHead = back && workflowStep ? rest.shift() : undefined;
   const first = [
+    closeRecommended && close ? recommend(close) : '',
     head ?? '',
     runHead ?? '',
-    ...(close ? [closeRecommended ? recommend(close) : close] : []),
-    part('later', 'option') ?? '',
+    closeRecommended ? '' : (close ?? ''),
+    part('later', 'option', server) ?? '',
   ].filter(Boolean);
   if (rest.length && first.length >= QUESTION_OPTIONS) {
     rest.unshift(...first.splice(QUESTION_OPTIONS - 1));
   }
   const offWorkflow = workflowStep !== undefined && !back;
-  const modify = part('modify', 'option') ?? '';
-  return [...optionPages(first, rest, offWorkflow), modify, ...steps].filter(Boolean);
+  const after = part('later', 'after', server) ?? '';
+  rest.push(...(input.running ?? []).map((agent) => fill(after, { agent })));
+  const modify = part('modify', 'option', server) ?? '';
+  return [...optionPages(first, rest, offWorkflow, server), modify, ...steps].filter(Boolean);
 }
 
 /**
  * AskUserQuestion holds four options: the rest goes behind More options, a page at a time. In a
  * workflow run, every option but the run's step goes behind it, under the off-the-run warning.
  */
-function optionPages(first: string[], rest: string[], offWorkflow: boolean): string[] {
-  const more = part('more', 'option') ?? '';
+function optionPages(
+  first: string[],
+  rest: string[],
+  offWorkflow: boolean,
+  server: boolean,
+): string[] {
+  const more = part('more', 'option', server) ?? '';
   const pages: string[] = [];
   let page = first;
   let left = rest;
@@ -173,7 +217,9 @@ function optionPages(first: string[], rest: string[], offWorkflow: boolean): str
     pages.push([header, ...page, ...shown, ...(fits ? [] : [more])].filter(Boolean).join('\n'));
     if (fits) return pages;
     header =
-      pages.length === 1 && offWorkflow ? part('workflow', 'alternatives') : part('more', 'page');
+      pages.length === 1 && offWorkflow
+        ? part('workflow', 'alternatives', server)
+        : part('more', 'page', server);
     page = [];
   }
 }
@@ -186,6 +232,10 @@ export interface NextStepsInput {
   discussions: readonly Discussion[];
   // A loop step's agent waits while the one it sent work back to is open.
   blockedOnOpen: boolean;
+  // The open review, or the loop agent, of this agent: its gesture comes first.
+  awaitingReview?: string | undefined;
+  // The kind of that agent when it hands in no findings.
+  awaitingKind?: string | undefined;
   openQuestions: number;
   // Findings to decide this round.
   toDecide: number;
@@ -194,8 +244,14 @@ export interface NextStepsInput {
   resumedApplicable?: readonly string[] | undefined;
   // The rounds of the loop step after this one.
   nextLoopRounds?: number | undefined;
+  // It kept findings to fix once promoted to this kind.
+  promoteTo?: string | undefined;
   worktreeKinds: readonly string[];
+  // The other agents at work: a Later can wait on each.
+  running?: readonly string[] | undefined;
   delivery?: Delivery | undefined;
+  // The server runs the agents: no launch call and no SendMessage for the main to make.
+  server?: boolean | undefined;
 }
 
 /** Where a worktree agent's deliver stands, for its apply gesture. */
@@ -235,19 +291,36 @@ function pullRequestPart(agent: Agent, delivery: Delivery): string {
 }
 
 function triageParts(input: NextStepsInput): string[] {
+  const server = input.server === true;
   const routes = input.applicable
-    .map((text) => stepText(text, 'route', input.agent))
+    .map((text) => stepText(text, 'route', input.agent, server))
     .filter((text): text is string => Boolean(text));
   const parts =
     input.toDecide > 0 ? ['triage', 'decide', 'route', 'after'] : ['triage', 'route', 'after'];
-  return parts.map((name) => (part('triage', name) ?? '').replace('{{routes}}', routes.join('\n')));
+  return parts.map((name) =>
+    (part('triage', name, server) ?? '').replace('{{routes}}', routes.join('\n')),
+  );
+}
+
+/** A reviewer that kept findings to fix itself waits for its promotion. */
+export function promotingText(agent: Agent, kind: string, server = false): string {
+  return fill(part('triage', 'promote', server) ?? '', {
+    agent: agent.name,
+    kind,
+    target: agent.target,
+  });
 }
 
 function commitsOnOwnBranch(delivery: Delivery): boolean {
   return delivery.deliver.target === 'own' && delivery.deliver.level !== 'worktree';
 }
 
-function askText(gesture: string, agent: Agent, delivery: Delivery | undefined): string {
+function askText(
+  gesture: string,
+  agent: Agent,
+  delivery: Delivery | undefined,
+  server: boolean,
+): string {
   if (gesture === 'apply' && delivery && commitsOnOwnBranch(delivery)) {
     const refused = refusal(delivery, 'commit or push');
     return refused
@@ -257,24 +330,36 @@ function askText(gesture: string, agent: Agent, delivery: Delivery | undefined):
   if (gesture === 'apply' && delivery?.deliver.level === 'worktree') {
     return deliveryPart('keep', agent, delivery);
   }
-  return part(gesture, 'ask') ?? '';
+  return part(gesture, 'ask', server) ?? '';
 }
 
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
 export function nextStepsText(input: NextStepsInput): string | undefined {
   const { agent, step } = input;
+  const server = input.server === true;
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
   if (agent.status === 'blocked') {
-    return part('blocked', 'blocked')?.replaceAll('{{cause}}', agent.blockedCause ?? 'no cause');
+    return part('blocked', 'blocked', server)?.replaceAll(
+      '{{cause}}',
+      agent.blockedCause ?? 'no cause',
+    );
+  }
+  if (input.awaitingReview) {
+    const first = input.awaitingKind
+      ? `its ${input.awaitingKind} ${input.awaitingReview}: handle that first`
+      : `its review ${input.awaitingReview}: triage that first`;
+    return `Waiting on ${first}, then this agent comes back with its own next steps. Nothing to do here until then.`;
   }
   const parts: string[] = [];
   const discussed = input.discussions.map(discussionLabel);
   if (discussed.length) {
-    parts.push((part('discuss', 'discuss') ?? '').replaceAll('{{items}}', discussed.join(', ')));
+    parts.push(
+      (part('discuss', 'discuss', server) ?? '').replaceAll('{{items}}', discussed.join(', ')),
+    );
   }
   if (step?.current && step.loop && agent.blockedOn) {
     if (input.blockedOnOpen) {
-      const waiting = fill(part('workflow', 'waiting') ?? '', {
+      const waiting = fill(part('workflow', 'waiting', server) ?? '', {
         agent: agent.blockedOn,
         round: step.loop.used,
         rounds: step.loop.rounds,
@@ -282,12 +367,12 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
       return [...parts, waiting].join('\n\n');
     }
     const resumed = { ...step, backTo: agent };
-    parts.push(part('workflow', 'ask') ?? '');
+    parts.push(part('workflow', 'ask', server) ?? '');
     parts.push(...optionsBlock(input, input.resumedApplicable ?? [], resumed));
     const text = parts.filter(Boolean).join('\n\n');
     return text || undefined;
   }
-  if (input.openQuestions > 0) parts.push(part('question', 'questions') ?? '');
+  if (input.openQuestions > 0) parts.push(part('question', 'questions', server) ?? '');
   const gestures = gesturesOf(agent).filter((gesture) => gesture !== 'question');
   const delivery = gestures.includes('apply') ? input.delivery : undefined;
   const deliver = delivery?.deliver;
@@ -295,26 +380,32 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
     parts.push(pullRequestPart(agent, delivery));
     return parts.filter(Boolean).join('\n\n');
   }
-  const own =
+  const deliverOption =
     delivery && commitsOnOwnBranch(delivery) && !delivery.problem
       ? {
           option: part('deliver', 'option') ?? '',
           steps: deliveryPart('steps', agent, delivery),
         }
       : undefined;
+  const own = resumesWithAnswers(agent)
+    ? { option: part('apply', 'resume', server) ?? '', steps: '' }
+    : deliverOption;
+  if (agent.nothingToApply) parts.push(part('apply', 'nothing', server) ?? '');
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {
     if (gesture === 'triage') {
-      parts.push(...triageParts(input));
+      parts.push(
+        ...(input.promoteTo ? [promotingText(agent, input.promoteTo, server)] : triageParts(input)),
+      );
     } else if (gesture === 'apply' && agent.status === 'test') {
-      parts.push(part('apply', 'commit') ?? '');
+      parts.push(part('apply', 'commit', server) ?? '');
     } else if (!asked) {
       // One question covers every other gesture: its options hold their then steps.
       asked = true;
-      parts.push(askText(gesture, agent, delivery));
+      parts.push(askText(gesture, agent, delivery, server));
       parts.push(...optionsBlock(input, input.applicable, step, own));
       if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target === 'main') {
-        parts.push(part('apply', 'now') ?? '');
+        parts.push(part('apply', 'now', server) ?? '');
       }
     }
   }
@@ -328,9 +419,10 @@ export function runAfterCloseText(
   transition: string | undefined,
   agent: Agent,
   worktreeKinds: readonly string[],
+  server = false,
 ): string | undefined {
   if (run.status === 'done') return `Workflow ${run.name} (run ${run.id}) done`;
   if (run.status !== 'running' || !transition?.startsWith('spawn ')) return undefined;
-  const option = workflowStepText(transition, agent, run.id, worktreeKinds);
-  return option && `${fill(part('workflow', 'next') ?? '', { run: run.id })}\n${option}`;
+  const option = workflowStepText(transition, agent, run.id, worktreeKinds, server);
+  return option && `${fill(part('workflow', 'next', server) ?? '', { run: run.id })}\n${option}`;
 }

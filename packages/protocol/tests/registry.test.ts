@@ -3,10 +3,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
+  ChatMessageSchema,
+  JobLineSchema,
   EVENTS,
   isEventName,
   isMethodName,
   METHODS,
+  PARITY,
   parseLine,
   RequestSchema,
 } from '../src/index.ts';
@@ -34,13 +37,73 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.create',
     'session.resume',
     'session.close',
+    'session.archive',
+    'session.rename',
+    'job.rename',
+    'job.stop',
+    'launch.suggest',
+    'launch.request',
+    'launch.prepare',
+    'launch.dismiss',
+    'agent.create',
+    'agent.list',
+    'agent.context',
+    'agent.report',
+    'agent.promote',
+    'agent.inject',
+    'agent.modify',
+    'agent.close',
+    'agent.later',
+    'agent.next',
+    'queue.reorder',
     'chat.send',
+    'chat.edit',
+    'chat.force',
+    'chat.withdraw',
     'chat.interrupt',
+    'chat.compact',
     'chat.history',
+    'chat.commands',
+    'questions.list',
+    'questions.answer',
+    'findings.list',
+    'findings.decide',
+    'discussion.open',
+    'discussion.list',
+    'discussion.settle',
     'permission.resolve',
+    'pending.list',
+    'pending.reply',
+    'kinds.list',
+    'kinds.show',
+    'kinds.check',
+    'kinds.save',
+    'kinds.customize',
+    'kinds.delete',
+    'workflows.list',
+    'workflows.show',
+    'workflows.check',
+    'workflows.save',
+    'workflows.customize',
+    'workflows.delete',
     'config.show',
+    'ref.add',
+    'ref.list',
+    'ref.remove',
+    'find',
+    'plan.show',
+    'plan.save',
   ]);
-  expect(EVENTS['agent.done'].reserved).toEqual(['produced', 'recommendedThen']);
+});
+
+test('every final method has a parity entry, and one without a tool says why', () => {
+  const finals = Object.keys(METHODS).filter(
+    (name) => METHODS[name as keyof typeof METHODS].status === 'final',
+  );
+  expect(Object.keys(PARITY).sort()).toEqual(finals.sort());
+  for (const [name, entry] of Object.entries(PARITY)) {
+    if (entry.tool === null) expect(entry.reason, name).toBeTruthy();
+  }
 });
 
 test('every fixture exchange is valid against its method schemas', () => {
@@ -131,5 +194,39 @@ test('no source still names the server by its old name', () => {
     expect(readFileSync(join(root, 'src', file), 'utf8').toLowerCase(), file).not.toContain(
       'cadre',
     );
+  }
+});
+
+test('a history entry may stand for a job line, told whole beside the page', () => {
+  const at = '2026-12-06T10:00:01.000Z';
+  const entry = { id: 'job-3', role: 'assistant', text: 'redis-plan is planning', at, context: [] };
+  expect(ChatMessageSchema.safeParse({ ...entry, kind: 'job' }).success).toBe(true);
+  const line = {
+    id: 'job-3',
+    job: 3,
+    title: 'Redis',
+    text: entry.text,
+    at,
+    events: [{ id: 'e1', agent: 'redis-plan', text: 'is planning', at, pending: true }],
+  };
+  expect(JobLineSchema.parse(line)).toEqual(line);
+});
+
+test('a history entry may be a reply line, which says what the session read', () => {
+  const entry = { id: 'reply-1', role: 'assistant', text: '', at: null, context: [] };
+  const reply = {
+    id: 'reply-1',
+    item: 'question:3:1',
+    job: 3,
+    at: '2026-12-06T10:00:06.000Z',
+    to: { type: 'agent', name: 'redis-plan' },
+    text: 'ioredis → redis-plan',
+    sent: 'Use ioredis',
+    state: 'sent',
+  };
+  expect(ChatMessageSchema.parse({ ...entry, kind: 'reply', reply }).reply).toEqual(reply);
+  for (const received of [null, { at: reply.at, text: 'redis-plan finished' }]) {
+    const line = { ...entry, kind: 'reply', reply, received };
+    expect(ChatMessageSchema.parse(line)).toEqual(line);
   }
 });

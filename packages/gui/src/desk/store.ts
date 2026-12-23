@@ -1,0 +1,554 @@
+import { reactive, watch } from 'vue';
+import {
+  type ChangeData,
+  type Client,
+  type ContextGaugeView,
+  createClient,
+  handshake,
+  invalidResultMethod,
+  type MethodName,
+  type MethodParams,
+  type MethodResult,
+  type PendingItem,
+  PROTOCOL_VERSION,
+  protocolMismatch,
+  type ProtocolMismatchData,
+  type SessionSummary,
+} from '@rucher/protocol';
+import type { Platform } from '../platform/index.ts';
+
+export type Snapshot = MethodResult<'state.snapshot'>;
+
+export interface Target {
+  session: string;
+  // null: the session's main.
+  agent: string | null;
+}
+
+// Why the app and the server cannot talk. `restart`: the server is older and the human decides;
+// `cli`: the installed CLI, which holds the server, is older than the app; `app`: the app is older.
+export type VersionGate =
+  | { kind: 'restart'; server: string; agents: number | null; declined: boolean }
+  | { kind: 'cli'; cli: string; app: string }
+  | { kind: 'app'; server: string; app: string };
+
+export const CLI_UPDATE_COMMAND = 'npm i -g @rucher/cli@beta';
+
+export interface DeskState {
+  // reconnecting: the connection was lost and is retried; closed: stopped by the client.
+  connection: 'connecting' | 'open' | 'reconnecting' | 'closed';
+  error: string | null;
+  snapshot: Snapshot | null;
+  sessions: SessionSummary[];
+  // What waits in the sessions the snapshot leaves out, those with no agent, by session.
+  unviewed: Record<string, PendingItem[]>;
+  // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
+  activities: Record<string, string>;
+  // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
+  // the runner, which the snapshot does not.
+  contexts: Record<string, ContextGaugeView>;
+  // Whether each runner compacts, once an event said it, by `session/agent`.
+  compactions: Record<string, boolean>;
+  // The session in view. An agent is never the current chat.
+  selected: (Target & { agent: null }) | null;
+  // What the platform asked to open, until the app did.
+  opening: Target | null;
+  compact: boolean;
+  harnesses: string[];
+  warning: string | null;
+  gate: VersionGate | null;
+}
+
+const SELECTED_KEY = 'rucher.gui.session';
+
+export interface DeskOptions {
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | undefined;
+  // Called once connected, before the subscription: the chat listens to the same client.
+  attach?: (client: Client) => void;
+}
+
+export interface Desk {
+  readonly state: DeskState;
+  readonly platform: Platform;
+  // Connects, and connects again with backoff whenever the connection is lost, until stop.
+  start(): Promise<void>;
+  stop(): void;
+  // Only shows the target: resuming a detached session is its own gesture.
+  select(target: DeskState['selected']): void;
+  // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
+  // the view that asked to show the error.
+  createSession(workspace: string, name: string): Promise<SessionSummary>;
+  // takeOver: a detached terminal session moves to the server for good.
+  resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
+  closeSession(session: string): Promise<void>;
+  // Cleans an idle session for good: it leaves the lists and cannot be resumed.
+  archiveSession(session: string): Promise<void>;
+  find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
+  closeAgent(session: string, agent: string): Promise<void>;
+  agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
+  dismissProposal(session: string, proposal: number): Promise<void>;
+  // Reads the state again now, when a gesture's next step needs what it just changed.
+  refresh(): Promise<void>;
+  // Each batch of changes the server pushes; returns how to stop.
+  onChanges(listener: (changes: ChangeData[]) => void): () => void;
+  // Stops the older server and starts the installed one again, once the human agreed.
+  restartServer(): Promise<void>;
+  declineRestart(): void;
+  // A gesture's request; it throws, for the view that made it to show the error.
+  request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+}
+
+// A busy session first, a server one first among equals; dormant and archived ones never.
+export function firstSession(sessions: SessionSummary[]): SessionSummary | undefined {
+  const open = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
+  const busy = open.filter((session) => session.activity !== 'idle');
+  return (
+    busy.find((session) => session.mode === 'server') ??
+    busy[0] ??
+    open.find((session) => session.mode === 'server') ??
+    open[0]
+  );
+}
+
+export function activityKey(session: string, agent: string | null): string {
+  return `${session}/${agent ?? ''}`;
+}
+
+const STOP_WAIT_MS = 10_000;
+const RECONNECT_MIN_MS = 500;
+const RECONNECT_MAX_MS = 10_000;
+export const HEARTBEAT_MS = 30_000;
+export const CLI_RECHECK_MS = 5_000;
+
+// The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
+// session list when a session changed. A heartbeat compares the feed position, in case a batch was
+// lost.
+export function createDesk(platform: Platform, options: DeskOptions = {}): Desk {
+  const storage = 'storage' in options ? options.storage : globalThis.localStorage;
+  const state = reactive<DeskState>({
+    connection: 'connecting',
+    error: null,
+    snapshot: null,
+    sessions: [],
+    unviewed: {},
+    activities: {},
+    contexts: {},
+    compactions: {},
+    selected: null,
+    opening: null,
+    compact: false,
+    harnesses: [],
+    warning: null,
+    gate: null,
+  });
+  const changeListeners = new Set<(changes: ChangeData[]) => void>();
+  let client: Client | undefined;
+  let unsubscribeOpen: (() => void) | undefined;
+
+  function coalesced(read: () => Promise<void>): () => Promise<void> {
+    let running: Promise<void> | undefined;
+    let again = false;
+    return () => {
+      if (running) {
+        again = true;
+        return running;
+      }
+      running = (async () => {
+        do {
+          again = false;
+          await read();
+        } while (again);
+      })().finally(() => {
+        running = undefined;
+      });
+      return running;
+    };
+  }
+
+  let stopped = false;
+  let delay = RECONNECT_MIN_MS;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  function connected(): Client {
+    if (!client) throw new Error('Not connected to a Rucher server');
+    return client;
+  }
+
+  const refresh = coalesced(async () => {
+    const snapshot = await connected().request('state.snapshot', {});
+    state.snapshot = snapshot;
+  });
+  async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
+    const viewed = new Set(
+      (state.snapshot?.workspaces ?? []).flatMap((item) => item.sessions.map((one) => one.id)),
+    );
+    const waiting = sessions.filter((item) => item.waitingCount > 0 && !viewed.has(item.id));
+    const lists = await Promise.all(
+      waiting.map(async ({ id }) => [
+        id,
+        (await connected().request('pending.list', { session: id })).items,
+      ]),
+    );
+    state.unviewed = Object.fromEntries(lists);
+  }
+
+  const refreshSessions = coalesced(async () => {
+    const { sessions } = await connected().request('session.list', {});
+    await readUnviewed(sessions).catch(fail);
+    state.sessions = sessions;
+    if (!state.selected) selectFirst();
+  });
+
+  function listen(current: Client): void {
+    // Activity and age move with agents, permissions and the journal, not only with the session row.
+    current.on('changes', ({ changes }) => {
+      for (const listener of changeListeners) listener(changes);
+      void refresh().catch(fail);
+      void refreshSessions().catch(fail);
+    });
+    for (const event of [
+      'permission.requested',
+      'permission.resolved',
+      'pending.changed',
+    ] as const) {
+      current.on(event, () => {
+        void refresh().catch(fail);
+        void refreshSessions().catch(fail);
+      });
+    }
+    current.on('attention', ({ session, agent, title, body }) => {
+      platform.notify({ title, body, target: { session, agent: agent ?? null } });
+    });
+    current.on('agent.status', (event) => {
+      const key = activityKey(event.session, event.agent);
+      if (event.activity) state.activities[key] = event.activity;
+      else delete state.activities[key];
+    });
+    current.on('chat.compacting', ({ session, agent, active }) => {
+      state.compactions[activityKey(session, agent ?? null)] = active;
+    });
+    current.on('context', ({ session, agent, ...gauge }) => {
+      state.contexts[activityKey(session, agent ?? null)] = gauge;
+    });
+  }
+
+  // Activities and gauges come only as events: the new snapshot's runners say them again, and a
+  // gauge of a runner gone keeps its last value.
+  function forgetLive(): void {
+    for (const key of Object.keys(state.activities)) delete state.activities[key];
+    for (const key of Object.keys(state.compactions)) delete state.compactions[key];
+    for (const runner of state.snapshot?.runners ?? []) {
+      delete state.contexts[activityKey(runner.session, runner.agent ?? null)];
+    }
+  }
+
+  async function readStatus(current: Client): Promise<void> {
+    try {
+      const status = await current.request('server.status', {});
+      state.compact = status.compact === true;
+      state.harnesses = status.harnesses.map((harness) => harness.id);
+      state.warning = status.harness?.warning ?? null;
+    } catch {
+      state.compact = false;
+      state.harnesses = [];
+      state.warning = null;
+    }
+  }
+
+  async function connect(): Promise<void> {
+    retry = undefined;
+    const since = state.snapshot?.seq;
+    state.connection = since === undefined ? 'connecting' : 'reconnecting';
+    let current: Client | undefined;
+    try {
+      current = createClient(await platform.connect());
+      const opened = current;
+      opened.onClose(() => lost(opened));
+      await handshake(opened, { name: 'rucher-gui' });
+      if (stopped) {
+        opened.close();
+        return;
+      }
+      client = opened;
+      options.attach?.(opened);
+      listen(opened);
+      if (since === undefined) {
+        await Promise.all([refresh(), refreshSessions()]);
+        const { resync } = await opened.request('state.subscribe', { since: state.snapshot!.seq });
+        if (resync) await Promise.all([refresh(), refreshSessions()]);
+      } else {
+        // The backlog replays the changes missed to every store; the runners are not in the feed,
+        // so the snapshot is read again either way.
+        await opened.request('state.subscribe', { since });
+        await Promise.all([refresh(), refreshSessions()]);
+        forgetLive();
+      }
+      await readStatus(opened);
+      if (client !== opened) return;
+      state.connection = 'open';
+      state.error = null;
+      state.gate = null;
+      restarted = false;
+      delay = RECONNECT_MIN_MS;
+      heartbeat ??= setInterval(() => void beat(), HEARTBEAT_MS);
+    } catch (error) {
+      if (current && client === current) client = undefined;
+      current?.close();
+      const mismatch = protocolMismatch(error);
+      if (mismatch) {
+        await gateMismatch(mismatch);
+        return;
+      }
+      fail(error);
+      schedule();
+    }
+  }
+
+  let restarted = false;
+  let refused: ProtocolMismatchData | undefined;
+
+  async function appVersion(): Promise<string> {
+    return (await platform.version?.().catch(() => null)) ?? `protocol ${PROTOCOL_VERSION}`;
+  }
+
+  // A connection to a server of another protocol: it speaks its version, the app's is refused.
+  async function openProbe(protocolVersion: number): Promise<Client> {
+    const probe = createClient(await platform.connect());
+    try {
+      await probe.request('initialize', { protocolVersion, client: { name: 'rucher-gui' } });
+    } catch (error) {
+      probe.close();
+      throw error;
+    }
+    return probe;
+  }
+
+  async function agentsOf(mismatch: ProtocolMismatchData): Promise<number | null> {
+    if (mismatch.runners !== undefined) return mismatch.runners;
+    if (mismatch.busy !== undefined) return mismatch.busy;
+    try {
+      const probe = await openProbe(mismatch.server);
+      try {
+        return (await probe.request('server.status', {})).runners;
+      } finally {
+        probe.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  // The app can stay open for days, so it must notice an updated CLI by itself.
+  function gateCli(cli: string, app: string, seen: string | undefined): void {
+    state.gate = { kind: 'cli', cli, app };
+    if (!platform.cliVersion) return;
+    const recheck = async (): Promise<void> => {
+      const installed = await platform.cliVersion!().catch(() => null);
+      if (stopped) return;
+      if (!installed || installed.version === seen) {
+        retry = setTimeout(() => void recheck(), CLI_RECHECK_MS);
+        return;
+      }
+      restarted = false;
+      await connect();
+    };
+    retry = setTimeout(() => void recheck(), CLI_RECHECK_MS);
+  }
+
+  async function gateMismatch(mismatch: ProtocolMismatchData): Promise<void> {
+    clearTimeout(retry);
+    retry = undefined;
+    state.connection = 'closed';
+    state.error = null;
+    const app = await appVersion();
+    const server = mismatch.version ?? `on protocol ${mismatch.server}`;
+    if (mismatch.server > mismatch.client) {
+      state.gate = { kind: 'app', server, app };
+      return;
+    }
+    // The server lives in the CLI: restarting with an older one would stop agents for nothing.
+    const cli = await platform.cliVersion?.().catch(() => null);
+    if (platform.cliVersion && !cli) {
+      gateCli('unknown', app, undefined);
+      return;
+    }
+    if (cli && cli.protocolVersion > PROTOCOL_VERSION) {
+      state.gate = { kind: 'app', server: cli.version, app };
+      return;
+    }
+    if (restarted || (cli && cli.protocolVersion < PROTOCOL_VERSION)) {
+      gateCli(cli?.version ?? mismatch.version ?? 'unknown', app, cli?.version);
+      return;
+    }
+    refused = mismatch;
+    const agents = await agentsOf(mismatch);
+    if (agents === 0) await restartServer();
+    else state.gate = { kind: 'restart', server, agents, declined: false };
+  }
+
+  async function restartServer(): Promise<void> {
+    const mismatch = refused;
+    if (!mismatch || stopped) return;
+    state.gate = null;
+    state.connection = 'connecting';
+    try {
+      const probe = await openProbe(mismatch.server);
+      const closed = new Promise<void>((resolve) => {
+        probe.onClose(() => resolve());
+        setTimeout(resolve, STOP_WAIT_MS);
+      });
+      await probe.request('server.stop', { force: true });
+      await closed;
+      probe.close();
+      restarted = true;
+      await platform.startServer();
+    } catch (error) {
+      state.connection = 'closed';
+      fail(error);
+      return;
+    }
+    await connect();
+  }
+
+  function schedule(): void {
+    if (stopped || retry) return;
+    state.connection = state.snapshot ? 'reconnecting' : 'connecting';
+    retry = setTimeout(() => void connect(), delay);
+    delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+  }
+
+  function lost(which: Client): void {
+    if (which !== client) return;
+    client = undefined;
+    clearInterval(heartbeat);
+    heartbeat = undefined;
+    if (stopped) state.connection = 'closed';
+    else schedule();
+  }
+
+  async function beat(): Promise<void> {
+    const current = client;
+    if (!current || state.connection !== 'open') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try {
+      const { seq } = await current.request('state.subscribe', {});
+      if (seq !== state.snapshot?.seq) await Promise.all([refresh(), refreshSessions()]);
+    } catch {
+      // A connection that no longer answers is dropped, to be opened again.
+      current.close();
+      lost(current);
+    }
+  }
+
+  // The session shown last, while it is still listed.
+  function selectFirst(): void {
+    const kept = storage?.getItem(SELECTED_KEY);
+    const first =
+      state.sessions.find((session) => session.id === kept) ?? firstSession(state.sessions);
+    if (first) state.selected = { session: first.id, agent: null };
+  }
+
+  watch(
+    () => state.selected?.session,
+    (session) => {
+      if (session) storage?.setItem(SELECTED_KEY, session);
+    },
+  );
+
+  function fail(error: unknown): void {
+    const method = invalidResultMethod(error);
+    if (method) {
+      console.error(error);
+      state.error = `${method}: server and app versions differ, restart the server or update`;
+      return;
+    }
+    state.error = (error as Error).message;
+  }
+
+  return {
+    state,
+    platform,
+    async start() {
+      stopped = false;
+      unsubscribeOpen ??= platform.onOpen?.((target) => {
+        state.opening = target;
+        this.select({ session: target.session, agent: null });
+      });
+      await connect();
+    },
+    stop() {
+      stopped = true;
+      unsubscribeOpen?.();
+      unsubscribeOpen = undefined;
+      clearTimeout(retry);
+      retry = undefined;
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+      const current = client;
+      client = undefined;
+      current?.close();
+      state.connection = 'closed';
+    },
+    select(target) {
+      state.selected = target;
+    },
+    async createSession(workspace, name) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      const { session } = await client.request('session.create', {
+        workspace,
+        name,
+        kind: 'active',
+      });
+      await refreshSessions();
+      state.selected = { session: session.id, agent: null };
+      return session;
+    },
+    async resumeSession(session, options = {}) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.resume', {
+        session,
+        ...(options.takeOver ? { takeOver: true } : {}),
+      });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async closeSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.close', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async archiveSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.archive', { session });
+      if (state.selected?.session === session) state.selected = null;
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async find(params) {
+      return connected().request('find', params);
+    },
+    async closeAgent(session, agent) {
+      await connected().request('agent.close', { session, agent });
+    },
+    async agentContext(session, agent) {
+      return connected().request('agent.context', { session, agent });
+    },
+    async dismissProposal(session, proposal) {
+      await connected().request('launch.dismiss', { session, proposal });
+    },
+    onChanges(listener) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
+    refresh: async () => {
+      await refresh();
+    },
+    restartServer,
+    declineRestart() {
+      if (state.gate?.kind === 'restart') state.gate.declined = true;
+    },
+    async request(method, params) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      return client.request(method, params);
+    },
+  };
+}

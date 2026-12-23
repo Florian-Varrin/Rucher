@@ -1,0 +1,69 @@
+{
+  "method": "findings.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "method": "findings.list",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-review"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "result": {
+      "findings": [
+        {
+          "n": 1,
+          "total": 2,
+          "severity": "blocking",
+          "location": "src/cache.ts:12",
+          "text": "The client never closes on shutdown",
+          "fix": "Quit the client in the shutdown hook",
+          "decision": null,
+          "reason": null,
+          "route": "send back",
+          "spawnName": null,
+          "spawnKind": null,
+          "spawnedAgent": null,
+          "deliveredAt": null,
+          "deferredThisRound": false,
+          "order": 1,
+          "recommendedRoute": "send back",
+          "routeOptions": [
+            { "route": "send back", "decision": "sent" },
+            { "route": "in main", "decision": "fixed" },
+            { "route": "ignore", "decision": "ignored" }
+          ]
+        },
+        {
+          "n": 2,
+          "total": 2,
+          "severity": "suggestion",
+          "location": "src/cache.ts:12",
+          "text": "The TTL is a magic number",
+          "fix": null,
+          "decision": null,
+          "reason": null,
+          "route": "in main",
+          "spawnName": null,
+          "spawnKind": null,
+          "spawnedAgent": null,
+          "deliveredAt": null,
+          "deferredThisRound": false,
+          "order": 2,
+          "recommendedRoute": "in main",
+          "routeOptions": [
+            { "route": "in main", "decision": "fixed" },
+            { "route": "send back", "decision": "sent" },
+            { "route": "ignore", "decision": "ignored" }
+          ]
+        }
+      ],
+      "discussing": [],
+      "routes": ["send back", "in main"],
+      "inRun": true
+    }
+  }
+}

@@ -1,17 +1,28 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { rucherPaths, serverSocketPath } from '@rucher/system';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
-import { connectOrSpawn } from '@rucher/protocol/node';
+import {
+  encodeLine,
+  ERROR_CODES,
+  failure,
+  parseLine,
+  PROTOCOL_VERSION,
+  success,
+} from '@rucher/protocol';
+import { connectOrSpawn, socketTransport } from '@rucher/protocol/node';
 import { type HarnessStatus, type RunningServer, startServer } from '@rucher/server';
 import {
   type ChatInput,
+  connectServer,
   serverChat,
   serverStart,
   serverStatus,
   serverStop,
+  versionInfo,
 } from '../src/commands/server.ts';
 import { newSessionInterface } from '../src/commands/launch.ts';
 import { fakeHarness } from '../../server/tests/fake-harness.ts';
@@ -23,17 +34,16 @@ afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
 });
 
-async function boot(harnessStatus?: HarnessStatus) {
+async function boot(harnessStatus?: HarnessStatus, harness = fakeHarness()) {
   const io = makeIo();
   const repo = join(tempDirectory('repo-'), 'shop-api');
   mkdirSync(repo, { recursive: true });
   createWorkspace('shop', { repos: [repo], env: io.env });
-  const harness = fakeHarness();
   const server = await startServer({
     env: io.env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     pollMs: 20,
     idleMinutes: 0,
     ...(harnessStatus ? { harnessStatus } : {}),
@@ -77,8 +87,15 @@ test('status, start and stop talk to a running server', async () => {
   expect(await serverStatus(io, true)).toBe(0);
   expect(JSON.parse(io.output.join(''))).toMatchObject({ running: true, runners: 0 });
   io.output.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.output.join('')).toMatch(/^already running: pid/);
+  io.output.length = 0;
+  expect(await serverStart(io, true)).toBe(0);
+  expect(JSON.parse(io.output.join(''))).toMatchObject({
+    running: true,
+    started: false,
+    socketPath: server.socketPath,
+  });
   io.output.length = 0;
   const stopped = server.stopped;
   expect(await serverStop(io, false)).toBe(0);
@@ -107,7 +124,7 @@ test('status and start show the harness binary and warn when it is too old', asy
     'warning: Claude Code 2.1.100 at /opt/claude is older than 2.1.345\n',
   );
   io.errors.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.errors.join('')).toContain('older than 2.1.345');
 });
 
@@ -115,7 +132,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const { io, harness } = await boot();
   const input = typed(io, [
     ['hello', 'echo: hello'],
-    ['ask rm -rf build', '? (y/n)'],
+    ['ask rm -rf build', '? (y/s/n)'],
     ['y', 'allowed'],
     ['/quit'],
   ]);
@@ -125,7 +142,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const output = io.output.join('');
   expect(output).toContain('session cache (shop)');
   expect(output).toContain('echo: hello');
-  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/n)');
+  expect(output).toContain('allow runs `ask rm -rf build`? (y/s/n)');
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
 
   io.output.length = 0;
@@ -145,6 +162,65 @@ test('chat creates a server session, talks to its main, answers a permission', a
   expect(await serverChat(io, { session: 'cache' }, again)).toBe(0);
   expect(io.output.join('')).toContain('session cache (shop)');
   expect(harness.runners[1]?.opts.sessionId).toBe(harness.runners[0]?.id);
+});
+
+// A harness whose permissions offer to be allowed for the session.
+function withGrants(grants: string[]) {
+  const harness = fakeHarness();
+  const start = harness.start.bind(harness);
+  harness.start = (opts) => {
+    const runner = start(opts);
+    const events = runner.events.bind(runner);
+    runner.events = () =>
+      (async function* () {
+        for await (const event of events()) {
+          yield event.type === 'permission' ? { ...event, sessionGrants: grants } : event;
+        }
+      })();
+    return runner;
+  };
+  return harness;
+}
+
+test('chat offers allow for the session only when the permission has grants', async () => {
+  const { io } = await boot(undefined, withGrants(['Bash(ask:*)']));
+  const input = typed(io, [['ask go', '(y/s/n)'], ['s', 'allowed'], ['/quit']]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'grants', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('s: also allow for the session: Bash(ask:*)');
+  expect(output).not.toContain('? (y/n)');
+});
+
+test('chat prints AskUserQuestion, takes answers by number or text, and skips with n', async () => {
+  const { io, harness } = await boot();
+  const questions = JSON.stringify({
+    questions: [
+      {
+        question: 'Keep the cron?',
+        header: 'Cron',
+        options: [{ label: 'keep' }, { label: 'drop' }],
+      },
+      { question: 'Which flags?', options: [{ label: 'a' }, { label: 'b' }], multiSelect: true },
+    ],
+  });
+  const input = typed(io, [
+    [`use AskUserQuestion ${questions}`, '1. keep'],
+    ['2', 'Which flags?'],
+    ['1,2', 'allowed'],
+    [`use AskUserQuestion ${questions}`, '1. keep'],
+    ['n', 'denied'],
+    ['/quit'],
+  ]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'ask', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('[Cron] Keep the cron?');
+  expect(output).toContain('2. drop');
+  const [first] = [...harness.runners[0]!.answers.values()];
+  expect(first).toEqual({ 0: 'drop', 1: ['a', 'b'] });
 });
 
 test('chat drops a permission answered by another client, and keeps slash commands', async () => {
@@ -168,6 +244,43 @@ test('chat drops a permission answered by another client, and keeps slash comman
   other.close();
 });
 
+test('chat shows a queued permission only once it reaches the head', async () => {
+  const { io, server } = await boot();
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  const question = JSON.stringify({
+    questions: [{ question: 'Keep the cron?', options: [{ label: 'keep' }] }],
+  });
+  const input: ChatInput = {
+    lines: (async function* () {
+      await other.request('chat.send', {
+        session: 'queue',
+        target: { to: 'main' },
+        text: `queue\nask first\nuse AskUserQuestion ${question}`,
+      });
+      await until(() => io.output.join('').includes('allow runs `ask first`?'));
+      await vi.waitFor(async () => {
+        const { runners } = await other.request('state.snapshot', {});
+        expect(runners[0]!.permissions).toHaveLength(2);
+      });
+      expect(io.output.join('')).not.toContain('Keep the cron?');
+      yield 'y';
+      await until(() => io.output.join('').includes('Keep the cron?'));
+      yield '1';
+      await until(() => (io.output.join('').match(/^allowed$/gm) ?? []).length === 2);
+      yield '/quit';
+    })(),
+    prompt: () => {},
+    close: () => {},
+  };
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'queue', temp: false } }, input),
+  ).toBe(0);
+  other.close();
+});
+
 test('chat says a turn failed and prompts again', async () => {
   const { io } = await boot();
   let prompts = 0;
@@ -184,6 +297,65 @@ test('chat says a turn failed and prompts again', async () => {
   expect(io.output.join('')).toContain('[turn failed]\n');
   // The first prompt, then the one after the failed turn.
   expect(prompts).toBe(2);
+});
+
+test('chat routes @agent, @all and /interrupt @agent, and prints agent lines with their name', async () => {
+  const { io, server, harness } = await boot();
+  expect(
+    await serverChat(
+      io,
+      { create: { workspace: 'shop', name: 'cart', temp: false } },
+      typed(io, [['/quit']]),
+    ),
+  ).toBe(0);
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  const { agent } = await other.request('agent.create', {
+    session: 'cart',
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const look = () => harness.runners.findLast((runner) => runner.opts.agent?.id === agent.id)!;
+  await until(() => look().sent.length === 1);
+  const main = harness.runners[0]!;
+  const report = join(tempDirectory('report-'), 'look.md');
+  writeFileSync(report, '## For the main\n\n- done\n');
+  io.output.length = 0;
+  const input = typed(io, [
+    ['@look hello', '[look] echo: hello\n'],
+    ['@all status?', '[look] echo: status?\n'],
+    ['@nobody hi', 'echo: @nobody hi'],
+    ['/interrupt @look'],
+    [
+      `@look call agent_done ${JSON.stringify({ name: 'look', report_path: report })}`,
+      '[look] [ended: review',
+    ],
+    ['/quit'],
+  ]);
+  expect(await serverChat(io, { session: 'cart' }, input)).toBe(0);
+  await until(() => main.sent.length === 2);
+  expect(
+    look()
+      .sent.map((sent) => sent.text)
+      .slice(1),
+  ).toEqual(['hello', 'status?', expect.stringContaining('call agent_done')]);
+  // The main is told of the launch it did not make, ahead of the human's message.
+  expect(main.sent.map((sent) => sent.text)).toEqual([
+    expect.stringMatching(
+      /^<rucher-context>\nagent look launched [^\n]*\n<\/rucher-context>\n\nstatus\?$/,
+    ),
+    '@nobody hi',
+  ]);
+  const output = io.output.join('');
+  expect(output).toContain('</rucher-context>\n\nstatus?\n');
+  expect(output).toContain('[look] [uses agent_done]\n');
+  expect(output).toContain('[look] [ended: review]\n');
+  other.close();
 });
 
 test('the interface of a new session: flag, then config, then claude-code', () => {
@@ -222,3 +394,86 @@ test.skipIf(!existsSync(built))(
     expect(readFileSync(built, 'utf8')).not.toContain('claude-agent-sdk');
   },
 );
+
+test('version prints the CLI version and its protocol version', () => {
+  const io = makeIo();
+  expect(versionInfo(io, true)).toBe(0);
+  const info = JSON.parse(io.output.join('')) as { version: string; protocolVersion: number };
+  expect(info.version).toMatch(/^\d+\.\d+\.\d+/);
+  expect(info.protocolVersion).toBe(PROTOCOL_VERSION);
+});
+
+// What a server of protocol 1 answers: its mismatch has no version nor runners.
+async function olderServer(env: NodeJS.ProcessEnv, runners: number) {
+  const path = serverSocketPath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const stops: unknown[] = [];
+  const server = createServer((socket) => {
+    const transport = socketTransport(socket);
+    transport.onLine((line) => {
+      const parsed = parseLine(line);
+      if (parsed.kind !== 'request') return;
+      const { id, method, params } = parsed.message;
+      const asked = params as { protocolVersion?: number; force?: boolean };
+      if (method === 'initialize' && asked.protocolVersion !== 1) {
+        const data = { server: 1, client: asked.protocolVersion };
+        const error = { code: ERROR_CODES.PROTOCOL_MISMATCH, message: 'mismatch', data };
+        transport.send(encodeLine(failure(id, error)));
+      } else if (method === 'initialize') {
+        const info = { protocolVersion: 1, server: { name: 'rucher', version: '0.7.0-beta.2' } };
+        transport.send(encodeLine(success(id, info)));
+      } else if (method === 'server.stop') {
+        stops.push(params);
+        const stopping = runners === 0 || asked.force === true;
+        if (stopping) server.close();
+        transport.send(encodeLine(success(id, { stopping, runners })));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return { stops, close: () => server.close() };
+}
+
+test('stop speaks the protocol of an older server', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 2);
+  expect(await serverStop(io, false)).toBe(1);
+  expect(io.errors.join('')).toContain('2 session(s) still open');
+  expect(await serverStop(io, true)).toBe(0);
+  expect(io.output.join('')).toBe('stopping, closing 2 session(s)\n');
+  expect(older.stops).toEqual([{ force: false }, { force: true }]);
+});
+
+test('a command that needs the server replaces an older one with no session open', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 0);
+  const spawnNew = vi.fn(async () => {
+    running.push(
+      await startServer({
+        env: io.env,
+        version: '0.0.0-test',
+        harness: () => fakeHarness(),
+        history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
+        idleMinutes: 0,
+      }),
+    );
+  });
+  const client = await connectServer(io, true, spawnNew);
+  expect((await client.request('server.status', {})).version).toBe('0.0.0-test');
+  client.close();
+  expect(spawnNew).toHaveBeenCalledTimes(1);
+  expect(older.stops).toEqual([{ force: false }]);
+  expect(io.errors.join('')).toContain('older than this CLI: restarted');
+});
+
+test('an older server with sessions open is kept, and the error says how to close them', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 1);
+  const spawnNew = vi.fn(() => Promise.resolve());
+  await expect(connectServer(io, true, spawnNew)).rejects.toMatchObject({
+    message: expect.stringContaining('1 session(s) open') as string,
+    hint: expect.stringContaining('rucher server stop --force') as string,
+  });
+  expect(spawnNew).not.toHaveBeenCalled();
+  older.close();
+});

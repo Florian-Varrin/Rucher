@@ -4,30 +4,33 @@ exports[`rucher status --all snapshot > all 1`] = `
 "HH:MM - test-workspace
 
 docs
-Main
+Main cc
   idle
 
 Waiting on you
   nothing
 
-Running
-  ⏳ [rs] docs
+No job
+  ⏳ [rs] docs cc
 
 shop
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
+Job 1 · Checkout flow
+  📥 [im] webhook cc          → webhook-qa
+  ⏳ [im] billing cc — migrating the schema
+  ⏳ [pl] waiter cc           → billing
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
 
-Running
-  ⏳ [im] billing — migrating the schema
+No job
+  👀 [rs] auth cc   inject
+  ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -37,24 +40,24 @@ exports[`rucher status --all snapshot > all kind 1`] = `
 "HH:MM - test-workspace
 
 docs
-Main
+Main cc
   idle
 
 Waiting on you
   nothing
 
-Running
-  ⏳ [rs] docs
+No job
+  ⏳ [rs] docs cc
 
 shop
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  1. 👀 [rs] auth  inject
+  1. 👀 [rs] auth cc  inject
 
-Running
-  nothing
+No job
+  👀 [rs] auth cc  inject
 
 [rs] research
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -65,23 +68,23 @@ exports[`rucher status --watch first frame snapshot 1`] = `
   "[?25l",
   "[H[2JHH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
+Job 1 · Checkout flow
+  📥 [im] webhook cc          → webhook-qa
+  ⏳ [im] billing cc — migrating the schema
+  ⏳ [pl] waiter cc           → billing
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
 
-Running
-  ⏳ [im] billing — migrating the schema
-
-
-
+No job
+  👀 [rs] auth cc   inject
+  ❓ [pl] cache cc  validate · 1 question
 
 
 
@@ -110,20 +113,23 @@ Running
 exports[`rucher status snapshot, once > color 1`] = `
 "[2mHH:MM[22m - [36mshop · test-workspace[39m
 
-[1mMain[22m
+[1mMain[22m [2mcc[22m
 [33m  ⏸ Step 1 — applying (waiting on you)[39m
 
 [1mWaiting on you[22m
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [2m[pl][22m cache       validate · 1 question
-  3. 👀 [2m[rv][22m webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [2m[rs][22m auth        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [2m[rs][22m auth [2mcc[22m             inject
 
-[1mWaiting on agents[22m
-  ⏳ [2m[pl][22m waiter  → billing
+[1mJob 1 · Checkout flow[22m
+  📥 [2m[im][22m webhook [2mcc[22m          → webhook-qa
+  ⏳ [2m[im][22m billing [2mcc[22m — migrating the schema
+  ⏳ [2m[pl][22m waiter [2mcc[22m           → billing
+  👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
 
-[1mRunning[22m
-  ⏳ [2m[im][22m billing — migrating the schema
+[1mNo job[22m
+  👀 [2m[rs][22m auth [2mcc[22m   inject
+  ❓ [2m[pl][22m cache [2mcc[22m  validate · 1 question
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
 [2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
@@ -132,20 +138,23 @@ exports[`rucher status snapshot, once > color 1`] = `
 exports[`rucher status snapshot, once > default 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
+Job 1 · Checkout flow
+  📥 [im] webhook cc          → webhook-qa
+  ⏳ [im] billing cc — migrating the schema
+  ⏳ [pl] waiter cc           → billing
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
 
-Running
-  ⏳ [im] billing — migrating the schema
+No job
+  👀 [rs] auth cc   inject
+  ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -154,17 +163,17 @@ Running
 exports[`rucher status snapshot, once > kind 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  1. ❓ [pl] cache  validate · 1 question
+  1.📌 ❓ [pl] cache cc  validate · 1 question
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
+Job 1 · Checkout flow
+  ⏳ [pl] waiter cc  → billing
 
-Running
-  nothing
+No job
+  ❓ [pl] cache cc  validate · 1 question
 
 [pl] plan
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -173,20 +182,23 @@ Running
 exports[`rucher status snapshot, once > narrow 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waitin…
 
 Waiting on you
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       valid…
-  3. 👀 [rv] webhook-qa  triag…
-  4. 👀 [rs] auth        inject
+  1.📌 ❓ [pl] cache cc        …
+  2. 👀 [rv] webhook-qa cc·col…
+  3. 👀 [rs] auth cc          …
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
+Job 1 · Checkout flow
+  📥 [im] webhook cc          …
+  ⏳ [im] billing cc — migrati…
+  ⏳ [pl] waiter cc           …
+  👀 [rv] webhook-qa cc·cold  …
 
-Running
-  ⏳ [im] billing — migrating …
+No job
+  👀 [rs] auth cc   inject
+  ❓ [pl] cache cc  validate ·…
 
 [im] implement · [pl] plan · …
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -195,14 +207,14 @@ Running
 exports[`rucher status snapshot, once > other 1`] = `
 "HH:MM - docs · test-workspace
 
-Main
+Main cc
   idle
 
 Waiting on you
   nothing
 
-Running
-  ⏳ [rs] docs
+No job
+  ⏳ [rs] docs cc
 
 [rs] research
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -211,15 +223,15 @@ Running
 exports[`rucher status snapshot, once > rows 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on you)
 
 Waiting on you
-  … 4 more
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-  … 3 more
+  … 6 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"

@@ -6,6 +6,7 @@ import { corePromptPath, promptsDirectory } from '@rucher/system';
 import { shortId, type SessionKind } from '@rucher/carnet';
 import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
+import { withDomainRules } from '../domains.ts';
 import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
 
 export const PROMPT_FILE = 'prompt.md';
@@ -38,8 +39,8 @@ export function baseRules(
   env: NodeJS.ProcessEnv = process.env,
   mode: Mode = 'interactive',
 ): string {
-  if (mode === 'server') return SERVER_RULES;
-  return readIfPresent(corePromptPath(env)) ?? CORE_RULES;
+  if (mode === 'server') return withDomainRules('server', SERVER_RULES);
+  return readIfPresent(corePromptPath(env)) ?? withDomainRules('core', CORE_RULES);
 }
 
 export function workspaceRules(workspace: Workspace | null): string | undefined {

@@ -1,4 +1,11 @@
-import { RucherError } from '@rucher/protocol';
+import {
+  type DiscussionProposal,
+  type DiscussionSettlement,
+  type InterfaceId,
+  type LaunchProposalFields,
+  type LaunchRequest,
+  RucherError,
+} from '@rucher/protocol';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -15,9 +22,13 @@ import {
   agentWorktrees,
   listAgents,
   type ListAgentsOptions,
+  checkPromotion,
+  moveSandbox,
   promoteAgent,
+  successorName,
   type PromoteAgentInput,
   reorderQueue,
+  setAgentLater,
   moveAgentStatus,
   startAgent,
   type StartAgentInput,
@@ -26,27 +37,32 @@ import {
   getAgentById,
   kindHistory,
   requireAgent,
+  targetProblem,
   resolveAttachments,
   addAttachments,
   sweepOverdue,
 } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { proposalsNaming } from './jobs.ts';
+import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
-import { addReference, listReferences, removeReference } from '@rucher/carnet';
+import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
-import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
+import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
 import { MEMORY_DB, openDatabase } from '@rucher/carnet';
-import { databasePath, rucherPaths } from '@rucher/system';
+import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   hasAgentEvent,
+  refusedPlan,
+  sentPlanVersion,
   logEvent,
   type LogEventInput,
   readEvents,
@@ -62,14 +78,22 @@ import {
   linkSpawned,
   listFindings,
   replaceFindings,
+  findingsDecidedAfter,
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
 import {
+  type Discussion,
   type DiscussionItem,
+  discussionById,
   openDiscussions,
   openDiscussionsInSession,
   openDiscussionsOf,
   type SettledItem,
+  setDiscussionProposal,
+  startDiscussionTurn,
+  undoDiscussionTurn,
+  endDiscussionTurn,
+  discussionTurns,
   settleDiscussions,
 } from '@rucher/carnet';
 import { discussionReminder } from '@rucher/render';
@@ -88,12 +112,95 @@ import {
 } from './workspace/locate.ts';
 import { mergeSessions } from '@rucher/carnet';
 import { type MoveOptions, moveSession } from './move.ts';
-import { archiveWorkspaceSessions } from '@rucher/carnet';
+import {
+  addReplyLine,
+  type AddReplyLineInput,
+  editMessage,
+  enqueueMessage,
+  type EnqueueMessageInput,
+  freezePlan,
+  getQueuedMessage,
+  getReplyLine,
+  type JobState,
+  latestPlan,
+  dropMainContext,
+  linkContext,
+  listJobs,
+  listPlanVersions,
+  listReplyLines,
+  moveMessage,
+  openJob,
+  renameJob,
+  type PlanAuthor,
+  purgeReplyLines,
+  putOffLaunchProposal,
+  type QueuedImages,
+  type QueuedMessageState,
+  queuedMessages,
+  requeueFirst,
+  requireJob,
+  reopenJob,
+  savePlanVersion,
+  setMainContextText,
+  type UpdateReplyLineInput,
+  updateReplyLine,
+  addLaunchRequest,
+  archiveWorkspaceSessions,
+  dismissLaunchProposal,
+  consumeLaunchProposal,
+  dismissOpenLaunchProposals,
+  launchedLaunchProposal,
+  dismissedLaunchProposals,
+  openLaunchProposals,
+  readyLaunchProposal,
+  requireLaunchProposal,
+  requireReadyLaunchProposal,
+} from '@rucher/carnet';
+import {
+  answeredPermission,
+  type DirectLine,
+  directLine,
+  passedOn,
+  reply,
+  type ReplyHost,
+  type ReplyInput,
+  settleReplies,
+} from './actions/reply.ts';
+import type { AskedPermission } from './pending.ts';
+import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import { purgeSessions } from '@rucher/carnet';
-import { changesSince, lastSeq, purgeChanges } from '@rucher/carnet';
+import {
+  addAgentLines,
+  changesSince,
+  lastSeq,
+  listAgentLines,
+  purgeAgentLines,
+  purgeChanges,
+} from '@rucher/carnet';
+import {
+  deliverMainContext,
+  restoreMainContext,
+  type EnqueueMainContextInput,
+  enqueueMainContext,
+  listDecisions,
+  type ListDecisionsOptions,
+  listMainContext,
+  type ListMainContextOptions,
+  type MainContextVia,
+  pendingMainContext,
+  recordDecision,
+  type RecordDecisionInput,
+  setAgentDeferred,
+  setAgentEffort,
+  recordAgentRun,
+  type ObservedRun,
+  recordSessionRun,
+  setAgentHarnessRef,
+  setHumanAnswer,
+} from '@rucher/carnet';
 import {
   createSession,
   type CreateSessionInput,
@@ -101,6 +208,7 @@ import {
   discardSession,
   dropSession,
   endSession,
+  releaseSession,
   ensureSession,
   getSession,
   type HookEnv,
@@ -122,11 +230,18 @@ import {
   attachSession,
   detachSession,
   setHarnessRef,
+  setSessionInterface,
   demoteSession,
   promoteSession,
   renameSession,
   resetDeadSessions,
-  staleTempSessions,
+  agedSessions,
+  archiveSessionRow,
+  sessionStates,
+  type ActivityOverlay,
+  type AgeThresholds,
+  type SessionState,
+  DEFAULT_AGE_THRESHOLDS,
   sessionByHarnessProcess,
   sessionByName,
   touchSession,
@@ -134,7 +249,15 @@ import {
 } from '@rucher/carnet';
 import { sessionDigest } from '@rucher/render';
 import { renderSections, renderStatus } from '@rucher/render';
-import { agentView, sessionView, statusView, type StatusViewOptions } from '@rucher/carnet';
+import { enrichAgent } from './status/view.ts';
+import {
+  agentView,
+  heldTargets,
+  sessionView,
+  statusView,
+  type StatusViewOptions,
+  waitingCount,
+} from '@rucher/carnet';
 import {
   byHarnessAgentId,
   confirmSubagent,
@@ -142,6 +265,9 @@ import {
   pairSubagent,
   pendingPlanAgent,
   requestLaunch,
+  agentTurnEnded,
+  nudgeSubagent,
+  stopNudge,
   stopSubagent,
   unpairedAgent,
 } from './subagents.ts';
@@ -165,12 +291,28 @@ import {
   finishWith,
   type FinishResult,
   type FinishWithInput,
+  modify,
+  type ModifyResult,
   step,
+  laterAgent,
   type StepAgentInput,
   type StepResult,
 } from './actions/agents.ts';
+import {
+  findThread,
+  listThreads,
+  openThread,
+  type ProposalInput,
+  proposeOutcome,
+  requireThread,
+  settlementOf,
+  syncDiscussionStatus,
+  threadMessage,
+} from './actions/discussions.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
+import { consumeFixProposals, dismissReplacedFixes } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
+import { type Brief, buildBrief } from './brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -180,9 +322,21 @@ import {
   type PromoteResult,
 } from './actions/launch.ts';
 import { inject, type InjectInput, type InjectResult } from './actions/report.ts';
+import { nextAction, type NextOutcome, type NextPick } from './actions/next.ts';
 import type { ReportSummary } from '@rucher/render';
 import { summarizeReport } from './kinds.ts';
+import {
+  type LaunchHost,
+  type LaunchSuggestInput,
+  type LaunchSuggestion,
+  suggestLaunch,
+} from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
+import {
+  prepareProposal,
+  proposeLaunch,
+  requestLaunchProposal,
+} from './actions/launch-proposals.ts';
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -234,6 +388,31 @@ export class Carnet {
     return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
   }
 
+  private processLive(session: Session): boolean {
+    if (session.status !== 'running' && session.attachedTo === null) return false;
+    return sessionLive(session, processAlive, localProcesses(this.env));
+  }
+
+  ageThresholds(): AgeThresholds {
+    const { values } = resolvedConfig(this.env, this.workspace, {
+      strict: false,
+      profiles: false,
+    });
+    const pick = (kind: 'named' | 'tmp') => {
+      const fallback = DEFAULT_AGE_THRESHOLDS[kind];
+      const read = (name: keyof typeof fallback) => {
+        const value = values.get(`sessions.age.${kind}.${name}`);
+        return typeof value === 'number' ? value : fallback[name];
+      };
+      return { past: read('past'), dormant: read('dormant'), archived: read('archived') };
+    };
+    return { named: pick('named'), tmp: pick('tmp') };
+  }
+
+  suggestLaunch(session: string, input: LaunchSuggestInput, host: LaunchHost): LaunchSuggestion {
+    return suggestLaunch(this, session, input, host);
+  }
+
   readonly runs = {
     get: (id: number) => getRun(this.ctx, id),
     list: (session: string) => listRuns(this.ctx, session),
@@ -246,6 +425,88 @@ export class Carnet {
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
+
+  readonly jobs = {
+    open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
+    require: (session: string, id: number) => requireJob(this.ctx, session, id),
+    // Open proposals that named it by its old title follow, or their launch would open a second job.
+    rename: (session: string, id: number, title: string) =>
+      this.write(() => {
+        const following = proposalsNaming(this, session, id);
+        const job = renameJob(this.ctx, session, id, title);
+        for (const { id: proposal, fields, problem } of following) {
+          const named = { ...fields!, job: job.id };
+          readyLaunchProposal(this.ctx, session, proposal, named, problem ?? undefined);
+        }
+        return job;
+      }),
+    reopen: (session: string, id: number) => this.write(() => reopenJob(this.ctx, session, id)),
+    list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
+  };
+
+  // What waits to be read by a session.
+  readonly queue = {
+    get: (id: string) => getQueuedMessage(this.ctx, id),
+    list: (session: string) => queuedMessages(this.ctx, session),
+    enqueue: (session: string, input: EnqueueMessageInput) =>
+      this.write(() => enqueueMessage(this.ctx, session, input)),
+    edit: (id: string, text: string, images?: QueuedImages) =>
+      this.write(() => editMessage(this.ctx, id, text, images)),
+    move: (id: string, state: QueuedMessageState) =>
+      this.write(() => moveMessage(this.ctx, id, state)),
+    requeueFirst: (id: string) => this.write(() => requeueFirst(this.ctx, id)),
+  };
+
+  // The supervisor's replies.
+  readonly replies = {
+    get: (id: string) => getReplyLine(this.ctx, id),
+    list: (session: string, limit?: number) => listReplyLines(this.ctx, session, limit),
+    add: (session: string, input: AddReplyLineInput) =>
+      this.write(() => addReplyLine(this.ctx, session, input)),
+    update: (id: string, input: UpdateReplyLineInput) =>
+      this.write(() => updateReplyLine(this.ctx, id, input)),
+    purge: (olderThanDays?: number) => this.write(() => purgeReplyLines(this.ctx, olderThanDays)),
+  };
+
+  // The supervisor's answer to a waiting item, through the gesture that item calls for.
+  readonly supervisor = {
+    reply: (session: string, input: ReplyInput, host: ReplyHost) =>
+      this.write(() => reply(this, session, input, host)),
+    direct: (session: string, agent: string, text: string, line?: DirectLine) =>
+      this.write(() => directLine(this, session, agent, text, line)),
+    answeredPermission: (
+      session: string,
+      asked: AskedPermission,
+      choice: string,
+      allow: boolean,
+      reason?: string,
+    ) => this.write(() => answeredPermission(this, session, asked, choice, allow, reason)),
+    settle: (session: string) => this.write(() => settleReplies(this, session)),
+    passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
+  };
+
+  readonly plans = {
+    latest: (agentId: number) => latestPlan(this.ctx, agentId),
+    versions: (agentId: number) => listPlanVersions(this.ctx, agentId),
+    save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
+      this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
+    freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
+    show: (session: string, agent: string, version?: number) =>
+      showPlan(this, session, agent, version),
+    edit: (session: string, agent: string, edit: PlanEdit) =>
+      this.write(() => editPlan(this, session, agent, edit)),
+    update: (agent: Agent) => planUpdate(this, agent),
+    sent: (agent: Agent, version: number) =>
+      this.write(() =>
+        logEvent(this.ctx, agent.session, {
+          type: 'plan_sent',
+          agent: agent.name,
+          agentId: agent.id,
+          note: `version ${version}`,
+          payload: { version },
+        }),
+      ),
+  };
 
   readonly sessions = {
     get: (id: string) => getSession(this.ctx, id),
@@ -271,15 +532,35 @@ export class Carnet {
       this.write(() => adoptTitle(this.ctx, id, title)),
     list: (options?: ListSessionsOptions) => listSessions(this.ctx, options),
     // Purge also deletes the session's transcript files and their search rows.
-    drop: (id: string, options: { purge?: boolean | undefined } = {}) =>
+    // The journal tells an archive by hand from one by age: only the first may be purged later.
+    drop: (
+      id: string,
+      options: {
+        purge?: boolean | undefined;
+        byHand?: boolean | undefined;
+        overlay?: ActivityOverlay | undefined;
+      } = {},
+    ) =>
       this.write(() => {
-        const session = dropSession(this.ctx, id);
+        const session = dropSession(this.ctx, id, options.overlay);
+        if (options.byHand) logEvent(this.ctx, id, { type: 'session.archived' });
+        // Before the release: an agent's sandbox path locates its conversation.
+        const transcripts = options.purge ? this.sessions.purgeTranscripts(id) : [];
         this.releaseClosedSandboxes(id);
-        if (!options.purge) return { ...session, transcripts: [] };
-        forgetTranscript(this.ctx, id);
-        const transcripts = sessionFiles(session)?.transcriptFiles(session, this.env) ?? [];
-        for (const file of transcripts) rmSync(file, { recursive: true, force: true });
         return { ...session, transcripts };
+      }),
+    // Deletes the transcript files of a session and its agents, and its conversation from the
+    // search index.
+    purgeTranscripts: (id: string): string[] =>
+      this.write(() => {
+        const session = requireSession(this.ctx, id);
+        forgetTranscript(this.ctx, id);
+        const transcripts = [
+          ...(sessionFiles(session)?.transcriptFiles(session, this.env) ?? []),
+          ...this.agentTranscripts(session),
+        ];
+        for (const file of transcripts) rmSync(file, { recursive: true, force: true });
+        return transcripts;
       }),
     // Deletes the row, so its name is free again.
     discard: (id: string) => this.write(() => discardSession(this.ctx, id)),
@@ -305,12 +586,25 @@ export class Carnet {
       }),
     setHarnessRef: (id: string, harnessRef: string) =>
       this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
+    // check runs on the current row, in the same write: a throw leaves the interface as it was.
+    setInterface: (
+      id: string,
+      iface: InterfaceId,
+      harness: string | null,
+      check?: (session: Session) => void,
+    ) =>
+      this.write(() => {
+        check?.(requireSession(this.ctx, id));
+        return setSessionInterface(this.ctx, id, iface, harness);
+      }),
+    recordRun: (id: string, run: ObservedRun) =>
+      this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.
     detachServer: (id: string) =>
       this.write(() => {
         const session = detachSession(this.ctx, id, (holder) => holder.kind === 'server');
         endTurn(this.ctx, id);
-        return session.status === 'running' ? endSession(this.ctx, id) : session;
+        return session.status === 'running' ? releaseSession(this.ctx, id) : session;
       }),
     detach: (id: string, pid: number) =>
       this.write(() =>
@@ -323,8 +617,38 @@ export class Carnet {
     rename: (id: string, name: string) => this.write(() => renameSession(this.ctx, id, name)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),
     demote: (id: string) => this.write(() => demoteSession(this.ctx, id)),
-    staleTemp: (olderThanMilliseconds: number) =>
-      staleTempSessions(this.ctx, olderThanMilliseconds),
+    // Activity and age of each session; thresholds come from `sessions.age`.
+    states: (
+      sessions: readonly Session[],
+      overlays?: ReadonlyMap<string, ActivityOverlay>,
+    ): Map<string, SessionState> =>
+      sessionStates(this.ctx, sessions, this.ageThresholds(), overlays),
+    // A session is live while its holder or harness process runs, not while its row says so.
+    aged: (): Session[] =>
+      agedSessions(
+        this.ctx,
+        listSessions(this.ctx, { includeTemp: true }),
+        this.ageThresholds(),
+        (session) => this.processLive(session),
+      ),
+    // Aged sessions left alone because their process still runs.
+    agedLive: (): Session[] =>
+      agedSessions(
+        this.ctx,
+        listSessions(this.ctx, { includeTemp: true }),
+        this.ageThresholds(),
+        () => false,
+      ).filter((session) => this.processLive(session)),
+    // Stamps archived_at and closes the agents of idle sessions whose age reached archived.
+    sweepAged: (): Session[] =>
+      this.write(() => {
+        const aged = this.sessions.aged();
+        for (const session of aged) {
+          archiveSessionRow(this.ctx, session.id);
+          this.releaseClosedSandboxes(session.id);
+        }
+        return aged;
+      }),
     resetDead: (isAlive: (processId: number) => boolean) =>
       this.write(() => resetDeadSessions(this.ctx, isAlive)),
     move: (id: string, targetWorkspace: string, options?: MoveOptions) =>
@@ -350,6 +674,26 @@ export class Carnet {
       mergeWorkspaces(this.db, from, into, { env: this.env, ...options }),
   };
 
+  // A thread opened before the turn ended is still open once the pending end is published.
+  private publishedEnd(agent: Agent | undefined): Agent | undefined {
+    return agent && (syncDiscussionStatus(this, agent.id) ?? agent);
+  }
+
+  private agentTranscripts(session: Session): string[] {
+    const files = sessionFiles(session);
+    if (!files) return [];
+    const found = listAgents(this.ctx, session.id, { includeClosed: true }).flatMap((agent) => {
+      const ref = agent.harnessRef;
+      // Anything but a plain id could resolve to a folder shared with other conversations.
+      if (!ref || !/^[\w-]+$/.test(ref)) return [];
+      // A promoted agent may have talked in the run directory before it had a worktree.
+      return [agent.worktree, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
+        cwd ? files.transcriptFiles({ ...session, id: ref, cwd }, this.env) : [],
+      );
+    });
+    return [...new Set(found)];
+  }
+
   private releaseSandbox(agent: Agent): ClosedAgent {
     if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
@@ -371,6 +715,13 @@ export class Carnet {
   readonly agents = {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
     require: (session: string, name: string) => requireAgent(this.ctx, session, name),
+    targetProblem: (
+      session: string,
+      kind: string,
+      kindDef: Pick<KindDefinition, 'target'>,
+      raw: string | undefined,
+      anyAgent?: boolean,
+    ) => targetProblem(this.ctx, session, kind, kindDef, raw, anyAgent),
     byId: (id: number) => getAgentById(this.ctx, id),
     kindHistory: (id: number) => kindHistory(this.ctx, id),
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
@@ -386,7 +737,8 @@ export class Carnet {
       this.write(() => {
         const run =
           runStart &&
-          (runStart.run ?? createRun(this.ctx, session, runStart.workflow, runStart.index));
+          (runStart.run ??
+            createRun(this.ctx, session, runStart.workflow, runStart.index, input.job));
         let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),
@@ -404,6 +756,14 @@ export class Carnet {
     // A kind or a workflow step, checked (run settings, worktree, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
+    setHarnessRef: (id: number, harnessRef: string | null) =>
+      this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
+    setEffort: (id: number, effort: string | null) =>
+      this.write(() => setAgentEffort(this.ctx, id, effort)),
+    recordRun: (id: number, run: ObservedRun) =>
+      this.write(() => recordAgentRun(this.ctx, id, run)),
+    setDeferred: (id: number, deferred: boolean) =>
+      this.write(() => setAgentDeferred(this.ctx, id, deferred)),
     attach: (id: number, attachments: readonly Attachment[]) =>
       this.write(() => addAttachments(this.ctx, id, attachments)),
     start: (session: string, input: StartAgentInput) =>
@@ -426,6 +786,7 @@ export class Carnet {
         const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef, kinds });
         for (const findings of spawnedFrom) {
           linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
+          consumeFixProposals(this, session, findings, agent.id);
         }
         if (sandbox) createSandbox(sandbox);
         return agent;
@@ -440,12 +801,25 @@ export class Carnet {
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
       this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
+    modify: (session: string, name: string, text: string): ModifyResult =>
+      this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
+    later: (session: string, name: string, after?: string) =>
+      this.write(() => laterAgent(this, session, name, after)),
     step: (session: string, input: StepAgentInput): StepResult =>
       this.write(() => step(this, session, parseAction('agent.step', input))),
     drop: (session: string, name: string, reason?: string) =>
       this.write(() => this.releaseSandbox(dropAgent(this.ctx, session, name, reason))),
     close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.write(() => this.releaseSandbox(closeAgent(this.ctx, session, name, event))),
+    // The promotion's target kind, checked; nothing changes.
+    checkPromotion: (session: string, name: string, input: PromoteAgentInput) => {
+      const kinds = this.kinds();
+      const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
+      return checkPromotion(this.ctx, session, name, { ...input, kinds, kindDef });
+    },
+    moveSandbox: (from: number, to: number) => this.write(() => moveSandbox(this.ctx, from, to)),
+    successorName: (session: string, name: string) =>
+      successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
       this.write(() => {
         const kinds = this.kinds();
@@ -461,15 +835,30 @@ export class Carnet {
     // The promotion, its run's advance and the kept report, as one.
     promoteWith: (session: string, name: string, input: PromoteInput): PromoteResult =>
       this.write(() => promote(this, session, name, parseAction('agent.promote', input))),
+    // What the supervisor picked among the agent's options, carried out.
+    next: (
+      session: string,
+      name: string,
+      pick: NextPick,
+      text: string | undefined,
+      host: LaunchHost,
+    ): NextOutcome => this.write(() => nextAction(this, session, name, pick, text, host)),
     // A read: the report preview and the next steps.
     summary: (session: string, name: string): ReportSummary => summarizeReport(this, session, name),
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     worktrees: () => agentWorktrees(this.ctx),
-    sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
+    sweepOverdue: (session?: string) =>
+      this.write(() => {
+        const published = sweepOverdue(this.ctx, session);
+        for (const agent of published) syncDiscussionStatus(this, agent.id);
+        return published;
+      }),
     reorderQueue: (session: string, names: string[]) =>
       this.write(() => reorderQueue(this.ctx, session, names)),
+    setLater: (id: number, later: 'plain' | 'after', after: string | null = null) =>
+      this.write(() => setAgentLater(this.ctx, id, later, after)),
     byHarnessAgentId: (session: string, harnessAgentId: string) =>
       byHarnessAgentId(this.ctx, session, harnessAgentId),
     pairSubagent: (
@@ -491,7 +880,20 @@ export class Carnet {
       harnessAgentId: string,
       names?: string[],
       usage?: TranscriptUsage,
-    ) => this.write(() => stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+    ) =>
+      this.write(() =>
+        this.publishedEnd(stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+      ),
+    // The reason to keep a stopping agent going, when its end is not declared yet.
+    nudgeSubagent: (session: string, harnessAgentId: string, names?: string[]) =>
+      this.write(() => nudgeSubagent(this.ctx, session, harnessAgentId, names)),
+    stopNudge: (id: number) => stopNudge(getAgentById(this.ctx, id)),
+    // The end of a turn of an agent the server runs, which needs no pairing.
+    turnEnded: (id: number, usage?: TranscriptUsage) =>
+      this.write(() => {
+        const agent = getAgentById(this.ctx, id);
+        return agent && this.publishedEnd(agentTurnEnded(this.ctx, agent, usage));
+      }),
   };
 
   readonly questions = {
@@ -515,6 +917,24 @@ export class Carnet {
       item: DiscussionItem | null,
       settled: readonly SettledItem[] | null,
     ) => this.write(() => settleDiscussions(this.ctx, agentId, item, settled)),
+    byId: (id: number) => discussionById(this.ctx, id),
+    openThread: (session: string, agent: string, item: DiscussionItem, n: number) =>
+      this.write(() => openThread(this, session, agent, item, n)),
+    listThreads: (session: string, agent?: string) => listThreads(this, session, agent),
+    thread: (session: string, id: number) => findThread(this, session, id),
+    requireThread: (session: string, id: number) => requireThread(this, session, id),
+    settlement: (session: string, id: number, settle: DiscussionSettlement) =>
+      settlementOf(this, session, id, settle),
+    propose: (id: number, proposal: DiscussionProposal) =>
+      this.write(() => setDiscussionProposal(this.ctx, id, proposal)),
+    proposeOutcome: (session: string, agent: string, input: ProposalInput) =>
+      this.write(() => proposeOutcome(this, session, agent, input)),
+    turns: (id: number) => discussionTurns(this.ctx, id),
+    startTurn: (id: number, ref: string) =>
+      this.write(() => startDiscussionTurn(this.ctx, id, ref)),
+    undoTurn: (id: number, ref: string) => this.write(() => undoDiscussionTurn(this.ctx, id, ref)),
+    endTurn: (id: number) => this.write(() => endDiscussionTurn(this.ctx, id)),
+    message: (discussion: Discussion, text: string) => threadMessage(this, discussion, text),
   };
 
   readonly findings = {
@@ -527,15 +947,14 @@ export class Carnet {
       inputs: readonly FindingInput[],
       routes?: readonly string[],
     ) =>
-      this.write(() =>
-        replaceFindings(
-          this.ctx,
-          session,
-          agent,
-          inputs,
-          routes ?? routesOf(requireAgent(this.ctx, session, agent), this.kinds()),
-        ),
-      ),
+      this.write(() => {
+        const review = requireAgent(this.ctx, session, agent);
+        const kept = routes ?? routesOf(review, this.kinds());
+        const findings = replaceFindings(this.ctx, session, agent, inputs, kept);
+        dismissReplacedFixes(this, session, review);
+        return findings;
+      }),
+    decidedAfter: (reviewId: number, at: string) => findingsDecidedAfter(this.ctx, reviewId, at),
     decide: (
       session: string,
       agent: string,
@@ -584,6 +1003,39 @@ export class Carnet {
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
+    planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
+    planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+  };
+
+  readonly launchProposals = {
+    require: (session: string, id: number) => requireLaunchProposal(this.ctx, session, id),
+    requireReady: (session: string, id: number) =>
+      requireReadyLaunchProposal(this.ctx, session, id),
+    open: (session: string) => openLaunchProposals(this.ctx, session),
+    dismissed: (session: string) => dismissedLaunchProposals(this.ctx, session),
+    add: (session: string, request: LaunchRequest) =>
+      this.write(() => addLaunchRequest(this.ctx, session, request)),
+    // Asks the main to prepare a proposal: the request is stored, its message returned.
+    request: (session: string, request: LaunchRequest) =>
+      this.write(() => requestLaunchProposal(this, session, request)),
+    // The main's gesture: checks the fields, then keeps the proposal ready for the human.
+    prepare: (session: string, id: number, fields: LaunchProposalFields, host?: LaunchHost) =>
+      this.write(() => prepareProposal(this, session, id, fields, host)),
+    // The main's own idea of a launch: checked the same way, ready with no request from the human.
+    propose: (session: string, fields: LaunchProposalFields, host?: LaunchHost) =>
+      this.write(() => proposeLaunch(this, session, fields, host)),
+    ready: (session: string, id: number, fields: LaunchProposalFields, problem?: string) =>
+      this.write(() => readyLaunchProposal(this.ctx, session, id, fields, problem)),
+    consume: (session: string, id: number, agentId: number) =>
+      this.write(() => consumeLaunchProposal(this.ctx, session, id, agentId)),
+    launched: (session: string, id: number, agentId: number) =>
+      this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
+    dismiss: (session: string, id: number) =>
+      this.write(() => dismissLaunchProposal(this.ctx, session, id)),
+    putOff: (session: string, id: number) =>
+      this.write(() => putOffLaunchProposal(this.ctx, session, id)),
+    dismissOpen: (session: string) =>
+      this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
   };
 
   readonly references = {
@@ -619,11 +1071,20 @@ export class Carnet {
     },
     remove: (session: string, idOrPath: string) =>
       this.write(() => removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory)),
+    get: (session: string, id: number) => {
+      const reference = getReference(this.ctx, id);
+      return reference?.session === session ? reference : undefined;
+    },
   };
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
     return this.write(() => receiveBrief(this, this.ctx, session, name));
+  }
+
+  // What the agent was given, without marking the brief received.
+  loaded(session: string, name: string): Brief {
+    return buildBrief(this.ctx, this.agents.require(session, name).id);
   }
 
   readonly search = {
@@ -636,16 +1097,58 @@ export class Carnet {
       searchSessions(this.ctx, question, options),
   };
 
+  readonly decisions = {
+    record: (session: string, input: RecordDecisionInput) =>
+      this.write(() => recordDecision(this.ctx, session, input)),
+    setHumanAnswer: (id: number, humanAnswer: unknown) =>
+      this.write(() => setHumanAnswer(this.ctx, id, humanAnswer)),
+    list: (session: string, options?: ListDecisionsOptions) =>
+      listDecisions(this.ctx, session, options),
+  };
+
+  // What the server tells a session's main without making it answer.
+  readonly mainContext = {
+    enqueue: (session: string, input: EnqueueMainContextInput) =>
+      this.write(() => enqueueMainContext(this.ctx, session, input)),
+    pending: (session: string) => pendingMainContext(this.ctx, session),
+    deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
+      this.write(() => deliverMainContext(this.ctx, session, via, ids)),
+    restore: (session: string, ids: readonly number[]) =>
+      this.write(() => restoreMainContext(this.ctx, session, ids)),
+    list: (session: string, options?: ListMainContextOptions) =>
+      listMainContext(this.ctx, session, options),
+    link: (session: string, lines: readonly string[], since: string) =>
+      this.write(() => linkContext(this.ctx, session, lines, since)),
+    drop: (session: string, id: number) => this.write(() => dropMainContext(this.ctx, session, id)),
+    setText: (session: string, id: number, text: string) =>
+      this.write(() => setMainContextText(this.ctx, session, id, text)),
+  };
+
   readonly changes = {
     since: (seq: number, limit?: number) => changesSince(this.ctx, seq, limit),
     lastSeq: () => lastSeq(this.ctx),
     purge: (olderThanDays?: number) => this.write(() => purgeChanges(this.ctx, olderThanDays)),
   };
 
+  // The agents' log in the main's chat.
+  readonly agentLines = {
+    add: (
+      session: string,
+      at: string,
+      lines: readonly { agent: string; text: string; job?: number | null | undefined }[],
+    ) => this.write(() => addAgentLines(this.ctx, session, at, lines)),
+    list: (session: string, limit?: number) => listAgentLines(this.ctx, session, limit),
+    purge: (olderThanDays?: number) => this.write(() => purgeAgentLines(this.ctx, olderThanDays)),
+  };
+
   readonly status = {
-    view: (options: StatusViewOptions) => statusView(this.ctx, options),
-    session: (session: Session, kind?: string) => sessionView(this.ctx, session, kind),
-    agent: (agent: Agent) => agentView(this.ctx, agent),
+    view: (options: StatusViewOptions) =>
+      statusView(this.ctx, { ...options, thresholds: options.thresholds ?? this.ageThresholds() }),
+    session: (session: Session, kind?: string) =>
+      sessionView(this.ctx, session, kind, this.ageThresholds()),
+    agent: (agent: Agent) => enrichAgent(agentView(this.ctx, agent)),
+    held: (session: string) => heldTargets(this.ctx, session),
+    waitingCount: (session: Session) => waitingCount(this.ctx, session),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
     digest: (session: Session) =>

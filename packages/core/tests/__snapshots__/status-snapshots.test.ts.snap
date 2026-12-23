@@ -1,31 +1,31 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`agent_list, queue and report header snapshot > all 1`] = `
-"📥 webhook implement [apply] → apply (report: <root>/webhook.md)
-👀 auth research [review] → inject (report: <root>/auth.md)
-👀 login plan [review] → validate (report: <root>/login.md)
+"📥 webhook implement [apply] → apply (report: <root>/webhook.md) (job 1)
+👀 auth research [review] → inject (report: <root>/auth.md) (job 2)
+👀 login plan [review] → validate (report: <root>/login.md) (job 2)
 👀 design plan [review] → validate (report: <root>/design.md)
 ❓ cache plan [answer] → validate (report: <root>/cache.md)
 ❓ prose plan [answer] → validate (report: <root>/prose.md)
 🧪 tested implement [test] → apply — run the e2e suite (report: <root>/tested.md)
 💬 chat research [discussing] → inject (report: <root>/chat.md)
-⏳ billing implement [running] — migrating the schema
-⏳ sso implement [running]
-⏳ waiter plan [running] blocked on billing
+⏳ billing implement [running] — migrating the schema (job 1)
+⏳ sso implement [running] (job 2)
+⏳ waiter plan [running] blocked on billing (job 1)
 ⏳ loose research [running] blocked on gone
-👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md)
+👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md) (job 1)
 👀 old-check review on tested [review] → triage (report: <root>/old-check.md)"
 `;
 
 exports[`agent_list, queue and report header snapshot > headers 1`] = `
 [
-  "auth [rs] 👀 → inject",
-  "cache [pl] ❓ → validate",
-  "design [pl] 👀 → validate",
-  "webhook-qa [rv] 👀 → triage",
-  "old-check [rv] 👀 → triage",
-  "webhook [im] 📥 → apply",
-  "tested [im] 🧪 → apply",
+  "auth [rs] cc 👀 → inject",
+  "cache [pl] cc ❓ → validate",
+  "design [pl] cc 👀 → validate",
+  "webhook-qa [rv] cc 👀 → triage",
+  "old-check [rv] cc 👀 → triage",
+  "webhook [im] cc 📥 → apply",
+  "tested [im] cc 🧪 → apply",
 ]
 `;
 
@@ -35,10 +35,10 @@ exports[`agent_list, queue and report header snapshot > none 1`] = `"no open age
 
 exports[`agent_list, queue and report header snapshot > reorder 1`] = `"Waiting order: cache, tested, prose, design, webhook-qa, webhook, auth, chat, old-check"`;
 
-exports[`agent_list, queue and report header snapshot > resume 1`] = `"Rucher session shop resumed: Main: login plan under review; 9 waiting on you, first cache (plan validate · 2 questions); 4 running; 1 blocked; last event HH:MM  finished  old-check  <root>/old-check.md. Full state: session_resume_info."`;
+exports[`agent_list, queue and report header snapshot > resume 1`] = `"Rucher session shop resumed: Main: login plan under review; 9 waiting on supervisor, first cache (plan validate · 2 questions); 4 running; 1 blocked; last event HH:MM  finished  old-check  <root>/old-check.md. Full state: session_resume_info."`;
 
 exports[`agent_list, queue and report header snapshot > review 1`] = `
-"👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md)
+"👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md) (job 1)
 👀 old-check review on tested [review] → triage (report: <root>/old-check.md)"
 `;
 
@@ -56,7 +56,7 @@ exports[`status pane snapshot 1`] = `
 Main
   ⚙️ login plan under review (main working)
 
-Waiting on you
+Waiting on supervisor
   1.📌 👀 [rs] auth        inject
   2. 🧪 [im] tested      test — run the e2e suite
   3. ❓ [pl] cache       validate · 2 questions
@@ -67,17 +67,28 @@ Waiting on you
   8. 💬 [rs] chat        discuss
   9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-
-Running
-  👀 [pl] login    validate · plan
+Job 1 · Checkout flow
+  📥 [im] webhook     apply
   ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan
+  ⏳ [pl] waiter      → billing
+  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+
+Job 2 · Sign-in
+  👀 [rs] auth   inject
+  👀 [pl] login  validate · plan
+  ⏳ [im] sso    promoted from plan
+
+No job
+  👀 [pl] design     validate · plan
+  ❓ [pl] cache      validate · 2 questions
+  ❓ [pl] prose      validate · questions
+  🧪 [im] tested     test — run the e2e suite
+  💬 [rs] chat       discuss
   ⏳ [rs] loose
+  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 2`] = `
@@ -86,14 +97,14 @@ exports[`status pane snapshot 2`] = `
 Main
   idle
 
-Waiting on you
+Waiting on supervisor
   nothing
 
-Running
+No job
   ⏳ [rs] docs
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 3`] = `
@@ -102,13 +113,10 @@ exports[`status pane snapshot 3`] = `
 Main
   idle
 
-Waiting on you
+Waiting on supervisor
   nothing
 
-Running
-  nothing
-
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status sections snapshot, per kind > all kinds 1`] = `
@@ -126,14 +134,25 @@ Waiting on you
   8. 💬 [rs] chat        discuss
   9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
 
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-
-Running
-  👀 [pl] login    validate · plan
+Job 1 · Checkout flow
+  📥 [im] webhook     apply
   ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan
-  ⏳ [rs] loose"
+  ⏳ [pl] waiter      → billing
+  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+
+Job 2 · Sign-in
+  👀 [rs] auth   inject
+  👀 [pl] login  validate · plan
+  ⏳ [im] sso    promoted from plan
+
+No job
+  👀 [pl] design     validate · plan
+  ❓ [pl] cache      validate · 2 questions
+  ❓ [pl] prose      validate · questions
+  🧪 [im] tested     test — run the e2e suite
+  💬 [rs] chat       discuss
+  ⏳ [rs] loose
+  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested"
 `;
 
 exports[`status sections snapshot, per kind > implement 1`] = `
@@ -144,9 +163,15 @@ Waiting on you
   1. 🧪 [im] tested   test — run the e2e suite
   2. 📥 [im] webhook  apply
 
-Running
+Job 1 · Checkout flow
+  📥 [im] webhook  apply
   ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan"
+
+Job 2 · Sign-in
+  ⏳ [im] sso  promoted from plan
+
+No job
+  🧪 [im] tested  test — run the e2e suite"
 `;
 
 exports[`status sections snapshot, per kind > plan 1`] = `
@@ -158,11 +183,16 @@ Waiting on you
   2. ❓ [pl] prose   validate · questions
   3. 👀 [pl] design  validate · plan
 
-Waiting on agents
+Job 1 · Checkout flow
   ⏳ [pl] waiter  → billing
 
-Running
-  👀 [pl] login  validate · plan"
+Job 2 · Sign-in
+  👀 [pl] login  validate · plan
+
+No job
+  👀 [pl] design  validate · plan
+  ❓ [pl] cache   validate · 2 questions
+  ❓ [pl] prose   validate · questions"
 `;
 
 exports[`status sections snapshot, per kind > review 1`] = `
@@ -173,6 +203,9 @@ Waiting on you
   1. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
   2. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
 
-Running
-  nothing"
+Job 1 · Checkout flow
+  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+
+No job
+  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested"
 `;

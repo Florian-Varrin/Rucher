@@ -7,7 +7,7 @@ import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { ENVIRONMENT_RULE, renderAgentLine } from '@rucher/render';
+import { ENVIRONMENT_RULE, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -293,8 +293,48 @@ test('promote requires a kind and refuses moves outside the chain', async () => 
     mission: 'Check it',
     target: 'main',
   });
-  expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
+  expect((await call('agent_promote', { name: 'audit', kind: 'plan' })).text).toContain(
     'INVALID_KIND',
+  );
+  expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
+    'WORKTREE_REQUIRED',
+  );
+});
+
+test('a review promoted to implement takes the worktree of the agent it reviewed', async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-check',
+    report_path: report('hook-check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'blocking', text: 'leak' }],
+  });
+  await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'fix' }] });
+  await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'promoted' }] });
+  const promoted = (await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text;
+  expect(promoted).toContain('hook-check-2 started as implement, from review hook-check (closed)');
+  expect(promoted).toContain('worktree: /wt/hook');
+  expect(promoted).toContain('hook dropped: its worktree goes on here');
+  expect(carnet.agents.require(SESSION, 'hook-check-2')).toMatchObject({
+    kind: 'implement',
+    promotedFrom: null,
+    context: 'cold',
+    worktree: '/wt/hook',
+    baseCommit: 'b1',
+  });
+  expect(carnet.agents.require(SESSION, 'hook-check-2').attachments).toContainEqual({
+    type: 'findings',
+    review: carnet.agents.require(SESSION, 'hook-check').id,
+    n: [1],
+  });
+  expect(carnet.agents.get(SESSION, 'hook-check')?.status).toBe('closed');
+  expect(carnet.agents.get(SESSION, 'hook')?.status).toBe('closed');
+});
+
+test('a reviewer is promoted into the worktree only once the reviewed agent stops working', async () => {
+  await implementWithReview();
+  await call('agent_step', { name: 'hook', step: 'answered', next: 'running' });
+  expect((await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text).toContain(
+    'hook still works in the worktree',
   );
 });
 
@@ -351,13 +391,26 @@ test('promote turns a research straight into implement', async () => {
   });
 });
 
-test('a cold promotion relaunches the agent briefed with its kept report', async () => {
-  await call('agent_start', { name: 'sso', task: 't', kind: 'plan', base_commit: 'abc' });
+test('a cold promotion starts a new agent from the old one, which closes', async () => {
+  await call('agent_start', { name: 'sso', task: 'Add SSO', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   carnet.agents.pairSubagent(SESSION, 'host-1', ['sso'], 'fork');
   expect(
     (await call('agent_promote', { name: 'sso', kind: 'implement', cold: true })).text,
   ).toContain('MISSION_REQUIRED');
+  expect(
+    (
+      await call('agent_promote', {
+        name: 'sso',
+        kind: 'implement',
+        worktree: '/wt/sso',
+        cold: true,
+        mission: 'm',
+        new_name: 'sso-plan',
+      })
+    ).text,
+  ).toContain('INVALID_NAME');
+  expect(carnet.agents.get(SESSION, 'sso')?.status).not.toBe('closed');
   const text = (
     await call('agent_promote', {
       name: 'sso',
@@ -367,18 +420,63 @@ test('a cold promotion relaunches the agent briefed with its kept report', async
       mission: 'Implement the validated plan',
     })
   ).text;
-  expect(text.split('\n').at(-1)).toBe(
-    'cold: launch the rucher implement agent; it reads its mission and the kept report with agent_brief',
+  expect(text.split('\n')[0]).toBe('⏳ sso-2 started as implement, from plan sso (closed)');
+  expect(text.split('\n').at(-1)).toContain(
+    'Launch: Agent, subagent_type rucher:implement, description sso-2',
   );
-  expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({
+  expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({ kind: 'plan', status: 'closed' });
+  expect(carnet.agents.get(SESSION, 'sso-2')).toMatchObject({
+    kind: 'implement',
+    status: 'running',
     context: 'cold',
+    promotedFrom: null,
     harnessAgentId: null,
     mission: 'Implement the validated plan',
+    task: 'Add SSO',
   });
-  const brief = (await call('agent_brief', { name: 'sso' })).text;
-  expect(brief).toContain(kept('sso', 'plan'));
+  expect(carnet.agents.get(SESSION, 'sso-2')?.attachments).toContainEqual({
+    type: 'deliverable',
+    agent: carnet.agents.require(SESSION, 'sso').id,
+    section: 'plan',
+  });
+  expect(carnet.status.agent(carnet.agents.require(SESSION, 'sso-2')).origin).toBe('plan sso');
+  expect(
+    carnet.events
+      .read(SESSION)
+      .filter((event) => event.agent === 'sso' && event.type === 'promoted')
+      .map((event) => event.note),
+  ).toEqual(['plan to implement, as sso-2']);
+  expect(carnet.events.read(SESSION).find((event) => event.agent === 'sso-2')?.payload).toEqual({
+    origin: { kind: 'plan', agent: 'sso' },
+  });
+  expect(existsSync(report('sso', '## Plan\n\nsteps'))).toBe(true);
+  const brief = (await call('agent_brief', { name: 'sso-2' })).text;
+  expect(brief).toContain('Plan of sso');
   expect(brief).toContain('worktree: /wt/sso');
   expect(brief).toContain('base: abc');
+});
+
+test('a new name only goes with a cold promotion', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
+  expect(
+    (await call('agent_promote', { name: 'fix', kind: 'plan', new_name: 'other' })).text,
+  ).toContain('INVALID_NAME');
+});
+
+test('a cold promotion numbers the new name past the taken ones, and keeps a given one', async () => {
+  await call('agent_start', { name: 'sso', task: 't', kind: 'research', cold: true, mission: 'm' });
+  await call('agent_done', { name: 'sso', report_path: report('sso', '## For the main\n\nx') });
+  await call('agent_start', { name: 'sso-2', task: 't', kind: 'research' });
+  await call('agent_promote', { name: 'sso', kind: 'plan' });
+  expect(carnet.agents.get(SESSION, 'sso-3')).toMatchObject({ kind: 'plan', status: 'running' });
+  await call('agent_done', { name: 'sso-3', report_path: report('sso-3', '## Plan\n\nsteps') });
+  await call('agent_promote', {
+    name: 'sso-3',
+    kind: 'implement',
+    worktree: '/wt/sso',
+    new_name: 'login',
+  });
+  expect(carnet.agents.get(SESSION, 'login')).toMatchObject({ kind: 'implement' });
 });
 
 test('a cold agent never continues as a fork', async () => {
@@ -394,7 +492,7 @@ test('a cold agent never continues as a fork', async () => {
     'INVALID_KIND',
   );
   expect((await call('agent_promote', { name: 'why', kind: 'plan' })).text).toContain(
-    'cold: launch the rucher plan agent',
+    'Launch: Agent, subagent_type rucher:plan, description why-2',
   );
 });
 
@@ -443,6 +541,8 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       '',
       ENVIRONMENT_RULE,
       '',
+      RESOURCES_RULE,
+      '',
       '## Target hook',
       '',
       'target hook (implement, promoted from plan, apply)',
@@ -450,9 +550,22 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       `report: ${destination('hook')}`,
       'worktree: /wt/hook',
       'base: b1',
-      `plan: ${kept('hook', 'plan')}`,
       'answers:',
       '  1. Retry? → 5 times',
+      '',
+      '## Plan of hook',
+      '',
+      '# hook [im]: the plan as answered',
+      '',
+      '## Plan',
+      '',
+      '1. route',
+      '',
+      '## Decisions',
+      '',
+      '1. Retry?',
+      '   Recommended: 3 times',
+      '   Answered: 5 times',
     ].join('\n'),
   );
   await call('agent_start', {
@@ -666,8 +779,12 @@ test('agent_list filters by kind and shows the next action once the agent waits'
   await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   const listed = (await call('agent_list', { kind: 'research' })).text;
-  expect(listed).toBe(`👀 auth research [review] → inject (report: ${destination('auth')})`);
-  expect((await call('agent_list', { kind: 'plan' })).text).toBe('⏳ design plan [running]');
+  expect(listed).toBe(
+    `👀 auth research [review] → inject (report: ${destination('auth')}) (job 1)`,
+  );
+  expect((await call('agent_list', { kind: 'plan' })).text).toBe(
+    '⏳ design plan [running] (job 2)',
+  );
 });
 
 test('agent_report summarises a research and inject echo false only confirms', async () => {
@@ -677,7 +794,7 @@ test('agent_report summarises a research and inject echo false only confirms', a
   await call('agent_done', { name: 'auth', report_path: report('auth', body) });
   expect(withoutNext((await call('agent_report', { name: 'auth' })).text)).toBe(
     [
-      'auth [rs] 👀 → inject',
+      'auth [rs] cc 👀 → inject',
       'For the main:',
       'Tokens live 1 h.',
       'Gaps:',
@@ -725,7 +842,7 @@ test('agent_report gives a plan its understanding, plan steps and open questions
   });
   expect(withoutNext((await call('agent_report', { name: 'design' })).text)).toBe(
     [
-      'design [pl] ❓ → validate',
+      'design [pl] cc ❓ → validate',
       'Understanding:',
       'Cache the list.',
       'Plan, 2 steps:',
@@ -748,7 +865,7 @@ test('agent_report shows a plan without a plan its whole understanding', async (
   });
   expect(withoutNext((await call('agent_report', { name: 'how' })).text)).toBe(
     [
-      'how [pl] 👀 → validate',
+      'how [pl] cc 👀 → validate',
       'Understanding:',
       'No change asked.',
       'The cache expires after 60 s.',
@@ -769,7 +886,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
     ),
   });
   const summary = withoutNext((await call('agent_report', { name: 'hook' })).text).split('\n');
-  expect(summary[0]).toBe('hook [im] 📥 → apply');
+  expect(summary[0]).toBe('hook [im] cc 📥 → apply');
   expect(summary.filter((line) => line.startsWith('- file'))).toHaveLength(8);
   expect(summary).not.toContain('  - detail');
   expect(summary).toContain('…');
@@ -798,7 +915,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
   });
   expect(withoutNext((await call('agent_report', { name: 'hook-check' })).text)).toBe(
     [
-      'hook-check [rv] 👀 → triage',
+      'hook-check [rv] cc 👀 → triage',
       'Verdict:',
       'Needs rework',
       'Findings: 1 blocking, 2 suggestion',
@@ -809,8 +926,8 @@ test('agent_report keeps an implement short and counts a review by severity', as
   );
 });
 
-test('agent_report without a name takes the first of Waiting on you, a pin first', async () => {
-  expect((await call('agent_report')).text).toBe('Nothing waiting on you.');
+test('agent_report without a name takes the first of Waiting on supervisor, a pin first', async () => {
+  expect((await call('agent_report')).text).toBe('Nothing waiting on supervisor.');
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
@@ -822,9 +939,9 @@ test('agent_report without a name takes the first of Waiting on you, a pin first
   await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
   await call('agent_done', { name: 'hook', report_path: report('hook', '# h') });
   carnet.agents.update(SESSION, 'hook', { status: 'test' });
-  expect((await call('agent_report')).text).toMatch(/^hook \[im\] 🧪/);
+  expect((await call('agent_report')).text).toMatch(/^hook \[im\] cc 🧪/);
   await call('queue_reorder', { names: ['auth'] });
-  expect((await call('agent_report')).text).toMatch(/^auth \[rs\] 👀/);
+  expect((await call('agent_report')).text).toMatch(/^auth \[rs\] cc 👀/);
 });
 
 test('agent_report takes a unique name start and lists an ambiguous one', async () => {
@@ -845,7 +962,7 @@ test('agent_report falls back to the top of a report without contract sections',
   expect((await call('agent_report', { name: 'odd' })).text).toContain('REPORT_MISSING');
   await call('agent_done', { name: 'odd', report_path: report('odd', '# odd\n\nfree text\n') });
   expect(withoutNext((await call('agent_report', { name: 'odd' })).text)).toBe(
-    ['odd [rs] 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
+    ['odd [rs] cc 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
   );
 });
 
@@ -1049,7 +1166,7 @@ test('a decided finding is refused unless overridden', async () => {
   ).toBe('decided 1 · 1 to decide, 1 to route of 2');
 });
 
-test('an override that opens a finding puts a triaged review back on Waiting on you', async () => {
+test('an override that opens a finding puts a triaged review back on Waiting on supervisor', async () => {
   for (const decision of ['deferred', 'fix'] as const) {
     const name = `again-${decision}`;
     await call('agent_start', {
@@ -1187,6 +1304,8 @@ test('a spawned finding records its planned agent and links to it at start', asy
       '## Environment',
       '',
       ENVIRONMENT_RULE,
+      '',
+      RESOURCES_RULE,
       '',
       '## Findings 1 of mrv',
       `file: ${destination('mrv')}`,
@@ -1357,6 +1476,12 @@ test('agent_report ends with the gesture of the agent state, then its then optio
   expect(await nextOf('hook')).toBeUndefined();
 });
 
+function spawnRoute(kind: string): string {
+  return action('spawn', 'route')
+    .replaceAll('{{kind}}', kind)
+    .replace('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1));
+}
+
 test('the routes of a review come from its then, send back only while the target takes it', async () => {
   await implementWithReview();
   await call('agent_done', {
@@ -1370,11 +1495,12 @@ test('the routes of a review come from its then, send back only while the target
     [
       action('resume-source', 'route').replaceAll('{{target}}', 'hook'),
       action('inject', 'route'),
-      ...['implement', 'plan', 'research'].map((kind) =>
-        action('spawn', 'route')
-          .replaceAll('{{kind}}', kind)
-          .replace('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1)),
-      ),
+      spawnRoute('implement'),
+      action('promote', 'route')
+        .replaceAll('{{kind}}', 'implement')
+        .replaceAll('{{target}}', 'hook'),
+      spawnRoute('plan'),
+      spawnRoute('research'),
     ].join('\n'),
   );
   await call('agent_step', { name: 'hook', step: 'applied' });
@@ -1449,7 +1575,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   expect(agent?.status).toBe('review');
   expect(agent?.produced).toEqual(['plan']);
   const text = (await call('agent_report', { name: 'cache' })).text;
-  expect(text.split('\n')[0]).toBe('cache [fr] 👀 → validate');
+  expect(text.split('\n')[0]).toBe('cache [fr] cc 👀 → validate');
   expect(text).toContain('Plan, 2 steps:');
   const next = text.split('\n\nNext:\n')[1] ?? '';
   expect(next.startsWith(action('plan', 'ask'))).toBe(true);

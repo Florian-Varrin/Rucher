@@ -1,0 +1,68 @@
+{
+  "method": "launch.suggest",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "method": "launch.suggest",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "kind": "implement",
+      "mode": "cold",
+      "repo": "shop-api",
+      "task": "Add a Redis cache to the product reads",
+      "attachments": [
+        {
+          "type": "deliverable",
+          "agent": "redis-plan",
+          "section": "plan"
+        },
+        {
+          "type": "doc",
+          "path": "/home/dev/src/shop-api/docs/cache.md"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "result": {
+      "kind": "implement",
+      "workflow": null,
+      "stepIndex": null,
+      "mode": "cold",
+      "forkUnavailable": null,
+      "harness": "claude-code",
+      "model": "opus",
+      "effort": "high",
+      "runSource": "run.kinds.implement (workspace · key)",
+      "repos": ["shop-api", "shop-web"],
+      "mainContext": {
+        "tokens": 212000,
+        "coldAbove": 180000
+      },
+      "suggestCold": true,
+      "mission": "Add a Redis cache to the product reads.\n\nAttached: the plan of redis-plan and docs/cache.md.",
+      "problems": [],
+      "name": "add-redis-cache",
+      "label": "Add a Redis cache to the product reads",
+      "thenLabel": null,
+      "chains": [],
+      "targets": ["main", "redis-plan"],
+      "models": [
+        {
+          "id": "opus",
+          "label": "Opus",
+          "default": true
+        },
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku"
+        }
+      ]
+    }
+  }
+}

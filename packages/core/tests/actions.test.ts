@@ -167,15 +167,20 @@ test('a promotion that fails at the kept report keeps the kind and the run step'
   const { carnet, root } = withSession();
   const created = carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature' });
   const report = join(root, 'cart.md');
-  writeFileSync(report, '## For the main\n\nok\n');
+  writeFileSync(report, '## Plan\n\n1. Add the table\n');
   carnet.agents.finishWith(SESSION, 'cart', { reportPath: report });
   const seq = carnet.changes.lastSeq();
   vi.spyOn(carnet.agents, 'resolveAttachments').mockImplementation(boom);
 
   expect(() =>
-    carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan', cold: true, mission: 'm' }),
+    carnet.agents.promoteWith(SESSION, 'cart', {
+      kind: 'implement',
+      worktree: '/wt/cart',
+      cold: true,
+      mission: 'm',
+    }),
   ).toThrowError('boom');
-  expect(carnet.agents.require(SESSION, 'cart').kind).toBe('research');
+  expect(carnet.agents.require(SESSION, 'cart').kind).toBe('plan');
   expect(carnet.runs.get(created.step!.run.id)).toMatchObject({ stepIndex: 0, status: 'running' });
   expect(carnet.changes.lastSeq()).toBe(seq);
 });
@@ -184,11 +189,14 @@ test('a promotion on the workflow path moves the run in the same action', () => 
   const { carnet, root } = withSession();
   carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature' });
   const report = join(root, 'cart.md');
-  writeFileSync(report, '## For the main\n\nok\n');
+  writeFileSync(report, '## Plan\n\n1. Add the table\n');
   carnet.agents.finishWith(SESSION, 'cart', { reportPath: report });
 
-  const result = carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan' });
-  expect(result).toMatchObject({ from: 'research', cold: false, run: { left: false } });
+  const result = carnet.agents.promoteWith(SESSION, 'cart', {
+    kind: 'implement',
+    worktree: '/wt/cart',
+  });
+  expect(result).toMatchObject({ from: 'plan', cold: false, run: { left: false } });
   expect(result.run?.run).toMatchObject({ stepIndex: 1, agentId: result.agent.id });
   expect(result.kept).toBeDefined();
 });
@@ -202,17 +210,21 @@ test('agent_start and agent_promote give the same rows as their actions', () => 
   const tool = (name: string) => TOOLS.find((definition) => definition.name === name)!;
   const finish = (carnet: Carnet, root: string) => {
     const report = join(root, 'cart.md');
-    writeFileSync(report, '## For the main\n\nok\n');
+    writeFileSync(report, '## Plan\n\n1. Add the table\n');
     carnet.agents.finishWith(SESSION, 'cart', { reportPath: report });
   };
   const byTool = withSession();
   tool('agent_start').run(byTool.carnet, SESSION, { name: 'cart', task: 't', kind: 'feature' });
   finish(byTool.carnet, byTool.root);
-  tool('agent_promote').run(byTool.carnet, SESSION, { name: 'cart', kind: 'plan' });
+  tool('agent_promote').run(byTool.carnet, SESSION, {
+    name: 'cart',
+    kind: 'implement',
+    worktree: '/wt/cart',
+  });
   const byAction = withSession();
   byAction.carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature' });
   finish(byAction.carnet, byAction.root);
-  byAction.carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan' });
+  byAction.carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
   expect(snapshot(byTool.carnet)).toEqual(snapshot(byAction.carnet));
   expect(snapshot(byTool.carnet).runs).toEqual([
     { name: 'feature', step_index: 1, status: 'running' },
@@ -248,23 +260,48 @@ test('inject and the first brief are actions; the report summary is plain data',
   ]);
 });
 
+test('the report summary lists the then steps its options offer, the recommended one first', () => {
+  const { carnet, root } = withSession();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'research', mission: 'm' });
+  const report = join(root, 'cache.md');
+  writeFileSync(report, '# c\n\n## For the main\n\nRedis\n');
+  carnet.agents.finishWith(SESSION, 'cache', {
+    reportPath: report,
+    recommendedThen: { then: 'promote implement', reason: 'small enough' },
+  });
+
+  expect(carnet.agents.summary(SESSION, 'cache').then).toEqual([
+    'promote implement',
+    'inject',
+    'promote plan',
+  ]);
+});
+
 const SOURCE = join(import.meta.dirname, '..', 'src');
 const CARNET_SOURCE = join(import.meta.dirname, '..', '..', 'carnet', 'src');
 const CLI_SOURCE = join(import.meta.dirname, '..', '..', 'cli', 'src');
 
 // The data-access modules: one function per statement, reached through the facade's actions.
 const LOW_LEVEL = new Set([
+  'agent-lines.ts',
   'agents.ts',
   'changes.ts',
+  'decisions.ts',
   'discussions.ts',
   'events.ts',
   'findings.ts',
+  'jobs.ts',
+  'launch-proposals.ts',
+  'main-context.ts',
   'merge.ts',
+  'message-queue.ts',
   'move.ts',
   'notes.ts',
+  'plan-versions.ts',
   'purge.ts',
   'questions.ts',
   'references.ts',
+  'reply-lines.ts',
   'search.ts',
   'sessions.ts',
   'subagents.ts',

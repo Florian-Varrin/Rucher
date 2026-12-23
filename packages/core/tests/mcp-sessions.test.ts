@@ -50,23 +50,43 @@ test('session_new names, renames and refuses a name taken by another session', a
 test('session_list hides temporary sessions unless asked and marks the current one', async () => {
   carnet.sessions.ensure('temp');
   await call('session_new', { name: 'shop-auth' });
-  expect((await call('session_list')).text).toBe('shop-auth [active, idle] (current)');
+  expect((await call('session_list')).text).toBe('shop-auth [active, idle, recent] (current)');
   const all = await call('session_list', { include_temp: true });
-  expect(all.text.split('\n')).toEqual(['shop-auth [active, idle] (current)', 'temp [temp, idle]']);
+  expect(all.text.split('\n')).toEqual([
+    'shop-auth [active, idle, recent] (current)',
+    'temp [temp, idle, recent]',
+  ]);
 });
 
-test('session_drop closes a session by name, unknown names are tool errors', async () => {
+test('session_archive closes a session by name, unknown names are tool errors', async () => {
   carnet.sessions.ensure('other');
   carnet.sessions.name('other', 'shop-cart');
   carnet.agents.start('other', { name: 'banner', task: 't', kind: 'plan' });
-  expect((await call('session_drop', { name: 'shop-cart' })).text).toBe(
+  expect((await call('session_archive', { name: 'shop-cart' })).text).toBe(
     'Session shop-cart archived',
   );
-  expect(carnet.sessions.get('other')?.status).toBe('archived');
+  expect(carnet.sessions.get('other')?.archivedAt).not.toBeNull();
   expect(carnet.agents.list('other')).toEqual([]);
-  const unknown = await call('session_drop', { name: 'nope' });
+  const unknown = await call('session_archive', { name: 'nope' });
   expect(unknown.isError).toBe(true);
   expect(unknown.text).toContain('SESSION_NOT_FOUND');
+});
+
+test('session_archive refuses a live working session, but the main may archive its own', async () => {
+  carnet.sessions.ensure('other');
+  carnet.sessions.name('other', 'shop-cart');
+  carnet.sessions.setStatus('other', 'running');
+  carnet.turn.start('other');
+  const refused = await call('session_archive', { name: 'shop-cart' });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('SESSION_NOT_IDLE');
+
+  await call('session_new', { name: 'shop-auth' });
+  carnet.sessions.setStatus(SESSION, 'running');
+  carnet.turn.start(SESSION);
+  expect((await call('session_archive', { name: 'shop-auth' })).text).toBe(
+    'Session shop-auth archived',
+  );
 });
 
 test('session_resume_info gives the state, last events and resume command', async () => {

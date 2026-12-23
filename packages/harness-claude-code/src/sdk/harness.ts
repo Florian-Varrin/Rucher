@@ -1,47 +1,93 @@
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { randomUUID, type UUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CanUseTool,
   getSessionMessages,
   type HookCallback,
+  type HookInput,
   type Options,
-  type PermissionMode,
   type PermissionResult,
+  type PermissionUpdate,
   query,
   type Query,
+  type SDKControlGetContextUsageResponse,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
   Capabilities,
+  ContextGauge,
   Effort,
   Harness,
+  HarnessCommand,
+  LiveUsage,
   ModelInfo,
+  PermissionCause,
   Runner,
   RunnerEvent,
   RunnerInput,
   StartOpts,
 } from '@rucher/protocol';
+import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
+import { ConversationCache } from './conversation.ts';
+import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import {
+  type HistoryMessage,
+  type HistoryPage,
+  type HistoryQuery,
+  type HistoryRecord,
+  pageOf,
+  textOf,
+} from './history.ts';
+import { lastImageNumber } from '../claude-code-transcript.ts';
 
-// Claude Code's native subagents: a server-launched agent's work is the server's to split.
-export const SUBAGENT_TOOLS = ['Agent', 'Task'];
+export type { HistoryMessage, HistoryPage, HistoryQuery };
 
+const SUBAGENTS =
+  'Subagents, forks and background agents are not available here: the Rucher server runs the agents';
+const OUT_OF_CONTRACT = (what: string) =>
+  `${what} is not available here: the Rucher server owns it`;
+
+// Tools that start work Rucher cannot see or move the cwd out of its contract.
+const BLOCKED: Record<string, string> = {
+  Agent: SUBAGENTS,
+  Task: SUBAGENTS,
+  Workflow: 'Workflows are not available here: the Rucher server runs the agents',
+  RemoteTrigger: OUT_OF_CONTRACT('Starting cloud agents'),
+  CronCreate: OUT_OF_CONTRACT('Self-scheduled turns'),
+  ScheduleWakeup: OUT_OF_CONTRACT('Self-scheduled turns'),
+  EnterWorktree: OUT_OF_CONTRACT('Moving to another worktree'),
+  ExitWorktree: OUT_OF_CONTRACT('Moving to another worktree'),
+};
+export const BLOCKED_TOOLS = Object.keys(BLOCKED);
+
+// session is the Carnet session; agent is absent for its main.
 export interface ClaudeCodeHooks {
-  // A deny reason, or undefined to let the call through to Claude Code's own rules.
+  // Undefined lets the call through to Claude Code's own rules. fenced: the agent's shell runs in
+  // the OS sandbox, so the guard need not parse its redirects.
   preToolUse(call: {
     session: string;
+    agent?: number;
     tool: string;
     input: unknown;
     cwd: string;
     roots: string[];
     access: Access;
-  }): string | undefined;
+    fenced: boolean;
+  }): { decision: 'deny'; reason: string } | undefined;
+  // Context the model reads with the tool's result, within the same turn.
+  postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
-  sessionStart(session: string, source: string): string | undefined;
+  sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
+  // A reason keeps the agent going instead of stopping; its main is never held.
+  stop(session: string, agent: number | undefined): string | undefined;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -49,21 +95,20 @@ export interface ClaudeCodeHarnessOptions {
   path: string;
   env: NodeJS.ProcessEnv;
   hooks: ClaudeCodeHooks;
+  // Whether the OS sandbox can fence an agent's shell; probed when absent.
+  writeFence?: boolean;
 }
 
-export interface HistoryMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'max'];
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const CAPABILITIES: Capabilities = {
   fork: true,
   resume: true,
-  steer: true,
+  steer: 'full',
   permission: 'hook',
+  permissionModes: ['default', 'auto', 'acceptEdits', 'plan'],
+  worktree: 'rucher',
+  recovery: ['resume', 'fork'],
   multiRoot: true,
   writeFence: true,
   subagents: false,
@@ -71,14 +116,134 @@ const CAPABILITIES: Capabilities = {
   cost: true,
   compact: true,
   reasoning: true,
+  delivery: true,
+  setCompactAt: true,
   effort: () => EFFORTS,
 };
 
-const PERMISSION_MODES: Record<Access, PermissionMode> = {
-  'read-only': 'default',
-  worktree: 'acceptEdits',
-  main: 'default',
-};
+const READ_TIMEOUT_MS = 2000;
+
+// `/clear` starts another conversation, which the session would not follow.
+const CLEAR_COMMANDS = ['clear', 'reset', 'new'];
+
+// Undefined when the harness does not answer in time or fails: such a read is informative.
+async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, READ_TIMEOUT_MS, undefined);
+  });
+  try {
+    return await Promise.race([read(), timeout]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type MessageContent = SDKUserMessage['message']['content'];
+
+// Claude Code takes the last block as what was typed, so the text stays whole and comes last. Each
+// image follows the label that its mark in the text names.
+function messageContent({ text, images = [] }: RunnerInput): MessageContent {
+  if (images.length === 0) return text;
+  return [
+    ...images.flatMap((image, index) => [
+      { type: 'text' as const, text: imageMark(image.number ?? index + 1) },
+      {
+        type: 'image' as const,
+        source: {
+          type: 'base64' as const,
+          media_type: image.mediaType as 'image/png',
+          data: image.data,
+        },
+      },
+    ]),
+    ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+  ];
+}
+
+// What a message can call from a client: nothing bound to a terminal, internal (`__name`), or that
+// a `/name` cannot spell.
+export function clientCommands(
+  commands: readonly SlashCommand[],
+  terminal: ReadonlySet<string>,
+): HarnessCommand[] {
+  return commands
+    .filter(({ name }) => name !== 'clear' && !terminal.has(name) && !/^_|\s/.test(name))
+    .map(({ name, description, argumentHint, aliases }) => ({
+      name,
+      description,
+      ...(argumentHint ? { args: argumentHint } : {}),
+      ...(aliases?.length ? { aliases } : {}),
+    }));
+}
+
+export function gaugeOf(usage: SDKControlGetContextUsageResponse): ContextGauge {
+  const compactAt = usage.isAutoCompactEnabled
+    ? (usage.autoCompactThreshold ?? usage.rawMaxTokens)
+    : undefined;
+  return {
+    tokens: usage.totalTokens,
+    ...(compactAt ? { compactAt } : {}),
+    ...(usage.rawMaxTokens ? { window: usage.rawMaxTokens } : {}),
+    autoCompact: usage.isAutoCompactEnabled,
+  };
+}
+
+function toSdkMode(mode: string): NonNullable<Options['permissionMode']> {
+  if (!CAPABILITIES.permissionModes.includes(mode)) {
+    throw new RucherError('CONFIG_INVALID', `Claude Code has no permission mode "${mode}"`);
+  }
+  return mode as NonNullable<Options['permissionMode']>;
+}
+
+type Run = (command: string, args: string[]) => { status: number | null };
+
+const probe: Run = (command, args) => spawnSync(command, args, { stdio: 'ignore', timeout: 3000 });
+
+// bwrap and socat on the PATH are not enough: a host that restricts user namespaces (an AppArmor
+// policy) passes them yet fails every sandboxed command, so a user namespace is tried too.
+export function sandboxAvailable(platform: string = process.platform, run: Run = probe): boolean {
+  if (platform === 'darwin') return true;
+  if (platform !== 'linux') return false;
+  return (
+    run('bwrap', ['--version']).status === 0 &&
+    run('socat', ['-V']).status === 0 &&
+    run('unshare', ['--user', '--map-root-user', 'true']).status === 0
+  );
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// A bare allowedTools entry makes the SDK warn that canUseTool is shadowed, so the flag settings
+// carry the allow rules. Edit rules cover the file tools; `//` makes the path absolute.
+function ownAllowRules(roots: string[]): string[] {
+  return roots.map((root) => `Edit(/${root}${isDirectory(root) ? '/**' : ''})`);
+}
+
+function inside(path: string, directory: string): boolean {
+  return path === directory || path.startsWith(`${directory}/`);
+}
+
+// The shell may write only where the agent's contract says.
+// Whether the working directories are writable in the sandbox by default is unverified: the ones
+// holding no root of the agent, the main checkout among them, are denied outright.
+function sandboxOf(opts: StartOpts): NonNullable<Options['sandbox']> {
+  const denyWrite = opts.dirs.filter((dir) => !opts.roots.some((root) => inside(root, dir)));
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: true,
+    filesystem: { allowWrite: opts.roots, ...(denyWrite.length > 0 ? { denyWrite } : {}) },
+  };
+}
 
 function settingsPlugins(path: string): string[] {
   try {
@@ -113,15 +278,6 @@ export function rucherPluginsOff(
   );
 }
 
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((block): block is { type: 'text'; text: string } => block?.type === 'text')
-    .map((block) => block.text)
-    .join('');
-}
-
 function deny(reason: string) {
   return {
     hookSpecificOutput: {
@@ -135,29 +291,59 @@ function deny(reason: string) {
 export function sessionOptions(
   harness: ClaudeCodeHarnessOptions,
   opts: StartOpts,
-  runner: { canUseTool: CanUseTool; session: string },
+  runner: { canUseTool: CanUseTool; session: string; onEffort?: (level: string) => void },
 ): Options {
+  const session = opts.agent?.session ?? runner.session;
+  const agent = opts.agent?.id;
+  const permissionMode = toSdkMode(opts.permissionMode);
+  // The cwd must itself be a write root: an agent running in the shared run directory would
+  // otherwise get a sandbox that leaves that whole directory writable.
+  const fenced =
+    harness.writeFence === true &&
+    agent !== undefined &&
+    opts.access !== 'main' &&
+    opts.roots.some((root) => inside(opts.cwd, root));
+  // A subagent's effort is not the conversation's.
+  const noteEffort = (input: HookInput) => {
+    if (input.agent_id === undefined && input.effort) runner.onEffort?.(input.effort.level);
+  };
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    if (SUBAGENT_TOOLS.includes(input.tool_name)) {
-      return deny('Subagents are not available here: the Rucher server runs the agents');
-    }
-    const reason = harness.hooks.preToolUse({
-      session: runner.session,
+    noteEffort(input);
+    const blocked = BLOCKED[input.tool_name];
+    if (blocked) return deny(blocked);
+    const verdict = harness.hooks.preToolUse({
+      session,
+      ...(agent === undefined ? {} : { agent }),
       tool: input.tool_name,
       input: input.tool_input,
       cwd: input.cwd,
       roots: opts.roots,
       access: opts.access,
+      fenced,
     });
-    return reason === undefined ? {} : deny(reason);
+    return verdict === undefined ? {} : deny(verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
     if (input.hook_event_name !== 'SessionStart') return {};
-    const context = harness.hooks.sessionStart(runner.session, input.source);
+    const context = harness.hooks.sessionStart(session, input.source, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }
       : {};
+  };
+  const postToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PostToolUse') return {};
+    const context = harness.hooks.postToolUse(session, agent);
+    return context
+      ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
+      : {};
+  };
+  const stop: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'Stop') return {};
+    noteEffort(input);
+    if (input.stop_hook_active) return {};
+    const reason = harness.hooks.stop(session, agent);
+    return reason ? { decision: 'block', reason } : {};
   };
   return {
     pathToClaudeCodeExecutable: harness.path,
@@ -167,15 +353,28 @@ export function sessionOptions(
     ...(opts.effort ? { effort: opts.effort } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: opts.systemAppend },
     settingSources: ['user', 'project', 'local'],
-    settings: { enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]) },
+    // The flag tier: managed settings and CLAUDE_CODE_AUTO_COMPACT_WINDOW still win.
+    settings: {
+      enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
+      // The 5.5 models send their thinking omitted unless asked for a summary.
+      showThinkingSummaries: true,
+      ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
+      permissions: {
+        allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
+      },
+    },
     settingsDelivery: 'initialize',
-    // Omitted, the SDK may pick auto, which skips the asks clients answer.
-    permissionMode: PERMISSION_MODES[opts.access],
+    // Omitted, the SDK picks its own default, whatever the profile asks.
+    permissionMode,
+    ...(permissionMode === 'auto' ? { askWhenAutoModeCannotCheck: true } : {}),
     canUseTool: runner.canUseTool,
-    disallowedTools: SUBAGENT_TOOLS,
+    disallowedTools: BLOCKED_TOOLS,
+    ...(fenced ? { sandbox: sandboxOf(opts) } : {}),
     hooks: {
       PreToolUse: [{ hooks: [preToolUse] }],
+      PostToolUse: [{ hooks: [postToolUse] }],
       SessionStart: [{ hooks: [sessionStart] }],
+      Stop: [{ hooks: [stop] }],
     },
     mcpServers: {
       rucher: {
@@ -185,6 +384,8 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
+    extraArgs: { 'replay-user-messages': null },
     env: {
       ...withoutSessionEnv(harness.env),
       ...opts.env,
@@ -195,9 +396,14 @@ export function sessionOptions(
 }
 
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
-// so a client joins the streamed text to the message it becomes.
-export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
-  const tools = new Map<string, string>();
+// so a client joins the streamed text to the message it becomes. A thinking block is timed on the
+// stream, since the assistant message that carries it has no duration.
+export function createTranslator(
+  now: () => number = Date.now,
+): (message: SDKMessage) => RunnerEvent[] {
+  const tools = new Map<string, { name: string } & ToolLine>();
+  const thoughts: number[] = [];
+  let thinkingSince: number | undefined;
   let streaming: string | undefined;
   return (message) => {
     switch (message.type) {
@@ -205,6 +411,13 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         if (message.parent_tool_use_id) return [];
         const event = message.event;
         if (event.type === 'message_start') streaming = event.message.id;
+        if (event.type === 'content_block_start' && event.content_block.type === 'thinking') {
+          thinkingSince = now();
+        }
+        if (event.type === 'content_block_stop' && thinkingSince !== undefined) {
+          thoughts.push(now() - thinkingSince);
+          thinkingSince = undefined;
+        }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
         }
@@ -215,16 +428,26 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         const messageId = message.message.id ?? message.uuid;
         const events: RunnerEvent[] = [];
         for (const block of message.message.content) {
-          if (block.type === 'thinking' && block.thinking) {
-            events.push({ type: 'reasoning', messageId, text: block.thinking });
+          if (block.type === 'thinking') {
+            const durationMs = thoughts.shift();
+            if (block.thinking) {
+              events.push({
+                type: 'reasoning',
+                messageId,
+                text: block.thinking,
+                ...(durationMs === undefined ? {} : { durationMs }),
+              });
+            }
           }
           if (block.type !== 'tool_use') continue;
-          tools.set(block.id, block.name);
+          const described = describeTool(block.name, block.input);
+          tools.set(block.id, { name: block.name, ...described });
           events.push({
             type: 'tool',
             id: block.id,
             name: block.name,
-            input: block.input,
+            ...described,
+            raw: block.input,
             status: 'started',
           });
         }
@@ -239,11 +462,12 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         const events: RunnerEvent[] = [];
         for (const block of content) {
           if (block.type !== 'tool_result') continue;
+          const known = tools.get(block.tool_use_id);
           events.push({
             type: 'tool',
             id: block.tool_use_id,
-            name: tools.get(block.tool_use_id) ?? '',
-            input: null,
+            ...(known ?? { name: '', line: 'uses a tool', category: 'other' as const }),
+            raw: null,
             status: block.is_error ? 'failed' : 'done',
             output: block.content,
           });
@@ -252,11 +476,45 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         return events;
       }
       case 'system':
-        return message.subtype === 'compact_boundary'
-          ? [{ type: 'compacted', trigger: message.compact_metadata.trigger }]
-          : [];
+        if (message.subtype === 'init') {
+          return [
+            {
+              type: 'run',
+              model: message.model,
+              ...(message.permissionMode ? { permissionMode: message.permissionMode } : {}),
+            },
+          ];
+        }
+        if (message.subtype === 'status') {
+          if (message.status === 'compacting') return [{ type: 'compacting', active: true }];
+          if (message.compact_result === undefined) return [];
+          return [
+            {
+              type: 'compacting',
+              active: false,
+              ...(message.compact_result === 'failed'
+                ? { error: message.compact_error || 'no reason given' }
+                : {}),
+            },
+          ];
+        }
+        if (message.subtype === 'compact_boundary') {
+          const { trigger, pre_tokens, post_tokens } = message.compact_metadata;
+          return [
+            {
+              type: 'compacted',
+              id: message.uuid,
+              trigger,
+              preTokens: pre_tokens,
+              ...(post_tokens === undefined ? {} : { postTokens: post_tokens }),
+            },
+          ];
+        }
+        return [];
       case 'result':
         streaming = undefined;
+        thinkingSince = undefined;
+        thoughts.length = 0;
         return [
           {
             type: 'usage',
@@ -276,6 +534,87 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
   };
 }
 
+// The sent messages the model has read by this point of the stream: its own replay, or a message
+// that names those its turn answers (all a merged batch or a slash command may give).
+export function readIds(message: SDKMessage): string[] {
+  const { type, uuid, isReplay, user_message_uuids } = message as {
+    type: string;
+    uuid?: string;
+    isReplay?: boolean;
+    user_message_uuids?: string[];
+  };
+  return [
+    ...(user_message_uuids ?? []),
+    ...(type === 'user' && isReplay && uuid !== undefined ? [uuid] : []),
+  ];
+}
+
+// Fields the SDK passes to canUseTool at runtime but does not type.
+interface AskDetails {
+  decisionReason?: string;
+  decisionReasonType?: string;
+  matchedAskRule?: unknown;
+  autoModeUnchecked?: boolean;
+  suppressAlwaysAllowRule?: boolean;
+  suggestions?: PermissionUpdate[];
+  toolUseID: string;
+}
+
+export function causeOf(tool: string, details: AskDetails): PermissionCause {
+  if (tool === 'AskUserQuestion') return 'question';
+  if (details.autoModeUnchecked) return 'unchecked';
+  if (details.matchedAskRule || details.decisionReasonType === 'rule') return 'rule';
+  if (details.decisionReasonType === 'classifier') return 'denials';
+  return 'mode';
+}
+
+// A mode change would override the profile's, a removal would undo the user's own rules, and a
+// replacement would wipe the session allows granted earlier.
+function sessionUpdates(suggestions: PermissionUpdate[]): PermissionUpdate[] {
+  return suggestions
+    .filter((update) => update.type !== 'setMode' && !update.type.startsWith('remove'))
+    .map((update): PermissionUpdate => {
+      const kept =
+        update.type === 'replaceRules' ? { ...update, type: 'addRules' as const } : update;
+      return { ...kept, destination: 'session' };
+    });
+}
+
+function ruleText(update: PermissionUpdate): string[] {
+  if (update.type === 'addDirectories') return update.directories.map((d) => `directory ${d}`);
+  if (update.type === 'addRules' || update.type === 'replaceRules') {
+    return update.rules.map((r) =>
+      r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName,
+    );
+  }
+  return [];
+}
+
+// What "allow for the session" would grant; undefined when it must not be offered.
+export function sessionGrants(tool: string, details: AskDetails): string[] | undefined {
+  if (tool === 'AskUserQuestion') return undefined;
+  if (details.suppressAlwaysAllowRule || details.autoModeUnchecked) return undefined;
+  const grants = sessionUpdates(details.suggestions ?? []).flatMap(ruleText);
+  return grants.length > 0 ? grants : undefined;
+}
+
+// AskUserQuestion reads its answers from the input the permission hands back.
+export function permissionResult(
+  input: Record<string, unknown>,
+  allow: boolean,
+  reason?: string,
+  answers?: Record<string, string>,
+  session?: PermissionUpdate[],
+): PermissionResult {
+  if (!allow) return { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' };
+  const updates = session ? sessionUpdates(session) : [];
+  return {
+    behavior: 'allow',
+    ...(answers ? { updatedInput: { ...input, answers } } : {}),
+    ...(updates.length > 0 ? { updatedPermissions: updates } : {}),
+  };
+}
+
 type Start = { kind: 'start' } | { kind: 'resume'; id: string } | { kind: 'fork'; parent: string };
 
 function conversationOptions(start: Start, opts: StartOpts): Partial<Options> {
@@ -284,6 +623,7 @@ function conversationOptions(start: Start, opts: StartOpts): Partial<Options> {
     return {
       resume: start.parent,
       forkSession: true,
+      ...(opts.forkAt ? { resumeSessionAt: opts.forkAt } : {}),
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
     };
   }
@@ -295,12 +635,26 @@ export class ClaudeCodeRunner implements Runner {
   readonly harnessRef: Promise<string>;
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private readonly output = new AsyncQueue<RunnerEvent>();
-  private readonly pending = new Map<string, (result: PermissionResult) => void>();
+  private readonly pending = new Map<
+    string,
+    {
+      input: Record<string, unknown>;
+      suggestions: PermissionUpdate[];
+      resolve: (result: PermissionResult) => void;
+    }
+  >();
+  // Messages sent with an id, until the model reads them.
+  private readonly unread = new Set<string>();
   private readonly translate = createTranslator();
+  // The commands Claude Code ties to a terminal, as each turn's init message names them.
+  private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
+  private effort: string | undefined;
+  // The turn's API calls by message id: a message comes once per content block.
+  private readonly turnUsage = new Map<string, number>();
 
   constructor(harness: ClaudeCodeHarnessOptions, opts: StartOpts, start: Start) {
     // A fork without a chosen id learns it from the harness.
@@ -313,8 +667,13 @@ export class ClaudeCodeRunner implements Runner {
         });
     const options = sessionOptions(harness, opts, {
       session: this.id,
-      canUseTool: (tool, input, { signal, decisionReason }) =>
-        this.ask(tool, input, signal, decisionReason),
+      canUseTool: (tool, input, options) =>
+        this.ask(tool, input, options.signal, options as typeof options & AskDetails),
+      onEffort: (level) => {
+        if (level === this.effort) return;
+        this.effort = level;
+        this.output.push({ type: 'run', effort: level });
+      },
     });
     this.query = query({
       prompt: this.input,
@@ -327,30 +686,58 @@ export class ClaudeCodeRunner implements Runner {
     tool: string,
     input: Record<string, unknown>,
     signal: AbortSignal,
-    reason: string | undefined,
+    details: AskDetails,
   ): Promise<PermissionResult> {
     const id = randomUUID();
+    const reason = details.decisionReason;
+    const grants = sessionGrants(tool, details);
+    const question = tool === 'AskUserQuestion' ? questionOf(input) : null;
     return new Promise((resolve) => {
-      this.pending.set(id, resolve);
+      this.pending.set(id, {
+        input,
+        suggestions: grants ? (details.suggestions ?? []) : [],
+        resolve,
+      });
       signal.addEventListener('abort', () => {
         if (!this.pending.delete(id)) return;
         resolve({ behavior: 'deny', message: 'Interrupted' });
         this.output.push({ type: 'permission-cancelled', id });
       });
       this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({ type: 'permission', id, tool, input, ...(reason ? { reason } : {}) });
+      this.output.push({
+        type: 'permission',
+        id,
+        tool,
+        ...describeTool(tool, input),
+        raw: input,
+        toolCallId: details.toolUseID,
+        ...(question ? { question } : {}),
+        cause: causeOf(tool, details),
+        ...(grants ? { sessionGrants: grants } : {}),
+        ...(reason ? { reason } : {}),
+      });
     });
   }
 
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean {
-    const resolve = this.pending.get(id);
-    if (!resolve) return false;
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string | string[]>,
+    scope?: 'once' | 'session',
+  ): boolean {
+    const pending = this.pending.get(id);
+    if (!pending) return false;
     this.pending.delete(id);
     this.output.push({ type: 'activity', activity: 'working' });
-    resolve(
-      allow
-        ? { behavior: 'allow' }
-        : { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' },
+    pending.resolve(
+      permissionResult(
+        pending.input,
+        allow,
+        reason,
+        answers && answersByText(pending.input, answers),
+        scope === 'session' ? pending.suggestions : undefined,
+      ),
     );
     return true;
   }
@@ -362,11 +749,34 @@ export class ClaudeCodeRunner implements Runner {
           this.resolveRef(message.session_id);
           this.resolveRef = undefined;
         }
+        if (message.type === 'assistant' && !message.parent_tool_use_id) {
+          const { usage } = message.message;
+          this.turnUsage.set(
+            message.message.id ?? message.uuid,
+            usage.input_tokens + usage.output_tokens,
+          );
+        }
+        // Before turn-end: the server may close a finished agent's runner on it.
+        if (message.type === 'result') {
+          this.turnUsage.clear();
+          await this.readContext();
+        }
+        if (message.type === 'system' && message.subtype === 'init') {
+          this.terminalCommands = new Set(message.terminal_slash_commands);
+        }
+        for (const id of readIds(message)) {
+          if (!this.unread.delete(id)) continue;
+          this.output.push({ type: 'activity', activity: 'working' });
+          this.output.push({ type: 'delivered', id });
+        }
         for (const event of this.translate(message)) {
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
             this.output.push({ type: 'turn-end', reason: 'interrupted' });
           } else this.output.push(event);
+        }
+        if (message.type === 'system' && message.subtype === 'compact_boundary') {
+          await this.readContext();
         }
       }
     } catch (error) {
@@ -377,28 +787,63 @@ export class ClaudeCodeRunner implements Runner {
     }
   }
 
+  private async readContext(): Promise<void> {
+    const gauge = await this.gauge();
+    if (gauge) this.output.push({ type: 'context', ...gauge });
+  }
+
+  private async gauge(): Promise<ContextGauge | undefined> {
+    const usage = await readInTime(() => this.query.getContextUsage({ detail: 'summary' }));
+    return usage && gaugeOf(usage);
+  }
+
+  async commands(): Promise<HarnessCommand[] | undefined> {
+    const commands = await readInTime(() => this.query.supportedCommands());
+    return commands && clientCommands(commands, this.terminalCommands);
+  }
+
+  async readUsage(): Promise<LiveUsage> {
+    const context = await this.gauge();
+    let turnTokens = 0;
+    for (const tokens of this.turnUsage.values()) turnTokens += tokens;
+    return { ...(context ? { context } : {}), turnTokens };
+  }
+
   send(input: RunnerInput): Promise<void> {
-    const content = input.images?.length
-      ? [
-          ...input.images.map((image) => ({
-            type: 'image' as const,
-            source: {
-              type: 'base64' as const,
-              media_type: image.mediaType as 'image/png',
-              data: image.data,
-            },
-          })),
-          { type: 'text' as const, text: input.text },
-        ]
-      : input.text;
+    return this.push(input);
+  }
+
+  // Claude Code reads it after the running tool's result, without cutting the call.
+  async steer(input: RunnerInput): Promise<'delivered'> {
+    await this.push(input, 'next');
+    return 'delivered';
+  }
+
+  private push(input: RunnerInput, priority?: 'next'): Promise<void> {
+    const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    if (input.id) this.unread.add(input.id);
+    this.input.push({
+      type: 'user',
+      message: { role: 'user', content },
+      parent_tool_use_id: null,
+      ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(priority ? { priority } : {}),
+    });
     return Promise.resolve();
+  }
+
+  async withdraw(id: string): Promise<boolean> {
+    if (!this.unread.has(id)) return false;
+    // The SDK has it without typing it.
+    const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
+    if (!(await query.cancelAsyncMessage(id))) return false;
+    return this.unread.delete(id);
   }
 
   async interrupt(): Promise<void> {
     this.interrupted = true;
-    for (const [id, resolve] of this.pending) {
+    for (const [id, { resolve }] of this.pending) {
       this.pending.delete(id);
       resolve({ behavior: 'deny', message: 'Interrupted', interrupt: true });
       this.output.push({ type: 'permission-cancelled', id });
@@ -415,6 +860,11 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   close(): Promise<void> {
+    for (const [id, { resolve }] of this.pending) {
+      this.pending.delete(id);
+      resolve({ behavior: 'deny', message: 'Closed' });
+      this.output.push({ type: 'permission-cancelled', id });
+    }
     this.input.close();
     this.query.close();
     return Promise.resolve();
@@ -425,10 +875,17 @@ export class ClaudeCodeRunner implements Runner {
   }
 }
 
-export function claudeCodeHarness(options: ClaudeCodeHarnessOptions): Harness {
+export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
+  const writeFence = given.writeFence ?? sandboxAvailable();
+  const options = { ...given, writeFence };
   return {
     id: 'claude-code',
-    capabilities: CAPABILITIES,
+    capabilities: { ...CAPABILITIES, writeFence },
+    clearCommands: CLEAR_COMMANDS,
+    lastImage: (id, cwd) => {
+      const path = transcriptPath(id, cwd);
+      return path === undefined ? 0 : lastImageNumber(path);
+    },
     models: (): Promise<ModelInfo[]> =>
       Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
     start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),
@@ -437,22 +894,29 @@ export function claudeCodeHarness(options: ClaudeCodeHarnessOptions): Harness {
   };
 }
 
+function transcriptPath(session: string, cwd: string): string | undefined {
+  const named = join(claudeProjectFolder(cwd), `${session}.jsonl`);
+  if (existsSync(named)) return named;
+  const projects = projectsDirectory(process.env);
+  if (!existsSync(projects)) return undefined;
+  for (const project of readdirSync(projects)) {
+    const path = join(projects, project, `${session}.jsonl`);
+    if (existsSync(path)) return path;
+  }
+  return undefined;
+}
+
+const conversations = new ConversationCache();
+
 export async function claudeHistory(
   session: string,
   cwd: string,
-  limit: number,
-): Promise<HistoryMessage[]> {
-  const messages = await getSessionMessages(session, { dir: cwd });
-  return messages
-    .filter((message) => message.parent_tool_use_id === null)
-    .map((message) => {
-      const body = message.message as { content?: unknown } | undefined;
-      return {
-        id: message.uuid,
-        role: message.type === 'assistant' ? ('assistant' as const) : ('user' as const),
-        text: message.type === 'system' ? '' : textOf(body?.content),
-      };
-    })
-    .filter((message) => message.text !== '')
-    .slice(-limit);
+  query: HistoryQuery,
+): Promise<HistoryPage> {
+  const entries = await conversations.entries(transcriptPath(session, cwd), async () =>
+    (await getSessionMessages(session, { dir: cwd }))
+      .filter((message) => message.parent_tool_use_id === null)
+      .map((message) => message as HistoryRecord),
+  );
+  return pageOf(entries, query);
 }

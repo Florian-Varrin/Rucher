@@ -21,7 +21,7 @@ test('find shows each session with where it stands, its snippets and how to resu
   const io = makeIo();
   findOnce(carnet, io, { question: 'which session talked about the cache?' });
   const text = io.output.join('');
-  expect(text).toContain('shop-cache  active · idle');
+  expect(text).toContain('shop-cache  active · recent');
   expect(text).toContain('Main: 💬 Choosing the eviction policy');
   expect(text).toMatch(/Waiting on you: ❓ \[pl\] ttl/);
   expect(text).toContain('Last: ');

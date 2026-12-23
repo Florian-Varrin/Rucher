@@ -4,13 +4,19 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
+import type { StartOpts } from '@rucher/protocol';
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
 import {
+  BLOCKED_TOOLS,
   CLAUDE_CODE_FLOOR,
   compareVersions,
   createTranslator,
   findClaudeCode,
+  gaugeOf,
   minimumClaudeCode,
+  permissionResult,
+  sandboxAvailable,
+  sessionGrants,
   sessionOptions,
 } from '../src/sdk/index.ts';
 
@@ -106,9 +112,11 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       hooks: {
         preToolUse: (call) => {
           calls.push(call);
-          return call.tool === 'Write' ? 'outside the workspace' : undefined;
+          return call.tool === 'Edit' ? { decision: 'deny', reason: 'launch refused' } : undefined;
         },
+        postToolUse: () => undefined,
         sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
+        stop: () => undefined,
       },
     },
     {
@@ -119,6 +127,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'secret' },
       access: 'main',
       roots: ['/run', repo],
+      permissionMode: 'default',
     },
     { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
   );
@@ -134,7 +143,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
         headers: { Authorization: 'Bearer secret' },
       },
     },
-    disallowedTools: ['Agent', 'Task'],
+    disallowedTools: BLOCKED_TOOLS,
     env: {
       RUCHER_SESSION_ID: 's1',
       PATH: '/bin',
@@ -147,23 +156,257 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   const signal = new AbortController().signal;
   const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
   const write = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {}, cwd: '/run' };
-  expect(await pre(write as unknown as HookInput, 't1', { signal })).toMatchObject({
-    hookSpecificOutput: {
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'outside the workspace',
-    },
+  expect(await pre(write as unknown as HookInput, 't1', { signal })).toEqual({});
+  expect(calls[0]).toMatchObject({
+    session: 's1',
+    roots: ['/run', repo],
+    access: 'main',
+    fenced: false,
   });
-  expect(calls[0]).toMatchObject({ session: 's1', roots: ['/run', repo], access: 'main' });
-  const agent = { ...write, tool_name: 'Agent' };
-  expect(await pre(agent as unknown as HookInput, 't2', { signal })).toMatchObject({
-    hookSpecificOutput: { permissionDecision: 'deny' },
+  expect(options).not.toHaveProperty('sandbox');
+  expect(options.settings).toMatchObject({ permissions: { allow: ['mcp__rucher'] } });
+  const edit = { ...write, tool_name: 'Edit' };
+  expect(await pre(edit as unknown as HookInput, 't2', { signal })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'launch refused' },
   });
-  expect(calls).toHaveLength(1);
+  for (const tool of BLOCKED_TOOLS) {
+    const blocked = { ...write, tool_name: tool };
+    expect(await pre(blocked as unknown as HookInput, 't3', { signal })).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+  }
+  expect(calls).toHaveLength(2);
   const start = options.hooks!.SessionStart![0]!.hooks[0]!;
   const compact = { hook_event_name: 'SessionStart', source: 'compact' };
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
     hookSpecificOutput: { additionalContext: 'digest' },
   });
+});
+
+const NO_HOOKS = {
+  preToolUse: () => undefined,
+  postToolUse: () => undefined,
+  sessionStart: () => undefined,
+  stop: () => undefined,
+};
+
+function startOpts(over: Partial<StartOpts>): StartOpts {
+  return {
+    cwd: '/wt/fix',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+    access: 'worktree',
+    roots: ['/wt/fix', '/reports/fix.md'],
+    permissionMode: 'default',
+    ...over,
+  };
+}
+
+const runner = { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' as const }) };
+
+test('the profile picks the mode, auto asks when the check is unavailable, bypass is refused', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({ permissionMode: 'default' }), runner)).toMatchObject({
+    permissionMode: 'default',
+  });
+  const auto = sessionOptions(harness, startOpts({ permissionMode: 'auto' }), runner);
+  expect(auto).toMatchObject({ permissionMode: 'auto', askWhenAutoModeCannotCheck: true });
+  for (const mode of ['bypassPermissions', 'dontAsk', 'nonsense']) {
+    expect(() => sessionOptions(harness, startOpts({ permissionMode: mode }), runner)).toThrow(
+      expect.objectContaining({ code: 'CONFIG_INVALID' }),
+    );
+  }
+});
+
+test('thinking is asked as a summary through the flag settings', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
+    showThinkingSummaries: true,
+  });
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
+});
+
+test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
+  const dir = temp();
+  const file = join(temp(), 'report.md');
+  const calls: unknown[] = [];
+  const harness = {
+    path: '/c',
+    env: { CLAUDE_CONFIG_DIR: temp() },
+    hooks: { ...NO_HOOKS, preToolUse: (call: unknown) => (calls.push(call), undefined) },
+  };
+  const agent = { session: 's1', id: 7 };
+  const fenced = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ cwd: dir, roots: [dir, file], agent }),
+    runner,
+  );
+  expect(fenced.settings).toMatchObject({
+    permissions: { allow: ['mcp__rucher', `Edit(/${dir}/**)`, `Edit(/${file})`] },
+  });
+  expect(fenced.sandbox).toEqual({
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: true,
+    filesystem: { allowWrite: [dir, file] },
+  });
+  const withRepo = sessionOptions(
+    { ...harness, writeFence: true },
+    { ...startOpts({ cwd: dir, roots: [dir, file], agent }), dirs: ['/repo'] },
+    runner,
+  );
+  expect(withRepo.sandbox?.filesystem).toEqual({ allowWrite: [dir, file], denyWrite: ['/repo'] });
+  const pre = fenced.hooks!.PreToolUse![0]!.hooks[0]!;
+  const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, cwd: dir };
+  await pre(input as unknown as HookInput, 't', { signal: new AbortController().signal });
+  expect(calls[0]).toMatchObject({ fenced: true });
+  const readOnly = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ access: 'read-only', cwd: '/run', roots: ['/run/reports/fix.md'], agent }),
+    runner,
+  );
+  expect(readOnly).not.toHaveProperty('sandbox');
+  const sandboxFolder = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ access: 'read-only', cwd: '/sbx', roots: ['/sbx', '/run/reports/fix.md'], agent }),
+    runner,
+  );
+  expect(sandboxFolder.sandbox).toMatchObject({ filesystem: { allowWrite: expect.any(Array) } });
+  const unfenced = sessionOptions(harness, startOpts({ cwd: dir, roots: [dir], agent }), runner);
+  expect(unfenced).not.toHaveProperty('sandbox');
+  expect(unfenced.settings).toMatchObject({
+    permissions: { allow: ['mcp__rucher', `Edit(/${dir}/**)`] },
+  });
+});
+
+test('the sandbox needs bwrap, socat and a usable user namespace on Linux', () => {
+  const ok = () => ({ status: 0 });
+  expect(sandboxAvailable('linux', ok)).toBe(true);
+  expect(sandboxAvailable('linux', (command) => ({ status: command === 'socat' ? 1 : 0 }))).toBe(
+    false,
+  );
+  expect(sandboxAvailable('linux', (command) => ({ status: command === 'unshare' ? 1 : 0 }))).toBe(
+    false,
+  );
+  expect(sandboxAvailable('darwin', () => ({ status: 1 }))).toBe(true);
+  expect(sandboxAvailable('win32', ok)).toBe(false);
+});
+
+test('an agent runner gives its Carnet session and agent id to every hook', async () => {
+  const seen: unknown[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: { CLAUDE_CONFIG_DIR: temp() },
+      hooks: {
+        preToolUse: (call) => {
+          seen.push(['pre', call.session, call.agent, call.access, call.fenced]);
+          return undefined;
+        },
+        postToolUse: (session, agent) => {
+          seen.push(['post', session, agent]);
+          return 'agent 7 is done';
+        },
+        sessionStart: (session, source, agent) => {
+          seen.push(['start', session, source, agent]);
+          return undefined;
+        },
+        stop: (session, agent) => {
+          seen.push(['stop', session, agent]);
+          return agent === undefined ? undefined : 'call agent_done';
+        },
+      },
+    },
+    {
+      cwd: '/wt/fix',
+      dirs: [],
+      systemAppend: 'contract',
+      mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
+      access: 'worktree',
+      roots: ['/wt/fix'],
+      permissionMode: 'default',
+      agent: { session: 's1', id: 7 },
+    },
+    {
+      session: 'conversation-of-the-agent',
+      canUseTool: () => Promise.resolve({ behavior: 'allow' }),
+    },
+  );
+  expect(options).toMatchObject({
+    permissionMode: 'default',
+    disallowedTools: BLOCKED_TOOLS,
+    mcpServers: { rucher: { headers: { Authorization: 'Bearer agent-token' } } },
+  });
+  const signal = new AbortController().signal;
+  const call = { tool_name: 'Edit', tool_input: {}, cwd: '/wt/fix', tool_use_id: 't1' };
+  const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
+  expect(
+    await pre({ ...call, hook_event_name: 'PreToolUse' } as unknown as HookInput, 't1', { signal }),
+  ).toEqual({});
+  const post = options.hooks!.PostToolUse![0]!.hooks[0]!;
+  expect(
+    await post(
+      { ...call, hook_event_name: 'PostToolUse', tool_response: 'ok' } as unknown as HookInput,
+      't1',
+      { signal },
+    ),
+  ).toEqual({
+    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'agent 7 is done' },
+  });
+  const start = options.hooks!.SessionStart![0]!.hooks[0]!;
+  await start(
+    { hook_event_name: 'SessionStart', source: 'compact' } as unknown as HookInput,
+    undefined,
+    {
+      signal,
+    },
+  );
+  expect(seen).toEqual([
+    ['pre', 's1', 7, 'worktree', false],
+    ['post', 's1', 7],
+    ['start', 's1', 'compact', 7],
+  ]);
+  const stop = options.hooks!.Stop![0]!.hooks[0]!;
+  const stopInput = (active: boolean) =>
+    ({ hook_event_name: 'Stop', stop_hook_active: active }) as unknown as HookInput;
+  expect(await stop(stopInput(false), undefined, { signal })).toEqual({
+    decision: 'block',
+    reason: 'call agent_done',
+  });
+  expect(await stop(stopInput(true), undefined, { signal })).toEqual({});
+  expect(seen).toContainEqual(['stop', 's1', 7]);
+});
+
+test('a main with nothing to add gets no PostToolUse output', async () => {
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: { CLAUDE_CONFIG_DIR: temp() },
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: (session, agent) =>
+          agent === undefined && session === 's1' ? undefined : 'x',
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    },
+    {
+      cwd: '/run',
+      dirs: [],
+      systemAppend: '',
+      mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+      access: 'main',
+      roots: ['/run'],
+      permissionMode: 'default',
+    },
+    { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
+  );
+  const post = options.hooks!.PostToolUse![0]!.hooks[0]!;
+  const input = { hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {}, cwd: '/run' };
+  expect(
+    await post(input as unknown as HookInput, 't1', { signal: new AbortController().signal }),
+  ).toEqual({});
 });
 
 // Shapes recorded from the SDK's partial-message stream, trimmed to the fields read.
@@ -173,6 +416,18 @@ const recorded = [
     parent_tool_use_id: null,
     uuid: 'u1',
     event: { type: 'message_start', message: { id: 'msg_1' } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u1a',
+    event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u1b',
+    event: { type: 'content_block_stop', index: 0 },
   },
   {
     type: 'stream_event',
@@ -225,6 +480,7 @@ const recorded = [
   {
     type: 'system',
     subtype: 'compact_boundary',
+    uuid: 'b1',
     compact_metadata: { trigger: 'auto', pre_tokens: 1 },
   },
   {
@@ -236,20 +492,178 @@ const recorded = [
   },
 ];
 
+test("a client's answers reach AskUserQuestion through the allowed input", () => {
+  const input = { questions: [{ question: 'Which client?', header: 'Client', options: [] }] };
+  expect(permissionResult(input, true, undefined, { 'Which client?': 'ioredis' })).toEqual({
+    behavior: 'allow',
+    updatedInput: { ...input, answers: { 'Which client?': 'ioredis' } },
+  });
+  expect(permissionResult(input, true)).toEqual({ behavior: 'allow' });
+  const suggestions = [
+    {
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'localSettings',
+    },
+    { type: 'addDirectories', directories: ['/x'], destination: 'session' },
+    { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    {
+      type: 'removeRules',
+      rules: [{ toolName: 'Bash' }],
+      behavior: 'deny',
+      destination: 'userSettings',
+    },
+  ] as never;
+  expect(permissionResult(input, true, undefined, undefined, suggestions)).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+      { type: 'addDirectories', directories: ['/x'], destination: 'session' },
+    ],
+  });
+  expect(permissionResult(input, false, 'no', undefined, suggestions)).toEqual({
+    behavior: 'deny',
+    message: 'no',
+  });
+  const replace = [
+    {
+      type: 'replaceRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'ls' }],
+      behavior: 'allow',
+      destination: 'userSettings',
+    },
+  ] as never;
+  expect(permissionResult(input, true, undefined, undefined, replace)).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'ls' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+    ],
+  });
+  expect(sessionGrants('Bash', { suggestions, toolUseID: 't' })).toEqual([
+    'Bash(npm test:*)',
+    'directory /x',
+  ]);
+  expect(
+    sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(
+    sessionGrants('Bash', { suggestions, autoModeUnchecked: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions: [], toolUseID: 't' })).toBeUndefined();
+  expect(sessionGrants('AskUserQuestion', { suggestions, toolUseID: 't' })).toBeUndefined();
+  expect(permissionResult(input, false, 'not now', { 'Which client?': 'ioredis' })).toEqual({
+    behavior: 'deny',
+    message: 'not now',
+  });
+});
+
 test('the translator keys streamed text and its message by the API message id', () => {
-  const translate = createTranslator();
+  let clock = 1000;
+  const translate = createTranslator(() => (clock += 700));
   const events = recorded.flatMap((message) => translate(message as never));
   expect(events).toEqual([
     { type: 'delta', messageId: 'msg_1', text: 'Po' },
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
-    { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.' },
+    { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
     { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
-    { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
-    { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },
-    { type: 'compacted', trigger: 'auto' },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
+      raw: { command: 'ls' },
+      status: 'started',
+    },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
+      raw: null,
+      status: 'done',
+      output: 'a.ts',
+    },
+    { type: 'compacted', id: 'b1', trigger: 'auto', preTokens: 1 },
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
   ]);
+});
+
+test('the init message names the model the runner runs', () => {
+  const translate = createTranslator();
+  expect(
+    translate({
+      type: 'system',
+      subtype: 'init',
+      model: 'claude-opus-4-5',
+      permissionMode: 'auto',
+    } as never),
+  ).toEqual([{ type: 'run', model: 'claude-opus-4-5', permissionMode: 'auto' }]);
+});
+
+test('the gauge reads the effective threshold, and none when auto-compaction is off', () => {
+  const usage = { totalTokens: 250_000, rawMaxTokens: 400_000, isAutoCompactEnabled: true };
+  expect(gaugeOf({ ...usage, autoCompactThreshold: 367_000 } as never)).toEqual({
+    tokens: 250_000,
+    compactAt: 367_000,
+    window: 400_000,
+    autoCompact: true,
+  });
+  expect(gaugeOf(usage as never)).toMatchObject({ compactAt: 400_000 });
+  expect(gaugeOf({ ...usage, isAutoCompactEnabled: false } as never)).toEqual({
+    tokens: 250_000,
+    window: 400_000,
+    autoCompact: false,
+  });
+});
+
+test('a requested compaction threshold goes to the flag settings only when given', () => {
+  const harness = {
+    path: '/opt/claude',
+    env: { CLAUDE_CONFIG_DIR: temp() },
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  };
+  const opts = {
+    cwd: '/run',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+    access: 'main' as const,
+    roots: ['/run'],
+    permissionMode: 'default',
+  };
+  const runner = {
+    session: 's1',
+    canUseTool: () => Promise.resolve({ behavior: 'allow' as const }),
+  };
+  expect(sessionOptions(harness, opts, runner).settings).not.toHaveProperty('autoCompactWindow');
+  expect(sessionOptions(harness, { ...opts, compactAt: 150_000 }, runner).settings).toMatchObject({
+    autoCompactWindow: 150_000,
+  });
 });
 
 function imports(file: string): string[] {
@@ -270,4 +684,58 @@ test('the main entry never reaches the Agent SDK, so hooks and rucher mcp never 
     }
   }
   expect([...seen].some((file) => file.includes('/sdk/'))).toBe(false);
+});
+
+test('a compaction starts, then ends well or with its error, and its boundary gives both counts', () => {
+  const translate = createTranslator();
+  const system = (message: object) => translate({ type: 'system', ...message } as never);
+  const status = (message: object) => system({ subtype: 'status', ...message });
+  expect(status({ status: 'compacting' })).toEqual([{ type: 'compacting', active: true }]);
+  expect(status({ status: 'requesting' })).toEqual([]);
+  expect(status({ status: null })).toEqual([]);
+  expect(status({ status: null, compact_result: 'success' })).toEqual([
+    { type: 'compacting', active: false },
+  ]);
+  expect(status({ status: null, compact_result: 'failed', compact_error: 'too short' })).toEqual([
+    { type: 'compacting', active: false, error: 'too short' },
+  ]);
+  expect(status({ status: null, compact_result: 'failed' })).toEqual([
+    { type: 'compacting', active: false, error: 'no reason given' },
+  ]);
+  expect(
+    system({
+      subtype: 'compact_boundary',
+      uuid: 'b2',
+      compact_metadata: { trigger: 'manual', pre_tokens: 180_000, post_tokens: 25_000 },
+    }),
+  ).toEqual([
+    { type: 'compacted', id: 'b2', trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+  ]);
+});
+
+test("the hooks report the conversation's effort, not a subagent's", async () => {
+  const efforts: string[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {},
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    },
+    startOpts({}),
+    { ...runner, onEffort: (level) => efforts.push(level) },
+  );
+  const fire = async (event: 'PreToolUse' | 'Stop', input: object) => {
+    const hook = options.hooks![event]![0]!.hooks[0]!;
+    await hook({ hook_event_name: event, ...input } as never, undefined, {} as never);
+  };
+  await fire('PreToolUse', { tool_name: 'Read', tool_input: {}, effort: { level: 'high' } });
+  await fire('PreToolUse', { tool_name: 'Read', agent_id: 'sub', effort: { level: 'low' } });
+  await fire('Stop', { stop_hook_active: true, effort: { level: 'medium' } });
+  await fire('Stop', {});
+  expect(efforts).toEqual(['high', 'medium']);
 });

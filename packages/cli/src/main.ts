@@ -47,15 +47,23 @@ import {
   splitPassthrough,
   startLaunch,
 } from './commands/launch.ts';
+import { openInterface } from './commands/desktop.ts';
 import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
 import { runMcp } from './commands/mcp.ts';
-import { serverChat, serverRun, serverStart, serverStatus, serverStop } from './commands/server.ts';
+import {
+  serverChat,
+  serverRun,
+  serverStart,
+  serverStatus,
+  serverStop,
+  versionInfo,
+} from './commands/server.ts';
 import {
   sessionsClean,
   sessionsDemote,
-  sessionsDrop,
+  sessionsArchive,
   sessionsMerge,
   sessionsMove,
   sessionsOnce,
@@ -313,7 +321,7 @@ const reportCommand = defineCommand({
 const sessionsListCommand = defineCommand({
   meta: { name: 'list', description: 'List the named sessions of the workspace' },
   args: {
-    all: { type: 'boolean', default: false, description: 'Include temp and archived sessions' },
+    all: { type: 'boolean', default: false, description: 'Include dormant and archived sessions' },
     ...workspaceArgument,
     ...colorArgument,
   },
@@ -407,14 +415,17 @@ const purgeArgument = {
   purge: { type: 'boolean', default: false, description: 'Also delete the harness transcript' },
 } as const;
 
-const sessionsDropCommand = defineCommand({
-  meta: { name: 'drop', description: 'Archive a session and close its agents' },
+const sessionsArchiveCommand = defineCommand({
+  meta: {
+    name: 'archive',
+    description: 'Archive an idle session: close its agents and clean its shipped branches',
+  },
   args: { session: sessionReference, ...purgeArgument, ...workspaceArgument },
   setup: askWorkspace,
   run({ args }) {
     const io = processIo();
     withCarnet(io, args.ws, (carnet) =>
-      sessionsDrop(carnet, args.session, io, { purge: args.purge }),
+      sessionsArchive(carnet, args.session, io, { purge: args.purge }),
     );
   },
 });
@@ -451,10 +462,9 @@ const sessionsCleanCommand = defineCommand({
   meta: {
     name: 'clean',
     description:
-      'Archive temp sessions idle for a while; reset running ones whose process is gone; remove applied agent branches',
+      'Archive sessions that reached the archive age; reset running ones whose process is gone; remove applied agent branches',
   },
   args: {
-    'older-than': { type: 'string', default: '7d', description: 'Idle time: 30m, 12h, 7d' },
     ...purgeArgument,
     force: {
       type: 'boolean',
@@ -473,7 +483,6 @@ const sessionsCleanCommand = defineCommand({
     const io = processIo();
     withCarnet(io, args.ws, (carnet) =>
       sessionsClean(carnet, io, {
-        olderThan: args['older-than'],
         purge: args.purge,
         force: args.force,
         dryRun: args['dry-run'],
@@ -494,7 +503,7 @@ const sessionsCommand = defineCommand({
     rename: sessionsRenameCommand,
     promote: sessionsPromoteCommand,
     demote: sessionsDemoteCommand,
-    drop: sessionsDropCommand,
+    archive: sessionsArchiveCommand,
     clean: sessionsCleanCommand,
   },
 });
@@ -666,7 +675,7 @@ async function newSession(
       if (passthrough.length > 0) {
         throw new CliError('Arguments after -- go to Claude Code, not to the Rucher server');
       }
-      process.exitCode = await serverChat(io, {
+      process.exitCode = await openInterface(io, {
         create: { workspace, name, temp: kind === 'temp' },
       });
       return;
@@ -731,7 +740,7 @@ const resumeCommand = defineCommand({
       reference = session.id;
       // A server session reopens in the server, never in a terminal harness.
       if (session.interface === 'rucher') {
-        process.exitCode = await serverChat(io, { session: session.id });
+        process.exitCode = await openInterface(io, { session: session.id });
         return;
       }
     } catch (error) {
@@ -1396,7 +1405,8 @@ const serverCommand = defineCommand({
   subCommands: {
     start: defineCommand({
       meta: { name: 'start', description: 'Start the server in the background, unless it runs' },
-      run: serverAction((io) => serverStart(io)),
+      args: { json: { type: 'boolean', description: 'Print JSON' } },
+      run: ({ args }) => serverAction((io) => serverStart(io, args.json === true))(),
     }),
     stop: defineCommand({
       meta: { name: 'stop', description: 'Stop the server; --force also closes its sessions' },
@@ -1427,6 +1437,14 @@ const serverCommand = defineCommand({
       },
       run: serverAction((io) => serverRun(io)),
     }),
+  },
+});
+
+const versionCommand = defineCommand({
+  meta: { name: 'version', description: 'The CLI version and the protocol version it speaks' },
+  args: { json: { type: 'boolean', description: 'Print JSON' } },
+  run({ args }) {
+    process.exitCode = versionInfo(processIo(), args.json === true);
   },
 });
 
@@ -1462,6 +1480,7 @@ export const main = defineCommand({
     hook: hookCommand,
     statusline: statusLineCommand,
     server: serverCommand,
+    version: versionCommand,
     mcp: mcpCommand,
   },
 });

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DEFINITION_LAYERS, DEFINITION_NAME, type DefinitionLayer } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
 
@@ -20,6 +20,8 @@ export interface Definition<T> {
   value?: T | undefined;
   body: string;
   error?: string | undefined;
+  /** On an invalid file, the fields that do parse; only for what `merged` shows. */
+  partial?: T | undefined;
 }
 
 export interface Resolved<T> {
@@ -44,6 +46,16 @@ export interface Layered<T> {
   top: Map<string, Definition<T>>;
   resolved: Map<string, Resolved<T>>;
   problems: LayerProblem[];
+  /** Every definition read, of every layer. */
+  all: Definition<T>[];
+  /** Each definition merged with its bases, whatever its checks said of it. */
+  merged: Map<Definition<T>, Resolved<T>>;
+}
+
+/** A definition checked before it is written: read in place of the file at its path, or as a new one. */
+export interface DraftFile {
+  path: string;
+  source: string;
 }
 
 export interface LayeredOptions<T> {
@@ -51,6 +63,8 @@ export interface LayeredOptions<T> {
   directories: { layer: Exclude<Layer, 'built-in'>; path: string }[];
   /** Frontmatter minus name and extends; throws with a message on invalid values. */
   parse: (meta: Record<string, unknown>, path: string) => T;
+  /** The fields of the frontmatter that do parse, the others dropped; never throws. */
+  parsePartial?: (meta: Record<string, unknown>) => T;
   merge: (base: T, child: T) => T;
   /** Problems of a resolved definition, which then stops resolving. */
   check?: (value: T, name: string, resolved: Resolved<T>) => string[];
@@ -60,6 +74,9 @@ export interface LayeredOptions<T> {
   fallback?: boolean;
   /** Other folders this load reads, included in the cache key. */
   reads?: readonly string[];
+  draft?: DraftFile | undefined;
+  /** Never cached, as a load with a draft: what it depends on is not all on disk. */
+  uncached?: boolean | undefined;
 }
 
 const NAME = DEFINITION_NAME;
@@ -82,24 +99,40 @@ function fileDefinition<T>(
   layer: Layer,
   path: string,
   parse: LayeredOptions<T>['parse'],
+  draft: DraftFile | undefined,
+  parsePartial?: LayeredOptions<T>['parsePartial'],
 ): Definition<T> {
   const fallbackName = basename(path, '.md');
   // A parse error after the name is read still replaces that name, not the file name.
   let declaredName: string | undefined;
+  let readable: Record<string, unknown> | undefined;
+  let declaredBase: string | undefined;
   try {
-    const { meta, body } = parseFrontmatter(readFileSync(path, 'utf8'));
+    const text = draft?.path === path ? draft.source : readFileSync(path, 'utf8');
+    const { meta, body } = parseFrontmatter(text);
     const { name = fallbackName, extends: base, ...rest } = meta;
     if (typeof name !== 'string' || !NAME.test(name)) {
       throw new Error(`name ${JSON.stringify(name)}: lowercase letters, digits and dashes`);
     }
     declaredName = name;
+    readable = rest;
+    declaredBase = typeof base === 'string' && base ? base : undefined;
     if (base !== undefined && (typeof base !== 'string' || !base)) {
       throw new Error('extends: the name of another definition');
     }
     return { name, layer, path, extends: base, value: parse(rest, path), body: body.trim() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { name: declaredName ?? fallbackName, layer, path, body: '', error: message };
+    return {
+      name: declaredName ?? fallbackName,
+      layer,
+      path,
+      body: '',
+      error: message,
+      ...(readable && parsePartial
+        ? { partial: parsePartial(readable), extends: declaredBase }
+        : {}),
+    };
   }
 }
 
@@ -108,10 +141,17 @@ function readLayer<T>(
   directory: string,
   parse: LayeredOptions<T>['parse'],
   problems: LayerProblem[],
+  draft: DraftFile | undefined,
+  parsePartial?: LayeredOptions<T>['parsePartial'],
 ): Map<string, Definition<T>> {
   const definitions = new Map<string, Definition<T>>();
-  for (const file of definitionFiles(directory)) {
-    const definition = fileDefinition(layer, join(directory, file), parse);
+  const files = definitionFiles(directory);
+  if (draft && dirname(draft.path) === directory && !files.includes(basename(draft.path))) {
+    files.push(basename(draft.path));
+    files.sort();
+  }
+  for (const file of files) {
+    const definition = fileDefinition(layer, join(directory, file), parse, draft, parsePartial);
     const twin = definitions.get(definition.name);
     if (twin) {
       problems.push({
@@ -151,6 +191,7 @@ const cache = new Map<string, { stamp: string; layered: Layered<unknown> }>();
  * Kept until a file of its folders, or of `reads`, changes.
  */
 export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
+  if (options.draft || options.uncached) return readLayered(options);
   const reads = options.reads ?? [];
   const key = JSON.stringify([options.directories, reads]);
   const stamp = [...options.directories.map(({ path }) => path), ...reads]
@@ -179,7 +220,7 @@ function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
   const layers = [
     builtIns,
     ...options.directories.map(({ layer, path }) =>
-      readLayer(layer, path, options.parse, problems),
+      readLayer(layer, path, options.parse, problems, options.draft, options.parsePartial),
     ),
   ];
 
@@ -249,6 +290,43 @@ function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
     return checked;
   };
 
+  // The definition merged onto its bases as far as they read, whatever their checks said.
+  const merged = new Map<Definition<T>, Resolved<T>>();
+  const cyclic = new Set<Definition<T>>();
+  const mergeLeniently = (
+    definition: Definition<T>,
+    index: number,
+    visiting: Set<Definition<T>>,
+  ): Resolved<T> | undefined => {
+    const known = merged.get(definition);
+    if (known) return known;
+    const value = definition.value ?? definition.partial;
+    if (value === undefined) return undefined;
+    const own = { ...definition, value };
+    let result: Resolved<T> = { ...own, chain: [definition] };
+    if (visiting.has(definition)) {
+      const path = [...visiting];
+      for (const member of path.slice(path.indexOf(definition))) cyclic.add(member);
+    } else if (definition.extends !== undefined) {
+      visiting.add(definition);
+      const base = baseOf(definition, index, visiting);
+      const resolvedBase = base && mergeLeniently(base, layerIndex.get(base)!, visiting);
+      visiting.delete(definition);
+      if (resolvedBase && !cyclic.has(definition)) {
+        result = {
+          ...own,
+          value: options.merge(resolvedBase.value, value),
+          chain: [definition, ...resolvedBase.chain],
+        };
+      }
+    }
+    if (!visiting.size) merged.set(definition, result);
+    return result;
+  };
+  layers.forEach((layer, index) => {
+    for (const definition of layer.values()) mergeLeniently(definition, index, new Set());
+  });
+
   const top = new Map<string, Definition<T>>();
   // Per name, its outcomes from the highest layer down.
   const outcomes = new Map<string, (Resolved<T> | string)[]>();
@@ -296,5 +374,5 @@ function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
       else resolved.delete(issue.name);
     }
   }
-  return { top, resolved, problems };
+  return { top, resolved, problems, all: layers.flatMap((layer) => [...layer.values()]), merged };
 }

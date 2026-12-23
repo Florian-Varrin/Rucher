@@ -6,7 +6,8 @@
     "method": "chat.history",
     "params": {
       "session": "cache",
-      "limit": 2
+      "limit": 5,
+      "before": "m6"
     }
   },
   "response": {
@@ -18,15 +19,68 @@
           "id": "m1",
           "role": "user",
           "text": "Add a Redis client to shop-api",
-          "at": "2026-12-06T09:59:00.000Z"
+          "at": "2026-12-06T09:59:00.000Z",
+          "context": []
         },
         {
           "id": "m2",
           "role": "assistant",
+          "text": "",
+          "at": "2026-12-06T09:59:10.000Z",
+          "reasoning": "Look for the existing HTTP client setup first.",
+          "reasoningMs": 4000,
+          "context": []
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "text": "",
+          "at": "2026-12-06T09:59:12.000Z",
+          "tools": [
+            {
+              "id": "toolu_1",
+              "name": "Read",
+              "status": "done",
+              "line": "reads `src/cache.ts`",
+              "category": "read",
+              "target": "src/cache.ts",
+              "raw": {
+                "file_path": "src/cache.ts"
+              }
+            },
+            {
+              "id": "toolu_2",
+              "name": "Bash",
+              "status": "failed",
+              "error": "exit code 1",
+              "line": "runs `pnpm test`",
+              "category": "run",
+              "target": "pnpm test",
+              "raw": {
+                "command": "pnpm test"
+              }
+            }
+          ],
+          "context": []
+        },
+        {
+          "id": "m4",
+          "role": "assistant",
           "text": "Done: client in src/cache.ts.",
-          "at": "2026-12-06T09:59:30.000Z"
+          "at": "2026-12-06T09:59:30.000Z",
+          "context": []
+        },
+        {
+          "id": "m5",
+          "role": "user",
+          "text": "Agent cache-tests finished",
+          "at": "2026-12-06T10:00:00.000Z",
+          "kind": "event",
+          "context": []
         }
-      ]
+      ],
+      "start": 12,
+      "total": 20
     }
   }
 }

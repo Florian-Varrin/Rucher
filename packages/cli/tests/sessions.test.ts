@@ -6,13 +6,11 @@ import { sessionsMerge, sessionsOnce } from '../src/commands/sessions.ts';
 import { CliError } from '../src/session.ts';
 import { makeCarnet, makeIo, SESSION, withoutInjection, writeConversation } from './helpers.ts';
 
-test('sessions lists active sessions, --all adds temp and archived ones', () => {
+test('sessions lists recent and past sessions, --all adds dormant and archived ones', () => {
   const { carnet } = makeCarnet();
   const io = makeIo();
   sessionsOnce(carnet, io);
-  expect(io.output.join('')).toBe(
-    'no active session yet (temp and archived ones are hidden, use --all)\n',
-  );
+  expect(io.output.join('')).toMatch(/^0360889d {2}temp {2}idle {2}recent /);
 
   carnet.sessions.name(SESSION, 'shop-auth', 'Login flow');
   carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
@@ -24,8 +22,10 @@ test('sessions lists active sessions, --all adds temp and archived ones', () => 
   const named = makeIo();
   sessionsOnce(carnet, named, { now });
   expect(named.output.join('')).toMatch(
-    /^shop-auth {2}active {2}idle {2}api {2}\S+ {2}1 agent {2}Login flow\n$/,
+    /shop-auth {2}active {2}idle {2}recent {2}api {2}\S+ {2}1 agent {2}Login flow\n/,
   );
+  expect(named.output.join('')).toContain('temp-ses');
+  expect(named.output.join('')).not.toContain('shop-cart');
 
   const all = makeIo();
   sessionsOnce(carnet, all, { all: true, now });
@@ -70,16 +70,16 @@ test('resume targets claude --resume with the session id from its original cwd',
   expect(io.errors).toEqual([]);
 });
 
-test('resume refuses a session whose directory is gone, warns on archived, refuses unknown', () => {
+test('resume refuses a session whose directory is gone, an archived one, and an unknown one', () => {
   const { carnet, root } = makeCarnet();
   const gone = join(root, 'gone');
   mkdirSync(gone);
   carnet.sessions.upsertFromHook({ session_id: 's2', cwd: join(gone, 'missing') });
   carnet.sessions.name('s2', 'shop-old');
-  carnet.sessions.drop('s2');
   const io = makeIo();
   expect(() => planResume(carnet, io, 'shop-old')).toThrowError(/no longer exists/);
-  expect(io.errors.join('')).toBe('warning: session shop-old is archived\n');
+  carnet.sessions.drop('s2');
+  expect(() => planResume(carnet, io, 'shop-old')).toThrowError(/archived/);
   expect(() => planResume(carnet, io, 'nope')).toThrowError(CliError);
 });
 

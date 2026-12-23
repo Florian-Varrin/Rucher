@@ -49,7 +49,7 @@ function requireWorkspaceName(name: string): void {
   }
 }
 
-function workspaceFilePath(name: string, env?: NodeJS.ProcessEnv): string {
+export function workspaceFilePath(name: string, env?: NodeJS.ProcessEnv): string {
   return join(workspaceDefinition(name, env), WORKSPACE_FILE);
 }
 

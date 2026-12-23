@@ -8,4 +8,7 @@ export default defineConfig({
     },
     exports: { devExports: 'development' },
   },
+  test: {
+    globalSetup: ['../system/tests/temp-root.ts'],
+  },
 });

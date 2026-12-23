@@ -21,6 +21,8 @@ const status = await client.request('server.status', {});
 
 Every method and event name is reserved in `METHODS` and `EVENTS`. An entry is either `final` (its zod schema is fixed) or `draft` (the name is reserved; `filledBy` names the work that writes its schema). The harness types (`Harness`, `HarnessId`, `HARNESS_IDS`, `Capabilities`, `StartOpts`, `Runner`, `RunnerEvent`) are unstable until the server's first adapter ships.
 
+Carnet state (agents, questions, findings, discussions, the Main line) reaches clients only through the `changes` event; the other events carry what Carnet does not hold. `PARITY` maps each final method to the action it calls and the MCP tool a server main gets for it.
+
 Commands carry an `actor` (`human`, `decider` or `supervisor`) set by the server from the connection, never by the client.
 
 ## Development

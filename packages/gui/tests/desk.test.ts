@@ -1,0 +1,479 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import {
+  createClient,
+  encodeLine,
+  ERROR_CODES,
+  handshake,
+  memoryTransportPair,
+  type MethodResult,
+  notification,
+  type Transport,
+} from '@rucher/protocol';
+import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
+import { serveMock } from '../src/mock/server.ts';
+import type { Platform } from '../src/platform/index.ts';
+import JobsPanel from '../src/desk/JobsPanel.vue';
+import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
+import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
+import { createChat } from '../src/chat/store.ts';
+import { treeOf } from '../src/tree/tree.ts';
+import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
+
+function mockPlatform(): Platform {
+  return {
+    id: 'web',
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server);
+      return Promise.resolve(client);
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+    editText: () => Promise.resolve(null),
+  };
+}
+
+test('the desk loads the fixtures state and answers a permission', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.error).toBeNull();
+  const runner = desk.state.snapshot!.runners[0]!;
+  expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
+
+  await desk.request('permission.resolve', { id: 'perm-3', decision: 'allow' });
+  await desk.request('permission.resolve', {
+    id: 'perm-ask',
+    decision: 'allow',
+    answers: { 0: 'Redis' },
+  });
+  await desk.refresh();
+  expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
+});
+
+test('the mock refuses what its fixtures do not play', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  await expect(rpc.request('server.stop', {})).rejects.toMatchObject({
+    code: ERROR_CODES.NOT_SUPPORTED,
+  });
+});
+
+test('a new session is created active in its workspace, listed and selected', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = await desk.createSession('shop', 'ttl');
+  expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
+  expect(desk.state.sessions.map((item) => item.name)).toEqual([
+    'cache',
+    'docs',
+    'old-search',
+    'legacy-import',
+    'spike-cache',
+    'term-open',
+    'term-free',
+    'ttl',
+  ]);
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
+
+  await expect(
+    desk.request('session.create', { workspace: 'shop', kind: 'active' }),
+  ).rejects.toThrow('An active session needs a name');
+  await expect(desk.createSession('shop', 'ttl')).rejects.toThrow(
+    'A session named "ttl" already exists',
+  );
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
+});
+
+test('the desk shows the harness warning from server.status', async () => {
+  const platform = mockPlatform();
+  const desk = createDesk({
+    ...platform,
+    async connect() {
+      const transport = await platform.connect();
+      return {
+        ...transport,
+        onLine: (listener) =>
+          transport.onLine((line) =>
+            listener(line.replace('"warning":null', '"warning":"Claude Code is too old"')),
+          ),
+      };
+    },
+  });
+  await desk.start();
+  expect(desk.state.warning).toBe('Claude Code is too old');
+});
+
+interface Connection {
+  server: Transport;
+  sent: { method: string; params: Record<string, unknown> }[];
+}
+
+// Every connection reaches the same mock state, as a restarted server reads the same Carnet.
+function recordingPlatform(options: { failures?: number } = {}) {
+  const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
+  const connections: Connection[] = [];
+  const drop = { changes: false };
+  let failures = options.failures ?? 0;
+  const platform: Platform = {
+    id: 'web',
+    connect() {
+      if (failures > 0) {
+        failures--;
+        return Promise.reject(new Error('No Rucher server'));
+      }
+      const [client, server] = memoryTransportPair();
+      serveMock(server, state);
+      const connection: Connection = { server, sent: [] };
+      connections.push(connection);
+      return Promise.resolve({
+        ...client,
+        send(line) {
+          const { method, params } = JSON.parse(line) as Connection['sent'][number];
+          connection.sent.push({ method, params });
+          return client.send(line);
+        },
+        onLine(listener) {
+          client.onLine((line) => {
+            if (!(drop.changes && line.includes('"method":"changes"'))) listener(line);
+          });
+        },
+      });
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+    editText: () => Promise.resolve(null),
+  };
+  return { platform, connections, drop };
+}
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+}
+
+function useTimers(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test('a lost connection is opened again, subscribed from the last seq and read again', async () => {
+  useTimers();
+  const { platform, connections } = recordingPlatform();
+  const desk = createDesk(platform);
+  await desk.start();
+  expect(desk.state.connection).toBe('open');
+  desk.state.activities['cache/stale'] = 'working';
+  const seq = desk.state.snapshot!.seq;
+
+  connections[0]!.server.close();
+  await flush();
+  expect(desk.state.connection).toBe('reconnecting');
+  expect(connections).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(500);
+  await flush();
+  expect(connections).toHaveLength(2);
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.activities).toEqual({});
+  const methods = connections[1]!.sent.map((request) => request.method);
+  expect(methods.slice(0, 4)).toEqual([
+    'initialize',
+    'state.subscribe',
+    'state.snapshot',
+    'session.list',
+  ]);
+  expect(connections[1]!.sent[1]!.params).toEqual({ since: seq });
+  desk.stop();
+});
+
+test('connecting retries with a growing delay, then clears the error once open', async () => {
+  useTimers();
+  const { platform, connections } = recordingPlatform({ failures: 2 });
+  const desk = createDesk(platform);
+  await desk.start();
+  expect(desk.state.connection).toBe('connecting');
+  expect(desk.state.error).toBe('No Rucher server');
+
+  await vi.advanceTimersByTimeAsync(500);
+  expect(desk.state.connection).toBe('connecting');
+  await vi.advanceTimersByTimeAsync(999);
+  expect(connections).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1);
+  await flush();
+  expect(connections).toHaveLength(1);
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.error).toBeNull();
+  desk.stop();
+});
+
+test('a stopped desk stays closed', async () => {
+  useTimers();
+  const { platform, connections } = recordingPlatform();
+  const desk = createDesk(platform);
+  await desk.start();
+  desk.stop();
+  await flush();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(connections).toHaveLength(1);
+  expect(desk.state.connection).toBe('closed');
+});
+
+test('the heartbeat reads the state again only when the feed moved without it', async () => {
+  useTimers();
+  const { platform, connections, drop } = recordingPlatform();
+  const desk = createDesk(platform);
+  await desk.start();
+  const snapshots = () =>
+    connections[0]!.sent.filter((request) => request.method === 'state.snapshot').length;
+  const before = snapshots();
+
+  await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
+  await flush();
+  expect(connections[0]!.sent.at(-1)).toEqual({ method: 'state.subscribe', params: {} });
+  expect(snapshots()).toBe(before);
+
+  drop.changes = true;
+  const seq = desk.state.snapshot!.seq;
+  await desk.request('session.resume', { session: desk.state.sessions[0]!.id });
+  await flush();
+  expect(desk.state.snapshot!.seq).toBe(seq);
+
+  await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
+  await flush();
+  expect(snapshots()).toBe(before + 1);
+  expect(desk.state.snapshot!.seq).toBe(seq + 1);
+  desk.stop();
+});
+
+test('an attention event notifies with its target', async () => {
+  const notified: unknown[] = [];
+  let server!: Transport;
+  const desk = createDesk({
+    ...mockPlatform(),
+    connect() {
+      const [client, transport] = memoryTransportPair();
+      server = transport;
+      serveMock(transport);
+      return Promise.resolve(client);
+    },
+    notify: (notification) => notified.push(notification),
+  });
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const send = (params: Record<string, unknown>) =>
+    server.send(encodeLine(notification('attention', params)));
+  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on you', body: 'plan' });
+  send({ session, reason: 'permission', title: 'Permission', body: 'cache' });
+  await vi.waitFor(() => expect(notified).toHaveLength(2));
+  desk.stop();
+  expect(notified).toEqual([
+    { title: 'Waiting on you', body: 'plan', target: { session, agent: 'plan' } },
+    { title: 'Permission', body: 'cache', target: { session, agent: null } },
+  ]);
+});
+
+async function renderPanel(desk: ReturnType<typeof createDesk>, name = 'cache'): Promise<string> {
+  const session = treeOf(desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((item) => item.name === name)!;
+  return renderToString(createSSRApp(JobsPanel, { desk, chat: createChat(), session }));
+}
+
+test('the jobs panel lists what the server says waits, then each open job', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(view.pending.length).toBeGreaterThan(0);
+  expect(html).toContain('Waiting on you');
+  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.pending.length}<`));
+  for (const item of view.pending) expect(html).toContain(`data-testid="item-${item.id}"`);
+  for (const job of view.jobs) expect(html).toContain(`data-testid="job-${job.id}"`);
+  for (const agent of view.agents) expect(html).toContain(`data-testid="agent-${agent.name}"`);
+});
+
+test('a list row is one control that opens, with no action inside it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const html = await renderPanel(desk);
+  desk.stop();
+  const rows = html.match(/<li[\s>][\s\S]*?<\/li>/g)!;
+  for (const row of rows) {
+    expect(row.match(/<button/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    if (row.includes('<button')) expect(row).toMatch(/<button[^>]*class="[^"]*row/);
+  }
+});
+
+test('an agent row shows the run tag and the context the server says, the effort kept whole', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = view.agents[0]!;
+  Object.assign(agent, {
+    runTag: 'cc·fork·opus-5-6·medium',
+    runLabel: 'claude·fork·opus·medium',
+    doing: '2 questions',
+    contextTokens: 48_000,
+  });
+  view.jobs = [{ ...view.jobs[0]!, finished: [{ name: 'old-plan', abbr: 'pl' }] }];
+  const html = await renderPanel(desk);
+  desk.stop();
+  const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+  expect(row).toMatch(/class="head"[^>]*>claude·fork·opus<\/span><span class="tail"[^>]*>·medium</);
+  expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
+  expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
+  expect(html).toContain('data-testid="finished-old-plan"');
+});
+
+test('agents no job lists are kept under their own group', () => {
+  const agents = [{ name: 'a' }, { name: 'b' }] as never;
+  const job = { id: 4, title: 'Cache', agents: ['b'], finished: [] } as never;
+  expect(
+    jobGroups({ jobs: [job], agents }).map((group) => [
+      group.title,
+      group.agents.map((agent) => agent.name),
+    ]),
+  ).toEqual([
+    ['Cache', ['b']],
+    ['No job', ['a']],
+  ]);
+});
+
+test('a waiting row reads its job then who asks, and without a job the item itself', () => {
+  const item = { title: 'ioredis asks', text: '\nWhich client?\nMore', job: null } as never;
+  expect(waitingLines(item)).toEqual({ work: 'ioredis asks', what: 'Which client?' });
+  expect(waitingLines({ ...(item as object), job: { id: 1, title: 'Cache' } } as never)).toEqual({
+    work: 'Cache',
+    what: 'ioredis asks',
+  });
+});
+
+test('a held tool call says what it asks, not only who', () => {
+  const item = {
+    type: 'permission',
+    agent: 'audit',
+    what: 'permission',
+    title: 'audit asks',
+    text: 'runs pnpm audit',
+    job: { id: 1, title: 'Audit' },
+  } as never;
+  expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit · permission' });
+});
+
+test('nothing waiting says so', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.pending = [];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('Nothing waiting');
+  expect(html).not.toContain('data-testid="waiting-count"');
+});
+
+test('a launch request being prepared is a line, not a waiting row', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.proposals = [
+    {
+      id: 4,
+      status: 'requested',
+      request: { instruction: 'Bench it. Twice.' },
+      label: 'Bench it.',
+      problem: null,
+      fields: null,
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  ];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('data-testid="launch-proposal-requested-4"');
+  expect(html).toContain('preparing · Bench it.');
+});
+
+test('asking the main and launching both show the main, a refusal moves nothing', async () => {
+  const selected: unknown[] = [];
+  const on = (session: string) =>
+    ({
+      state: { selected: { session, agent: null } },
+      select: (target: unknown) => selected.push(target),
+    }) as never;
+  const desk = on('s2');
+  const launcher = (step: string, result: unknown) =>
+    ({
+      state: { session: 's1', step },
+      ask: () => Promise.resolve(step === 'request' ? result : null),
+      launch: () => Promise.resolve(step === 'proposal' ? result : null),
+    }) as never;
+  await submitLaunch(desk, launcher('proposal', { agent: { name: 'audit' } }));
+  await submitLaunch(desk, launcher('request', 4));
+  expect(selected).toEqual([
+    { session: 's1', agent: null },
+    { session: 's1', agent: null },
+  ]);
+  await submitLaunch(desk, launcher('proposal', null));
+  await submitLaunch(desk, launcher('request', null));
+  await submitLaunch(on('s1'), launcher('proposal', { agent: { name: 'audit' } }));
+  expect(selected).toHaveLength(2);
+});
+
+test('the launcher opens on the session, with its workspace', async () => {
+  const calls: unknown[][] = [];
+  const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
+  await launchAgent(launcher as never, 's1', '');
+  await launchAgent(launcher as never, 's1', 'shop');
+  expect(calls).toEqual([
+    ['s1', null, {}],
+    ['s1', 'shop', {}],
+  ]);
+});
+
+test('selecting a detached server session never resumes it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const detached = desk.state.sessions.find(
+    (item) => item.mode === 'server' && item.attachedTo == null,
+  );
+  expect(detached).toBeDefined();
+  desk.select({ session: detached!.id, agent: null });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(desk.state.selected?.session).toBe(detached!.id);
+  expect(desk.state.sessions.find((item) => item.id === detached!.id)?.attachedTo).toBeNull();
+  desk.stop();
+});
+
+test('the session shown last is selected again, unless one was asked for', async () => {
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  const first = createDesk(mockPlatform(), { storage });
+  await first.start();
+  const session = await first.createSession('shop', 'ttl');
+  await vi.waitFor(() => expect([...kept.values()]).toEqual([session.id]));
+  const last = first.state.sessions.find((item) => item.name === 'docs')!;
+  first.stop();
+
+  kept.set('rucher.gui.session', last.id);
+  const second = createDesk(mockPlatform(), { storage });
+  await second.start();
+  await vi.waitFor(() => expect(second.state.selected?.session).toBe(last.id));
+  second.stop();
+
+  const gone = createDesk(mockPlatform(), { storage });
+  kept.set('rucher.gui.session', 'gone');
+  await gone.start();
+  await vi.waitFor(() => expect(gone.state.selected).not.toBeNull());
+  expect(gone.state.selected!.session).not.toBe('gone');
+  gone.stop();
+});

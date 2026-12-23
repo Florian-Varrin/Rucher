@@ -25,7 +25,7 @@ export function kindTag(abbr: string): string {
 
 export const KIND_TAG_PATTERN = new RegExp(`\\[${KIND_ABBR_PATTERN}\\]`);
 
-/** The kinds on screen, once each: a custom kind brings its own tag. */
+/** The kinds in use, once each: a custom kind brings its own tag. */
 export function kindLegend(kinds: readonly KindInUse[]): string {
   const byName = new Map(kinds.map((kind) => [kind.name, kind.abbr]));
   return [...byName]

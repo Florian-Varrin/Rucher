@@ -1,0 +1,46 @@
+{
+  "method": "agent.later",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "method": "agent.later",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-client",
+      "after": "redis-cache"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "result": {
+      "agent": {
+        "id": 13,
+        "name": "redis-client",
+        "kind": "implement",
+        "abbr": "im",
+        "status": "apply",
+        "gesture": "apply",
+        "action": "apply",
+        "detail": {},
+        "blockedOn": "redis-cache",
+        "blocked": true,
+        "blockedCause": null,
+        "note": null,
+        "pinned": false,
+        "later": "after",
+        "laterAfter": "redis-cache",
+        "recalled": false,
+        "promotedFrom": null,
+        "reportPath": null,
+        "sandbox": null,
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null,
+        "job": null,
+        "contextTokens": null
+      }
+    }
+  }
+}

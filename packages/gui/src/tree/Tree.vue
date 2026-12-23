@@ -1,0 +1,678 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { direction } from '../shell/commands.ts';
+import { focusComposer } from '../chat/focus.ts';
+import { type Chat, threadKey } from '../chat/store.ts';
+import type { Desk } from '../desk/store.ts';
+import {
+  groupSessions,
+  hasModifier,
+  holderMark,
+  isOpen,
+  readGroups,
+  rowState,
+  SESSION_FILTERS,
+  type SessionFilter,
+  sessionUnread,
+  timeLabel,
+  treeOf,
+  type TreeSession,
+  workspaceChoice,
+  writeGroups,
+} from './tree.ts';
+
+const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
+const emit = defineEmits<{ palette: [dormant?: boolean, query?: string] }>();
+const state = props.desk.state;
+
+const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
+const sessions = computed(
+  () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
+);
+const filter = ref('');
+const show = ref<SessionFilter>('all');
+const grouped = computed(() =>
+  groupSessions(sessions.value, filter.value, state.selected?.session ?? null, show.value),
+);
+const root = ref<HTMLElement | null>(null);
+
+const groups = reactive(readGroups(globalThis.localStorage));
+
+const now = ref(new Date());
+let clock: ReturnType<typeof setInterval> | undefined;
+onMounted(() => (clock = setInterval(() => (now.value = new Date()), 30_000)));
+onUnmounted(() => clearInterval(clock));
+
+type Entry =
+  | { type: 'session'; session: TreeSession; level: 1 | 2 }
+  | { type: 'past' }
+  | { type: 'dormant' };
+
+// A filter shows its matches, folded or not.
+const pastOpen = computed(
+  () => show.value !== 'all' || isOpen(groups, workspaceName.value, 'past'),
+);
+
+// A flat list: the past group is a header with its sessions one level below.
+const entries = computed<Entry[]>(() => {
+  const { recent, past, dormant } = grouped.value;
+  return [
+    ...recent.map((session): Entry => ({ type: 'session', session, level: 1 })),
+    ...(past.length > 0 ? [{ type: 'past' } as Entry] : []),
+    ...(pastOpen.value
+      ? past.map((session): Entry => ({ type: 'session', session, level: 2 }))
+      : []),
+    ...(dormant.length > 0 ? [{ type: 'dormant' } as Entry] : []),
+  ];
+});
+
+function togglePast(open?: boolean): void {
+  groups[`${workspaceName.value}/past`] = open ?? !pastOpen.value;
+  writeGroups(globalThis.localStorage, { ...groups });
+}
+
+const creating = reactive({
+  open: false,
+  name: '',
+  busy: false,
+  error: null as string | null,
+});
+
+function openNew(): void {
+  Object.assign(creating, { open: true, name: '', busy: false, error: null });
+  void nextTick(() =>
+    root.value
+      ?.closest('nav')
+      ?.querySelector<HTMLInputElement>('[data-testid="new-session-name"]')
+      ?.focus(),
+  );
+}
+
+// The tree's one tab stop: the selected row, else the first.
+function focus(): void {
+  const rows = items();
+  (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
+}
+
+defineExpose({ focus, openNew });
+
+function closeNew(): void {
+  creating.open = false;
+  root.value?.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
+}
+
+async function createSession(): Promise<void> {
+  const name = creating.name.trim();
+  if (creating.busy || !workspaceName.value || !name) return;
+  creating.busy = true;
+  creating.error = null;
+  try {
+    await props.desk.createSession(workspaceName.value, name);
+    creating.open = false;
+    void focusComposer();
+  } catch (error) {
+    creating.error = (error as Error).message;
+  } finally {
+    creating.busy = false;
+  }
+}
+
+async function act(run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
+// A row has no button: the key asks in the row, then a second press acts.
+const confirm = ref<{ session: string; key: 'c' | 'a' } | null>(null);
+const CONFIRMS = {
+  c: 'Press c again to close and stop its agents',
+  a: 'Press a again to archive and clean its worktrees',
+} as const;
+
+function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
+  if (confirm.value?.session !== session || confirm.value.key !== key) {
+    confirm.value = { session, key };
+    return;
+  }
+  confirm.value = null;
+  void act(run);
+}
+
+function isUnread(session: string, agent: string | null): boolean {
+  return props.chat.seen.unread(threadKey({ session, agent }));
+}
+
+function rowUnread(session: TreeSession): boolean {
+  return sessionUnread(session, (agent) => isUnread(session.id, agent));
+}
+
+function isSelected(session: string): boolean {
+  return state.selected?.session === session;
+}
+
+// A past session with nothing going on takes one line.
+function isShort(session: TreeSession, level: 1 | 2): boolean {
+  return level === 2 && rowState(session).tone === 'idle';
+}
+
+function selectSession(session: TreeSession): void {
+  props.desk.select({ session: session.id, agent: null });
+}
+
+// One tab stop for the whole tree: the selected item, or the first row.
+const selectedRendered = computed(() =>
+  entries.value.some(
+    (entry) => entry.type === 'session' && entry.session.id === state.selected?.session,
+  ),
+);
+
+function tabIndex(session: string | null, first = false): 0 | -1 {
+  if (selectedRendered.value) return session !== null && isSelected(session) ? 0 : -1;
+  return first ? 0 : -1;
+}
+
+function items(): HTMLElement[] {
+  return [...(root.value?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
+}
+
+function key(
+  event: KeyboardEvent,
+  toggle: ((open?: boolean) => void) | null,
+  select?: () => void,
+  session?: TreeSession,
+): void {
+  if (hasModifier(event)) return;
+  const all = items();
+  const current = all.indexOf(event.currentTarget as HTMLElement);
+  const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
+  if (event.key !== 'c' && event.key !== 'a') confirm.value = null;
+  const way = direction(event);
+  switch (way ?? event.key) {
+    case 'down':
+      focus(current + 1);
+      break;
+    case 'up':
+      focus(current - 1);
+      break;
+    case 'Home':
+      focus(0);
+      break;
+    case 'End':
+      focus(all.length - 1);
+      break;
+    case 'right':
+      toggle?.(true);
+      break;
+    case 'left':
+      toggle?.(false);
+      break;
+    case 'Enter':
+    case ' ':
+      if (select) select();
+      else toggle?.();
+      break;
+    case 'n':
+      openNew();
+      break;
+    case 'r':
+      if (!session?.can.resume) return;
+      void act(() => props.desk.resumeSession(session.id));
+      break;
+    case 'c':
+      if (!session?.can.close) return;
+      ask(session.id, 'c', () => props.desk.closeSession(session.id));
+      break;
+    case 'a':
+      if (!session?.can.archive) return;
+      ask(session.id, 'a', () => props.desk.archiveSession(session.id));
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}
+</script>
+
+<template>
+  <nav class="tree" aria-label="Sessions" data-testid="tree">
+    <div class="top">
+      <div class="title">
+        <h2>Sessions</h2>
+        <button
+          type="button"
+          class="new"
+          :aria-label="`New session in ${workspaceName}`"
+          title="New session (n)"
+          :data-testid="`new-session-${workspaceName}`"
+          :disabled="desk.state.connection !== 'open' || !workspaceName"
+          @click="openNew"
+        >
+          +
+        </button>
+      </div>
+      <div class="search">
+        <button
+          type="button"
+          class="find"
+          data-testid="tree-find"
+          aria-label="Find a session"
+          title="Find a session (Ctrl+K)"
+          @click="emit('palette', false, `?${filter}`)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" />
+          </svg>
+        </button>
+        <input
+          v-model="filter"
+          type="search"
+          placeholder="Search sessions"
+          aria-label="Filter sessions by name"
+          aria-keyshortcuts="Enter"
+          data-testid="tree-filter"
+          @keydown.enter.exact.prevent="emit('palette', false, `?${filter}`)"
+        />
+      </div>
+      <div class="filters" role="group" aria-label="Sessions shown">
+        <button
+          v-for="choice in SESSION_FILTERS"
+          :key="choice.id"
+          type="button"
+          :aria-pressed="show === choice.id"
+          :data-testid="`tree-show-${choice.id}`"
+          @click="show = choice.id"
+        >
+          {{ choice.label }}
+        </button>
+      </div>
+      <form
+        v-if="creating.open"
+        class="new-session"
+        :aria-label="`New session in ${workspaceName}`"
+        data-testid="new-session-form"
+        @submit.prevent="createSession"
+        @keydown.esc.stop.prevent="closeNew"
+      >
+        <input
+          v-model="creating.name"
+          type="text"
+          placeholder="Name"
+          aria-label="Session name"
+          data-testid="new-session-name"
+          :disabled="creating.busy"
+        />
+        <button
+          type="submit"
+          data-testid="new-session-create"
+          :disabled="creating.busy || !creating.name.trim()"
+        >
+          Create
+        </button>
+        <button type="button" data-testid="new-session-cancel" @click="closeNew">Cancel</button>
+        <p v-if="creating.error" class="error" role="alert" data-testid="new-session-error">
+          {{ creating.error }}
+        </p>
+      </form>
+    </div>
+    <ul ref="root" role="tree" aria-label="Sessions">
+      <template
+        v-for="entry in entries"
+        :key="entry.type === 'session' ? entry.session.id : entry.type"
+      >
+        <li
+          v-if="entry.type === 'past'"
+          role="treeitem"
+          aria-level="1"
+          :aria-expanded="pastOpen"
+          aria-label="Past sessions"
+          :tabindex="tabIndex(null, entry === entries[0])"
+          data-testid="tree-group-past"
+          aria-keyshortcuts="n"
+          @keydown.self="key($event, togglePast)"
+        >
+          <div class="row group past" @click="togglePast()">
+            <span aria-hidden="true">{{ pastOpen ? '▾' : '▸' }}</span>
+            <span class="name">Past</span>
+            <span>{{ grouped.past.length }}</span>
+          </div>
+        </li>
+        <li
+          v-else-if="entry.type === 'dormant'"
+          role="treeitem"
+          aria-level="1"
+          aria-label="Dormant sessions"
+          :tabindex="-1"
+          data-testid="tree-dormant"
+          @keydown.self="key($event, null, () => emit('palette', true))"
+        >
+          <div class="row group" @click="emit('palette', true)">
+            <span class="name">{{ grouped.dormant.length }} dormant</span>
+          </div>
+        </li>
+        <template v-else>
+          <li
+            v-for="session in [entry.session]"
+            :key="session.id"
+            role="treeitem"
+            :aria-level="entry.level"
+            :class="{ indented: entry.level === 2 }"
+            :aria-selected="isSelected(session.id)"
+            :aria-label="`Session ${session.name}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
+            :tabindex="tabIndex(session.id, entry === entries[0])"
+            :data-testid="`tree-session-${session.name}`"
+            aria-keyshortcuts="r c a"
+            @keydown.self="key($event, null, () => selectSession(session), session)"
+            @blur="confirm = null"
+          >
+            <div
+              class="row session"
+              :class="[
+                rowState(session).tone,
+                { selected: isSelected(session.id), short: isShort(session, entry.level) },
+              ]"
+              @click="selectSession(session)"
+            >
+              <div class="line">
+                <span class="name" :title="session.title">{{ session.name }}</span>
+                <span
+                  v-if="rowUnread(session)"
+                  class="unread"
+                  title="Unread messages"
+                  data-testid="tree-unread"
+                  aria-hidden="true"
+                ></span>
+                <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
+                <template v-for="mark in [holderMark(session)]" :key="mark?.text">
+                  <span
+                    v-if="mark && session.holder !== 'server'"
+                    class="holder"
+                    role="img"
+                    :title="mark.title"
+                    :aria-label="mark.title"
+                    data-testid="tree-holder"
+                    >{{ mark.text }}</span
+                  >
+                </template>
+                <span v-if="isShort(session, entry.level)" class="time" data-testid="tree-time">{{
+                  timeLabel(session.lastActiveAt, now)
+                }}</span>
+              </div>
+              <div
+                v-if="!isShort(session, entry.level)"
+                class="line state"
+                :class="rowState(session).tone"
+              >
+                <span
+                  class="dot"
+                  :class="rowState(session).tone"
+                  :title="`${session.activity} · ${session.mode}`"
+                  data-testid="tree-attach"
+                  aria-hidden="true"
+                ></span>
+                <span
+                  class="name"
+                  :data-testid="session.waiting > 0 ? 'tree-waiting' : 'tree-state'"
+                  >{{ rowState(session).text }}</span
+                >
+                <span class="time" data-testid="tree-time">{{
+                  timeLabel(session.lastActiveAt, now)
+                }}</span>
+              </div>
+              <div
+                v-if="confirm?.session === session.id"
+                class="confirm"
+                role="alert"
+                data-testid="tree-confirm"
+              >
+                {{ CONFIRMS[confirm.key] }}
+              </div>
+            </div>
+          </li>
+        </template>
+      </template>
+    </ul>
+  </nav>
+</template>
+
+<style scoped>
+.tree {
+  height: 100%;
+  overflow: auto;
+  background: var(--panel);
+}
+.top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px 0;
+}
+.title,
+.search,
+.filters {
+  display: flex;
+  align-items: center;
+}
+.title {
+  padding: 8px 10px 14px;
+}
+h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+.search {
+  gap: 8px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: var(--fs-l);
+}
+.search:focus-within {
+  border-color: var(--focus);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+}
+.search input::placeholder {
+  color: var(--muted);
+}
+.filters {
+  gap: 2px;
+  padding: 6px 0 8px;
+  margin-bottom: 4px;
+}
+button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+button:hover:not(:disabled) {
+  color: var(--fg-strong);
+}
+.new {
+  padding: 0 6px;
+  font-size: var(--fs-title);
+  line-height: 1;
+}
+.find {
+  flex: none;
+  display: flex;
+  padding: 0;
+}
+.find svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.filters button {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: var(--fs);
+}
+.filters button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--fg-strong);
+}
+.new-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: var(--fs);
+}
+.new-session input {
+  flex: 1 0 100%;
+  min-width: 0;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-color: var(--field-border);
+  border-radius: 8px;
+  font-size: var(--fs-l);
+}
+.new-session input::placeholder {
+  color: var(--muted);
+}
+.new-session input:focus {
+  border-color: var(--focus);
+  outline: none;
+}
+.new-session button {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+.new-session .error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+}
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 8px;
+}
+[role='treeitem']:focus-visible {
+  outline: none;
+}
+[role='treeitem']:focus-visible > .row {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.row {
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--hover);
+}
+.row.selected {
+  background: var(--selected);
+}
+.line,
+.group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session.idle .line:first-child {
+  color: var(--muted);
+}
+.session.selected .line:first-child .name {
+  font-weight: 500;
+}
+.line.state {
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.line.state.waiting {
+  color: var(--accent);
+}
+.dot {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--muted-2);
+}
+.dot.waiting {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.dot.running {
+  border-color: var(--fg-2);
+  background: var(--fg-2);
+}
+.time {
+  flex: none;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.unread {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--unread);
+}
+.holder,
+.tmp {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.confirm {
+  font-size: var(--fs);
+  color: var(--warning);
+}
+.group {
+  color: var(--muted);
+  font-size: var(--fs-l);
+}
+.past {
+  margin-top: 8px;
+  padding: 10px;
+}
+.indented .row {
+  padding-left: 30px;
+  font-size: var(--fs-l);
+}
+.indented .row.short {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  color: var(--muted);
+}
+</style>

@@ -129,6 +129,19 @@ function crossChecks(values: Map<string, unknown>): string[] {
       );
     }
   }
+  for (const kind of ['named', 'tmp']) {
+    const [past, dormant, archived] = ['past', 'dormant', 'archived'].map((name) =>
+      values.get(`sessions.age.${kind}.${name}`),
+    );
+    if (
+      typeof past === 'number' &&
+      typeof dormant === 'number' &&
+      typeof archived === 'number' &&
+      !(past < dormant && dormant < archived)
+    ) {
+      problems.push(`sessions.age.${kind}: past < dormant < archived is required`);
+    }
+  }
   return problems;
 }
 
@@ -168,7 +181,7 @@ export interface ResolvedRun {
 }
 
 const FIXED_BY: Record<'fork' | 'promote', string> = {
-  fork: "A fork keeps the main's harness and model",
+  fork: "A fork keeps the session's harness and model",
   promote: "A promotion keeps the agent's harness and model",
 };
 

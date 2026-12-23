@@ -1,0 +1,708 @@
+import {
+  type Agent,
+  type EnqueueMainContextInput,
+  isUserActionStatus,
+  SEND_BACK,
+  type StoredReplyLine,
+} from '@rucher/carnet';
+import {
+  LATER,
+  type PendingItem,
+  type PendingOption,
+  type PermissionScope,
+  type ReplyLine,
+  RucherError,
+} from '@rucher/protocol';
+import {
+  answerEffect,
+  applyingText,
+  commitMessage,
+  committingText,
+  DISMISSED_REASON,
+  findingsSentMessage,
+  IN_THREAD,
+  PENDING_LABELS,
+  proposalLabel,
+  proposalText,
+  replyText,
+  RESUMING,
+  SESSION_TARGET,
+  WITH_THE_OTHERS,
+} from '@rucher/render';
+import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import type { Carnet } from '../carnet.ts';
+import { findingRows } from '../finding-routes.ts';
+import { findingsView } from '../kinds.ts';
+import { type LaunchHost, suggestAgentName } from '../launch-suggest.ts';
+import {
+  answeredContexts,
+  discussionContexts,
+  launchedContext,
+  modifiedContext,
+  proposalContext,
+  triagedContexts,
+} from '../main-context.ts';
+import { nextOptions } from '../next-options.ts';
+import { type AskedPermission, nextOptionId, pendingItems } from '../pending.ts';
+import { questionOptions } from '../question-options.ts';
+import { launchFixes } from './fixes.ts';
+import type { TriageInput } from './findings.ts';
+import type { NextPick } from './next.ts';
+
+export interface ReplyInput {
+  item: string;
+  option?: string | undefined;
+  text?: string | undefined;
+  fields?: Record<string, string> | undefined;
+  answers?: Record<string, string | string[]> | undefined;
+}
+
+export interface ReplyHost extends LaunchHost {
+  permissions: readonly AskedPermission[];
+  // The texts the session is acting on, or about to.
+  acting?: readonly string[] | undefined;
+}
+
+export interface SessionText {
+  text: string;
+  label: string;
+}
+
+export interface ReplyOutcome {
+  line: StoredReplyLine | null;
+  // Earlier lines this reply changed.
+  updated: StoredReplyLine[];
+  // The list the reply was made on.
+  items: PendingItem[];
+  thread?: number | undefined;
+  effects: AgentEffect[];
+  contexts: EnqueueMainContextInput[];
+  toSession: SessionText[];
+  toThread?: { id: number; text: string } | undefined;
+  permission?:
+    | {
+        id: string;
+        allow: boolean;
+        reason?: string | undefined;
+        answers?: Record<string, string | string[]> | undefined;
+        scope?: PermissionScope | undefined;
+      }
+    | undefined;
+}
+
+interface LineSpec {
+  to: ReplyLine['to'];
+  text: string;
+  sent?: string | null | undefined;
+  // It started something that is not over yet.
+  open?: boolean | undefined;
+  agent?: Agent | undefined;
+}
+
+interface Done {
+  line: LineSpec | null;
+  updated?: StoredReplyLine[];
+  thread?: number;
+  effects?: AgentEffect[];
+  contexts?: EnqueueMainContextInput[];
+  toSession?: SessionText[];
+  toThread?: ReplyOutcome['toThread'];
+  permission?: ReplyOutcome['permission'];
+}
+
+interface Call {
+  carnet: Carnet;
+  session: string;
+  item: PendingItem;
+  chosen: PendingOption | undefined;
+  text: string | undefined;
+  input: ReplyInput;
+  host: ReplyHost;
+}
+
+export function replyLineView(line: StoredReplyLine): ReplyLine {
+  const { id, item, job, at, to, text, sent, state } = line;
+  return { id, item, job, at, to, text, sent, state };
+}
+
+const toAgent = (name: string) => ({ type: 'agent' as const, name });
+const toSession = { type: 'session' as const, name: null };
+const toServer = { type: 'server' as const, name: null };
+const heldSuffix = ` · ${WITH_THE_OTHERS}`;
+
+function gone(item: string): RucherError {
+  return new RucherError('PENDING_GONE', `${item} no longer waits`, 'read the list again');
+}
+
+function notOffered(item: PendingItem, what: string): RucherError {
+  return new RucherError('OPTION_NOT_OFFERED', `${item.id} takes no ${what}`);
+}
+
+function notServed(carnet: Carnet, session: string, item: PendingItem, what: string): RucherError {
+  const { interface: owner } = carnet.sessions.require(session);
+  return new RucherError(
+    'INTERFACE_MISMATCH',
+    `${item.id} takes no ${what}: the session runs in the ${owner} interface, not the Rucher server`,
+  );
+}
+
+// A new try replaces the note of the one that failed, which would else fail its line.
+function supersedeFailure(carnet: Carnet, id: number): void {
+  const agent = carnet.agents.byId(id);
+  if (agent?.status === 'running' && didNot(agent)) {
+    carnet.agents.moveStatus(id, 'running', null);
+  }
+}
+
+const didNot = (agent: Agent) => agent.note?.startsWith('did not ') ?? false;
+
+function subjectOf(call: Call): { agent: Agent; n: number } {
+  const [, id, n] = call.item.id.split(':');
+  const agent = call.carnet.agents.byId(Number(id));
+  if (!agent) throw gone(call.item.id);
+  return { agent, n: Number(n) };
+}
+
+function permissionReply(call: Call): Done {
+  const { item, chosen, text, host, input } = call;
+  const id = item.id.slice('permission:'.length);
+  const asked = host.permissions.find((permission) => permission.id === id);
+  if (!asked) throw gone(item.id);
+  let allow = true;
+  let reason: string | undefined;
+  let answers = input.answers;
+  let scope: PermissionScope | undefined;
+  let choice: string;
+  if (item.type === 'session-question' && chosen?.role === 'close') {
+    allow = false;
+    answers = undefined;
+    choice = chosen.label;
+  } else if (item.type === 'session-question') {
+    const answer = chosen?.label ?? text;
+    if (answer !== undefined) answers = { '0': answer };
+    if (!answers) throw notOffered(item, 'empty answer');
+    choice = Object.values(answers).flat().join(', ');
+  } else {
+    allow = chosen?.id === 'allow' || chosen?.id === 'allow-session';
+    if (chosen?.id === 'allow-session') scope = 'session';
+    reason = allow ? undefined : text;
+    choice = chosen?.label ?? `${PENDING_LABELS.deny}: ${text}`;
+  }
+  const agent = asked.agent ? call.carnet.agents.get(call.session, asked.agent) : undefined;
+  return {
+    permission: { id, allow, reason, answers, scope },
+    line: { ...permissionLine(asked, choice, allow, reason), agent },
+  };
+}
+
+function permissionLine(
+  asked: AskedPermission,
+  choice: string,
+  allow: boolean,
+  reason: string | undefined,
+): LineSpec {
+  return {
+    to: asked.agent ? toAgent(asked.agent) : toSession,
+    text: replyText(choice, asked.agent ?? SESSION_TARGET, asked.question ? undefined : asked.line),
+    sent: reason ?? (asked.question && allow ? choice : null),
+  };
+}
+
+/** The line of a permission or question answered outside the waiting list: already delivered. */
+export function answeredPermission(
+  carnet: Carnet,
+  session: string,
+  asked: AskedPermission,
+  choice: string,
+  allow: boolean,
+  reason: string | undefined,
+): StoredReplyLine {
+  const agent = asked.agent ? carnet.agents.get(session, asked.agent) : undefined;
+  if (agent) supersedeFailure(carnet, agent.id);
+  const line = permissionLine(asked, choice, allow, reason);
+  return carnet.replies.add(session, {
+    job: agent?.job ?? null,
+    agentId: agent?.id ?? null,
+    to: line.to,
+    text: line.text,
+    sent: line.sent ?? null,
+    state: 'done',
+  });
+}
+
+// The text goes to the thread while the item is discussed there.
+function threadText(call: Call, agent: Agent): Done | undefined {
+  const { item, chosen, text } = call;
+  if (chosen || !item.thread) return undefined;
+  return {
+    line: {
+      to: toAgent(agent.name),
+      agent,
+      text: replyText(text!, agent.name, IN_THREAD),
+      sent: text,
+      open: true,
+    },
+    thread: item.thread.id,
+    toThread: { id: item.thread.id, text: text! },
+  };
+}
+
+function discuss(call: Call, agent: Agent, kind: 'question' | 'finding', n: number): Done {
+  const { discussion, opened } = call.carnet.discussions.openThread(
+    call.session,
+    agent.name,
+    kind,
+    n,
+  );
+  return {
+    line: { to: toAgent(agent.name), agent, text: replyText(PENDING_LABELS.discuss, agent.name) },
+    thread: discussion.id,
+    contexts: opened ? discussionContexts([discussion]) : [],
+  };
+}
+
+/** Puts a waiting agent off; a running one keeps its questions. */
+export function putOffAgent(carnet: Carnet, session: string, name: string): void {
+  const agent = carnet.agents.get(session, name);
+  if (agent && isUserActionStatus(agent.status)) carnet.agents.later(session, name);
+}
+
+function answerReply(call: Call): Done {
+  const { carnet, session, chosen, text, item } = call;
+  const { agent, n } = subjectOf(call);
+  const threaded = threadText(call, agent);
+  if (threaded) return threaded;
+  if (chosen?.role === 'discuss') return discuss(call, agent, 'question', n);
+  let answer = text;
+  if (chosen?.id === 'accept') {
+    const settled = carnet.discussions.settlement(session, item.thread!.id, 'accept');
+    if (settled.item === 'question') answer = settled.answer.answer;
+  } else if (chosen?.role === 'later') answer = LATER;
+  else if (chosen) {
+    const question = carnet.questions.list(session, agent.name).find((entry) => entry.n === n);
+    if (!question) throw gone(item.id);
+    answer = questionOptions(question)[Number(chosen.id.split(':')[1])]!.answer!;
+  }
+  if (!answer?.trim()) throw notOffered(item, 'empty answer');
+  const result = carnet.agents.answer(session, agent.name, [{ n, answer }]);
+  const later = chosen?.role === 'later';
+  if (later) putOffAgent(call.carnet, call.session, agent.name);
+  return {
+    line: {
+      to: later ? toServer : toAgent(agent.name),
+      agent,
+      text: later
+        ? replyText(PENDING_LABELS.later, agent.name)
+        : replyText(answer, agent.name, answerEffect(result.open)),
+      sent: later ? null : answer,
+    },
+    contexts: [
+      ...answeredContexts(result, [{ n, answer }]),
+      ...discussionContexts(result.discussing),
+    ],
+  };
+}
+
+function spawnName(call: Call, review: Agent, n: number, kind: string): string {
+  const { carnet, session } = call;
+  const findings = carnet.findings.list(session, review.name);
+  const planned = findings.find(
+    (finding) =>
+      finding.decision === 'spawned' && finding.spawnKind === kind && finding.spawnedAgent === null,
+  );
+  if (planned?.spawnName) return planned.spawnName;
+  const taken = new Set([
+    ...carnet.agents.list(session).map((agent) => agent.name),
+    ...carnet.launchProposals.open(session).flatMap((proposal) => proposal.fields?.name ?? []),
+    ...findings.flatMap((finding) => finding.spawnName ?? []),
+  ]);
+  const subject = findings.find((finding) => finding.n === n)!.text;
+  return suggestAgentName(subject, carnet.kinds(), taken) ?? `${review.name}-${n}`;
+}
+
+function routeOf({ carnet, session }: Call, review: Agent, n: number, route: string) {
+  const view = findingsView(carnet, session, review.name);
+  return findingRows(view.open, view.all, view)
+    .find((finding) => finding.n === n)
+    ?.routeOptions.find((entry) => entry.route === route);
+}
+
+function findingDecision(call: Call, review: Agent, n: number): TriageInput {
+  const { carnet, session, chosen, text, item } = call;
+  if (chosen?.id === 'accept') {
+    const settled = carnet.discussions.settlement(session, item.thread!.id, 'accept');
+    if (settled.item === 'finding') return settled.decision;
+  }
+  if (chosen?.role === 'later') return { n, decision: 'deferred' };
+  if (chosen?.id === 'dismiss') return { n, decision: 'ignored', reason: DISMISSED_REASON };
+  if (chosen) {
+    const data = routeOf(call, review, n, chosen.id.slice('route:'.length));
+    if (!data) throw notOffered(item, chosen.label);
+    if (data.decision !== 'spawned') return { n, decision: data.decision };
+    const kind = data.kind!;
+    return { n, decision: 'spawned', agent: spawnName(call, review, n, kind), kind };
+  }
+  const target = review.target ? carnet.agents.get(session, review.target) : undefined;
+  const back = target && target.status !== 'closed' && routeOf(call, review, n, SEND_BACK);
+  return { n, decision: back ? 'sent' : 'fixed', reason: text! };
+}
+
+// A finding's line with nothing sent yet: what it decided leaves with its round.
+const isHeld = (line: StoredReplyLine) =>
+  line.state === 'sent' &&
+  line.sent === null &&
+  line.to.type !== 'session' &&
+  (line.item?.startsWith('finding:') ?? false);
+
+// The held line as it reads once its round is over, however it ended; undefined until then.
+function released(
+  carnet: Carnet,
+  session: string,
+  line: StoredReplyLine,
+): StoredReplyLine | undefined {
+  const [, id, n] = line.item!.split(':');
+  const review = carnet.agents.byId(Number(id));
+  if (!review) return line;
+  const findings = carnet.findings.list(session, review.name);
+  const own = findings.find((finding) => finding.n === Number(n));
+  const waits =
+    own?.decision === 'sent'
+      ? !own.deliveredAt
+      : findings.some((finding) => finding.decision === null || finding.decision === 'fix');
+  if (waits) return undefined;
+  const sent =
+    own?.decision === 'sent' && line.to.type === 'agent'
+      ? findingsSentMessage(
+          review.name,
+          findings.filter(
+            (finding) => finding.decision === 'sent' && finding.deliveredAt === own.deliveredAt,
+          ),
+        )
+      : undefined;
+  const text = line.text.endsWith(heldSuffix) ? line.text.slice(0, -heldSuffix.length) : undefined;
+  if (text === undefined && sent === undefined) return line;
+  return carnet.replies.update(line.id, { text, sent }) ?? line;
+}
+
+// The lines of a review's earlier findings stop saying they wait for the round.
+function settleRound(call: Call, review: Agent): StoredReplyLine[] {
+  return call.carnet.replies
+    .list(call.session)
+    .filter((line) => isHeld(line) && line.item!.startsWith(`finding:${review.id}:`))
+    .flatMap((line) => released(call.carnet, call.session, line) ?? []);
+}
+
+function findingReply(call: Call): Done {
+  const { carnet, session, chosen, text, host } = call;
+  const { agent: review, n } = subjectOf(call);
+  const threaded = threadText(call, review);
+  if (threaded) return threaded;
+  if (chosen?.role === 'discuss') return discuss(call, review, 'finding', n);
+  const decision = findingDecision(call, review, n);
+  const result = carnet.findings.decideAndClose(session, review.name, [decision]);
+  const fixes = launchFixes(carnet, session, result, [decision], host);
+  const waiting = result.outcome === 'pending';
+  const served = runsAgents(carnet, session);
+  // What leaves with the round; a dismissal or a deferral is settled at once.
+  const held = served && waiting && ['sent', 'spawned', 'promoted'].includes(decision.decision);
+  const target = review.target ? carnet.agents.get(session, review.target) : undefined;
+  const to =
+    served && decision.decision === 'sent' && target
+      ? toAgent(target.name)
+      : served && decision.decision === 'fixed'
+        ? toSession
+        : toServer;
+  const choice = chosen?.label ?? text!;
+  const delivered =
+    served && decision.decision === 'sent' && !waiting && target
+      ? findingsSentMessage(review.name, result.sent)
+      : undefined;
+  return {
+    line: {
+      to,
+      agent: to.type === 'agent' ? target : review,
+      text: replyText(
+        choice,
+        to.type === 'agent' ? to.name : to.type === 'session' ? SESSION_TARGET : review.name,
+        held ? WITH_THE_OTHERS : undefined,
+      ),
+      sent: held
+        ? null
+        : (delivered ?? (to.type === 'session' ? (fixes.inMain ?? null) : served ? text : null)),
+      open: to.type !== 'server' || held,
+    },
+    updated: waiting ? [] : settleRound(call, review),
+    effects: [...result.effects, ...fixes.effects],
+    contexts: [
+      ...triagedContexts(result),
+      ...discussionContexts(result.discussing),
+      ...fixes.contexts,
+    ],
+    toSession: fixes.inMain ? [{ text: fixes.inMain, label: fixes.inMainLabel! }] : [],
+  };
+}
+
+function agentReply(call: Call): Done {
+  const { carnet, session, chosen, text, item, input, host } = call;
+  const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
+  if (!agent) throw gone(item.id);
+  const { name } = agent;
+  const resumes = (effects: AgentEffect[], words: string): Done => ({
+    line: {
+      to: toAgent(name),
+      agent,
+      text: replyText(words, name, RESUMING),
+      sent: words,
+      open: true,
+    },
+    effects,
+  });
+  if (!chosen || (item.type === 'blocked' && chosen.id === 'next:resume' && text)) {
+    if (item.type === 'blocked') {
+      const step = carnet.agents.step(session, { name, step: 'answered', note: text });
+      return { ...resumes(step.effects, text!), contexts: [modifiedContext(step.agent, text!)] };
+    }
+    const result = carnet.agents.modify(session, name, text!);
+    return {
+      ...resumes(result.effects, text!),
+      contexts: [modifiedContext(result.agent, text!)],
+    };
+  }
+  const next = nextOptions(carnet, session, agent).find(
+    (entry) => nextOptionId(entry) === chosen.id,
+  );
+  if (!next) throw notOffered(item, chosen.label);
+  const { label: _label, recommended: _recommended, round: _round, ...pick } = next;
+  const given: NextPick = {
+    ...pick,
+    repo: input.fields?.repo,
+    mission: input.fields?.mission,
+  };
+  const result = carnet.agents.next(session, name, given, input.fields?.text ?? text, host);
+  if (result.open === 'promote') throw new RucherError('INVALID_INPUT', result.done);
+  const sent = result.toMain
+    ? result.toMain
+    : (result.effects.find((effect) => 'message' in effect) as { message?: string } | undefined)
+        ?.message;
+  const started = result.effects.some((effect) => effect.type !== 'close') || !!result.toMain;
+  const lineText =
+    next.type === 'apply'
+      ? applyingText(chosen.label, name)
+      : next.type === 'commit'
+        ? committingText(chosen.label, name)
+        : replyText(chosen.label, next.target ?? name);
+  return {
+    line: {
+      to: result.toMain ? toSession : started ? toAgent(next.target ?? name) : toServer,
+      agent: next.target ? (carnet.agents.get(session, next.target) ?? agent) : agent,
+      text: lineText,
+      sent: sent ?? (next.type === 'commit' ? commitMessage(name) : null),
+      open: started,
+    },
+    effects: result.effects,
+    contexts: result.contexts,
+    toSession: result.toMain ? [{ text: result.toMain, label: result.toMainLabel! }] : [],
+  };
+}
+
+function proposalReply(call: Call): Done {
+  const { carnet, session, chosen, text, item, host } = call;
+  const id = Number(item.id.split(':')[1]);
+  const { fields } = carnet.launchProposals.requireReady(session, id);
+  const { name } = fields!;
+  const line = (words: string): LineSpec => ({ to: toServer, text: replyText(words, name) });
+  if (!chosen) {
+    const sent = proposalText(id, name, text!);
+    return {
+      line: { to: toSession, text: replyText(text!, SESSION_TARGET), sent, open: true },
+      toSession: [{ text: sent, label: proposalLabel(id) }],
+    };
+  }
+  if (chosen.id === 'edit') return { line: null };
+  if (chosen.id === 'later') {
+    const later = carnet.launchProposals.putOff(session, id);
+    return { line: line(chosen.label), contexts: [proposalContext('later', later)] };
+  }
+  if (chosen.id === 'dismiss') {
+    const dismissed = carnet.launchProposals.dismiss(session, id);
+    return { line: line(chosen.label), contexts: [proposalContext('dismissed', dismissed)] };
+  }
+  const cold = fields!.mode === 'cold' || host.forkUnavailable !== null;
+  const result = carnet.agents.create(session, {
+    proposal: id,
+    name,
+    cold: cold || undefined,
+    fork: !cold && fields!.mode === 'fork' ? true : undefined,
+  });
+  return {
+    line: { ...line(chosen.label), agent: result.agent, to: toAgent(name), open: true },
+    effects: result.effects,
+    contexts: [launchedContext(result.agent, result.cold)],
+  };
+}
+
+function handle(call: Call): Done {
+  switch (call.item.type) {
+    case 'permission':
+    case 'session-question':
+      return permissionReply(call);
+    case 'question':
+      return answerReply(call);
+    case 'finding':
+      return findingReply(call);
+    case 'proposal':
+      return proposalReply(call);
+    default:
+      return agentReply(call);
+  }
+}
+
+/**
+ * Answers one waiting item with the gesture it calls for. What only the process running the
+ * session can do is handed back.
+ */
+export function reply(
+  carnet: Carnet,
+  session: string,
+  input: ReplyInput,
+  host: ReplyHost,
+): ReplyOutcome {
+  const items = pendingItems(carnet, session, host.permissions, host, host.acting);
+  const served = runsAgents(carnet, session);
+  const item = items.find((entry) => entry.id === input.item);
+  if (!item) throw gone(input.item);
+  const chosen =
+    input.option === undefined
+      ? undefined
+      : item.options.find((entry) => entry.id === input.option);
+  const refuse = (what: string) =>
+    served ? notOffered(item, what) : notServed(carnet, session, item, what);
+  if (input.option !== undefined && !chosen) throw refuse(`option ${input.option}`);
+  const text = input.text?.trim() || undefined;
+  if (!chosen && text !== undefined && item.freeText === null) throw refuse('text');
+  if (!chosen && text === undefined && !(input.answers && item.type === 'session-question')) {
+    throw new RucherError('INVALID_INPUT', 'A reply takes an option, a text or answers');
+  }
+  const done = handle({ carnet, session, item, chosen, text, input, host });
+  if (done.line?.agent) supersedeFailure(carnet, done.line.agent.id);
+  const line = done.line
+    ? carnet.replies.add(session, {
+        item: item.id,
+        job: done.line.agent?.job ?? item.job?.id ?? null,
+        agentId: done.line.agent?.id ?? null,
+        to: done.line.to,
+        text: done.line.text,
+        sent: done.line.sent ?? null,
+        state: done.line.open && served ? 'sent' : 'done',
+      })
+    : null;
+  return {
+    line,
+    updated: done.updated ?? [],
+    items,
+    thread: done.thread,
+    effects: served ? (done.effects ?? []) : [],
+    contexts: done.contexts ?? [],
+    toSession: done.toSession ?? [],
+    toThread: done.toThread,
+    permission: done.permission,
+  };
+}
+
+/** The open lines of a session whose round has left, or whose agent handed in, stopped or failed. */
+export function settleReplies(carnet: Carnet, session: string): StoredReplyLine[] {
+  return carnet.replies
+    .list(session)
+    .filter((line) => line.state === 'sent' && line.agentId !== null)
+    .flatMap((open) => {
+      const line = isHeld(open) ? released(carnet, session, open) : open;
+      const agent = line && carnet.agents.byId(line.agentId!);
+      if (!agent) return [];
+      // From its last writing: a line held for its round is rewritten when it leaves.
+      const since = agent.statusSince > line.updatedAt;
+      const state =
+        (agent.status === 'blocked' && since) || (agent.status === 'running' && didNot(agent))
+          ? 'failed'
+          : agent.status === 'closed' || (agent.status !== 'running' && since)
+            ? 'done'
+            : undefined;
+      if (state) return carnet.replies.update(line.id, { state }) ?? [];
+      return line.text === open.text && line.sent === open.sent ? [] : [line];
+    });
+}
+
+export interface DirectLine {
+  // The question of the agent it is about, by its number.
+  question?: number | undefined;
+  thread?: boolean | undefined;
+  // It answered that question, leaving this many open.
+  left?: number | undefined;
+  // A gesture: the line records it, and nothing is sent to the agent.
+  gesture?: boolean | undefined;
+}
+
+/** The line of words the supervisor sends an agent outside the waiting list. */
+export function directLine(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  text: string,
+  { question, thread, left, gesture }: DirectLine = {},
+): StoredReplyLine {
+  const agent = carnet.agents.require(session, name);
+  if (!gesture) supersedeFailure(carnet, agent.id);
+  return carnet.replies.add(session, {
+    item: question === undefined ? undefined : `question:${agent.id}:${question}`,
+    job: agent.job,
+    agentId: agent.id,
+    to: toAgent(name),
+    text: replyText(
+      text,
+      name,
+      thread ? IN_THREAD : left === undefined ? undefined : answerEffect(left),
+    ),
+    sent: gesture ? null : text,
+    state: gesture || left !== undefined ? 'done' : 'sent',
+  });
+}
+
+// The question is the agent's wording, unlike what answered it.
+export interface SupervisorWords {
+  sent: string;
+  question?: string | undefined;
+}
+
+/**
+ * What the supervisor sent an agent since it last handed in, marking the newest line as one the
+ * agent handed to the session.
+ */
+export function passedOn(
+  carnet: Carnet,
+  session: string,
+  name: string,
+): { line: string; replies: SupervisorWords[] } {
+  const agent = carnet.agents.require(session, name);
+  const lines = carnet.replies
+    .list(session)
+    .filter(
+      (entry): entry is StoredReplyLine & { sent: string } =>
+        entry.agentId === agent.id &&
+        entry.to.name === agent.name &&
+        !!entry.sent &&
+        entry.state !== 'failed' &&
+        (agent.doneAt === null || entry.at >= agent.doneAt || entry.state === 'sent'),
+    );
+  const newest = lines.at(-1);
+  if (!newest) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      `The supervisor sent ${name} no reply to pass on: put it in your report instead`,
+    );
+  }
+  const questions = carnet.questions.list(session, agent.name);
+  const replies = lines.map(({ item, sent }) => {
+    const n = Number(/^question:\d+:(\d+)$/.exec(item ?? '')?.[1]);
+    return { sent, question: questions.find((entry) => entry.n === n)?.text };
+  });
+  return { line: newest.id, replies };
+}

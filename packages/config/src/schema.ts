@@ -23,7 +23,6 @@ export const DECIDER_PROVIDERS = ['cloudflare', 'typesafe', 'openai', 'ollama'] 
 export { GESTURES };
 
 export const DECISION_USAGES = [
-  'permission',
   'launch',
   'routing',
   'question',
@@ -69,19 +68,10 @@ const autonomySchema = z.union([
   z.strictObject({
     profile: z.string().min(1).optional(),
     shadow: z.boolean().optional(),
+    permissions: z.enum(['default', 'auto']).optional(),
     supervisor: providerModel.optional(),
     gestures: z
-      .strictObject(
-        Object.fromEntries(
-          GESTURES.map((name) => [
-            name,
-            (name === 'permission'
-              ? z.union([gesture, z.record(z.string(), gesture)])
-              : gesture
-            ).optional(),
-          ]),
-        ),
-      )
+      .strictObject(Object.fromEntries(GESTURES.map((name) => [name, gesture.optional()])))
       .optional(),
     budget: z
       .strictObject({
@@ -150,6 +140,16 @@ const deliverSchema = z.union([
     }),
 ]);
 
+const ageThresholds = z.strictObject({
+  past: z.number().int().positive().optional(),
+  dormant: z.number().int().positive().optional(),
+  archived: z.number().int().positive().optional(),
+});
+const ageSchema = z.strictObject({
+  named: ageThresholds.optional(),
+  tmp: ageThresholds.optional(),
+});
+
 export const configSchema = z.strictObject({
   run: z
     .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
@@ -170,7 +170,15 @@ export const configSchema = z.strictObject({
         .optional(),
     })
     .optional(),
-  context: z.strictObject({ coldAbove: count.optional() }).optional(),
+  context: z
+    .strictObject({
+      coldAbove: count.optional(),
+      // A share of the harness's effective compaction threshold, in percent.
+      compactAbove: z.number().int().min(1).max(100).optional(),
+      // Claude Code refuses an auto-compact window under 100k.
+      compactAt: count.pipe(z.number().min(100_000)).optional(),
+    })
+    .optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),
@@ -178,6 +186,7 @@ export const configSchema = z.strictObject({
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
   // 0 keeps the server up.
   server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),
+  sessions: z.strictObject({ age: ageSchema.optional() }).optional(),
 });
 
 type PairInput = z.input<typeof pairSchema>;
@@ -210,8 +219,41 @@ function issueText(issue: z.core.$ZodIssue): string {
   return path ? `${path}: ${issue.message}` : issue.message;
 }
 
+// Tool permissions belong to the harness: these keys are dropped on load, with a warning.
+export const OBSOLETE_KEYS = ['autonomy.gestures.permission', 'decide.decisions.permission'];
+
+function nested(value: unknown, path: readonly string[]): boolean {
+  let at = value;
+  for (const key of path) {
+    if (at === null || typeof at !== 'object' || !(key in at)) return false;
+    at = (at as Record<string, unknown>)[key];
+  }
+  return true;
+}
+
+export function obsoleteKeys(value: unknown): string[] {
+  return OBSOLETE_KEYS.filter((key) => nested(value, key.split('.')));
+}
+
+export function obsoleteMessage(origin: string, key: string): string {
+  return `${origin}: ${key} is obsolete: tool permissions belong to the harness (autonomy.permissions)`;
+}
+
+function withoutObsolete(value: unknown): unknown {
+  const found = obsoleteKeys(value);
+  if (!found.length) return value;
+  const copy = structuredClone(value) as Record<string, unknown>;
+  for (const key of found) {
+    const path = key.split('.');
+    let at = copy;
+    for (const part of path.slice(0, -1)) at = at[part] as Record<string, unknown>;
+    delete at[path.at(-1)!];
+  }
+  return copy;
+}
+
 export function parseConfig(value: unknown, origin: string): Source {
-  const result = configSchema.safeParse(value);
+  const result = configSchema.safeParse(withoutObsolete(value));
   if (!result.success) {
     throw new RucherError(
       'CONFIG_INVALID',
@@ -229,7 +271,6 @@ export function isLeaf(path: readonly string[]): boolean {
     key === 'run.default' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 && path[0] === 'run' && path[1] !== 'default' && path[1] !== 'kinds') ||
-    key === 'autonomy.gestures.permission' ||
     (path.length === 3 && key.startsWith('deliver.kinds.'))
   );
 }

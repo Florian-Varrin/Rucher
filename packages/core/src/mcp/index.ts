@@ -6,6 +6,7 @@ export {
 } from './session.ts';
 export {
   INTERACTIVE_ONLY,
+  SERVER_ONLY,
   type ToolDefinition,
   type ToolOutput,
   TOOLS,

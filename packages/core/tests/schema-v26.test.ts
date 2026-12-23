@@ -59,7 +59,11 @@ test('v26 keeps a populated v25 database and puts discussions in the feed', () =
   expect(count(db, 'discussions')).toBe(1);
   expect(count(db, 'changes')).toBe(before);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(triggerNames(db)).toEqual(expect.arrayContaining([...CHANGE_TRIGGER_NAMES]));
+  expect(triggerNames(db)).toEqual(
+    expect.arrayContaining(
+      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs)_/.test(name)),
+    ),
+  );
 
   db.prepare(
     `INSERT INTO discussions (agent_id, item, n, opened_at) VALUES (?, 'finding', 2, ?)`,
@@ -94,5 +98,9 @@ test('a v24 database still migrates through v26', () => {
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(count(db, 'review_findings')).toBe(2);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(triggerNames(db)).toEqual(expect.arrayContaining([...CHANGE_TRIGGER_NAMES]));
+  expect(triggerNames(db)).toEqual(
+    expect.arrayContaining(
+      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs)_/.test(name)),
+    ),
+  );
 });

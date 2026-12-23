@@ -29,6 +29,7 @@ jobs:
       protocol: ${{ steps.detect.outputs.protocol }}
       carnet: ${{ steps.detect.outputs.carnet }}
       cli: ${{ steps.detect.outputs.cli }}
+      gui: ${{ steps.detect.outputs.gui }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -112,6 +113,7 @@ jobs:
       protocol_version: ${{ steps.version.outputs.protocol_version }}
       carnet_version: ${{ steps.version.outputs.carnet_version }}
       cli_version: ${{ steps.version.outputs.cli_version }}
+      gui_version: ${{ steps.version.outputs.gui_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -139,6 +141,7 @@ jobs:
           PROTOCOL_BUMPED: ${{ needs.detect-changes.outputs.protocol }}
           CARNET_BUMPED: ${{ needs.detect-changes.outputs.carnet }}
           CLI_BUMPED: ${{ needs.detect-changes.outputs.cli }}
+          GUI_BUMPED: ${{ needs.detect-changes.outputs.gui }}
         run: bash .github/scripts/version.sh
 
       - name: Upload bump patch
@@ -148,10 +151,89 @@ jobs:
           path: version-bump.patch
           retention-days: 7
 
+  build-deb:
+    name: Build the desktop .deb
+    runs-on: ubuntu-22.04
+    needs: [detect-changes, version]
+    if: needs.detect-changes.outputs.gui == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download bump patch
+        uses: actions/download-artifact@v8
+        with:
+          name: version-bump
+
+      - name: Apply the bump the release will commit
+        run: |
+          git apply --whitespace=nowarn version-bump.patch
+          rm -f version-bump.patch
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libxdo-dev librsvg2-dev build-essential file
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/gui/src-tauri -> target
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the .deb
+        run: pnpm --filter @rucher/gui desktop:deb
+
+      # dpkg reads a hyphen as the revision, so 0.7.0-beta.1 would sort above 0.7.0.
+      - name: Debian version sorts below the stable
+        env:
+          GUI_VERSION: ${{ needs.version.outputs.gui_version }}
+        run: |
+          set -euo pipefail
+          deb=$(ls packages/gui/src-tauri/target/release/bundle/deb/*.deb)
+          current=$(dpkg-deb -f "$deb" Version)
+          wanted=$(printf '%s' "$GUI_VERSION" | tr - '~')
+          if [ "$current" != "$wanted" ]; then
+            dir=$(mktemp -d)
+            dpkg-deb -R "$deb" "$dir"
+            sed -i "s/^Version: .*/Version: $wanted/" "$dir/DEBIAN/control"
+            dpkg-deb --root-owner-group -b "$dir" "$deb"
+          fi
+          dpkg-deb -f "$deb" Package Version
+          mv "$deb" "$(dirname "$deb")/rucher-desktop_${GUI_VERSION}_amd64.deb"
+
+      - name: Upload the .deb
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-deb
+          path: packages/gui/src-tauri/target/release/bundle/deb/*.deb
+          retention-days: 7
+
   commit-tag:
     name: Commit + tag
     runs-on: ubuntu-latest
-    needs: [detect-changes, version, verify]
+    needs: [detect-changes, version, verify, build-deb]
+    if: |
+      !cancelled() &&
+      needs.version.result == 'success' &&
+      needs.verify.result == 'success' &&
+      (needs.build-deb.result == 'success' || needs.build-deb.result == 'skipped')
     outputs:
       sha: ${{ steps.push.outputs.sha }}
     steps:
@@ -197,9 +279,11 @@ jobs:
           PROTOCOL_BUMPED: ${{ needs.detect-changes.outputs.protocol }}
           CARNET_BUMPED: ${{ needs.detect-changes.outputs.carnet }}
           CLI_BUMPED: ${{ needs.detect-changes.outputs.cli }}
+          GUI_BUMPED: ${{ needs.detect-changes.outputs.gui }}
           PROTOCOL_VERSION: ${{ needs.version.outputs.protocol_version }}
           CARNET_VERSION: ${{ needs.version.outputs.carnet_version }}
           CLI_VERSION: ${{ needs.version.outputs.cli_version }}
+          GUI_VERSION: ${{ needs.version.outputs.gui_version }}
         run: |
           set -euo pipefail
           git push origin HEAD:staging
@@ -212,6 +296,9 @@ jobs:
           fi
           if [ "$CLI_BUMPED" = "true" ]; then
             git tag "cli-v$CLI_VERSION"
+          fi
+          if [ "$GUI_BUMPED" = "true" ]; then
+            git tag "gui-v$GUI_VERSION"
           fi
           git push origin --tags
 
@@ -339,3 +426,38 @@ jobs:
       - name: Publish
         working-directory: packages/cli
         run: pnpm publish --tag beta --no-git-checks --access public
+
+  github-release:
+    name: GitHub release for the desktop app
+    needs: [detect-changes, version, commit-tag, build-deb]
+    if: |
+      !cancelled() &&
+      needs.detect-changes.outputs.gui == 'true' &&
+      needs.commit-tag.result == 'success' &&
+      needs.build-deb.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GUI_VERSION: ${{ needs.version.outputs.gui_version }}
+    steps:
+      - name: Checkout at commit-tag SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commit-tag.outputs.sha }}
+
+      - name: Download the .deb
+        uses: actions/download-artifact@v8
+        with:
+          name: desktop-deb
+
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          {
+            echo "Install with \`sudo apt install ./<file>.deb\`. Needs \`@rucher/cli\` on the PATH."
+            echo
+            awk -v v="$GUI_VERSION" '$0 == "## " v {found=1; next} /^## / {found=0} found' packages/gui/CHANGELOG.md
+          } > notes.md
+          gh release create "gui-v$GUI_VERSION" --verify-tag --title "Rucher desktop $GUI_VERSION" --notes-file notes.md --prerelease ./*.deb

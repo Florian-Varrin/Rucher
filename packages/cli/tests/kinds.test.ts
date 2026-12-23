@@ -58,7 +58,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
   const next = files.get('skills/next/SKILL.md') ?? '';
   expect(frontmatterOf(next).name).toBe('next');
   expect(next).toContain('`agent_report`');
-  expect(next).toContain('the first agent of "Waiting on you"');
+  expect(next).toContain('the first agent of "Waiting on supervisor"');
   expect(next).toContain('`Next:` steps');
   expect(next.length).toBeLessThan(1000);
 });
@@ -72,24 +72,43 @@ test('Config holds every next step and contract, generated from docs/actions and
     actions.map((action) => [action.name, Object.keys(action.parts)]),
   );
   expect(parts).toEqual({
-    apply: ['ask', 'option', 'steps', 'now', 'commit'],
-    blocked: ['blocked'],
+    apply: [
+      'ask',
+      'nothing',
+      'resume',
+      'resume_server',
+      'option',
+      'steps',
+      'steps_server',
+      'now',
+      'commit',
+    ],
+    blocked: ['blocked', 'blocked_server'],
     close: ['option'],
     deliver: ['keep', 'option', 'commit', 'steps', 'push', 'pr'],
     discuss: ['discuss'],
     inject: ['option', 'steps', 'route'],
-    later: ['option'],
-    modify: ['option'],
+    later: ['option', 'after'],
+    modify: ['option', 'option_server'],
     more: ['option', 'page'],
     plan: ['ask'],
-    promote: ['option', 'workflow'],
+    promote: ['option', 'option_server', 'workflow', 'workflow_server', 'route'],
     question: ['questions'],
     read: ['ask'],
-    'resume-source': ['option', 'route'],
-    spawn: ['option', 'route', 'workflow'],
-    triage: ['triage', 'decide', 'route', 'after'],
+    'resume-source': ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
+    spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
+    triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],
-    workflow: ['alternatives', 'worktree', 'ask', 'back', 'waiting', 'next'],
+    workflow: [
+      'alternatives',
+      'worktree',
+      'worktree_server',
+      'ask',
+      'back',
+      'back_server',
+      'waiting',
+      'next',
+    ],
   });
   const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};
   expect(triage.decide).toContain('**Pass 1, what:**');

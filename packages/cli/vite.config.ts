@@ -9,6 +9,7 @@ export default defineConfig({
     noExternal: [/^@rucher\/(?!(?:protocol|carnet)(?:\/|$))/],
   },
   test: {
+    globalSetup: ['../system/tests/temp-root.ts'],
     setupFiles: ['tests/setup.ts'],
   },
 });

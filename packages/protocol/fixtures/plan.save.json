@@ -1,0 +1,21 @@
+{
+  "method": "plan.save",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 75,
+    "method": "plan.save",
+    "params": {
+      "session": "cache",
+      "agent": "redis-plan",
+      "content": "# Plan\n\n1. Add the client.\n",
+      "base": 2
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 75,
+    "result": {
+      "version": 3
+    }
+  }
+}

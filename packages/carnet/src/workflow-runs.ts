@@ -1,10 +1,13 @@
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   RucherError,
   stepTransition,
   type WorkflowDefinition,
   WorkflowDefinitionSchema,
 } from '@rucher/protocol';
+import type { Agent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
+import { requireOpenJob } from './jobs.ts';
 
 // running: its current agent works or waits for its gesture; looping: a loop step sent work back
 // and waits for the source to finish; done: its last step closed; left: it stopped before.
@@ -21,6 +24,7 @@ export interface WorkflowRun {
   // Rounds of the current step's loop already sent back.
   reviewRounds: number;
   status: RunStatus;
+  job: number | null;
   startedAt: string;
   updatedAt: string;
 }
@@ -34,6 +38,7 @@ interface RunRow {
   agent_id: number | null;
   review_rounds: number;
   status: RunStatus;
+  job: number | null;
   started_at: string;
   updated_at: string;
 }
@@ -48,6 +53,7 @@ function toRun(row: RunRow): WorkflowRun {
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     reviewRounds: Number(row.review_rounds),
     status: row.status,
+    job: row.job === null ? null : Number(row.job),
     startedAt: row.started_at,
     updatedAt: row.updated_at,
   };
@@ -57,19 +63,45 @@ export function isOpenRun(run: Pick<WorkflowRun, 'status'>): boolean {
   return run.status === 'running' || run.status === 'looping';
 }
 
+/**
+ * Target name → the open agent that holds it: the one a run's loop step is on. The hold lasts for
+ * every round, until the run moves on, ends, or that agent closes.
+ */
+export function loopHolds(
+  agents: readonly Agent[],
+  runs: readonly WorkflowRun[],
+): Map<string, Agent> {
+  const held = new Map<string, Agent>();
+  for (const run of runs) {
+    if (!isOpenRun(run) || !run.workflow.steps[run.stepIndex]?.loop) continue;
+    const looper = agents.find(
+      (agent) =>
+        agent.id === run.agentId &&
+        agent.workflowRun === run.id &&
+        agent.stepIndex === run.stepIndex &&
+        agent.status !== 'closed',
+    );
+    const target = looper?.target && agents.find((agent) => agent.name === looper.target);
+    if (looper && target && target.status !== 'closed') held.set(target.name, looper);
+  }
+  return held;
+}
+
 export function createRun(
   ctx: Ctx,
   session: string,
   workflow: WorkflowDefinition,
   stepIndex: number,
+  job?: number,
 ): WorkflowRun {
+  if (job !== undefined) requireOpenJob(ctx, session, job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
-      `INSERT INTO workflow_runs (session, name, snapshot, step_index, status, started_at, updated_at)
-       VALUES (?, ?, ?, ?, 'running', ?, ?)`,
+      `INSERT INTO workflow_runs (session, name, snapshot, step_index, status, job, started_at, updated_at)
+       VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
     )
-    .run(session, workflow.name, JSON.stringify(workflow), stepIndex, at, at);
+    .run(session, workflow.name, JSON.stringify(workflow), stepIndex, job ?? null, at, at);
   return requireRun(ctx, Number(result.lastInsertRowid));
 }
 
@@ -117,6 +149,19 @@ export function setRunStatus(
     )
     .run(status, reviewRounds ?? null, nowIso(ctx), id);
   return requireRun(ctx, id);
+}
+
+// `where` is a constant SQL clause on agents: the runs their current agent is one of stop.
+export function leaveRunsOf(
+  db: DatabaseSync,
+  where: string,
+  params: SQLInputValue[],
+  at: string,
+): void {
+  db.prepare(
+    `UPDATE workflow_runs SET status = 'left', updated_at = ?
+     WHERE status IN ('running', 'looping') AND agent_id IN (SELECT id FROM agents WHERE ${where})`,
+  ).run(at, ...params);
 }
 
 /**

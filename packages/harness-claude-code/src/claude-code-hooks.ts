@@ -53,6 +53,12 @@ function ownTaskDescription(data: Record<string, unknown>, agentId: string): str
   return own ? text(own, 'description') : undefined;
 }
 
+function effortLevel(value: unknown): string | undefined {
+  return typeof value === 'object' && value !== null
+    ? text(value as Record<string, unknown>, 'level')
+    : undefined;
+}
+
 const PROMPT_LINE_BYTES = 64 * 1024;
 
 // The stop payload names the subagent transcript; earlier hooks only give the main one, beside which
@@ -128,6 +134,7 @@ export const claudeCodeHooks: HarnessHooks = {
       cwd: text(data, 'cwd'),
       source: text(data, 'source'),
       session_title: text(data, 'session_title'),
+      model: text(data, 'model'),
     };
   },
   parseStopPayload(json): HarnessStopPayload {
@@ -159,6 +166,7 @@ export const claudeCodeHooks: HarnessHooks = {
       cwd: text(data, 'cwd'),
       description: ownTaskDescription(data, agentId),
       agent_transcript_path: text(data, 'agent_transcript_path'),
+      stop_hook_active: data.stop_hook_active === true,
       transcript_path: text(data, 'transcript_path'),
     };
   },
@@ -191,6 +199,9 @@ export const claudeCodeHooks: HarnessHooks = {
       command: text(toolInput, 'command'),
       subagent_type: text(toolInput, 'subagent_type'),
       launched_names: launchedNames(toolInput),
+      effort: effortLevel(data.effort),
+      launch_model: text(toolInput, 'model'),
+      launch_effort: text(toolInput, 'effort'),
     };
   },
   subagentInheritsContext(payload) {

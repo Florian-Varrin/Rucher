@@ -1,7 +1,17 @@
 import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
-import { type Carnet, INSTRUCTIONS, openCarnet, type OpenCarnetOptions } from '@rucher/core';
+import {
+  type AgentRuntime,
+  applyEffects,
+  gestureFailure,
+  type Carnet,
+  INSTRUCTIONS,
+  openCarnet,
+  type OpenCarnetOptions,
+  runtimeFailure,
+  SERVER_INSTRUCTIONS,
+} from '@rucher/core';
 import * as z from 'zod/v4';
 import {
   createSessionResolver,
@@ -13,11 +23,15 @@ import { toolsFor } from '@rucher/core';
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
 
+const GESTURES: ReadonlySet<string> = new Set(['interrupt', 'compact', 'pass-on']);
+
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
   // Which tools it exposes; interactive by default.
   mode?: Mode | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
+  // Carries out what a tool's write asks of the agents a server session runs.
+  runtime?: AgentRuntime | undefined;
 }
 
 type JsonSchema = Record<string, unknown>;
@@ -76,18 +90,19 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     resolver ??= createSessionResolver({ ...options, carnet });
     return { carnet, resolver };
   };
+  const mode = options.mode ?? 'interactive';
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: INSTRUCTIONS },
+    { instructions: mode === 'server' ? SERVER_INSTRUCTIONS : INSTRUCTIONS },
   );
-  for (const tool of toolsFor(options.mode ?? 'interactive')) {
+  for (const tool of toolsFor(mode)) {
     const validating = takesSession(tool.schema)
       ? tool.schema
       : tool.schema.extend({ session: z.unknown().optional() });
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
-      (args: Record<string, unknown>): CallToolResult => {
+      async (args: Record<string, unknown>): Promise<CallToolResult> => {
         try {
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
@@ -107,9 +122,26 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
               return undefined;
             }
           };
-          const out = tool.run(carnet, sessionId, args, currentId);
+          if (tool.readsResources && options.runtime?.refreshResources) {
+            const agent = carnet.agents.get(sessionId, String(args.name));
+            if (agent) await options.runtime.refreshResources(agent.id);
+          }
+          const out = tool.run(carnet, sessionId, args, currentId, options.runtime);
           if (write) options.afterTool?.(carnet, sessionId);
-          return { content: [{ type: 'text', text: out.text }] };
+          let text = out.text;
+          if (out.effects?.length && options.runtime) {
+            // The write is done: an error here would tell the model it was not.
+            try {
+              await applyEffects(options.runtime, out.effects);
+            } catch (error) {
+              const { message } = error as Error;
+              // These save nothing: their answer is the failure alone.
+              if (out.effects.every(({ type }) => GESTURES.has(type))) {
+                text = gestureFailure(message);
+              } else text += `\n${runtimeFailure(message)}`;
+            }
+          }
+          return { content: [{ type: 'text', text }] };
         } catch (error) {
           if (error instanceof RucherError) return errorResult(error);
           throw error;

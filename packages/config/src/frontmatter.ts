@@ -1,4 +1,4 @@
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 
 export interface Frontmatter {
   meta: Record<string, unknown>;
@@ -24,4 +24,9 @@ export function parseFrontmatter(text: string): Frontmatter {
     throw new Error('invalid frontmatter: expected keys, not a single value or a list');
   }
   return { meta: meta as Record<string, unknown>, body: text.slice(match[0].length) };
+}
+
+export function formatFrontmatter(meta: Record<string, unknown>, body: string): string {
+  const text = body.trim();
+  return `---\n${stringify(meta).trimEnd()}\n---\n${text ? `\n${text}\n` : ''}`;
 }

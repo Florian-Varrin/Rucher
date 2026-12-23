@@ -1,26 +1,18 @@
-export const AGENT_STATUSES = [
-  'running',
-  'discussing',
-  'answer',
-  'review',
-  'apply',
-  'test',
-  'blocked',
-  'closed',
-] as const;
+import {
+  AGENT_STATUSES,
+  type AgentStatus,
+  OPEN_AGENT_STATUSES,
+  USER_ACTION_STATUSES,
+  type UserActionStatus,
+} from '@rucher/protocol';
 
-export type AgentStatus = (typeof AGENT_STATUSES)[number];
-
-export const USER_ACTION_STATUSES = [
-  'discussing',
-  'answer',
-  'review',
-  'apply',
-  'test',
-  'blocked',
-] as const;
-
-export type UserActionStatus = (typeof USER_ACTION_STATUSES)[number];
+export {
+  AGENT_STATUSES,
+  type AgentStatus,
+  OPEN_AGENT_STATUSES,
+  USER_ACTION_STATUSES,
+  type UserActionStatus,
+};
 
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);
@@ -34,5 +26,3 @@ export interface KindInUse {
   name: string;
   abbr: string;
 }
-
-export const OPEN_AGENT_STATUSES = ['running', ...USER_ACTION_STATUSES] as const;

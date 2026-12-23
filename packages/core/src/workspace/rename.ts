@@ -19,7 +19,7 @@ import {
   type WorkspaceRowCounts,
 } from '@rucher/carnet';
 import { writeBackup } from './backup.ts';
-import { moveWithTrees, treeHolders, type TreeMove } from './git-trees.ts';
+import { moveWithTrees, treeHolders, type TreeMove } from '../code/git-trees.ts';
 import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
   isWorkspaceName,

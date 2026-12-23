@@ -3,6 +3,7 @@ import {
   formatClock,
   renderAgentLine,
   renderMainLine,
+  WAITING_HEADER,
   type SearchHit,
   type SearchResults,
   type Session,
@@ -82,6 +83,12 @@ function highlight(snippet: string, colors: Paint, io: Io): string {
   );
 }
 
+// Ages count the active days of this workspace only.
+function ageOf(carnet: Carnet, session: Session): string {
+  if (session.workspace !== carnet.workspace?.name) return '';
+  return carnet.sessions.states([session]).get(session.id)?.age ?? '';
+}
+
 function renderMatch(carnet: Carnet, match: SessionMatch, io: Io, all: boolean): string {
   const colors = paint(io);
   const { session } = match;
@@ -89,7 +96,12 @@ function renderMatch(carnet: Carnet, match: SessionMatch, io: Io, all: boolean):
   const head = [
     colors.bold(sessionReference(session)),
     colors.dim(
-      [session.kind, session.status, day(session.lastActiveAt), all ? session.workspace : '']
+      [
+        session.kind,
+        ageOf(carnet, session),
+        day(session.lastActiveAt),
+        all ? session.workspace : '',
+      ]
         .filter(Boolean)
         .join(' · '),
     ),
@@ -97,7 +109,9 @@ function renderMatch(carnet: Carnet, match: SessionMatch, io: Io, all: boolean):
   const lines = [head, `  Main: ${summary.main}`];
   if (summary.waitingCount > 0) {
     const more = summary.waitingCount - summary.waiting.length;
-    lines.push(`  Waiting on you: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`);
+    lines.push(
+      `  ${WAITING_HEADER}: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`,
+    );
   }
   if (summary.events.length > 0) lines.push(`  Last: ${summary.events.join(' · ')}`);
   for (const hit of match.hits) {
@@ -117,7 +131,7 @@ function jsonResults(carnet: Carnet, results: SearchResults, pending: boolean): 
       name: match.session.name,
       workspace: match.session.workspace,
       kind: match.session.kind,
-      status: match.session.status,
+      age: ageOf(carnet, match.session) || null,
       lastActiveAt: match.session.lastActiveAt,
       score: match.score,
       partial: match.partial,

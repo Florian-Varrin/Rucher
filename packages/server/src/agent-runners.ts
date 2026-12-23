@@ -1,0 +1,1057 @@
+import { randomUUID } from 'node:crypto';
+import {
+  type Agent,
+  agentFence,
+  type Carnet,
+  type CarnetStore,
+  type AgentLiveResources,
+  contextSettings,
+  type Discussion,
+  endedContext,
+  prepareAgentStart,
+  type Session,
+  sessionFiles,
+  type TranscriptUsage,
+} from '@rucher/core';
+import {
+  type ContextGauge,
+  type ContextGaugeView,
+  ERROR_CODES,
+  type Harness,
+  isEffort,
+  ProtocolError,
+  RucherError,
+  type Runner,
+  type RunnerEvent,
+  type RunnerInfo,
+  type RunnerInput,
+  type StartOpts,
+} from '@rucher/protocol';
+import {
+  type CompactionState,
+  type Emit,
+  forwardCompaction,
+  forwardStream,
+  gaugeView,
+  harnessPermissionMode,
+  type Permissions,
+  setCompacting,
+} from './runner-events.ts';
+import { imageCount, type Outbox, shownText } from './outbox.ts';
+import type { HistoryReader } from './history.ts';
+import type { Tokens } from './tokens.ts';
+
+export const STOPPED_BY_RESTART = 'stopped: server restarted';
+const STOPPED_BY_CLOSE = 'stopped: session closed';
+const NOTE_LIMIT = 60;
+
+interface AgentLive extends CompactionState {
+  // The mode asked of the harness; the one it runs comes with its first run event.
+  permissionMode: string;
+  session: string;
+  id: number;
+  name: string;
+  runner: Runner;
+  token: string;
+  activity: RunnerInfo['activity'];
+  since: string;
+  usage: TranscriptUsage | undefined;
+  // The turn in progress, until its usage event.
+  turnTokens?: number | undefined;
+  // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
+  goesOn: boolean;
+  context?: ContextGaugeView;
+  closing?: Promise<void>;
+  // A new conversation that has received nothing: there is none to resume.
+  unsent: boolean;
+  // Until the first messages are sent, so none overtakes the brief.
+  briefing?: { done: Promise<void>; settle: () => void } | undefined;
+}
+
+/** The main as the server sees it: mid-turn, and whether it has a conversation to fork. */
+export interface MainState {
+  working: boolean;
+  conversed: boolean;
+}
+
+interface SendOptions {
+  // A text of the server's own.
+  silent?: boolean;
+  // Read after something else; worked out when it is sent if absent.
+  waits?: boolean | undefined;
+}
+
+export interface AgentRunnersOptions {
+  store: CarnetStore;
+  harness: Harness;
+  tokens: Tokens;
+  mcpUrl: () => string;
+  emit: Emit;
+  permissions: Permissions;
+  outbox: Outbox;
+  changed: () => void;
+  log: (line: string) => void;
+  main: (session: Session) => MainState;
+  closing: (session: string) => boolean;
+  openMain: (session: Session) => void;
+  history: HistoryReader;
+  env: NodeJS.ProcessEnv;
+  closeTimeoutMs?: number | undefined;
+}
+
+type How = 'fork' | 'cold' | 'resume';
+
+function addUsage(
+  total: TranscriptUsage | undefined,
+  event: Extract<RunnerEvent, { type: 'usage' }>,
+): TranscriptUsage {
+  const context = event.inputTokens + (event.cacheReadTokens ?? 0);
+  return {
+    turns: (total?.turns ?? 0) + 1,
+    input: (total?.input ?? 0) + event.inputTokens,
+    cacheRead: (total?.cacheRead ?? 0) + (event.cacheReadTokens ?? 0),
+    cacheCreation: total?.cacheCreation ?? 0,
+    output: (total?.output ?? 0) + event.outputTokens,
+    firstContext: total?.firstContext ?? context,
+    lastContext: context,
+  };
+}
+
+function shortNote(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > NOTE_LIMIT ? `${line.slice(0, NOTE_LIMIT - 1)}…` : line;
+}
+
+/**
+ * Agents a runner no longer runs wait for a gesture to resume them: a pending end is published,
+ * else the note says why they stopped.
+ */
+export function stopRunningAgents(carnet: Carnet, session: string, note: string): Agent[] {
+  const ended: Agent[] = [];
+  for (const agent of carnet.agents.list(session)) {
+    if (agent.pendingStatus) {
+      const after = carnet.agents.turnEnded(agent.id);
+      if (after) ended.push(after);
+    } else if (agent.status !== 'running') continue;
+    else carnet.agents.moveStatus(agent.id, 'running', note);
+    // A restart keeps deferred: the next resume starts the fork, since the main is idle.
+    if (agent.deferred && note !== STOPPED_BY_RESTART) carnet.agents.setDeferred(agent.id, false);
+  }
+  return ended;
+}
+
+// The agents of the sessions this server drives: one runner per agent while it works.
+export class AgentRunners {
+  private readonly live = new Map<number, AgentLive>();
+  // Forks launched while their main was in a turn: they start from the whole turn once it ends.
+  // The deferred flag is on the agent row; the waiting messages stay in memory.
+  private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
+  // The thread an agent's turn answers, until that turn ends.
+  private readonly threads = new Map<number, number>();
+  // Wakes held while that turn runs, so they do not join it. In memory only.
+  private readonly held = new Map<number, { session: string; messages: string[] }>();
+  private readonly delivering = new Set<number>();
+  private readonly starting = new Map<number, Promise<void>>();
+  private readonly closingSessions = new Map<string, Promise<void>>();
+  // Outlives the runner; null when the transcript had none.
+  private readonly lastTokens = new Map<number, number | null>();
+  private readonly lastEffort = new Map<number, string>();
+
+  constructor(private readonly options: AgentRunnersOptions) {}
+
+  get size(): number {
+    return this.live.size;
+  }
+
+  get busy(): number {
+    return [...this.live.values()].filter((live) => live.activity === 'working').length;
+  }
+
+  info(): RunnerInfo[] {
+    return [...this.live.values()].map((live) => ({
+      session: live.session,
+      agent: live.name,
+      harness: this.options.harness.id,
+      activity: live.activity,
+      permissions: this.options.permissions.of(live.session, live.name),
+      ...(live.context ? { context: live.context } : {}),
+      compact:
+        this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
+      images: this.options.harness.capabilities.images,
+      ...(live.compacting ? { compacting: true } : {}),
+    }));
+  }
+
+  resources(id: number): AgentLiveResources | undefined {
+    const live = this.live.get(id);
+    if (!live) return undefined;
+    const done = live.usage && live.usage.input + live.usage.output;
+    return {
+      tokens: live.turnTokens ? (done ?? 0) + live.turnTokens : done,
+      context: live.context,
+    };
+  }
+
+  /** The effort it was last seen running at. */
+  effort(id: number): string | undefined {
+    return this.lastEffort.get(id);
+  }
+
+  /** The context it last held, its runner stopped or not; its transcript is read once. */
+  contextTokens(id: number): number | undefined {
+    const live = this.live.get(id)?.context;
+    if (live) return live.tokens;
+    let known = this.lastTokens.get(id);
+    if (known === undefined) {
+      try {
+        const { carnet, agent } = this.locate(id);
+        // Not kept: the conversation it has yet to open may hold one.
+        if (!agent.harnessRef) return undefined;
+        known = this.transcriptTokens(carnet, agent, agent.harnessRef) ?? null;
+      } catch (error) {
+        this.options.log(`agent ${id} context not read: ${(error as Error).message}`);
+        known = null;
+      }
+      this.lastTokens.set(id, known);
+    }
+    return known ?? undefined;
+  }
+
+  private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
+    const main = carnet.sessions.require(agent.session);
+    const files = sessionFiles(main);
+    const transcript = files
+      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
+      .find((path) => path.endsWith('.jsonl'));
+    return transcript ? files?.lastContext?.(transcript) : undefined;
+  }
+
+  /** Reads its runner now: between turns' ends, nothing else updates its resources. */
+  async refresh(id: number): Promise<void> {
+    const live = this.live.get(id);
+    if (!live?.runner.readUsage || live.closing) return;
+    try {
+      const usage = await live.runner.readUsage();
+      if (this.live.get(id) !== live) return;
+      live.turnTokens = usage.turnTokens;
+      if (usage.context) this.setContext(this.locate(id).carnet, live, usage.context);
+    } catch (error) {
+      this.options.log(`agent ${live.name} usage not read: ${(error as Error).message}`);
+    }
+  }
+
+  private setContext(carnet: Carnet, live: AgentLive, gauge: ContextGauge): void {
+    live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+    this.lastTokens.set(live.id, live.context.tokens);
+    this.options.emit('context', { session: live.session, agent: live.name, ...live.context });
+  }
+
+  isLive(id: number): boolean {
+    return this.live.has(id);
+  }
+
+  runner(id: number): Runner | undefined {
+    const live = this.live.get(id);
+    return live?.closing ? undefined : live?.runner;
+  }
+
+  // The agents of a session a runner works for now: `@all` reaches them.
+  working(session: string): number[] {
+    return [...this.live.values()]
+      .filter((live) => live.session === session && !live.closing)
+      .map((live) => live.id);
+  }
+
+  private locate(id: number): { carnet: Carnet; agent: Agent } {
+    const found = this.options.store.workspace(null).agents.byId(id);
+    if (!found) throw new RucherError('AGENT_NOT_FOUND', `No agent ${id}`);
+    const carnet = this.options.store.forSession(found.session);
+    return { carnet, agent: carnet.agents.byId(id) ?? found };
+  }
+
+  private canFork(main: Session): boolean {
+    const { harness } = this.options;
+    return harness.capabilities.fork && !!harness.fork && this.options.main(main).conversed;
+  }
+
+  // A gesture's effect never fails the gesture: the write is done, the agent's note tells why
+  // nothing runs it.
+  private async guarded(id: number, failure: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (error) {
+      const message = (error as Error).message;
+      this.options.log(`agent ${id} ${failure}: ${message}`);
+      try {
+        const { carnet, agent } = this.locate(id);
+        if (agent.status === 'running') {
+          carnet.agents.moveStatus(id, 'running', shortNote(`${failure}: ${message}`));
+          this.options.changed();
+        }
+      } catch (note) {
+        this.options.log(`agent ${id} note not set: ${(note as Error).message}`);
+      }
+    }
+  }
+
+  launch(id: number): Promise<void> {
+    return this.guarded(id, 'did not start', async () => {
+      const { carnet, agent } = this.locate(id);
+      if (agent.status === 'closed' || this.live.has(id) || this.deferred.has(id)) return;
+      await this.begin(carnet, agent, []);
+    });
+  }
+
+  private refuseClosing(carnet: Carnet, agent: Agent): void {
+    if (!this.closingSessions.has(agent.session) && !this.options.closing(agent.session)) return;
+    const { name, id } = carnet.sessions.require(agent.session);
+    throw new ProtocolError(
+      ERROR_CODES.INVALID_PARAMS,
+      `Session ${name ?? id} is closing: session.resume once it is closed`,
+    );
+  }
+
+  // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
+  private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
+    this.refuseClosing(carnet, agent);
+    const main = carnet.sessions.require(agent.session);
+    const fork = agent.context !== 'cold' && this.canFork(main);
+    if (fork && this.options.main(main).working) {
+      this.deferred.set(agent.id, { session: agent.session, messages });
+      carnet.agents.setDeferred(agent.id, true);
+      this.options.log(`agent ${agent.name} starts when the main's turn ends`);
+      return;
+    }
+    if (agent.deferred) carnet.agents.setDeferred(agent.id, false);
+    await this.start(carnet, agent, main, fork ? 'fork' : 'cold', messages);
+  }
+
+  /** After a restart, a deferred fork starts when its session is opened: the main is idle. */
+  resumeDeferred(session: string): void {
+    const carnet = this.options.store.forSession(session);
+    for (const agent of carnet.agents.list(session)) {
+      if (agent.status === 'running' && agent.deferred) void this.launch(agent.id);
+    }
+  }
+
+  /** The main's turn ended, or its runner stopped: the forks waiting for it start. */
+  mainIdle(session: string): void {
+    for (const [id, waiting] of this.deferred) {
+      if (waiting.session !== session) continue;
+      this.deferred.delete(id);
+      void this.guarded(id, 'did not start', async () => {
+        const { carnet, agent } = this.locate(id);
+        if (agent.status === 'closed') return;
+        try {
+          await this.begin(carnet, agent, waiting.messages);
+        } catch (error) {
+          this.options.outbox.stopped({ session, agent: agent.name });
+          throw error;
+        }
+      });
+    }
+  }
+
+  private async start(
+    carnet: Carnet,
+    agent: Agent,
+    main: Session,
+    how: How,
+    messages: readonly RunnerInput[],
+  ): Promise<void> {
+    const { harness, tokens } = this.options;
+    if (agent.harness && agent.harness !== harness.id) {
+      throw new RucherError(
+        'HARNESS_UNAVAILABLE',
+        `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
+      );
+    }
+    this.options.openMain(main);
+    const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
+    const prepared = prepareAgentStart(carnet, agent, main, { cold });
+    const token = tokens.mint({ session: agent.session, agent: agent.id });
+    const effort = isEffort(agent.effort) ? agent.effort : undefined;
+    this.lastEffort.delete(agent.id);
+    const sessionId = how === 'resume' ? undefined : randomUUID();
+    const { compactAt } = contextSettings(carnet);
+    const opts: StartOpts = {
+      cwd: prepared.cwd,
+      dirs: prepared.dirs,
+      ...(agent.model ? { model: agent.model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      systemAppend: prepared.systemAppend,
+      env: {
+        RUCHER_SESSION_ID: agent.session,
+        ...(main.name ? { RUCHER_SESSION_NAME: main.name } : {}),
+      },
+      agent: { session: agent.session, id: agent.id },
+      mcp: { url: this.options.mcpUrl(), token },
+      access: prepared.access,
+      roots: prepared.roots,
+      permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
+      ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
+    };
+    let runner: Runner;
+    try {
+      if (how === 'resume') runner = harness.resume(agent.harnessRef ?? '', opts);
+      else if (how === 'fork') runner = harness.fork!(prepared.forkOf ?? main.id, opts);
+      else runner = harness.start(opts);
+    } catch (error) {
+      tokens.revoke(token);
+      throw error;
+    }
+    // Known before its first message, so its agent_done waits for the end of its turn.
+    if (sessionId) carnet.agents.setHarnessRef(agent.id, sessionId);
+    const live: AgentLive = {
+      permissionMode: opts.permissionMode,
+      session: agent.session,
+      id: agent.id,
+      name: agent.name,
+      runner,
+      token,
+      activity: 'idle',
+      since: new Date().toISOString(),
+      usage: undefined,
+      unsent: sessionId !== undefined,
+      goesOn: false,
+    };
+    let settle!: () => void;
+    const done = new Promise<void>((resolve) => (settle = resolve));
+    live.briefing = { done, settle };
+    this.live.set(agent.id, live);
+    void runner.harnessRef.then(
+      (ref) => {
+        if (ref !== (sessionId ?? agent.harnessRef) && this.live.get(agent.id) === live) {
+          carnet.agents.setHarnessRef(agent.id, ref);
+        }
+      },
+      () => undefined,
+    );
+    void this.consume(carnet, live);
+    this.options.log(
+      `agent ${agent.name} of ${agent.session} ${how === 'resume' ? 'resumed' : `started (${how})`}`,
+    );
+    let sent = false;
+    try {
+      // Before the first message, the gauge holds what the agent starts with: a cold brief shows
+      // it.
+      if (how !== 'resume') await this.refresh(agent.id);
+      const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
+      for (const input of [...first.map((text) => ({ text })), ...messages]) {
+        if (live.closing || this.live.get(agent.id) !== live) {
+          if (messages.length === 0) break;
+          throw new ProtocolError(
+            ERROR_CODES.INVALID_PARAMS,
+            `${agent.name} stopped before it read the message`,
+          );
+        }
+        await runner.send(input);
+        sent = true;
+        live.unsent = false;
+      }
+    } catch (error) {
+      if (!sent && this.live.get(agent.id) === live) await this.stop(agent.id);
+      throw error;
+    } finally {
+      live.briefing = undefined;
+      settle();
+    }
+    this.options.changed();
+  }
+
+  // Whether a message sent now is read after something else: its turn, its brief or a message.
+  private mustWait(agent: Agent): boolean {
+    if (!this.options.harness.capabilities.delivery) return false;
+    if (this.deferred.has(agent.id)) return true;
+    if (this.options.outbox.unread({ session: agent.session, agent: agent.name })) return true;
+    const live = this.live.get(agent.id);
+    if (live && !live.closing) return live.activity !== 'idle' || live.briefing !== undefined;
+    return !agent.harnessRef;
+  }
+
+  // A message with an id is followed until the agent reads it.
+  private async tracked(
+    agent: Agent,
+    input: RunnerInput,
+    thread: number | undefined,
+    send: () => Promise<void>,
+    { silent = false, waits, onRead }: SendOptions & { onRead?: (() => void) | undefined } = {},
+  ): Promise<void> {
+    if (input.id === undefined) return send();
+    const conversation = { session: agent.session, agent: agent.name };
+    const at = new Date().toISOString();
+    this.options.outbox.add(
+      {
+        ...conversation,
+        thread,
+        silent,
+        onRead,
+        messageId: input.id,
+        text: shownText(input),
+        ...imageCount(input),
+        at,
+      },
+      waits ?? this.mustWait(agent),
+    );
+    try {
+      await send();
+    } catch (error) {
+      this.options.outbox.remove(conversation, input.id, 'failed');
+      throw error;
+    }
+  }
+
+  /** A message to the agent: sent to its runner, or resuming its conversation. */
+  async send(id: number, message: string | RunnerInput, options: SendOptions = {}): Promise<void> {
+    const input = typeof message === 'string' ? { text: message } : message;
+    // Followed only once a closing runner is gone: its release forgets what it was given.
+    for (let live = this.live.get(id); live?.closing; live = this.live.get(id)) await live.closing;
+    const { carnet, agent } = this.locate(id);
+    const conversation = { session: agent.session, agent: agent.name };
+    // What the agent has not read of its plan goes ahead of the message, once. A command must
+    // stay at the head of its own.
+    const update =
+      input.text.startsWith('/') || this.options.outbox.carriesPlan(conversation)
+        ? undefined
+        : carnet.plans.update(agent);
+    const sent = update ? { ...input, text: `${update.text}\n\n${input.text}` } : input;
+    const read = update && (() => this.planRead(carnet, agent, update.version));
+    if (input.id === undefined) {
+      await this.forward(id, sent);
+      read?.();
+      return;
+    }
+    await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
+      ...options,
+      onRead: read,
+    });
+  }
+
+  private planRead(carnet: Carnet, agent: Agent, version: number): void {
+    try {
+      carnet.plans.sent(agent, version);
+    } catch (error) {
+      this.options.log(`agent ${agent.name} plan not marked read: ${(error as Error).message}`);
+    }
+  }
+
+  atWork(id: number): boolean {
+    if (this.deferred.has(id) || this.delivering.has(id)) return true;
+    const live = this.live.get(id);
+    if (live && !live.closing && (live.activity !== 'idle' || live.briefing)) return true;
+    const { agent } = this.locate(id);
+    return this.options.outbox.unread({ session: agent.session, agent: agent.name });
+  }
+
+  /** Takes back a message still waiting; false when the agent has read it, or is about to. */
+  async withdraw(agent: Agent, messageId: string): Promise<boolean> {
+    const { outbox } = this.options;
+    const conversation = { session: agent.session, agent: agent.name };
+    if (!outbox.has(conversation, messageId)) return false;
+    const waiting = this.deferred.get(agent.id);
+    if (waiting) {
+      waiting.messages = waiting.messages.filter((message) => message.id !== messageId);
+      outbox.remove(conversation, messageId, 'withdrawn');
+      return true;
+    }
+    const live = this.live.get(agent.id);
+    if (!live?.runner.withdraw || !(await live.runner.withdraw(messageId))) return false;
+    outbox.remove(conversation, messageId, 'withdrawn');
+    if (live.goesOn && !outbox.waits(conversation)) {
+      this.endTurn(this.locate(agent.id).carnet, live);
+    }
+    return true;
+  }
+
+  private async forward(id: number, input: RunnerInput): Promise<void> {
+    // Looked up again after each wait: another message may have started the runner meanwhile. A
+    // start lists its runner before it first yields, so none starts twice.
+    for (;;) {
+      const waiting = this.deferred.get(id);
+      if (waiting) {
+        waiting.messages.push(input);
+        return;
+      }
+      const live = this.live.get(id);
+      if (!live) break;
+      if (live.closing) await live.closing;
+      else if (live.briefing) await live.briefing.done;
+      else {
+        await live.runner.send(input);
+        return;
+      }
+    }
+    const { carnet, agent } = this.locate(id);
+    if (agent.status === 'closed') {
+      throw new RucherError('INVALID_STATUS', `${agent.name} is closed`);
+    }
+    this.refuseClosing(carnet, agent);
+    if (!agent.harnessRef) {
+      await this.begin(carnet, agent, [input]);
+      return;
+    }
+    await this.start(carnet, agent, carnet.sessions.require(agent.session), 'resume', [input]);
+  }
+
+  /** A message of the supervisor in a thread: it resumes the agent, which stays discussing. */
+  async sendThread(
+    carnet: Carnet,
+    agent: Agent,
+    discussion: Discussion,
+    input: RunnerInput,
+  ): Promise<void> {
+    if (!this.live.has(agent.id) && !agent.harnessRef) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `${agent.name} cannot be resumed: it has no conversation to continue`,
+      );
+    }
+    const answering = this.threads.get(agent.id);
+    if (answering !== undefined && answering !== discussion.id) {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is answering thread ${answering}: wait for its turn to end`,
+      );
+    }
+    const live = this.live.get(agent.id);
+    const busy = this.delivering.has(agent.id) || (live && live.activity !== 'idle');
+    if (answering === undefined && busy) {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is in a turn outside any thread: wait for it to end`,
+      );
+    }
+    // Taken before any await, so two first messages to different threads cannot both pass.
+    this.threads.set(agent.id, discussion.id);
+    const fresh = answering === undefined;
+    await this.tracked(agent, input, discussion.id, () =>
+      this.answerIn(carnet, agent, discussion, input, fresh),
+    );
+  }
+
+  private async answerIn(
+    carnet: Carnet,
+    agent: Agent,
+    discussion: Discussion,
+    input: RunnerInput,
+    fresh: boolean,
+  ): Promise<void> {
+    let ref: string | undefined;
+    try {
+      // A message while the thread's own turn runs joins that turn, once its start is recorded.
+      if (fresh) {
+        const start = (async () => {
+          ref = await this.transcriptEnd(carnet, agent);
+          carnet.discussions.startTurn(discussion.id, ref);
+        })();
+        this.starting.set(agent.id, start);
+        await start;
+      } else {
+        await this.starting.get(agent.id);
+      }
+      const current = fresh ? discussion : (carnet.discussions.byId(discussion.id) ?? discussion);
+      const text = carnet.discussions.message(current, input.text);
+      await this.forward(agent.id, { ...input, text });
+    } catch (error) {
+      if (fresh) {
+        if (ref !== undefined) carnet.discussions.undoTurn(discussion.id, ref);
+        this.threads.delete(agent.id);
+        void this.deliver(agent.id, this.takeHeld(agent.id));
+      }
+      throw error;
+    } finally {
+      if (fresh) this.starting.delete(agent.id);
+    }
+  }
+
+  private endThread(id: number): void {
+    const thread = this.threads.get(id);
+    if (thread === undefined) return;
+    this.threads.delete(id);
+    try {
+      this.locate(id).carnet.discussions.endTurn(thread);
+    } catch (error) {
+      this.options.log(`agent ${id} thread turn not ended: ${(error as Error).message}`);
+    }
+  }
+
+  private takeHeld(id: number): string[] {
+    const messages = this.held.get(id)?.messages ?? [];
+    this.held.delete(id);
+    return messages;
+  }
+
+  private discardHeld(id: number): void {
+    const count = this.takeHeld(id).length;
+    if (count > 0) this.options.log(`agent ${id}: ${count} held message(s) discarded`);
+  }
+
+  // One message, so no thread message can come between two of them; none passes while it is on
+  // its way, a runner still closing included.
+  private deliver(id: number, messages: string[], before?: () => Promise<void>): Promise<void> {
+    if (messages.length === 0) return Promise.resolve();
+    this.delivering.add(id);
+    // Read before the runner is marked working: a text it takes while idle opens its next turn.
+    const waits = before ? undefined : this.waitsBehind(id);
+    // Taken before any await, so a thread message cannot pass before the runner reports it.
+    const live = this.live.get(id);
+    if (live && !live.closing) live.activity = 'working';
+    return this.guarded(id, before ? 'did not restart' : 'did not resume', async () => {
+      await before?.();
+      if (this.locate(id).agent.status === 'closed') return this.stop(id);
+      try {
+        await this.send(
+          id,
+          { id: randomUUID(), text: messages.join('\n\n') },
+          { silent: true, waits },
+        );
+      } catch (error) {
+        const failed = this.live.get(id);
+        if (failed) failed.activity = 'idle';
+        throw error;
+      }
+    }).finally(() => this.delivering.delete(id));
+  }
+
+  private waitsBehind(id: number): boolean | undefined {
+    try {
+      return this.mustWait(this.locate(id).agent);
+    } catch {
+      // The row may be gone: the delivery itself says so.
+      return undefined;
+    }
+  }
+
+  isAnsweringThread(id: number): boolean {
+    return this.threads.has(id);
+  }
+
+  /** A message outside any thread would join the turn that answers one. */
+  refuseDuringThread(agent: Agent): void {
+    const answering = this.threads.get(agent.id);
+    if (answering !== undefined) {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is answering thread ${answering}: wait for its turn to end`,
+      );
+    }
+  }
+
+  private async transcriptEnd(carnet: Carnet, agent: Agent): Promise<string> {
+    if (!agent.harnessRef) return '';
+    try {
+      const page = await this.options.history(agent.harnessRef, agentFence(carnet, agent).cwd, {
+        limit: 1,
+      });
+      return page.messages.at(-1)?.id ?? '';
+    } catch (error) {
+      this.options.log(`agent ${agent.name} transcript not read: ${(error as Error).message}`);
+      return '';
+    }
+  }
+
+  wake(id: number, message: string): Promise<void> {
+    if (!this.threads.has(id)) return this.deliver(id, [message]);
+    return this.guarded(id, 'did not resume', async () => {
+      const held = this.held.get(id) ?? { session: this.locate(id).agent.session, messages: [] };
+      held.messages.push(message);
+      this.held.set(id, held);
+      this.options.log(`agent ${id}: message held until its thread turn ends`);
+    });
+  }
+
+  // Where it runs changed: its runner stops, and its conversation resumes there.
+  restart(id: number, message: string): Promise<void> {
+    return this.deliver(id, [...this.takeHeld(id), message], () => this.stop(id));
+  }
+
+  async compact(id: number, focus?: string): Promise<boolean> {
+    const live = this.live.get(id);
+    if (!live || live.closing) {
+      throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `Agent ${id} is not running`);
+    }
+    if (!live.runner.compact) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `The ${this.options.harness.id} harness cannot compact`,
+      );
+    }
+    await live.runner.compact(focus);
+    return true;
+  }
+
+  async close(id: number): Promise<void> {
+    this.deferred.delete(id);
+    this.discardHeld(id);
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (agent.deferred) carnet.agents.setDeferred(id, false);
+      if (!this.live.has(id)) {
+        this.options.outbox.stopped({ session: agent.session, agent: agent.name });
+      }
+    } catch {
+      // The row may already be gone.
+    }
+    await this.stop(id);
+  }
+
+  inTurn(id: number): boolean {
+    const live = this.live.get(id);
+    return live !== undefined && !live.closing && live.activity !== 'idle';
+  }
+
+  goesOn(id: number): boolean {
+    if (this.held.has(id)) return true;
+    const { agent } = this.locate(id);
+    return this.options.outbox.waits({ session: agent.session, agent: agent.name });
+  }
+
+  async interrupt(id: number): Promise<boolean> {
+    if (!this.inTurn(id)) return false;
+    await this.live.get(id)!.runner.interrupt();
+    return true;
+  }
+
+  /** Stops the session's agents; those still working wait for Modify to resume them. */
+  closeSession(carnet: Carnet, session: string): Promise<void> {
+    let closing = this.closingSessions.get(session);
+    if (!closing) {
+      closing = this.stopSession(carnet, session).finally(() =>
+        this.closingSessions.delete(session),
+      );
+      this.closingSessions.set(session, closing);
+    }
+    return closing;
+  }
+
+  private async stopSession(carnet: Carnet, session: string): Promise<void> {
+    for (const [id, waiting] of this.deferred) {
+      if (waiting.session !== session) continue;
+      this.deferred.delete(id);
+      try {
+        const agent = carnet.agents.byId(id);
+        if (agent) this.options.outbox.stopped({ session, agent: agent.name });
+        carnet.agents.setDeferred(id, false);
+      } catch {
+        // The row may already be gone.
+      }
+    }
+    for (const [id, held] of this.held) {
+      if (held.session === session) this.discardHeld(id);
+    }
+    const stopping = [...this.live.values()].filter((live) => live.session === session);
+    await Promise.all(stopping.map((live) => this.stop(live.id)));
+    for (const agent of stopRunningAgents(carnet, session, STOPPED_BY_CLOSE)) this.done(agent);
+    this.options.changed();
+  }
+
+  async closeAll(): Promise<void> {
+    const sessions = new Set([
+      ...[...this.live.values()].map((live) => live.session),
+      ...[...this.deferred.values()].map((waiting) => waiting.session),
+    ]);
+    for (const session of sessions) {
+      await this.closeSession(this.options.store.forSession(session), session);
+    }
+  }
+
+  private stop(id: number): Promise<void> {
+    const live = this.live.get(id);
+    if (!live) return Promise.resolve();
+    // Its turn ends here: a reply taken while it closes opens the next one.
+    if (!live.closing) this.endThread(id);
+    live.closing ??= (async () => {
+      const limit = this.options.closeTimeoutMs ?? 10_000;
+      let timer: NodeJS.Timeout | undefined;
+      const stopped = await Promise.race([
+        live.runner.close().then(
+          () => true,
+          (error: unknown) => {
+            this.options.log(`agent ${live.name} close failed: ${(error as Error).message}`);
+            return true;
+          },
+        ),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), limit);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (!stopped) this.options.log(`agent ${live.name} did not stop in ${limit} ms`);
+      this.release(live);
+    })();
+    return live.closing;
+  }
+
+  private release(live: AgentLive): void {
+    if (this.live.get(live.id) === live) this.live.delete(live.id);
+    setCompacting(this.options.emit, live, live.session, live.name, false);
+    this.options.outbox.stopped({ session: live.session, agent: live.name });
+    if (live.unsent) this.forgetConversation(live);
+    // Closing, stop() ended its turn already; else its process died.
+    if (!live.closing) this.endThread(live.id);
+    this.options.tokens.revoke(live.token);
+    this.options.permissions.forget(live.runner);
+    live.activity = 'idle';
+    this.status(live, null);
+    // A start that never comes back must not keep its waiting messages.
+    live.briefing?.settle();
+  }
+
+  private forgetConversation(live: AgentLive): void {
+    this.lastTokens.delete(live.id);
+    try {
+      this.locate(live.id).carnet.agents.setHarnessRef(live.id, null);
+    } catch (error) {
+      this.options.log(`agent ${live.name} conversation kept: ${(error as Error).message}`);
+    }
+  }
+
+  private status(live: AgentLive, activity: string | null = live.activity): void {
+    live.since = new Date().toISOString();
+    this.options.emit('agent.status', {
+      session: live.session,
+      agent: live.name,
+      activity,
+      since: live.since,
+    });
+  }
+
+  // Once per end: to clients now, to the main with what next reaches it.
+  private done(agent: Agent): void {
+    this.options.emit('agent.done', {
+      session: agent.session,
+      agent: agent.name,
+      status: agent.status,
+      produced: agent.produced ?? [],
+      ...(agent.recommendedThen ? { recommendedThen: agent.recommendedThen } : {}),
+      ...(agent.status === 'blocked' && agent.blockedCause
+        ? { blocked: { cause: agent.blockedCause } }
+        : {}),
+    });
+    try {
+      const carnet = this.options.store.forSession(agent.session);
+      carnet.mainContext.enqueue(agent.session, endedContext(carnet, agent));
+    } catch (error) {
+      this.options.log(`agent ${agent.name} end not queued: ${(error as Error).message}`);
+    }
+  }
+
+  // agent_done left its end pending: the end of the turn publishes it, once.
+  private turnEnded(carnet: Carnet, live: AgentLive): void {
+    const before = carnet.agents.byId(live.id);
+    const after = carnet.agents.turnEnded(live.id, live.usage) ?? carnet.agents.byId(live.id);
+    this.options.changed();
+    if (before?.pendingStatus && after) this.done(after);
+    // Waiting on the human, it needs no process: a gesture resumes it.
+    if (!after || after.status !== 'running') void this.stop(live.id);
+  }
+
+  private endTurn(carnet: Carnet, live: AgentLive): void {
+    live.goesOn = false;
+    live.activity = 'idle';
+    this.endThread(live.id);
+    this.status(live);
+    // Held messages continue its work: this end is not the agent's.
+    if (this.held.has(live.id)) {
+      void this.deliver(live.id, this.takeHeld(live.id));
+      return;
+    }
+    try {
+      this.turnEnded(carnet, live);
+    } catch (error) {
+      this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
+    }
+  }
+
+  private async consume(carnet: Carnet, live: AgentLive): Promise<void> {
+    const { emit, permissions, log } = this.options;
+    try {
+      for await (const event of live.runner.events()) {
+        if (live.closing) continue;
+        // A turn that ends on a runner no longer listed is not the agent's turn.
+        if (event.type === 'turn-end' && this.live.get(live.id) !== live) continue;
+        if (event.type === 'usage') {
+          live.usage = addUsage(live.usage, event);
+          live.turnTokens = undefined;
+        }
+        if (forwardStream(emit, live.session, live.name, event, this.threads.get(live.id)))
+          continue;
+        switch (event.type) {
+          case 'permission':
+            permissions.request(live.runner, live.session, live, event);
+            break;
+          case 'permission-cancelled':
+            permissions.cancel(event.id);
+            break;
+          case 'activity':
+            live.activity = event.activity;
+            this.status(live);
+            break;
+          case 'error':
+            log(`agent ${live.name} error: ${event.message}`);
+            break;
+          case 'compacting':
+          case 'compacted':
+            if (event.type === 'compacted') {
+              log(`agent ${live.name} compacted (${event.trigger})`);
+            }
+            forwardCompaction(
+              emit,
+              live,
+              live.session,
+              live.name,
+              event,
+              this.threads.get(live.id),
+            );
+            break;
+          case 'run':
+            if (event.permissionMode && event.permissionMode !== live.permissionMode) {
+              log(
+                `agent ${live.name}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
+              );
+            }
+            if (carnet.agents.recordRun(live.id, { model: event.model, keepModel: true })) {
+              this.options.changed();
+            }
+            if (event.effort) this.lastEffort.set(live.id, event.effort);
+            break;
+          case 'context': {
+            const { type: _type, ...gauge } = event;
+            this.setContext(carnet, live, gauge);
+            break;
+          }
+          case 'turn-end': {
+            const conversation = { session: live.session, agent: live.name };
+            setCompacting(emit, live, live.session, live.name, false);
+            this.options.outbox.turnEnded(conversation);
+            if (this.options.outbox.waits(conversation)) live.goesOn = true;
+            else this.endTurn(carnet, live);
+            break;
+          }
+          case 'delivered':
+            live.goesOn = false;
+            this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
+            break;
+        }
+      }
+    } catch (error) {
+      log(`agent ${live.name} runner failed: ${(error as Error).message}`);
+    }
+    if (live.closing || this.live.get(live.id) !== live) return;
+    // The process stopped by itself.
+    this.release(live);
+    if (this.held.has(live.id)) {
+      void this.deliver(live.id, this.takeHeld(live.id));
+      return;
+    }
+    try {
+      const before = carnet.agents.byId(live.id);
+      const after = carnet.agents.turnEnded(live.id, live.usage);
+      if (before?.pendingStatus && after) this.done(after);
+      this.options.changed();
+    } catch (error) {
+      log(`agent ${live.name} release failed: ${(error as Error).message}`);
+    }
+  }
+}

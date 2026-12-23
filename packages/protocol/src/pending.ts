@@ -1,0 +1,107 @@
+import * as z from 'zod/v4';
+
+// What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
+// data. An item's id is `permission:<id>`, `question:<agentId>:<n>`, `finding:<agentId>:<n>`,
+// `agent:<agentId>` or `proposal:<id>`.
+const jobId = z.number().int().positive();
+
+// What the harness's own question tool (AskUserQuestion) asks, as plain data.
+export const PermissionQuestionSchema = z.object({
+  questions: z.array(
+    z.object({
+      text: z.string(),
+      header: z.string(),
+      options: z.array(z.object({ label: z.string(), description: z.string().optional() })),
+      multiSelect: z.boolean(),
+    }),
+  ),
+});
+export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
+
+export const PendingOptionSchema = z.object({
+  // Opaque for the client.
+  id: z.string().min(1),
+  label: z.string(),
+  recommended: z.boolean(),
+  // edit: the client opens the launch form.
+  role: z.enum(['act', 'later', 'discuss', 'close', 'edit']),
+  // It costs the session a turn.
+  turn: z.boolean(),
+  ask: z.array(
+    z.object({
+      field: z.enum(['text', 'repo', 'mission']),
+      label: z.string(),
+      value: z.string().optional(),
+      choices: z.array(z.string()).optional(),
+    }),
+  ),
+});
+export type PendingOption = z.infer<typeof PendingOptionSchema>;
+
+export const PendingItemSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum([
+    'permission',
+    'session-question',
+    'question',
+    'finding',
+    'plan',
+    'report',
+    'apply',
+    'commit',
+    'blocked',
+    'proposal',
+  ]),
+  author: z.enum(['agent', 'session', 'server']),
+  agent: z.string().nullable(),
+  job: z.object({ id: jobId, title: z.string() }).nullable(),
+  title: z.string(),
+  // What kind of thing it is, in a word or three.
+  what: z.string().optional(),
+  text: z.string(),
+  // A question's context, a finding's location and fix.
+  note: z.string().nullable(),
+  options: z.array(PendingOptionSchema),
+  // What a text does; null: the item takes none.
+  freeText: z.string().nullable(),
+  // plan only: the version of the plan it is about, 0 before the first one.
+  version: z.number().int().min(0).optional(),
+  // session-question only.
+  question: PermissionQuestionSchema.optional(),
+  // While it is discussed.
+  thread: z.object({ id: z.number().int().positive(), proposal: z.string().nullable() }).optional(),
+  detail: z
+    .union([
+      z.object({ type: z.enum(['plan', 'report', 'triage']), agent: z.string() }),
+      z.object({ type: z.literal('raw'), text: z.string() }),
+    ])
+    .nullable(),
+  at: z.string(),
+});
+export type PendingItem = z.infer<typeof PendingItemSchema>;
+
+export const ReplyLineSchema = z.object({
+  id: z.string().min(1),
+  item: z.string().nullable(),
+  job: jobId.nullable(),
+  at: z.string(),
+  to: z.object({ type: z.enum(['agent', 'session', 'server']), name: z.string().nullable() }),
+  text: z.string(),
+  // The exact text sent.
+  sent: z.string().nullable(),
+  state: z.enum(['sent', 'done', 'failed', 'passed-on']),
+});
+export type ReplyLine = z.infer<typeof ReplyLineSchema>;
+
+export const JobViewSchema = z.object({
+  id: jobId,
+  title: z.string(),
+  owner: z.literal('session'),
+  state: z.enum(['open', 'closed']),
+  // Its open agents, by name.
+  agents: z.array(z.string()),
+  finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
+  // Absent on an older server. stop: one of its agents is in a turn.
+  can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
+});
+export type JobView = z.infer<typeof JobViewSchema>;

@@ -1,0 +1,220 @@
+import {
+  type AgentView,
+  type LaunchProposalView,
+  type Session,
+  type SessionView,
+  type StatusView,
+  type SessionState,
+} from '@rucher/carnet';
+import type { Attachable, PendingItem, SessionCan, SessionHolder } from '@rucher/protocol';
+import {
+  agentAction,
+  agentDoing,
+  runLongTag,
+  runTag,
+  sessionTitle,
+  taskLabel,
+} from '@rucher/render';
+
+export interface ViewCapabilities {
+  // The harness can compact a conversation.
+  compact: boolean;
+  // Known only to the process that runs the agents.
+  inTurn?: (agent: number) => boolean;
+}
+
+export type EnrichedAgentView = AgentView & {
+  actionText: string | null;
+  runTag: string | null;
+  runLabel: string | null;
+  doing: string;
+  contextTokens: number | null;
+};
+
+export type EnrichedProposalView = LaunchProposalView & { label: string };
+
+export type EnrichedSessionView = Omit<
+  SessionView,
+  'agents' | 'waiting' | 'blocked' | 'running' | 'proposals' | 'reported'
+> & {
+  proposals: EnrichedProposalView[];
+  attachable: Attachable[];
+  contextTokens: number | null;
+  title: string;
+  runTag: string | null;
+  runLabel: string | null;
+  can: SessionCan;
+  holder: SessionHolder;
+  pending: PendingItem[];
+  agents: EnrichedAgentView[];
+  waiting: EnrichedAgentView[];
+  blocked: EnrichedAgentView[];
+  running: EnrichedAgentView[];
+};
+
+export type EnrichedStatusView = Omit<StatusView, 'sessions'> & { sessions: EnrichedSessionView[] };
+
+type CanInput = Pick<Session, 'mode' | 'attachedTo' | 'status'> &
+  Pick<SessionState, 'activity' | 'age'>;
+
+export function sessionHolder(session: Pick<Session, 'attachedTo'>): SessionHolder {
+  if (session.attachedTo === null) return 'none';
+  return session.attachedTo.kind === 'server' ? 'server' : 'terminal';
+}
+
+export function sessionCan(session: CanInput, capabilities: ViewCapabilities): SessionCan {
+  const live = session.age !== 'archived';
+  const served = session.mode === 'server';
+  const held = session.attachedTo !== null;
+  return {
+    resume: served && !held && live,
+    takeOver: !served && !held && live,
+    close: served && session.attachedTo?.kind === 'server',
+    // As the archive itself decides: a session nothing runs for archives whatever waits in it.
+    archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
+    message: served && live,
+    compact: served && held && live && capabilities.compact,
+    // A terminal keeps its own title, and its main cannot be told: only once it has ended.
+    rename: live && (served || (!held && session.status !== 'running')),
+  };
+}
+
+export function sessionExtras(
+  session: Session,
+  state: Pick<SessionState, 'activity' | 'age'>,
+  capabilities: ViewCapabilities,
+): {
+  title: string;
+  runTag: string | null;
+  runLabel: string | null;
+  can: SessionCan;
+  holder: SessionHolder;
+} {
+  return {
+    title: sessionTitle(session),
+    runTag: runTag(session),
+    runLabel: runLongTag(session),
+    can: sessionCan({ ...session, ...state }, capabilities),
+    holder: sessionHolder(session),
+  };
+}
+
+/**
+ * What a session's agents hand on, to attach to a launch: a plan, a report, the For the main
+ * section.
+ */
+export function attachableOf(reported: readonly { name: string; plan: boolean }[]): Attachable[] {
+  return reported.flatMap(({ name, plan }) => [
+    ...(plan
+      ? [
+          {
+            label: `the plan of ${name}`,
+            attachment: { type: 'deliverable' as const, agent: name, section: 'plan' as const },
+          },
+        ]
+      : []),
+    {
+      label: `the report of ${name}`,
+      attachment: { type: 'deliverable' as const, agent: name, section: 'report' as const },
+    },
+    { label: `the summary of ${name}`, attachment: { type: 'for_main' as const, agent: name } },
+  ]);
+}
+
+export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalView {
+  return { ...proposal, label: taskLabel(proposal.request.instruction) };
+}
+
+// The context each agent holds, known only to the process that runs it.
+export type ContextTokens = (agent: number) => number | undefined;
+
+// The context a session's main holds, known the same way.
+export type SessionContextTokens = (session: string) => number | undefined;
+
+// The effort seen running, which the row does not hold.
+export interface ObservedEfforts {
+  session(session: string): string | undefined;
+  agent(agent: number): string | undefined;
+}
+
+// An agent that asks in its turn still has status running.
+export function withAsk(
+  agent: EnrichedAgentView,
+  pending: readonly PendingItem[],
+): EnrichedAgentView {
+  const ask = pending.find(
+    (item) =>
+      item.agent === agent.name && (item.type === 'permission' || item.type === 'session-question'),
+  );
+  return ask?.what && agent.status !== 'closed' ? { ...agent, doing: ask.what } : agent;
+}
+
+export function enrichAgent(
+  row: AgentView,
+  contextTokens?: ContextTokens,
+  efforts?: ObservedEfforts,
+): EnrichedAgentView {
+  const agent = { ...row, effort: efforts?.agent(row.id) ?? row.effort };
+  return {
+    ...agent,
+    actionText: agentAction(agent),
+    runTag: runTag(agent),
+    runLabel: runLongTag(agent),
+    doing: agentDoing(agent),
+    contextTokens: contextTokens?.(agent.id) ?? null,
+  };
+}
+
+// What a client shows as it is, so none rebuilds a line or a rule from the raw view.
+export function enrichStatusView(
+  view: StatusView,
+  capabilities: ViewCapabilities,
+  pendingOf?: (session: string) => PendingItem[],
+  contextTokens?: ContextTokens,
+  efforts?: ObservedEfforts,
+  sessionTokens?: SessionContextTokens,
+): EnrichedStatusView {
+  return {
+    ...view,
+    sessions: view.sessions.map(({ reported, ...row }): EnrichedSessionView => {
+      const session = { ...row, effort: efforts?.session(row.id) ?? row.effort };
+      const pending = pendingOf?.(session.id);
+      const byId = new Map(
+        session.agents.map((agent) => [
+          agent.id,
+          withAsk(enrichAgent(agent, contextTokens, efforts), pending ?? []),
+        ]),
+      );
+      const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
+      const can = sessionCan(session, capabilities);
+      const { inTurn } = capabilities;
+      const jobs = inTurn
+        ? session.jobs.map((job) => ({
+            ...job,
+            can: {
+              rename: can.rename!,
+              stop: session.agents.some((agent) => agent.job === job.id && inTurn(agent.id)),
+            },
+          }))
+        : session.jobs;
+      return {
+        ...session,
+        jobs,
+        title: sessionTitle(session),
+        runTag: runTag(session),
+        runLabel: runLongTag(session),
+        can,
+        holder: sessionHolder(session),
+        contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
+        pending: pending ?? [],
+        waitingCount: pending?.length ?? session.waitingCount,
+        attachable: session.age === 'archived' ? [] : attachableOf(reported),
+        proposals: session.proposals.map(enrichProposal),
+        agents: pick(session.agents),
+        waiting: pick(session.waiting),
+        blocked: pick(session.blocked),
+        running: pick(session.running),
+      };
+    }),
+  };
+}

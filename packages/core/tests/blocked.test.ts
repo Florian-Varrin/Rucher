@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { agentAction, renderSections, stepAgent } from '../src/index.ts';
+import { nextSteps, nextThen } from '../src/next-steps.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function fixture() {
@@ -11,7 +12,7 @@ function fixture() {
   return { carnet, view };
 }
 
-test('an agent waiting on another open agent leaves Waiting on you for Waiting on agents', () => {
+test('an agent waiting on another open agent leaves Waiting on supervisor for its job block', () => {
   const { carnet, view } = fixture();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(renderSections(view())).toBe(
@@ -22,11 +23,9 @@ test('an agent waiting on another open agent leaves Waiting on you for Waiting o
       'Waiting on you',
       '  nothing',
       '',
-      'Waiting on agents',
-      '  💬 [pl] theme-pass  → theme-vue',
-      '',
-      'Running',
+      'No job',
       '  ⏳ [im] theme-vue',
+      '  💬 [pl] theme-pass  → theme-vue',
     ].join('\n'),
   );
 });
@@ -80,7 +79,7 @@ test('null, a step, a close and a promotion clear the blocker', () => {
   expect(carnet.agents.get(SESSION, 'theme-pass')?.blockedOn).toBeNull();
 });
 
-test('a running agent with a blocker shows under Waiting on agents, not Running, until the blocker closes', () => {
+test('a running agent with a blocker shows what it waits on until the blocker closes', () => {
   const { carnet, view } = fixture();
   carnet.agents.start(SESSION, { name: 'later', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'later', { status: 'running', blockedOn: 'theme-vue' });
@@ -90,4 +89,100 @@ test('a running agent with a blocker shows under Waiting on agents, not Running,
   stepAgent(carnet, SESSION, { name: 'theme-vue', step: 'committed', commit: 'abc' });
   expect(view().blocked).toEqual([]);
   expect(view().running.map((line) => line.name)).toEqual(['later']);
+});
+
+test('an agent to apply waits on its open review, and comes back once the review closes', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  expect(view().waiting.map((line) => line.name)).toEqual(['theme-pass']);
+  expect(view().blocked.map((line) => [line.name, agentAction(line)])).toEqual([
+    ['theme-vue', '→ theme-check'],
+  ]);
+  carnet.agents.finish(SESSION, 'theme-check', { reportPath: 'c.md', hasQuestions: false });
+  expect(view().waiting.map((line) => line.name)).toEqual(['theme-pass', 'theme-check']);
+  expect(view().blocked.map((line) => line.name)).toEqual(['theme-vue']);
+  carnet.agents.close(SESSION, 'theme-check', { type: 'triaged' });
+  expect(view().blocked).toEqual([]);
+  expect(view().waiting.map((line) => [line.name, agentAction(line)])).toContainEqual([
+    'theme-vue',
+    'apply',
+  ]);
+});
+
+test('a stale blocked_on does not hide the open review', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, { name: 'theme-gone', task: 't', kind: 'plan' });
+  carnet.agents.update(SESSION, 'theme-vue', { status: 'apply', blockedOn: 'theme-gone' });
+  carnet.agents.close(SESSION, 'theme-gone', { type: 'injected' });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  const held = view().blocked.find((line) => line.name === 'theme-vue');
+  expect(held).toMatchObject({ blockedOn: 'theme-check', awaiting: 'theme-check' });
+  expect(nextSteps(carnet, SESSION, carnet.agents.require(SESSION, 'theme-vue'))).toContain(
+    'Waiting on its review theme-check',
+  );
+  expect(nextThen(carnet, SESSION, carnet.agents.require(SESSION, 'theme-vue'))).toEqual([]);
+});
+
+test('a review blocked by its environment still holds its target', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  carnet.agents.update(SESSION, 'theme-check', { status: 'blocked' });
+  expect(view().blocked.map((line) => [line.name, agentAction(line)])).toContainEqual([
+    'theme-vue',
+    '→ theme-check',
+  ]);
+});
+
+test('after a loop send-back, the target on apply stays free until the reviewer resumes', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  carnet.agents.update(SESSION, 'theme-check', { status: 'review', blockedOn: 'theme-vue' });
+  expect(view().waiting.map((line) => line.name)).toContain('theme-vue');
+  expect(view().blocked.map((line) => line.name)).toEqual(['theme-check']);
+  carnet.agents.update(SESSION, 'theme-check', { status: 'running', blockedOn: null });
+  expect(view().blocked.map((line) => [line.name, agentAction(line)])).toContainEqual([
+    'theme-vue',
+    '→ theme-check',
+  ]);
+});
+
+test('a review whose open findings are all deferred does not hold its target', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  carnet.findings.replace(SESSION, 'theme-check', [{ severity: 'suggestion', text: 'x' }]);
+  carnet.agents.finish(SESSION, 'theme-check', { reportPath: 'c.md', hasQuestions: false });
+  expect(view().blocked.map((line) => line.name)).toEqual(['theme-vue']);
+  carnet.findings.decide(SESSION, 'theme-check', [{ n: 1, decision: 'deferred' }]);
+  expect(view().blocked).toEqual([]);
+  expect(view().waiting.map((line) => line.name)).toContain('theme-vue');
 });

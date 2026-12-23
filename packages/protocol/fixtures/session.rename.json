@@ -1,0 +1,45 @@
+{
+  "method": "session.rename",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 90,
+    "method": "session.rename",
+    "params": {
+      "session": "cache",
+      "name": "carts"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 90,
+    "result": {
+      "session": {
+        "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+        "name": "carts",
+        "workspace": "shop",
+        "kind": "active",
+        "activity": "idle",
+        "age": "recent",
+        "archivedAt": null,
+        "interface": "rucher",
+        "mode": "server",
+        "harness": "claude-code",
+        "model": "opus",
+        "attachedTo": null,
+        "holder": "none",
+        "title": "carts [rucher]",
+        "runTag": "cc·opus",
+        "waitingCount": 0,
+        "can": {
+          "resume": true,
+          "takeOver": false,
+          "close": false,
+          "archive": true,
+          "message": true,
+          "compact": false,
+          "rename": true
+        }
+      }
+    }
+  }
+}

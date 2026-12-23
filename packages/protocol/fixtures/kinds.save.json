@@ -1,0 +1,28 @@
+{
+  "method": "kinds.save",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 59,
+    "method": "kinds.save",
+    "params": {
+      "workspace": "shop",
+      "layer": "workspace",
+      "name": "security-review",
+      "extends": "review",
+      "fields": {
+        "abbr": "sr"
+      },
+      "body": "Review the worktree for security: injections, secrets, authorization."
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 59,
+    "result": {
+      "name": "security-review",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/kinds/security-review.md",
+      "created": true
+    }
+  }
+}

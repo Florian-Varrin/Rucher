@@ -18,6 +18,8 @@ export type RucherErrorCode =
   | 'SESSION_NAME_TAKEN'
   | 'SESSION_NAME_REQUIRED'
   | 'SESSION_RUNNING'
+  | 'SESSION_NOT_IDLE'
+  | 'SESSION_ARCHIVED'
   | 'SESSION_KIND_INVALID'
   | 'SESSION_MERGE_INVALID'
   | 'SESSION_EXISTS'
@@ -34,11 +36,15 @@ export type RucherErrorCode =
   | 'INVALID_BLOCKER'
   | 'INVALID_KIND'
   | 'INVALID_WORKFLOW'
+  | 'TARGET_HELD'
   | 'WORKTREE_REQUIRED'
   | 'INVALID_SANDBOX'
   | 'INVALID_QUESTIONS'
   | 'QUESTION_NOT_FOUND'
   | 'QUESTION_ANSWERED'
+  | 'DISCUSSION_NOT_FOUND'
+  | 'THREAD_BUSY'
+  | 'INVALID_PROPOSAL'
   | 'FINDING_NOT_FOUND'
   | 'REASON_REQUIRED'
   | 'SECTION_NOT_FOUND'
@@ -58,6 +64,8 @@ export type RucherErrorCode =
   | 'INVALID_ATTACHMENT'
   | 'INVALID_REFERENCE'
   | 'REFERENCE_NOT_FOUND'
+  | 'LAUNCH_PROPOSAL_NOT_FOUND'
+  | 'LAUNCH_PROPOSAL_NOT_READY'
   | 'MISSION_REQUIRED'
   | 'SCHEMA_TOO_NEW'
   | 'CONFIG_INVALID'
@@ -65,16 +73,30 @@ export type RucherErrorCode =
   | 'HARNESS_UNAVAILABLE'
   | 'COMMAND_FAILED'
   | 'ATTACHED'
-  | 'CLAUDE_CODE_MISSING';
+  | 'CLAUDE_CODE_MISSING'
+  | 'PENDING_GONE'
+  | 'OPTION_NOT_OFFERED'
+  | 'JOB_NOT_FOUND'
+  | 'JOB_TITLE_TAKEN'
+  | 'PLAN_CHANGED'
+  | 'PLAN_FROZEN';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;
   readonly hint: string | undefined;
+  // What a client needs beyond the code; PLAN_CHANGED: `{ version, content }`.
+  readonly data: Record<string, unknown> | undefined;
 
-  constructor(code: RucherErrorCode, message: string, hint?: string) {
+  constructor(
+    code: RucherErrorCode,
+    message: string,
+    hint?: string,
+    data?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'RucherError';
     this.code = code;
     this.hint = hint;
+    this.data = data;
   }
 }

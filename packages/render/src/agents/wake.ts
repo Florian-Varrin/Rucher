@@ -1,0 +1,197 @@
+import type { Finding } from '@rucher/carnet';
+import { ENVIRONMENT_RULE } from './texts.ts';
+
+// What the server sends an agent it runs, where an interactive main would send it a message.
+
+const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
+
+export interface AgentLaunchInput {
+  name: string;
+  kind: string;
+  task: string | null;
+  reportPath: string;
+  rules: string;
+}
+
+/** A fork's first message: it already holds the conversation, so its brief stays a tool call away. */
+export function forkLaunchMessage(input: AgentLaunchInput): string {
+  return [
+    `You are agent \`${input.name}\`, ${article(input.kind)} agent of this session.`,
+    ...(input.task ? [`Task: ${input.task}`] : []),
+    'Your contract and brief: `agent_brief` with your name. Read it before anything else.',
+    `Your report: ${input.reportPath}`,
+    '',
+    input.rules,
+  ].join('\n');
+}
+
+/** A cold agent's first message: its brief, so it starts without a round trip. */
+export function coldLaunchMessage(input: Omit<AgentLaunchInput, 'rules'>, brief: string): string {
+  return [
+    `You are agent \`${input.name}\`, ${article(input.kind)} agent.`,
+    `Your report: ${input.reportPath}`,
+    '',
+    brief,
+  ].join('\n');
+}
+
+/** The system prompt addition of an agent the server starts cold. */
+export function coldSystemAppend(input: {
+  kind: string;
+  contract: string | undefined;
+  rules: string;
+}): string {
+  const contract = input.contract ? [`Your contract (${input.kind}):`, input.contract, ''] : [];
+  return [...contract, ENVIRONMENT_RULE, '', input.rules].join('\n');
+}
+
+export const ENVIRONMENT_FIXED_MESSAGE =
+  'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
+
+export const GO_ON_MESSAGE = 'Go on with your task, then end with `agent_done` again.';
+
+/** What a loop's agent is told when the agent it sent work back to handed in again. */
+export function loopAgainMessage(input: {
+  kind: string;
+  target: string | null;
+  round: number;
+  findings: boolean;
+  targetReport?: string | null | undefined;
+}): string {
+  if (input.findings) {
+    return 'Your findings were sent back and the target has finished again: review what changed since your findings, then end with `agent_done` again.';
+  }
+  const target = input.target ? `\`${input.target}\`` : 'Your target';
+  const report = input.targetReport ? ` Its report: ${input.targetReport}.` : '';
+  return `You loop as ${article(input.kind)} agent: ${target} handed in the work you sent back in round ${input.round}.${report} Check what changed against what you sent back, then end with \`agent_done\` again.`;
+}
+
+export interface LoopBackInput {
+  looper: string;
+  kind: string;
+  round: number;
+  rounds: number;
+  reportPath?: string | null | undefined;
+  forMain?: string | undefined;
+  plan?: string | undefined;
+  answers?: readonly string[] | undefined;
+  // What the supervisor adds.
+  text?: string | undefined;
+}
+
+/** What a loop sends the agent before it: the looper's deliverable, and what to rework. */
+export function loopBackMessage(input: LoopBackInput): string {
+  const section = (title: string, body: string | undefined) =>
+    body ? [`${title}:`, body, ''] : [];
+  return [
+    `${input.looper} (${input.kind}) sends your work back, round ${input.round} of ${input.rounds}.`,
+    ...(input.reportPath ? [`Its report: ${input.reportPath}`] : []),
+    '',
+    ...section('For the main', input.forMain),
+    ...section('Plan', input.plan),
+    ...section('Answers', input.answers?.join('\n')),
+    ...section('The supervisor adds', input.text),
+    'Rework what it asks, then end with `agent_done` again.',
+  ].join('\n');
+}
+
+function planChanges(authors: readonly string[], diff: string): string[] {
+  const who = ['supervisor', 'session']
+    .filter((author) => authors.includes(author))
+    .map((author) => `the ${author}`)
+    .join(' and ');
+  return [
+    `Your plan was edited by ${who}. What changed since the version you know:`,
+    '',
+    '````diff',
+    diff,
+    '````',
+    '',
+  ];
+}
+
+export function planEditedMessage(authors: readonly string[], diff: string): string {
+  return [
+    ...planChanges(authors, diff),
+    'Work from the edited plan. If you hand in a plan again, write these changes into your report.',
+  ].join('\n');
+}
+
+/** What `agent_done` answers when the plan it hands in would cover an edit. */
+export function planUnreadMessage(authors: readonly string[], diff: string): string {
+  return [
+    'Not handed in yet.',
+    ...planChanges(authors, diff),
+    'Write these changes into your report, then call `agent_done` again.',
+    'The same plan is refused again: if it already takes these changes in, or you leave one out, say so in the plan in one line.',
+  ].join('\n');
+}
+
+export function promotedMessage(kind: string): string {
+  return `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`;
+}
+
+export function findingsSentMessage(review: string, findings: readonly Finding[]): string {
+  const lines = findings.flatMap((finding) => {
+    const location = finding.location ? ` ${finding.location}` : '';
+    const entry = [`${finding.n}. [${finding.severity}]${location}: ${finding.text}`];
+    if (finding.fix) entry.push(`   Proposed fix: ${finding.fix}`);
+    if (finding.reason) entry.push(`   The supervisor adds: ${finding.reason}`);
+    return entry;
+  });
+  return [
+    `The human sends you findings of ${review} to fix:`,
+    ...lines,
+    '',
+    'Fix them, then end with `agent_done` again.',
+  ].join('\n');
+}
+
+/** A gesture on a runner that did not happen: nothing was saved, and no retry is due. */
+export function gestureFailure(message: string): string {
+  return `Not done: ${message}. Say so.`;
+}
+
+/** A tool's write went through, but the server could not move the agent. */
+export function runtimeFailure(message: string): string {
+  return `Saved, but the server could not run the agent: ${message}. Tell the human; Modify retries.`;
+}
+
+const PASS_ON = /^<rucher-wake from="([^"]*)">\n([\s\S]*)\n<\/rucher-wake>$/;
+// Neither text may close its block, or pass for the other.
+const inert = (text: string) =>
+  text.trim().replace(/<(?=\/?(?:rucher-wake|supervisor-reply))/gi, '‹');
+
+/**
+ * The message that wakes a session with what agents handed to it, added to one still waiting.
+ * `replies` hold what the supervisor sent the agent; the rest is the agent's wording.
+ */
+export function passOnText(
+  agent: string,
+  text: string,
+  replies: readonly { sent: string; question?: string | undefined }[],
+  waiting?: string,
+): string {
+  const [, from, body] = (waiting && PASS_ON.exec(waiting)) || [];
+  const names = new Set([...(from?.split(',') ?? []), agent]);
+  const passed = [
+    `${agent} relays, in its own words:`,
+    inert(text),
+    ...replies.flatMap(({ sent, question }) => [
+      ...(question ? [`${agent} had asked: ${inert(question)}`] : []),
+      `<supervisor-reply to="${agent}">`,
+      inert(sent),
+      '</supervisor-reply>',
+    ]),
+  ].join('\n');
+  return `<rucher-wake from="${[...names].join(',')}">\n${body ? `${body}\n\n` : ''}${passed}\n</rucher-wake>`;
+}
+
+/** The line a client shows for such a message; undefined for any other text. */
+export function passOnLabel(text: string): string | undefined {
+  const names = PASS_ON.exec(text)?.[1]?.split(',');
+  if (!names) return undefined;
+  const listed =
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Session woken up · ${listed} passed your message on`;
+}

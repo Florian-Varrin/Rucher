@@ -179,8 +179,8 @@ test('a running session, a bad name or a taken name stop the rename before any c
   );
   carnet.db
     .prepare(
-      `INSERT INTO sessions (id, workspace, kind, status, created_at, last_active_at)
-       VALUES ('kept', 'store', 'temp', 'archived', '2026-11-30', '2026-11-30')`,
+      `INSERT INTO sessions (id, workspace, kind, archived_at, created_at, last_active_at)
+       VALUES ('kept', 'store', 'temp', '2026-11-30', '2026-11-30', '2026-11-30')`,
     )
     .run();
   expect(code(() => renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: notAlive }))).toBe(

@@ -1,0 +1,53 @@
+{
+  "method": "agent.create",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "method": "agent.create",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "name": "redis-plan",
+      "task": "Plan a Redis cache for shop-api",
+      "kind": "plan",
+      "mode": "fork"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "result": {
+      "agent": {
+        "id": 12,
+        "name": "redis-plan",
+        "kind": "plan",
+        "abbr": "pl",
+        "status": "running",
+        "gesture": "validate",
+        "action": "answer",
+        "detail": {},
+        "blockedOn": null,
+        "blocked": false,
+        "blockedCause": null,
+        "note": null,
+        "pinned": false,
+        "later": null,
+        "laterAfter": null,
+        "recalled": false,
+        "promotedFrom": null,
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
+        "sandbox": null,
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null,
+        "job": null,
+        "contextTokens": null
+      },
+      "mode": "fork",
+      "harness": "claude-code",
+      "model": "opus",
+      "effort": "high",
+      "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md"
+    }
+  }
+}

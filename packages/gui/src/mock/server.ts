@@ -1,0 +1,1123 @@
+import {
+  type ChatImage,
+  type ChatTarget,
+  encodeLine,
+  ERROR_CODES,
+  failure,
+  type MethodName,
+  type MethodResult,
+  notification,
+  parseLine,
+  imageRange,
+  renumberImages,
+  shownMessage,
+  PROTOCOL_VERSION,
+  RucherError,
+  success,
+  type Transport,
+} from '@rucher/protocol';
+import { numbersOf } from '../chat/marks.ts';
+import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
+import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
+import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
+import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
+import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
+import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
+import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
+import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
+import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
+import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
+import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
+import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
+import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
+import { mockGestures, NOT_HANDLED } from './gestures.ts';
+import { withPending } from './pending.ts';
+import { longConversation, pageHistory, mockCall } from './history.ts';
+
+type Snapshot = MethodResult<'state.snapshot'>;
+type Reference = MethodResult<'ref.list'>['references'][number];
+type Session = MethodResult<'session.list'>['sessions'][number];
+type Suggestion = MethodResult<'launch.suggest'>;
+type AgentView = Snapshot['workspaces'][number]['sessions'][number]['agents'][number];
+// The fixtures' running agent, in the served session, so its thread can be followed.
+const RUNNING_AGENT = agentList.response.result.agents.find(
+  (agent) => agent.status === 'running',
+) as AgentView;
+
+const DOCS_WORKSPACE = {
+  name: 'shop-docs',
+  runDirectory: '/home/dev/.local/share/rucher/workspaces/shop-docs',
+  repos: ['shop-docs'],
+};
+const DOCS_SESSION: Session = {
+  id: '7a1d3c52-0e44-4b8f-a6c9-2f5b9d10e7a3',
+  name: 'docs',
+  workspace: 'shop-docs',
+  kind: 'active',
+  activity: 'waiting',
+  age: 'recent',
+  archivedAt: null,
+  interface: 'rucher',
+  mode: 'server',
+  harness: 'claude-code',
+  model: 'opus',
+  attachedTo: { kind: 'server' },
+  title: 'docs [rucher]',
+  runTag: 'cc·opus',
+  waitingCount: 1,
+  can: {
+    resume: false,
+    takeOver: false,
+    close: true,
+    archive: true,
+    message: true,
+    compact: false,
+  },
+};
+
+// What the session's agents with a report hand on.
+function attachableOf(
+  agents: readonly AgentView[],
+): Snapshot['workspaces'][number]['sessions'][number]['attachable'] {
+  return agents
+    .filter((agent) => agent.reportPath)
+    .flatMap((agent) => [
+      ...(agent.kind === 'plan'
+        ? [
+            {
+              label: `the plan of ${agent.name}`,
+              attachment: {
+                type: 'deliverable' as const,
+                agent: agent.name,
+                section: 'plan' as const,
+              },
+            },
+          ]
+        : []),
+      {
+        label: `the report of ${agent.name}`,
+        attachment: { type: 'deliverable' as const, agent: agent.name, section: 'report' as const },
+      },
+      {
+        label: `the summary of ${agent.name}`,
+        attachment: { type: 'for_main' as const, agent: agent.name },
+      },
+    ]);
+}
+
+// What the server computes from a session's mode, holder and age.
+function withCan(session: Session): Session {
+  const live = session.age !== 'archived';
+  const served = session.mode === 'server';
+  const held = session.attachedTo !== null;
+  session.holder = !held ? 'none' : session.attachedTo?.kind === 'server' ? 'server' : 'terminal';
+  session.can = {
+    resume: served && !held && live,
+    takeOver: !served && !held && live,
+    close: served && session.attachedTo?.kind === 'server',
+    archive: live && (session.activity === 'idle' || !held),
+    message: served && live,
+    compact: false,
+    rename: live && (served || !held),
+  };
+  return session;
+}
+
+// Idle sessions of the first workspace, one per age, to show every group; the task is what a
+// search finds in them.
+const AGED = [
+  ['old-search', 'past', 'search the catalog'],
+  ['legacy-import', 'dormant', 'import the legacy orders'],
+  ['spike-cache', 'dormant', 'cache spike'],
+  ['dead-end', 'archived', 'abandoned idea'],
+] as const;
+const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) =>
+  withCan({
+    ...structuredClone(DOCS_SESSION),
+    id: `00000000-0000-4000-8000-00000000010${index}`,
+    name,
+    workspace: 'shop',
+    activity: 'idle',
+    waitingCount: 0,
+    age,
+    archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
+    attachedTo: null,
+    lastActiveAt: `2026-05-0${index + 1}T09:00:00.000Z`,
+  }),
+);
+// Terminal sessions: one still open there, one the server can take over.
+const TERMINAL_SESSIONS: Session[] = (['term-open', 'term-free'] as const).map((name, index) =>
+  withCan({
+    ...structuredClone(DOCS_SESSION),
+    id: `00000000-0000-4000-8000-00000000020${index}`,
+    name,
+    title: name,
+    workspace: 'shop',
+    activity: 'idle',
+    age: 'past',
+    interface: 'claude-code',
+    mode: 'interactive',
+    waitingCount: 0,
+    attachedTo:
+      name === 'term-open'
+        ? { kind: 'interactive', pid: 4242, pidStart: '1', at: '2026-05-01T09:00:00.000Z' }
+        : null,
+    lastActiveAt: `2026-05-0${index + 1}T08:00:00.000Z`,
+  }),
+);
+const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, task]));
+
+// The served session's main reads a long conversation, paged as the server does, ending with the
+// fixture's entries; its agents a shorter one.
+const MAIN_HISTORY = longConversation(
+  120,
+  'h',
+  chatHistory.response.result.messages as MethodResult<'chat.history'>['messages'],
+);
+const AGENT_HISTORY = longConversation(20, 'a');
+
+const CANNED: Partial<Record<MethodName, unknown>> = {
+  'kinds.list': kindsList.response.result,
+  'server.status': serverStatus.response.result,
+  'workflows.list': workflowsList.response.result,
+  'workspace.list': {
+    workspaces: [...workspaceList.response.result.workspaces, DOCS_WORKSPACE],
+  },
+};
+
+// The fixture's proposal, resolved again for the kind or workflow and the mode asked.
+function suggest(params: Record<string, unknown>): Suggestion {
+  const base = structuredClone(launchSuggest.response.result) as Suggestion;
+  const pick = typeof params.kind === 'string' ? params.kind : 'implement';
+  const workflow = workflowsList.response.result.workflows.find((row) => row.name === pick);
+  const kind = workflow?.steps[0] ?? pick;
+  const row = kindsList.response.result.kinds.find((item) => item.name === kind);
+  if (!row?.valid) throw new Error(`No kind ${kind}`);
+  const mode: Suggestion['mode'] =
+    (params.mode as Suggestion['mode'] | undefined) ?? (row.mode === 'cold' ? 'cold' : 'fork');
+  const task = typeof params.task === 'string' ? params.task : undefined;
+  const cold = mode === 'cold';
+  const repos = row.access?.[0] === 'worktree' ? base.repos : [];
+  return {
+    ...base,
+    kind,
+    workflow: workflow?.name ?? null,
+    stepIndex: workflow ? 0 : null,
+    mode,
+    model: typeof params.model === 'string' ? params.model : base.model,
+    effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
+    repos,
+    mission: cold ? `${task ?? 'The task'}.` : null,
+    thenLabel: null,
+    label: task ? (task.split(/(?<=[.!?])\s/)[0] ?? null) : null,
+    name: task
+      ? task
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join('-')
+      : null,
+    problems: [
+      ...(cold && typeof params.mission === 'string' && !params.mission.trim()
+        ? ['A cold agent does not see the conversation: it needs a mission']
+        : []),
+      ...(repos.length > 1 && !params.repo
+        ? ['implement works in a worktree and the workspace has several repos: name the repo']
+        : []),
+    ],
+  };
+}
+
+type Played = [method: string, params: Record<string, unknown>];
+
+// One scripted turn of a runner, in two stretches of work around a note: thinking, a read and a
+// search, thinking again with the note, a failing command, thinking, the fix and the passing run,
+// then the reply in deltas and the context gauge, past the compaction suggestion from the third
+// turn on.
+function turn(from: Record<string, string>, text: string, n: number): Played[] {
+  const id = `mock-${n}`;
+  const reply = `Mocked reply to: ${text}`;
+  const call = (
+    tool: string,
+    name: string,
+    input: Record<string, string>,
+    outcome: { status: 'done' } | { status: 'failed'; output: string } = { status: 'done' },
+  ): Played[] => [
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-${tool}`,
+        ...mockCall(name, input),
+        raw: input,
+        status: 'started',
+      },
+    ],
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-${tool}`,
+        ...mockCall(name, input),
+        raw: null,
+        ...outcome,
+      },
+    ],
+  ];
+  const thought = (messageId: string, thinking: string, durationMs: number): Played => [
+    'chat.reasoning',
+    { ...from, messageId, text: thinking, durationMs },
+  ];
+  const note = 'Two tests fail, fixing them.';
+  return [
+    thought(`${id}-a`, 'Read the cache first.', 2400),
+    ...call('t1', 'Read', { file_path: 'src/cache.ts' }),
+    ...call('t2', 'Grep', { pattern: 'createClient' }),
+    thought(`${id}-n`, 'The search found the client: run the tests.', 1800),
+    ['chat.message', { ...from, messageId: `${id}-n`, role: 'assistant', text: note }],
+    ...call('t3', 'Bash', { command: 'pnpm test' }, { status: 'failed', output: '2 tests failed' }),
+    thought(`${id}-b`, 'Fix the client, then run the tests again.', 3100),
+    ...call('t4', 'Edit', { file_path: 'src/cache.ts' }),
+    ...call('t5', 'Bash', { command: 'pnpm test' }),
+    ...reply
+      .split(/(?<= )/)
+      .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
+    ['chat.message', { ...from, messageId: `${id}-r`, role: 'assistant', text: reply }],
+    [
+      'context',
+      {
+        ...from,
+        tokens: 200_000 + n * 40_000,
+        compactAt: 367_000,
+        window: 400_000,
+        autoCompact: true,
+        compactSuggested: 200_000 + n * 40_000 > 367_000 * 0.8,
+      },
+    ],
+  ];
+}
+
+// A server answering from the protocol's fixtures, in the page: states without a real server.
+// It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
+// references and the gestures of `gestures.ts`.
+export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150): void {
+  const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
+  const emit = (method: string, params: Record<string, unknown>) =>
+    transport.send(encodeLine(notification(method, params)));
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let turns = 0;
+  const sessions = [
+    ...(structuredClone(sessionList.response.result.sessions) as Session[]).map(
+      (session): Session => ({ ...session, activity: 'waiting' }),
+    ),
+    structuredClone(DOCS_SESSION),
+    ...structuredClone(AGED_SESSIONS),
+    ...structuredClone(TERMINAL_SESSIONS),
+  ] as Session[];
+  const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
+    (reference) => reference.scope === 'session',
+  );
+
+  // The desk follows Carnet through the feed: a session change makes it read the state again.
+  function changed(session: string, entity = 'session', id = session): void {
+    state.seq += 1;
+    const change = {
+      seq: state.seq,
+      at: new Date().toISOString(),
+      workspace: 'shop',
+      session,
+      entity,
+      id,
+      op: 'update',
+      payload: null,
+    };
+    emit('changes', { changes: [change] });
+  }
+
+  const gestures = mockGestures(state, changed);
+  // Items answered here leave the list: the fixtures do not play what a reply does.
+  const replied = new Set<string>();
+
+  function sessionView(session: unknown) {
+    const view = state.workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((item) => item.id === session);
+    if (!view) throw new Error(`No session ${String(session)}`);
+    return view;
+  }
+
+  function setTurn(session: string, turn: 'working' | null): void {
+    const runner = state.runners.find((item) => item.session === session);
+    if (runner) runner.activity = turn === 'working' ? 'working' : 'idle';
+    for (const workspace of state.workspaces) {
+      for (const view of workspace.sessions) if (view.id === session) view.turn = turn;
+    }
+    emit('turn.changed', { session, turn });
+    changed(session);
+  }
+
+  function setAgentActivity(session: string, agent: string, activity: 'working' | 'idle'): void {
+    const runner = state.runners.find((item) => item.session === session && item.agent === agent);
+    if (runner) runner.activity = activity;
+    emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
+  }
+
+  type Sent = {
+    id: string;
+    text: string;
+    shown: string;
+    images?: number;
+    firstImage?: number;
+    forced?: boolean;
+  };
+  // By conversation: the last image number given.
+  const lastImages = new Map<string, number>();
+  const pictures = ({ images, firstImage }: Sent) => (images ? { images, firstImage } : {});
+
+  // As the server does: the message's images go on from those of the conversations it reaches.
+  function numbered(keys: string[], text: string, images: ChatImage[], keep?: number) {
+    const last = Math.max(0, ...keys.map((key) => lastImages.get(key) ?? 0));
+    const first = keep ?? last + 1;
+    const result = renumberImages(text, images, first);
+    for (const key of keys) lastImages.set(key, Math.max(last, first + images.length - 1));
+    return { text: result.text, numbers: numbersOf(result.images), first };
+  }
+  // By conversation: what waits for its scripted turn to read it, in the order it goes.
+  const unread = new Map<string, Sent[]>();
+  const playing = new Set<string>();
+  // Conversations whose queue a stop holds until the next message.
+  const held = new Set<string>();
+
+  function read(from: Record<string, string>, sent: Sent): void {
+    const { id: messageId, shown: text } = sent;
+    emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
+  }
+
+  function announce(from: Record<string, string>, sent: Sent): void {
+    const state = sent.forced ? 'forced' : 'queued';
+    const at = new Date().toISOString();
+    const { id: messageId, shown: text } = sent;
+    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent) });
+  }
+
+  // During a turn, a message to the session waits for its end unless steered into it; one to an
+  // agent is read after its next tool result.
+  function say(session: string, agent: string | null, sent: Sent, steer = false): void {
+    const from = agent ? { session, agent } : { session };
+    const key = `${session}/${agent ?? ''}`;
+    const released = held.delete(key);
+    if (playing.has(key)) {
+      const added = { ...sent, forced: steer && !agent };
+      const waiting = unread.get(key) ?? [];
+      unread.set(key, released ? [added, ...waiting] : [...waiting, added]);
+      announce(from, added);
+      return;
+    }
+    if (!agent) tellMain(session, sent.id);
+    read(from, sent);
+    play(session, agent, sent.text);
+  }
+
+  function readWaiting(session: string, agent: string | null): void {
+    const key = `${session}/${agent ?? ''}`;
+    const waiting = unread.get(key) ?? [];
+    const now = waiting.filter((sent) => agent || sent.forced);
+    unread.set(
+      key,
+      waiting.filter((sent) => !now.includes(sent)),
+    );
+    for (const sent of now) read(agent ? { session, agent } : { session }, sent);
+  }
+
+  // The first one waiting opens the next turn; false when none does.
+  function dispatch(session: string, agent: string | null): boolean {
+    const key = `${session}/${agent ?? ''}`;
+    const [next, ...rest] = unread.get(key) ?? [];
+    if (!next || held.has(key)) return false;
+    unread.set(key, rest);
+    read(agent ? { session, agent } : { session }, next);
+    play(session, agent, next.text);
+    return true;
+  }
+
+  function stopTurns(): boolean {
+    const running = timers.size > 0;
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    playing.clear();
+    return running;
+  }
+
+  function force(session: string, id: unknown): 'forced' | 'interrupted' | 'none' {
+    const key = `${session}/`;
+    const waiting = unread.get(key) ?? [];
+    const sent = waiting.find((item) => (id === undefined ? !item.forced : item.id === id));
+    if (!sent) return 'none';
+    held.delete(key);
+    const first = [sent, ...waiting.filter((item) => item !== sent)];
+    if (!playing.has(key)) {
+      unread.set(key, first);
+      dispatch(session, null);
+      return 'forced';
+    }
+    if (sent.forced) {
+      unread.set(key, first);
+      stopTurns();
+      dispatch(session, null);
+      return 'interrupted';
+    }
+    sent.forced = true;
+    announce({ session }, sent);
+    return 'forced';
+  }
+
+  function play(session: string, agent: string | null, text: string): void {
+    const key = `${session}/${agent ?? ''}`;
+    playing.add(key);
+    if (agent) setAgentActivity(session, agent, 'working');
+    else setTurn(session, 'working');
+    const steps = turn(agent ? { session, agent } : { session }, text, ++turns);
+    steps.forEach(([method, params], index) => {
+      const timer = setTimeout(
+        () => {
+          timers.delete(timer);
+          emit(method, params);
+          if (method === 'chat.tool' && params.status !== 'started') readWaiting(session, agent);
+          if (index < steps.length - 1) return;
+          playing.delete(key);
+          if (dispatch(session, agent)) return;
+          if (agent) setAgentActivity(session, agent, 'idle');
+          else setTurn(session, null);
+        },
+        stepMs * (index + 1),
+      );
+      timers.add(timer);
+    });
+  }
+
+  // A compaction in its three steps: it starts, then ends with its line and a lower gauge.
+  function compact(session: string, agent: string | null): void {
+    const from = agent ? { session, agent } : { session };
+    const runner = state.runners.find(
+      (item) => item.session === session && (item.agent ?? null) === agent,
+    );
+    emit('chat.compacting', { ...from, active: true });
+    if (runner) runner.compacting = true;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (runner) runner.compacting = false;
+      emit('chat.compacting', { ...from, active: false });
+      emit('chat.message', {
+        ...from,
+        messageId: `compacted-${++turns}`,
+        role: 'user',
+        kind: 'event',
+        text: 'Compacted (manual): 180k → 25k tokens',
+      });
+      emit('context', {
+        ...from,
+        tokens: 25_000,
+        compactAt: 367_000,
+        window: 400_000,
+        autoCompact: true,
+        compactSuggested: false,
+      });
+    }, stepMs * 20);
+    timers.add(timer);
+  }
+
+  // Lines queued for the main go with the human's next message to it.
+  let queued = [`agent ${RUNNING_AGENT.name} launched by the human (gui) · implement · cold`];
+  function tellMain(session: string, messageId: string): void {
+    if (queued.length === 0) return;
+    const at = new Date().toISOString();
+    emit('main.context', { session, lines: queued, via: 'prompt', at, messageId });
+    queued = [];
+  }
+
+  const jobTitles = new Map<string, string>();
+  const atWork = (session: string, agents: readonly string[]) =>
+    state.runners.flatMap((runner) =>
+      runner.session === session &&
+      runner.agent &&
+      agents.includes(runner.agent) &&
+      runner.activity !== 'idle'
+        ? [runner.agent]
+        : [],
+    );
+
+  function handle(method: string, params: Record<string, unknown>): unknown {
+    switch (method) {
+      case 'initialize':
+        return { protocolVersion: PROTOCOL_VERSION, server: { name: 'rucher', version: 'mock' } };
+      case 'state.snapshot':
+        return {
+          ...state,
+          workspaces: state.workspaces.map((workspace) => ({
+            ...workspace,
+            sessions: workspace.sessions.map((view) => {
+              const shown = { ...view, attachable: attachableOf(view.agents) };
+              // A state a caller gives is served as it is.
+              if (given) return shown;
+              const listed = withPending(shown, state.runners);
+              const pending = listed.pending.filter((item) => !replied.has(item.id));
+              return {
+                ...listed,
+                jobs: listed.jobs.map((job) => ({
+                  ...job,
+                  title: jobTitles.get(view.id) ?? job.title,
+                  can: { rename: true, stop: atWork(view.id, job.agents).length > 0 },
+                })),
+                can: { ...listed.can, rename: listed.mode === 'server' },
+                pending,
+                waitingCount: pending.length,
+              };
+            }),
+          })),
+        };
+      case 'state.subscribe':
+        return { seq: state.seq, resync: false };
+      case 'pending.list': {
+        const view = sessionView(params.session);
+        const listed = withPending(view, state.runners).pending.filter(
+          (item) => !replied.has(item.id),
+        );
+        return { items: listed };
+      }
+      case 'pending.reply': {
+        const view = sessionView(params.session);
+        const listed = withPending(view, state.runners).pending.filter(
+          (item) => !replied.has(item.id),
+        );
+        const at = listed.findIndex((item) => item.id === params.item);
+        if (at < 0) {
+          throw new RucherError('PENDING_GONE', `${String(params.item)} no longer waits`);
+        }
+        const id = String(params.item);
+        if (id.startsWith('permission:')) {
+          handle('permission.resolve', {
+            id: id.slice('permission:'.length),
+            decision: params.option === 'deny' || params.option === 'skip' ? 'deny' : 'allow',
+            ...(params.answers ? { answers: params.answers } : {}),
+          });
+        } else replied.add(id);
+        queueMicrotask(() => changed(view.id));
+        return { line: null, next: listed[at + 1]?.id ?? null };
+      }
+      case 'permission.resolve': {
+        const runner = state.runners.find((item) =>
+          item.permissions.some((permission) => permission.id === params.id),
+        );
+        if (!runner) return { resolved: false };
+        runner.permissions = runner.permissions.filter((permission) => permission.id !== params.id);
+        runner.activity = 'working';
+        queueMicrotask(() =>
+          emit('permission.resolved', {
+            session: runner.session,
+            ...(runner.agent ? { agent: runner.agent } : {}),
+            id: params.id,
+            decision: params.decision,
+            ...(params.scope ? { scope: params.scope } : {}),
+          }),
+        );
+        return { resolved: true };
+      }
+      case 'chat.send': {
+        const session = String(params.session);
+        const images = Array.isArray(params.images) ? (params.images as ChatImage[]) : [];
+        const target = params.target as ChatTarget;
+        const agents = target.to === 'agent' ? [target.name] : [''];
+        if (target.to === 'all') agents.push(RUNNING_AGENT.name);
+        const typed = typeof params.text === 'string' ? params.text : '';
+        const given = images.length
+          ? numbered(
+              agents.map((agent) => `${session}/${agent}`),
+              typed,
+              images,
+            )
+          : undefined;
+        const written = given?.text ?? typed;
+        const text = written || (images.length > 0 ? '[image]' : '');
+        const sent = {
+          id: typeof params.messageId === 'string' ? params.messageId : crypto.randomUUID(),
+          text,
+          shown: shownMessage(written, given?.numbers ?? 0),
+          images: images.length,
+          ...(given ? { firstImage: given.first } : {}),
+        };
+        const recipient = target.to === 'agent' ? target.name : '';
+        const steer = params.mode === 'steer';
+        const busy = playing.has(`${session}/${recipient}`);
+        const state = !busy ? 'sent' : steer && !recipient ? 'forced' : 'queued';
+        queueMicrotask(() => {
+          if (target.to === 'agent') return say(session, target.name, sent);
+          say(session, null, sent, steer);
+          if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
+        });
+        return { accepted: true, messageId: sent.id, state };
+      }
+      case 'chat.edit': {
+        const session = String(params.session);
+        const sent = unread.get(`${session}/`)?.find((item) => item.id === params.messageId);
+        if (!sent || sent.forced) return { edited: false };
+        sent.text = String(params.text);
+        if (Array.isArray(params.images)) {
+          sent.images = params.images.length;
+          const given = numbered(
+            [`${session}/`],
+            sent.text,
+            params.images as ChatImage[],
+            sent.firstImage,
+          );
+          sent.text = given.text;
+          sent.firstImage = given.first;
+        }
+        sent.shown = shownMessage(sent.text, imageRange(sent.images ?? 0, sent.firstImage));
+        announce({ session }, sent);
+        return { edited: true };
+      }
+      case 'chat.force':
+        return { state: force(String(params.session), params.messageId) };
+      case 'chat.withdraw': {
+        const agent = typeof params.agent === 'string' ? params.agent : null;
+        const key = `${String(params.session)}/${agent ?? ''}`;
+        const waiting = unread.get(key) ?? [];
+        const sent = waiting.find((item) => item.id === params.messageId);
+        if (!sent) return { withdrawn: false };
+        unread.set(
+          key,
+          waiting.filter((item) => item !== sent),
+        );
+        const from = { session: params.session, ...(agent ? { agent } : {}) };
+        const { id: messageId, shown } = sent;
+        emit('chat.withdrawn', { ...from, messageId, text: shown, reason: 'withdrawn' });
+        return { withdrawn: true };
+      }
+      case 'chat.history': {
+        if (params.session !== sessions[0]!.id) {
+          return { messages: [], start: 0, total: 0, nextImage: 1 };
+        }
+        const page = pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
+          ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
+          ...(typeof params.before === 'string' ? { before: params.before } : {}),
+          ...(typeof params.after === 'string' ? { after: params.after } : {}),
+        });
+        if (params.before !== undefined || params.after !== undefined) return page;
+        const agent = typeof params.agent === 'string' ? params.agent : '';
+        const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
+          messageId: sent.id,
+          text: sent.shown,
+          ...pictures(sent),
+          at: new Date().toISOString(),
+          state: sent.forced ? ('forced' as const) : ('queued' as const),
+        }));
+        const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
+        return { ...page, queued, nextImage };
+      }
+      case 'session.list': {
+        const views = new Map(
+          state.workspaces
+            .flatMap((workspace) => workspace.sessions)
+            .map((view) => [view.id, view]),
+        );
+        return {
+          sessions: sessions
+            .filter(
+              (session) =>
+                (params.all === true || session.age !== 'archived') &&
+                (typeof params.workspace !== 'string' || session.workspace === params.workspace),
+            )
+            .map((session) => {
+              const view = views.get(session.id);
+              if (!view) return session;
+              if (given) return { ...session, waitingCount: view.waitingCount, mode: view.mode };
+              const listed = withPending(view, state.runners);
+              const pending = listed.pending.filter((item) => !replied.has(item.id));
+              return { ...session, waitingCount: pending.length, mode: view.mode };
+            }),
+        };
+      }
+      case 'find': {
+        const needle = String(params.question).toLowerCase();
+        return {
+          sessions: sessions
+            .filter(
+              (session) =>
+                session.age !== 'archived' &&
+                (params.all === true || session.workspace === params.workspace) &&
+                `${session.name} ${AGED_TASKS.get(session.name ?? '') ?? ''}`
+                  .toLowerCase()
+                  .includes(needle),
+            )
+            .map((session) => ({
+              session,
+              hits: [
+                {
+                  source: 'transcript',
+                  title: session.name ?? '',
+                  snippet: AGED_TASKS.get(session.name ?? '') ?? `session ${session.name}`,
+                  at: session.lastActiveAt ?? new Date().toISOString(),
+                },
+              ],
+              partial: false,
+            })),
+        };
+      }
+      case 'session.archive': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.activity !== 'idle') throw new Error(`Session ${session.name} is not idle`);
+        session.age = 'archived';
+        session.archivedAt = new Date().toISOString();
+        session.attachedTo = null;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.resume': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.age === 'archived') throw new Error(`Session ${session.name} is archived`);
+        if (session.mode === 'interactive' && params.takeOver !== true) {
+          throw new Error(`Session ${session.name} belongs to a terminal`);
+        }
+        session.mode = 'server';
+        session.interface = 'rucher';
+        session.attachedTo = { kind: 'server' };
+        if (session.age !== 'recent') session.age = 'recent';
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.close': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.attachedTo = null;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'chat.compact':
+        compact(
+          String(params.session),
+          (params.target as ChatTarget).to === 'agent'
+            ? (params.target as Extract<ChatTarget, { to: 'agent' }>).name
+            : null,
+        );
+        return { compacted: true };
+      case 'chat.commands':
+        return chatCommands.response.result;
+      case 'queue.reorder': {
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === params.session);
+        if (!view) throw new Error(`No session ${String(params.session)}`);
+        const names = params.agents as string[];
+        view.waiting = names.flatMap((name) => view.waiting.filter((agent) => agent.name === name));
+        queueMicrotask(() => changed(view.id));
+        return { agents: view.waiting.map((agent) => agent.name) };
+      }
+      case 'session.rename': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        const name = String(params.name);
+        if (sessions.some((item) => item !== session && item.name === name)) {
+          throw new Error(`A session named "${name}" already exists`);
+        }
+        session.name = name;
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === session.id);
+        if (view) view.name = name;
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'job.rename': {
+        const session = String(params.session);
+        const title = String(params.title);
+        jobTitles.set(session, title);
+        queueMicrotask(() => changed(session));
+        return { job: { id: Number(params.job), title } };
+      }
+      case 'job.stop': {
+        const session = String(params.session);
+        const agents = sessionView(session).agents.map((agent) => agent.name);
+        const interrupted = atWork(session, agents);
+        queueMicrotask(() => {
+          for (const name of interrupted) setAgentActivity(session, name, 'idle');
+        });
+        return { interrupted };
+      }
+      case 'session.create': {
+        const name = typeof params.name === 'string' ? params.name : null;
+        if (!name && params.kind === 'active') throw new Error('An active session needs a name');
+        if (name && sessions.some((session) => session.name === name)) {
+          throw new Error(`A session named "${name}" already exists`);
+        }
+        const session: Session = withCan({
+          ...(structuredClone(sessionCreate.response.result.session) as Session),
+          id: crypto.randomUUID(),
+          name,
+          title: `${name ?? 'session'} [rucher]`,
+          workspace: String(params.workspace),
+          kind: params.kind as Session['kind'],
+          activity: 'idle',
+        });
+        sessions.push(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'launch.suggest':
+        return suggest(params);
+      case 'launch.request': {
+        const view = sessionView(params.session);
+        const id =
+          Math.max(
+            0,
+            ...state.workspaces.flatMap((w) =>
+              w.sessions.flatMap((v) => v.proposals.map((c) => c.id)),
+            ),
+          ) + 1;
+        const request = {
+          instruction: String(params.instruction),
+          ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
+          ...(typeof params.target === 'string' ? { target: params.target } : {}),
+          ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
+        };
+        view.proposals.push({
+          id,
+          status: 'requested',
+          request,
+          label: request.instruction.split(/(?<=[.!?])\s/)[0]!,
+          fields: null,
+          problem: null,
+          createdAt: new Date().toISOString(),
+        });
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(id)));
+        setTimeout(() => {
+          const proposal = view.proposals.find((item) => item.id === id);
+          if (!proposal) return;
+          const prepared = suggest({
+            kind: request.kind ?? 'research',
+            task: request.instruction,
+          });
+          proposal.status = 'ready';
+          proposal.fields = {
+            name: prepared.name ?? `launch-${id}`,
+            task: request.instruction.split(/(?<=[.!?])\s/)[0]!.slice(0, 80),
+            kind: request.kind ?? prepared.kind,
+            mode: prepared.mode,
+            ...(request.target ? { target: request.target } : {}),
+            ...(prepared.mission ? { mission: prepared.mission } : {}),
+            ...(request.attachments ? { attachments: request.attachments } : {}),
+          };
+          view.activity = 'waiting';
+          const listed = sessions.find((session) => session.id === view.id);
+          if (listed) listed.activity = 'waiting';
+          changed(view.id, 'launch_proposal', String(id));
+        }, 800);
+        return { proposal: id };
+      }
+      case 'launch.prepare': {
+        const view = sessionView(params.session);
+        const proposal = view.proposals.find((item) => item.id === params.proposal);
+        if (!proposal) throw new Error(`No launch proposal ${String(params.proposal)}`);
+        proposal.status = 'ready';
+        proposal.fields = {
+          name: String(params.name),
+          task: String(params.task),
+          ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
+          ...(typeof params.mode === 'string' ? { mode: params.mode as 'fork' | 'cold' } : {}),
+          ...(typeof params.target === 'string' ? { target: params.target } : {}),
+          ...(typeof params.mission === 'string' ? { mission: params.mission } : {}),
+        };
+        view.activity = 'waiting';
+        const listed = sessions.find((session) => session.id === view.id);
+        if (listed) listed.activity = 'waiting';
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(params.proposal)));
+        return { proposal };
+      }
+      case 'launch.dismiss': {
+        const view = sessionView(params.session);
+        view.proposals = view.proposals.filter((proposal) => proposal.id !== params.proposal);
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(params.proposal)));
+        return { proposal: params.proposal };
+      }
+      case 'agent.create': {
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === params.session);
+        if (!view) throw new Error(`No session ${String(params.session)}`);
+        const held = view.proposals.find((proposal) => proposal.id === params.proposal);
+        if (params.proposal !== undefined && held?.status !== 'ready') {
+          throw new Error(`Launch proposal ${Number(params.proposal)} is not ready`);
+        }
+        const fields = held?.fields;
+        const suggestion = suggest({
+          ...params,
+          name: params.name ?? fields?.name,
+          task: params.task ?? fields?.task,
+          kind: params.kind ?? fields?.kind,
+          mode: params.mode ?? fields?.mode,
+        });
+        const agent: AgentView = {
+          ...structuredClone(agentCreate.response.result.agent),
+          id: 100 + view.agents.length,
+          name:
+            typeof params.name === 'string'
+              ? params.name
+              : typeof fields?.name === 'string'
+                ? fields.name
+                : '',
+          kind: suggestion.kind,
+        };
+        view.agents.push(agent);
+        view.running.push(agent);
+        view.proposals = view.proposals.filter((proposal) => proposal.id !== params.proposal);
+        queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
+        return { ...agentCreate.response.result, agent, mode: suggestion.mode };
+      }
+      case 'ref.list':
+        return { references: references.filter((reference) => !reference.removedAt) };
+      case 'ref.add': {
+        const reference: Reference = {
+          id: Math.max(0, ...references.map((item) => item.id)) + 1,
+          session: String(params.session),
+          scope: 'session',
+          path: String(params.path),
+          title: null,
+          bytes: 1024,
+          missing: false,
+          addedAt: new Date().toISOString(),
+          removedAt: null,
+        };
+        references.push(reference);
+        queueMicrotask(() => changed(reference.session, 'reference', String(reference.id)));
+        return { reference };
+      }
+      case 'ref.remove': {
+        const reference = references.find((item) => String(item.id) === params.ref);
+        if (!reference) throw new Error(`No reference ${String(params.ref)}`);
+        reference.removedAt = new Date().toISOString();
+        queueMicrotask(() => changed(reference.session, 'reference', String(reference.id)));
+        return { reference };
+      }
+      case 'chat.interrupt': {
+        const running = stopTurns();
+        for (const runner of state.runners.filter((item) => item.compacting)) {
+          runner.compacting = false;
+          const { session, agent } = runner;
+          emit('chat.compacting', { session, ...(agent ? { agent } : {}), active: false });
+        }
+        const target = params.target as ChatTarget;
+        const session = String(params.session);
+        const key = `${session}/`;
+        const waiting = unread.get(key) ?? [];
+        if (waiting.length > 0 && target.to !== 'agent') {
+          held.add(key);
+          for (const sent of waiting.filter((item) => item.forced)) {
+            sent.forced = false;
+            announce({ session }, sent);
+          }
+        }
+        if (running) {
+          queueMicrotask(() =>
+            target.to === 'agent'
+              ? setAgentActivity(session, target.name, 'idle')
+              : setTurn(session, null),
+          );
+        }
+        return { interrupted: running };
+      }
+    }
+    const handled = gestures(method, params);
+    if (handled !== NOT_HANDLED) return handled;
+    if (method in CANNED) return CANNED[method as MethodName];
+    throw new Error(`${method} is not mocked`);
+  }
+
+  transport.onLine((line) => {
+    const message = parseLine(line);
+    if (message.kind !== 'request') return;
+    const { id, method, params } = message.message;
+    try {
+      transport.send(
+        encodeLine(success(id, handle(method, (params ?? {}) as Record<string, unknown>))),
+      );
+    } catch (error) {
+      const failureBody =
+        error instanceof RucherError
+          ? {
+              code: ERROR_CODES.CARNET_ERROR,
+              message: error.message,
+              data: { ...error.data, code: error.code },
+            }
+          : { code: ERROR_CODES.NOT_SUPPORTED, message: (error as Error).message };
+      transport.send(encodeLine(failure(id, failureBody)));
+    }
+  });
+}
+
+function withAgent(state: Snapshot): Snapshot {
+  const view = state.workspaces[0]!.sessions[0]!;
+  view.agents.push(RUNNING_AGENT);
+  view.running.push(RUNNING_AGENT);
+  state.runners.push({
+    session: view.id,
+    agent: RUNNING_AGENT.name,
+    harness: 'claude-code',
+    activity: 'idle',
+    permissions: [],
+    compact: true,
+    images: true,
+  });
+  if (state.runners[0]) state.runners[0].images = true;
+  return state;
+}
+
+// A second workspace with an idle session and one agent waiting on the supervisor.
+function withDocs(state: Snapshot): Snapshot {
+  const [template] = agentList.response.result.agents;
+  const waiting = {
+    ...structuredClone(template),
+    id: 31,
+    name: 'docs-plan',
+    reportPath: '/home/dev/.local/share/rucher/workspaces/shop-docs/reports/docs-plan-31.md',
+    note: '2 questions on the protocol',
+  } as AgentView;
+  state.workspaces.push({
+    at: state.at,
+    workspace: DOCS_WORKSPACE.name,
+    sessions: [
+      {
+        id: DOCS_SESSION.id,
+        name: DOCS_SESSION.name,
+        kind: 'active',
+        activity: 'idle',
+        age: 'recent',
+        archivedAt: null,
+        interface: 'rucher',
+        status: 'idle',
+        mode: 'server',
+        attachedTo: { kind: 'server' },
+        title: DOCS_SESSION.title,
+        runTag: DOCS_SESSION.runTag,
+        waitingCount: 1,
+        pending: [],
+        jobs: [],
+        can: DOCS_SESSION.can,
+        turn: null,
+        main: null,
+        agents: [waiting],
+        waiting: [waiting],
+        blocked: [],
+        running: [],
+        proposals: [],
+        attachable: [],
+      },
+    ],
+    kinds: [],
+  });
+  return state;
+}

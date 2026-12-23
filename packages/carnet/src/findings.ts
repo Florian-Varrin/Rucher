@@ -1,20 +1,16 @@
-import { type KindCatalog, RucherError } from '@rucher/protocol';
+import {
+  FINDING_DECISIONS,
+  type FindingDecision,
+  FINDING_SEVERITIES,
+  type FindingSeverity,
+  type KindCatalog,
+  RucherError,
+} from '@rucher/protocol';
 import { agentIdOf, checkAgentName, requireAgentId } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { sanitizeNote } from './status/note.ts';
 
-export const FINDING_SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
-export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
-
-export const FINDING_DECISIONS = [
-  'fix',
-  'sent',
-  'fixed',
-  'ignored',
-  'spawned',
-  'deferred',
-] as const;
-export type FindingDecision = (typeof FINDING_DECISIONS)[number];
+export { FINDING_DECISIONS, type FindingDecision, FINDING_SEVERITIES, type FindingSeverity };
 
 // send back, in main, or the kind of a new agent: the per-finding form of the review's then.
 export type FindingRoute = string;
@@ -273,6 +269,14 @@ export function decideFindings(
     );
   }
   return listFindings(ctx, session, agent);
+}
+
+/** The findings of a review whose last decision came after a date. */
+export function findingsDecidedAfter(ctx: Ctx, reviewId: number, at: string): Set<number> {
+  const rows = ctx.db
+    .prepare('SELECT n FROM review_findings WHERE agent_id = ? AND decided_at > ?')
+    .all(reviewId, at) as { n: number }[];
+  return new Set(rows.map((row) => row.n));
 }
 
 export function endTriageRound(ctx: Ctx, session: string, agent: string): void {

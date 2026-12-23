@@ -34,13 +34,15 @@ test('workflows list shows the built-ins and the layers, show gives each step it
   const io = makeIo({ env });
   expect(workflowsList(io, { workspace: 'shop' })).toBe(0);
   const output = io.output.join('');
-  expect(output).toMatch(/feature\s+built-in\s+research → plan → implement → review/);
+  expect(output).toMatch(/feature\s+built-in\s+plan → implement → review/);
   expect(output).toMatch(/quick\s+workspace\s+plan → implement extends plan-implement/);
   const show = makeIo({ env });
   expect(workflowsShow(show, 'feature')).toBe(0);
   const text = show.output.join('');
-  expect(text).toContain('1. research → promote plan');
-  expect(text).toContain('4. review via spawn loop resume source → inject');
+  expect(text).toContain('1. plan → promote implement');
+  expect(text).toContain(
+    '3. review via spawn loop resume source × 3, exhausted promote implement → inject',
+  );
   const missing = makeIo({ env });
   expect(workflowsShow(missing, 'nope')).toBe(1);
   expect(missing.errors.join('')).toContain('no workflow named nope');

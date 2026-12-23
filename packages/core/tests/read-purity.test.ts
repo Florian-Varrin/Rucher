@@ -74,8 +74,9 @@ const READ_CALLS: Record<string, Record<string, unknown>[]> = {
 };
 
 test('every read tool is exercised', () => {
-  const reads = TOOLS.filter((tool) => tool.access === 'read').map((tool) => tool.name);
-  expect(Object.keys(READ_CALLS).sort()).toEqual(reads.sort());
+  // A server variant of a tool shares its name and its run.
+  const reads = new Set(TOOLS.filter((tool) => tool.access === 'read').map((tool) => tool.name));
+  expect(Object.keys(READ_CALLS).sort()).toEqual([...reads].sort());
 });
 
 test('a read tool never writes, even long after an agent is overdue', async () => {

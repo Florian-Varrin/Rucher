@@ -12,6 +12,7 @@ export {
   type ResolvedCarnet,
 } from './carnet.ts';
 export { CarnetStore } from './store.ts';
+export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   type FolderMove,
@@ -29,9 +30,39 @@ export {
   type MergeWorkspacesOptions,
   planWorkspaceMerge,
 } from './workspace/merge.ts';
-export { type GitTreeHolder, type TreeMove } from './workspace/git-trees.ts';
-export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
-export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
+export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
+export {
+  contextSettings,
+  permissionModeSetting,
+  locateAgent,
+  nextAgent,
+  type ReportDocument,
+  reportDocument,
+} from './kinds.ts';
+export { agentResources } from './resources.ts';
+export {
+  agentReportData,
+  answerResultData,
+  decideResultData,
+  findingsData,
+  questionsData,
+  reportSummaryData,
+  runStepData,
+} from './agent-data.ts';
+export {
+  kindsListData,
+  kindsShowData,
+  workflowsListData,
+  workflowsShowData,
+} from './catalog-data.ts';
+export {
+  type LaunchHost,
+  type LaunchSuggestInput,
+  type LaunchSuggestion,
+  suggestAgentName,
+  suggestLaunch,
+} from './launch-suggest.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -181,6 +212,7 @@ export {
   prepareServerNew,
   type PrepareServerNewOptions,
   prepareServerResume,
+  prepareServerTakeOver,
   type ServerStart,
   type PreparedResume,
   type SystemAppend,
@@ -208,7 +240,53 @@ export {
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
-export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
+export { PAIRING_WINDOW_MILLISECONDS, STOP_NUDGE, STOPPED_NOTE } from './subagents.ts';
+export {
+  type AgentEffect,
+  agentCallContext,
+  agentFence,
+  type AgentFence,
+  type AgentLiveResources,
+  type AgentRuntime,
+  type AgentStart,
+  applyEffects,
+  type PassOn,
+  prepareAgentStart,
+  runsAgents,
+} from './agent-runtime.ts';
+export { type ProposalInput, threadView } from './actions/discussions.ts';
+export { type FixOutcome, launchFixes } from './actions/fixes.ts';
+export { type NextOutcome, type NextPick } from './actions/next.ts';
+export {
+  answeredContexts,
+  closedContext,
+  confirmMainContext,
+  jobRenamedContext,
+  laterContext,
+  messagedContext,
+  proposalContext,
+  receivedLines,
+  discussionContexts,
+  endedContext,
+  injectedContext,
+  launchedContext,
+  modifiedContext,
+  promotedContext,
+  type MainContextDelivery,
+  queueForMain,
+  planEditedContext,
+  takeMainContext,
+  triagedContexts,
+} from './main-context.ts';
+export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
+export {
+  type GuardVerdict,
+  guardServerCall,
+  journalPermission,
+  PERMISSION_USAGE,
+  type PermissionVerdict,
+  type ServerToolCall,
+} from './server-permissions.ts';
 export {
   agentAction,
   formatClock,
@@ -216,6 +294,7 @@ export {
   MAIN_HEADER,
   MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
+  WAITING_HEADER,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderAgentListLine,
@@ -224,16 +303,41 @@ export {
   renderStatus,
   renderMainLine,
   renderTableLine,
-  BLOCKED_HEADER,
+  JOB_HEADER_PATTERN,
+  RUN_TAG_PATTERN,
+  runTag,
   statusEmoji,
 } from '@rucher/render';
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
+export {
+  attachableOf,
+  enrichAgent,
+  enrichProposal,
+  enrichStatusView,
+  withAsk,
+  type ObservedEfforts,
+  type EnrichedAgentView,
+  type EnrichedProposalView,
+  type EnrichedSessionView,
+  type EnrichedStatusView,
+  sessionCan,
+  sessionExtras,
+  sessionHolder,
+  type ViewCapabilities,
+} from './status/view.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
-export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type {
+  AnswerResult,
+  FinishResult,
+  FinishWithInput,
+  ModifyResult,
+  StepResult,
+} from './actions/agents.ts';
 export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
 export type { BriefResult } from './actions/brief.ts';
+export { archiveSession, type ArchiveSessionOptions } from './actions/sessions.ts';
 export type {
   CreateAgentInput,
   CreateResult,
@@ -241,6 +345,16 @@ export type {
   PromoteResult,
 } from './actions/launch.ts';
 export type { InjectInput, InjectResult } from './actions/report.ts';
+export {
+  type DirectLine,
+  putOffAgent,
+  replyLineView,
+  type ReplyHost,
+  type ReplyInput,
+  type ReplyOutcome,
+  type SessionText,
+} from './actions/reply.ts';
+export { type AskedPermission, nextOptionId, pendingItems } from './pending.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {
@@ -252,13 +366,14 @@ export {
   writeGenerated,
 } from './run-directory-files.ts';
 export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
-export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './worktree-name.ts';
+export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export { workspaceFilePath } from './workspace/workspace.ts';
 export {
   configLevels,
   type ConfigLevelsOptions,
@@ -271,6 +386,8 @@ export {
   effectiveRun,
   globalConfigPath,
   kindBases,
+  obsoleteFileWarnings,
+  obsoleteProfileWarnings,
   type KindRegistry,
   kindSnapshot,
   type Layered,
@@ -280,4 +397,16 @@ export {
   type WorkflowRegistry,
   workflowSnapshot,
 } from '@rucher/config';
-export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';
+export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
+export {
+  checkDraft,
+  customizeDefinition,
+  deleteDefinition,
+  type DefinitionCategory,
+  type DefinitionDraft,
+  type DefinitionProblem,
+  type DeletedDefinition,
+  type EditableLayer,
+  saveDefinition,
+  type SavedDefinition,
+} from './definition-files.ts';

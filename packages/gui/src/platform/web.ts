@@ -1,0 +1,52 @@
+import { memoryTransportPair } from '@rucher/protocol';
+import type { OpenTarget, Platform } from './platform.ts';
+import { webSocketTransport } from './websocket.ts';
+
+export interface WebOptions {
+  // The dev server's WebSocket; without it the GUI runs on the protocol mock.
+  url: string | undefined;
+  mock: boolean;
+}
+
+export function webPlatform(options: WebOptions): Platform {
+  const openers = new Set<(target: OpenTarget) => void>();
+  return {
+    id: 'web',
+    async connect() {
+      if (options.mock || !options.url) {
+        const { serveMock } = await import('../mock/server.ts');
+        const [client, server] = memoryTransportPair();
+        serveMock(server);
+        return client;
+      }
+      return webSocketTransport(options.url);
+    },
+    startServer: () => Promise.resolve(),
+    notify({ title, body, target }) {
+      if (typeof Notification === 'undefined') return;
+      const show = () => {
+        const notification = new Notification(title, { body });
+        if (target) {
+          notification.onclick = () => {
+            window.focus();
+            for (const listener of openers) listener(target);
+          };
+        }
+      };
+      if (Notification.permission === 'granted') show();
+      else if (Notification.permission === 'default') {
+        void Notification.requestPermission().then((permission) => {
+          if (permission === 'granted') show();
+        });
+      }
+    },
+    onOpen(listener) {
+      openers.add(listener);
+      return () => openers.delete(listener);
+    },
+    setTitle(title) {
+      document.title = title;
+    },
+    editText: () => Promise.resolve(null),
+  };
+}

@@ -10,7 +10,7 @@ failures=0
 
 repo() {
   local dir="$root/$1"
-  mkdir -p "$dir/packages/protocol" "$dir/packages/carnet" "$dir/packages/cli" "$dir/.changeset"
+  mkdir -p "$dir/packages/protocol" "$dir/packages/carnet" "$dir/packages/cli" "$dir/packages/gui" "$dir/.changeset"
   cd "$dir"
   git init -q -b main
   git config user.name test
@@ -18,6 +18,7 @@ repo() {
   set_version protocol 0.1.0
   set_version carnet 0.1.0
   set_version cli 0.1.0
+  set_version gui 0.1.0
   echo '# Changesets' > .changeset/README.md
   git add -A
   git commit -q -m init
@@ -97,6 +98,8 @@ set_version protocol 0.2.0-beta.1
 expect fail 'protocol: beta of a released version' env RELEASE_CHANNEL=beta PROTOCOL_BUMPED=true bash "$guard" version
 set_version protocol 0.3.0-beta.0
 expect pass 'protocol: beta above the last stable' env RELEASE_CHANNEL=beta PROTOCOL_BUMPED=true bash "$guard" version
+git tag gui-v0.1.0
+expect fail 'gui: already released' env RELEASE_CHANNEL=stable GUI_BUMPED=true bash "$guard" version
 
 # A protocol release missing from a branch.
 repo protocol-synced

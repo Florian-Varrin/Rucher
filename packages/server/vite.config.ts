@@ -10,6 +10,7 @@ export default defineConfig({
     // No exports option: it would write a publishConfig into this private package.
   },
   test: {
+    globalSetup: ['../system/tests/temp-root.ts'],
     setupFiles: ['tests/setup.ts'],
   },
 });

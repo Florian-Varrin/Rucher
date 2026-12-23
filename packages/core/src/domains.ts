@@ -1,0 +1,12 @@
+import { CODE_RULES } from '@rucher/config';
+import { WORKTREE_PROVIDER } from './code/agent-worktree.ts';
+import type { WorkspaceProvider } from './workspace-provider.ts';
+
+export const WORKSPACE_PROVIDER: WorkspaceProvider = WORKTREE_PROVIDER;
+
+export type RuleSection = keyof typeof CODE_RULES;
+
+/** A section's generic rules, then what each domain adds to them. */
+export function withDomainRules(section: RuleSection, generic: string): string {
+  return `${generic}\n${CODE_RULES[section]}`;
+}

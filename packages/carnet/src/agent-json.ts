@@ -1,52 +1,34 @@
 import {
+  type Attachment,
+  AttachmentInputSchema,
+  type AttachmentInput,
+  AttachmentSchema,
   type Deliverable,
   DELIVERABLES,
   DeliverableSchema,
+  ProducedSchema,
+  type Produced,
+  RecommendedThenSchema,
+  type RecommendedThen,
   RucherError,
-  ThenSchema,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 
 export { type Deliverable, DELIVERABLES };
 export const deliverable = DeliverableSchema;
 
-const agentId = z.number().int().positive();
-
-function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
-  return [
-    z.object({ type: z.literal('ref'), id: z.number().int().positive() }),
-    z.object({
-      type: z.literal('deliverable'),
-      agent,
-      section: z.enum(['plan', 'report']),
-    }),
-    z.object({ type: z.literal('for_main'), agent }),
-    z.object({
-      type: z.literal('findings'),
-      review: agent,
-      n: z.array(z.number().int().min(1)).min(1),
-    }),
-  ] as const;
-}
-
-export const attachment = z.discriminatedUnion('type', attachmentShapes(agentId));
-export type Attachment = z.infer<typeof attachment>;
-export const attachments = z.array(attachment);
-
-// What a caller passes before resolution: an agent by name, or a document by path that becomes a
-// ref once stored.
-export const attachmentInput = z.discriminatedUnion('type', [
-  ...attachmentShapes(z.union([agentId, z.string().min(1)])),
-  z.object({ type: z.literal('doc'), path: z.string().min(1) }),
-]);
-export type AttachmentInput = z.infer<typeof attachmentInput>;
-export const attachmentsInput = z.array(attachmentInput);
-
-export const produced = z.array(deliverable).min(1);
-export type Produced = z.infer<typeof produced>;
-
-export const recommendedThen = z.object({ then: ThenSchema, reason: z.string().min(1) });
-export type RecommendedThen = z.infer<typeof recommendedThen>;
+export {
+  type Attachment,
+  AttachmentInputSchema as attachmentInput,
+  type AttachmentInput,
+  AttachmentSchema as attachment,
+  ProducedSchema as produced,
+  type Produced,
+  RecommendedThenSchema as recommendedThen,
+  type RecommendedThen,
+};
+export const attachments = z.array(AttachmentSchema);
+export const attachmentsInput = z.array(AttachmentInputSchema);
 
 // Snapshots are shaped by their owners (kinds, profiles); Carnet only keeps them as JSON objects.
 export const snapshot = z.record(z.string(), z.unknown());

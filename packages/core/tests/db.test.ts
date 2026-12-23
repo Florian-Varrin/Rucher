@@ -10,12 +10,21 @@ test('migrates an in-memory database to the latest version', () => {
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all() as unknown as { name: string }[];
   expect(tables.map((table) => table.name)).toEqual([
+    'agent_lines',
     'agent_questions',
     'agents',
     'changes',
+    'decisions',
+    'discussion_turns',
     'discussions',
     'events',
+    'jobs',
+    'launch_proposals',
+    'main_context',
+    'message_queue',
+    'plan_versions',
     'reference_docs',
+    'reply_lines',
     'review_findings',
     'search_docs',
     'search_index',

@@ -1,27 +1,83 @@
+import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
+  type AgentEffect,
+  AgentFeed,
+  agentFence,
+  agentReportData,
+  answeredContexts,
+  answerResultData,
+  applyEffects,
+  type Carnet,
   type CarnetStore,
+  closedContext,
+  decideResultData,
+  definitions,
+  discussionContexts,
+  type EnqueueMainContextInput,
+  findingsData,
+  injectedContext,
+  jobRenamedContext,
+  kindsListData,
+  launchFixes,
+  kindsShowData,
+  launchProposalView,
+  launchedContext,
+  laterContext,
+  type LaunchSuggestInput,
   listWorkspaces,
   loadWorkspace,
+  messagedContext,
+  modifiedContext,
   openCarnetStore,
+  planEditedContext,
+  proposalContext,
+  promotedContext,
+  threadView,
+  questionsData,
+  enrichAgent,
+  enrichProposal,
+  enrichStatusView,
+  putOffAgent,
+  withAsk,
+  queueForMain,
+  receivedLines,
   resolvedConfig,
+  runStepData,
+  runsAgents,
+  triagedContexts,
+  replyLineView,
+  type ReplyOutcome,
+  type Session,
+  type StoredReplyLine,
   withoutSessionEnv,
+  workflowsListData,
+  workflowsShowData,
+  type DirectLine,
 } from '@rucher/core';
 import {
+  type ChatCommandsParams,
+  type ChatSendParams,
+  type ChatTarget,
   type ClientInfo,
+  type DiscussionItem,
   encodeLine,
   ERROR_CODES,
   type EventName,
   type EventPayload,
   failure,
   type Harness,
+  type HarnessId,
   type Id,
+  isEffort,
   isMethodName,
   METHODS,
   type MethodName,
+  type MethodParams,
+  type ParsedMethodParams,
   notification,
   parseLine,
   PROTOCOL_VERSION,
@@ -30,28 +86,30 @@ import {
   RucherError,
   success,
   type Transport,
+  type PermissionScope,
+  DISCUSS,
+  LATER,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import { definitionHandlers } from './definitions.ts';
+import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
+import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
+import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
-import { Runners, sessionSummary } from './runners.ts';
+import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
+import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
-export interface HistoryReader {
-  (
-    session: string,
-    cwd: string,
-    limit: number,
-  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string }[]>;
-}
+const HISTORY_CHUNK = 50;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
   // Built once the server holds Carnet, which the harness hooks read.
-  harness: (store: CarnetStore) => Harness;
+  harness: (store: CarnetStore, main: MainChannel) => Harness;
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
@@ -62,6 +120,12 @@ export interface ServerOptions {
   harnessStatus?: HarnessStatus;
 }
 
+/** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
+export interface MainChannel {
+  context(session: string, via: 'tool' | 'compaction'): string | undefined;
+  inThread(agent: number): boolean;
+}
+
 export interface HarnessStatus {
   id: string;
   path: string;
@@ -70,6 +134,8 @@ export interface HarnessStatus {
   source: string;
   warning: string | null;
 }
+
+export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
 export interface RunningServer {
   socketPath: string;
@@ -91,10 +157,14 @@ function errorObject(error: unknown) {
     return {
       code: ERROR_CODES.CARNET_ERROR,
       message: error.message,
-      data: { code: error.code, ...(error.hint ? { hint: error.hint } : {}) },
+      data: { ...error.data, code: error.code, ...(error.hint ? { hint: error.hint } : {}) },
     };
   }
   return { code: ERROR_CODES.INTERNAL_ERROR, message: (error as Error).message ?? String(error) };
+}
+
+function workspaceOf(name: string | undefined, env: NodeJS.ProcessEnv) {
+  return name ? loadWorkspace(name, env) : null;
 }
 
 function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
@@ -103,14 +173,23 @@ function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   return typeof value === 'number' ? value : 15;
 }
 
-function mainOnly(target: { to: string }): void {
-  if (target.to !== 'main') {
+function absolutePath(path: string): void {
+  if (!isAbsolute(path)) {
     throw new ProtocolError(
-      ERROR_CODES.NOT_SUPPORTED,
-      `Messages to ${target.to} come with the server's agents; only main for now`,
+      ERROR_CODES.INVALID_PARAMS,
+      `A document is given by absolute path, not ${path}`,
     );
   }
 }
+
+// What moves a waiting list outside Carnet's changes feed.
+const PENDING_EVENTS: ReadonlySet<EventName> = new Set([
+  'permission.requested',
+  'permission.resolved',
+  'chat.queued',
+  'chat.withdrawn',
+  'chat.message',
+]);
 
 type Handler = (params: never, connection: Connection) => unknown;
 
@@ -144,12 +223,261 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let net: NetServer | undefined;
   let runners: Runners;
   let relay: Relay;
+  let harness: Harness;
+
+  // The list each session's clients were last told, to send it only when it differs.
+  const told = new Map<string, string>();
+  const moved = new Set<string>();
+  let stopping: Promise<void> | undefined;
+
+  function markMoved(event: EventName, payload: object): void {
+    const sessions =
+      event === 'changes'
+        ? (payload as EventPayload<'changes'>).changes.flatMap((change) => change.session ?? [])
+        : PENDING_EVENTS.has(event)
+          ? [(payload as { session: string }).session]
+          : [];
+    if (sessions.length === 0) return;
+    if (moved.size === 0) setImmediate(flushMoved);
+    for (const session of sessions) moved.add(session);
+  }
+
+  function flushMoved(): void {
+    const sessions = [...moved];
+    moved.clear();
+    if (stopping) return;
+    for (const id of sessions) {
+      try {
+        const { carnet, session } = runners.resolve(id);
+        for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
+        // With nobody to tell, the next client reads the list afresh.
+        if (![...connections].some((connection) => connection.client)) {
+          told.delete(session.id);
+          continue;
+        }
+        const items = runners.pending(carnet, session);
+        const text = JSON.stringify(items);
+        if (text === told.get(session.id)) continue;
+        told.set(session.id, text);
+        broadcast('pending.changed', { session: session.id, items }, true);
+      } catch (error) {
+        log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  function tellReply(session: string, line: StoredReplyLine): void {
+    broadcast('reply.changed', { session, line: replyLineView(line) }, true);
+  }
+
+  function failReply(carnet: Carnet, line: StoredReplyLine | null): void {
+    if (!line) return;
+    const failed = carnet.replies.update(line.id, { state: 'failed' });
+    if (failed) tellReply(failed.session, failed);
+  }
+
+  async function sendReply(params: ParsedMethodParams<'pending.reply'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    runners.refuseWhileClosing(session);
+    const { session: _session, ...input } = params;
+    const outcome = carnet.supervisor.reply(session.id, input, {
+      ...runners.launchHost(session),
+      permissions: runners.asked(session.id),
+      acting: runners.acting(carnet, session.id),
+    });
+    if (outcome.permission) {
+      const { id, allow, reason, answers, scope } = outcome.permission;
+      if (!runners.resolvePermission(id, allow, reason, answers, scope)) {
+        failReply(carnet, outcome.line);
+        throw new RucherError('PENDING_GONE', `${params.item} no longer waits`);
+      }
+    }
+    const told = outcome.line?.id;
+    tellMain(
+      connection,
+      carnet,
+      session.id,
+      outcome.contexts.map((context) => ({ ...context, line: told })),
+    );
+    for (const line of outcome.updated) tellReply(session.id, line);
+    if (outcome.line) tellReply(session.id, outcome.line);
+    await carryOut(outcome.effects);
+    try {
+      const type = outcome.items.find((entry) => entry.id === params.item)?.type;
+      for (const { text, label } of outcome.toSession) {
+        // An earlier one the session never read would double it.
+        if (type === 'apply' || type === 'commit') runners.withdrawServerText(session.id, text);
+        await runners.sendServerText(session.id, text, label);
+      }
+      if (outcome.toThread) {
+        const { id, text } = outcome.toThread;
+        await runners.send(session.id, { id: randomUUID(), text }, { to: 'thread', id });
+      }
+    } catch (error) {
+      failReply(carnet, outcome.line);
+      throw error;
+    }
+    return {
+      line: outcome.line && replyLineView(carnet.replies.get(outcome.line.id) ?? outcome.line),
+      next: nextItem(carnet, session, outcome, params.item),
+      ...(outcome.thread === undefined ? {} : { thread: outcome.thread }),
+    };
+  }
+
+  function nextItem(
+    carnet: Carnet,
+    session: Session,
+    { items }: ReplyOutcome,
+    item: string,
+  ): string | null {
+    const waiting = new Set(runners.pending(carnet, session).map((entry) => entry.id));
+    const after = items.slice(items.findIndex((entry) => entry.id === item) + 1);
+    return after.find((entry) => waiting.has(entry.id))?.id ?? null;
+  }
 
   function broadcast<E extends EventName>(event: E, payload: EventPayload<E>, all: boolean): void {
+    markMoved(event, payload as object);
     const line = encodeLine(notification(event, payload as Record<string, unknown>));
     for (const connection of connections) {
       if (connection.client && (all || connection.subscribed)) connection.transport.send(line);
     }
+  }
+
+  // After a write: clients see it at once, then the agents move. A runtime failure never undoes
+  // the write: the agent's note says why it does not run.
+  async function carryOut(effects: readonly AgentEffect[]): Promise<void> {
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    try {
+      await applyEffects(runners.runtime, effects);
+    } catch (error) {
+      log.write(`agent effects failed: ${(error as Error).message}`);
+    }
+  }
+
+  // A client's gesture the main did not make: it reads it with what next reaches it.
+  function tellMain(
+    connection: Connection,
+    carnet: Carnet,
+    session: string,
+    inputs: readonly EnqueueMainContextInput[],
+  ): void {
+    queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
+  }
+
+  function supervisorLine(
+    carnet: Carnet,
+    session: string,
+    name: string,
+    text: string,
+    options?: DirectLine,
+  ): StoredReplyLine {
+    const line = carnet.supervisor.direct(session, name, text, options);
+    tellReply(session, line);
+    return line;
+  }
+
+  function gestureLine(
+    carnet: Carnet,
+    session: string,
+    name: string,
+    text: string,
+    options?: DirectLine,
+  ): StoredReplyLine {
+    return supervisorLine(carnet, session, name, text, { ...options, gesture: true });
+  }
+
+  // One line for each agent the message reaches.
+  function writeLines(
+    carnet: Carnet,
+    session: string,
+    target: Exclude<ChatTarget, { to: 'main' }>,
+    text: string,
+  ): StoredReplyLine[] {
+    if (target.to === 'agent') return [supervisorLine(carnet, session, target.name, text)];
+    if (!runsAgents(carnet, session)) return [];
+    if (target.to === 'all') {
+      return runners
+        .workingAgents(session)
+        .map((name) => supervisorLine(carnet, session, name, text));
+    }
+    const { discussion, agent } = carnet.discussions.requireThread(session, target.id);
+    const question = discussion.item === 'question' ? discussion.n : undefined;
+    return [supervisorLine(carnet, session, agent.name, text, { question, thread: true })];
+  }
+
+  // Queued before the send, so the agent's end is not told ahead of it; dropped when that fails.
+  function tellMessaged(
+    connection: Connection,
+    carnet: Carnet,
+    line: StoredReplyLine,
+    text: string,
+  ): () => void {
+    const agent = line.agentId === null ? undefined : carnet.agents.byId(line.agentId);
+    if (!agent || !runsAgents(carnet, line.session)) return () => undefined;
+    const { id } = carnet.mainContext.enqueue(line.session, {
+      ...messagedContext(agent, text),
+      actor: connection.client?.name ?? 'client',
+      line: line.id,
+    });
+    return () => carnet.mainContext.drop(line.session, id);
+  }
+
+  function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.agents.answer(session.id, params.agent, params.answers);
+    const { agent } = result;
+    if (runsAgents(carnet, session.id) && result.later) {
+      putOffAgent(carnet, session.id, agent.name);
+    }
+    const lines = runsAgents(carnet, session.id)
+      ? params.answers
+          .filter(({ answer }) => ![LATER, DISCUSS].includes(answer.trim().toLowerCase()))
+          .map(({ n, answer }) =>
+            supervisorLine(carnet, session.id, agent.name, answer.trim(), {
+              question: n,
+              left: result.open,
+            }),
+          )
+      : [];
+    const told = lines.at(-1)?.id;
+    tellMain(connection, carnet, session.id, [
+      ...answeredContexts(result, params.answers).map((context) => ({ ...context, line: told })),
+      ...discussionContexts(result.discussing),
+    ]);
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    return answerResultData(carnet, result);
+  }
+
+  async function decideFindings(params: MethodParams<'findings.decide'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.findings.decideAndClose(
+      session.id,
+      params.agent,
+      params.decisions,
+      params.override === true,
+    );
+    const fixes = launchFixes(carnet, session.id, result, params.decisions, {
+      forkUnavailable: runners.forkUnavailable(session),
+      efforts: (model) => harness.capabilities.effort(model),
+    });
+    if (runsAgents(carnet, session.id)) {
+      gestureLine(
+        carnet,
+        session.id,
+        params.agent,
+        params.decisions.map((decision) => `${decision.n}. ${decision.decision}`).join('\n'),
+      );
+    }
+    tellMain(connection, carnet, session.id, [
+      ...triagedContexts(result),
+      ...discussionContexts(result.discussing),
+      ...fixes.contexts,
+    ]);
+    await carryOut([...result.effects, ...fixes.effects]);
+    if (fixes.inMain) {
+      await runners.sendServerText(params.session, fixes.inMain, fixes.inMainLabel!);
+    }
+    return decideResultData(carnet, result, fixes);
   }
 
   const handlers: { [M in MethodName]?: Handler } = {
@@ -173,6 +501,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logPath: log.path,
       mcp: mcp ? { url: mcp.url } : null,
       harness: options.harnessStatus ?? null,
+      compact: runners.compactAvailable(),
+      harnesses: runners.harnesses(),
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -185,14 +515,30 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ? [params.workspace]
         : listWorkspaces(env).map((workspace) => workspace.name);
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
+      const overlays = runners.overlays();
       return store!.read(() => {
-        const workspaces = names.map((name) => store!.workspace(name).status.view({ all: true }));
+        const capabilities = {
+          compact: runners.compactAvailable(),
+          inTurn: (agent: number) => runners.runtime.inTurn!(agent),
+        };
+        const workspaces = names.map((name) => {
+          const carnet = store!.workspace(name);
+          return enrichStatusView(
+            carnet.status.view({ all: true, overlays }),
+            capabilities,
+            (id) => runners.pending(carnet, carnet.sessions.require(id)),
+            (agent) => runners.contextTokens(agent),
+            runners.observedEfforts,
+            (id) => runners.sessionContextTokens(carnet.sessions.require(id)),
+          );
+        });
         relay.poll((event, payload) => broadcast(event, payload, false));
         return {
           at: new Date().toISOString(),
           seq: relay.position,
           workspaces,
           runners: runners.info(),
+          harnesses: runners.harnesses(),
         };
       });
     },
@@ -226,48 +572,589 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ? [params.workspace]
         : listWorkspaces(env).map((workspace) => workspace.name);
       return {
-        sessions: names.flatMap((name) =>
-          store!
-            .workspace(name)
-            .sessions.list({ includeTemp: params.all, includeArchived: params.all })
-            .map(sessionSummary),
-        ),
+        sessions: names.flatMap((name) => {
+          const carnet = store!.workspace(name);
+          return runners.summaries(
+            carnet,
+            carnet.sessions.list({ includeTemp: true, includeArchived: params.all }),
+          );
+        }),
       };
     },
-    'session.create': (params: Parameters<Runners['create']>[0]) => ({
-      session: runners.create(params),
-    }),
-    'session.resume': (params: { session: string }) => ({
-      session: runners.resume(params.session),
-    }),
-    'session.close': async (params: { session: string }) => ({
-      session: await runners.close(params.session),
-    }),
-    'chat.send': async (params: { session: string; target: { to: string }; text: string }) => {
-      mainOnly(params.target);
-      return { accepted: await runners.send(params.session, params.text) };
+    find: (params: { question: string; workspace?: string; all?: boolean; limit?: number }) => {
+      if (!params.workspace && !params.all) {
+        throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'find needs a workspace, or all');
+      }
+      const scoped = !!params.workspace && !params.all;
+      const names = scoped
+        ? [params.workspace!]
+        : listWorkspaces(env).map((workspace) => workspace.name);
+      const found = names.flatMap((name) => {
+        const carnet = store!.workspace(name);
+        if (scoped) carnet.search.refresh();
+        const { sessions } = carnet.search.find(params.question, { limit: params.limit });
+        const summaries = runners.summaries(
+          carnet,
+          sessions.map((match) => match.session),
+        );
+        return sessions.map((match, index) => ({
+          score: match.score,
+          session: summaries[index]!,
+          hits: match.hits.map((hit) => {
+            const agent = hit.agentId === null ? undefined : carnet.agents.byId(hit.agentId)?.name;
+            return {
+              source: hit.source,
+              title: hit.title,
+              snippet: hit.snippet,
+              at: hit.at ?? match.session.lastActiveAt,
+              ...(agent ? { agent } : {}),
+            };
+          }),
+          partial: match.partial,
+        }));
+      });
+      found.sort((a, b) => b.score - a.score);
+      return {
+        sessions: found.slice(0, params.limit).map(({ score: _score, ...match }) => match),
+      };
     },
-    'chat.interrupt': async (params: { session: string; target: { to: string } }) => {
-      mainOnly(params.target);
-      return { interrupted: await runners.interrupt(params.session) };
+    'session.create': (params: Parameters<Runners['create']>[0]) => {
+      sweepAged([params.workspace]);
+      return { session: runners.create(params) };
     },
-    'chat.history': async (params: { session: string; limit?: number }) => {
-      const { session } = runners.resolve(params.session);
-      if (!session.cwd || session.mode !== 'server') return { messages: [] };
-      const messages = await options.history(
-        session.harnessRef ?? session.id,
-        session.cwd,
-        params.limit ?? 50,
+    'session.resume': (params: { session: string; takeOver?: boolean }) => {
+      sweepAged([runners.resolve(params.session).carnet.workspace!.name]);
+      return { session: runners.resume(params.session, { takeOver: params.takeOver }) };
+    },
+    'session.close': async (params: { session: string }) => {
+      const closed = await runners.close(params.session);
+      const { carnet, session } = runners.resolve(params.session);
+      carnet.launchProposals.dismissOpen(session.id);
+      return { session: closed };
+    },
+    'session.archive': async (params: { session: string; purge?: boolean }) => ({
+      session: await runners.archive(params.session, params.purge),
+    }),
+    'session.rename': (params: { session: string; name: string }) => ({
+      session: runners.rename(params.session, params.name),
+    }),
+    'job.rename': (params: MethodParams<'job.rename'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseRename(carnet, session);
+      const from = carnet.jobs.require(session.id, params.job).title;
+      const job = carnet.jobs.rename(session.id, params.job, params.title);
+      if (job.title !== from)
+        tellMain(connection, carnet, session.id, [jobRenamedContext(job, from)]);
+      return { job: { id: job.id, title: job.title } };
+    },
+    'job.stop': (params: MethodParams<'job.stop'>) => runners.stopJob(params.session, params.job),
+    'chat.send': async (params: ChatSendParams, connection) => {
+      const messageId = params.messageId ?? randomUUID();
+      let lines: StoredReplyLine[] = [];
+      let untell = () => {};
+      const { target } = params;
+      const message = runners.numbered(params.session, target, {
+        id: messageId,
+        text: params.text,
+        ...(params.images?.length ? { images: params.images } : {}),
+      });
+      // Written first, so it stands where it was sent, not where the agent's turn ended.
+      if (target.to !== 'main') {
+        const { carnet, session } = runners.resolve(params.session);
+        const text = message.text || '[image]';
+        lines = writeLines(carnet, session.id, target, text);
+        if (target.to === 'agent') untell = tellMessaged(connection, carnet, lines[0]!, text);
+      }
+      try {
+        const state = await runners.send(params.session, message, target, params.mode);
+        return { accepted: true, messageId, state };
+      } catch (error) {
+        untell();
+        for (const line of lines) failReply(runners.resolve(params.session).carnet, line);
+        runners.forgetImages(messageId);
+        throw error;
+      }
+    },
+    'chat.edit': async (params: MethodParams<'chat.edit'>) => ({
+      edited: await runners.edit(params.session, params.messageId, params.text, params.images),
+    }),
+    'chat.force': async (params: MethodParams<'chat.force'>) => ({
+      state: await runners.force(params.session, params.messageId),
+    }),
+    'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
+      withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
+    }),
+    'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
+      interrupted: await runners.interrupt(params.session, params.target),
+    }),
+    'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
+      compacted: await runners.compact(params.session, params.target, params.focus),
+    }),
+    'chat.commands': async (params: ChatCommandsParams) => ({
+      commands: await runners.commands(params.session, params.target),
+    }),
+    'chat.history': async (params: {
+      session: string;
+      agent?: string;
+      thread?: number;
+      limit?: number;
+      before?: string;
+      after?: string;
+    }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const query = {
+        limit: Math.min(params.limit ?? HISTORY_CHUNK, HISTORY_MAX),
+        ...(params.after === undefined ? {} : { afterMax: HISTORY_MAX }),
+        ...(params.before === undefined ? {} : { before: params.before }),
+        ...(params.after === undefined ? {} : { after: params.after }),
+      };
+      // Read after the transcript: what the model read meanwhile no longer waits.
+      const waiting = (agent?: string, thread?: number) =>
+        params.before === undefined && params.after === undefined
+          ? { queued: runners.queued(session.id, agent, thread) }
+          : {};
+      const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
+      const timed = (page: HistoryPage) =>
+        page.messages.map((message) => ({ ...message, at: message.at ?? null }));
+      if (params.thread !== undefined) {
+        const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
+        const page = await threadHistory(
+          options.history,
+          agent.harnessRef,
+          agentFence(carnet, agent).cwd,
+          carnet.discussions.turns(discussion.id),
+          discussion.settledAt,
+          query,
+        );
+        return {
+          ...page,
+          messages: timed(page),
+          ...waiting(agent.name, discussion.id),
+          nextImage: runners.nextImage(session.id, agent.name),
+        };
+      }
+      if (params.agent !== undefined) {
+        const agent = carnet.agents.require(session.id, params.agent);
+        const page = agent.harnessRef
+          ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
+          : { messages: [], start: 0, total: 0 };
+        return {
+          ...page,
+          messages: timed(page),
+          ...waiting(agent.name),
+          nextImage: runners.nextImage(session.id, agent.name),
+        };
+      }
+      const received = receivedLines(carnet, session.id, RECEIVED_LINES);
+      const jobs = jobLines(carnet, session.id);
+      const lines: KeptLine[] = [
+        ...jobs,
+        ...carnet.replies
+          .list(session.id)
+          .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
+      ].sort((left, right) => left.at.localeCompare(right.at));
+      const ref = session.harnessRef ?? session.id;
+      const { page, messages } = await mainHistory(
+        async (extra) => {
+          const page: HistoryPage = session.cwd
+            ? await read(ref, session.cwd, extra)
+            : { messages: [], start: 0, total: 0 };
+          return { ...page, messages: timed(page) };
+        },
+        lines,
+        query,
+        HISTORY_MAX,
       );
-      return { messages: messages.map((message) => ({ ...message, at: null })) };
+      return { ...page, messages, jobs, ...waiting(), nextImage: runners.nextImage(session.id) };
     },
+    'agent.list': (params: { session: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const pending = runners.pending(carnet, session);
+      const efforts = runners.observedEfforts;
+      return {
+        agents: (params.all
+          ? carnet.agents
+              .list(session.id, { includeClosed: true })
+              .map((agent) => enrichAgent(carnet.status.agent(agent), undefined, efforts))
+          : carnet.status
+              .session(session)
+              .agents.map((agent) => enrichAgent(agent, (id) => runners.contextTokens(id), efforts))
+        ).map((agent) => withAsk(agent, pending)),
+      };
+    },
+    'agent.context': (params: { session: string; agent: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const brief = carnet.loaded(session.id, params.agent);
+      return {
+        name: brief.name,
+        kind: brief.kind,
+        context: brief.context,
+        task: brief.task,
+        mission: brief.mission,
+        attachments: brief.parts
+          .filter((part) => part.type !== 'workplace' && part.type !== 'target')
+          .map((part) => ({
+            type: part.type,
+            title: part.title,
+            bytes: part.bytes ?? null,
+            missing: part.missing === true,
+          })),
+      };
+    },
+    'agent.report': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return { summary: agentReportData(carnet, session.id, params.agent) };
+    },
+    'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      const forkUnavailable = runners.forkUnavailable(session);
+      const stored =
+        params.proposal !== undefined
+          ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
+          : null;
+      const mode = params.mode ?? stored?.mode;
+      const cold = mode === 'cold' || forkUnavailable !== null;
+      const result = carnet.agents.create(session.id, {
+        name: params.name,
+        task: params.task,
+        kind: params.kind,
+        from: params.from,
+        workflowRun: params.workflowRun,
+        then: params.then,
+        job: params.job,
+        target: params.target,
+        baseCommit: params.baseCommit,
+        worktree: params.worktree,
+        cold: cold || undefined,
+        fork: !cold && mode === 'fork' ? true : undefined,
+        model: params.model,
+        harness: params.harness,
+        effort: params.effort,
+        mission: params.mission,
+        attachments: params.attachments,
+        deliver: params.deliver,
+        repo: params.repo,
+        proposal: params.proposal,
+      });
+      tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
+      await carryOut(result.effects);
+      return {
+        agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
+        mode: result.cold ? 'cold' : 'fork',
+        harness: (result.run.harness ?? harness.id) as HarnessId,
+        model: result.run.model ?? null,
+        effort: isEffort(result.agent.effort) ? result.agent.effort : null,
+        reportPath: result.reportPath ?? null,
+        ...(result.step ? { step: runStepData(result.step) } : {}),
+      };
+    },
+    'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      const result = carnet.agents.promoteWith(session.id, params.agent, {
+        kind: params.kind,
+        worktree: params.worktree,
+        baseCommit: params.baseCommit,
+        cold: params.mode === 'cold' || undefined,
+        fork: params.mode === 'fork' || undefined,
+        mission: params.mission,
+        newName: params.newName,
+        target: params.target,
+        deliver: params.deliver,
+        repo: params.repo,
+      });
+      tellMain(connection, carnet, session.id, [
+        promotedContext(result.agent, result.cold, result.replaced),
+      ]);
+      await carryOut(result.effects);
+      return {
+        agent: carnet.status.agent(result.agent),
+        mode: result.cold ? 'cold' : 'fork',
+        ...(result.replaced ? { replaced: result.replaced } : {}),
+      };
+    },
+    'agent.inject': (
+      params: {
+        session: string;
+        agent: string;
+        section?: string;
+        full?: boolean;
+      },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.inject(session.id, params.agent, {
+        section: params.section,
+        full: params.full,
+      });
+      tellMain(connection, carnet, session.id, [injectedContext(result)]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { part: result.part, lineCount: result.lineCount, text: result.text };
+    },
+    'agent.modify': async (
+      params: { session: string; agent: string; text: string },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.modify(session.id, params.agent, params.text);
+      const line = runsAgents(carnet, session.id)
+        ? supervisorLine(carnet, session.id, result.agent.name, params.text.trim()).id
+        : undefined;
+      tellMain(connection, carnet, session.id, [
+        { ...modifiedContext(result.agent, params.text), line },
+      ]);
+      await carryOut(result.effects);
+      return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
+    },
+    'agent.close': async (
+      params: { session: string; agent: string; reason?: string },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.drop(session.id, params.agent, params.reason);
+      if (runsAgents(carnet, session.id)) {
+        gestureLine(carnet, session.id, agent.name, params.reason?.trim() || 'Close');
+      }
+      tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
+      await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
+      return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
+    },
+    'agent.later': (params: { session: string; agent: string; after?: string }, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.later(session.id, params.agent, params.after);
+      if (runsAgents(carnet, session.id)) {
+        gestureLine(
+          carnet,
+          session.id,
+          agent.name,
+          params.after ? `Later, after ${params.after}` : 'Later',
+        );
+      }
+      tellMain(connection, carnet, session.id, [laterContext(agent)]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { agent: carnet.status.agent(agent) };
+    },
+    'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      const { label: _label, recommended: _recommended, ...pick } = params.option;
+      const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+      if (runsAgents(carnet, session.id) && !result.open) {
+        // Only a send-back delivers the text, and to the reviewed agent.
+        const words = params.option.type === 'send-back' ? params.text?.trim() : undefined;
+        const target = words
+          ? (params.option.target ?? carnet.agents.get(session.id, params.agent)?.target)
+          : undefined;
+        if (words && target) supervisorLine(carnet, session.id, target, words);
+        else gestureLine(carnet, session.id, params.agent, result.done);
+      }
+      tellMain(connection, carnet, session.id, result.contexts);
+      await carryOut(result.effects);
+      if (result.toMain) {
+        await runners.sendServerText(params.session, result.toMain, result.toMainLabel!);
+      }
+      return {
+        done: result.done,
+        ...(result.open ? { open: result.open } : {}),
+        ...(result.proposal ? { proposal: result.proposal } : {}),
+      };
+    },
+    'queue.reorder': (params: { session: string; agents: string[] }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const pinned = carnet.agents
+        .reorderQueue(session.id, params.agents)
+        .filter((agent) => agent.queueOrder !== null)
+        .sort((left, right) => left.queueOrder! - right.queueOrder!);
+      return { agents: pinned.map((agent) => agent.name) };
+    },
+    'questions.answer': (params: MethodParams<'questions.answer'>, connection) =>
+      answerQuestions(params, connection),
+    'findings.decide': (params: MethodParams<'findings.decide'>, connection) =>
+      decideFindings(params, connection),
+    'discussion.settle': async (params: MethodParams<'discussion.settle'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const settled = carnet.discussions.settlement(session.id, params.thread, params.settle);
+      const target = { session: params.session, agent: settled.agent };
+      if (settled.item === 'question') {
+        const { agent } = answerQuestions({ ...target, answers: [settled.answer] }, connection);
+        return { agent, launched: [], proposals: [], planned: [], askedMain: false };
+      }
+      const { agent, launched, proposals, planned, askedMain } = await decideFindings(
+        { ...target, decisions: [settled.decision] },
+        connection,
+      );
+      return { agent, launched, proposals, planned, askedMain };
+    },
+    'discussion.open': (
+      params: { session: string; agent: string; item: DiscussionItem; n: number },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { discussion, opened } = carnet.discussions.openThread(
+        session.id,
+        params.agent,
+        params.item,
+        params.n,
+      );
+      if (opened) {
+        if (runsAgents(carnet, session.id)) {
+          gestureLine(carnet, session.id, params.agent, 'Discuss', {
+            question: params.item === 'question' ? params.n : undefined,
+            thread: true,
+          });
+        }
+        tellMain(connection, carnet, session.id, discussionContexts([discussion]));
+      }
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { thread: threadView(discussion) };
+    },
+    'discussion.list': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        threads: carnet.discussions.listThreads(session.id, params.agent).map(threadView),
+      };
+    },
+    'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return questionsData(carnet, session.id, params.agent, params.all);
+    },
+    'findings.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return findingsData(carnet, session.id, params.agent, params.all);
+    },
+    'launch.suggest': async (params: LaunchSuggestInput & { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { session: _session, ...input } = params;
+      const mainTokens =
+        session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
+      return carnet.suggestLaunch(session.id, input, {
+        forkUnavailable: runners.forkUnavailable(session),
+        mainTokens,
+        efforts: (model) => harness.capabilities.effort(model),
+        models: await harness.models().catch(() => []),
+      });
+    },
+    'launch.request': async (params: MethodParams<'launch.request'>) => {
+      const { session: reference, ...request } = params;
+      return { proposal: await runners.request(reference, request) };
+    },
+    'launch.prepare': (params: ParsedMethodParams<'launch.prepare'>) => {
+      const { session: reference, proposal, ...fields } = params;
+      const { carnet, session } = runners.resolve(reference);
+      const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { proposal: enrichProposal(launchProposalView(prepared)) };
+    },
+    'launch.dismiss': (params: MethodParams<'launch.dismiss'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const dismissed = carnet.launchProposals.dismiss(session.id, params.proposal);
+      tellMain(connection, carnet, session.id, [proposalContext('dismissed', dismissed)]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { proposal: params.proposal };
+    },
+    'kinds.list': (params: { workspace?: string }) =>
+      kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
+    'kinds.show': (params: { workspace?: string; name: string }) =>
+      kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
+    'workflows.list': (params: { workspace?: string }) =>
+      workflowsListData(definitions(env, workspaceOf(params.workspace, env)).workflows()),
+    'workflows.show': (params: { workspace?: string; name: string }) =>
+      workflowsShowData(
+        definitions(env, workspaceOf(params.workspace, env)).workflows(),
+        params.name,
+      ),
+    'ref.add': (params: { session: string; path: string; agent?: string }) => {
+      absolutePath(params.path);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.add(session.id, params.path, { agent: params.agent }) };
+    },
+    'ref.list': (params: { session: string; agent?: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        references: carnet.references.list(session.id, { agent: params.agent, all: params.all }),
+      };
+    },
+    'ref.remove': (params: { session: string; ref: string }) => {
+      if (!/^\d+$/.test(params.ref)) absolutePath(params.ref);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.remove(session.id, params.ref) };
+    },
+    'plan.show': (params: MethodParams<'plan.show'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return carnet.plans.show(session.id, params.agent, params.version);
+    },
+    'plan.save': (params: MethodParams<'plan.save'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const before = carnet.plans.latest(carnet.agents.require(session.id, params.agent).id)?.n;
+      const { version } = carnet.plans.edit(session.id, params.agent, {
+        content: params.content,
+        base: params.base,
+        author: 'supervisor',
+        atWork: (agent) => runners.runtime.atWork!(agent),
+      });
+      // A plan with no stored version is shown as 0: the first save materializes 1.
+      if (version !== (before ?? 0) && !(before === undefined && version === 1)) {
+        const agent = carnet.agents.require(session.id, params.agent);
+        tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
+      }
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { version };
+    },
+    'pending.list': (params: { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return { items: runners.pending(carnet, session) };
+    },
+    'pending.reply': (params: ParsedMethodParams<'pending.reply'>, connection) =>
+      sendReply(params, connection),
     'permission.resolve': (params: {
       id: string;
       decision: 'allow' | 'deny';
       reason?: string;
-    }) => ({
-      resolved: runners.resolvePermission(params.id, params.decision === 'allow', params.reason),
-    }),
+      answers?: Record<string, string | string[]>;
+      scope?: PermissionScope;
+    }) => {
+      const asked = runners.askedById(params.id);
+      const resolved = runners.resolvePermission(
+        params.id,
+        params.decision === 'allow',
+        params.reason,
+        params.answers,
+        params.scope,
+      );
+      if (resolved && asked) {
+        const { carnet } = runners.resolve(asked.session);
+        if (runsAgents(carnet, asked.session)) {
+          const allow = params.decision === 'allow';
+          const choice = params.answers
+            ? Object.values(params.answers).flat().join(', ')
+            : allow
+              ? params.scope === 'session'
+                ? 'Allow for the session'
+                : 'Allow'
+              : params.reason
+                ? `Deny: ${params.reason}`
+                : 'Deny';
+          tellReply(
+            asked.session,
+            carnet.supervisor.answeredPermission(
+              asked.session,
+              asked,
+              choice,
+              allow,
+              params.reason,
+            ),
+          );
+        }
+      }
+      return { resolved };
+    },
     'config.show': (params: { workspace?: string }) => {
       const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;
       const resolved = resolvedConfig(env, workspace, { strict: false });
@@ -280,6 +1167,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : resolved.problems,
       };
     },
+    ...definitionHandlers(env),
   };
 
   async function dispatch(request: Request, connection: Connection): Promise<unknown> {
@@ -308,7 +1196,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         throw new ProtocolError(
           ERROR_CODES.PROTOCOL_MISMATCH,
           `Server speaks protocol ${PROTOCOL_VERSION}, this client ${version}`,
-          { server: PROTOCOL_VERSION, client: version },
+          {
+            server: PROTOCOL_VERSION,
+            client: version,
+            version: options.version,
+            runners: runners.size,
+            busy: runners.busy,
+          },
         );
       }
     }
@@ -360,6 +1254,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     });
   }
 
+  function sweepAged(only?: readonly string[]): void {
+    const names = only ?? listWorkspaces(env).map((workspace) => workspace.name);
+    for (const name of names) {
+      try {
+        for (const session of store!.workspace(name).sessions.sweepAged()) {
+          log.write(`session ${session.id} archived by age`);
+        }
+      } catch (error) {
+        log.write(`workspace ${name} not swept: ${(error as Error).message}`);
+      }
+    }
+  }
+
   async function teardown(): Promise<void> {
     if (net) await new Promise<void>((resolve) => net!.close(() => resolve()));
     if (process.platform !== 'win32') rmSync(socketPath, { force: true });
@@ -371,22 +1278,48 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     store = openCarnetStore({ env });
     // The lock is held, so a session still held by a server was left by a dead one.
-    for (const id of store.releaseServerSessions()) log.write(`session ${id} released`);
+    for (const id of store.releaseServerSessions()) {
+      log.write(`session ${id} released`);
+      // Their runners died with the previous server.
+      try {
+        stopRunningAgents(store.forSession(id), id, STOPPED_BY_RESTART);
+      } catch (error) {
+        log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
+      }
+    }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
-    relay = new Relay(store);
-    mcp = await startMcpListener(store, tokens, (line) => log.write(line));
+    store.workspace(null).agentLines.purge();
+    store.workspace(null).replies.purge();
+    sweepAged();
+    const feed = new AgentFeed(store, (line) => log.write(line));
+    feed.prime();
+    relay = new Relay(store, feed);
+    harness = options.harness(store, {
+      context: (session, via) => runners.mainContext(session, via),
+      inThread: (agent) => runners.inThread(agent),
+    });
     runners = new Runners({
       store,
       env,
-      harness: options.harness(store),
+      harness,
       tokens,
       mcpUrl: () => mcp!.url,
       emit: (event, payload) => broadcast(event, payload, true),
       changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
+      settle: (session) =>
+        relay.settle(session, (event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
+      history: options.history,
     });
+    mcp = await startMcpListener(
+      store,
+      tokens,
+      (line) => log.write(line),
+      runners.runtime,
+      () => relay.poll((event, payload) => broadcast(event, payload, false)),
+    );
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
     // The socket only gets 0600 once bound: a private folder covers the moment before.
@@ -430,7 +1363,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   );
   idle.unref();
 
-  let stopping: Promise<void> | undefined;
   let resolveStopped!: () => void;
   const stopped = new Promise<void>((resolve) => {
     resolveStopped = resolve;

@@ -1,11 +1,19 @@
 import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
-import { CHANGES_TABLE, changeTriggers, DISCUSSION_CHANGE_SOURCE } from './changes-schema.ts';
+import {
+  CHANGES_TABLE,
+  changeTriggers,
+  DISCUSSION_CHANGE_SOURCE,
+  JOB_CHANGE_SOURCE,
+  LAUNCH_PROPOSAL_CHANGE_SOURCE,
+  type ChangeSource,
+} from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
   SEARCH_TABLES,
   SEARCH_TRIGGER_NAMES,
   SEARCH_TRIGGERS,
+  SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
@@ -20,6 +28,16 @@ const DISPOSABLE_SESSION = `workspace IS NULL
   AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
+// The launch table's feed source as v35 created it, frozen: v36 renames the table.
+const V35_LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
+  table: 'launch_cards',
+  entity: 'launch_card',
+  id: '{r}.id',
+  session: '{r}.session',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
+  payload: "json_object('status', {r}.status)",
+};
 
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
@@ -36,6 +54,46 @@ const V30_AGENT_COLUMNS = `id, session, name, task, status, note, report_path, b
 const V20_KIND_DEF = `CASE kind ${Object.entries(V20_KIND_DEFS)
   .map(([kind, definition]) => `WHEN ${sqlText(kind)} THEN ${sqlText(JSON.stringify(definition))}`)
   .join(' ')} END`;
+
+// A job is open while one of its agents is, or a run of it goes on.
+function jobStateTrigger(name: string, event: string, jobs: string): string {
+  const state = `CASE WHEN EXISTS (SELECT 1 FROM agents WHERE job = jobs.id AND status != 'closed')
+    OR EXISTS (SELECT 1 FROM workflow_runs WHERE job = jobs.id AND status IN ('running', 'looping'))
+    THEN 'open' ELSE 'closed' END`;
+  return `CREATE TRIGGER ${name} AFTER ${event} BEGIN
+  UPDATE jobs SET state = ${state}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE id IN (${jobs}) AND state != ${state};
+END;`;
+}
+
+// A running run is not alive just because it still says so: archive, a workspace removal or a
+// merge collision closed its agents and left the run. A spawn can still start the next step.
+const LEAVE_DEAD_RUNS = `
+UPDATE workflow_runs SET status = 'left'
+WHERE status IN ('running', 'looping')
+AND (
+  session IN (SELECT id FROM sessions WHERE archived_at IS NOT NULL)
+  OR (
+    agent_id IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM agents WHERE agents.id = workflow_runs.agent_id AND agents.status = 'closed'
+    )
+    AND NOT COALESCE((
+      step_index < json_array_length(json_extract(snapshot, '$.steps')) - 1
+      AND (
+        json_extract(snapshot, '$.steps[' || step_index || '].then') LIKE 'spawn %'
+        OR (
+          json_extract(snapshot, '$.steps[' || step_index || '].then') IS NULL
+          AND COALESCE(
+            json_extract(snapshot, '$.steps[' || (step_index + 1) || '].via'),
+            'spawn'
+          ) = 'spawn'
+        )
+      )
+    ), 0)
+  )
+);
+`;
 
 export const migrations: readonly string[] = [
   `
@@ -880,6 +938,343 @@ CREATE INDEX agents_session_name ON agents(session, name, id);
 CREATE INDEX agents_harness_agent_id ON agents(session, harness_agent_id);
 ${SEARCH_TRIGGERS}
 ${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'agents'))}
+`,
+  // The decision journal, and the queue of what the server tells a session's main. Neither joins
+  // the changes feed: the main.context event carries the delivered lines.
+  `
+CREATE TABLE decisions (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  usage TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT,
+  action TEXT NOT NULL,
+  human_answer TEXT,
+  latency_ms INTEGER,
+  at TEXT NOT NULL
+);
+CREATE INDEX decisions_session ON decisions(session, id);
+CREATE INDEX decisions_agent ON decisions(agent_id);
+CREATE INDEX decisions_usage ON decisions(usage, at);
+CREATE TABLE main_context (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  data TEXT NOT NULL,
+  actor TEXT,
+  created_at TEXT NOT NULL,
+  delivered_at TEXT,
+  via TEXT
+);
+CREATE INDEX main_context_session ON main_context(session, id);
+CREATE INDEX main_context_agent ON main_context(agent_id);
+`,
+  `
+ALTER TABLE agents ADD COLUMN effort TEXT;
+ALTER TABLE agents ADD COLUMN deferred INTEGER NOT NULL DEFAULT 0;
+`,
+  'ALTER TABLE sessions ADD COLUMN effort TEXT;',
+  // A session is archived by a date, not by the process status; the unused summary goes.
+  `
+CREATE TABLE sessions_new (
+  id TEXT PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  name TEXT,
+  purpose TEXT,
+  kind TEXT NOT NULL DEFAULT 'temp' CHECK (kind IN ('active', 'temp')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle')),
+  cwd TEXT,
+  repo TEXT,
+  interface TEXT NOT NULL DEFAULT 'claude-code',
+  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'server')),
+  attached_to TEXT,
+  harness_pid INTEGER,
+  hooked_at TEXT,
+  last_title TEXT,
+  parent_id TEXT REFERENCES sessions(id),
+  prompt_version TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT NOT NULL,
+  ended_at TEXT,
+  turn TEXT CHECK (turn IN ('working', 'waiting', 'failed')),
+  turn_started_at TEXT,
+  harness TEXT,
+  model TEXT,
+  harness_ref TEXT,
+  profile TEXT,
+  profile_def TEXT,
+  effort TEXT,
+  archived_at TEXT,
+  CHECK (kind = 'temp' OR name IS NOT NULL)
+);
+INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, interface, mode,
+  attached_to, harness_pid, hooked_at, last_title, parent_id, prompt_version, created_at,
+  last_active_at, ended_at, turn, turn_started_at, harness, model, harness_ref, profile, profile_def,
+  effort, archived_at)
+SELECT id, workspace, name, purpose, kind, CASE WHEN status = 'archived' THEN 'idle' ELSE status END,
+  cwd, repo, interface, mode, attached_to, harness_pid, hooked_at, last_title, parent_id,
+  prompt_version, created_at, last_active_at, ended_at, turn, turn_started_at, harness, model,
+  harness_ref, profile, profile_def, effort,
+  CASE WHEN status = 'archived' THEN last_active_at END
+FROM sessions;
+DROP TABLE sessions;
+-- Other tables' triggers name sessions: the modern rename would refuse them while it is gone.
+PRAGMA legacy_alter_table = ON;
+ALTER TABLE sessions_new RENAME TO sessions;
+PRAGMA legacy_alter_table = OFF;
+CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
+CREATE INDEX sessions_workspace_archived ON sessions(workspace, archived_at);
+CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at);
+${SEARCH_TRIGGERS_V34}
+${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
+`,
+  // A launch the human asked of the main: the request, then the card the main prepared for it.
+  `
+CREATE TABLE launch_cards (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'ready', 'launched', 'dismissed')),
+  request TEXT NOT NULL,
+  card TEXT,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX launch_cards_session ON launch_cards(session, status);
+${changeTriggers([V35_LAUNCH_CARD_CHANGE_SOURCE])}
+`,
+  // A launch proposal is what a launch card was called.
+  `
+DROP TRIGGER IF EXISTS launch_cards_changes_insert;
+DROP TRIGGER IF EXISTS launch_cards_changes_update;
+DROP TRIGGER IF EXISTS launch_cards_changes_delete;
+DROP INDEX launch_cards_session;
+ALTER TABLE launch_cards RENAME TO launch_proposals;
+ALTER TABLE launch_proposals RENAME COLUMN card TO fields;
+CREATE INDEX launch_proposals_session ON launch_proposals(session, status);
+UPDATE changes SET entity = 'launch_proposal' WHERE entity = 'launch_card';
+${changeTriggers([LAUNCH_PROPOSAL_CHANGE_SOURCE])}
+`,
+  // The agents' log in the main's chat: what changed on the agents, said once and kept a week.
+  `
+CREATE TABLE agent_lines (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  at TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX agent_lines_session ON agent_lines(session, at);
+`,
+  // A discussion is a thread with its agent: the agent's proposal, where the thread begins in the
+  // agent's transcript, and where each of its turns begins.
+  `
+ALTER TABLE discussions ADD COLUMN proposal TEXT;
+ALTER TABLE discussions ADD COLUMN started_at_ref TEXT;
+CREATE TABLE discussion_turns (
+  id INTEGER PRIMARY KEY,
+  discussion_id INTEGER NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  start_ref TEXT NOT NULL
+);
+CREATE INDEX discussion_turns_discussion ON discussion_turns(discussion_id);
+`,
+  // Later: an item put off to the end of the queue, or until a given agent has handed in. The agent
+  // waited on releases its waiting items when it leaves running or blocked, or closes.
+  `
+ALTER TABLE agents ADD COLUMN later TEXT CHECK (later IN ('plain', 'after', 'recalled'));
+ALTER TABLE agents ADD COLUMN later_after TEXT;
+CREATE TRIGGER agents_later_release AFTER UPDATE OF status ON agents
+WHEN NEW.status NOT IN ('running', 'blocked')
+BEGIN
+  UPDATE agents SET later = 'recalled'
+  WHERE session = NEW.session AND later = 'after' AND later_after = NEW.name;
+END;
+`,
+  // Why a proposal the server made was not launched, for the supervisor to read.
+  `ALTER TABLE launch_proposals ADD COLUMN problem TEXT;`,
+  // When a thread's turn ended: what the transcript records later is not the thread's.
+  `ALTER TABLE discussion_turns ADD COLUMN ended_at TEXT;`,
+  // The agent ended with its worktree as it found it: there is nothing to apply.
+  `ALTER TABLE agents ADD COLUMN nothing_to_apply INTEGER NOT NULL DEFAULT 0;`,
+  // Every agent works for a job. The open families already stored get theirs: a workflow run is
+  // one, any other agent follows its targets up to their root.
+  `${LEAVE_DEAD_RUNS}
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT 'session' CHECK (owner IN ('session')),
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX jobs_session ON jobs(session);
+ALTER TABLE agents ADD COLUMN job INTEGER REFERENCES jobs(id) ON DELETE SET NULL;
+ALTER TABLE workflow_runs ADD COLUMN job INTEGER REFERENCES jobs(id) ON DELETE SET NULL;
+CREATE INDEX agents_job ON agents(job);
+CREATE INDEX workflow_runs_job ON workflow_runs(job);
+
+CREATE TEMP TABLE job_parent AS
+SELECT a.id AS id,
+  CASE WHEN a.workflow_run IS NULL AND a.target != 'main' AND a.target NOT LIKE 'main:%'
+  THEN COALESCE(
+    (SELECT MAX(p.id) FROM agents p
+     WHERE p.session = a.session AND p.name = a.target AND p.id < a.id),
+    (SELECT MAX(p.id) FROM agents p
+     WHERE p.session = a.session AND p.name = a.target AND p.id != a.id)
+  ) END AS parent
+FROM agents a
+WHERE a.session IN (
+  SELECT session FROM agents WHERE status != 'closed'
+  UNION
+  SELECT session FROM workflow_runs WHERE status IN ('running', 'looping')
+);
+CREATE TEMP TABLE job_root AS
+WITH RECURSIVE chain(id, root) AS (
+  SELECT id, id FROM job_parent WHERE parent IS NULL
+  UNION
+  SELECT job_parent.id, chain.root FROM job_parent JOIN chain ON job_parent.parent = chain.id
+)
+SELECT id, root FROM chain;
+-- Agents targeting each other have no root.
+INSERT INTO job_root SELECT id, id FROM job_parent WHERE id NOT IN (SELECT id FROM job_root);
+-- A run's family is its negated id, any other its root agent's id.
+CREATE TEMP TABLE job_member AS
+SELECT job_root.id AS id,
+  CASE WHEN root.workflow_run IS NULL THEN root.id ELSE -root.workflow_run END AS family
+FROM job_root JOIN agents root ON root.id = job_root.root;
+CREATE TEMP TABLE job_family (job INTEGER PRIMARY KEY, family INTEGER NOT NULL, lead INTEGER);
+INSERT INTO job_family (family, lead)
+SELECT m.family,
+  CASE WHEN m.family < 0 THEN (SELECT MIN(id) FROM agents WHERE workflow_run = -m.family)
+  ELSE m.family END
+FROM job_member m JOIN agents a ON a.id = m.id
+GROUP BY m.family
+HAVING SUM(a.status != 'closed') > 0
+  OR (m.family < 0 AND EXISTS (
+    SELECT 1 FROM workflow_runs r
+    WHERE r.id = -m.family AND r.status IN ('running', 'looping')
+  ))
+ORDER BY MIN(m.id);
+INSERT INTO jobs (id, session, title, created_at, updated_at)
+SELECT f.job, a.session, upper(substr(a.words, 1, 1)) || substr(a.words, 2), a.started_at, a.started_at
+FROM job_family f JOIN (
+  SELECT id, session, started_at, trim(replace(replace(name, '-', ' '), '_', ' ')) AS words FROM agents
+) a ON a.id = f.lead;
+UPDATE agents SET job =
+  (SELECT f.job FROM job_member m JOIN job_family f ON f.family = m.family WHERE m.id = agents.id)
+WHERE id IN (SELECT m.id FROM job_member m JOIN job_family f ON f.family = m.family);
+UPDATE workflow_runs SET job = (SELECT job FROM job_family WHERE family = -workflow_runs.id)
+WHERE id IN (SELECT -family FROM job_family WHERE family < 0);
+DROP TABLE job_parent;
+DROP TABLE job_root;
+DROP TABLE job_member;
+DROP TABLE job_family;
+
+${jobStateTrigger('agents_job_state', 'UPDATE OF status, job ON agents', 'OLD.job, NEW.job')}
+${jobStateTrigger('agents_job_state_insert', 'INSERT ON agents', 'NEW.job')}
+${jobStateTrigger('workflow_runs_job_state', 'UPDATE OF status, job ON workflow_runs', 'OLD.job, NEW.job')}
+${jobStateTrigger('workflow_runs_job_state_insert', 'INSERT ON workflow_runs', 'NEW.job')}
+${changeTriggers([JOB_CHANGE_SOURCE])}
+`,
+  // What waits to be read by a session. It joins no changes feed: the chat events carry it.
+  `
+CREATE TABLE message_queue (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('message', 'server', 'wake')),
+  text TEXT NOT NULL,
+  images TEXT,
+  label TEXT,
+  state TEXT NOT NULL CHECK (state IN ('queued', 'forced', 'read', 'withdrawn', 'failed')),
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX message_queue_session ON message_queue(session, state, position);
+`,
+  // The supervisor's replies, what a session was told and when a proposal was put off.
+  `
+CREATE TABLE reply_lines (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  item TEXT,
+  job INTEGER,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  to_type TEXT NOT NULL,
+  to_name TEXT,
+  text TEXT NOT NULL,
+  sent TEXT,
+  state TEXT NOT NULL,
+  at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX reply_lines_session ON reply_lines(session, at);
+CREATE INDEX reply_lines_agent ON reply_lines(agent_id);
+ALTER TABLE main_context ADD COLUMN line TEXT;
+ALTER TABLE main_context ADD COLUMN text TEXT;
+ALTER TABLE agent_lines ADD COLUMN job INTEGER;
+ALTER TABLE launch_proposals ADD COLUMN later_at TEXT;
+`,
+  `
+CREATE TABLE plan_versions (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  author TEXT NOT NULL CHECK (author IN ('agent', 'supervisor', 'session')),
+  content TEXT NOT NULL,
+  frozen_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (agent_id, n)
+);
+`,
+  // v43 left a running or looping run with no job when every agent of it was already closed.
+  `${LEAVE_DEAD_RUNS}
+CREATE TEMP TABLE job_repair AS
+SELECT r.id AS run, r.session, r.started_at, r.name,
+  (SELECT a.job FROM agents a
+   WHERE a.workflow_run = r.id AND a.job IS NOT NULL ORDER BY a.id LIMIT 1) AS existing,
+  trim(replace(replace(COALESCE(
+    (SELECT a.name FROM agents a WHERE a.workflow_run = r.id ORDER BY a.id LIMIT 1),
+    r.name
+  ), '-', ' '), '_', ' ')) AS words
+FROM workflow_runs r
+WHERE r.job IS NULL AND r.status IN ('running', 'looping');
+
+UPDATE workflow_runs SET job = (SELECT existing FROM job_repair WHERE run = workflow_runs.id)
+WHERE id IN (SELECT run FROM job_repair WHERE existing IS NOT NULL);
+
+DELETE FROM job_repair WHERE existing IS NOT NULL;
+
+CREATE TEMP TABLE job_repair_max AS SELECT COALESCE(MAX(id), 0) AS id FROM jobs;
+INSERT INTO jobs (session, title, created_at, updated_at)
+SELECT session, upper(substr(words, 1, 1)) || substr(words, 2), started_at, started_at
+FROM job_repair ORDER BY run;
+
+CREATE TEMP TABLE job_repair_new AS
+SELECT r.run AS run, j.id AS job
+FROM (SELECT run, ROW_NUMBER() OVER (ORDER BY run) AS n FROM job_repair) r
+JOIN (
+  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS n FROM jobs
+  WHERE id > (SELECT id FROM job_repair_max)
+) j ON r.n = j.n;
+
+UPDATE workflow_runs SET job = (SELECT job FROM job_repair_new WHERE run = workflow_runs.id)
+WHERE id IN (SELECT run FROM job_repair_new);
+UPDATE agents SET job = (SELECT job FROM workflow_runs WHERE id = agents.workflow_run)
+WHERE job IS NULL AND workflow_run IN (
+  SELECT id FROM workflow_runs WHERE job IS NOT NULL AND status IN ('running', 'looping')
+);
+
+DROP TABLE job_repair;
+DROP TABLE job_repair_max;
+DROP TABLE job_repair_new;
 `,
 ];
 

@@ -15,16 +15,18 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function assistantUsage(line: string): { id: string; usage: Usage } | undefined {
-  let record: Record<string, unknown>;
+function parsed(line: string): Record<string, unknown> | undefined {
   try {
     const value = JSON.parse(line) as unknown;
-    if (!value || typeof value !== 'object') return undefined;
-    record = value as Record<string, unknown>;
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }
-  if (record.type !== 'assistant') return undefined;
+}
+
+function assistantUsage(line: string): { id: string; usage: Usage } | undefined {
+  const record = parsed(line);
+  if (record?.type !== 'assistant') return undefined;
   const message = record.message as Record<string, unknown> | undefined;
   const usage = message?.usage as Record<string, unknown> | undefined;
   if (!usage) return undefined;
@@ -121,8 +123,15 @@ export function claudeLastContext(path: string): number | undefined {
     readSync(descriptor, buffer, 0, length, size - length);
     const lines = buffer.toString('utf8').split('\n');
     for (let index = lines.length - 1; index >= 0; index -= 1) {
-      const found = assistantUsage(lines[index] ?? '');
+      const line = lines[index] ?? '';
+      const found = assistantUsage(line);
       if (found) return contextOf(found.usage);
+      // What came before a compaction is no longer in the context.
+      const record = line.includes('compact_boundary') ? parsed(line) : undefined;
+      if (record?.type === 'system' && record.subtype === 'compact_boundary') {
+        const metadata = record.compactMetadata as { postTokens?: unknown } | undefined;
+        return typeof metadata?.postTokens === 'number' ? metadata.postTokens : undefined;
+      }
     }
     return undefined;
   } finally {

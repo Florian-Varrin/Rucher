@@ -16,13 +16,24 @@ export const EVENT_TYPES = [
   'triaged',
   'reopened',
   'briefed',
+  'plan_sent',
+  'plan_refused',
 ] as const;
+
+const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused'] as const;
+
+export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
+  (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>
+    !(SERVER_EVENT_TYPES as readonly string[]).includes(type),
+);
 
 export const SESSION_EVENT_TYPES = [
   'session.started',
   'session.resumed',
   'session.ended',
   'session.forked',
+  'session.active',
+  'session.archived',
 ] as const;
 
 export type AgentEventType = (typeof EVENT_TYPES)[number];
@@ -137,6 +148,7 @@ export function readEvents(
   { session, limit = 20, agentOnly = false, kind }: ReadEventsOptions,
 ): CarnetEvent[] {
   const filters = [
+    "AND type <> 'session.active'",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -149,6 +161,29 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/** The last plan version an agent was sent, 0 when none. */
+export function sentPlanVersion(ctx: Ctx, agentId: number): number {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'plan_sent' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row ? (JSON.parse(row.payload) as { version: number }).version : 0;
+}
+
+/** The plan a hand-in last refused, so an unchanged report is refused again. */
+export function refusedPlan(
+  ctx: Ctx,
+  agentId: number,
+): { version: number; content: string } | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'plan_refused' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row ? (JSON.parse(row.payload) as { version: number; content: string }) : undefined;
 }
 
 export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {
@@ -167,4 +202,20 @@ export interface TranscriptUsage {
   // Tokens the model read on its first and last turn: what the agent started from and ended with.
   firstContext: number;
   lastContext: number;
+}
+
+// One marker per session and local day, so a day where only a main talked still counts as active.
+export function markActive(ctx: Ctx, session: string): void {
+  const at = nowIso(ctx);
+  ctx.db
+    .prepare(
+      `INSERT INTO events (session, at, type)
+       SELECT ?1, ?2, 'session.active'
+       WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1) AND NOT EXISTS (
+         SELECT 1 FROM events
+         WHERE session = ?1 AND type = 'session.active'
+           AND date(at, 'localtime') = date(?2, 'localtime')
+       )`,
+    )
+    .run(session, at);
 }

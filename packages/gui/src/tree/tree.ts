@@ -1,0 +1,245 @@
+import type {
+  Mode,
+  PendingItem,
+  SessionActivity,
+  SessionAge,
+  SessionCan,
+  SessionHolder,
+} from '@rucher/protocol';
+import type { SessionView } from '../desk/status.ts';
+import type { DeskState } from '../desk/store.ts';
+
+export interface TreeSession {
+  id: string;
+  name: string;
+  title: string;
+  mode: Mode;
+  served: boolean;
+  can: SessionCan;
+  // Null when the server does not say.
+  holder: SessionHolder | null;
+  activity: SessionActivity;
+  age: SessionAge;
+  archivedAt: string | null;
+  temp: boolean;
+  lastActiveAt: string | null;
+  // How many items wait on the supervisor, as the server counts them.
+  waiting: number;
+  // What waits, in the server's order.
+  pending: PendingItem[];
+  view: SessionView | null;
+}
+
+export interface TreeWorkspace {
+  name: string;
+  sessions: TreeSession[];
+}
+
+// The session list gives every open session, the status view their agents: the view leaves out a
+// session with no agent and no Main line.
+export function treeOf(
+  state: Pick<DeskState, 'snapshot' | 'sessions'> & Partial<Pick<DeskState, 'unviewed'>>,
+): TreeWorkspace[] {
+  const views = new Map<string, { workspace: string; view: SessionView }>();
+  const order: string[] = [];
+  for (const status of state.snapshot?.workspaces ?? []) {
+    const workspace = status.workspace ?? '';
+    if (!order.includes(workspace)) order.push(workspace);
+    for (const view of status.sessions) views.set(view.id, { workspace, view });
+  }
+  const byWorkspace = new Map<string, TreeSession[]>();
+  const add = (workspace: string, session: TreeSession) => {
+    if (!order.includes(workspace)) order.push(workspace);
+    const list = byWorkspace.get(workspace) ?? [];
+    list.push(session);
+    byWorkspace.set(workspace, list);
+  };
+  const listed = new Set<string>();
+  for (const summary of state.sessions) {
+    listed.add(summary.id);
+    add(summary.workspace ?? '', {
+      id: summary.id,
+      name: summary.name ?? summary.id.slice(0, 8),
+      title: summary.title,
+      mode: summary.mode,
+      served: summary.mode === 'server',
+      can: summary.can,
+      holder: summary.holder ?? null,
+      activity: summary.activity,
+      age: summary.age,
+      archivedAt: summary.archivedAt,
+      temp: summary.kind === 'temp',
+      lastActiveAt: summary.lastActiveAt ?? null,
+      waiting: views.get(summary.id)?.view.waitingCount ?? summary.waitingCount,
+      pending: views.get(summary.id)?.view.pending ?? state.unviewed?.[summary.id] ?? [],
+      view: views.get(summary.id)?.view ?? null,
+    });
+  }
+  for (const [id, { workspace, view }] of views) {
+    if (listed.has(id)) continue;
+    add(workspace, {
+      id,
+      name: view.name ?? id.slice(0, 8),
+      title: view.title,
+      mode: view.mode,
+      served: view.mode === 'server',
+      can: view.can,
+      holder: view.holder ?? null,
+      activity: view.activity,
+      age: view.age,
+      archivedAt: view.archivedAt,
+      temp: view.kind === 'temp',
+      lastActiveAt: null,
+      waiting: view.waitingCount,
+      pending: view.pending,
+      view,
+    });
+  }
+  return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
+}
+
+const HOLDER_MARKS: Record<SessionHolder, { text: string; title: string }> = {
+  server: { text: 'gui', title: 'Attached to the server: write to it here' },
+  terminal: { text: 'terminal', title: 'Open in a terminal: read-only here' },
+  none: { text: 'detached', title: 'Attached to nothing: a message here attaches it' },
+};
+
+// Where the session runs; none for one held by nothing that can no longer be attached.
+export function holderMark(
+  session: Pick<TreeSession, 'holder' | 'can'>,
+): { text: string; title: string } | null {
+  if (!session.holder) return null;
+  if (session.holder === 'none' && !session.can.message && !session.can.takeOver) return null;
+  return HOLDER_MARKS[session.holder];
+}
+
+// The session's row stands for its main and for its agents.
+export function sessionUnread(
+  session: Pick<TreeSession, 'view'>,
+  unread: (agent: string | null) => boolean,
+): boolean {
+  return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
+}
+
+export interface RowState {
+  text: string;
+  tone: 'waiting' | 'running' | 'idle';
+}
+
+// The second line of a session row.
+export function rowState(
+  session: Pick<TreeSession, 'waiting' | 'activity'> & {
+    view: Pick<SessionView, 'turn'> | null;
+  },
+): RowState {
+  const failed = session.view?.turn === 'failed' ? 'turn failed' : null;
+  const waits = session.waiting > 0 ? `${session.waiting} waiting` : null;
+  const told = [waits, failed].filter(Boolean).join(' · ');
+  if (told) return { text: told, tone: 'waiting' };
+  if (session.activity === 'waiting') return { text: 'waiting', tone: 'waiting' };
+  return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
+}
+
+export type SessionFilter = 'all' | 'waiting' | 'running';
+
+export const SESSION_FILTERS: readonly { id: SessionFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'waiting', label: 'Waiting' },
+  { id: 'running', label: 'Running' },
+];
+
+export interface SessionGroups {
+  recent: TreeSession[];
+  past: TreeSession[];
+  // Dormant sessions have no row: the sidebar only counts them. The name filter leaves them out.
+  dormant: TreeSession[];
+}
+
+// The selected session stays in the main list whatever its age, so it is never lost from the tree.
+export function groupSessions(
+  sessions: TreeSession[],
+  filter: string,
+  pinned: string | null = null,
+  show: SessionFilter = 'all',
+): SessionGroups {
+  const needle = filter.trim().toLowerCase();
+  const matches = (session: TreeSession) =>
+    (!needle || session.name.toLowerCase().includes(needle)) &&
+    (show === 'all' ||
+      rowState(session).tone === show ||
+      (show === 'running' && (session.view?.running.length ?? 0) > 0));
+  const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
+  return {
+    recent: sessions.filter(
+      (session) =>
+        matches(session) && (session.age === 'recent' || (out(session) && session.id === pinned)),
+    ),
+    past: sessions.filter((session) => matches(session) && session.age === 'past'),
+    dormant:
+      show === 'all'
+        ? sessions.filter((session) => session.age === 'dormant' && session.id !== pinned)
+        : [],
+  };
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export function timeLabel(iso: string | null, now: Date = new Date()): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return '';
+  const age = now.getTime() - at.getTime();
+  if (age < MINUTE) return 'now';
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  // A week back would read as today's weekday.
+  const midnight = (date: Date) => new Date(date.toDateString()).getTime();
+  return Math.round((midnight(now) - midnight(at)) / DAY) < 7
+    ? at.toLocaleDateString('en-US', { weekday: 'short' })
+    : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function workspaceChoice(wanted: string | undefined, tree: TreeWorkspace[]): string {
+  return wanted ?? tree[0]?.name ?? '';
+}
+
+const GROUPS_KEY = 'rucher.gui.tree';
+
+export type GroupName = 'recent' | 'past';
+
+// Open state by `workspace/group`; a group never touched follows `isOpen`'s default.
+export function readGroups(storage: Pick<Storage, 'getItem'> | undefined): Record<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(storage?.getItem(GROUPS_KEY) ?? 'null');
+    return saved && typeof saved === 'object' && !Array.isArray(saved)
+      ? (saved as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeGroups(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  groups: Record<string, boolean>,
+): void {
+  try {
+    storage?.setItem(GROUPS_KEY, JSON.stringify(groups));
+  } catch {
+    // Without storage, the groups fall back to their defaults next time.
+  }
+}
+
+export function isOpen(
+  groups: Record<string, boolean>,
+  workspace: string,
+  group: GroupName,
+): boolean {
+  return groups[`${workspace}/${group}`] ?? group !== 'past';
+}
+
+// A modified key belongs to the app's shortcuts, not to the tree's own keys.
+export function hasModifier(event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'metaKey'>): boolean {
+  return event.altKey || event.ctrlKey || event.metaKey;
+}

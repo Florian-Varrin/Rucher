@@ -271,7 +271,7 @@ test('ws drop archives the sessions and keeps the run directory; --purge deletes
 
   const back = createWorkspace('shop', { env });
   const carnet = openWorkspaceCarnet(back, { env });
-  expect(carnet.sessions.get(SESSION)?.status).toBe('archived');
+  expect(carnet.sessions.get(SESSION)?.archivedAt).not.toBeNull();
   carnet.close();
 
   const purge = makeIo({ env });

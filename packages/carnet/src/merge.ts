@@ -53,9 +53,59 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
     ctx.db.prepare('UPDATE workflow_runs SET session = ? WHERE session = ?').run(intoId, fromId);
+    // The merged queue goes out after the one already there.
+    const { shift } = ctx.db
+      .prepare(
+        `SELECT (SELECT COALESCE(MAX(position), 0) FROM message_queue WHERE session = ?)
+           - (SELECT COALESCE(MIN(position), 1) - 1 FROM message_queue WHERE session = ?) AS shift`,
+      )
+      .get(intoId, fromId) as { shift: number };
+    ctx.db
+      .prepare('UPDATE message_queue SET position = position + ? WHERE session = ?')
+      .run(shift, fromId);
+    for (const table of [
+      'decisions',
+      'main_context',
+      'agent_lines',
+      'jobs',
+      'message_queue',
+      'reply_lines',
+    ]) {
+      ctx.db.prepare(`UPDATE ${table} SET session = ? WHERE session = ?`).run(intoId, fromId);
+    }
+    const held = new Set(
+      (
+        ctx.db
+          .prepare(
+            `SELECT name FROM agents WHERE session = ? AND status != 'closed'
+             UNION
+             SELECT json_extract(fields, '$.name') FROM launch_proposals
+             WHERE session = ? AND status IN ('requested', 'ready')
+               AND fields IS NOT NULL AND json_valid(fields)`,
+          )
+          .all(intoId, intoId) as { name: string | null }[]
+      ).flatMap((row) => (row.name ? [row.name] : [])),
+    );
+    const moving = ctx.db
+      .prepare(
+        `SELECT id, CASE WHEN json_valid(fields) THEN json_extract(fields, '$.name') END AS name
+         FROM launch_proposals
+         WHERE session = ? AND status IN ('requested', 'ready')`,
+      )
+      .all(fromId) as { id: number; name: string | null }[];
+    for (const proposal of moving) {
+      if (proposal.name && held.has(proposal.name)) {
+        ctx.db
+          .prepare(`UPDATE launch_proposals SET status = 'dismissed', updated_at = ? WHERE id = ?`)
+          .run(at, proposal.id);
+      } else if (proposal.name) held.add(proposal.name);
+    }
+    ctx.db.prepare('UPDATE launch_proposals SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
-      ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
+      ctx.db
+        .prepare("UPDATE events SET session = ? WHERE session = ? AND type != 'session.archived'")
+        .run(intoId, fromId).changes,
     );
     const intoHasTable =
       ctx.db.prepare('SELECT 1 FROM table_items WHERE session = ?').get(intoId) !== undefined;
@@ -69,9 +119,9 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     const keepName = into.name === null && from.name !== null;
     ctx.db
       .prepare(
-        "UPDATE sessions SET status = 'archived', kind = 'temp', name = NULL, turn = NULL, turn_started_at = NULL, last_active_at = ? WHERE id = ?",
+        "UPDATE sessions SET status = 'idle', archived_at = ?, kind = 'temp', name = NULL, turn = NULL, turn_started_at = NULL, last_active_at = ? WHERE id = ?",
       )
-      .run(at, fromId);
+      .run(at, at, fromId);
     ctx.db
       .prepare(
         `UPDATE sessions

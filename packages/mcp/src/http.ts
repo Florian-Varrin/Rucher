@@ -1,5 +1,5 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { type CallerIdentity, type Carnet } from '@rucher/core';
+import { type AgentRuntime, type CallerIdentity, type Carnet } from '@rucher/core';
 import { createCarnetServer } from './server.ts';
 
 export interface HttpHandlerOptions {
@@ -8,6 +8,7 @@ export interface HttpHandlerOptions {
   // The identity a token stands for; undefined for an unknown or revoked token.
   identify: (token: string) => CallerIdentity | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
+  runtime?: AgentRuntime | undefined;
   onerror?: ((error: Error) => void) | undefined;
 }
 
@@ -32,6 +33,7 @@ export function createHttpHandler(options: HttpHandlerOptions): HttpHandler {
         identity,
         mode: 'server',
         afterTool: options.afterTool,
+        runtime: options.runtime,
       });
     },
     options.onerror ? { onerror: options.onerror } : {},

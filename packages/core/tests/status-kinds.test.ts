@@ -44,9 +44,14 @@ test('each line shows the kind and, while it waits, the next action with its det
       '  4. 📥 [im] webhook     apply',
       '  5. 👀 [rs] auth        inject',
       '',
-      'Running',
+      'No job',
+      '  📥 [im] webhook     apply',
+      '  👀 [rs] auth        inject',
+      '  👀 [pl] login       validate · plan',
+      '  ❓ [pl] cache       validate · 2 questions',
       '  ⏳ [im] billing',
-      '  ⏳ [im] sso      promoted from plan',
+      '  ⏳ [im] sso         promoted from plan',
+      '  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main',
     ].join('\n'),
   );
 });
