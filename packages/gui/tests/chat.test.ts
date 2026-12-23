@@ -13,7 +13,6 @@ import {
 import { contextOf } from '../src/chat/activity.ts';
 import ChatView from '../src/chat/Chat.vue';
 import ToolGroup from '../src/chat/ToolGroup.vue';
-import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
@@ -249,7 +248,7 @@ test('the context gauge reads against the threshold, and suggests compaction onl
   };
   expect(contextGauge(gauge, true)).toEqual({
     text: 'ctx 300k / 367k',
-    warning: 'compaction suggested: /compact',
+    warning: 'compaction suggested: /session compact',
   });
   expect(contextGauge(gauge, false).warning).toBeNull();
   expect(
@@ -301,24 +300,6 @@ test("an agent's thread streams apart from the main's, and @all reaches both", a
   expect('target' in go && go.target).toEqual({
     to: 'agent',
     name: agent!.name,
-  });
-});
-
-test('/agent opens a launch instead of sending the line', () => {
-  expect(routeInput('/agent cache add a cache', null, [], ['implement'])).toEqual({
-    type: 'agent',
-    name: 'cache',
-    instructions: 'add a cache',
-  });
-  expect(routeInput('/agent', null, [], ['implement'])).toEqual({
-    type: 'incomplete',
-    command: 'agent',
-    missing: 'name',
-  });
-  expect(routeInput('/agent implement cache', null, [], ['implement'])).toMatchObject({
-    type: 'incomplete',
-    kind: 'implement',
-    name: 'cache',
   });
 });
 
@@ -483,7 +464,6 @@ test('vim motions are off until they are turned on', async () => {
     createSSRApp(ChatView, {
       desk,
       chat: createChat(),
-      launcher: createLauncher(),
       references: createReferences(),
     }),
   );
@@ -507,7 +487,6 @@ test("the session's thread goes by its name", async () => {
     createSSRApp(ChatView, {
       desk,
       chat,
-      launcher: createLauncher(),
       references: createReferences(),
     }),
   );
@@ -760,7 +739,6 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
       createSSRApp(ChatView, {
         desk,
         chat,
-        launcher: createLauncher(),
         references: createReferences(),
       }),
     );
@@ -807,34 +785,23 @@ test('a rewritten history keeps the live turn, and a stale older load leaves the
   expect(thread.older).toBe('idle');
 });
 
-test('submit sends a message, and opens the launcher on a /agent input', async () => {
+test('submit sends a message, and nothing for a blank field', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), { attach: chat.attach });
   await desk.start();
   const main = { session: desk.state.selected!.session, agent: null };
-  const opened: unknown[] = [];
-  const launcher = {
-    open: (...args: unknown[]) => Promise.resolve(void opened.push(args)),
-    setName: (name: string) => void opened.push(name),
-  };
   let cleared = 0;
   const submission = {
     agents: [],
     workspace: 'shop',
     working: [],
     images: [],
-    launcher,
     beforeSend: () => void cleared++,
   };
   expect(await chat.submit(main, '   ', submission)).toBe('empty');
   expect(cleared).toBe(0);
   expect(await chat.submit(main, 'add a test', submission)).toBe('sent');
   expect(cleared).toBe(1);
-  expect(await chat.submit(main, '/agent implement cache fix the cache', submission)).toBe(
-    'launched',
-  );
-  expect(cleared).toBe(1);
-  expect(opened).toHaveLength(2);
   desk.stop();
 });
 
@@ -882,18 +849,12 @@ test('a detached terminal session is attached before its message, whole and to t
     workspace: 'shop',
     working: [],
     images: [],
-    launcher: { open: () => Promise.resolve(), setName: () => {} },
     mainOnly: true,
     attach: () => desk.resumeSession(session, { takeOver: true }),
     beforeSend: () => void cleared.push(session),
   });
 
   const free = idOf('term-free');
-  expect(await chat.submit({ session: free, agent: null }, '/agent', submission(free))).toBe(
-    'launched',
-  );
-  expect(calls).not.toContain('session.resume');
-  calls.length = 0;
   const text = '@redis-plan go on';
   expect(await chat.submit({ session: free, agent: null }, text, submission(free))).toBe('sent');
   expect(calls.filter((name) => name === 'session.resume' || name === 'chat.send')).toEqual([
@@ -972,7 +933,6 @@ test('the composer shows on every session a message can reach', async () => {
       createSSRApp(ChatView, {
         desk,
         chat,
-        launcher: createLauncher(),
         references: createReferences(),
       }),
     );
@@ -1004,7 +964,6 @@ test('a terminal session is attached even when its message then fails', async ()
     workspace: 'shop',
     working: [],
     images: [],
-    launcher: { open: () => Promise.resolve(), setName: () => {} },
     mainOnly: true,
     attach: () => attachForMain(desk, main),
     beforeSend: () => expect(desk.state.selected).toEqual(main),
@@ -1028,7 +987,6 @@ test('a compaction shows from the click to its line, in the thread', async () =>
       createSSRApp(ChatView, {
         desk,
         chat,
-        launcher: createLauncher(),
         references: createReferences(),
       }),
     );

@@ -11,7 +11,8 @@ import { isCompacting, runnerOf, targetRuns } from './activity.ts';
 import { attachForMain } from './attach.ts';
 import { focusComposer } from './focus.ts';
 import { type Chat, threadKey } from './store.ts';
-import type { SlashCommand } from '../shell/slash.ts';
+import type { Registry } from '../shell/actions.ts';
+import type { CommandHost } from '../shell/commands.ts';
 import ReferencesWindow from '../references/References.vue';
 import ComposerPane from './ComposerPane.vue';
 import ThreadPane from './ThreadPane.vue';
@@ -22,7 +23,7 @@ const props = defineProps<{
   launcher: Launcher;
   references: References;
   // What `/` offers on top of the harness's own commands.
-  commands?: readonly SlashCommand[] | undefined;
+  actions?: Registry<CommandHost> | undefined;
   series?: Series | undefined;
   // A plan edit not saved yet, whose modal is closed.
   unsaved?: string | undefined;
@@ -263,7 +264,7 @@ defineExpose({
           :chat="chat"
           :launcher="launcher"
           :references="props.references"
-          :commands="commands"
+          :actions="actions"
           :session="session"
           :target="target"
           :thread="thread"

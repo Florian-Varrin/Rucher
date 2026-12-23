@@ -7,6 +7,8 @@ import {
   type CompletionResult,
   completionStatus,
   moveCompletionSelection,
+  selectedCompletion,
+  startCompletion,
 } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
@@ -14,7 +16,7 @@ import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
-import type { Suggested } from './complete.ts';
+import { asTyped, type Suggested } from './complete.ts';
 import { createImageMarks } from './image-editor.ts';
 import type { PendingImage } from './images.ts';
 import { vimStore } from '../ui/vim.ts';
@@ -90,8 +92,9 @@ function vimPending(): boolean {
 
 async function source(context: CompletionContext): Promise<CompletionResult | null> {
   if (props.vim && modeOf() !== 'insert') return null;
-  // One character for each mark, so the positions found stay those of the editor.
-  const typed = context.state.sliceDoc(0, context.pos).replace(/[\uf600-\uf6ff]/g, ' ');
+  // One character for each mark, so the positions found stay those of the editor; not a space, so
+  // no row replaces a mark as if it were between two words.
+  const typed = context.state.sliceDoc(0, context.pos).replace(/[\uf600-\uf6ff]/g, '\ufffc');
   const found = await props.suggest?.(typed).catch(() => null);
   if (!found || context.aborted) return null;
   if (found.complete && found.rows.length === 1) return null;
@@ -103,6 +106,7 @@ async function source(context: CompletionContext): Promise<CompletionResult | nu
       label: row.label,
       detail: row.detail,
       apply: row.insert,
+      typed: asTyped(row, found.from, typed),
       ...(row.group ? { section: { name: row.group, rank: groups.indexOf(row.group) } } : {}),
     })),
   };
@@ -131,8 +135,11 @@ function popupKey(event: KeyboardEvent, editor: EditorView): boolean {
       return moveCompletionSelection(false)(editor);
     case 'Escape':
       return closeCompletion(editor);
-    case 'Tab':
     case 'Enter':
+      // Nothing left to write: the key sends.
+      if ((selectedCompletion(editor.state) as { typed?: boolean } | null)?.typed) return false;
+      return acceptCompletion(editor);
+    case 'Tab':
       return acceptCompletion(editor);
     default:
       return false;
@@ -274,6 +281,9 @@ watch(
 
 defineExpose({
   focus: () => view?.focus(),
+  complete: () => {
+    if (view) startCompletion(view);
+  },
   insertImage: (image: PendingImage) => {
     if (view) marks.insert(view, image);
   },

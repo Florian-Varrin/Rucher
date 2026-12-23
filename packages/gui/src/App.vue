@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { composerFocused, focusComposer, submitComposer } from './chat/focus.ts';
-import { hasFoldLines, isLineToggle, selectLine } from './chat/folds.ts';
-import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
+import { focusComposer } from './chat/focus.ts';
+import { isLineToggle } from './chat/folds.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
 import LaunchProposal from './launch/LaunchProposal.vue';
@@ -13,37 +12,23 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout, leaveSide } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openLaunchProposal, openMadeProposal, spawnAgent } from './desk/actions.ts';
+import { openLaunchProposal } from './desk/actions.ts';
 import { createSeries } from './item/store.ts';
-import { launchActions } from './launch/commands.ts';
-import type { AgentView } from './desk/status.ts';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import VersionGate from './shell/VersionGate.vue';
-import {
-  COMMANDS,
-  type CommandHost,
-  dispatch,
-  keepPage,
-  isTyping,
-  keysOf,
-  listed,
-  step,
-} from './shell/commands.ts';
-import { requestedProposals } from './launch/launch.ts';
-import { slashCommands } from './shell/slash.ts';
-import { createReport } from './report/store.ts';
-import { typedOption } from './report/typed.ts';
+import { COMMANDS, dispatch, keepPage, isTyping } from './shell/commands.ts';
+import { createHost } from './shell/host.ts';
+import { commandRows } from './shell/rows.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
-import { vimStore } from './ui/vim.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
@@ -165,222 +150,33 @@ function fail(error: unknown): void {
   state.error = (error as Error).message;
 }
 
-// The agent a typed name means, `@` or not, or why it cannot be acted on.
-function waitingAgent(typed: string): { session: string; agent: AgentView } | string {
-  const name = typed.replace(/^@/, '');
-  const session = selectedSession.value;
-  const agent = session?.view?.waiting.find((item) => item.name === name);
-  return session && agent ? { session: session.id, agent } : `${name} does not wait on you.`;
-}
-
-const host: CommandHost = {
-  get canLaunch() {
-    return served.value !== null;
+const { host, open } = createHost({
+  desk,
+  chat,
+  launcher,
+  references,
+  series,
+  modal,
+  notice,
+  layout,
+  workspaces,
+  workspace: () => workspace.value,
+  session: () => selectedSession.value,
+  sessions: () => sessionsOfWorkspace.value,
+  openedItem: () => openedItem.value,
+  readable: () => readable.value,
+  palette: {
+    isOpen: () => paletteOpen.value,
+    toggle() {
+      if (paletteOpen.value) paletteOpen.value = false;
+      else openPalette();
+    },
   },
-  get canMessage() {
-    const can = selectedSession.value?.can;
-    return can?.message === true || can?.takeOver === true;
-  },
-  get canOpenPending() {
-    return openedItem.value !== undefined || (selectedSession.value?.pending.length ?? 0) > 0;
-  },
-  get canOpenDetail() {
-    return readable.value !== undefined;
-  },
-  get modalOpen() {
-    return modal.state.view !== null || chatView.value?.referencesOpen === true;
-  },
-  get canReference() {
-    return selectedSession.value !== undefined;
-  },
-  async references(path) {
-    if (!path) {
-      chatView.value?.openReferences();
-      return null;
-    }
-    await references.add([path]);
-    const { error } = references.state;
-    if (!error) notice.show(`${path.split(/[\\/]/).pop()} attached`);
-    return error;
-  },
-  get canPickImages() {
-    return chatView.value?.canPickImages === true;
-  },
-  pickImages: () => void chatView.value?.pickImages(),
-  get canTakeOver() {
-    return selectedSession.value?.can.takeOver === true && state.connection === 'open';
-  },
-  takeOver: () => void chatView.value?.attach(),
-  get canSelectLine() {
-    return !paletteOpen.value && hasFoldLines();
-  },
-  get canModify() {
-    return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
-  },
-  get canStream() {
-    return served.value !== null && selectedThread.value !== undefined;
-  },
-  get running() {
-    return served.value !== null && targetRuns(state, served.value.session, null);
-  },
-  get canCompact() {
-    return (
-      served.value !== null &&
-      runnerOf(state, served.value.session, null)?.compact === true &&
-      !isCompacting(state, served.value.session, null) &&
-      chat.threads[threadKey(served.value)]?.compactAsked !== true
-    );
-  },
-  get canResume() {
-    return selectedSession.value?.can.resume === true;
-  },
-  get canArchive() {
-    return selectedSession.value?.can.archive === true;
-  },
-  get canCloseSession() {
-    return selectedSession.value?.can.close === true;
-  },
-  get canCreateSession() {
-    return Boolean(workspace.value) && state.connection === 'open';
-  },
-  togglePalette() {
-    if (paletteOpen.value) paletteOpen.value = false;
-    else openPalette();
-  },
-  cycleWorkspace: (delta) => workspaces.cycle(delta),
-  launch() {
-    if (served.value) void spawnAgent(desk, launcher, served.value.session, {});
-  },
-  focusComposer() {
-    series.leave();
-    void focusComposer();
-  },
-  get composing() {
-    return composerFocused();
-  },
-  sendMessage: submitComposer,
-  focusTree() {
-    layout.hidden.left = false;
-    void nextTick(() => treeView.value?.focus());
-  },
-  focusDesk() {
-    layout.hidden.right = false;
-    void nextTick(() => jobsView.value?.focus());
-  },
-  toggleSessions: () => layout.toggle('left'),
-  toggleJobs: () => layout.toggle('right'),
-  closeSession() {
-    if (state.selected) desk.closeSession(state.selected.session).catch(fail);
-  },
-  moveSession(delta) {
-    const list = sessionsOfWorkspace.value.map((item) => item.id);
-    const next = step(list, state.selected?.session, delta);
-    if (next !== undefined && next !== state.selected?.session) {
-      desk.select({ session: next, agent: null });
-    }
-  },
-  openPending() {
-    if (!selectedSession.value) return;
-    if (openedItem.value !== undefined) series.skip();
-    else open();
-  },
-  openDetail() {
-    if (readable.value) modal.open(readable.value);
-  },
-  selectLine,
-  async next(args) {
-    const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
-    if (!name) {
-      host.openPending();
-      return null;
-    }
-    if (rest.length > 0) return 'One action at a time: /next [agent] [action].';
-    const found = waitingAgent(name);
-    if (typeof found === 'string') return found;
-    const { session, agent } = found;
-    const item = selectedSession.value?.pending.find((one) => one.agent === agent.name);
-    if (!action) {
-      if (!item) return `${agent.name} has nothing to answer.`;
-      open(item.id);
-      return null;
-    }
-    try {
-      return await carry(session, agent.name, action, item?.id);
-    } catch (error) {
-      return (error as Error).message;
-    }
-  },
-  async modify(args) {
-    const [, name, text] = /^(\S+)\s+([\s\S]+)$/.exec(args) ?? [];
-    if (!name || !text) return 'Say who and what: /modify <agent> <changes>.';
-    const found = waitingAgent(name);
-    if (typeof found === 'string') return found;
-    try {
-      notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
-      return null;
-    } catch (error) {
-      return (error as Error).message;
-    }
-  },
-  toggleStream() {
-    const target = state.selected;
-    const thread = selectedThread.value;
-    if (target && thread) chat.setMode(target, thread.mode === 'full' ? 'messages' : 'full');
-  },
-  toggleVim: () => vimStore.toggle(),
-  stop() {
-    if (state.selected) void chat.interrupt(state.selected);
-  },
-  compact(focus) {
-    if (state.selected) void chat.compact(state.selected, focus, host.running);
-  },
-  resume() {
-    if (state.selected) desk.resumeSession(state.selected.session).catch(fail);
-  },
-  archive() {
-    if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
-  },
-  createSession() {
-    layout.hidden.left = false;
-    void nextTick(() => treeView.value?.openNew());
-  },
-};
-
-// Opens a waiting item of the session in view, the first one without an id.
-function open(item?: string): void {
-  const session = selectedSession.value?.id;
-  if (!session) return;
-  series.open(session, item);
-  void nextTick(() => chatView.value?.focusItem());
-}
-
-// An action typed after an agent's name. One that asks something first opens the item instead.
-async function carry(
-  session: string,
-  agent: string,
-  typed: string,
-  item: string | undefined,
-): Promise<string | null> {
-  const report = createReport(desk);
-  const options = (await report.load(session, agent))?.options ?? [];
-  const option = typedOption(options, typed);
-  if (!option) return `${typed} is not offered now.`;
-  const asks = option.type === 'promote' || (option.type === 'send-back' && !option.round);
-  if (!asks) {
-    const result = await report.next(session, agent, option);
-    if (result.proposal) {
-      await openMadeProposal(desk, launcher, session, result.proposal);
-      return null;
-    }
-    if (!['questions', 'triage', 'promote'].includes(result.open ?? '')) {
-      notice.show(result.done);
-      return null;
-    }
-  }
-  if (!item) return `${agent} has nothing to answer.`;
-  open(item);
-  return null;
-}
+  chatView: () => chatView.value,
+  tree: () => treeView.value,
+  jobs: () => jobsView.value,
+});
+const registry = { commands: COMMANDS, host };
 
 function editProposal(item: PendingItem): void {
   const session = selectedSession.value;
@@ -438,28 +234,9 @@ watch(paletteOpen, (open) => {
   });
 });
 
-const dismissals = computed(() =>
-  requestedProposals(selectedSession.value?.view ?? null).map((proposal) => ({
-    id: `dismiss-request-${proposal.id}`,
-    label: `Dismiss launch request ${proposal.id}`,
-    confirm: `Confirm: dismiss launch request ${proposal.id}`,
-    run: () => void desk.dismissProposal(state.selected!.session, proposal.id).catch(fail),
-  })),
-);
-
 watch(
   () => selectedSession.value?.name,
   (name) => desk.platform.setTitle?.(name ?? 'Rucher'),
-);
-
-const launchPalette = computed(() =>
-  host.canLaunch && served.value
-    ? launchActions(launcher.state.kinds, launcher.state.workflows).map((action) => ({
-        id: action.id,
-        label: action.label,
-        run: () => void spawnAgent(desk, launcher, served.value!.session, { pick: action.pick }),
-      }))
-    : [],
 );
 
 watch(
@@ -472,18 +249,8 @@ watch(
 
 const paletteActions = computed(() => [
   ...sessionActions.value,
-  ...launchPalette.value,
-  ...dismissals.value,
-  ...listed(COMMANDS, host).map((command) => ({
-    id: command.id,
-    label: command.label,
-    keys: keysOf(command),
-    confirm: command.confirm,
-    run: () => command.run(host),
-  })),
+  ...commandRows(COMMANDS, host, notice.show),
 ]);
-
-const slash = computed(() => slashCommands(COMMANDS, host));
 
 function onKey(event: KeyboardEvent): void {
   // A selected line takes Ctrl+O for itself.
@@ -593,7 +360,7 @@ onUnmounted(() => {
             :chat="chat"
             :launcher="launcher"
             :references="references"
-            :commands="slash"
+            :actions="registry"
           >
             <template #lead>
               <button

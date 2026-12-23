@@ -114,6 +114,7 @@ function withCan(session: Session): Session {
     archive: live && (session.activity === 'idle' || !held),
     message: served && live,
     compact: false,
+    rename: live && (served || !held),
   };
   return session;
 }
@@ -511,6 +512,17 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     queued = [];
   }
 
+  const jobTitles = new Map<string, string>();
+  const atWork = (session: string, agents: readonly string[]) =>
+    state.runners.flatMap((runner) =>
+      runner.session === session &&
+      runner.agent &&
+      agents.includes(runner.agent) &&
+      runner.activity !== 'idle'
+        ? [runner.agent]
+        : [],
+    );
+
   function handle(method: string, params: Record<string, unknown>): unknown {
     switch (method) {
       case 'initialize':
@@ -526,7 +538,17 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
               if (given) return shown;
               const listed = withPending(shown, state.runners);
               const pending = listed.pending.filter((item) => !replied.has(item.id));
-              return { ...listed, pending, waitingCount: pending.length };
+              return {
+                ...listed,
+                jobs: listed.jobs.map((job) => ({
+                  ...job,
+                  title: jobTitles.get(view.id) ?? job.title,
+                  can: { rename: true, stop: atWork(view.id, job.agents).length > 0 },
+                })),
+                can: { ...listed.can, rename: listed.mode === 'server' },
+                pending,
+                waitingCount: pending.length,
+              };
             }),
           })),
         };
@@ -749,6 +771,37 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         view.waiting = names.flatMap((name) => view.waiting.filter((agent) => agent.name === name));
         queueMicrotask(() => changed(view.id));
         return { agents: view.waiting.map((agent) => agent.name) };
+      }
+      case 'session.rename': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        const name = String(params.name);
+        if (sessions.some((item) => item !== session && item.name === name)) {
+          throw new Error(`A session named "${name}" already exists`);
+        }
+        session.name = name;
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === session.id);
+        if (view) view.name = name;
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'job.rename': {
+        const session = String(params.session);
+        const title = String(params.title);
+        jobTitles.set(session, title);
+        queueMicrotask(() => changed(session));
+        return { job: { id: Number(params.job), title } };
+      }
+      case 'job.stop': {
+        const session = String(params.session);
+        const agents = sessionView(session).agents.map((agent) => agent.name);
+        const interrupted = atWork(session, agents);
+        queueMicrotask(() => {
+          for (const name of interrupted) setAgentActivity(session, name, 'idle');
+        });
+        return { interrupted };
       }
       case 'session.create': {
         const name = typeof params.name === 'string' ? params.name : null;

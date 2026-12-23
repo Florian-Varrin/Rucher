@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import type { Client } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import {
+  type Command,
   COMMANDS,
   type CommandHost,
   dispatch,
@@ -13,7 +14,17 @@ import {
   matchKey,
   step,
 } from '../src/shell/commands.ts';
-import { slashCall, slashCommands } from '../src/shell/slash.ts';
+import {
+  actionCall,
+  actionsOf,
+  fullName,
+  matchActions,
+  missingParam,
+  parseAction,
+  runAction,
+} from '../src/shell/actions.ts';
+import { commandRows } from '../src/shell/rows.ts';
+import { suggest } from '../src/chat/complete.ts';
 
 function key(code: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent {
   let prevented = false;
@@ -58,7 +69,24 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     canArchive: false,
     canCreateSession: true,
     canReference: true,
+    canRenameSession: true,
     references: (path) => Promise.resolve(record('ref')(path) ?? null),
+    documents: () => Promise.resolve([{ value: '3', label: 'spec', detail: '/tmp/spec.md' }]),
+    removeReference: (id) => Promise.resolve(record('unref')(id) ?? null),
+    launchTypes: () => [{ value: 'review' }, { value: 'feature' }],
+    waitingAgents: () => [{ value: 'cache' }],
+    nextOptions: () => Promise.resolve([{ value: 'apply', detail: 'Apply' }]),
+    workingAgents: () => [{ value: 'redis' }],
+    stopAgent: record('stop-agent'),
+    compactableAgents: () => [{ value: 'redis' }],
+    compactAgent: record('compact-agent'),
+    requestedLaunches: () => [{ value: '4', detail: 'audit' }],
+    dismissLaunch: record('dismiss'),
+    renamableJobs: () => [{ value: '7', label: 'cache layer' }],
+    renameJob: record('rename-job'),
+    stoppableJobs: () => [{ value: '7', label: 'cache layer' }],
+    stopJob: record('stop-job'),
+    renameSession: record('rename'),
     canPickImages: false,
     pickImages: record('image'),
     canTakeOver: false,
@@ -183,11 +211,11 @@ test('a command whose condition fails does not take the key', () => {
 test('Stop exists only while the target runs, on Alt+X and never on Esc', () => {
   const idle = host();
   expect(dispatch(COMMANDS, key('KeyX', { altKey: true }), idle, free)).toBeNull();
-  expect(listed(COMMANDS, idle).map((command) => command.id)).not.toContain('stop');
+  expect(listed(COMMANDS, idle).map((command) => command.id)).not.toContain('session-stop');
   const running = host({ running: true });
   dispatch(COMMANDS, key('KeyX', { altKey: true }), running, free);
   expect(running.calls).toEqual(['stop']);
-  expect(listed(COMMANDS, running).map((command) => command.id)).toContain('stop');
+  expect(listed(COMMANDS, running).map((command) => command.id)).toContain('session-stop');
   dispatch(COMMANDS, key('Escape'), running, free);
   expect(running.calls).toEqual(['stop']);
 });
@@ -197,12 +225,12 @@ test('the palette lists the available commands with their keys', () => {
   const ids = rows.map((command) => command.id);
   expect(ids).not.toContain('palette');
   expect(ids).not.toContain('workspaces');
-  expect(ids).toEqual(expect.arrayContaining(['launch', 'compact']));
+  expect(ids).toEqual(expect.arrayContaining(['agent-launch', 'session-compact']));
   const keys = Object.fromEntries(rows.map((command) => [command.id, keysOf(command)]));
-  expect(keys['launch']).toBe('Alt+L');
-  expect(keys['session-next']).toBe('Alt+Shift+↓');
-  expect(keys['compact']).toBeUndefined();
-  expect(ids).not.toContain('archive');
+  expect(keys['agent-launch']).toBe('Alt+L');
+  expect(keys['session-compact']).toBeUndefined();
+  expect(ids).not.toContain('session-next');
+  expect(ids).not.toContain('session-archive');
 });
 
 test('Ctrl+Enter is a command of the message field only, and a bare Enter never is', () => {
@@ -297,19 +325,20 @@ test('/compact [focus] asks the server to compact, and reaches no model as text'
   } as unknown as Client);
   const target = { session: 's1', agent: null };
   const over = { compact: (focus?: string) => void chat.compact(target, focus) };
-  const commands = slashCommands(COMMANDS, host({ ...over, canCompact: true }));
-  for (const typed of ['/compact', '/compact the cache']) {
-    const call = slashCall(typed, commands);
+  const compacting = host({ ...over, canCompact: true });
+  for (const typed of ['/compact', '/session compact the cache']) {
+    const call = actionCall(typed, COMMANDS, compacting);
     if (call?.type !== 'run') throw new Error('not run');
-    expect(call.command.routed).toBe(false);
-    expect(await call.command.run(call.args)).toBeNull();
+    expect(await runAction(call.action, compacting, call.args)).toBeNull();
   }
   const main = { session: 's1', target: { to: 'main' } };
   expect(requests).toEqual([
     ['chat.compact', main],
     ['chat.compact', { ...main, focus: 'the cache' }],
   ]);
-  expect(slashCall('/compact', slashCommands(COMMANDS, host(over)))?.type).toBe('notice');
+  for (const typed of ['/compact', '/session compact']) {
+    expect(actionCall(typed, COMMANDS, host(over))?.type).toBe('notice');
+  }
 });
 
 test("the browser's save, open and reload keys are always kept from it", () => {
@@ -324,16 +353,190 @@ test("the browser's save, open and reload keys are always kept from it", () => {
   }
 });
 
-test('references, images and taking over are commands of the palette and of `/`', async () => {
-  const all = host({ canPickImages: true, canTakeOver: true });
-  const ids = listed(COMMANDS, all).map((command) => command.id);
-  expect(ids).toEqual(expect.arrayContaining(['references', 'image', 'take-over']));
-  expect(listed(COMMANDS, host()).map((command) => command.id)).not.toContain('take-over');
-  const typed = async (text: string) => {
-    const call = slashCall(text, slashCommands(COMMANDS, all));
-    if (call?.type === 'run') await call.command.run(call.args);
+const ACTIONS = actionsOf(COMMANDS);
+const offered = (over: Partial<CommandHost> = {}) =>
+  host({ running: true, canCompact: true, canPickImages: true, canTakeOver: true, ...over });
+const everything = () => offered({ canResume: true, canArchive: true, canCloseSession: true });
+const rowsOf = async (text: string, target = everything()) =>
+  (await matchActions(text, COMMANDS, target)).map((row) => row.label);
+const popupOf = async (text: string, target: CommandHost, commands = COMMANDS) =>
+  (await suggest(text, { commands, host: target, agents: [] }))?.rows.map((row) => row.label);
+
+test('every action has one of the five namespaces and a name of its own', async () => {
+  const names = ACTIONS.map(fullName);
+  expect(new Set(ACTIONS.map((action) => action.namespace))).toEqual(
+    new Set(['gui', 'session', 'agent', 'job', 'ref']),
+  );
+  expect(new Set(names).size).toBe(names.length);
+  const target = everything();
+  const palette = commandRows(COMMANDS, target, () => {}).map((row) => row.label);
+  for (const namespace of ['gui', 'session', 'agent', 'job', 'ref']) {
+    for (const name of await rowsOf(`${namespace} `, target)) {
+      const action = ACTIONS.find((item) => fullName(item) === name)!;
+      if (action.params?.some((param) => param.required)) continue;
+      expect(palette).toContain(name);
+    }
+  }
+});
+
+test('one entry added to the registry shows in the palette and after `/`, and runs from both', async () => {
+  const calls: string[] = [];
+  const probe: Command<CommandHost> = {
+    id: 'gui-probe',
+    namespace: 'gui',
+    name: 'probe',
+    explain: 'a test',
+    run: () => void calls.push('probe'),
   };
-  await typed('/ref /tmp/a spec.md');
-  await typed('/image');
-  expect(all.calls).toEqual(['ref/tmp/a spec.md', 'image']);
+  const commands = [...COMMANDS, probe];
+  const target = host();
+  expect(await popupOf('/probe', target, commands)).toEqual(['/gui probe']);
+  const row = commandRows(commands, target, () => {}).find((item) => item.label === 'gui probe')!;
+  row.run();
+  const call = actionCall('/gui probe', commands, target);
+  if (call?.type !== 'run') throw new Error('not run');
+  await runAction(call.action, target, call.args);
+  expect(calls).toEqual(['probe', 'probe']);
+});
+
+test('a name is found without its namespace, and a launch by the kind alone', async () => {
+  expect((await rowsOf('vim'))[0]).toBe('gui vim');
+  expect(await popupOf('/vim', everything())).toContain('/gui vim');
+  expect((await rowsOf('stop')).slice(0, 3)).toEqual(['session stop', 'agent stop', 'job stop']);
+  expect(await rowsOf('review')).toContain('agent launch review');
+  expect(await rowsOf('')).toEqual(['gui', 'session', 'agent', 'job', 'ref']);
+  expect((await rowsOf('gui')).slice(0, 2)).toEqual(['gui vim', 'gui stream']);
+});
+
+test('what is not possible now is in neither list', async () => {
+  const target = host({ stoppableJobs: () => [], canStream: false });
+  expect(await rowsOf('job ', target)).toEqual(['job rename']);
+  expect(await rowsOf('gui ', target)).not.toContain('gui stream');
+  const palette = commandRows(COMMANDS, target, () => {}).map((row) => row.label);
+  expect(palette.filter((label) => label.startsWith('job stop'))).toEqual([]);
+  expect(actionCall('/job stop 7', COMMANDS, target)).toEqual({
+    type: 'notice',
+    text: 'No job has an agent at work.',
+  });
+});
+
+test('a line is an action, a namespace alone, or nothing', () => {
+  expect(parseAction('/agent stop cache', COMMANDS)).toMatchObject({
+    type: 'action',
+    action: { id: 'agent-stop' },
+    args: 'cache',
+  });
+  expect(parseAction('compact the cache', COMMANDS)).toMatchObject({
+    action: { id: 'session-compact' },
+    args: 'the cache',
+  });
+  expect(parseAction('/rucher:next cache', COMMANDS)).toMatchObject({
+    action: { id: 'agent-next' },
+  });
+  expect(parseAction('/agent plan cache', COMMANDS)).toEqual({
+    type: 'namespace',
+    namespace: 'agent',
+    args: 'plan cache',
+  });
+  expect(parseAction('/srv/shop', COMMANDS)).toBeNull();
+  expect(parseAction('/review the diff', COMMANDS)).toBeNull();
+});
+
+test('a call runs, asks for what misses, or says why not', () => {
+  const target = everything();
+  const call = (text: string) => actionCall(text, COMMANDS, target);
+  expect(call('add /stop')).toBeNull();
+  expect(call('/usage')).toBeNull();
+  expect(call('/stop')).toEqual({
+    type: 'replaced',
+    name: 'stop',
+    text: '/stop is now /session stop.',
+  });
+  expect(call('/stream')).toMatchObject({ text: '/stream is now /gui stream.' });
+  expect(call('/agent plan cache')).toMatchObject({ type: 'notice' });
+  expect((call('/agent plan') as { text: string }).text).toContain('launch, next, modify');
+  expect(call('/gui vim on')).toEqual({ type: 'notice', text: '/gui vim takes no argument.' });
+  expect(call('/agent stop')).toMatchObject({ type: 'missing', param: { name: 'agent' } });
+  expect(call('/agent modify cache')).toMatchObject({
+    type: 'missing',
+    param: { name: 'changes' },
+  });
+  expect(call('/session close')).toMatchObject({ type: 'run' });
+  const rename = ACTIONS.find((action) => action.id === 'job-rename')!;
+  expect(missingParam(rename, '7')?.name).toBe('name');
+  expect(missingParam(rename, '7 other')).toBeUndefined();
+});
+
+test('arguments are completed from what is possible', async () => {
+  const target = everything();
+  expect(await matchActions('agent stop ', COMMANDS, target)).toMatchObject([
+    { label: 'redis', text: 'agent stop redis', value: 'redis', word: 'redis' },
+  ]);
+  expect(await matchActions('agent next @c', COMMANDS, target)).toMatchObject([
+    { label: '@cache', word: '@cache ', text: 'agent next @cache ' },
+  ]);
+  expect(await rowsOf('agent next cache ', target)).toEqual(['apply']);
+  expect(await rowsOf('agent launch rev', target)).toEqual(['review']);
+  expect(await rowsOf('ref remove ', target)).toEqual(['spec']);
+  expect(await rowsOf('agent launch review fix', target)).toEqual([]);
+  // Only what has to be read comes later.
+  expect(Array.isArray(matchActions('agent stop ', COMMANDS, target))).toBe(true);
+  expect(Array.isArray(matchActions('review', COMMANDS, target))).toBe(true);
+});
+
+test('every function of before is an action, a place or a key', () => {
+  const before: Record<string, string | null> = {
+    palette: 'palette',
+    workspaces: 'workspaces',
+    launch: 'agent-launch',
+    message: 'message',
+    send: 'send',
+    tree: 'tree',
+    desk: 'desk',
+    'toggle-sessions': 'gui-sessions',
+    'toggle-jobs': 'gui-jobs',
+    // Out of the palette: Go to lists the sessions, the keys stay.
+    'session-previous': 'session-previous',
+    'session-next': 'session-next',
+    pending: 'agent-next',
+    detail: 'detail',
+    'line-previous': 'line-previous',
+    'line-next': 'line-next',
+    modify: 'agent-modify',
+    stream: 'gui-stream',
+    references: 'ref-list',
+    image: 'ref-image',
+    'take-over': 'session-attach',
+    vim: 'gui-vim',
+    stop: 'session-stop',
+    compact: 'session-compact',
+    'new-session': 'session-new',
+    resume: 'session-resume',
+    'close-session': 'session-close',
+    archive: 'session-archive',
+    'dismiss-request': 'agent-dismiss',
+  };
+  const ids = COMMANDS.map((command) => command.id);
+  for (const id of Object.values(before)) expect(ids).toContain(id);
+});
+
+test('the flat list has a row per value of an action that needs a choice', () => {
+  const target = everything();
+  const refused: string[] = [];
+  const rows = commandRows(COMMANDS, target, (why) => refused.push(why));
+  const labels = rows.map((row) => row.label);
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      'agent launch',
+      'agent launch review',
+      'agent stop redis',
+      'agent dismiss 4',
+      'job stop cache layer',
+      'ref list',
+    ]),
+  );
+  expect(labels).not.toContain('agent stop');
+  expect(labels).not.toContain('session rename');
+  rows.find((row) => row.label === 'job stop cache layer')!.run();
+  expect(target.calls).toEqual(['stop-job7']);
 });

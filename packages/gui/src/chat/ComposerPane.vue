@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, toRef, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
 import { parseChatInput } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
-import { createReport } from '../report/store.ts';
-import { type SlashCommand, slashCall } from '../shell/slash.ts';
+import {
+  type ActionCall,
+  actionCall,
+  fullName,
+  nothingToOffer,
+  parseAction,
+  type Registry,
+  runAction,
+  usage,
+} from '../shell/actions.ts';
+import type { CommandHost } from '../shell/commands.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
 import { capabilitiesOf, harnessIdOf } from './activity.ts';
@@ -41,7 +50,7 @@ const props = defineProps<{
   chat: Chat;
   launcher: Launcher;
   references: References;
-  commands?: readonly SlashCommand[] | undefined;
+  actions?: Registry<CommandHost> | undefined;
   session: TreeSession | null;
   target: Target | null;
   thread: Thread | undefined;
@@ -95,6 +104,8 @@ let epoch = 0;
 const reading: { bytes: number }[] = [];
 const editorNotice = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
+// The line whose action waits for a second Enter.
+const armed = ref<string | null>(null);
 let editorChord = false;
 const placeholder = computed(() =>
   interactive.value ? 'Message the session' : 'Message the session, or @agent',
@@ -365,7 +376,6 @@ async function sendDraft(picked: Draft, mode: SendMode = 'queue'): Promise<void>
   if (await pickDraft(picked)) await send(mode);
 }
 
-const report = createReport(props.desk);
 const harness = computed(() => {
   const current = target.value;
   const id = served.value && current && harnessIdOf(state, current.session, current.agent);
@@ -377,14 +387,9 @@ const suggestFor = (text: string) =>
       name: harnessName(harness.value.id),
       commands: () => props.chat.commands(harness.value!.target, text === '/'),
     },
-    commands: props.commands ?? [],
-    kinds: props.launcher.state.kinds.map((kind) => kind.name),
+    commands: props.actions?.commands ?? [],
+    host: props.actions?.host as CommandHost,
     agents: served.value ? (session.value?.view?.agents ?? []) : [],
-    waiting: session.value?.view?.waiting ?? [],
-    async options(name) {
-      if (!session.value) return [];
-      return (await report.load(session.value.id, name))?.options ?? [];
-    },
   });
 
 const queued = computed(() => thread.value?.queued ?? []);
@@ -412,6 +417,7 @@ watch(
     routeNotice.value = null;
     pickedId.value = undefined;
     draftsOpen.value = false;
+    armed.value = null;
   },
   { immediate: true },
 );
@@ -463,6 +469,12 @@ async function save(): Promise<string | undefined> {
   if (!shown || !current || sending) return;
   const text = draft.value.trim();
   if (!text && images.value.length === 0 && !current.hadImages) return;
+  if (parseAction(stripMarks(text, images.value.length), props.actions?.commands ?? [])) {
+    if (text.startsWith('/')) {
+      routeNotice.value = 'An action does not go in the queue: send it as a new message.';
+      return;
+    }
+  }
   const replaced = current.hadImages || images.value.length > 0;
   const sent = {
     key: threadKey(shown),
@@ -550,7 +562,8 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     pickedId.value = undefined;
     draftsOpen.value = false;
   } else if (action === 'submit') {
-    void send();
+    // A held key must not confirm what its first press asked.
+    if (!event.repeat || armed.value === null) void send();
   } else if (drafting) {
     void draftKey(action, letter);
   } else if (action === 'previous' || action === 'next') {
@@ -608,6 +621,55 @@ const checks = computed(() => {
     .map(([id, { state: at, text }]) => ({ id, note: CHECK_NOTES[at], text: text || '[image]' }));
 });
 
+watch(draft, (text) => {
+  if (armed.value === null || text === armed.value) return;
+  armed.value = null;
+  routeNotice.value = null;
+});
+
+async function harnessHas(name: string): Promise<boolean> {
+  if (!harness.value) return false;
+  const listed = await props.chat.commands(harness.value.target, true);
+  return listed.some((command) => command.name === name || command.aliases?.includes(name));
+}
+
+// Runs what the line calls, or says why not; false: it is a message.
+async function act(call: ActionCall<CommandHost>, key: string): Promise<boolean> {
+  const { host } = props.actions!;
+  const typed = draft.value;
+  const here = () => target.value !== null && threadKey(target.value) === key;
+  if (call.type === 'replaced') {
+    if (await harnessHas(call.name)) return false;
+    if (here()) routeNotice.value = call.text;
+  } else if (call.type === 'notice') {
+    routeNotice.value = call.text;
+  } else if (call.type === 'missing') {
+    const { action, args, param } = call;
+    const values = await param.values?.(host, args.split(/\s+/).filter(Boolean));
+    if (!here() || draft.value !== typed) return true;
+    if (values?.length) {
+      routeNotice.value = null;
+      draft.value = `${typed.trimEnd()} `;
+      await nextTick();
+      composer.value?.complete();
+    } else {
+      routeNotice.value = values
+        ? nothingToOffer(action, param)
+        : `Say the ${param.name}: /${fullName(action)} ${usage(action)}`;
+    }
+  } else if (call.action.confirm && armed.value !== typed) {
+    armed.value = typed;
+    routeNotice.value = `${call.action.confirm}. Enter again to run it.`;
+  } else {
+    armed.value = null;
+    routeNotice.value = null;
+    const why = await runAction(call.action, host, call.args);
+    if (!why) props.chat.unsent.drop(key, typed);
+    else if (here()) routeNotice.value = why;
+  }
+  return true;
+}
+
 // From Enter until the text leaves the composer: attaching or a command may take a while.
 let sending = false;
 
@@ -617,19 +679,18 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   if (editing.value) return void save();
   const key = threadKey(shown);
   const here = () => target.value !== null && threadKey(target.value) === key;
-  const call = slashCall(draft.value, props.commands ?? []);
-  routeNotice.value = call?.type === 'notice' ? call.text : null;
-  if (call?.type === 'notice') return;
-  if (call && !call.command.routed) {
-    const typed = draft.value;
+  const call =
+    props.actions &&
+    actionCall(
+      stripMarks(draft.value, images.value.length),
+      props.actions.commands,
+      props.actions.host,
+    );
+  if (call) {
     sending = true;
-    const notice = await call.command
-      .run(stripMarks(call.args, images.value.length))
-      .finally(() => (sending = false));
-    if (!notice) props.chat.unsent.drop(key, typed);
-    else if (here()) routeNotice.value = notice;
-    return;
+    if (await act(call, key).finally(() => (sending = false))) return;
   }
+  routeNotice.value = null;
   const moves = session.value!.can.takeOver;
   // A terminal session's agents are its terminal's: only its main moves to the server.
   const from = moves ? { session: shown.session, agent: null } : shown;
@@ -644,7 +705,6 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       workspace: summary.value?.workspace ?? null,
       working: working.value,
       images: toChatImages(pending),
-      launcher: props.launcher,
       mode,
       ...(moves ? { mainOnly: true, attach: () => props.attach(shown) } : {}),
       beforeSend() {
@@ -656,10 +716,7 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
         imageNotice.value = null;
       },
     });
-    if (result === 'launched') {
-      props.chat.unsent.drop(key, text);
-      if (here()) routeNotice.value = null;
-    } else if (result === 'failed') {
+    if (result === 'failed') {
       // Images added meanwhile are all the field may hold: they follow those of the message.
       const now = {
         key: target.value ? threadKey(target.value) : null,
@@ -730,7 +787,7 @@ function over(event: DragEvent): void {
 // Who gets the text, when it is not the session.
 const addressee = computed(() => {
   if (interactive.value || editing.value) return null;
-  const input = parseChatInput(draft.value, { agents: agentNames.value, kinds: [] });
+  const input = parseChatInput(draft.value, { agents: agentNames.value });
   if (input.type !== 'message') return null;
   if (input.target.to === 'all') return 'the session and every agent at work';
   return input.target.to === 'agent' ? input.target.name : null;

@@ -10,10 +10,8 @@ import {
   shownMessage,
 } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
-import type { Launcher } from '../launch/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
 import { byteSize } from './images.ts';
-import { stripMarks } from './marks.ts';
 import { routeInput } from './route.ts';
 import { createSeen, localSeenStore, type Seen } from './seen.ts';
 import {
@@ -67,7 +65,6 @@ export interface Submission {
   workspace: string | null;
   working: readonly string[];
   images: ChatImage[];
-  launcher: Pick<Launcher, 'open' | 'setName'>;
   // A session to attach before the message goes: it throws when it cannot be, and nothing is sent.
   attach?: (() => Promise<void>) | undefined;
   // The message goes to the main whole, whatever it starts with.
@@ -89,7 +86,7 @@ export interface Check {
 
 export type HarnessCommands = MethodResult<'chat.commands'>['commands'];
 
-export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed' | 'refused';
+export type SubmitResult = 'empty' | 'sent' | 'failed' | 'refused';
 
 export interface Chat {
   // By threadKey: the main's under its session id.
@@ -124,7 +121,7 @@ export interface Chat {
     images?: ChatImage[],
     mode?: SendMode,
   ): Promise<boolean>;
-  // What the human typed in a thread: `/kind` opens the launcher, anything else is sent.
+  // What the human typed in a thread, as a message.
   // 'empty': nothing to send; 'refused': the session could not be attached. `beforeSend` runs
   // once the input is known to go out, to clear what it came from.
   submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
@@ -292,24 +289,6 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
 
   function failed(target: ThreadTarget, error: unknown): void {
     addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
-  }
-
-  // The valid kinds of a workspace, kept until the workspace changes.
-  let kindsCache: { workspace: string | null; names: string[] } | undefined;
-
-  async function kindsOf(workspace: string | null): Promise<string[]> {
-    if (kindsCache && kindsCache.workspace === workspace && kindsCache.names.length > 0) {
-      return kindsCache.names;
-    }
-    let names: string[] = [];
-    try {
-      const listed = await client?.request('kinds.list', workspace ? { workspace } : {});
-      names = listed?.kinds.filter((row) => row.valid).map((row) => row.name) ?? [];
-    } catch {
-      names = [];
-    }
-    kindsCache = { workspace, names };
-    return names;
   }
 
   function reached(from: ThreadTarget, target: ChatTarget, recipients: Recipients): ThreadTarget[] {
@@ -661,21 +640,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       return false;
     },
     async submit(from, input, submission) {
-      const { workspace, launcher } = submission;
-      const kinds = await kindsOf(workspace);
-      const routed = routeInput(input, from.agent, submission.agents, kinds);
-      if ('type' in routed) {
-        await launcher.open(from.session, workspace, {
-          // A launch takes no image: they stay in the field.
-          task:
-            routed.type === 'agent'
-              ? stripMarks(routed.instructions, submission.images.length)
-              : '',
-          pick: routed.kind ?? '',
-        });
-        launcher.setName(routed.name ?? '');
-        return 'launched';
-      }
+      const routed = routeInput(input, from.agent, submission.agents);
       if (!routed.text && submission.images.length === 0) return 'empty';
       if (submission.attach) {
         try {

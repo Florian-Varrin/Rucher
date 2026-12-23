@@ -1,13 +1,18 @@
-import { expect, test, vi } from 'vite-plus/test';
+import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair, type NextOptionData } from '@rucher/protocol';
-import { type CompletionData, harnessName, ranked, suggest } from '../src/chat/complete.ts';
+import {
+  asTyped,
+  type CompletionData,
+  harnessName,
+  ranked,
+  suggest,
+} from '../src/chat/complete.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { typedForm, typedOption } from '../src/report/typed.ts';
 import { createReport } from '../src/report/store.ts';
 import type { Command } from '../src/shell/commands.ts';
-import { slashCall, slashCommands } from '../src/shell/slash.ts';
 
 interface Host {
   busy: boolean;
@@ -17,32 +22,33 @@ interface Host {
 const COMMANDS: Command<Host>[] = [
   { id: 'palette', label: 'Palette', run: () => {} },
   {
-    id: 'launch',
-    label: 'Launch',
-    slash: { name: 'agent', args: '[kind]', explain: 'launch', params: ['kind'], routed: true },
-    run: () => {},
+    id: 'agent-next',
+    namespace: 'agent',
+    name: 'next',
+    explain: 'act on what waits',
+    params: [{ name: 'agent', values: () => [{ value: 'cache' }] }],
+    replaces: ['rucher:next'],
+    run: (host, args) => void host.calls.push(args),
   },
   {
-    id: 'pending',
-    label: 'Pending',
-    slash: {
-      name: 'next',
-      args: '[agent] [action]',
-      explain: 'act',
-      params: ['agent', 'action'],
-      run: (host, args) =>
-        args === 'ghost' ? 'ghost does not wait' : (host.calls.push(args), null),
-    },
-    run: () => {},
-  },
-  {
-    id: 'stop',
-    label: 'Stop',
-    slash: { name: 'stop', explain: 'stop' },
+    id: 'session-stop',
+    namespace: 'session',
+    name: 'stop',
+    explain: 'interrupt',
+    was: ['stop'],
     when: (host) => host.busy,
     run: (host) => void host.calls.push('stop'),
   },
-  { id: 'stream', label: 'Stream', slash: { name: 'stream', explain: 'switch' }, run: () => {} },
+  {
+    id: 'session-compact',
+    namespace: 'session',
+    name: 'compact',
+    explain: 'summarize',
+    params: [{ name: 'focus' }],
+    replaces: ['compact'],
+    run: () => {},
+  },
+  { id: 'gui-stream', namespace: 'gui', name: 'stream', explain: 'switch', run: () => {} },
 ];
 
 const option = (over: Partial<NextOptionData>): NextOptionData => ({
@@ -66,13 +72,11 @@ const agent = (name: string, status: 'review' | 'running' = 'review') => ({
   actionText: status === 'review' ? 'review it' : null,
 });
 
-function data(over: Partial<CompletionData> = {}, busy = true): CompletionData {
+function data(over: Partial<CompletionData<Host>> = {}, busy = true): CompletionData<Host> {
   return {
-    commands: slashCommands(COMMANDS, { busy, calls: [] }),
-    kinds: ['plan', 'implement', 'review'],
+    commands: COMMANDS,
+    host: { busy, calls: [] },
     agents: [agent('redis-cache', 'running'), agent('cache')],
-    waiting: [agent('cache')],
-    options: () => Promise.resolve(OPTIONS),
     ...over,
   };
 }
@@ -80,27 +84,57 @@ function data(over: Partial<CompletionData> = {}, busy = true): CompletionData {
 const labels = async (text: string, given = data()) =>
   (await suggest(text, given))?.rows.map((row) => row.label) ?? null;
 
-test('/ lists the commands available now, by prefix', async () => {
-  expect(await labels('/')).toEqual(['/agent', '/next', '/stop', '/stream']);
-  expect(await labels('/st')).toEqual(['/stop', '/stream']);
-  expect(await labels('/st', data({}, false))).toEqual(['/stream']);
+test('/ lists the namespaces, a namespace its actions', async () => {
+  expect(await labels('/')).toEqual(['/agent', '/session', '/gui']);
+  expect(await labels('/session ')).toEqual(['/session stop', '/session compact']);
+  expect(await labels('/session ', data({}, false))).toEqual(['/session compact']);
+  expect(await labels('/st')).toEqual(['/session stop', '/gui stream']);
   expect(await labels('/nope')).toBeNull();
   expect(await labels('see /st')).toBeNull();
-  expect(await suggest('/stop', data())).toMatchObject({ complete: true });
+  expect(await labels('/srv/shop')).toBeNull();
+  expect(await suggest('/session stop', data())).toMatchObject({ complete: true });
+  expect(await suggest('/compact', data())).toMatchObject({ complete: true });
   expect((await suggest('/ne', data()))!.rows[0]).toEqual({
-    insert: '/next ',
-    label: '/next',
-    detail: '[agent] [action] · act',
+    insert: '/agent next ',
+    label: '/agent next',
+    detail: '[agent] · act on what waits',
   });
 });
 
-test('/agent lists the kinds, for its first word only', async () => {
-  expect(await labels('/agent ')).toEqual(['plan', 'implement', 'review']);
-  expect(await suggest('/agent pl', data())).toMatchObject({
-    from: 7,
-    rows: [{ label: 'plan' }, { label: 'implement' }],
+test('an argument replaces only the word being typed', async () => {
+  expect(await suggest('/agent next c', data())).toMatchObject({
+    from: 12,
+    rows: [{ label: 'cache', insert: 'cache' }],
   });
-  expect(await labels('/agent plan c')).toBeNull();
+  expect(await labels('/agent next \ufffcc')).toBeNull();
+});
+
+test('a row says when it would write what is typed already, whatever else is offered', async () => {
+  const jobs = ['api-tests', 'api'].map((value) => ({ value }));
+  const stop: Command<Host> = {
+    id: 'job-stop',
+    namespace: 'job',
+    name: 'stop',
+    explain: 'interrupt what runs',
+    params: [{ name: 'job', required: true, values: () => jobs }],
+    run: () => {},
+  };
+  const close: Command<Host> = {
+    id: 'session-close',
+    namespace: 'session',
+    name: 'close',
+    explain: 'close and stop its agents',
+    run: () => {},
+  };
+  const given = data({ commands: [...COMMANDS, stop, close] });
+  const first = async (text: string) => {
+    const { rows, from } = (await suggest(text, given))!;
+    return { count: rows.length, typed: asTyped(rows[0]!, from, text) };
+  };
+  expect(await first('/session stop')).toEqual({ count: 2, typed: true });
+  expect(await first('/job stop api')).toEqual({ count: 2, typed: true });
+  expect(await first('/job stop ap')).toEqual({ count: 2, typed: false });
+  expect(await first('/job stop')).toMatchObject({ typed: false });
 });
 
 test('@ lists the agents then @all, only where it starts the message', async () => {
@@ -120,27 +154,6 @@ test('names rank exact, then by prefix, then by what they contain', () => {
   expect(ranked(['my-ab', 'abc', 'ab', 'x'], (name) => name, 'AB')).toEqual(['ab', 'abc', 'my-ab']);
 });
 
-test('/next completes a waiting agent, then the actions the server offers on it', async () => {
-  expect(await labels('/next ')).toEqual(['cache']);
-  expect(await labels('/next @c')).toEqual(['@cache']);
-  expect(await labels('/next cache ')).toEqual([
-    'apply',
-    'spawn:review',
-    'spawn:plan',
-    'later-after:redis',
-    'send-back:cache',
-  ]);
-  expect(await labels('/next @cache sp')).toEqual(['spawn:review', 'spawn:plan']);
-  expect((await suggest('/next cache ap', data()))!.rows[0]).toEqual({
-    insert: 'apply',
-    label: 'apply',
-    detail: 'Apply (Recommended)',
-  });
-  const options = vi.fn(() => Promise.resolve(OPTIONS));
-  expect(await labels('/next redis-cache ', data({ options }))).toBeNull();
-  expect(options).not.toHaveBeenCalled();
-});
-
 test('a typed action is its type, then what tells two of them apart', () => {
   expect(OPTIONS.map(typedForm)).toEqual([
     'apply',
@@ -153,26 +166,6 @@ test('a typed action is its type, then what tells two of them apart', () => {
   expect(typedOption(OPTIONS, 'send-back')).toBe(OPTIONS[4]);
   expect(typedOption(OPTIONS, 'spawn')).toBeUndefined();
   expect(typedOption(OPTIONS, 'commit')).toBeUndefined();
-});
-
-test('a known command runs or says why not; any other goes to the harness', async () => {
-  const host: Host = { busy: false, calls: [] };
-  const commands = slashCommands(COMMANDS, host);
-  expect(slashCall('/review the diff', commands)).toBeNull();
-  expect(slashCall('add /stop', commands)).toBeNull();
-  expect(slashCall('/stop', commands)).toEqual({
-    type: 'notice',
-    text: '/stop is not available now.',
-  });
-  expect(slashCall('/stream it all', commands)).toEqual({
-    type: 'notice',
-    text: '/stream takes no argument.',
-  });
-  const call = slashCall(' /next cache apply ', commands);
-  if (call?.type !== 'run') throw new Error('not run');
-  expect(await call.command.run(call.args)).toBeNull();
-  expect(host.calls).toEqual(['cache apply']);
-  expect(await call.command.run('ghost')).toBe('ghost does not wait');
 });
 
 function mockPlatform(): Platform {
@@ -208,23 +201,26 @@ test('a typed action is carried out through the option the server lists', async 
 test('the commands of the harness come under their own heading, after Rucher ones', async () => {
   const listed = [
     { name: 'usage', description: 'Show usage\nin detail', aliases: ['cost', 'stats'] },
-    { name: 'stop', description: "the harness's own" },
+    { name: 'compact', description: 'replaced by the action' },
+    { name: 'session', description: 'a reserved name' },
     { name: 'status.line', description: 'Set it', args: '<text>' },
     { name: 'shop:release', description: 'x'.repeat(200) },
+    { name: 'interrupt', description: 'shares a word with an action' },
   ];
   const harness = { name: harnessName('claude-code'), commands: () => Promise.resolve(listed) };
-  const rows = async (text: string, busy = true) =>
-    (await suggest(text, data({ harness }, busy)))?.rows.map((row) => [row.group, row.label]);
+  const rows = async (text: string) =>
+    (await suggest(text, data({ harness })))?.rows.map((row) => [row.group, row.label]);
   expect(await rows('/')).toEqual([
     ['Rucher', '/agent'],
-    ['Rucher', '/next'],
-    ['Rucher', '/stop'],
-    ['Rucher', '/stream'],
+    ['Rucher', '/session'],
+    ['Rucher', '/gui'],
     ['Claude Code', '/usage'],
     ['Claude Code', '/status.line'],
     ['Claude Code', '/shop:release'],
+    ['Claude Code', '/interrupt'],
   ]);
-  expect(await rows('/sto', false)).toBeUndefined();
+  expect((await rows('/interrupt'))![0]).toEqual(['Claude Code', '/interrupt']);
+  expect((await rows('/interr'))![0]).toEqual(['Rucher', '/session stop']);
   expect(await rows('/cost')).toEqual([['Claude Code', '/usage']]);
   expect(await rows('/rel')).toEqual([['Claude Code', '/shop:release']]);
   expect(await rows('/shop:r')).toEqual([['Claude Code', '/shop:release']]);
