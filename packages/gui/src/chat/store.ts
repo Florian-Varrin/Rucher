@@ -7,11 +7,13 @@ import {
   type MethodParams,
   type MethodResult,
   ProtocolError,
+  shownMessage,
 } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
 import { byteSize } from './images.ts';
+import { stripMarks } from './marks.ts';
 import { routeInput } from './route.ts';
 import { createSeen, localSeenStore, type Seen } from './seen.ts';
 import {
@@ -28,7 +30,6 @@ import {
   endTurn,
   forgetLive,
   loadHistory,
-  marked,
   newThread,
   orderQueue,
   prependHistory,
@@ -183,7 +184,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   const commandLists = new Map<string, { known: HarnessCommands; reading: Promise<void> | null }>();
   // By threadKey: the older load in flight.
   const olders = new Map<string, symbol>();
-  // By message id: what the human wrote with images, which the server only marks in the text.
+  // By message id: what the human wrote with images, which the server does not send back.
   const pictured = new Map<string, { text: string; images: ChatImage[] }>();
 
   function thread(target: ThreadTarget): Thread {
@@ -219,7 +220,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     }
     let sent = pictured.get(event.messageId);
     // Rewritten elsewhere: the server's text stands.
-    if (sent && marked(sent.text, sent.images.length) !== event.text) {
+    if (sent && shownMessage(sent.text, sent.images.length) !== event.text) {
       pictured.delete(event.messageId);
       sent = undefined;
     }
@@ -617,7 +618,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const cut = reachable && used.isClosed;
         if (cut) {
           checks[messageId] = { key, text, state: 'checking' };
-          const state = await delivery(used, messageId, marked(text, images.length), reach);
+          const state = await delivery(used, messageId, shownMessage(text, images.length), reach);
           if (state === 'sent') {
             delete checks[messageId];
             return false;
@@ -640,7 +641,11 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       const routed = routeInput(input, from.agent, submission.agents, kinds);
       if ('type' in routed) {
         await launcher.open(from.session, workspace, {
-          task: routed.type === 'agent' ? routed.instructions : '',
+          // A launch takes no image: they stay in the field.
+          task:
+            routed.type === 'agent'
+              ? stripMarks(routed.instructions, submission.images.length)
+              : '',
           pick: routed.kind ?? '',
         });
         launcher.setName(routed.name ?? '');
@@ -680,7 +685,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         failed(target, error);
         return 'failed';
       }
-      // The new text comes back with image marks, which the images held here replace.
+      // The server sends the text back without the images held here.
       if (held) {
         pictured.set(id, { text, images: held });
         showSent(thread(target), id, text, held);

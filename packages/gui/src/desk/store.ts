@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import {
   type ChangeData,
   type Client,
@@ -59,7 +59,10 @@ export interface DeskState {
   gate: VersionGate | null;
 }
 
+const SELECTED_KEY = 'rucher.gui.session';
+
 export interface DeskOptions {
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | undefined;
   // Called once connected, before the subscription: the chat listens to the same client.
   attach?: (client: Client) => void;
 }
@@ -121,6 +124,7 @@ export const CLI_RECHECK_MS = 5_000;
 // session list when a session changed. A heartbeat compares the feed position, in case a batch was
 // lost.
 export function createDesk(platform: Platform, options: DeskOptions = {}): Desk {
+  const storage = 'storage' in options ? options.storage : globalThis.localStorage;
   const state = reactive<DeskState>({
     connection: 'connecting',
     error: null,
@@ -437,10 +441,20 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  // The session shown last, while it is still listed.
   function selectFirst(): void {
-    const first = firstSession(state.sessions);
+    const kept = storage?.getItem(SELECTED_KEY);
+    const first =
+      state.sessions.find((session) => session.id === kept) ?? firstSession(state.sessions);
     if (first) state.selected = { session: first.id, agent: null };
   }
+
+  watch(
+    () => state.selected?.session,
+    (session) => {
+      if (session) storage?.setItem(SELECTED_KEY, session);
+    },
+  );
 
   function fail(error: unknown): void {
     const method = invalidResultMethod(error);

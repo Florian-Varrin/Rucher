@@ -233,8 +233,10 @@ export const ChatMessageSchema = z.object({
 // A message sent while its runner works, that the model has not read yet.
 export const QueuedMessageSchema = z.object({
   messageId: z.string(),
-  // As the conversation will show it: an `[image]` line per image.
+  // As the conversation will show it: an `[image]` line for each image without a mark.
   text: z.string(),
+  // How many images it carries, when it has some.
+  images: z.number().int().positive().optional(),
   at: z.string(),
   // forced: it goes into the running turn.
   state: z.enum(['queued', 'forced']),

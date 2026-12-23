@@ -7,6 +7,7 @@ import {
   type MethodResult,
   notification,
   parseLine,
+  shownMessage,
   PROTOCOL_VERSION,
   success,
   type Transport,
@@ -356,7 +357,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
   }
 
-  type Sent = { id: string; text: string; shown: string; forced?: boolean };
+  type Sent = { id: string; text: string; shown: string; images?: number; forced?: boolean };
   // By conversation: what waits for its scripted turn to read it, in the order it goes.
   const unread = new Map<string, Sent[]>();
   const playing = new Set<string>();
@@ -370,7 +371,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
     const at = new Date().toISOString();
-    emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state });
+    const images = sent.images ? { images: sent.images } : {};
+    emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state, ...images });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -573,7 +575,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const sent = {
           id: typeof params.messageId === 'string' ? params.messageId : crypto.randomUUID(),
           text,
-          shown: [written, ...images.map(() => '[image]')].filter(Boolean).join('\n'),
+          shown: shownMessage(written, images.length),
+          images: images.length,
         };
         const recipient = target.to === 'agent' ? target.name : '';
         const steer = params.mode === 'steer';
@@ -590,9 +593,9 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const session = String(params.session);
         const sent = unread.get(`${session}/`)?.find((item) => item.id === params.messageId);
         if (!sent || sent.forced) return { edited: false };
-        const images = Array.isArray(params.images) ? params.images : [];
+        if (Array.isArray(params.images)) sent.images = params.images.length;
         sent.text = String(params.text);
-        sent.shown = [sent.text, ...images.map(() => '[image]')].filter(Boolean).join('\n');
+        sent.shown = shownMessage(sent.text, sent.images ?? 0);
         announce({ session }, sent);
         return { edited: true };
       }
@@ -627,6 +630,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
           messageId: sent.id,
           text: sent.shown,
+          ...(sent.images ? { images: sent.images } : {}),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
         }));

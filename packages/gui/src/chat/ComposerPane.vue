@@ -26,12 +26,12 @@ import {
   byteSize,
   clipboardImages,
   imageProblem,
-  imageUrl,
   mergeImages,
   type PendingImage,
   readImage,
   toChatImages,
 } from './images.ts';
+import { placeMarks, remarked, stripMarks, stripUnheld } from './marks.ts';
 import QueuedMessages from './QueuedMessages.vue';
 import { type Chat, type Check, type SendMode, threadKey } from './store.ts';
 import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
@@ -108,6 +108,29 @@ const imagesAccepted = computed(
       )?.images) === true,
 );
 
+const IMAGES_KEPT = 'The images stayed with the queued message.';
+
+// Why no image can come in, if none can.
+function refusal(): string | null {
+  if (!imagesAccepted.value) return `${targetName.value} cannot take images.`;
+  return editing.value?.unheld
+    ? `${IMAGES_KEPT} An image added here would replace them: not taken.`
+    : null;
+}
+
+// The field's text as a message of its own: without the marks of images it does not hold.
+function ownText(): string {
+  const unheld = editing.value?.unheld ?? 0;
+  return unheld ? stripUnheld(draft.value, unheld) : draft.value;
+}
+
+// An image comes in at the cursor, as a mark.
+function attach(image: PendingImage): void {
+  if (composer.value) return composer.value.insertImage(image);
+  images.value = [...images.value, image];
+  draft.value = placeMarks(draft.value, images.value.length);
+}
+
 async function paste(event: ClipboardEvent): Promise<void> {
   const files = clipboardImages(event.clipboardData);
   if (files.length === 0) return pasteNativeImage(event.clipboardData);
@@ -115,10 +138,9 @@ async function paste(event: ClipboardEvent): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
   }
-  if (!imagesAccepted.value) {
-    if (!event.clipboardData?.getData('text/plain')) {
-      imageNotice.value = `${targetName.value} cannot take images.`;
-    }
+  const refused = refusal();
+  if (refused) {
+    if (!event.clipboardData?.getData('text/plain')) imageNotice.value = refused;
     return;
   }
   imageNotice.value = null;
@@ -139,7 +161,7 @@ async function paste(event: ClipboardEvent): Promise<void> {
         imageNotice.value = late;
         return;
       }
-      images.value.push({
+      attach({
         id: crypto.randomUUID(),
         mediaType: file.type as PendingImage['mediaType'],
         data,
@@ -159,27 +181,29 @@ async function pasteNativeImage(pasted: DataTransfer | null): Promise<void> {
   const era = epoch;
   const { image, notice } = await readClipboardImage(props.desk.platform, pasted);
   if (era !== epoch || (!image && !notice)) return;
-  if (!imagesAccepted.value) {
-    if (image) imageNotice.value = `${targetName.value} cannot take images.`;
+  const refused = refusal();
+  if (refused) {
+    if (image) imageNotice.value = refused;
     return;
   }
   imageNotice.value =
     notice ??
     (image &&
       imageProblem([...images.value, ...reading], { type: image.mediaType, size: image.bytes }));
-  if (image && !imageNotice.value) images.value.push({ id: crypto.randomUUID(), ...image });
+  if (image && !imageNotice.value) attach({ id: crypto.randomUUID(), ...image });
 }
 
 async function addNativeImages(paths: string[]): Promise<void> {
   if (!target.value || paths.length === 0) return;
-  if (!imagesAccepted.value) {
-    imageNotice.value = `${targetName.value} cannot take images.`;
+  const refused = refusal();
+  if (refused) {
+    imageNotice.value = refused;
     return;
   }
   const era = epoch;
   const { images: read, notice } = await readNativeImages(props.desk.platform, paths, images.value);
   if (era !== epoch) return;
-  for (const image of read) images.value.push({ id: crypto.randomUUID(), ...image });
+  for (const image of read) attach({ id: crypto.randomUUID(), ...image });
   imageNotice.value = notice;
 }
 
@@ -201,15 +225,11 @@ onUnmounted(
     (() => {}),
 );
 
-function removeImage(id: string): void {
-  images.value = images.value.filter((image) => image.id !== id);
-  imageNotice.value = null;
-}
-
 // An edit left unsaved goes to the drafts of its conversation.
 async function leaveEdit(key: string): Promise<void> {
   if (!editing.value) return;
   const content = { text: draft.value, images: [...images.value] };
+  const alone = ownText();
   const unchanged = stillWritten(editing.value.opened, {
     key,
     text: content.text,
@@ -217,8 +237,13 @@ async function leaveEdit(key: string): Promise<void> {
   });
   clearField();
   if (unchanged) return;
+  const parted = alone !== content.text;
+  content.text = alone;
   if (content.text.trim() === '' && content.images.length === 0) return;
-  if ((await props.chat.drafts.putBack(key, content)) === 'failed') {
+  const result = await props.chat.drafts.putBack(key, content);
+  // Said now: the change of conversation that left the edit has cleared the notices.
+  if (parted) imageNotice.value = IMAGES_KEPT;
+  if (result === 'failed') {
     imageNotice.value = PUSH_NOTICE.failed;
     const held = props.chat.unsent.of(key);
     if (held) held.text ||= content.text;
@@ -272,7 +297,7 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
     if (problem) imageNotice.value = problem;
     return false;
   }
-  draft.value = restored.text;
+  draft.value = placeMarks(restored.text, restored.images.length);
   images.value = restored.images;
   editing.value = null;
   imageNotice.value = null;
@@ -283,7 +308,8 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
 async function keepDraft(): Promise<void> {
   if (!target.value) return;
   const key = threadKey(target.value);
-  const written = { text: draft.value, images: images.value };
+  const written = { text: ownText(), images: images.value };
+  const typed = draft.value;
   if (written.text.trim() !== '' || written.images.length > 0) {
     const ids = written.images.map((image) => image.id);
     const result = await props.chat.drafts.push(key, written);
@@ -291,13 +317,13 @@ async function keepDraft(): Promise<void> {
     const unchanged =
       held !== undefined &&
       stillWritten(
-        { key, text: written.text, images: ids },
+        { key, text: typed, images: ids },
         { key, text: held.text, images: held.images.map((image) => image.id) },
       );
     if (result === 'saved') {
       if (!unchanged) return;
       if (target.value && threadKey(target.value) === key) clearField();
-      else props.chat.unsent.drop(key, written.text, ids);
+      else props.chat.unsent.drop(key, typed, ids);
     } else if (result !== 'empty') imageNotice.value = PUSH_NOTICE[result];
     return;
   }
@@ -316,7 +342,7 @@ async function pickDraft(picked: Draft): Promise<boolean> {
   if (!target.value) return false;
   const key = threadKey(target.value);
   const result = await props.chat.drafts.swap(key, picked.id, {
-    text: draft.value,
+    text: ownText(),
     images: images.value,
   });
   if ('draft' in result) {
@@ -337,13 +363,6 @@ async function removeDraft(picked: Draft): Promise<void> {
 
 async function sendDraft(picked: Draft, mode: SendMode = 'queue'): Promise<void> {
   if (await pickDraft(picked)) await send(mode);
-}
-
-function restoreImages(pending: PendingImage[]): void {
-  const { kept, dropped } = mergeImages(pending, images.value);
-  images.value = kept;
-  if (dropped > 0)
-    imageNotice.value = `${dropped} image(s) pasted meanwhile were left out: limits.`;
 }
 
 const report = createReport(props.desk);
@@ -378,6 +397,8 @@ const picked = computed(() => queued.value.find((each) => each.id === pickedId.v
 const editing = ref<{
   id: string;
   hadImages: boolean;
+  // Images the server holds for it and this client does not.
+  unheld: number;
   opened: Parameters<typeof stillWritten>[0];
 } | null>(null);
 
@@ -407,8 +428,8 @@ function editable(row: QueuedMessage): boolean {
 function edit(row: QueuedMessage): void {
   if (!editable(row)) return;
   pickedId.value = undefined;
-  // Without the images, the text still ends with the server's mark for each.
-  draft.value = row.images ? row.text : unmarked(row.text);
+  // Without the images, the text may still end with the server's line for each.
+  draft.value = row.images ? placeMarks(row.text, row.images.length) : unmarked(row.text);
   images.value = (row.images ?? []).map((image) => ({
     ...image,
     id: crypto.randomUUID(),
@@ -417,6 +438,7 @@ function edit(row: QueuedMessage): void {
   editing.value = {
     id: row.id,
     hadImages: Boolean(row.images?.length),
+    unheld: row.images ? 0 : (row.imageCount ?? 0),
     opened: {
       key: threadKey(target.value!),
       text: draft.value,
@@ -456,6 +478,9 @@ async function save(): Promise<string | undefined> {
   }
   if (editing.value?.id !== current.id || result === 'failed') return;
   if (result === 'gone') {
+    const alone = ownText();
+    if (alone !== draft.value) imageNotice.value = IMAGES_KEPT;
+    draft.value = alone;
     editing.value = null;
     routeNotice.value = GONE_NOTICE;
     return;
@@ -468,7 +493,12 @@ async function save(): Promise<string | undefined> {
   };
   // What was written during the request is not saved yet: the edit stays open.
   if (!stillWritten(sent, now)) {
-    editing.value = { id: current.id, hadImages: sent.images.length > 0, opened: sent };
+    editing.value = {
+      id: current.id,
+      hadImages: sent.images.length > 0,
+      unheld: current.unheld,
+      opened: sent,
+    };
     return;
   }
   clearField();
@@ -593,7 +623,9 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   if (call && !call.command.routed) {
     const typed = draft.value;
     sending = true;
-    const notice = await call.command.run(call.args).finally(() => (sending = false));
+    const notice = await call.command
+      .run(stripMarks(call.args, images.value.length))
+      .finally(() => (sending = false));
     if (!notice) props.chat.unsent.drop(key, typed);
     else if (here()) routeNotice.value = notice;
     return;
@@ -628,15 +660,20 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       props.chat.unsent.drop(key, text);
       if (here()) routeNotice.value = null;
     } else if (result === 'failed') {
-      const now = { key: target.value ? threadKey(target.value) : null, text: draft.value };
+      // Images added meanwhile are all the field may hold: they follow those of the message.
+      const now = {
+        key: target.value ? threadKey(target.value) : null,
+        text: stripMarks(draft.value, images.value.length),
+      };
       if (
         !unmounted &&
         !editing.value &&
         takesBack(threadKey(from), now) &&
         mergeImages(pending, images.value).dropped === 0
       ) {
-        draft.value = text;
-        restoreImages(pending);
+        const { kept } = mergeImages(pending, images.value);
+        draft.value = placeMarks(text, kept.length);
+        images.value = kept;
       } else await props.chat.keepUnsent(from, { text, images: pending });
     }
   } finally {
@@ -663,7 +700,7 @@ function key(event: KeyboardEvent): void {
         .editText(draft.value)
         .then((edited) => {
           const held = written ? props.chat.unsent.of(written) : undefined;
-          if (edited !== null && held) held.text = edited;
+          if (edited !== null && held) Object.assign(held, remarked(edited, held.images));
         })
         .catch((error: unknown) => {
           editorNotice.value = String((error as Error)?.message ?? error);
@@ -790,22 +827,10 @@ const addressee = computed(() => {
     @drop="drop"
     @paste.capture="paste"
   >
-    <ul v-if="images.length > 0" class="chips" data-testid="image-chips">
-      <li v-for="image in images" :key="image.id" class="chip">
-        <img :src="imageUrl(image)" alt="pasted image" />
-        <button
-          type="button"
-          aria-label="Remove image"
-          data-testid="image-remove"
-          @click="removeImage(image.id)"
-        >
-          ×
-        </button>
-      </li>
-    </ul>
     <Composer
       ref="composer"
       v-model="draft"
+      v-model:images="images"
       :vim="vimStore.on"
       :conversation="target ? threadKey(target) : undefined"
       :label="`Message to ${recipient}`"
@@ -850,37 +875,6 @@ p {
 .composer {
   border: 1px solid var(--border-strong);
   border-radius: 14px;
-  background: var(--panel-2);
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 16px 18px 0;
-  list-style: none;
-}
-.chip {
-  position: relative;
-}
-.chip img {
-  display: block;
-  height: 48px;
-  max-width: 96px;
-  object-fit: cover;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-}
-.chip button {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  line-height: 16px;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
   background: var(--panel-2);
 }
 .draft-line {

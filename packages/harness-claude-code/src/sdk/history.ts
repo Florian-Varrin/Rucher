@@ -1,6 +1,6 @@
 import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
-import type { ToolAct, ToolCategory } from '@rucher/protocol';
-import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
+import { imageMarks, type ToolAct, type ToolCategory } from '@rucher/protocol';
+import { INJECTED_BLOCK, withoutImageLabels } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
 
 export interface HistoryMessage {
@@ -93,11 +93,12 @@ export function textOf(content: unknown): string {
     .join('');
 }
 
-function imageMarkers(content: unknown): string {
+// A line for each image the text has no mark for.
+function imageMarkers(content: unknown, text: string): string {
   if (!Array.isArray(content)) return '';
-  return content
-    .filter((block) => block?.type === 'image')
-    .map(() => '[image]')
+  const images = content.filter((block) => block?.type === 'image').length;
+  return Array<string>(images - imageMarks(text, images).length)
+    .fill('[image]')
     .join('\n');
 }
 
@@ -136,11 +137,13 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
     return { text: 'Chat context summarized', kind: 'event', context: [] };
   }
   const content = (record.message as { content?: unknown } | undefined)?.content;
-  const text = textOf(content);
+  const text = textOf(withoutImageLabels(content));
   const origin = record.origin?.kind;
   const injected = origin !== undefined && origin !== 'human';
   const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
-  const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
+  const human = injected
+    ? typed
+    : [typed, imageMarkers(content, typed.replace(RUCHER_CONTEXT, ''))].filter(Boolean).join('\n');
   if (!injected && INTERRUPTED.test(human)) {
     return { text: 'Interrupted', kind: 'event', context: [] };
   }

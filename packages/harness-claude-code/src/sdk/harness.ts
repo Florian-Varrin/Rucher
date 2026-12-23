@@ -33,7 +33,7 @@ import type {
   RunnerInput,
   StartOpts,
 } from '@rucher/protocol';
-import { RucherError } from '@rucher/protocol';
+import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
@@ -138,6 +138,28 @@ async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+type MessageContent = SDKUserMessage['message']['content'];
+
+// Claude Code takes the last block as what was typed, so the text stays whole and comes last. Each
+// image follows the label that its mark in the text names.
+function messageContent({ text, images = [] }: RunnerInput): MessageContent {
+  if (images.length === 0) return text;
+  return [
+    ...images.flatMap((image, index) => [
+      { type: 'text' as const, text: imageMark(index + 1) },
+      {
+        type: 'image' as const,
+        source: {
+          type: 'base64' as const,
+          media_type: image.mediaType as 'image/png',
+          data: image.data,
+        },
+      },
+    ]),
+    ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+  ];
 }
 
 // What a message can call from a client: nothing bound to a terminal, internal (`__name`), or that
@@ -797,19 +819,7 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   private push(input: RunnerInput, priority?: 'next'): Promise<void> {
-    const content = input.images?.length
-      ? [
-          ...input.images.map((image) => ({
-            type: 'image' as const,
-            source: {
-              type: 'base64' as const,
-              media_type: image.mediaType as 'image/png',
-              data: image.data,
-            },
-          })),
-          ...(input.text.trim() ? [{ type: 'text' as const, text: input.text }] : []),
-        ]
-      : input.text;
+    const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
     if (input.id) this.unread.add(input.id);
     this.input.push({

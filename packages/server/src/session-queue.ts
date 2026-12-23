@@ -7,7 +7,7 @@ import {
   type QueuedMessageKind,
 } from '@rucher/core';
 import { type QueuedMessage, type RunnerInput, slashName } from '@rucher/protocol';
-import { shownText } from './outbox.ts';
+import { imageCount, shownText } from './outbox.ts';
 import type { Emit } from './runner-events.ts';
 
 /** What the server keeps in memory about a session's queue while its runner lives. */
@@ -37,6 +37,7 @@ function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedM
   return {
     messageId: id,
     text: shownText({ text, ...(images ? { images } : {}) }),
+    ...imageCount({ images }),
     at: createdAt,
     state: state === 'forced' ? 'forced' : 'queued',
     ...(shown ? { label: shown } : {}),

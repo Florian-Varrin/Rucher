@@ -15,11 +15,15 @@ import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
 import type { Suggested } from './complete.ts';
+import { createImageMarks } from './image-editor.ts';
+import type { PendingImage } from './images.ts';
 import { vimStore } from '../ui/vim.ts';
 import { type ComposerAction, escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
   modelValue: string;
+  // Those of the text, in the order of its marks.
+  images: PendingImage[];
   vim: boolean;
   placeholder: string;
   label: string;
@@ -31,9 +35,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
+  'update:images': [value: PendingImage[]];
 }>();
 
 const host = ref<HTMLElement | null>(null);
+const marks = createImageMarks();
 let view: EditorView | null = null;
 const vimSlot = new Compartment();
 const attributes = new Compartment();
@@ -84,7 +90,9 @@ function vimPending(): boolean {
 
 async function source(context: CompletionContext): Promise<CompletionResult | null> {
   if (props.vim && modeOf() !== 'insert') return null;
-  const found = await props.suggest?.(context.state.sliceDoc(0, context.pos)).catch(() => null);
+  // One character for each mark, so the positions found stay those of the editor.
+  const typed = context.state.sliceDoc(0, context.pos).replace(/[\uf600-\uf6ff]/g, ' ');
+  const found = await props.suggest?.(typed).catch(() => null);
   if (!found || context.aborted) return null;
   if (found.complete && found.rows.length === 1) return null;
   const groups = [...new Set(found.rows.map((row) => row.group))];
@@ -167,6 +175,24 @@ const escape = Prec.highest(
   }),
 );
 
+// Every change goes out: the props only catch up at the next render, so comparing with them would
+// drop a change that one key takes back.
+function publish(): void {
+  if (!view) return;
+  const { text, images } = marks.read(view.state.doc);
+  emit('update:images', images);
+  emit('update:modelValue', text);
+}
+
+function shows(text: string, images: readonly PendingImage[]): boolean {
+  const shown = marks.read(view!.state.doc);
+  return (
+    shown.text === text &&
+    shown.images.length === images.length &&
+    shown.images.every((image, index) => image.id === images[index]!.id)
+  );
+}
+
 function contentAttributes() {
   return EditorView.contentAttributes.of({
     'aria-label': props.label,
@@ -179,7 +205,7 @@ onMounted(() => {
   view = new EditorView({
     parent: host.value!,
     state: EditorState.create({
-      doc: props.modelValue,
+      doc: marks.write({ text: props.modelValue, images: props.images }),
       extensions: [
         escape,
         vimSlot.of(props.vim ? vim() : []),
@@ -187,14 +213,16 @@ onMounted(() => {
         past.of(history()),
         keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
         ...baseExtensions,
+        marks.extension,
         hint.of(placeholderText(props.placeholder)),
         attributes.of(contentAttributes()),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) emit('update:modelValue', update.state.doc.toString());
+          if (update.docChanged) publish();
         }),
       ],
     }),
   });
+  publish();
   if (props.vim) {
     enterInsert();
     watchMode();
@@ -208,14 +236,16 @@ onBeforeUnmount(() => {
 });
 
 watch(
-  () => [props.modelValue, props.conversation] as const,
-  ([value, conversation], [, before]) => {
+  () =>
+    [props.modelValue, props.images.map((image) => image.id).join(), props.conversation] as const,
+  ([value, , conversation], [, , before]) => {
     if (!view) return;
-    if (value !== view.state.doc.toString()) {
+    if (!shows(value, props.images)) {
+      const doc = marks.write({ text: value, images: props.images });
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
+        changes: { from: 0, to: view.state.doc.length, insert: doc },
         // A text brought back is written on from its end.
-        selection: { anchor: value.length },
+        selection: { anchor: doc.length },
       });
     }
     if (conversation === before) return;
@@ -244,6 +274,9 @@ watch(
 
 defineExpose({
   focus: () => view?.focus(),
+  insertImage: (image: PendingImage) => {
+    if (view) marks.insert(view, image);
+  },
   insertMode: () => {
     if (props.vim) enterInsert();
   },
@@ -265,5 +298,28 @@ defineExpose({
 }
 .editor :deep(.cm-cursor) {
   border-left-color: var(--fg);
+}
+.editor :deep(.cm-image-mark) {
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--selected);
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+/* Vim's block cursor repeats the character under it, which has no glyph. */
+.editor :deep(.cm-on-mark .cm-fat-cursor) {
+  color: transparent !important;
+}
+.editor :deep(.cm-tooltip:has(.cm-image-preview)) {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 4px;
+}
+.editor :deep(.cm-image-preview img) {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: 5px;
 }
 </style>

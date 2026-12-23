@@ -72,7 +72,7 @@ import {
   Permissions,
   setCompacting,
 } from './runner-events.ts';
-import { Outbox, shownText } from './outbox.ts';
+import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
@@ -1107,7 +1107,13 @@ export class Runners {
     } else {
       const at = new Date().toISOString();
       this.outbox.add(
-        { ...conversation, messageId: message.id, text: shownText(message), at },
+        {
+          ...conversation,
+          messageId: message.id,
+          text: shownText(message),
+          ...imageCount(message),
+          at,
+        },
         false,
       );
     }

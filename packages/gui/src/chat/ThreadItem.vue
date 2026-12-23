@@ -37,14 +37,6 @@ function contextLabel(lines: string[]): string {
   <li class="row" :class="item.kind" :data-testid="`item-${item.kind}`">
     <template v-if="item.kind === 'message'">
       <div :class="item.role === 'user' ? 'bubble' : 'answer'">
-        <div v-if="item.images" class="images" data-testid="message-images">
-          <img
-            v-for="(image, index) in item.images"
-            :key="index"
-            :src="imageUrl(image)"
-            alt="attached image"
-          />
-        </div>
         <div
           v-if="item.text && item.role === 'user'"
           class="text"
@@ -62,6 +54,14 @@ function contextLabel(lines: string[]): string {
           data-testid="message"
           :text="item.text"
         />
+        <div v-if="item.images" class="images" data-testid="message-images">
+          <img
+            v-for="(image, index) in item.images"
+            :key="index"
+            :src="imageUrl(image)"
+            alt="attached image"
+          />
+        </div>
         <div v-if="item.during" class="during" data-testid="read-during">Read during this turn</div>
       </div>
     </template>
@@ -127,7 +127,9 @@ function contextLabel(lines: string[]): string {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 4px;
+}
+.text + .images {
+  margin-top: 6px;
 }
 .images img {
   max-width: 160px;

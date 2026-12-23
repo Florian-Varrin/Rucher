@@ -1,4 +1,11 @@
-import type { ChatImage, EventPayload, JobLine, MethodResult, ReplyLine } from '@rucher/protocol';
+import {
+  type ChatImage,
+  type EventPayload,
+  type JobLine,
+  type MethodResult,
+  type ReplyLine,
+  shownMessage,
+} from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -20,7 +27,7 @@ export interface MessageItem {
   ref?: string;
   // The transcript's time, else when the final live message came.
   at?: string;
-  // Only on a line sent from this client: history shows an [image] marker in the text.
+  // Only on a line sent from this client: history has the marks in the text, not the images.
   images?: ChatImage[];
 }
 
@@ -111,6 +118,8 @@ export interface QueuedMessage {
   id: string;
   text: string;
   images?: ChatImage[];
+  // What the server says it holds, whether or not this client has them.
+  imageCount?: number | undefined;
   // forced: it goes into the running turn.
   state: 'queued' | 'forced';
   // The line of a text the server sent on its own.
@@ -258,22 +267,24 @@ function queuedOf({
   text,
   state,
   label,
-}: Pick<EventPayload<'chat.queued'>, 'messageId' | 'text' | 'state' | 'label'>): QueuedMessage {
-  return { id: messageId, text, state, ...(label === undefined ? {} : { label }) };
+  images,
+}: Pick<
+  EventPayload<'chat.queued'>,
+  'messageId' | 'text' | 'state' | 'label' | 'images'
+>): QueuedMessage {
+  // `imageCount` is always set: a rewritten message may have lost its images.
+  const row = { id: messageId, text, state, imageCount: images };
+  return label === undefined ? row : { ...row, label };
 }
 
-// The server's text of a message: a line marks each of its images.
-export function marked(text: string, images: number): string {
-  return [text.trim(), ...Array<string>(images).fill('[image]')].filter(Boolean).join('\n');
-}
-
+// Without the lines for images that have no mark in the text.
 export function unmarked(text: string): string {
   return text.replace(/(\n?\[image\])+$/, '');
 }
 
 // Whether what this client holds with its images is still what the server has.
 function stillHeld(local: QueuedMessage, text: string): boolean {
-  return Boolean(local.images) && marked(local.text, local.images!.length) === text;
+  return Boolean(local.images) && shownMessage(local.text, local.images!.length) === text;
 }
 
 // The queue in the order it goes out; a row the server did not list stays after.

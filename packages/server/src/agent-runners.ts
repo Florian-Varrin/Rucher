@@ -37,7 +37,7 @@ import {
   type Permissions,
   setCompacting,
 } from './runner-events.ts';
-import { type Outbox, shownText } from './outbox.ts';
+import { imageCount, type Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -476,7 +476,16 @@ export class AgentRunners {
     const conversation = { session: agent.session, agent: agent.name };
     const at = new Date().toISOString();
     this.options.outbox.add(
-      { ...conversation, thread, silent, onRead, messageId: input.id, text: shownText(input), at },
+      {
+        ...conversation,
+        thread,
+        silent,
+        onRead,
+        messageId: input.id,
+        text: shownText(input),
+        ...imageCount(input),
+        at,
+      },
       this.mustWait(agent),
     );
     try {

@@ -450,3 +450,30 @@ test('selecting a detached server session never resumes it', async () => {
   expect(desk.state.sessions.find((item) => item.id === detached!.id)?.attachedTo).toBeNull();
   desk.stop();
 });
+
+test('the session shown last is selected again, unless one was asked for', async () => {
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  const first = createDesk(mockPlatform(), { storage });
+  await first.start();
+  const session = await first.createSession('shop', 'ttl');
+  await vi.waitFor(() => expect([...kept.values()]).toEqual([session.id]));
+  const last = first.state.sessions.find((item) => item.name === 'docs')!;
+  first.stop();
+
+  kept.set('rucher.gui.session', last.id);
+  const second = createDesk(mockPlatform(), { storage });
+  await second.start();
+  await vi.waitFor(() => expect(second.state.selected?.session).toBe(last.id));
+  second.stop();
+
+  const gone = createDesk(mockPlatform(), { storage });
+  kept.set('rucher.gui.session', 'gone');
+  await gone.start();
+  await vi.waitFor(() => expect(gone.state.selected).not.toBeNull());
+  expect(gone.state.selected!.session).not.toBe('gone');
+  gone.stop();
+});

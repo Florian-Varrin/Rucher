@@ -1,5 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { TranscriptChunk, TranscriptSlice } from '@rucher/core';
+import { imageMarks } from '@rucher/protocol';
 
 const MESSAGE_MAX_CHARACTERS = 8 * 1024;
 const CHUNK_MAX_CHARACTERS = 16 * 1024;
@@ -29,13 +30,26 @@ function textBlocks(content: unknown): string {
     .join('\n');
 }
 
-function imageMarkers(content: unknown, role: string): string[] {
-  if (role !== 'user' || !Array.isArray(content)) return [];
-  return content.flatMap((block: unknown) =>
-    block && typeof block === 'object' && (block as Record<string, unknown>).type === 'image'
-      ? ['[image]']
-      : [],
+function isImage(block: unknown): boolean {
+  return (
+    !!block && typeof block === 'object' && (block as Record<string, unknown>).type === 'image'
   );
+}
+
+const IMAGE_LABEL = /^\[Image #\d+\]$/;
+
+// The label in front of an image is added when the message is sent, not written by the human.
+export function withoutImageLabels(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.filter(
+    (block: unknown, at) => !isImage(content[at + 1]) || !IMAGE_LABEL.test(textBlocks([block])),
+  );
+}
+
+function imageMarkers(content: unknown, role: string, text: string): string[] {
+  if (role !== 'user' || !Array.isArray(content)) return [];
+  const images = content.filter(isImage).length;
+  return Array<string>(images - imageMarks(text, images).length).fill('[image]');
 }
 
 interface Message {
@@ -58,9 +72,8 @@ function message(line: string): Message | undefined {
   if (role !== 'user' && role !== 'assistant') return undefined;
   if (record.isMeta === true || record.isSidechain === true) return undefined;
   const content = (record.message as Record<string, unknown> | undefined)?.content;
-  const text = [clean(textBlocks(content)), ...imageMarkers(content, role)]
-    .filter(Boolean)
-    .join('\n');
+  const written = clean(textBlocks(role === 'user' ? withoutImageLabels(content) : content));
+  const text = [written, ...imageMarkers(content, role, written)].filter(Boolean).join('\n');
   if (!text) return undefined;
   return { role, at: typeof record.timestamp === 'string' ? record.timestamp : null, text };
 }

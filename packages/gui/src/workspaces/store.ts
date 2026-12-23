@@ -127,6 +127,8 @@ export function createWorkspaces(
       desk.select({ session: remembered.session, agent: null });
       return;
     }
+    // Until the sessions are listed, the tree may still lack the one remembered.
+    if (remembered && desk.state.sessions.length === 0) return;
     const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
     const first = shown.find((session) => session.activity !== 'idle') ?? shown[0];
     if (first) desk.select({ session: first.id, agent: null });

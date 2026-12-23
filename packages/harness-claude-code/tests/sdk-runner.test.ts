@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import type { RunnerEvent } from '@rucher/protocol';
 import { AsyncQueue } from '@rucher/core';
+import { historyEntry } from '../src/sdk/history.ts';
 
 let stream = new AsyncQueue<unknown>();
 let prompted: AsyncIterable<unknown> | undefined;
@@ -328,12 +329,57 @@ test('images alone are sent without an empty text block', async () => {
   const sent = prompted![Symbol.asyncIterator]();
   await runner.send({ text: '', images: [image] });
   const first = (await sent.next()).value as { message: { content: { type: string }[] } };
-  expect(first.message.content.map((block) => block.type)).toEqual(['image']);
+  expect(first.message.content.map((block) => block.type)).toEqual(['text', 'image']);
   await runner.send({ text: 'look', images: [image] });
   const second = (await sent.next()).value as { message: { content: { type: string }[] } };
-  expect(second.message.content.map((block) => block.type)).toEqual(['image', 'text']);
+  expect(second.message.content.map((block) => block.type)).toEqual(['text', 'image', 'text']);
+
+  const other = { mediaType: 'image/png', data: 'BB==' };
+  const sentAs = async (text: string, images: (typeof image)[]) => {
+    await runner.send({ text, images });
+    return ((await sent.next()).value as { message: { content: Block[] } }).message.content;
+  };
+  const read = (content: Block[]) =>
+    historyEntry({ type: 'user', uuid: 'u1', message: { role: 'user', content } })!;
+  const of = (content: Block[]) =>
+    content.map((block) => (block.type === 'text' ? block.text : block.source!.data));
+
+  // The whole text comes last, as typed: a command, a mention and a mark quoted in the context
+  // included.
+  const context = '<rucher-context>\nplan messaged · see [Image #1]\n</rucher-context>\n\n';
+  for (const written of [
+    'see [Image #1]\n\n  and [Image #2]  then\n\tthis',
+    '[Image #1]/review @src/App.vue [Image #2] ultrathink',
+    '/review [Image #1] now',
+    '[Image #1]',
+  ]) {
+    const content = await sentAs(written, [image, other]);
+    expect(of(content)).toEqual(['[Image #1]', 'AA==', '[Image #2]', 'BB==', written]);
+    expect(read(content).text).toContain(written);
+  }
+  const written = 'look\n\n[Image #1] [Image #2]';
+  const content = await sentAs(context + written, [image, other]);
+  expect(of(content).at(-1)).toBe(context + written);
+  expect(read(content)).toMatchObject({
+    text: written,
+    context: ['plan messaged · see [Image #1]'],
+  });
+  // An image no mark names keeps its label and reads as a line of the text.
+  expect(read(await sentAs('[Image #1] look', [image, other])).text).toBe(
+    '[Image #1] look\n[image]',
+  );
+  expect(read(await sentAs('', [image])).text).toBe('[image]');
+  // Written before labels: the images first, then the text.
+  const before = { type: 'image', source: { data: 'AA==' } };
+  expect(read([before, { type: 'text', text: 'see this' }]).text).toBe('see this\n[image]');
   await runner.close();
 });
+
+interface Block {
+  type: string;
+  text?: string;
+  source?: { data: string };
+}
 
 test('a message is delivered where the stream says the model reads it, once, or taken back', async () => {
   stream = new AsyncQueue<unknown>();

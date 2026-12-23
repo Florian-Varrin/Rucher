@@ -1,4 +1,4 @@
-import type { QueuedMessage, RunnerInput } from '@rucher/protocol';
+import { type QueuedMessage, type RunnerInput, shownMessage } from '@rucher/protocol';
 import type { Emit } from './runner-events.ts';
 
 /** The conversation a message goes to: an absent agent is the session's main. */
@@ -22,7 +22,11 @@ interface Held extends OutboxMessage {
 
 /** The message as `chat.history` gives it once read. */
 export function shownText({ text, images = [] }: RunnerInput): string {
-  return [text.trim(), ...images.map(() => '[image]')].filter(Boolean).join('\n');
+  return shownMessage(text, images.length);
+}
+
+export function imageCount({ images }: { images?: readonly unknown[] | null | undefined }) {
+  return images?.length ? { images: images.length } : {};
 }
 
 function source({ session, agent, thread }: OutboxMessage) {
@@ -90,7 +94,13 @@ export class Outbox {
   queued(conversation: Conversation, thread?: number): QueuedMessage[] {
     return this.of(conversation)
       .filter((item) => !item.shown && !item.silent && item.thread === thread)
-      .map(({ messageId, text, at }) => ({ messageId, text, at, state: 'queued' as const }));
+      .map(({ messageId, text, at, images }) => ({
+        messageId,
+        text,
+        at,
+        ...(images === undefined ? {} : { images }),
+        state: 'queued' as const,
+      }));
   }
 
   /** Whether the runner goes on by itself after this turn, with a message it holds. */
@@ -109,8 +119,15 @@ export class Outbox {
       return;
     }
     if (message.silent) return;
-    const { messageId, text, at } = message;
-    this.emit('chat.queued', { ...source(message), messageId, text, at, state: 'queued' });
+    const { messageId, text, at, images } = message;
+    this.emit('chat.queued', {
+      ...source(message),
+      messageId,
+      text,
+      at,
+      ...(images === undefined ? {} : { images }),
+      state: 'queued',
+    });
   }
 
   read(conversation: Conversation, messageId: string): void {

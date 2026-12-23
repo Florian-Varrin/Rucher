@@ -406,3 +406,12 @@ test.each([false, true])(
     expect(await first.waiting()).toEqual([]);
   },
 );
+
+test('a queued message says how many images it carries', async () => {
+  const served = await working(await serve());
+  served.harness.capabilities.images = true;
+  const image = { mediaType: 'image/png' as const, data: 'AA==' };
+  await served.send('look [Image #1]', { images: [image, image] });
+  const { queued } = await served.client.request('chat.history', { session: SESSION });
+  expect(queued).toMatchObject([{ text: 'look [Image #1]\n[image]', images: 2 }]);
+});

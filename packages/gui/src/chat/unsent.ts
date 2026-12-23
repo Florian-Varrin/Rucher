@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import type { PendingImage } from './images.ts';
+import { withoutImages } from './marks.ts';
 
 export interface Field {
   text: string;
@@ -26,8 +27,10 @@ export function createUnsent() {
     drop(key: string, text: string, images: readonly string[] = []): void {
       const held = of(key);
       if (!held) return;
-      if (held.text === text) held.text = '';
-      held.images = held.images.filter((image) => !images.includes(image.id));
+      const left = held.text === text ? '' : held.text;
+      const rest = withoutImages(left, held.images, images);
+      held.text = rest.text;
+      held.images = rest.images;
     },
   };
 }
