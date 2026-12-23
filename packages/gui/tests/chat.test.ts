@@ -43,7 +43,6 @@ function mockPlatform(stepMs = 1): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -1212,6 +1211,22 @@ test('a send cut after delivery is sent, once in the thread, from the history or
     expect([...items, ...queued].map((item) => item.id)).toEqual([id]);
     expect(received).toHaveLength(1);
   }
+});
+
+test('a check is dismissed once settled, never while it runs', async () => {
+  const { chat, connect } = cuttable();
+  const first = connect();
+  const sending = cutSend(chat);
+  first.cut();
+  await settle();
+  const [id] = Object.keys(chat.checks);
+  chat.dismissCheck(id!);
+  expect(chat.checks[id!]).toMatchObject({ state: 'checking' });
+  connect();
+  expect(await sending).toBe(true);
+  expect(chat.checks[id!]).toMatchObject({ state: 'missing' });
+  chat.dismissCheck(id!);
+  expect(chat.checks).toEqual({});
 });
 
 test('the check reads the conversation the message went to', async () => {

@@ -183,7 +183,6 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -272,7 +271,6 @@ test('the session row is unread for its main and for its agents', async () => {
       },
       startServer: () => Promise.resolve(),
       notify: () => {},
-      editText: () => Promise.resolve(null),
     } satisfies Platform,
     { attach: chat.attach },
   );

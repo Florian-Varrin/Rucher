@@ -25,7 +25,6 @@ function droppingPlatform() {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
     onDrop(listener) {
       listeners.push(listener);
       return () => {};

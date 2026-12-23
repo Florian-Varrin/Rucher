@@ -31,7 +31,6 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -146,7 +145,6 @@ function recordingPlatform(options: { failures?: number } = {}) {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
   return { platform, connections, drop };
 }

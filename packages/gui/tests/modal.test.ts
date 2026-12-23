@@ -277,7 +277,6 @@ test("an agent's thread opens read-only, with no field to write to it", async ()
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
   const chat = createChat();
   const desk = createDesk(platform, { attach: chat.attach });

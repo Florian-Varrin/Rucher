@@ -196,7 +196,9 @@ defineExpose({
         v-if="interactive && takeOverError"
         class="hint"
         role="alert"
+        title="Click to dismiss"
         data-testid="take-over-error"
+        @click="takeOverError = null"
       >
         {{ takeOverError }}
       </p>

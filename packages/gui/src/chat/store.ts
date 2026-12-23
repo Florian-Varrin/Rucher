@@ -100,6 +100,8 @@ export interface Chat {
   unsent: Unsent;
   // By message id; one not found stays until the next send from its conversation.
   checks: Record<string, Check>;
+  // One still being checked stays.
+  dismissCheck(id: string): void;
   // Sets a message that did not go among the drafts of its conversation, and says so there.
   keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void>;
   // What the human has seen of each thread, by thread key.
@@ -607,6 +609,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           current.older = 'idle';
         }
       }
+    },
+    dismissCheck(id) {
+      if (checks[id]?.state !== 'checking') delete checks[id];
     },
     async send(from, target, text, recipients, images = [], mode = 'queue') {
       const used = client;

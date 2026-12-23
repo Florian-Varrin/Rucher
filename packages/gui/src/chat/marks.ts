@@ -61,21 +61,3 @@ export function withoutImages<T extends Image>(
   });
   return { text: placeMarks(renumbered, kept.length, first), images: kept };
 }
-
-// A text edited outside the field: its marks may have moved or gone, their images follow.
-export function remarked<T extends Image>(
-  text: string,
-  images: readonly T[],
-  first = 1,
-): Written<T> {
-  const kept: T[] = [];
-  const seen = new Set<number>();
-  const renumbered = text.replace(/\[Image #(\d+)\]/g, (mark, digits: string) => {
-    const number = Number(digits);
-    const image = images[number - first];
-    if (!image || seen.has(number)) return mark;
-    seen.add(number);
-    return imageMark(first + kept.push(image) - 1);
-  });
-  return { text: renumbered, images: kept };
-}

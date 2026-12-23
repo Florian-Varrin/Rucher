@@ -11,7 +11,6 @@ const COMMANDS = [
   'rucher_connect',
   'rucher_send',
   'rucher_close',
-  'edit_text',
   'take_pending_open',
   'pick_files',
   'read_image',

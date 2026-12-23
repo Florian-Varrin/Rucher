@@ -221,12 +221,6 @@ test('clipboardImage asks the shell', async () => {
   expect(invoke).toHaveBeenCalledWith('clipboard_image');
 });
 
-test('editText passes the text', async () => {
-  invoke.mockResolvedValueOnce('edited');
-  expect(await tauriPlatform().editText('draft')).toBe('edited');
-  expect(invoke).toHaveBeenCalledWith('edit_text', { text: 'draft' });
-});
-
 test('currentPlatform picks tauri inside Tauri', () => {
   expect(currentPlatform().id).toBe('tauri');
 });

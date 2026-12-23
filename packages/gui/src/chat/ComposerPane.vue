@@ -40,7 +40,7 @@ import {
   readImage,
   toChatImages,
 } from './images.ts';
-import { placeMarks, remarked, stripMarks, stripUnheld } from './marks.ts';
+import { placeMarks, stripMarks, stripUnheld } from './marks.ts';
 import QueuedMessages from './QueuedMessages.vue';
 import { type Chat, type Check, type SendMode, threadKey } from './store.ts';
 import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
@@ -78,6 +78,8 @@ const canWrite = computed(
   () => session.value?.can.message === true || session.value?.can.takeOver === true,
 );
 const failed = computed(() => session.value?.view?.turn === 'failed' && !running.value);
+const failureSeen = ref(false);
+watch([failed, () => session.value?.id], () => (failureSeen.value = false));
 const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
 const working = computed(() =>
   (state.snapshot?.runners ?? []).flatMap((item) =>
@@ -107,11 +109,9 @@ const imageNotice = ref<string | null>(null);
 // Bumped when the pending images are emptied: a read begun before it is dropped.
 let epoch = 0;
 const reading: { bytes: number }[] = [];
-const editorNotice = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 // The line whose action waits for a second Enter.
 const armed = ref<string | null>(null);
-let editorChord = false;
 const placeholder = computed(() =>
   interactive.value ? 'Message the session' : 'Message the session, or @agent',
 );
@@ -636,7 +636,12 @@ const checks = computed(() => {
   const key = target.value && threadKey(target.value);
   return Object.entries(props.chat.checks)
     .filter(([, check]) => check.key === key)
-    .map(([id, { state: at, text }]) => ({ id, note: CHECK_NOTES[at], text: text || '[image]' }));
+    .map(([id, { state: at, text }]) => ({
+      id,
+      note: CHECK_NOTES[at],
+      text: text || '[image]',
+      settling: at === 'checking',
+    }));
 });
 
 watch(draft, (text) => {
@@ -644,6 +649,12 @@ watch(draft, (text) => {
   armed.value = null;
   routeNotice.value = null;
 });
+
+// A confirmation taken away no longer waits for its Enter.
+function dismissRoute(): void {
+  routeNotice.value = null;
+  armed.value = null;
+}
 
 async function harnessHas(name: string): Promise<boolean> {
   if (!harness.value) return false;
@@ -763,31 +774,6 @@ function key(event: KeyboardEvent): void {
   if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     void keepDraft();
-  } else if (event.key === 'x' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = true;
-  } else if (editorChord && event.key === 'e' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = false;
-    if (props.desk.platform.id === 'web') {
-      editorNotice.value = 'The editor opens in the desktop app.';
-    } else {
-      const written = target.value && threadKey(target.value);
-      const numbered = first.value;
-      void props.desk.platform
-        .editText(draft.value)
-        .then((edited) => {
-          const held = written ? props.chat.unsent.of(written) : undefined;
-          if (edited !== null && held) {
-            Object.assign(held, remarked(edited, held.images, numbered), { first: numbered });
-          }
-        })
-        .catch((error: unknown) => {
-          editorNotice.value = String((error as Error)?.message ?? error);
-        });
-    }
-  } else {
-    editorChord = false;
   }
 }
 
@@ -818,24 +804,48 @@ const addressee = computed(() => {
 </script>
 
 <template>
-  <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
-    {{ editorNotice }}
-  </p>
   <p
     v-if="heldBack && state.connection !== 'open'"
     class="notice"
     role="status"
+    title="Click to dismiss"
     data-testid="offline"
+    @click="heldBack = false"
   >
     Not connected to a Rucher server: what you wrote is kept, send it once it is back.
   </p>
-  <p v-for="check in checks" :key="check.id" class="notice check" role="status" data-testid="check">
+  <p
+    v-for="check in checks"
+    :key="check.id"
+    class="notice check"
+    :class="{ settling: check.settling }"
+    role="status"
+    :title="check.settling ? undefined : 'Click to dismiss'"
+    data-testid="check"
+    @click="chat.dismissCheck(check.id)"
+  >
     {{ check.note }}: {{ check.text }}
   </p>
-  <p v-if="routeNotice" class="notice" role="status" data-testid="route-notice">
+  <p
+    v-if="routeNotice"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="route-notice"
+    @click="dismissRoute"
+  >
     {{ routeNotice }}
   </p>
-  <p v-if="canWrite && failed" class="notice" role="status" data-testid="activity">⚠ turn failed</p>
+  <p
+    v-if="canWrite && failed && !failureSeen"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="activity"
+    @click="failureSeen = true"
+  >
+    ⚠ turn failed
+  </p>
   <QueuedMessages
     :messages="queued"
     :name="targetName"
@@ -891,7 +901,14 @@ const addressee = computed(() => {
   <p v-if="editing" class="editing" role="status" data-testid="editing">
     Editing a queued message · Enter saves · Esc cancels
   </p>
-  <p v-if="imageNotice" class="notice" role="status" data-testid="image-notice">
+  <p
+    v-if="imageNotice"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="image-notice"
+    @click="imageNotice = null"
+  >
     {{ imageNotice }}
   </p>
   <p v-if="canWrite && addressee" class="addressee" role="status" data-testid="addressee">
@@ -906,7 +923,6 @@ const addressee = computed(() => {
     @dragover="over"
     @drop="drop"
     @paste.capture="paste"
-    @cut="editorChord = false"
   >
     <Composer
       ref="composer"
@@ -938,6 +954,10 @@ p {
 }
 .notice {
   color: var(--danger);
+  cursor: pointer;
+}
+.notice.settling {
+  cursor: default;
 }
 .editing,
 .drafts-hint {

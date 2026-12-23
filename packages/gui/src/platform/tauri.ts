@@ -145,6 +145,5 @@ export function tauriPlatform(): Platform {
     pickFiles: ({ images = false }) => invoke<string[]>('pick_files', { images }),
     readImage: (path) => invoke<NativeImage>('read_image', { path }),
     clipboardImage: () => invoke<NativeImage | null>('clipboard_image'),
-    editText: (text) => invoke<string | null>('edit_text', { text }),
   };
 }
