@@ -40,6 +40,7 @@ import {
   enrichAgent,
   enrichProposal,
   enrichStatusView,
+  withAsk,
   queueForMain,
   receivedLines,
   resolvedConfig,
@@ -496,6 +497,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             capabilities,
             (id) => runners.pending(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
+            runners.observedEfforts,
           );
         });
         relay.poll((event, payload) => broadcast(event, payload, false));
@@ -712,14 +714,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
+      const pending = runners.pending(carnet, session);
+      const efforts = runners.observedEfforts;
       return {
-        agents: params.all
+        agents: (params.all
           ? carnet.agents
               .list(session.id, { includeClosed: true })
-              .map((agent) => carnet.status.agent(agent))
+              .map((agent) => enrichAgent(carnet.status.agent(agent), undefined, efforts))
           : carnet.status
               .session(session)
-              .agents.map((agent) => enrichAgent(agent, (id) => runners.contextTokens(id))),
+              .agents.map((agent) => enrichAgent(agent, (id) => runners.contextTokens(id), efforts))
+        ).map((agent) => withAsk(agent, pending)),
       };
     },
     'agent.context': (params: { session: string; agent: string }) => {

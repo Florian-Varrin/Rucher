@@ -56,6 +56,8 @@ export const PendingItemSchema = z.object({
   agent: z.string().nullable(),
   job: z.object({ id: jobId, title: z.string() }).nullable(),
   title: z.string(),
+  // What kind of thing it is, in a word or three.
+  what: z.string().optional(),
   text: z.string(),
   // A question's context, a finding's location and fix.
   note: z.string().nullable(),

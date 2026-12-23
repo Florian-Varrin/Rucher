@@ -584,6 +584,8 @@ test('the translator keys streamed text and its message by the API message id', 
       line: 'runs `ls`',
       category: 'run',
       target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
       raw: { command: 'ls' },
       status: 'started',
     },
@@ -594,6 +596,8 @@ test('the translator keys streamed text and its message by the API message id', 
       line: 'runs `ls`',
       category: 'run',
       target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
       raw: null,
       status: 'done',
       output: 'a.ts',
@@ -707,4 +711,31 @@ test('a compaction starts, then ends well or with its error, and its boundary gi
   ).toEqual([
     { type: 'compacted', id: 'b2', trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
   ]);
+});
+
+test("the hooks report the conversation's effort, not a subagent's", async () => {
+  const efforts: string[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {},
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    },
+    startOpts({}),
+    { ...runner, onEffort: (level) => efforts.push(level) },
+  );
+  const fire = async (event: 'PreToolUse' | 'Stop', input: object) => {
+    const hook = options.hooks![event]![0]!.hooks[0]!;
+    await hook({ hook_event_name: event, ...input } as never, undefined, {} as never);
+  };
+  await fire('PreToolUse', { tool_name: 'Read', tool_input: {}, effort: { level: 'high' } });
+  await fire('PreToolUse', { tool_name: 'Read', agent_id: 'sub', effort: { level: 'low' } });
+  await fire('Stop', { stop_hook_active: true, effort: { level: 'medium' } });
+  await fire('Stop', {});
+  expect(efforts).toEqual(['high', 'medium']);
 });

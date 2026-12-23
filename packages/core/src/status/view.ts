@@ -7,7 +7,14 @@ import {
   type SessionState,
 } from '@rucher/carnet';
 import type { Attachable, PendingItem, SessionCan, SessionHolder } from '@rucher/protocol';
-import { agentAction, runTag, sessionTitle, taskLabel } from '@rucher/render';
+import {
+  agentAction,
+  agentDoing,
+  runLongTag,
+  runTag,
+  sessionTitle,
+  taskLabel,
+} from '@rucher/render';
 
 export interface ViewCapabilities {
   // The harness can compact a conversation.
@@ -17,6 +24,8 @@ export interface ViewCapabilities {
 export type EnrichedAgentView = AgentView & {
   actionText: string | null;
   runTag: string | null;
+  runLabel: string | null;
+  doing: string;
   contextTokens: number | null;
 };
 
@@ -30,6 +39,7 @@ export type EnrichedSessionView = Omit<
   attachable: Attachable[];
   title: string;
   runTag: string | null;
+  runLabel: string | null;
   can: SessionCan;
   holder: SessionHolder;
   pending: PendingItem[];
@@ -68,10 +78,17 @@ export function sessionExtras(
   session: Session,
   state: Pick<SessionState, 'activity' | 'age'>,
   capabilities: ViewCapabilities,
-): { title: string; runTag: string | null; can: SessionCan; holder: SessionHolder } {
+): {
+  title: string;
+  runTag: string | null;
+  runLabel: string | null;
+  can: SessionCan;
+  holder: SessionHolder;
+} {
   return {
     title: sessionTitle(session),
     runTag: runTag(session),
+    runLabel: runLongTag(session),
     can: sessionCan({ ...session, ...state }, capabilities),
     holder: sessionHolder(session),
   };
@@ -106,11 +123,36 @@ export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalVi
 // The context each agent holds, known only to the process that runs it.
 export type ContextTokens = (agent: number) => number | undefined;
 
-export function enrichAgent(agent: AgentView, contextTokens?: ContextTokens): EnrichedAgentView {
+// The effort seen running, which the row does not hold.
+export interface ObservedEfforts {
+  session(session: string): string | undefined;
+  agent(agent: number): string | undefined;
+}
+
+// An agent that asks in its turn still has status running.
+export function withAsk(
+  agent: EnrichedAgentView,
+  pending: readonly PendingItem[],
+): EnrichedAgentView {
+  const ask = pending.find(
+    (item) =>
+      item.agent === agent.name && (item.type === 'permission' || item.type === 'session-question'),
+  );
+  return ask?.what && agent.status !== 'closed' ? { ...agent, doing: ask.what } : agent;
+}
+
+export function enrichAgent(
+  row: AgentView,
+  contextTokens?: ContextTokens,
+  efforts?: ObservedEfforts,
+): EnrichedAgentView {
+  const agent = { ...row, effort: efforts?.agent(row.id) ?? row.effort };
   return {
     ...agent,
     actionText: agentAction(agent),
     runTag: runTag(agent),
+    runLabel: runLongTag(agent),
+    doing: agentDoing(agent),
     contextTokens: contextTokens?.(agent.id) ?? null,
   };
 }
@@ -121,19 +163,25 @@ export function enrichStatusView(
   capabilities: ViewCapabilities,
   pendingOf?: (session: string) => PendingItem[],
   contextTokens?: ContextTokens,
+  efforts?: ObservedEfforts,
 ): EnrichedStatusView {
   return {
     ...view,
-    sessions: view.sessions.map(({ reported, ...session }): EnrichedSessionView => {
+    sessions: view.sessions.map(({ reported, ...row }): EnrichedSessionView => {
+      const session = { ...row, effort: efforts?.session(row.id) ?? row.effort };
+      const pending = pendingOf?.(session.id);
       const byId = new Map(
-        session.agents.map((agent) => [agent.id, enrichAgent(agent, contextTokens)]),
+        session.agents.map((agent) => [
+          agent.id,
+          withAsk(enrichAgent(agent, contextTokens, efforts), pending ?? []),
+        ]),
       );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
-      const pending = pendingOf?.(session.id);
       return {
         ...session,
         title: sessionTitle(session),
         runTag: runTag(session),
+        runLabel: runLongTag(session),
         can: sessionCan(session, capabilities),
         holder: sessionHolder(session),
         pending: pending ?? [],

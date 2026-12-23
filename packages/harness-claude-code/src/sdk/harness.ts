@@ -7,6 +7,7 @@ import {
   type CanUseTool,
   getSessionMessages,
   type HookCallback,
+  type HookInput,
   type Options,
   type PermissionResult,
   type PermissionUpdate,
@@ -267,7 +268,7 @@ function deny(reason: string) {
 export function sessionOptions(
   harness: ClaudeCodeHarnessOptions,
   opts: StartOpts,
-  runner: { canUseTool: CanUseTool; session: string },
+  runner: { canUseTool: CanUseTool; session: string; onEffort?: (level: string) => void },
 ): Options {
   const session = opts.agent?.session ?? runner.session;
   const agent = opts.agent?.id;
@@ -279,8 +280,13 @@ export function sessionOptions(
     agent !== undefined &&
     opts.access !== 'main' &&
     opts.roots.some((root) => inside(opts.cwd, root));
+  // A subagent's effort is not the conversation's.
+  const noteEffort = (input: HookInput) => {
+    if (input.agent_id === undefined && input.effort) runner.onEffort?.(input.effort.level);
+  };
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
+    noteEffort(input);
     const blocked = BLOCKED[input.tool_name];
     if (blocked) return deny(blocked);
     const verdict = harness.hooks.preToolUse({
@@ -310,7 +316,9 @@ export function sessionOptions(
       : {};
   };
   const stop: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'Stop' || input.stop_hook_active) return {};
+    if (input.hook_event_name !== 'Stop') return {};
+    noteEffort(input);
+    if (input.stop_hook_active) return {};
     const reason = harness.hooks.stop(session, agent);
     return reason ? { decision: 'block', reason } : {};
   };
@@ -435,10 +443,7 @@ export function createTranslator(
           events.push({
             type: 'tool',
             id: block.tool_use_id,
-            name: known?.name ?? '',
-            line: known?.line ?? 'uses a tool',
-            category: known?.category ?? 'other',
-            ...(known?.target === undefined ? {} : { target: known.target }),
+            ...(known ?? { name: '', line: 'uses a tool', category: 'other' as const }),
             raw: null,
             status: block.is_error ? 'failed' : 'done',
             output: block.content,
@@ -624,6 +629,7 @@ export class ClaudeCodeRunner implements Runner {
   private resolveRef: ((id: string) => void) | undefined;
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
+  private effort: string | undefined;
   // The turn's API calls by message id: a message comes once per content block.
   private readonly turnUsage = new Map<string, number>();
 
@@ -640,6 +646,11 @@ export class ClaudeCodeRunner implements Runner {
       session: this.id,
       canUseTool: (tool, input, options) =>
         this.ask(tool, input, options.signal, options as typeof options & AskDetails),
+      onEffort: (level) => {
+        if (level === this.effort) return;
+        this.effort = level;
+        this.output.push({ type: 'run', effort: level });
+      },
     });
     this.query = query({
       prompt: this.input,

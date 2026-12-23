@@ -133,7 +133,7 @@ export interface RunnersOptions {
 export function sessionSummary(
   session: Session,
   state: SessionState,
-  extras: Pick<SessionSummary, 'title' | 'runTag' | 'waitingCount' | 'can' | 'holder'>,
+  extras: Pick<SessionSummary, 'title' | 'runTag' | 'runLabel' | 'waitingCount' | 'can' | 'holder'>,
 ): SessionSummary {
   return {
     ...extras,
@@ -194,6 +194,8 @@ export class Runners {
   private readonly reconciling = new Map<string, Promise<void>>();
   // The last list each conversation's harness gave, for one whose runner has stopped.
   private readonly known = new Map<string, HarnessCommand[]>();
+  // The effort each main was seen running at; its row keeps what was asked.
+  private readonly observed = new Map<string, string>();
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -275,10 +277,16 @@ export class Runners {
     return this.agents.isAnsweringThread(agent);
   }
 
-  /** An agent's last gauge; undefined when nothing runs it. */
+  /** An agent's last known context; undefined when it never had one. */
   contextTokens(agent: number): number | undefined {
-    return this.agents.resources(agent)?.context?.tokens;
+    return this.agents.contextTokens(agent);
   }
+
+  /** The effort a main, or an agent, was last seen running at. */
+  readonly observedEfforts = {
+    session: (session: string): string | undefined => this.observed.get(session),
+    agent: (agent: number): string | undefined => this.agents.effort(agent),
+  };
 
   /** The main's last gauge; undefined until its runner ends a turn. */
   context(session: string): ContextGaugeView | undefined {
@@ -510,6 +518,7 @@ export class Runners {
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
     const token = tokens.mint({ session: session.id, agent: null });
+    this.observed.delete(session.id);
     const { compactAt } = contextSettings(carnet);
     const opts = {
       cwd: start.cwd,
@@ -653,9 +662,15 @@ export class Runners {
                 `session ${session}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
               );
             }
-            if (carnet.sessions.recordRun(session, { model: event.model, keepModel: true })) {
+            if (
+              carnet.sessions.recordRun(session, {
+                model: event.model,
+                keepModel: true,
+              })
+            ) {
               this.options.changed();
             }
+            if (event.effort) this.observed.set(session, event.effort);
             break;
           case 'context': {
             const { type: _type, ...gauge } = event;
@@ -1343,7 +1358,8 @@ export class Runners {
     );
     const states = carnet.sessions.states(sessions, overlays);
     const capabilities = { compact: this.compactAvailable() };
-    return sessions.map((session) => {
+    return sessions.map((row) => {
+      const session = { ...row, effort: this.observedEfforts.session(row.id) ?? row.effort };
       const state = states.get(session.id)!;
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities),

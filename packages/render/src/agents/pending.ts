@@ -4,6 +4,19 @@ export type HandedType = 'plan' | 'report' | 'apply' | 'commit' | 'blocked';
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+export const PENDING_WHAT = {
+  permission: 'permission',
+  'session-question': 'question',
+  question: 'question',
+  finding: 'finding',
+  plan: 'plan to approve',
+  report: 'report',
+  apply: 'changes to apply',
+  commit: 'changes to commit',
+  blocked: 'blocked',
+  proposal: 'launch',
+} as const;
+
 export const SESSION_SPEAKER = 'The session';
 
 export const PENDING_LABELS = {

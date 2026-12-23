@@ -315,6 +315,8 @@ export {
   enrichAgent,
   enrichProposal,
   enrichStatusView,
+  withAsk,
+  type ObservedEfforts,
   type EnrichedAgentView,
   type EnrichedProposalView,
   type EnrichedSessionView,

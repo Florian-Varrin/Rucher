@@ -107,6 +107,30 @@ export function agentAction(agent: AgentView): string | null {
   return agent.recalled ? `${text} · back from ${agent.laterAfter}` : text;
 }
 
+const RUNNING_VERBS: Record<string, string> = {
+  plan: 'planning',
+  review: 'reviewing',
+  research: 'researching',
+};
+
+/** An agent's state for a client with no room for the next action: `2 questions`, `planning`. */
+export function agentDoing(agent: AgentView): string {
+  if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
+  if (agent.status === 'running') return RUNNING_VERBS[agent.kind] ?? 'working';
+  const { questions = 0, findings } = agent.detail;
+  if (agent.action === 'validate' || agent.action === 'answer') {
+    if (questions > 0) return plural(questions, 'question');
+    return agent.status === 'answer' ? 'questions' : 'plan';
+  }
+  if (agent.action === 'unblock') return 'blocked';
+  if (agent.action === 'triage' && findings && findings.pending > 0) {
+    return findings.deferred === findings.pending
+      ? `${findings.deferred} deferred`
+      : plural(findings.pending, 'finding');
+  }
+  return agent.action;
+}
+
 function labelOf(agent: AgentView, tag: string | null): string {
   return tag ? `${agent.name} ${tag}` : agent.name;
 }

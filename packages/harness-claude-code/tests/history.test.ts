@@ -289,13 +289,22 @@ test('an assistant record keeps its thinking and tool calls, with the status fro
     line: 'reads `a.ts`',
     category: 'read',
     target: 'a.ts',
+    act: {
+      text: 'read a.ts',
+      now: 'reading a.ts',
+      many: 'read {n} files',
+      key: 'a.ts',
+    },
+    args: 'a.ts',
     raw: { file_path: 'a.ts', offset: 3 },
     status: 'done',
     output: 'ok',
   });
   expect(tools[1]).toMatchObject({ status: 'failed', error: 'e'.repeat(900) });
   expect((tools[1]!.raw as { command: string }).command).toHaveLength(5000);
-  expect(tools[2]!.status).toBe('started');
+  expect(tools[1]!.act?.now).toBe('running a command');
+  // Cut before its result: still started.
+  expect(tools[2]).toMatchObject({ status: 'started', act: { now: 'searching the code' } });
 });
 
 test('thinking without text and without a recorded duration has no duration, an empty one is dropped', () => {
@@ -420,6 +429,7 @@ test('a tool the table does not know is named, and the others read in words', ()
     name: 'mcp__rucher__agent_list',
     line: 'uses mcp__rucher__agent_list',
     category: 'other',
+    act: { text: 'listed the agents', now: 'listing the agents', many: 'listed the agents' },
     raw: { a: 1 },
     status: 'started',
   });

@@ -1,5 +1,5 @@
 import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
-import type { ToolCategory } from '@rucher/protocol';
+import type { ToolAct, ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
 
@@ -27,6 +27,8 @@ export interface HistoryTool {
   line: string;
   category: ToolCategory;
   target?: string;
+  act?: ToolAct;
+  args?: string;
   raw: unknown;
   status: 'started' | 'done' | 'failed';
   output?: unknown;

@@ -6,6 +6,7 @@ import type {
   PermissionQuestion,
   PermissionScope,
   TOOL_CATEGORIES,
+  ToolAct,
 } from './state.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
@@ -139,6 +140,8 @@ export type RunnerEvent =
       line: string;
       category: ToolCategory;
       target?: string;
+      act?: ToolAct;
+      args?: string;
       // The harness's own input, whole; null on the result of a call already announced.
       raw: unknown;
       status: 'started' | 'done' | 'failed';
@@ -151,6 +154,8 @@ export type RunnerEvent =
       line: string;
       category: ToolCategory;
       target?: string;
+      act?: ToolAct;
+      args?: string;
       raw: unknown;
       toolCallId: string;
       question?: PermissionQuestion;
@@ -180,7 +185,7 @@ export type RunnerEvent =
       postTokens?: number;
     }
   | ({ type: 'context' } & ContextGauge)
-  // The model the harness runs, once it says.
-  | { type: 'run'; model: string; permissionMode?: string }
+  // What the harness runs, once it says.
+  | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

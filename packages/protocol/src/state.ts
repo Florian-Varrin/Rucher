@@ -70,6 +70,10 @@ export const AgentViewSchema = z.object({
   actionText: z.string().nullable(),
   // Its harness, context, model and effort, as a short tag.
   runTag: z.string().nullable(),
+  // The tag in full words, without the context.
+  runLabel: z.string().nullable().optional(),
+  // What it does or waits for, in a few words.
+  doing: z.string().nullable().optional(),
   job: z.number().int().positive().nullable(),
   contextTokens: count.nullable(),
 });
@@ -181,6 +185,7 @@ export const SessionViewSchema = z.object({
   title: z.string(),
   // The main's harness, model and effort, as a short tag.
   runTag: z.string().nullable(),
+  runLabel: z.string().nullable().optional(),
   // The agents waiting on the supervisor and the launch proposals ready for it.
   waitingCount: count,
   // What waits on the supervisor, in order.
@@ -229,6 +234,7 @@ export const SessionSummarySchema = z.object({
   lastActiveAt: z.string().optional(),
   title: z.string(),
   runTag: z.string().nullable(),
+  runLabel: z.string().nullable().optional(),
   waitingCount: count,
   can: SessionCanSchema,
 });
@@ -246,6 +252,18 @@ export const SessionGrantsSchema = z.array(z.string());
 export const TOOL_CATEGORIES = ['read', 'edit', 'run', 'search', 'other'] as const;
 export const ToolCategorySchema = z.enum(TOOL_CATEGORIES);
 
+// What a call did, to be joined into a sentence: `text` and `many` hold only for status `done`.
+// A client joins the calls of one `many` into it, `{n}` their number, those of one `key` counting
+// once, and a count of 1 reads `text`. `now` words a call running, waiting, refused, failed or cut,
+// next to its status.
+export const ToolActSchema = z.object({
+  text: z.string(),
+  many: z.string().optional(),
+  key: z.string().optional(),
+  now: z.string().optional(),
+});
+export type ToolAct = z.infer<typeof ToolActSchema>;
+
 // A tool call in words, with the harness's own input.
 export const ToolFields = {
   // The call in words, such as "reads `src/a.ts`".
@@ -253,6 +271,9 @@ export const ToolFields = {
   category: ToolCategorySchema,
   // The file or the pattern it works on, when it has one.
   target: z.string().optional(),
+  act: ToolActSchema.optional(),
+  // Its argument, short.
+  args: z.string().optional(),
   // The harness's own input, whole.
   raw: z.unknown(),
 };

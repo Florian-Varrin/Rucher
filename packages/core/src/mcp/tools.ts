@@ -34,6 +34,7 @@ import {
 } from '@rucher/render';
 import { MAX_ALTERNATIVES } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
+import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
@@ -75,6 +76,7 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   domain?: 'code' | undefined;
   // Its answer shows the named agent's resources: its live runner is read first.
   readsResources?: true;
+  act: ToolWording;
   description: string;
   schema: Schema;
   run: (
@@ -180,6 +182,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
 
 const agentStart = defineTool({
   name: 'agent_start',
+  act: counted(on('registered', 'registering', 'an agent', 'registered {n} agents')),
   access: 'write',
   caller: 'main',
   modes: INTERACTIVE_ONLY,
@@ -216,6 +219,7 @@ const repo = z
 
 const agentCreate = defineTool({
   name: 'agent_create',
+  act: counted(on('launched', 'launching', 'an agent', 'launched {n} agents')),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -292,6 +296,9 @@ function proposalReadyText(id: number): string {
 
 const launchPrepare = defineTool({
   name: 'launch_prepare',
+  act: counted(
+    on('prepared the launch of', 'preparing the launch of', 'an agent', 'prepared {n} launches'),
+  ),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -313,6 +320,7 @@ const launchPrepare = defineTool({
 
 const launchPropose = defineTool({
   name: 'launch_propose',
+  act: counted(on('proposed', 'proposing', 'a launch', 'proposed {n} launches')),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -337,6 +345,7 @@ const launchPropose = defineTool({
 
 const agentModify = defineTool({
   name: 'agent_modify',
+  act: on('messaged', 'messaging', 'an agent', 'sent {n} messages to agents'),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -354,6 +363,7 @@ const agentModify = defineTool({
 
 const planSave = defineTool({
   name: 'plan_save',
+  act: counted(on('saved the plan of', 'saving the plan of', 'an agent', 'saved {n} plans')),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -387,6 +397,7 @@ const planSave = defineTool({
 
 const agentUpdate = defineTool({
   name: 'agent_update',
+  act: on('updated', 'updating', 'an agent', 'made {n} status updates'),
   access: 'write',
   caller: 'any',
   readsResources: true,
@@ -457,6 +468,7 @@ function doneOutcome(name: string, status: AgentStatus): string {
 
 const agentDone = defineTool({
   name: 'agent_done',
+  act: said('handed in', 'handing in'),
   access: 'write',
   caller: 'agent',
   description:
@@ -505,6 +517,7 @@ const agentDone = defineTool({
 
 const discussionPropose = defineTool({
   name: 'discussion_propose',
+  act: said('proposed an outcome', 'proposing an outcome', 'proposed {n} outcomes'),
   access: 'write',
   caller: 'agent',
   modes: SERVER_ONLY,
@@ -534,6 +547,7 @@ const discussionPropose = defineTool({
 
 const agentDrop = defineTool({
   name: 'agent_drop',
+  act: counted(on('closed', 'closing', 'an agent', 'closed {n} agents')),
   access: 'write',
   caller: 'main',
   description: 'Main only. Close an agent whose work is committed or abandoned.',
@@ -552,6 +566,7 @@ const agentDrop = defineTool({
 
 const agentList = defineTool({
   name: 'agent_list',
+  act: said('listed the agents', 'listing the agents'),
   access: 'read',
   caller: 'any',
   description: 'Open agents: kind, status, next action, note, report.',
@@ -568,6 +583,9 @@ const agentList = defineTool({
 
 const agentQuestions = defineTool({
   name: 'agent_questions',
+  act: counted(
+    on('read the questions of', 'reading the questions of', 'an agent', 'read {n} question lists'),
+  ),
   access: 'read',
   caller: 'main',
   description: "Main only. An agent's open questions with recommendations and alternatives.",
@@ -579,6 +597,7 @@ const agentQuestions = defineTool({
 
 const agentAnswer = defineTool({
   name: 'agent_answer',
+  act: on('answered', 'answering', 'an agent', 'answered {n} times'),
   access: 'write',
   caller: 'main',
   description:
@@ -594,6 +613,9 @@ const agentAnswer = defineTool({
 
 const agentInject = defineTool({
   name: 'agent_inject',
+  act: counted(
+    on('took in the report of', 'taking in the report of', 'an agent', 'took in {n} reports'),
+  ),
   access: 'write',
   caller: 'main',
   description:
@@ -615,6 +637,7 @@ const agentInject = defineTool({
 
 const agentReport = defineTool({
   name: 'agent_report',
+  act: counted(on('read the report of', 'reading the report of', 'an agent', 'read {n} reports')),
   access: 'read',
   caller: 'main',
   modes: INTERACTIVE_ONLY,
@@ -685,6 +708,7 @@ function promoteOutput(
 
 const agentPromote = defineTool({
   name: 'agent_promote',
+  act: counted(on('promoted', 'promoting', 'an agent', 'promoted {n} agents')),
   access: 'write',
   caller: 'main',
   modes: INTERACTIVE_ONLY,
@@ -696,6 +720,7 @@ const agentPromote = defineTool({
 
 const agentPromoteServer = defineTool({
   name: 'agent_promote',
+  act: counted(on('promoted', 'promoting', 'an agent', 'promoted {n} agents')),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -707,6 +732,9 @@ const agentPromoteServer = defineTool({
 
 const reviewFindings = defineTool({
   name: 'review_findings',
+  act: counted(
+    on('read the findings of', 'reading the findings of', 'a review', 'read {n} findings lists'),
+  ),
   access: 'read',
   caller: 'main',
   description:
@@ -723,6 +751,12 @@ const reviewFindings = defineTool({
 
 const reviewDecide = defineTool({
   name: 'review_decide',
+  act: on(
+    'decided the findings of',
+    'deciding the findings of',
+    'a review',
+    'decided findings {n} times',
+  ),
   access: 'write',
   caller: 'main',
   description:
@@ -762,6 +796,7 @@ const reviewDecide = defineTool({
 
 const agentBrief = defineTool({
   name: 'agent_brief',
+  act: counted(said('read the brief', 'reading the brief', 'read {n} briefs')),
   access: 'write',
   caller: 'agent',
   readsResources: true,
@@ -782,6 +817,7 @@ const agentBrief = defineTool({
 
 const refList = defineTool({
   name: 'ref_list',
+  act: said('listed the references', 'listing the references'),
   access: 'read',
   caller: 'any',
   description:
@@ -799,6 +835,7 @@ const refList = defineTool({
 
 const queueReorder = defineTool({
   name: 'queue_reorder',
+  act: said('reordered the queue', 'reordering the queue'),
   access: 'write',
   caller: 'main',
   description:
@@ -818,6 +855,7 @@ const queueReorder = defineTool({
 
 const tableSet = defineTool({
   name: 'table_set',
+  act: said('set the Main line', 'setting the Main line'),
   access: 'write',
   caller: 'main',
   description:
@@ -834,6 +872,7 @@ const tableSet = defineTool({
 
 const agentStep = defineTool({
   name: 'agent_step',
+  act: on('updated', 'updating', 'an agent', 'recorded {n} agent steps'),
   access: 'write',
   caller: 'main',
   domain: 'code',
@@ -856,6 +895,7 @@ const agentStep = defineTool({
 
 const tableClear = defineTool({
   name: 'table_clear',
+  act: said('cleared the Main line', 'clearing the Main line'),
   access: 'write',
   caller: 'main',
   description: 'Main only. Empty the Main line.',
@@ -868,6 +908,7 @@ const tableClear = defineTool({
 
 const logEvent = defineTool({
   name: 'log_event',
+  act: said('wrote to the journal', 'writing to the journal', 'wrote {n} journal events'),
   access: 'write',
   caller: 'any',
   description: 'Journal event outside the agent tools, which log their own.',
@@ -895,6 +936,7 @@ const sessionName = z.string().trim().min(1).describe('Short session name, used 
 
 const sessionNew = defineTool({
   name: 'session_new',
+  act: on('named the session', 'naming the session', '', 'named the session {n} times'),
   access: 'write',
   caller: 'main',
   description:
@@ -918,6 +960,7 @@ const sessionNew = defineTool({
 
 const sessionList = defineTool({
   name: 'session_list',
+  act: said('listed the sessions', 'listing the sessions'),
   access: 'read',
   caller: 'any',
   description:
@@ -943,6 +986,7 @@ const sessionList = defineTool({
 
 const sessionDrop = defineTool({
   name: 'session_archive',
+  act: counted(on('archived', 'archiving', 'a session', 'archived {n} sessions')),
   access: 'write',
   caller: 'main',
   description:
@@ -963,6 +1007,7 @@ const sessionDrop = defineTool({
 
 const sessionResumeInfo = defineTool({
   name: 'session_resume_info',
+  act: said("read the session's state", "reading the session's state"),
   access: 'read',
   caller: 'main',
   description:
@@ -981,6 +1026,7 @@ const sessionResumeInfo = defineTool({
 
 const logRead = defineTool({
   name: 'log_read',
+  act: said('read the journal', 'reading the journal'),
   access: 'read',
   caller: 'any',
   description: 'Last journal events, oldest first.',
@@ -998,6 +1044,7 @@ const logRead = defineTool({
 
 const passToSession = defineTool({
   name: 'pass_to_session',
+  act: said('passed a message on', 'passing a message on', 'passed {n} messages on'),
   access: 'write',
   caller: 'agent',
   modes: SERVER_ONLY,
@@ -1023,6 +1070,7 @@ const passToSession = defineTool({
 
 const agentInterrupt = defineTool({
   name: 'agent_interrupt',
+  act: askedToStop,
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -1062,6 +1110,9 @@ const agentInterrupt = defineTool({
 
 const agentCompact = defineTool({
   name: 'agent_compact',
+  act: counted(
+    on('asked to compact', 'asking to compact', 'an agent', 'asked to compact {n} agents'),
+  ),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -1084,6 +1135,7 @@ const agentCompact = defineTool({
 
 const launchDismiss = defineTool({
   name: 'launch_dismiss',
+  act: said('dismissed a proposal', 'dismissing a proposal', 'dismissed {n} proposals'),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -1097,6 +1149,7 @@ const launchDismiss = defineTool({
 
 const refAdd = defineTool({
   name: 'ref_add',
+  act: said('added a reference', 'adding a reference', 'added {n} references'),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -1119,6 +1172,7 @@ const refAdd = defineTool({
 
 const refRemove = defineTool({
   name: 'ref_remove',
+  act: said('removed a reference', 'removing a reference', 'removed {n} references'),
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
@@ -1132,6 +1186,7 @@ const refRemove = defineTool({
 
 const sessionFind = defineTool({
   name: 'session_find',
+  act: said('searched the sessions', 'searching the sessions'),
   // It refreshes the search index first.
   access: 'write',
   caller: 'main',

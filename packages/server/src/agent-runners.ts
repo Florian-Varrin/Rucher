@@ -10,6 +10,7 @@ import {
   endedContext,
   prepareAgentStart,
   type Session,
+  sessionFiles,
   type TranscriptUsage,
 } from '@rucher/core';
 import {
@@ -87,6 +88,7 @@ export interface AgentRunnersOptions {
   closing: (session: string) => boolean;
   openMain: (session: Session) => void;
   history: HistoryReader;
+  env: NodeJS.ProcessEnv;
   closeTimeoutMs?: number | undefined;
 }
 
@@ -144,6 +146,9 @@ export class AgentRunners {
   private readonly delivering = new Set<number>();
   private readonly starting = new Map<number, Promise<void>>();
   private readonly closingSessions = new Map<string, Promise<void>>();
+  // Outlives the runner; null when the transcript had none.
+  private readonly lastTokens = new Map<number, number | null>();
+  private readonly lastEffort = new Map<number, string>();
 
   constructor(private readonly options: AgentRunnersOptions) {}
 
@@ -180,6 +185,40 @@ export class AgentRunners {
     };
   }
 
+  /** The effort it was last seen running at. */
+  effort(id: number): string | undefined {
+    return this.lastEffort.get(id);
+  }
+
+  /** The context it last held, its runner stopped or not; its transcript is read once. */
+  contextTokens(id: number): number | undefined {
+    const live = this.live.get(id)?.context;
+    if (live) return live.tokens;
+    let known = this.lastTokens.get(id);
+    if (known === undefined) {
+      try {
+        const { carnet, agent } = this.locate(id);
+        // Not kept: the conversation it has yet to open may hold one.
+        if (!agent.harnessRef) return undefined;
+        known = this.transcriptTokens(carnet, agent, agent.harnessRef) ?? null;
+      } catch (error) {
+        this.options.log(`agent ${id} context not read: ${(error as Error).message}`);
+        known = null;
+      }
+      this.lastTokens.set(id, known);
+    }
+    return known ?? undefined;
+  }
+
+  private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
+    const main = carnet.sessions.require(agent.session);
+    const files = sessionFiles(main);
+    const transcript = files
+      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
+      .find((path) => path.endsWith('.jsonl'));
+    return transcript ? files?.lastContext?.(transcript) : undefined;
+  }
+
   /** Reads its runner now: between turns' ends, nothing else updates its resources. */
   async refresh(id: number): Promise<void> {
     const live = this.live.get(id);
@@ -196,6 +235,7 @@ export class AgentRunners {
 
   private setContext(carnet: Carnet, live: AgentLive, gauge: ContextGauge): void {
     live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+    this.lastTokens.set(live.id, live.context.tokens);
     this.options.emit('context', { session: live.session, agent: live.name, ...live.context });
   }
 
@@ -324,6 +364,7 @@ export class AgentRunners {
     const prepared = prepareAgentStart(carnet, agent, main, { cold });
     const token = tokens.mint({ session: agent.session, agent: agent.id });
     const effort = isEffort(agent.effort) ? agent.effort : undefined;
+    this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
     const opts: StartOpts = {
@@ -825,6 +866,7 @@ export class AgentRunners {
   }
 
   private forgetConversation(live: AgentLive): void {
+    this.lastTokens.delete(live.id);
     try {
       this.locate(live.id).carnet.agents.setHarnessRef(live.id, null);
     } catch (error) {
@@ -939,6 +981,7 @@ export class AgentRunners {
             if (carnet.agents.recordRun(live.id, { model: event.model, keepModel: true })) {
               this.options.changed();
             }
+            if (event.effort) this.lastEffort.set(live.id, event.effort);
             break;
           case 'context': {
             const { type: _type, ...gauge } = event;

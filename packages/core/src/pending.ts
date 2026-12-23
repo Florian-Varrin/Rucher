@@ -21,6 +21,7 @@ import {
   type HandedType,
   NOTHING_TO_APPLY,
   PENDING_LABELS,
+  PENDING_WHAT,
   PERMISSION_CAUSES,
   proposalTitle,
   proposedOutcome,
@@ -101,6 +102,7 @@ function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
     return {
       ...base,
       type: 'session-question',
+      what: PENDING_WHAT['session-question'],
       title: askTitle(who),
       text: questions.map((question) => question.text).join('\n'),
       options: [
@@ -115,6 +117,7 @@ function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
   return {
     ...base,
     type: 'permission',
+    what: PENDING_WHAT.permission,
     title: askTitle(who),
     text: asked.line,
     note: permissionNote(asked),
@@ -169,6 +172,7 @@ function questionEntries(scope: Scope, agent: Agent): Entry[] {
       item: {
         id: `question:${agent.id}:${question.n}`,
         type: 'question',
+        what: PENDING_WHAT.question,
         author: 'agent',
         agent: agent.name,
         job: jobOf(scope, agent.job),
@@ -216,6 +220,7 @@ function findingEntries(scope: Scope, agent: Agent): Entry[] {
         item: {
           id: `finding:${agent.id}:${finding.n}`,
           type: 'finding',
+          what: PENDING_WHAT.finding,
           author: 'agent',
           agent: agent.name,
           job: jobOf(scope, agent.job),
@@ -311,6 +316,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   return {
     id: `agent:${agent.id}`,
     type,
+    what: PENDING_WHAT[type],
     author: 'agent',
     agent: agent.name,
     job: jobOf(scope, agent.job),
@@ -351,6 +357,7 @@ function proposalEntries(scope: Scope): Entry[] {
         item: {
           id: `proposal:${proposal.id}`,
           type: 'proposal',
+          what: PENDING_WHAT.proposal,
           author: 'session',
           agent: null,
           job: jobOf(scope, fields.job),
