@@ -484,10 +484,19 @@ async function save(): Promise<string | undefined> {
   if (!shown || !current || sending) return;
   const text = draft.value.trim();
   if (!text && images.value.length === 0 && !current.hadImages) return;
-  if (
-    parseAction(stripMarks(text, images.value.length, first.value), props.actions?.commands ?? [])
-  ) {
-    if (text.startsWith('/')) {
+  const parsed = parseAction(
+    stripMarks(text, images.value.length, first.value),
+    props.actions?.commands ?? [],
+  );
+  if (parsed && text.startsWith('/')) {
+    const written = draft.value;
+    let theirs = false;
+    if (parsed.type === 'namespace') {
+      sending = true;
+      theirs = await harnessHas(parsed.word).finally(() => (sending = false));
+      if (editing.value !== current || draft.value !== written) return;
+    }
+    if (!theirs) {
       routeNotice.value = 'An action does not go in the queue: send it as a new message.';
       return;
     }

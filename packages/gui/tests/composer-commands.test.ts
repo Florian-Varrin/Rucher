@@ -85,28 +85,28 @@ const labels = async (text: string, given = data()) =>
   (await suggest(text, given))?.rows.map((row) => row.label) ?? null;
 
 test('/ lists the namespaces, a namespace its actions', async () => {
-  expect(await labels('/')).toEqual(['/agent', '/session', '/gui']);
-  expect(await labels('/session ')).toEqual(['/session stop', '/session compact']);
-  expect(await labels('/session ', data({}, false))).toEqual(['/session compact']);
-  expect(await labels('/st')).toEqual(['/session stop', '/gui stream']);
+  expect(await labels('/')).toEqual(['/agent:', '/session:', '/gui:']);
+  expect(await labels('/session:')).toEqual(['/session:stop', '/session:compact']);
+  expect(await labels('/session:', data({}, false))).toEqual(['/session:compact']);
+  expect(await labels('/st')).toEqual(['/session:stop', '/gui:stream']);
   expect(await labels('/nope')).toBeNull();
   expect(await labels('see /st')).toBeNull();
   expect(await labels('/srv/shop')).toBeNull();
-  expect(await suggest('/session stop', data())).toMatchObject({ complete: true });
+  expect(await suggest('/session:stop', data())).toMatchObject({ complete: true });
   expect(await suggest('/compact', data())).toMatchObject({ complete: true });
   expect((await suggest('/ne', data()))!.rows[0]).toEqual({
-    insert: '/agent next ',
-    label: '/agent next',
+    insert: '/agent:next ',
+    label: '/agent:next',
     detail: '[agent] · act on what waits',
   });
 });
 
 test('an argument replaces only the word being typed', async () => {
-  expect(await suggest('/agent next c', data())).toMatchObject({
+  expect(await suggest('/agent:next c', data())).toMatchObject({
     from: 12,
     rows: [{ label: 'cache', insert: 'cache' }],
   });
-  expect(await labels('/agent next \ufffcc')).toBeNull();
+  expect(await labels('/agent:next \ufffcc')).toBeNull();
 });
 
 test('a row says when it would write what is typed already, whatever else is offered', async () => {
@@ -131,10 +131,10 @@ test('a row says when it would write what is typed already, whatever else is off
     const { rows, from } = (await suggest(text, given))!;
     return { count: rows.length, typed: asTyped(rows[0]!, from, text) };
   };
-  expect(await first('/session stop')).toEqual({ count: 2, typed: true });
-  expect(await first('/job stop api')).toEqual({ count: 2, typed: true });
-  expect(await first('/job stop ap')).toEqual({ count: 2, typed: false });
-  expect(await first('/job stop')).toMatchObject({ typed: false });
+  expect(await first('/session:stop')).toEqual({ count: 2, typed: true });
+  expect(await first('/job:stop api')).toEqual({ count: 2, typed: true });
+  expect(await first('/job:stop ap')).toEqual({ count: 2, typed: false });
+  expect(await first('/job:stop')).toMatchObject({ typed: false });
 });
 
 test('@ lists the agents then @all, only where it starts the message', async () => {
@@ -201,7 +201,7 @@ test('the commands of the harness come under their own heading, after Rucher one
   const listed = [
     { name: 'usage', description: 'Show usage\nin detail', aliases: ['cost', 'stats'] },
     { name: 'compact', description: 'replaced by the action' },
-    { name: 'session', description: 'a reserved name' },
+    { name: 'session', description: 'named like a namespace' },
     { name: 'status.line', description: 'Set it', args: '<text>' },
     { name: 'shop:release', description: 'x'.repeat(200) },
     { name: 'interrupt', description: 'shares a word with an action' },
@@ -210,16 +210,17 @@ test('the commands of the harness come under their own heading, after Rucher one
   const rows = async (text: string) =>
     (await suggest(text, data({ harness })))?.rows.map((row) => [row.group, row.label]);
   expect(await rows('/')).toEqual([
-    ['Rucher', '/agent'],
-    ['Rucher', '/session'],
-    ['Rucher', '/gui'],
+    ['Rucher', '/agent:'],
+    ['Rucher', '/session:'],
+    ['Rucher', '/gui:'],
     ['Claude Code', '/usage'],
+    ['Claude Code', '/session'],
     ['Claude Code', '/status.line'],
     ['Claude Code', '/shop:release'],
     ['Claude Code', '/interrupt'],
   ]);
   expect((await rows('/interrupt'))![0]).toEqual(['Claude Code', '/interrupt']);
-  expect((await rows('/interr'))![0]).toEqual(['Rucher', '/session stop']);
+  expect((await rows('/interr'))![0]).toEqual(['Rucher', '/session:stop']);
   expect(await rows('/cost')).toEqual([['Claude Code', '/usage']]);
   expect(await rows('/rel')).toEqual([['Claude Code', '/shop:release']]);
   expect(await rows('/shop:r')).toEqual([['Claude Code', '/shop:release']]);
@@ -234,4 +235,28 @@ test('the commands of the harness come under their own heading, after Rucher one
     undefined,
     undefined,
   ]);
+});
+
+test('taking the value of a spaced line writes the whole line in the new form', async () => {
+  expect(await suggest('/agent next ca', data())).toEqual({
+    from: 0,
+    complete: false,
+    rows: [{ insert: '/agent:next cache', label: 'cache', detail: '' }],
+  });
+  expect(await suggest('/agent next cache', data())).toMatchObject({ from: 0, complete: false });
+});
+
+test('a plugin named like a namespace: the full name decides', async () => {
+  const listed = ['agent:next', 'agent:other', 'gui'].map((name) => ({ name, description: '' }));
+  const harness = { name: 'Claude Code', commands: () => Promise.resolve(listed) };
+  const rows = async (text: string) =>
+    (await suggest(text, data({ harness })))?.rows.map((row) => [row.group, row.label]) ?? null;
+  expect(await rows('/agent:')).toEqual([
+    ['Rucher', '/agent:next'],
+    ['Claude Code', '/agent:other'],
+  ]);
+  expect(await rows('/agent:ot')).toEqual([['Claude Code', '/agent:other']]);
+  expect((await rows('/gui'))![0]).toEqual(['Claude Code', '/gui']);
+  expect(await rows('/gui stream')).toBeNull();
+  expect((await suggest('/gui stream', data()))!.rows[0]!.insert).toBe('/gui:stream');
 });

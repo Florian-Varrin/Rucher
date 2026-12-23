@@ -1,5 +1,13 @@
 import type { HarnessCommands } from './store.ts';
-import { matchActions, namespacesOf, ranked, type ActionRow, actionsOf } from '../shell/actions.ts';
+import {
+  type ActionRow,
+  actionsOf,
+  fullName,
+  matchActions,
+  namespacesOf,
+  parseAction,
+  ranked,
+} from '../shell/actions.ts';
 import type { Command } from '../shell/commands.ts';
 import type { AgentView } from '../desk/status.ts';
 import { statusEmoji } from '../desk/status.ts';
@@ -97,10 +105,24 @@ async function actionSuggestions<Host>(
   data: CompletionData<Host>,
 ): Promise<Suggested | null> {
   const line = text.slice(1);
+  const [head = ''] = line.split(/\s/);
+  // `/gui …` is the harness's own line when it has a `gui` command.
+  if (head !== line && data.harness && namespacesOf(data.commands).includes(head)) {
+    const listed = await data.harness.commands();
+    if (listed.some(({ name, aliases }) => name === head || aliases?.includes(head))) return null;
+  }
   const found: ActionRow<Host>[] = await matchActions(line, data.commands, data.host);
   const first = found[0];
-  // An argument: only its word is replaced.
+  // An argument: only its word is replaced, unless the whole line has to be written anew.
   if (first?.word !== undefined) {
+    if (parseAction(line, data.commands)?.type === 'namespace') {
+      const rows = found.map((row) => ({
+        insert: `/${row.text}`,
+        label: row.label,
+        detail: row.detail,
+      }));
+      return { from: 0, rows, complete: false };
+    }
     const word = line.split(/\s+/).at(-1)!;
     const rows = found.map((row) => ({ insert: row.word!, label: row.label, detail: row.detail }));
     return suggested(text.length - word.length, word, rows);
@@ -113,10 +135,9 @@ async function actionSuggestions<Host>(
   const groups: Group[] = [{ name: 'Rucher', rows: own }];
   const word = line.toLowerCase();
   if (!/\s/.test(line) && data.harness) {
-    const hidden = new Set([
-      ...namespacesOf(data.commands),
-      ...actionsOf(data.commands).flatMap((action) => action.replaces ?? []),
-    ]);
+    const hidden = new Set(
+      actionsOf(data.commands).flatMap((action) => [fullName(action), ...(action.replaces ?? [])]),
+    );
     const listed = (await data.harness.commands()).filter((command) => !hidden.has(command.name));
     const harness = { name: data.harness.name, rows: harnessRows(listed, word) };
     // Enter takes the first row: a harness command typed whole keeps it.

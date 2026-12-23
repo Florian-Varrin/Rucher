@@ -8,7 +8,7 @@ export interface Chord {
   shift?: boolean | 'any';
 }
 
-// An entry with a namespace is an action, named `namespace name` in the palette and after `/`; the
+// An entry with a namespace is an action, named `namespace:name` in the palette and after `/`; the
 // others are places and keys.
 export interface Command<Host> {
   id: string;

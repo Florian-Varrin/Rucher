@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick } from 'vue';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
 import ComposerPane from '../src/chat/ComposerPane.vue';
+import { COMMANDS, type CommandHost } from '../src/shell/commands.ts';
+import type { Registry } from '../src/shell/actions.ts';
+import { host as commandHost } from './command-host.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
@@ -35,7 +38,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
 // The composer of a session in the middle of a turn, with two messages waiting.
-async function busy() {
+async function busy(actions?: Registry<CommandHost>) {
   const chat = createChat();
   const desk = createDesk(platform, { attach: chat.attach });
   await desk.start();
@@ -56,6 +59,7 @@ async function busy() {
       h(ComposerPane, {
         desk,
         chat,
+        actions,
         launcher: createLauncher(),
         references: createReferences(),
         session,
@@ -166,4 +170,35 @@ test('the message being rewritten has no button until the edit is left', async (
   expect(button()).toBeNull();
   await press('Escape');
   expect(button()).not.toBeNull();
+});
+
+test('rewriting a queued message into a harness line waits for the list without losing text', async () => {
+  const { chat, thread, field, waiting } = await busy({ commands: COMMANDS, host: commandHost() });
+  const press = async (key: string) => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    await nextTick();
+  };
+  const listed = [{ name: 'agent:other', description: '' }];
+  let answer = () => {};
+  chat.commands = () => new Promise((resolve) => (answer = () => resolve(listed)));
+  const edit = vi.spyOn(chat, 'edit');
+  await press('ArrowUp');
+  await press('Enter');
+
+  chat.field.text = '/agent:other now';
+  await nextTick();
+  await press('Enter');
+  chat.field.text = '/agent:other now and more';
+  await nextTick();
+  answer();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(edit).not.toHaveBeenCalled();
+  expect(field().textContent).toBe('/agent:other now and more');
+
+  await press('Enter');
+  await press('Enter');
+  answer();
+  await until(() => thread.queued[1]?.text === '/agent:other now and more');
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(waiting()[0]).toEqual(['first', 'queued']);
 });

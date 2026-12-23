@@ -31,7 +31,7 @@ export function actionsOf<Host>(commands: readonly Command<Host>[]): Action<Host
 }
 
 export const fullName = (action: { namespace: string; name: string }): string =>
-  `${action.namespace} ${action.name}`;
+  `${action.namespace}:${action.name}`;
 
 export function namespacesOf<Host>(commands: readonly Command<Host>[]): string[] {
   return [...new Set(actionsOf(commands).map((action) => action.namespace))];
@@ -49,11 +49,18 @@ export function usage<Host>(action: Action<Host>): string {
 
 export type ParsedAction<Host> =
   | { type: 'action'; action: Action<Host>; args: string }
-  | { type: 'namespace'; namespace: string; args: string };
+  | {
+      type: 'namespace';
+      namespace: string;
+      // The line's first word.
+      word: string;
+      // The action meant by writing `namespace name`.
+      spaced?: { action: Action<Host>; args: string };
+    };
 
 const FIRST_WORD = /^(\S+)(?:\s+([\s\S]*))?$/;
 
-// The action a line names, with or without its `/`; a namespace without a known action; or nothing.
+// The action a line names, with or without its `/`; a namespace without one; or nothing.
 export function parseAction<Host>(
   text: string,
   commands: readonly Command<Host>[],
@@ -63,12 +70,24 @@ export function parseAction<Host>(
   const actions = actionsOf(commands);
   const replacing = actions.find((action) => action.replaces?.includes(first));
   if (replacing) return { type: 'action', action: replacing, args: rest };
-  if (!actions.some((action) => action.namespace === first)) return null;
+  const colon = first.indexOf(':');
+  const namespace = colon < 0 ? first : first.slice(0, colon);
+  const own = actions.filter((action) => action.namespace === namespace);
+  if (own.length === 0) return null;
+  if (colon >= 0) {
+    const action = own.find((item) => fullName(item) === first);
+    return action
+      ? { type: 'action', action, args: rest }
+      : { type: 'namespace', namespace, word: first };
+  }
   const [, name, args = ''] = FIRST_WORD.exec(rest) ?? [];
-  const action = actions.find((item) => item.namespace === first && item.name === name);
-  return action
-    ? { type: 'action', action, args }
-    : { type: 'namespace', namespace: first, args: rest };
+  const meant = own.find((item) => item.name === name);
+  return {
+    type: 'namespace',
+    namespace,
+    word: first,
+    ...(meant && { spaced: { action: meant, args } }),
+  };
 }
 
 const words = (args: string): string[] => args.split(/\s+/).filter(Boolean);
@@ -90,7 +109,7 @@ export type ActionCall<Host> =
   | { type: 'run'; action: Action<Host>; args: string }
   | { type: 'missing'; action: Action<Host>; args: string; param: Param<Host> }
   | { type: 'notice'; text: string }
-  // An old name: the harness may still have a command called so.
+  // Not one of ours as written: the harness may have a command called `name`.
   | { type: 'replaced'; name: string; text: string };
 
 // What sending `/…` does; null: a message, or a command of the harness.
@@ -110,11 +129,17 @@ export function actionCall<Host>(
       : null;
   }
   if (parsed.type === 'namespace') {
+    const { namespace, word, spaced } = parsed;
+    if (spaced) {
+      const { name } = spaced.action;
+      const text = `/${namespace} ${name} is now /${fullName(spaced.action)}.`;
+      return { type: 'replaced', name: word, text };
+    }
     const names = actionsOf(commands)
-      .filter((action) => action.namespace === parsed.namespace && available(action, host))
-      .map((action) => action.name);
+      .filter((action) => action.namespace === namespace && available(action, host))
+      .map((action) => `/${fullName(action)}`);
     const offered = names.length > 0 ? names.join(', ') : 'none available now';
-    return { type: 'notice', text: `/${parsed.namespace} takes an action: ${offered}.` };
+    return { type: 'replaced', name: word, text: `/${namespace} takes an action: ${offered}.` };
   }
   const { action } = parsed;
   const args = parsed.args.trim();
@@ -199,12 +224,12 @@ function firstWordRows<Host>(
     .filter((name) => name !== word && name.startsWith(word))
     .map((name): ActionRow<Host> => ({
       kind: 'namespace',
-      label: name,
+      label: `${name}:`,
       detail: actions
         .filter((action) => action.namespace === name)
         .map((action) => action.name)
         .join(', '),
-      text: `${name} `,
+      text: `${name}:`,
       more: true,
     }));
   if (!word) return namespaces;
@@ -259,6 +284,13 @@ function valueRows<Host>(
   return values instanceof Promise ? values.then(rows) : rows(values);
 }
 
+function ownRows<Host>(own: readonly Action<Host>[], typed: string): ActionRow<Host>[] {
+  const word = typed.toLowerCase();
+  return ranked(own, (action) => action.name, word)
+    .concat(own.filter((action) => !action.name.includes(word) && starts(action.explain, word)))
+    .map(actionRow);
+}
+
 // The rows for a line without its `/`: namespaces and actions, or the values of the argument being
 // typed. Only what is possible now. A promise only when the values have to be read.
 export function matchActions<Host>(
@@ -266,22 +298,23 @@ export function matchActions<Host>(
   commands: readonly Command<Host>[],
   host: Host,
 ): ActionRow<Host>[] | Promise<ActionRow<Host>[]> {
-  const named = parseAction(text, commands);
+  const parsed = parseAction(text, commands);
+  const named = parsed?.type === 'action' ? parsed : parsed?.spaced;
   // Named whole and not possible: no other action stands in for it.
-  if (named?.type === 'action' && !available(named.action, host)) return [];
+  if (named && !available(named.action, host)) return [];
   const [first = '', ...rest] = text.replace(/^\//, '').split(/\s+/);
   const actions = actionsOf(commands).filter((action) => available(action, host));
-  if (rest.length === 0) return firstWordRows(actions, first.toLowerCase(), host);
   const replacing = actions.find((action) => action.replaces?.includes(first));
-  if (replacing) return valueRows(replacing, first, rest, host);
-  const own = actions.filter((action) => action.namespace === first);
-  const [name = '', ...args] = rest;
-  if (args.length === 0) {
-    const word = name.toLowerCase();
-    return ranked(own, (action) => action.name, word)
-      .concat(own.filter((action) => !action.name.includes(word) && starts(action.explain, word)))
-      .map(actionRow);
+  if (replacing && rest.length > 0) return valueRows(replacing, first, rest, host);
+  const colon = first.indexOf(':');
+  const namespace = colon < 0 ? first : first.slice(0, colon);
+  if (rest.length === 0 && (colon < 0 || !namespacesOf(commands).includes(namespace))) {
+    return firstWordRows(actions, first.toLowerCase(), host);
   }
+  const own = actions.filter((action) => action.namespace === namespace);
+  // The spaced form still finds its rows.
+  const [name = '', ...args] = colon < 0 ? rest : [first.slice(colon + 1), ...rest];
+  if (args.length === 0) return ownRows(own, name);
   const action = own.find((item) => item.name === name);
   return action ? valueRows(action, fullName(action), args, host) : [];
 }

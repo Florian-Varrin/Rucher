@@ -247,7 +247,7 @@ test('the context gauge reads against the threshold, and suggests compaction onl
   };
   expect(contextGauge(gauge, true)).toEqual({
     text: 'ctx 300k / 367k',
-    warning: 'compaction suggested: /session compact',
+    warning: 'compaction suggested: /session:compact',
   });
   expect(contextGauge(gauge, false).warning).toBeNull();
   expect(

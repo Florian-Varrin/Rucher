@@ -95,7 +95,7 @@ export function narrowed<Host>(
     return { category: prefixed, query: text.slice(1).trimStart() };
   }
   const query = text.slice(prefixed ? 1 : 0).trimStart();
-  const [word = ''] = query.split(/\s/);
+  const [word = ''] = query.split(/[\s:]/);
   const first = word.toLowerCase();
   return namespaces(registry).includes(first)
     ? { category: 'actions', query: `${first}${query.slice(word.length)}` }
@@ -148,12 +148,13 @@ function actionGroup<Host>(
   if (matched.error) return { ...group, note: matched.error };
   if (matched.loading) return { ...group, note: 'Loading…' };
   const parsed = parseAction(query, commands);
-  if (group.rows.length > 0 || parsed?.type !== 'action') return group;
-  const { action } = parsed;
+  const named = parsed?.type === 'action' ? parsed : parsed?.spaced;
+  if (group.rows.length > 0 || !named) return group;
+  const { action, args } = named;
   if (!available(action, host)) return { ...group, note: unavailable(action) };
   // No argument is being written yet.
-  if (!parsed.args && !/\s$/.test(query)) return group;
-  const line = query.trim();
+  if (!args && !/\s$/.test(query)) return group;
+  const line = parsed?.type === 'action' ? query.trim() : `${fullName(action)} ${args}`.trim();
   const call = actionCall(`/${line}`, commands, host);
   if (call?.type === 'run') {
     group.rows.push({
@@ -178,7 +179,7 @@ function noted(group: Group, note: string): Group {
 
 function noAction<Host>({ commands, host }: Registry<Host>, query: string): string {
   const call = actionCall(`/${query.trim()}`, commands, host);
-  return call?.type === 'notice' ? call.text : 'No action found.';
+  return call?.type === 'notice' || call?.type === 'replaced' ? call.text : 'No action found.';
 }
 
 function gotoRow(row: GotoRow): Row {
@@ -437,7 +438,7 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
     const { commands, host } = from().registry;
     const call = actionCall(`/${line}`, commands, host);
     if (call?.type === 'missing') return go(`${line} `);
-    if (call?.type === 'notice') state.notice = call.text;
+    if (call?.type === 'notice' || call?.type === 'replaced') state.notice = call.text;
     if (call?.type !== 'run') return;
     if (call.action.confirm && state.armed !== line) {
       state.selected = key;

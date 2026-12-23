@@ -254,7 +254,7 @@ test('/compact [focus] asks the server to compact, and reaches no model as text'
   const target = { session: 's1', agent: null };
   const over = { compact: (focus?: string) => void chat.compact(target, focus) };
   const compacting = host({ ...over, canCompact: true });
-  for (const typed of ['/compact', '/session compact the cache']) {
+  for (const typed of ['/compact', '/session:compact the cache']) {
     const call = actionCall(typed, COMMANDS, compacting);
     if (call?.type !== 'run') throw new Error('not run');
     expect(await runAction(call.action, compacting, call.args)).toBeNull();
@@ -264,7 +264,7 @@ test('/compact [focus] asks the server to compact, and reaches no model as text'
     ['chat.compact', main],
     ['chat.compact', { ...main, focus: 'the cache' }],
   ]);
-  for (const typed of ['/compact', '/session compact']) {
+  for (const typed of ['/compact', '/session:compact']) {
     expect(actionCall(typed, COMMANDS, host(over))?.type).toBe('notice');
   }
 });
@@ -332,32 +332,32 @@ test('one entry added to the registry shows in the palette and after `/`, and ru
   };
   const commands = [...COMMANDS, probe];
   const target = host();
-  expect(await popupOf('/probe', target, commands)).toEqual(['/gui probe']);
+  expect(await popupOf('/probe', target, commands)).toEqual(['/gui:probe']);
   const palette = paletteOf('probe', target, commands);
-  expect(palette.labels()).toEqual(['gui probe']);
+  expect(palette.labels()).toEqual(['gui:probe']);
   palette.enter();
-  const call = actionCall('/gui probe', commands, target);
+  const call = actionCall('/gui:probe', commands, target);
   if (call?.type !== 'run') throw new Error('not run');
   await runAction(call.action, target, call.args);
   expect(calls).toEqual(['probe', 'probe']);
 });
 
 test('a name is found without its namespace, and a launch by the kind alone', async () => {
-  expect((await rowsOf('vim'))[0]).toBe('gui vim');
-  expect(await popupOf('/vim', everything())).toContain('/gui vim');
-  expect((await rowsOf('stop')).slice(0, 3)).toEqual(['session stop', 'agent stop', 'job stop']);
-  expect(await rowsOf('review')).toContain('agent launch review');
-  expect(await rowsOf('')).toEqual(['gui', 'session', 'agent', 'job', 'ref']);
-  expect((await rowsOf('gui')).slice(0, 2)).toEqual(['gui vim', 'gui stream']);
+  expect((await rowsOf('vim'))[0]).toBe('gui:vim');
+  expect(await popupOf('/vim', everything())).toContain('/gui:vim');
+  expect((await rowsOf('stop')).slice(0, 3)).toEqual(['session:stop', 'agent:stop', 'job:stop']);
+  expect(await rowsOf('review')).toContain('agent:launch review');
+  expect(await rowsOf('')).toEqual(['gui:', 'session:', 'agent:', 'job:', 'ref:']);
+  expect((await rowsOf('gui')).slice(0, 2)).toEqual(['gui:vim', 'gui:stream']);
 });
 
 test('what is not possible now is in neither list', async () => {
   const target = host({ stoppableJobs: () => [], canStream: false });
-  expect(await rowsOf('job ', target)).toEqual(['job rename']);
-  expect(await rowsOf('gui ', target)).not.toContain('gui stream');
-  expect(paletteOf('job ', target).labels()).toEqual(['job rename']);
-  expect(paletteOf('gui ', target).labels()).not.toContain('gui stream');
-  expect(actionCall('/job stop 7', COMMANDS, target)).toEqual({
+  expect(await rowsOf('job ', target)).toEqual(['job:rename']);
+  expect(await rowsOf('gui ', target)).not.toContain('gui:stream');
+  expect(paletteOf('job ', target).labels()).toEqual(['job:rename']);
+  expect(paletteOf('gui ', target).labels()).not.toContain('gui:stream');
+  expect(actionCall('/job:stop 7', COMMANDS, target)).toEqual({
     type: 'notice',
     text: 'No job has an agent at work.',
   });
@@ -366,8 +366,8 @@ test('what is not possible now is in neither list', async () => {
 test('an action named whole that is not possible gives its reason, never another row', async () => {
   const target = host({ running: false, canCompact: false });
   for (const [typed, reason] of [
-    ['session stop', '/session stop is not available now.'],
-    ['compact', '/session compact is not available now.'],
+    ['session:stop', '/session:stop is not available now.'],
+    ['compact', '/session:compact is not available now.'],
   ] as const) {
     expect(await rowsOf(typed, target)).toEqual([]);
     expect(await popupOf(`/${typed}`, target)).toBeUndefined();
@@ -379,7 +379,7 @@ test('an action named whole that is not possible gives its reason, never another
 });
 
 test('a line is an action, a namespace alone, or nothing', () => {
-  expect(parseAction('/agent stop cache', COMMANDS)).toMatchObject({
+  expect(parseAction('/agent:stop cache', COMMANDS)).toMatchObject({
     type: 'action',
     action: { id: 'agent-stop' },
     args: 'cache',
@@ -391,10 +391,10 @@ test('a line is an action, a namespace alone, or nothing', () => {
   expect(parseAction('/rucher:next cache', COMMANDS)).toMatchObject({
     action: { id: 'agent-next' },
   });
-  expect(parseAction('/agent plan cache', COMMANDS)).toEqual({
+  expect(parseAction('/agent:plan cache', COMMANDS)).toEqual({
     type: 'namespace',
     namespace: 'agent',
-    args: 'plan cache',
+    word: 'agent:plan',
   });
   expect(parseAction('/srv/shop', COMMANDS)).toBeNull();
   expect(parseAction('/review the diff', COMMANDS)).toBeNull();
@@ -408,18 +408,20 @@ test('a call runs, asks for what misses, or says why not', () => {
   expect(call('/stop')).toEqual({
     type: 'replaced',
     name: 'stop',
-    text: '/stop is now /session stop.',
+    text: '/stop is now /session:stop.',
   });
-  expect(call('/stream')).toMatchObject({ text: '/stream is now /gui stream.' });
-  expect(call('/agent plan cache')).toMatchObject({ type: 'notice' });
-  expect((call('/agent plan') as { text: string }).text).toContain('launch, next, modify');
-  expect(call('/gui vim on')).toEqual({ type: 'notice', text: '/gui vim takes no argument.' });
-  expect(call('/agent stop')).toMatchObject({ type: 'missing', param: { name: 'agent' } });
-  expect(call('/agent modify cache')).toMatchObject({
+  expect(call('/stream')).toMatchObject({ text: '/stream is now /gui:stream.' });
+  expect(call('/agent:plan cache')).toMatchObject({ type: 'replaced' });
+  expect((call('/agent:plan') as { text: string }).text).toContain(
+    '/agent:launch, /agent:next, /agent:modify',
+  );
+  expect(call('/gui:vim on')).toEqual({ type: 'notice', text: '/gui:vim takes no argument.' });
+  expect(call('/agent:stop')).toMatchObject({ type: 'missing', param: { name: 'agent' } });
+  expect(call('/agent:modify cache')).toMatchObject({
     type: 'missing',
     param: { name: 'changes' },
   });
-  expect(call('/session close')).toMatchObject({ type: 'run' });
+  expect(call('/session:close')).toMatchObject({ type: 'run' });
   const rename = ACTIONS.find((action) => action.id === 'job-rename')!;
   expect(missingParam(rename, '7')?.name).toBe('name');
   expect(missingParam(rename, '7 other')).toBeUndefined();
@@ -427,18 +429,18 @@ test('a call runs, asks for what misses, or says why not', () => {
 
 test('arguments are completed from what is possible', async () => {
   const target = everything();
-  expect(await matchActions('agent stop ', COMMANDS, target)).toMatchObject([
-    { label: 'redis', text: 'agent stop redis', value: 'redis', word: 'redis' },
+  expect(await matchActions('agent:stop ', COMMANDS, target)).toMatchObject([
+    { label: 'redis', text: 'agent:stop redis', value: 'redis', word: 'redis' },
   ]);
-  expect(await matchActions('agent next @c', COMMANDS, target)).toMatchObject([
-    { label: '@cache', word: '@cache ', text: 'agent next @cache ' },
+  expect(await matchActions('agent:next @c', COMMANDS, target)).toMatchObject([
+    { label: '@cache', word: '@cache ', text: 'agent:next @cache ' },
   ]);
-  expect(await rowsOf('agent next cache ', target)).toEqual(['apply']);
-  expect(await rowsOf('agent launch rev', target)).toEqual(['review']);
-  expect(await rowsOf('ref remove ', target)).toEqual(['spec']);
-  expect(await rowsOf('agent launch review fix', target)).toEqual([]);
+  expect(await rowsOf('agent:next cache ', target)).toEqual(['apply']);
+  expect(await rowsOf('agent:launch rev', target)).toEqual(['review']);
+  expect(await rowsOf('ref:remove ', target)).toEqual(['spec']);
+  expect(await rowsOf('agent:launch review fix', target)).toEqual([]);
   // Only what has to be read comes later.
-  expect(Array.isArray(matchActions('agent stop ', COMMANDS, target))).toBe(true);
+  expect(Array.isArray(matchActions('agent:stop ', COMMANDS, target))).toBe(true);
   expect(Array.isArray(matchActions('review', COMMANDS, target))).toBe(true);
 });
 
@@ -480,8 +482,42 @@ test('every function of before is an action, a place or a key', () => {
 
 test('the palette names a job by its title and sends its number', () => {
   const target = everything();
-  const palette = paletteOf('job stop ', target);
-  expect(palette.labels()).toEqual(['job stop cache layer']);
+  const palette = paletteOf('job:stop ', target);
+  expect(palette.labels()).toEqual(['job:stop cache layer']);
   palette.enter();
   expect(target.calls).toEqual(['stop-job7']);
+});
+
+test('the spaced form, sent, only gives the new one, and typed still finds the row', async () => {
+  const target = everything();
+  const call = (text: string) => actionCall(text, COMMANDS, target);
+  expect(call('/gui vim')).toEqual({
+    type: 'replaced',
+    name: 'gui',
+    text: '/gui vim is now /gui:vim.',
+  });
+  expect(call('/agent next cache apply')).toMatchObject({
+    type: 'replaced',
+    name: 'agent',
+    text: '/agent next is now /agent:next.',
+  });
+  expect(call('/agent:next cache apply')).toMatchObject({ type: 'run', args: 'cache apply' });
+  expect(call('/agent:other now')).toMatchObject({ type: 'replaced', name: 'agent:other' });
+  expect(await matchActions('gui vim', COMMANDS, target)).toMatchObject([{ text: 'gui:vim' }]);
+  expect(await matchActions('agent next cache ', COMMANDS, target)).toMatchObject([
+    { text: 'agent:next cache apply' },
+  ]);
+  expect(call('/session:stop')).toEqual({
+    type: 'run',
+    action: expect.objectContaining({ id: 'session-stop' }),
+    args: '',
+  });
+  const idle = host({ running: false });
+  expect(actionCall('/session stop', COMMANDS, idle)).toMatchObject({
+    text: '/session stop is now /session:stop.',
+  });
+  expect(actionCall('/session:stop', COMMANDS, idle)).toEqual({
+    type: 'notice',
+    text: '/session:stop is not available now.',
+  });
 });
