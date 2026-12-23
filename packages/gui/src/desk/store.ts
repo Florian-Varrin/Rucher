@@ -337,7 +337,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
-  // Closing the window only hides the app, so it must notice an updated CLI by itself.
+  // The app can stay open for days, so it must notice an updated CLI by itself.
   function gateCli(cli: string, app: string, seen: string | undefined): void {
     state.gate = { kind: 'cli', cli, app };
     if (!platform.cliVersion) return;

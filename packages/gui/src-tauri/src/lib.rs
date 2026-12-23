@@ -5,7 +5,6 @@ mod server;
 
 use desktop::{Allowed, ImageData, OpenTarget, DROP_EVENT, OPEN_EVENT};
 use relay::{Relay, RelayEvent};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -22,7 +21,6 @@ struct AppState {
     // The launch argv, kept until the webview asks: it is not listening yet when the app starts.
     pending_open: Mutex<Option<OpenTarget>>,
     waiting_item: Mutex<Option<MenuItem<Wry>>>,
-    tray: AtomicBool,
 }
 
 #[tauri::command]
@@ -233,24 +231,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
 }
 
 fn on_window_event(window: &Window, event: &WindowEvent) {
-    let app = window.app_handle();
-    match event {
-        // Without a tray there is no way back to a hidden window.
-        WindowEvent::CloseRequested { api, .. } => {
-            if app.state::<AppState>().tray.load(Ordering::Relaxed) {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-        }
-        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-            app.state::<AppState>().allowed.add(paths.iter().cloned());
-            let paths: Vec<String> = paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = app.emit(DROP_EVENT, paths);
-        }
-        _ => {}
+    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+        let app = window.app_handle();
+        app.state::<AppState>().allowed.add(paths.iter().cloned());
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let _ = app.emit(DROP_EVENT, paths);
     }
 }
 
@@ -270,10 +258,7 @@ pub fn run() {
             let args: Vec<String> = std::env::args().skip(1).collect();
             *state.pending_open.lock().unwrap() = desktop::parse_open_args(&args);
             match build_tray(app.handle()) {
-                Ok(item) => {
-                    *state.waiting_item.lock().unwrap() = Some(item);
-                    state.tray.store(true, Ordering::Relaxed);
-                }
+                Ok(item) => *state.waiting_item.lock().unwrap() = Some(item),
                 Err(error) => eprintln!("No tray icon: {error}"),
             }
             Ok(())
