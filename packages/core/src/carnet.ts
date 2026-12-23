@@ -61,7 +61,10 @@ import { MEMORY_DB, openDatabase } from '@rucher/carnet';
 import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
+  compactionCount,
+  type CompactionRecord,
   hasAgentEvent,
+  logCompaction,
   refusedPlan,
   sentPlanVersion,
   logEvent,
@@ -1012,6 +1015,11 @@ export class Carnet {
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+    compacted: (agent: Agent, compactions: readonly CompactionRecord[]) =>
+      this.write(() => {
+        for (const compaction of compactions) logCompaction(this.ctx, agent, compaction);
+      }),
+    compactions: (agentId: number) => compactionCount(this.ctx, agentId),
   };
 
   readonly launchProposals = {

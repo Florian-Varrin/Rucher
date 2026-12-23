@@ -157,6 +157,8 @@ A read-only agent of a workspace (plan, research, review, free by default, custo
 
 After a compaction, manual or automatic, an agent is told what to reread before it goes on: a read-only agent its notes, or to start them when it has none yet (and its brief too once promoted, or its brief alone when it has no usable notes path); a worktree agent its brief and its diff, plus its notes when it kept some. In a terminal session the plugin's `SessionStart` hook says it inside the subagent, and never gives it the main's digest; a helper subagent, one with no agent row and a closed agent get nothing. On the [Rucher server](server.md) the server says it in the agent's own conversation.
 
+Each compaction of an agent is recorded once, as a `compacted` event, which `rucher log` leaves out. The server records it as it happens. In a terminal session the plugin's hooks read it from the subagent's transcript, after its next tool call or, at the latest, when it stops.
+
 ## The guard
 
 A `PreToolUse` hook enforces each agent's `access`, read from the definition kept on it, on its own tool calls. With a list of accesses, the first applies, and `worktree` when the agent started with a worktree:

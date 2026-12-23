@@ -149,15 +149,22 @@ export function subagentStop(stdinText: string, io: Io): number {
           : carnet.agents.nudgeSubagent(payload.session_id, payload.agent_id, names);
         if (nudge) {
           io.stdout(`${JSON.stringify({ decision: 'block', reason: nudge })}\n`);
-          return;
+        } else {
+          const transcript = payload.agent_transcript_path;
+          carnet.agents.stopSubagent(
+            payload.session_id,
+            payload.agent_id,
+            names,
+            transcript ? claudeTranscriptUsage(transcript) : undefined,
+          );
         }
-        const transcript = payload.agent_transcript_path;
-        carnet.agents.stopSubagent(
-          payload.session_id,
-          payload.agent_id,
-          names,
-          transcript ? claudeTranscriptUsage(transcript) : undefined,
-        );
+        // Catches the compactions no tool call's tail showed.
+        if (!pairsByFallback(payload.agent_type)) return;
+        const compactions = hooks.subagentCompactions(payload, 'whole');
+        const agent =
+          compactions.length &&
+          carnet.agents.byHarnessAgentId(payload.session_id, payload.agent_id);
+        if (agent) carnet.events.compacted(agent, compactions);
       },
       { sweep: true },
     );
@@ -186,10 +193,31 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
 export function postToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseToolPayload(stdinText);
-    if (payload.agent_id) return;
+    if (payload.agent_id) {
+      noteCompactions(payload, payload.agent_id, io);
+      return;
+    }
     withCarnet(payload, io, (carnet) => {
       handleToolUse(carnet, payload);
     });
+  });
+}
+
+function noteCompactions(payload: HarnessToolPayload, agentId: string, io: Io): void {
+  if (!pairsByFallback(payload.agent_type)) return;
+  const compactions = hooks.subagentCompactions(
+    {
+      session_id: payload.session_id,
+      agent_id: agentId,
+      transcript_path: payload.transcript_path,
+    },
+    'tail',
+  );
+  if (!compactions.length) return;
+  withCarnet(payload, io, (carnet) => {
+    const names = subagentToolNames(payload);
+    const agent = carnet.agents.confirmSubagent(payload.session_id, agentId, names);
+    if (agent) carnet.events.compacted(agent, compactions);
   });
 }
 

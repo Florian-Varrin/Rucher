@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { TranscriptUsage } from '@rucher/core';
+import type { CompactionRecord, TranscriptUsage } from '@rucher/core';
 
 const TAIL_BYTES = 512 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
@@ -106,6 +106,53 @@ export function claudeTranscriptUsage(path: string): TranscriptUsage | undefined
     return undefined;
   }
   return total.turns ? total : undefined;
+}
+
+// Only the agent's own boundaries count: a transcript may carry copied ones.
+function compactionRow(line: string, agentId: string): CompactionRecord | undefined {
+  if (!line.includes('compact_boundary')) return undefined;
+  const record = parsed(line);
+  if (record?.type !== 'system' || record.subtype !== 'compact_boundary') return undefined;
+  if (record.agentId !== agentId || typeof record.uuid !== 'string') return undefined;
+  const metadata = (record.compactMetadata ?? {}) as Record<string, unknown>;
+  const { trigger, preTokens, postTokens } = metadata;
+  return {
+    uuid: record.uuid,
+    ...(trigger === 'manual' || trigger === 'auto' ? { trigger } : {}),
+    ...(typeof preTokens === 'number' ? { preTokens } : {}),
+    ...(typeof postTokens === 'number' ? { postTokens } : {}),
+  };
+}
+
+function tailLines(path: string): string[] {
+  const descriptor = openSync(path, 'r');
+  try {
+    const size = fstatSync(descriptor).size;
+    const length = Math.min(TAIL_BYTES, size);
+    const buffer = Buffer.alloc(length);
+    readSync(descriptor, buffer, 0, length, size - length);
+    // Most tails hold no boundary: they are not decoded.
+    return buffer.includes('compact_boundary') ? buffer.toString('utf8').split('\n') : [];
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+export function claudeCompactions(
+  path: string,
+  agentId: string,
+  read: 'tail' | 'whole',
+): CompactionRecord[] {
+  const found: CompactionRecord[] = [];
+  try {
+    for (const line of read === 'tail' ? tailLines(path) : fileLines(path)) {
+      const compaction = compactionRow(line, agentId);
+      if (compaction) found.push(compaction);
+    }
+  } catch {
+    return [];
+  }
+  return found;
 }
 
 // Only the tail is read: a main transcript can hold megabytes.

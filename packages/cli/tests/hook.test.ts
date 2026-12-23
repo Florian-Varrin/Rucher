@@ -611,3 +611,89 @@ test('a closed agent gets no reread line', () => {
   carnet.close();
   expect(start('a-plan')).toBeUndefined();
 });
+
+function boundary(uuid: string, agentId: string): string {
+  return JSON.stringify({
+    type: 'system',
+    subtype: 'compact_boundary',
+    uuid,
+    agentId,
+    isSidechain: true,
+    compactMetadata: { trigger: 'auto', preTokens: 70_000, postTokens: 20_000 },
+  });
+}
+
+// The transcript Claude Code keeps for a subagent, beside the main's.
+function compactingAgent() {
+  const { root, env, ids } = subagentsAtWork();
+  const carnet = openCarnet({ cwd: root, env });
+  ids.research = carnet.agents.start(SESSION, { name: 'dig', task: 't', kind: 'research' }).id;
+  carnet.agents.pairSubagent(SESSION, 'a-research', ['dig'], 'fork');
+  carnet.close();
+  const main = join(tempDirectory('transcripts-'), `${SESSION}.jsonl`);
+  const directory = join(dirname(main), SESSION, 'subagents');
+  mkdirSync(directory, { recursive: true });
+  const write = (agentId: string, lines: string[]) =>
+    writeFileSync(join(directory, `agent-${agentId}.jsonl`), `${lines.join('\n')}\n`);
+  const run = (hook: typeof postToolUse, agentId: string, extra: object = {}) => {
+    const io = makeIo({ env });
+    const payload = {
+      session_id: SESSION,
+      cwd: root,
+      transcript_path: main,
+      agent_id: agentId,
+      agent_type: 'fork',
+      tool_name: 'Read',
+      ...extra,
+    };
+    expect(hook(JSON.stringify(payload), io)).toBe(0);
+    return io.errors;
+  };
+  const counted = (id: number) => {
+    const carnet = openCarnet({ cwd: root, env });
+    const count = carnet.events.compactions(id);
+    carnet.close();
+    return count;
+  };
+  return { env, ids, write, run, counted };
+}
+
+test('each compaction of a subagent counts once, however many hooks read it', () => {
+  const { ids, write, run, counted } = compactingAgent();
+  write('a-plan', [boundary('u1', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+  write('a-plan', [boundary('u1', 'a-plan'), boundary('u2', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(2);
+  // A copied transcript shares uuids with its source.
+  write('a-research', [boundary('u1', 'a-research'), boundary('u2', 'a-plan')]);
+  expect(run(postToolUse, 'a-research')).toEqual([]);
+  expect(counted(ids.research!)).toBe(1);
+});
+
+test('the stop counts the compactions the tail no longer holds', () => {
+  const { ids, write, run, counted } = compactingAgent();
+  const later = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(600_000) } });
+  write('a-plan', [boundary('u1', 'a-plan'), later]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(counted(ids.plan!)).toBe(0);
+  expect(run(subagentStop, 'a-plan')).toEqual([]);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+});
+
+test('a tool call opens the database only for a boundary of its own', () => {
+  const { env, write, run } = compactingAgent();
+  // Not a database: opening it reports an error.
+  writeFileSync(databasePath(env), 'x'.repeat(4096));
+  write('a-plan', [JSON.stringify({ type: 'user', message: { content: 'compact_boundary' } })]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  write('a-plan', [boundary('u1', 'another')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(postToolUse, 'a-missing')).toEqual([]);
+  write('a-plan', [boundary('u1', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toHaveLength(1);
+});

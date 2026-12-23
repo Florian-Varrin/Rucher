@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import type { TranscriptUsage } from '@rucher/carnet';
+import type { CompactionRecord, TranscriptUsage } from '@rucher/carnet';
 import type { Mode, ThenPrimitive } from '@rucher/protocol';
 import type { Workspace } from '../workspace/locate.ts';
 import type { HarnessSessionPayload, Session } from '@rucher/carnet';
@@ -111,6 +111,8 @@ export interface HarnessHooks {
   parseSessionEndPayload(json: string): HarnessSessionEndPayload;
   parseToolPayload(json: string): HarnessToolPayload;
   subagentNames(payload: HarnessSubagentPayload): string[];
+  // The compactions in the subagent's own transcript; 'tail' only looks at its latest entries.
+  subagentCompactions(payload: HarnessSubagentPayload, read: 'tail' | 'whole'): CompactionRecord[];
   subagentInheritsContext(payload: HarnessSubagentPayload): boolean;
   rendersSystemPrompt(source: string): boolean;
   promptTitle(payload: HarnessPromptPayload): string | undefined;

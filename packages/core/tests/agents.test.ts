@@ -164,6 +164,15 @@ test('reorderQueue assigns positions to the named agents only', () => {
   ]);
 });
 
+test('compactions are counted, and never push the other events out of a read', () => {
+  const { carnet } = withSession();
+  const agent = carnet.agents.start(SESSION, { name: 'dig', task: 'Dig', kind: 'research' });
+  const compactions = Array.from({ length: 30 }, (_, i) => ({ uuid: `b${i}` }));
+  carnet.events.compacted(agent, compactions);
+  expect(carnet.events.compactions(agent.id)).toBe(30);
+  expect(carnet.events.read(SESSION, 5).map((event) => event.type)).toContain('started');
+});
+
 test('events.read returns the last N in chronological order', () => {
   const { carnet } = withSession();
   for (let index = 0; index < 5; index++)

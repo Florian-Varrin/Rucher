@@ -1015,6 +1015,19 @@ export class AgentRunners {
     }
   }
 
+  private noteCompaction(
+    carnet: Carnet,
+    live: AgentLive,
+    { id, trigger, preTokens, postTokens }: Extract<RunnerEvent, { type: 'compacted' }>,
+  ): void {
+    try {
+      const agent = carnet.agents.byId(live.id);
+      if (agent) carnet.events.compacted(agent, [{ uuid: id, trigger, preTokens, postTokens }]);
+    } catch (error) {
+      this.options.log(`agent ${live.name} compaction not counted: ${(error as Error).message}`);
+    }
+  }
+
   private endTurn(carnet: Carnet, live: AgentLive): void {
     live.goesOn = false;
     live.activity = 'idle';
@@ -1064,6 +1077,7 @@ export class AgentRunners {
           case 'compacted':
             if (event.type === 'compacted') {
               log(`agent ${live.name} compacted (${event.trigger})`);
+              this.noteCompaction(carnet, live, event);
             }
             forwardCompaction(
               emit,

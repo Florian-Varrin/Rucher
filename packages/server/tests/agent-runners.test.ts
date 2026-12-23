@@ -1328,3 +1328,42 @@ test("a Modify sent during an agent's turn holds its runner, and clients see not
   expect(await activity()).toBe('idle');
   expect(events).toEqual(['user ask first']);
 });
+
+test("an agent's compactions are counted once, across a restart and a session merge", async () => {
+  const { env, server, client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  for (const id of ['u1', 'u1', 'u2']) {
+    runner.report({ type: 'compacted', id, trigger: 'auto', preTokens: 300_000 });
+  }
+  const { session: other } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'checkout',
+    kind: 'active',
+  });
+  const counted = () => {
+    const store = openCarnetStore({ env });
+    try {
+      return store.workspace('shop').events.compactions(agent.id);
+    } finally {
+      store.close();
+    }
+  };
+  await until(() => counted() === 2, 'both compactions');
+  client.close();
+  await server.stop();
+  const store = openCarnetStore({ env });
+  try {
+    store.workspace('shop').sessions.merge(session.id, other.id);
+  } finally {
+    store.close();
+  }
+  expect(counted()).toBe(2);
+});

@@ -19,9 +19,10 @@ export const EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
   'told',
+  'compacted',
 ] as const;
 
-const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused', 'told'] as const;
+const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused', 'told', 'compacted'] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
   (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>
@@ -149,7 +150,8 @@ export function readEvents(
   { session, limit = 20, agentOnly = false, kind }: ReadEventsOptions,
 ): CarnetEvent[] {
   const filters = [
-    "AND type <> 'session.active'",
+    // Frequent, and they would push out what a short read is for.
+    "AND type NOT IN ('session.active', 'compacted')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -162,6 +164,43 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/** A compaction of an agent's conversation; `uuid` is its boundary's in the harness's transcript. */
+export interface CompactionRecord {
+  uuid: string;
+  trigger?: 'manual' | 'auto' | undefined;
+  preTokens?: number | undefined;
+  postTokens?: number | undefined;
+}
+
+// Unique per agent only: copied transcripts share uuids.
+export function logCompaction(
+  ctx: Ctx,
+  agent: { id: number; name: string; session: string },
+  compaction: CompactionRecord,
+): void {
+  const known = ctx.db
+    .prepare(
+      `SELECT 1 FROM events
+       WHERE agent_id = ? AND type = 'compacted' AND json_extract(payload, '$.uuid') = ?`,
+    )
+    .get(agent.id, compaction.uuid);
+  if (known) return;
+  const { uuid, trigger, preTokens, postTokens } = compaction;
+  logEvent(ctx, agent.session, {
+    type: 'compacted',
+    agent: agent.name,
+    agentId: agent.id,
+    payload: { uuid, trigger, preTokens, postTokens },
+  });
+}
+
+export function compactionCount(ctx: Ctx, agentId: number): number {
+  const row = ctx.db
+    .prepare(`SELECT COUNT(*) AS count FROM events WHERE agent_id = ? AND type = 'compacted'`)
+    .get(agentId) as { count: number };
+  return Number(row.count);
 }
 
 /** The last plan version an agent was sent, 0 when none. */

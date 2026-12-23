@@ -10,6 +10,7 @@ import type {
   HarnessToolPayload,
 } from '@rucher/core';
 import { transcriptTitle } from './claude-code-store.ts';
+import { claudeCompactions } from './claude-code-usage.ts';
 
 const FORK_NAME_PATTERN = /You are (?:agent|fork) `([^`]+)`/;
 const RENDERING_SOURCES = new Set(['startup', 'clear', 'compact', 'fork']);
@@ -222,6 +223,10 @@ export const claudeCodeHooks: HarnessHooks = {
       transcript && subagentPromptName(transcript),
     ];
     return [...new Set(candidates.filter((name): name is string => Boolean(name)))];
+  },
+  subagentCompactions(payload, read) {
+    const transcript = subagentTranscript(payload);
+    return transcript ? claudeCompactions(transcript, payload.agent_id, read) : [];
   },
   // `/rename` fires no hook of its own; the next prompt carries the new title.
   promptTitle(payload) {
