@@ -33,6 +33,7 @@ export const SESSION_EVENT_TYPES = [
   'session.ended',
   'session.forked',
   'session.active',
+  'session.archived',
 ] as const;
 
 export type AgentEventType = (typeof EVENT_TYPES)[number];

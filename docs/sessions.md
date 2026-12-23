@@ -36,7 +36,7 @@ The age counts only while the session is idle, in active days of the workspace (
 
 The thresholds are `sessions.age.named` and `sessions.age.tmp` in the [config](config.md). Archiving never deletes the journal.
 
-The journal also records the life of each session: `session.started`, `session.resumed` and `session.forked`, written by the `SessionStart` hook.
+The journal also records the life of each session: `session.started`, `session.resumed` and `session.forked`, written by the `SessionStart` hook, and `session.archived` when it is archived by hand.
 
 The **default session** of a workspace is the most recently active one that is not archived. Every `rucher` command without `--session` uses it. Wherever a session is expected, you can give its name, its full id, or the start of its id as shown by `rucher sessions --all` (at least 4 characters, and unique).
 
@@ -158,7 +158,7 @@ Claude Code keeps a session's system prompt until the conversation is compacted,
 
 ## Archive it
 
-Ask Claude to archive a session (`session_archive`, by name, id or id prefix), or run `rucher sessions archive <session>`. Only an idle session can be archived (`SESSION_NOT_IDLE` otherwise); the main may archive its own session, its running turn does not count. The session becomes `archived`: its open agents are closed, it leaves the lists and the default choice, its journal stays, and the agent branches and worktrees that were shipped are removed as `rucher sessions clean` does (unshipped ones are kept and listed). `--purge` also deletes the conversation transcript Claude Code keeps for it, and prints each deleted path; without `--purge` nothing is deleted.
+Ask Claude to archive a session (`session_archive`, by name, id or id prefix), or run `rucher sessions archive <session>`. Only an idle session can be archived (`SESSION_NOT_IDLE` otherwise); the main may archive its own session, its running turn does not count. The session becomes `archived`: its open agents are closed, it leaves the lists and the default choice, its journal stays, and the agent branches and worktrees that were shipped are removed as `rucher sessions clean` does (unshipped ones are kept and listed). `--purge` also deletes the conversation transcripts Claude Code keeps for it and for the agents the server ran for it, and prints each deleted path; without `--purge` nothing is deleted.
 
 ## Repair a split session
 
@@ -182,7 +182,7 @@ rucher sessions move shop-auth --to shop --merge     # when shop already has the
 
 ## Housekeeping
 
-Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, and archived sessions with no agent events. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. A kept session forked from a purged one stays, without a parent. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
+Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, archived temp sessions with no agent events, and named sessions archived by hand (`rucher sessions archive`, `session_archive`, a client) with no agent events. A named session archived by age, by the sweep or by `rucher sessions clean`, is never deleted, nor is one archived with its workspace or before the journal recorded archives by hand. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. A kept session forked from a purged one stays, without a parent. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
 
 Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age (never one whose process still runs): it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
 

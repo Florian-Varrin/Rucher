@@ -532,22 +532,33 @@ export class Carnet {
       this.write(() => adoptTitle(this.ctx, id, title)),
     list: (options?: ListSessionsOptions) => listSessions(this.ctx, options),
     // Purge also deletes the session's transcript files and their search rows.
+    // The journal tells an archive by hand from one by age: only the first may be purged later.
     drop: (
       id: string,
-      options: { purge?: boolean | undefined; overlay?: ActivityOverlay | undefined } = {},
+      options: {
+        purge?: boolean | undefined;
+        byHand?: boolean | undefined;
+        overlay?: ActivityOverlay | undefined;
+      } = {},
     ) =>
       this.write(() => {
         const session = dropSession(this.ctx, id, options.overlay);
+        if (options.byHand) logEvent(this.ctx, id, { type: 'session.archived' });
+        // Before the release: an agent's sandbox path locates its conversation.
+        const transcripts = options.purge ? this.sessions.purgeTranscripts(id) : [];
         this.releaseClosedSandboxes(id);
-        if (!options.purge) return { ...session, transcripts: [] };
-        return { ...session, transcripts: this.sessions.purgeTranscripts(id) };
+        return { ...session, transcripts };
       }),
-    // Deletes the transcript files of a session and its conversation from the search index.
+    // Deletes the transcript files of a session and its agents, and its conversation from the
+    // search index.
     purgeTranscripts: (id: string): string[] =>
       this.write(() => {
         const session = requireSession(this.ctx, id);
         forgetTranscript(this.ctx, id);
-        const transcripts = sessionFiles(session)?.transcriptFiles(session, this.env) ?? [];
+        const transcripts = [
+          ...(sessionFiles(session)?.transcriptFiles(session, this.env) ?? []),
+          ...this.agentTranscripts(session),
+        ];
         for (const file of transcripts) rmSync(file, { recursive: true, force: true });
         return transcripts;
       }),
@@ -666,6 +677,21 @@ export class Carnet {
   // A thread opened before the turn ended is still open once the pending end is published.
   private publishedEnd(agent: Agent | undefined): Agent | undefined {
     return agent && (syncDiscussionStatus(this, agent.id) ?? agent);
+  }
+
+  private agentTranscripts(session: Session): string[] {
+    const files = sessionFiles(session);
+    if (!files) return [];
+    const found = listAgents(this.ctx, session.id, { includeClosed: true }).flatMap((agent) => {
+      const ref = agent.harnessRef;
+      // Anything but a plain id could resolve to a folder shared with other conversations.
+      if (!ref || !/^[\w-]+$/.test(ref)) return [];
+      // A promoted agent may have talked in the run directory before it had a worktree.
+      return [agent.worktree, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
+        cwd ? files.transcriptFiles({ ...session, id: ref, cwd }, this.env) : [],
+      );
+    });
+    return [...new Set(found)];
   }
 
   private releaseSandbox(agent: Agent): ClosedAgent {

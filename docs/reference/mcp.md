@@ -81,7 +81,7 @@ A server session also offers these:
 | activity | `running`, `waiting`, `idle`            | computed: the main or an agent works, something waits on the supervisor, or neither          |
 | age      | `recent`, `past`, `dormant`, `archived` | computed while idle, in active days of the workspace; `archived` = closed, cannot be resumed |
 
-Session lifecycle events in the journal: `session.started`, `session.resumed`, `session.forked` (written by the `SessionStart` hook), `session.ended`. `log_event` only accepts agent events, without `plan_sent` and `plan_refused`, which Rucher alone writes.
+Session lifecycle events in the journal: `session.started`, `session.resumed`, `session.forked` (written by the `SessionStart` hook), `session.ended`, `session.archived` (archived by hand). `log_event` only accepts agent events, without `plan_sent` and `plan_refused`, which Rucher alone writes.
 
 ## Agent statuses
 

@@ -103,7 +103,9 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     ctx.db.prepare('UPDATE launch_proposals SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
-      ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
+      ctx.db
+        .prepare("UPDATE events SET session = ? WHERE session = ? AND type != 'session.archived'")
+        .run(intoId, fromId).changes,
     );
     const intoHasTable =
       ctx.db.prepare('SELECT 1 FROM table_items WHERE session = ?').get(intoId) !== undefined;

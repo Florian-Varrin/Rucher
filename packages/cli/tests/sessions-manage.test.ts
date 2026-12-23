@@ -94,6 +94,62 @@ test('archive archives, and only --purge deletes the transcript', () => {
   expect(io.output.join('')).toContain(`deleted ${join(project, 'a1.jsonl')}`);
 });
 
+test('archive --purge deletes the conversations of its own agents only', () => {
+  const { root, carnet, session } = shop();
+  const config = tempDirectory('claude-config-');
+  const project = (cwd: string) => join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  const conversation = (cwd: string, id: string): string => {
+    mkdirSync(join(project(cwd), id), { recursive: true });
+    writeFileSync(join(project(cwd), `${id}.jsonl`), '{}\n');
+    return join(project(cwd), `${id}.jsonl`);
+  };
+  const removed = join(root, 'worktrees', 'removed');
+  const sandbox = join(root, 'worktrees', 'sandbox');
+  const owner = new Carnet(carnet.db, carnet.workspace, { env: { CLAUDE_CONFIG_DIR: config } });
+  const agent = (owning: string, name: string, ref: string | null, place = {}) => {
+    const { id } = owner.agents.start(owning, { name, task: 't', kind: 'plan' });
+    owner.agents.setHarnessRef(id, ref);
+    for (const [column, path] of Object.entries(place)) {
+      owner.db.prepare(`UPDATE agents SET ${column} = ? WHERE id = ?`).run(path as string, id);
+    }
+  };
+  session('a1', 'active', 'shop-auth');
+  session('b1', 'active', 'shop-cart');
+  agent('a1', 'cart', 'ref-worktree', { worktree: removed });
+  agent('a1', 'trial', 'ref-sandbox', { sandbox });
+  agent('a1', 'notes', 'ref-run');
+  agent('a1', 'subagent', null);
+  agent('a1', 'empty', '');
+  agent('a1', 'dots', '..');
+  agent('b1', 'other', 'ref-other');
+  const own = [
+    conversation(root, 'a1'),
+    conversation(removed, 'ref-worktree'),
+    conversation(sandbox, 'ref-sandbox'),
+    conversation(root, 'ref-run'),
+  ];
+  const kept = [
+    conversation(root, 'b1'),
+    conversation(root, 'ref-other'),
+    conversation(root, 'unknown'),
+    conversation(removed, 'unknown'),
+  ];
+  owner.db.prepare("UPDATE agents SET status = 'closed'").run();
+  owner.sessions.end('a1');
+
+  const io = makeIo();
+  sessionsArchive(owner, 'shop-auth', io, { purge: true });
+  for (const file of own) {
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(file.replace(/\.jsonl$/, ''))).toBe(false);
+    expect(io.output.join('')).toContain(`deleted ${file}\n`);
+  }
+  for (const file of kept) {
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(file.replace(/\.jsonl$/, ''))).toBe(true);
+  }
+});
+
 // Each call is one more active day of the workspace.
 function passDays(carnet: Carnet, clock: { time: number }, holder: string, days: number): void {
   for (let day = 0; day < days; day++) {
