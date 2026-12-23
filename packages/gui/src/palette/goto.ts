@@ -1,3 +1,4 @@
+import { fuzzy } from '../shell/fuzzy.ts';
 import type { TreeSession, TreeWorkspace } from '../tree/tree.ts';
 import { agentRecent, sessionRecent } from './recents.ts';
 
@@ -84,7 +85,8 @@ export function gotoRows(from: GotoSources): GotoRow[] {
   return [...sessions, ...jobs, ...agents, ...places];
 }
 
-// Every word typed is in the row. The name itself ranks first, then its start, then a word's.
+// Every word typed is in the row. The name itself ranks first, then its start, then a word's, then
+// the names that only have the letters.
 export function matchGoto(query: string, rows: readonly GotoRow[]): GotoRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const rank = (row: GotoRow): number => {
@@ -96,9 +98,11 @@ export function matchGoto(query: string, rows: readonly GotoRow[]): GotoRow[] {
     if (label.startsWith(first)) return 1;
     return label.split(/[\s/_-]+/).some((part) => part.startsWith(first)) ? 2 : 3;
   };
-  return rows
-    .map((row) => ({ row, rank: rank(row) }))
+  const ranks = rows.map((row) => ({ row, rank: rank(row) }));
+  const others = ranks.filter((item) => item.rank < 0).map((item) => item.row);
+  return ranks
     .filter((item) => item.rank >= 0)
     .sort((a, b) => a.rank - b.rank)
-    .map((item) => item.row);
+    .map((item) => item.row)
+    .concat(fuzzy(others, (row) => row.label, query));
 }

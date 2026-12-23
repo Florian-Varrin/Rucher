@@ -1,4 +1,5 @@
 import { type Command, keysOf } from './commands.ts';
+import { fuzzy } from './fuzzy.ts';
 
 export interface Value {
   // What is written in the line.
@@ -283,4 +284,24 @@ export function matchActions<Host>(
   }
   const action = own.find((item) => item.name === name);
   return action ? valueRows(action, fullName(action), args, host) : [];
+}
+
+// Then the actions that only have the letters typed. Not for the message field, where a first row
+// found this way would take Enter from a command of the harness.
+export function matchActionsLoosely<Host>(
+  text: string,
+  commands: readonly Command<Host>[],
+  host: Host,
+): ActionRow<Host>[] | Promise<ActionRow<Host>[]> {
+  const rows = matchActions(text, commands, host);
+  const named = parseAction(text, commands);
+  if (!Array.isArray(rows) || named?.type === 'action') return rows;
+  const listed = new Set(rows.map((row) => row.action));
+  const others = actionsOf(commands).filter(
+    (action) =>
+      available(action, host) &&
+      !listed.has(action) &&
+      (!named || action.namespace === named.namespace),
+  );
+  return rows.concat(fuzzy(others, fullName, text).map(actionRow));
 }
