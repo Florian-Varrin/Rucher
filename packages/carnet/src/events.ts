@@ -179,6 +179,8 @@ export interface CompactionRecord {
   trigger?: 'manual' | 'auto' | undefined;
   preTokens?: number | undefined;
   postTokens?: number | undefined;
+  // When the harness compacted, which may be well before it is recorded.
+  at?: string | undefined;
 }
 
 // Unique per agent only: copied transcripts share uuids.
@@ -194,12 +196,12 @@ export function logCompaction(
     )
     .get(agent.id, compaction.uuid);
   if (known) return;
-  const { uuid, trigger, preTokens, postTokens } = compaction;
+  const { uuid, trigger, preTokens, postTokens, at } = compaction;
   logEvent(ctx, agent.session, {
     type: 'compacted',
     agent: agent.name,
     agentId: agent.id,
-    payload: { uuid, trigger, preTokens, postTokens },
+    payload: { uuid, trigger, preTokens, postTokens, at },
   });
 }
 
@@ -210,9 +212,13 @@ export function compactionCount(ctx: Ctx, agentId: number): number {
   return Number(row.count);
 }
 
+// A compaction recorded late may be older than the warning: its own time tells.
 const WARNINGS_SINCE_COMPACTION = `FROM events AS warning
-  WHERE warning.type = 'context_warned' AND warning.id > COALESCE(
-    (SELECT MAX(id) FROM events WHERE agent_id = warning.agent_id AND type = 'compacted'), 0)`;
+  WHERE warning.type = 'context_warned' AND NOT EXISTS (
+    SELECT 1 FROM events AS compaction
+    WHERE compaction.agent_id = warning.agent_id AND compaction.type = 'compacted'
+      AND compaction.id > warning.id
+      AND COALESCE(json_extract(compaction.payload, '$.at') > warning.at, 1))`;
 
 // False when the agent was already warned since its last compaction.
 export function logContextWarning(

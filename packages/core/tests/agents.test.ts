@@ -207,6 +207,8 @@ test('the context hint shows on a running agent warned since its last compaction
   const hints = () =>
     carnet.agents.list(SESSION).map((agent) => carnet.status.agent(agent).contextHint);
   carnet.events.contextWarned(dig);
+  const early = '2000-01-01T00:00:00.000Z';
+  carnet.events.compacted(dig, [{ uuid: 'recorded-late', at: early }]);
   expect(hints()).toEqual([expect.stringMatching(/^Context nearly full/), null]);
   carnet.events.compacted(dig, [{ uuid: 'a' }]);
   expect(hints()).toEqual([null, null]);

@@ -35,6 +35,7 @@ export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export { compactionReminder, contextWarning } from './notes.ts';
 export {
   contextSettings,
+  pastCompactAbove,
   permissionModeSetting,
   locateAgent,
   nextAgent,
@@ -189,6 +190,7 @@ export {
   type HarnessSubagentPayload,
   type ProjectRelocation,
   type RelocatedFolder,
+  type SubagentTail,
   type TranscriptChunk,
   type TranscriptSlice,
   type TranscriptUsage,

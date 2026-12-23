@@ -4,6 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import { Carnet, eventUsage, formatUsage, MEMORY_DB, openDatabase } from '../src/index.ts';
 import {
   claudeCompactions,
+  claudeSubagentTail,
   claudeLastContext,
   claudeTranscriptUsage,
 } from '../../harness-claude-code/src/index.ts';
@@ -83,9 +84,9 @@ test('compactions are those of the agent itself, with what its boundary says', (
     { uuid: 'u1', trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
     { uuid: 'u2' },
   ];
-  expect(claudeCompactions(path, 'a1', 'tail')).toEqual(expected);
-  expect(claudeCompactions(path, 'a1', 'whole')).toEqual(expected);
-  expect(claudeCompactions(join(tempDirectory(), 'none.jsonl'), 'a1', 'tail')).toEqual([]);
+  expect(claudeSubagentTail(path, 'a1').compactions).toEqual(expected);
+  expect(claudeCompactions(path, 'a1')).toEqual(expected);
+  expect(claudeCompactions(join(tempDirectory(), 'none.jsonl'), 'a1')).toEqual([]);
 });
 
 test('the stop of a paired agent records its token use on the finished event', () => {

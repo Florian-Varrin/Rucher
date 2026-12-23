@@ -489,7 +489,8 @@ test('a stop of a fork that is not running, or not a fork, is never blocked', ()
 });
 
 function subagentsAtWork() {
-  const { root, env } = workspace();
+  const { root, env: base } = workspace();
+  const env: NodeJS.ProcessEnv = { ...base };
   const carnet = openCarnet({ cwd: root, env });
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
   const ids = Object.fromEntries(
@@ -635,8 +636,12 @@ function compactingAgent() {
   mkdirSync(directory, { recursive: true });
   const write = (agentId: string, lines: string[]) =>
     writeFileSync(join(directory, `agent-${agentId}.jsonl`), `${lines.join('\n')}\n`);
-  const run = (hook: typeof postToolUse, agentId: string, extra: object = {}) => {
-    const io = makeIo({ env });
+  const run = (
+    hook: typeof postToolUse,
+    agentId: string,
+    extra: object = {},
+    io = makeIo({ env }),
+  ) => {
     const payload = {
       session_id: SESSION,
       cwd: root,
@@ -696,4 +701,134 @@ test('a tool call opens the database only for a boundary of its own', () => {
   expect(run(postToolUse, 'a-missing')).toEqual([]);
   write('a-plan', [boundary('u1', 'a-plan')]);
   expect(run(postToolUse, 'a-plan')).toHaveLength(1);
+});
+
+const WARNING = 'Your context is close to being compacted.';
+
+// With a 100k window the estimate is 67k, and the default share of it 53.6k.
+function nearlyFull(settings: Record<string, unknown> = {}) {
+  const { env, ids, write, run, counted } = compactingAgent();
+  env.CLAUDE_CONFIG_DIR = tempDirectory('claude-');
+  writeFileSync(
+    join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
+    JSON.stringify({ autoCompactWindow: 100_000, ...settings }),
+  );
+  const used = (tokens: number) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { id: `m${tokens}`, usage: { input_tokens: tokens } },
+    });
+  const context_window = { context_window_size: 1_000_000 };
+  const call = (agentId: string, extra: object = {}) => {
+    const io = makeIo({ env });
+    const errors = run(postToolUse, agentId, { context_window, ...extra }, io);
+    expect(errors).toEqual([]);
+    return io.output.length
+      ? (JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string)
+      : undefined;
+  };
+  const warnings = (id: number) => {
+    const database = new DatabaseSync(databasePath(env));
+    const row = database
+      .prepare(`SELECT COUNT(*) AS n FROM events WHERE agent_id = ? AND type = 'context_warned'`)
+      .get(id) as { n: number };
+    database.close();
+    return row.n;
+  };
+  return { env, ids, write, run, counted, used, call, warnings };
+}
+
+const compactedAt = (uuid: string, agentId: string, at: number) =>
+  JSON.stringify({ ...JSON.parse(boundary(uuid, agentId)), timestamp: new Date(at).toISOString() });
+
+test('a terminal agent past the estimate is warned once, and again after a compaction', () => {
+  const { ids, write, used, call, warnings } = nearlyFull();
+  write('a-plan', [used(53_000)]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000)]);
+  expect(call('a-plan')).toContain(`${WARNING} Bring your notes in `);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(1);
+  const compaction = compactedAt('u1', 'a-plan', Date.now() + 1);
+  write('a-plan', [used(60_000), compaction]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(60_000), compaction, used(55_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(2);
+});
+
+test('a compaction recorded late does not arm the warning again', () => {
+  const { ids, write, run, counted, used, call, warnings } = nearlyFull();
+  const early = compactedAt('u1', 'a-plan', Date.now() - 60_000);
+  const later = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(600_000) } });
+  write('a-plan', [early, later, used(54_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  expect(counted(ids.plan!)).toBe(0);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(1);
+});
+
+test('a RUCHER_WS that names no workspace costs neither the count nor the warning', () => {
+  const { env, ids, write, counted, used, call } = nearlyFull();
+  env.RUCHER_WS = 'renamed';
+  write('a-plan', [boundary('u1', 'a-plan'), used(54_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  delete env.RUCHER_WS;
+  expect(counted(ids.plan!)).toBe(1);
+});
+
+test('a worktree agent is told nothing, but its warning is recorded', () => {
+  const { ids, write, used, call, warnings } = nearlyFull();
+  write('a-implement', [used(54_000)]);
+  expect(call('a-implement')).toBeUndefined();
+  expect(warnings(ids.implement!)).toBe(1);
+});
+
+test('no warning without a window, without auto-compaction, or for an agent that handed in', () => {
+  const { env, ids, write, used, call, warnings } = nearlyFull();
+  write('a-plan', [used(999_000)]);
+  expect(call('a-plan', { context_window: undefined })).toBeUndefined();
+  env.DISABLE_AUTO_COMPACT = '1';
+  expect(call('a-plan')).toBeUndefined();
+  delete env.DISABLE_AUTO_COMPACT;
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR!, '.claude.json'), '{"autoCompactEnabled":false}');
+  expect(call('a-plan')).toBeUndefined();
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR!, '.claude.json'), '{}');
+  const carnet = openCarnet({ env, workspace: 'shop' });
+  carnet.agents.finish(SESSION, 'map', {
+    reportPath: join(tempDirectory('report-'), 'map.md'),
+    hasQuestions: false,
+  });
+  carnet.close();
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(0);
+});
+
+test('a tool call below the estimate never opens the database', () => {
+  const { env, write, used, call, run } = nearlyFull();
+  writeFileSync(databasePath(env), 'x'.repeat(4096));
+  write('a-plan', [used(53_000)]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000)]);
+  expect(run(postToolUse, 'a-plan', { context_window: { context_window_size: 1e6 } })).toHaveLength(
+    1,
+  );
+});
+
+test("the window saved for the transcript's model moves the estimate", () => {
+  const { write, call } = nearlyFull({
+    modelSettings: { 'claude-haiku-5-5': { autoCompactWindow: 200_000 } },
+  });
+  const used = (tokens: number, model: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { id: `m${tokens}`, model, usage: { input_tokens: tokens } },
+    });
+  write('a-plan', [used(54_000, 'claude-haiku-5-5-20260101')]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000, 'claude-opus-5-5')]);
+  expect(call('a-plan')).toContain(WARNING);
 });

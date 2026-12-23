@@ -8,6 +8,7 @@ import {
   permissionModeSetting,
   type PermissionVerdict,
   type ServerToolCall,
+  pastCompactAbove,
 } from '@rucher/core';
 import type {
   ContextGauge,
@@ -215,18 +216,16 @@ export class Permissions {
   }
 }
 
-const DEFAULT_COMPACT_ABOVE = 80;
-
 /** Compaction is suggested past compactAbove % of the harness's threshold. */
 export function gaugeView(gauge: ContextGauge, compactAbove?: number): ContextGaugeView {
-  const share = compactAbove ?? DEFAULT_COMPACT_ABOVE;
   return {
     tokens: gauge.tokens,
     ...(gauge.compactAt === undefined ? {} : { compactAt: gauge.compactAt }),
     ...(gauge.window === undefined ? {} : { window: gauge.window }),
     autoCompact: gauge.autoCompact,
     compactSuggested:
-      gauge.compactAt !== undefined && gauge.tokens > (gauge.compactAt * share) / 100,
+      gauge.compactAt !== undefined &&
+      pastCompactAbove(gauge.tokens, gauge.compactAt, compactAbove),
   };
 }
 
