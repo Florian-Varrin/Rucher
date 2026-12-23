@@ -26,6 +26,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Agents and reports
 
+- **Releasing an agent's sandbox erases its path from Carnet** (`releaseSandbox`, `core/src/carnet.ts`), the only way to locate that agent's conversation, which Claude Code files under its cwd: read the transcript paths (`purgeTranscripts`) before a release.
 - **A name lookup returns the open agent, else the latest closed one**: closed agents keep their history under a reused name, so every write goes by agent id.
 - **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole (`findGitTrees` in `@rucher/system`) and run `git worktree repair` from the new path.
 - **Reference paths are stored in the run directory's own form** (`reference_docs.path`, `references.ts`). A real path under that directory is mapped back to it. The rename also rewrites `realpath` of the old run directory when that differs, so a row stored before the mapping, or resolved from a physical cwd, still moves.
@@ -55,7 +56,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Plugin skill names follow their folder under `skills/`**, read one level deep (`skills/start` gives `rucher:start`).
 - **Hook payloads carry the run, an Agent call ignores part of it**: SessionStart may carry `model`; PreToolUse, PostToolUse and the stop hooks carry `effort.level`, the caller's (a subagent's in its own calls). An Agent call's `model` and `effort` are ignored for `subagent_type: fork`, which runs at the main's.
 - **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
-- **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
+- **MCP server `instructions` are cut at 4096 characters** (tested in `packages/render` and `packages/mcp`).
 - **The MCP tool definitions are capped at 17,000 bytes** in interactive mode and **29,000 bytes** in server mode (`mcp-budget.test.ts`) and sit just under those caps: a longer tool description needs a trim elsewhere. Server mode adds the launch tools (`agent_create`, `launch_prepare`, `launch_propose`).
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
 - **An interactive MCP call carries no caller identity**: a fork and the main are the same to a tool; tell them apart by the call's own semantics (a progress `agent_update` with `running` is a fork's).

@@ -158,7 +158,7 @@ Claude Code keeps a session's system prompt until the conversation is compacted,
 
 ## Archive it
 
-Ask Claude to archive a session (`session_archive`, by name, id or id prefix), or run `rucher sessions archive <session>`. Only an idle session can be archived (`SESSION_NOT_IDLE` otherwise); the main may archive its own session, its running turn does not count. The session becomes `archived`: its open agents are closed, it leaves the lists and the default choice, its journal stays, and the agent branches and worktrees that were shipped are removed as `rucher sessions clean` does (unshipped ones are kept and listed). `--purge` also deletes the conversation transcripts Claude Code keeps for it and for the agents the server ran for it, and prints each deleted path; without `--purge` nothing is deleted.
+Ask Claude to archive a session (`session_archive`, by name, id or id prefix), or run `rucher sessions archive <session>`. Only an idle session can be archived (`SESSION_NOT_IDLE` otherwise); the main may archive its own session, its running turn does not count. The session becomes `archived`: its open agents are closed, it leaves the lists and the default choice, its journal stays, and the agent branches and worktrees that were shipped are removed as `rucher sessions clean` does (unshipped ones are kept and listed). `--purge` also deletes the conversation transcripts Claude Code keeps for it and for the agents the server ran for it, and prints each deleted path (those of read-only agents closed before the archive stay on disk); without `--purge` nothing is deleted.
 
 ## Repair a split session
 
