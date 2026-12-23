@@ -181,6 +181,8 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
     hookSpecificOutput: { additionalContext: 'digest' },
   });
+  const subagent = { ...compact, agent_id: 'a1', agent_type: 'Explore' };
+  expect(await start(subagent as unknown as HookInput, undefined, { signal })).toEqual({});
 });
 
 const NO_HOOKS = {

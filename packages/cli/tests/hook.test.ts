@@ -487,3 +487,127 @@ test('a stop of a fork that is not running, or not a fork, is never blocked', ()
   subagentStop(event('SubagentStop', 'stranger'), io);
   expect(io.output).toHaveLength(before);
 });
+
+function subagentsAtWork() {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  const ids = Object.fromEntries(
+    (
+      [
+        ['map', 'plan'],
+        ['fix', 'implement'],
+      ] as const
+    ).map(([name, kind]) => {
+      const { id } = carnet.agents.start(SESSION, { name, task: 't', kind });
+      carnet.agents.pairSubagent(SESSION, `a-${kind}`, [name], 'fork');
+      return [kind, id];
+    }),
+  );
+  carnet.close();
+  const notes = join(root, 'notes', `map-${ids.plan}.md`);
+  const start = (
+    agentId: string | undefined,
+    source = 'compact',
+    extra: Record<string, unknown> = {},
+  ) => {
+    const io = makeIo({ env });
+    const payload = {
+      session_id: SESSION,
+      cwd: root,
+      source,
+      ...(agentId ? { agent_id: agentId, agent_type: 'fork' } : {}),
+      ...extra,
+    };
+    expect(sessionStart(JSON.stringify(payload), io)).toBe(0);
+    expect(io.errors).toEqual([]);
+    return io.output.length
+      ? (JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string)
+      : undefined;
+  };
+  return { root, env, ids, notes, start };
+}
+
+test('a compacted subagent is told what to reread, never the main digest', () => {
+  const { notes, ids, root, start } = subagentsAtWork();
+  expect(start('a-plan')).toBe(
+    `Your context was just compacted, so details may be missing. You have no notes: start \`${notes}\` now with what you still know, and recheck in the code any reference you can no longer vouch for.`,
+  );
+  mkdirSync(dirname(notes), { recursive: true });
+  writeFileSync(notes, 'finding\n');
+  expect(start('a-plan')).toBe(
+    `Your context was just compacted, so details may be missing. Before going on, reread your notes in \`${notes}\`, then recheck in the code any reference you can no longer vouch for.`,
+  );
+  expect(start('a-implement')).toBe(
+    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` and your diff, then recheck in the code any reference you can no longer vouch for.',
+  );
+  const kept = join(root, 'notes', `fix-${ids.implement}.md`);
+  writeFileSync(kept, 'from the plan\n');
+  expect(start('a-implement')).toContain(
+    `with \`agent_brief\`, your notes in \`${kept}\` and your diff`,
+  );
+  const main = start(undefined);
+  expect(main).toContain('Agents: 2 running');
+  expect(main).not.toContain('just compacted');
+});
+
+test('a subagent session start never runs the main one', () => {
+  const { root, env, start } = subagentsAtWork();
+  const state = () => {
+    const carnet = openCarnet({ cwd: root, env });
+    const read = {
+      session: carnet.sessions.get(SESSION),
+      events: carnet.events.read(SESSION, 50),
+    };
+    carnet.close();
+    return read;
+  };
+  const before = state();
+  expect(start('a-helper')).toBeUndefined();
+  expect(start('a-plan', 'startup')).toBeUndefined();
+  expect(start('a-plan', 'resume')).toBeUndefined();
+  expect(state()).toEqual(before);
+});
+
+test('the stop of the compaction summarizer is ignored', () => {
+  const { root, env } = subagentsAtWork();
+  const agents = () => {
+    const carnet = openCarnet({ cwd: root, env });
+    const listed = carnet.agents.list(SESSION);
+    carnet.close();
+    return listed;
+  };
+  const before = agents();
+  const io = makeIo({ env });
+  const payload = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'a-summarizer',
+    agent_type: '',
+    agent_transcript_path: join(root, 'missing', 'agent-a-summarizer.jsonl'),
+    last_assistant_message: 'Summary of the conversation',
+    stop_hook_active: false,
+  });
+  expect(subagentStop(payload, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
+  expect(agents()).toEqual(before);
+});
+
+test('a helper named like an agent gets nothing and leaves its pairing', () => {
+  const { root, env, start } = subagentsAtWork();
+  const transcript = subagentMetadata('a-helper', 'map');
+  const helper = { agent_type: 'general-purpose', transcript_path: transcript };
+  expect(start('a-helper', 'compact', helper)).toBeUndefined();
+  const carnet = openCarnet({ cwd: root, env });
+  expect(carnet.agents.get(SESSION, 'map')?.harnessAgentId).toBe('a-plan');
+  carnet.close();
+});
+
+test('a closed agent gets no reread line', () => {
+  const { root, env, start } = subagentsAtWork();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.drop(SESSION, 'map');
+  carnet.close();
+  expect(start('a-plan')).toBeUndefined();
+});

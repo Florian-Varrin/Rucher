@@ -32,6 +32,7 @@ export {
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
+export { compactionReminder } from './notes.ts';
 export {
   contextSettings,
   permissionModeSetting,
@@ -240,7 +241,12 @@ export {
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
-export { PAIRING_WINDOW_MILLISECONDS, STOP_NUDGE, STOPPED_NOTE } from './subagents.ts';
+export {
+  PAIRING_WINDOW_MILLISECONDS,
+  pairsByFallback,
+  STOP_NUDGE,
+  STOPPED_NOTE,
+} from './subagents.ts';
 export {
   type AgentEffect,
   agentCallContext,

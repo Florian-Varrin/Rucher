@@ -36,7 +36,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Forks ignore a model override** and always run on the session's model; a per-launch model only applies to cold agents.
 - **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
 - **Subagents share the main's working directory**: a cold implement agent reaches its worktree by absolute paths and `cd <worktree> &&`, as a fork does; the guard checks writes against the agent's worktree, not the cwd.
-- **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
+- **A fork's Write outside its scratchpad opens a permission prompt unless an allow rule covers the folder.** With an `Edit(//<absolute folder>/**)` rule, forks and cold agents write there, report files included (live, Claude Code 2.1.357, permission mode `default`, 2026-12-23). Terminal agents' reports are still written in the scratchpad and copied by `agent_done`.
 - **The `git commit` guard judges the command, not the repo**: it also blocks a commit in a throwaway repo. Make test repos with `git clone` of an existing one, or give a brief that needs no commit.
 - **A flag kept on the agent row across a server restart** (`deferred`) is cleared on every other path: close, `closeSession`, `stopRunningAgents` with any other note.
 - **A reboot clears `/tmp`**, scratchpads and any worktree there: Rucher puts agent worktrees under `<run directory>/worktrees/<session>/`, never in `/tmp`.
@@ -48,6 +48,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
+- **A subagent's compaction fires that SessionStart too**, with its `agent_id` and `agent_type`; `session_id` and `transcript_path` stay the main's, so `agent_id` is the only safe test. `PreCompact` and `PostCompact` carry the same identity (live, Claude Code 2.1.357, 2026-12-23).
+- **Each subagent compaction also fires a `SubagentStop`** with an unknown `agent_id`, an empty `agent_type` and the summary as last message: never count, pair or end an agent on it (same check).
 - **Claude Code writes a transcript only at the first message**: a session closed before it has a Carnet row but nothing to resume.
 - **Continuing a conversation under a new id** writes `continued-in` in the old transcript and `derived-from` in the new; Carnet merges the parent into the new id.
 - **PreToolUse cannot tell the main agent from a subagent by matcher**; inside subagents the payload carries `agent_id` and `agent_type`, which find the Carnet agent through `host_agent_id`.

@@ -2,6 +2,7 @@ export { editorCommand, openInEditor } from './editor.ts';
 export { readFile, removeFile, writeFileAtomic } from './files.ts';
 export {
   expandHome,
+  isPlainFile,
   plainFileOrAbsent,
   realPath,
   removeInside,

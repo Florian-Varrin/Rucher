@@ -1,5 +1,7 @@
-import type { Agent } from '@rucher/carnet';
+import { type Agent, agentAccess } from '@rucher/carnet';
+import { compactionText } from '@rucher/render';
 import {
+  isPlainFile,
   notesDirectory,
   notesPath,
   plainFileOrAbsent,
@@ -15,4 +17,15 @@ export function agentNotes(
 ): string | undefined {
   const path = notesPath(workspace, agent.name, agent.id);
   return dirname(path) === notesDirectory(workspace) && plainFileOrAbsent(path) ? path : undefined;
+}
+
+/** What an agent whose context was compacted rereads before going on. */
+export function compactionReminder(workspace: RunDirectoryOwner | null, agent: Agent): string {
+  const path = workspace ? agentNotes(workspace, agent) : undefined;
+  return compactionText({
+    path,
+    written: path !== undefined && isPlainFile(path),
+    keepsNotes: agentAccess(agent) === 'read-only',
+    promoted: agent.promotedFrom !== null,
+  });
 }

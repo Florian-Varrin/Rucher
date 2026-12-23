@@ -20,6 +20,14 @@ export function plainFileOrAbsent(path: string): boolean {
   }
 }
 
+export function isPlainFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function expandHome(path: string, env: NodeJS.ProcessEnv = process.env): string {
   if (path !== '~' && !path.startsWith('~/')) return path;
   return join(env.HOME || homedir(), path.slice(1));

@@ -325,7 +325,8 @@ export function sessionOptions(
     return verdict === undefined ? {} : deny(verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'SessionStart') return {};
+    // A subagent's start or compaction is not the conversation's.
+    if (input.hook_event_name !== 'SessionStart' || input.agent_id !== undefined) return {};
     const context = harness.hooks.sessionStart(session, input.source, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }

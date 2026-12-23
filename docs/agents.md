@@ -154,6 +154,8 @@ Each agent writes its report in its scratchpad, and `agent_done` copies it to `<
 
 A read-only agent of a workspace (plan, research, review, free by default, custom kinds alike) also keeps working notes, in `<run directory>/notes/<name>-<id>.md`, named in the `## Notes` section of its brief. They hold what would be lost to a compaction: findings, decisions, rejected options, open questions and what is left to do. It is the one file, besides its report, that the guard lets such an agent write, and no agent may write another's. A worktree agent is told of none, but one promoted in place keeps the notes it had.
 
+After a compaction, manual or automatic, an agent is told what to reread before it goes on: a read-only agent its notes, or to start them when it has none yet (and its brief too once promoted, or its brief alone when it has no usable notes path); a worktree agent its brief and its diff, plus its notes when it kept some. In a terminal session the plugin's `SessionStart` hook says it inside the subagent, and never gives it the main's digest; a helper subagent, one with no agent row and a closed agent get nothing. On the [Rucher server](server.md) the server says it in the agent's own conversation.
+
 ## The guard
 
 A `PreToolUse` hook enforces each agent's `access`, read from the definition kept on it, on its own tool calls. With a list of accesses, the first applies, and `worktree` when the agent started with a worktree:

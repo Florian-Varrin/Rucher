@@ -35,6 +35,27 @@ export function notesRule(path: string): string {
   return `Keep working notes in \`${path}\`, with Write, not the shell. Add to them at each real finding or decision, not every turn: findings with file:line, decisions and why, rejected options and why, open questions, what is left to do. Keep them short: they are for you after a compaction, not a second report.`;
 }
 
+export function compactionText(agent: {
+  path: string | undefined;
+  written: boolean;
+  keepsNotes: boolean;
+  promoted: boolean;
+}): string {
+  const { path, written, keepsNotes, promoted } = agent;
+  const lost = 'Your context was just compacted, so details may be missing.';
+  const recheck = 'recheck in the code any reference you can no longer vouch for.';
+  const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
+  const brief = 'your brief with `agent_brief`';
+  const notes = path && `your notes in \`${path}\``;
+  if (!keepsNotes) {
+    return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);
+  }
+  if (!notes) return reread(brief);
+  if (written) return reread(promoted ? `${brief} and ${notes}` : notes);
+  const first = promoted ? ` Before going on, reread ${brief}.` : '';
+  return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
+}
+
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.

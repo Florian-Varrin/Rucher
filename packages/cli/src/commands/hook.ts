@@ -1,6 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import {
   AGENT_BRIEF_HINT,
+  compactionReminder,
   forkStartContext,
   GUARDED_TOOLS,
   handleSessionEnd,
@@ -15,6 +16,7 @@ import {
   mainLaunchVerdict,
   openCarnet,
   openResolvedCarnet,
+  pairsByFallback,
   type WorkspaceResolution,
   scratchRoots,
   SUBAGENT_RULES,
@@ -68,6 +70,11 @@ function withCarnet(
 export function sessionStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseSessionPayload(stdinText);
+    const subagent = payload.agent_id;
+    if (subagent) {
+      if (payload.source === 'compact') remindSubagent(payload, subagent, io);
+      return;
+    }
     withCarnet(payload, io, (carnet) => {
       const { additionalContext, notices } = handleSessionStart(carnet, payload, {
         interface: claudeCode.id,
@@ -79,11 +86,28 @@ export function sessionStart(stdinText: string, io: Io): number {
         CLAUDE_CONFIG_DIR: io.env.CLAUDE_CONFIG_DIR,
       });
       for (const notice of notices) io.stderr(`${notice}\n`);
-      if (additionalContext) {
-        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
-        io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
-      }
+      if (additionalContext) sessionStartContext(io, additionalContext);
     });
+  });
+}
+
+function sessionStartContext(io: Io, additionalContext: string): void {
+  const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
+  io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+}
+
+function remindSubagent(
+  payload: ReturnType<HarnessHooks['parseSessionPayload']>,
+  agentId: string,
+  io: Io,
+): void {
+  // A helper named like an agent must neither read its line nor take its pairing.
+  if (!pairsByFallback(payload.agent_type)) return;
+  withCarnet(payload, io, (carnet) => {
+    const names = subagentToolNames({ ...payload, agent_id: agentId });
+    const agent = carnet.agents.confirmSubagent(payload.session_id, agentId, names);
+    if (!agent || agent.status === 'closed') return;
+    sessionStartContext(io, compactionReminder(carnet.workspace, agent));
   });
 }
 
@@ -199,7 +223,9 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
-function subagentToolNames(payload: HarnessToolPayload): string[] {
+function subagentToolNames(
+  payload: Pick<HarnessToolPayload, 'session_id' | 'agent_id' | 'transcript_path'>,
+): string[] {
   if (!payload.agent_id) return [];
   return hooks.subagentNames({
     session_id: payload.session_id,

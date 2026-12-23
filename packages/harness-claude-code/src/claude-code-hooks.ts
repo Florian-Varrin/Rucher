@@ -135,6 +135,9 @@ export const claudeCodeHooks: HarnessHooks = {
       source: text(data, 'source'),
       session_title: text(data, 'session_title'),
       model: text(data, 'model'),
+      agent_id: text(data, 'agent_id'),
+      agent_type: text(data, 'agent_type'),
+      transcript_path: text(data, 'transcript_path'),
     };
   },
   parseStopPayload(json): HarnessStopPayload {
