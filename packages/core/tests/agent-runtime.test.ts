@@ -17,6 +17,7 @@ import {
   prepareServerNew,
   STOPPED_NOTE,
 } from '../src/index.ts';
+import { renderBrief } from '../src/mcp/brief.ts';
 import { tempDirectory } from './helpers.ts';
 
 function git(cwd: string, ...args: string[]): string {
@@ -195,7 +196,7 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
   expect(write(repoFile)).toBe(false);
 });
 
-test('a cold promotion closes the old runner and launches the new agent', () => {
+test('a promotion to a new agent closes the old runner and launches the new one', () => {
   const { carnet, session } = serverSession();
   const { agent } = carnet.agents.create(session, {
     name: 'expiry',
@@ -220,7 +221,7 @@ test('a cold promotion closes the old runner and launches the new agent', () => 
   ]);
 });
 
-test('a cold promotion between read-only kinds hands the sandbox over', () => {
+test('a new agent of a read-only kind takes the sandbox over', () => {
   const { carnet, session } = serverSession();
   const sandbox = join(sandboxesDirectory(carnet.workspace!), 'spike');
   const { agent } = carnet.agents.create(session, {
@@ -239,6 +240,90 @@ test('a cold promotion between read-only kinds hands the sandbox over', () => {
   expect(promoted.agent).toMatchObject({ name: 'probe-2', sandbox });
   expect(carnet.agents.require(session, 'probe').sandbox).toBeNull();
   expect(existsSync(join(sandbox, 'notes.txt'))).toBe(true);
+});
+
+test('a server promotes a cold agent in place, restarted with its new contract', () => {
+  const { carnet, session } = serverSession();
+  const sandbox = join(sandboxesDirectory(carnet.workspace!), 'spike');
+  const { agent } = carnet.agents.create(session, {
+    name: 'probe',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    model: 'sonnet',
+    mission: 'Probe it',
+    sandbox,
+  });
+  carnet.agents.setHarnessRef(agent.id, 'sdk-1');
+  carnet.agents.finishWith(session, 'probe', {
+    reportPath: reportPath(carnet.workspace!, 'probe', agent.id),
+  });
+  carnet.agents.turnEnded(agent.id);
+  const promoted = carnet.agents.promoteWith(session, 'probe', {
+    kind: 'plan',
+    mission: 'Plan the fix',
+  });
+  expect(promoted.agent).toMatchObject({
+    id: agent.id,
+    name: 'probe',
+    kind: 'plan',
+    context: 'cold',
+    harnessRef: 'sdk-1',
+    model: 'sonnet',
+    mission: 'Plan the fix',
+    sandbox,
+  });
+  expect(promoted.replaced).toBeUndefined();
+  expect(promoted.effects).toMatchObject([{ type: 'restart', agent: agent.id }]);
+  const brief = carnet.brief(session, 'probe');
+  expect(brief).toMatchObject({ replacesEarlier: true });
+  expect(brief.contract).toBeTruthy();
+});
+
+test('a promoted cold review reads its old mission as done, and whom it reviewed', () => {
+  const { carnet, session } = serverSession();
+  carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement' });
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md' });
+  const review = carnet.agents.create(session, {
+    name: 'expiry-check',
+    task: 't',
+    kind: 'review',
+    target: 'expiry',
+    cold: true,
+    mission: 'Review the diff. Change nothing.',
+  });
+  carnet.agents.setHarnessRef(review.agent.id, 'sdk-1');
+  carnet.agents.finishWith(session, 'expiry-check', {
+    reportPath: '/tmp/check.md',
+    findings: [{ severity: 'blocking', text: 'never expires' }],
+  });
+  carnet.agents.turnEnded(review.agent.id);
+  carnet.findings.decide(session, 'expiry-check', [{ n: 1, decision: 'promoted' }]);
+  carnet.agents.promoteWith(session, 'expiry-check', { kind: 'implement' });
+  const text = renderBrief(carnet.brief(session, 'expiry-check'));
+  expect(text).toContain(
+    '## Mission\n\nNow, as implement: fix the findings listed below.\n\n### Former mission, as review: already done\n\nReview the diff.',
+  );
+  expect(text).toContain('From review expiry-check of expiry.');
+  expect(text).toContain('target expiry (implement, closed)\ntask: t\nreport: ');
+});
+
+test('a server starts a new agent for a cold one when cold is asked', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'probe',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'm',
+  });
+  carnet.agents.setHarnessRef(agent.id, 'sdk-1');
+  carnet.agents.finishWith(session, 'probe', {
+    reportPath: reportPath(carnet.workspace!, 'probe', agent.id),
+  });
+  carnet.agents.turnEnded(agent.id);
+  const promoted = carnet.agents.promoteWith(session, 'probe', { kind: 'plan', cold: true });
+  expect(promoted).toMatchObject({ replaced: 'probe', agent: { name: 'probe-2' } });
 });
 
 test('gestures return the wake the main would have sent', () => {

@@ -24,7 +24,7 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
-import { promotionIsCold, reviewedWorktree } from './launch.ts';
+import { promotionStartsNew, reviewedWorktree } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
@@ -142,10 +142,14 @@ export function promotionNeeds(
     !pick.repo &&
     !agent.worktree &&
     !reviewedWorktree(carnet, session, agent, carnet.kindDefinition(kind), { kind });
+  const startsNew = () =>
+    promotionStartsNew(carnet, session, agent, { kind }, carnet.kindDefinition(kind));
+  // A cold agent that continues needs no fork of the main, and keeps its mission.
   const cold = pick.mode
     ? pick.mode === 'cold'
-    : suggestion.forkUnavailable !== null ||
-      promotionIsCold(agent, { kind }, carnet.kindDefinition(kind));
+    : agent.context === 'cold'
+      ? startsNew()
+      : suggestion.forkUnavailable !== null || startsNew();
   return {
     repos: pickRepo ? suggestion.repos : null,
     mission: cold && !pick.mission?.trim() && !agent.mission,

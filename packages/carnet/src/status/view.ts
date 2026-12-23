@@ -68,7 +68,7 @@ export interface AgentView {
   // Its Later after an agent is over: it heads the queue.
   recalled: boolean;
   promotedFrom: string | null;
-  // The agent a cold promotion replaced, as "plan sso".
+  // The agent a new one replaced, as "plan sso".
   origin?: string;
   reportPath: string | null;
   sandbox: string | null;

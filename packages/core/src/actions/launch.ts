@@ -63,7 +63,7 @@ export interface CreateAgentInput {
   deliver?: DeliverInput | undefined;
   // The workspace repo a worktree the server makes branches from, when there are several.
   repo?: string | undefined;
-  // The agent a cold promotion replaces.
+  // The agent this new one takes over from.
   origin?: AgentOrigin | undefined;
   // The ready launch proposal this launch carries out.
   proposal?: number | undefined;
@@ -293,16 +293,17 @@ export type PromoteInput = Omit<
   worktree?: string | false | undefined;
   deliver?: DeliverInput | undefined;
   repo?: string | undefined;
-  // The name of the new agent a cold promotion starts.
+  // The name of the new agent, when the promotion starts one.
   newName?: string | undefined;
 };
 
 export interface PromoteResult {
-  // The agent that continues: the same one, or the new one a cold promotion starts.
+  // The agent that continues: the same one, or a new one.
   agent: ClosedAgent;
-  // Cold: the agent it replaced, closed.
+  // The agent a new one replaced, closed.
   replaced?: string | undefined;
   from: string;
+  // Whether the agent that continues runs cold.
   cold: boolean;
   // The run the agent held a current step of: moved to the promoted step, or left.
   run?: { run: WorkflowRun; left: boolean } | undefined;
@@ -313,13 +314,16 @@ export interface PromoteResult {
   effects: AgentEffect[];
 }
 
-// A cold agent has no conversation to resume as a fork.
-export function promotionIsCold(
+// Only a server resumes a cold agent's own conversation: elsewhere a new agent takes over.
+export function promotionStartsNew(
+  carnet: Carnet,
+  session: string,
   current: Agent,
   input: PromoteInput,
   kindDef: KindDefinition | undefined,
 ): boolean {
-  if (current.context === 'cold') {
+  const resumable = !!current.harnessRef && runsAgents(carnet, session);
+  if (current.context === 'cold' && !resumable) {
     if (input.fork) {
       throw new RucherError(
         'INVALID_KIND',
@@ -329,7 +333,9 @@ export function promotionIsCold(
     return true;
   }
   if (!kindDef) return false;
-  return agentMode(kindDef, { cold: input.cold, fork: input.fork }) === 'cold';
+  // A resumed cold agent continues unless cold is asked, whatever its new kind's default.
+  const fork = input.fork || (current.context === 'cold' && !input.cold);
+  return agentMode(kindDef, { cold: input.cold, fork }) === 'cold';
 }
 
 export function promote(
@@ -345,25 +351,29 @@ export function promote(
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${given.kind}`;
   const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
-  const cold = promotionIsCold(
+  const startsNew = promotionStartsNew(
+    carnet,
+    session,
     current,
     given.cold || given.fork ? given : { ...given, cold: nextStep?.mode === 'cold' },
     definition,
   );
-  if (given.newName && !cold) {
+  if (given.newName && !startsNew) {
     throw new RucherError(
       'INVALID_NAME',
-      `${name} continues as itself: new_name only names the new agent of a cold promotion`,
+      `${name} continues as itself: new_name only names a new agent`,
     );
   }
-  if (cold)
+  if (startsNew)
     carnet.agents.checkPromotion(session, name, {
       kind: given.kind,
       worktree: given.worktree || undefined,
       target: given.target,
     });
-  const newName = cold ? given.newName?.trim() || carnet.agents.successorName(session, name) : name;
-  if (cold && !given.mission?.trim() && !current.mission) {
+  const newName = startsNew
+    ? given.newName?.trim() || carnet.agents.successorName(session, name)
+    : name;
+  if (startsNew && !given.mission?.trim() && !current.mission) {
     throw new RucherError(
       'MISSION_REQUIRED',
       `${newName} starts cold and will not see the conversation: pass a mission`,
@@ -377,7 +387,7 @@ export function promote(
     definition && input.worktree === undefined && !current.worktree
       ? WORKSPACE_PROVIDER.needed(definition)
       : false;
-  if (cold && needsWorktree && !server) {
+  if (startsNew && needsWorktree && !server) {
     throw new RucherError(
       'WORKTREE_REQUIRED',
       WORKSPACE_PROVIDER.required(carnet, session, {
@@ -400,8 +410,8 @@ export function promote(
     const placed = made
       ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base }
       : input;
-    const result = cold
-      ? promoteCold(
+    const result = startsNew
+      ? promoteAsNew(
           carnet,
           session,
           current,
@@ -474,7 +484,8 @@ function promoteAgent(
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
   const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
-  if (nextStep?.run && input.kind) {
+  // A cold agent's pair was its own choice at launch: nothing to hold against the step's.
+  if (nextStep?.run && input.kind && current.context !== 'cold') {
     resolveRun({
       kind: input.kind,
       bases: kindBases(carnet.kinds(), input.kind),
@@ -502,6 +513,7 @@ function promoteAgent(
         : undefined,
     kindDef,
     stepIndex,
+    untold: server && !!current.harnessRef,
   });
   if (agentAccess(agent) === 'worktree') approvePlan(carnet, current);
   if (kept.length)
@@ -515,7 +527,7 @@ function promoteAgent(
   return {
     agent,
     from: current.kind,
-    cold: false,
+    cold: agent.context === 'cold',
     run,
     kept: keptReport,
     effects: server ? promoteEffects(current, agent) : [],
@@ -551,8 +563,8 @@ function leaveRun(
     : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true };
 }
 
-// A cold promotion is a new agent: it starts from what the old one produced, which closes.
-function promoteCold(
+// The new agent starts from what the old one produced, which closes.
+function promoteAsNew(
   carnet: Carnet,
   session: string,
   current: Agent,
@@ -636,10 +648,10 @@ function promoteCold(
   };
 }
 
-// A new worktree moves where the agent runs, so its runner restarts there.
+// A runner is fenced where it started, and a cold one's prompt holds its contract: both restart it.
 function promoteEffects(current: Agent, agent: Agent): AgentEffect[] {
   const message = promotedMessage(agent.kind);
-  return agent.worktree !== current.worktree
+  return agent.context === 'cold' || agent.worktree !== current.worktree
     ? [{ type: 'restart', agent: agent.id, message }]
     : [{ type: 'wake', agent: agent.id, message }];
 }

@@ -12,6 +12,7 @@ import {
   type Session,
   sessionFiles,
   type TranscriptUsage,
+  untoldPromotion,
 } from '@rucher/core';
 import {
   type ContextGauge,
@@ -64,6 +65,10 @@ interface AgentLive extends CompactionState {
   closing?: Promise<void>;
   // A new conversation that has received nothing: there is none to resume.
   unsent: boolean;
+  // How it started, what its process said of a failure, and whether a turn of it ended.
+  how: How;
+  failure?: string | undefined;
+  turned?: boolean;
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
 }
@@ -415,6 +420,7 @@ export class AgentRunners {
       usage: undefined,
       unsent: sessionId !== undefined,
       goesOn: false,
+      how,
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -438,7 +444,8 @@ export class AgentRunners {
       // it.
       if (how !== 'resume') await this.refresh(agent.id);
       const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
-      for (const input of [...first.map((text) => ({ text })), ...messages]) {
+      const inputs = [...first.map((text) => ({ text })), ...messages];
+      for (const input of how === 'resume' ? this.telling(carnet, agent, inputs) : inputs) {
         if (live.closing || this.live.get(agent.id) !== live) {
           if (messages.length === 0) break;
           throw new ProtocolError(
@@ -458,6 +465,16 @@ export class AgentRunners {
       settle();
     }
     this.options.changed();
+  }
+
+  // A promotion it never read, its runner having failed, goes ahead of what resumes it.
+  private telling(carnet: Carnet, agent: Agent, inputs: RunnerInput[]): RunnerInput[] {
+    const message = untoldPromotion(carnet, agent);
+    if (!message || inputs.some((input) => input.text.includes(message))) return inputs;
+    const [head, ...rest] = inputs;
+    // A command must stay at the head of its own message.
+    if (!head || head.text.startsWith('/')) return [{ text: message }, ...inputs];
+    return [{ ...head, text: `${message}\n\n${head.text}` }, ...rest];
   }
 
   // Whether a message sent now is read after something else: its turn, its brief or a message.
@@ -947,6 +964,15 @@ export class AgentRunners {
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
 
+  private noteTold(carnet: Carnet, live: AgentLive): void {
+    try {
+      const agent = carnet.agents.byId(live.id);
+      if (agent && carnet.agents.untold(agent.id)) carnet.agents.told(live.session, agent);
+    } catch (error) {
+      this.options.log(`agent ${live.name} promotion not marked told: ${(error as Error).message}`);
+    }
+  }
+
   private endTurn(carnet: Carnet, live: AgentLive): void {
     live.goesOn = false;
     live.activity = 'idle';
@@ -989,6 +1015,7 @@ export class AgentRunners {
             this.status(live);
             break;
           case 'error':
+            live.failure = event.message;
             log(`agent ${live.name} error: ${event.message}`);
             break;
           case 'compacting':
@@ -1022,6 +1049,10 @@ export class AgentRunners {
             break;
           }
           case 'turn-end': {
+            if (event.reason !== 'failed') {
+              live.turned = true;
+              this.noteTold(carnet, live);
+            }
             const conversation = { session: live.session, agent: live.name };
             setCompacting(emit, live, live.session, live.name, false);
             this.options.outbox.turnEnded(conversation);
@@ -1036,7 +1067,8 @@ export class AgentRunners {
         }
       }
     } catch (error) {
-      log(`agent ${live.name} runner failed: ${(error as Error).message}`);
+      live.failure = (error as Error).message;
+      log(`agent ${live.name} runner failed: ${live.failure}`);
     }
     if (live.closing || this.live.get(live.id) !== live) return;
     // The process stopped by itself.
@@ -1049,6 +1081,10 @@ export class AgentRunners {
       const before = carnet.agents.byId(live.id);
       const after = carnet.agents.turnEnded(live.id, live.usage);
       if (before?.pendingStatus && after) this.done(after);
+      else if (after?.status === 'running' && !live.turned && live.failure) {
+        const failed = live.how === 'resume' ? 'did not resume' : 'did not start';
+        carnet.agents.moveStatus(live.id, 'running', shortNote(`${failed}: ${live.failure}`));
+      }
       this.options.changed();
     } catch (error) {
       log(`agent ${live.name} release failed: ${(error as Error).message}`);

@@ -391,7 +391,7 @@ test('promote turns a research straight into implement', async () => {
   });
 });
 
-test('a cold promotion starts a new agent from the old one, which closes', async () => {
+test('an interactive promotion going cold starts a new agent, and the old one closes', async () => {
   await call('agent_start', { name: 'sso', task: 'Add SSO', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   carnet.agents.pairSubagent(SESSION, 'host-1', ['sso'], 'fork');
@@ -456,14 +456,21 @@ test('a cold promotion starts a new agent from the old one, which closes', async
   expect(brief).toContain('base: abc');
 });
 
-test('a new name only goes with a cold promotion', async () => {
+test('in an interactive session a cold agent is promoted as a new agent', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'research', cold: true, mission: 'm' });
+  await call('agent_done', { name: 'fix', report_path: report('fix', 'found') });
+  const text = (await call('agent_promote', { name: 'fix', kind: 'plan' })).text;
+  expect(text.split('\n')[0]).toBe('⏳ fix-2 started as plan, from research fix (closed)');
+});
+
+test('a new name only goes with a new agent', async () => {
   await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
   expect(
     (await call('agent_promote', { name: 'fix', kind: 'plan', new_name: 'other' })).text,
   ).toContain('INVALID_NAME');
 });
 
-test('a cold promotion numbers the new name past the taken ones, and keeps a given one', async () => {
+test('a new agent is numbered past the taken names, and keeps a given one', async () => {
   await call('agent_start', { name: 'sso', task: 't', kind: 'research', cold: true, mission: 'm' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## For the main\n\nx') });
   await call('agent_start', { name: 'sso-2', task: 't', kind: 'research' });

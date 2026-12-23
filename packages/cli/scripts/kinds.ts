@@ -271,7 +271,7 @@ function firstSentence(text: string): string {
 
 export function renderColdAgent(doc: KindDoc): string {
   const flag = doc.fields.mode === 'cold' ? '' : ' --cold';
-  const description = `Cold Rucher ${doc.kind} agent: ${firstSentence(doc.intro)} Only through /rucher:start ${doc.kind}${flag} or a cold promotion.`;
+  const description = `Cold Rucher ${doc.kind} agent: ${firstSentence(doc.intro)} Only through /rucher:start ${doc.kind}${flag} or a promotion that starts a new agent.`;
   // No model key: the model comes from the config at launch. The guard, not the tool list, keeps a
   // worktree agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };

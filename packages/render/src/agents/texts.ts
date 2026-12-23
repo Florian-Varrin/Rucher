@@ -312,7 +312,7 @@ export interface PromoteTextInput {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   kept?: string | undefined;
   handedOver?: string | undefined;
-  // Cold: the agent it replaced, closed.
+  // The agent a new one replaced, closed.
   replaced?: string | undefined;
   server?: boolean | undefined;
 }
@@ -343,14 +343,14 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (agent.sandboxRemoved) lines.push('sandbox removed');
   if (result.server) {
     lines.push(
-      result.cold
+      result.replaced
         ? `The server starts it cold, with its mission and ${result.replaced}'s report`
         : `The server tells it it is now ${article(agent.kind)} agent`,
     );
     return lines.join('\n');
   }
   lines.push(
-    result.cold
+    result.replaced
       ? launchText(agent)
       : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
   );

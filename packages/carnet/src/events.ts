@@ -18,9 +18,10 @@ export const EVENT_TYPES = [
   'briefed',
   'plan_sent',
   'plan_refused',
+  'told',
 ] as const;
 
-const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused'] as const;
+const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused', 'told'] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
   (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>

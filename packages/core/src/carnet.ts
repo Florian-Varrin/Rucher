@@ -25,6 +25,7 @@ import {
   checkPromotion,
   moveSandbox,
   promoteAgent,
+  promotionOf,
   successorName,
   type PromoteAgentInput,
   reorderQueue,
@@ -760,6 +761,12 @@ export class Carnet {
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
+    // Whether its conversation has yet to read what it was promoted to.
+    untold: (id: number): boolean => promotionOf(this.ctx, id)?.untold === true,
+    told: (session: string, agent: Agent) =>
+      this.write(() => {
+        logEvent(this.ctx, session, { type: 'told', agent: agent.name, agentId: agent.id });
+      }),
     recordRun: (id: number, run: ObservedRun) =>
       this.write(() => recordAgentRun(this.ctx, id, run)),
     setDeferred: (id: number, deferred: boolean) =>

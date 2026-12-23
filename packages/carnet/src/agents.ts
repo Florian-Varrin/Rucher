@@ -194,7 +194,7 @@ export interface StartAgentInput {
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
   job?: number | undefined;
-  // The agent a cold promotion replaces: recorded in the journal and shown on the line.
+  // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
 }
 
@@ -865,7 +865,7 @@ export interface PromoteAgentInput {
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
   kindDef?: Snapshot | undefined;
-  // A cold promotion starts a new agent instead: the fork flags only route it.
+  // cold and fork only route the promotion; a given mission replaces a cold agent's.
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
@@ -873,6 +873,8 @@ export interface PromoteAgentInput {
   kinds?: KindCatalog | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
+  // The agent has a conversation to be told of its new kind in.
+  untold?: boolean | undefined;
   // Thrown as WORKTREE_REQUIRED when the agent would work in a worktree it doesn't have.
   worktreeRequired?: string | undefined;
 }
@@ -932,7 +934,7 @@ export function successorName(
   }
 }
 
-/** The agent a cold-started one replaced, from its first journal entry. */
+/** The agent a new one replaced, from its first journal entry. */
 export function originOf(ctx: Ctx, agentId: number): AgentOrigin | undefined {
   const row = ctx.db
     .prepare(
@@ -960,7 +962,7 @@ export function promoteAgent(
     .prepare(
       `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
+         base_commit = COALESCE(?, base_commit), mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
          kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
@@ -972,6 +974,7 @@ export function promoteAgent(
       agent.kind,
       input.worktree ?? null,
       input.baseCommit ?? null,
+      agent.context === 'cold' ? input.mission?.trim() || null : null,
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
@@ -990,9 +993,37 @@ export function promoteAgent(
       kind_def: agent.kindDef,
       produced: agent.produced,
       recommended_then: agent.recommendedThen,
+      former_target: agent.target ?? undefined,
+      mission_kept: (agent.context === 'cold' && !input.mission?.trim()) || undefined,
+      untold: input.untold || undefined,
     },
   });
   return agentById(ctx, agent.id);
+}
+
+export interface Promotion {
+  // What it targeted before, which its new kind may not keep.
+  formerTarget: string | undefined;
+  // The mission is still the former kind's.
+  missionKept: boolean;
+  untold: boolean;
+}
+
+/** The last promotion an agent went on from. */
+export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
+  const rows = ctx.db
+    .prepare(
+      "SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('promoted', 'told') ORDER BY id",
+    )
+    .all(id) as { type: string; payload: string | null }[];
+  const at = rows.findLastIndex((row) => row.type === 'promoted');
+  if (at < 0) return undefined;
+  const payload = fromJsonColumn(snapshot, rows[at]!.payload);
+  return {
+    formerTarget: typeof payload?.former_target === 'string' ? payload.former_target : undefined,
+    missionKept: payload?.mission_kept === true,
+    untold: payload?.untold === true && at === rows.length - 1,
+  };
 }
 
 export interface KindStep {
@@ -1011,7 +1042,7 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
   let since: string | null = agent.startedAt;
   for (const row of rows) {
     const payload = fromJsonColumn(snapshot, row.payload);
-    // A cold promotion closes the agent: its kind never changed.
+    // Replaced by a new agent, it closed: its kind never changed.
     if (payload?.successor) continue;
     const kind = typeof payload?.from === 'string' ? payload.from : (agent.promotedFrom ?? '');
     const kindDef = snapshot.safeParse(payload?.kind_def);

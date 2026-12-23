@@ -1,6 +1,6 @@
 ---
 name: free
-description: 'Cold Rucher free agent: does whatever its task asks, read-only by default or in a worktree given at start, and declares at the end what it hands in. Only through /rucher:start free --cold or a cold promotion.'
+description: 'Cold Rucher free agent: does whatever its task asks, read-only by default or in a worktree given at start, and declares at the end what it hands in. Only through /rucher:start free --cold or a promotion that starts a new agent.'
 ---
 
 <!-- Generated from docs/kinds/free.md by pnpm run build. Do not edit. -->

@@ -1,6 +1,6 @@
 ---
 name: research
-description: 'Cold Rucher research agent: answers one precise question by reading the code, the docs or the web. Only through /rucher:start research --cold or a cold promotion.'
+description: 'Cold Rucher research agent: answers one precise question by reading the code, the docs or the web. Only through /rucher:start research --cold or a promotion that starts a new agent.'
 disallowedTools: Edit, NotebookEdit
 ---
 

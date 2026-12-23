@@ -13,6 +13,7 @@ import {
   coldLaunchMessage,
   coldSystemAppend,
   forkLaunchMessage,
+  promotedMessage,
   resourcesText,
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
@@ -175,6 +176,11 @@ export function agentCallContext(
       roots: fence.roots,
     },
   };
+}
+
+/** What its conversation has yet to read of a promotion. */
+export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
+  return carnet.agents.untold(agent.id) ? promotedMessage(agent.kind) : undefined;
 }
 
 /** What a harness adapter needs to run an agent of a server session. */

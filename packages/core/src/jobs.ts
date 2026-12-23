@@ -22,7 +22,7 @@ export interface JobSource {
   run?: WorkflowRun | undefined;
   // The run's former agent, whose deliverable the next step takes.
   previous?: Agent | undefined;
-  // The agent a cold promotion replaces.
+  // The agent the launched one replaces.
   origin?: AgentOrigin | undefined;
   target?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;

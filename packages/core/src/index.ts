@@ -253,6 +253,7 @@ export {
   type PassOn,
   prepareAgentStart,
   runsAgents,
+  untoldPromotion,
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
 export { type FixOutcome, launchFixes } from './actions/fixes.ts';

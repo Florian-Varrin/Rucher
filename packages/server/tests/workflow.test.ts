@@ -83,6 +83,34 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
+function scripted(
+  root: string,
+  harness: ReturnType<typeof fakeHarness>,
+  client: Client,
+  session: string,
+) {
+  const runnerOf = (agent: number): FakeRunner =>
+    harness.runners.findLast((runner) => runner.opts.agent?.id === agent)!;
+
+  // The agent's last turn: a scripted agent_done once it is woken.
+  const finish = async (
+    name: string,
+    body: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<EventPayload<'agent.done'>> => {
+    const path = join(root, `${name}-${Math.random().toString(36).slice(2)}.md`);
+    writeFileSync(path, body);
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session,
+      target: { to: 'agent', name },
+      text: `call agent_done ${JSON.stringify({ name, report_path: path, ...extra })}`,
+    });
+    return done;
+  };
+  return { runnerOf, finish };
+}
+
 const PLAN = `## Understanding
 
 Carts never expire.
@@ -115,24 +143,7 @@ Expire carts
 
 test('the feature workflow runs from plan to review through the protocol alone', async () => {
   const { root, harness, client, session } = await boot();
-  const runnerOf = (agent: number): FakeRunner =>
-    harness.runners.findLast((runner) => runner.opts.agent?.id === agent)!;
-  // The agent's last turn: a scripted agent_done once it is woken.
-  const finish = async (
-    name: string,
-    body: string,
-    extra: Record<string, unknown> = {},
-  ): Promise<EventPayload<'agent.done'>> => {
-    const path = join(root, `${name}-${Math.random().toString(36).slice(2)}.md`);
-    writeFileSync(path, body);
-    const done = next(client, 'agent.done', (payload) => payload.agent === name);
-    await client.request('chat.send', {
-      session: session.id,
-      target: { to: 'agent', name },
-      text: `call agent_done ${JSON.stringify({ name, report_path: path, ...extra })}`,
-    });
-    return done;
-  };
+  const { runnerOf, finish } = scripted(root, harness, client, session.id);
 
   const proposal = await client.request('launch.suggest', {
     session: session.id,
@@ -171,21 +182,24 @@ test('the feature workflow runs from plan to review through the protocol alone',
   });
   expect(answered.agent.status).toBe('review');
 
+  const planning = runnerOf(ttl);
   const promoted = await client.request('agent.promote', {
     session: session.id,
     agent: 'ttl',
     kind: 'implement',
   });
-  expect(promoted).toMatchObject({ mode: 'cold', replaced: 'ttl' });
-  expect(promoted.agent).toMatchObject({ name: 'ttl-2', kind: 'implement', origin: 'plan ttl' });
-  const impl = promoted.agent.id;
-  expect(runnerOf(ttl).closed).toBe(true);
+  expect(promoted.mode).toBe('cold');
+  expect(promoted.replaced).toBeUndefined();
+  expect(promoted.agent).toMatchObject({ id: ttl, name: 'ttl', kind: 'implement' });
+  const impl = ttl;
   await until(
-    () => runnerOf(impl)?.opts.access === 'worktree',
+    () => runnerOf(impl).opts.access === 'worktree',
     'the implement agent in the worktree',
   );
+  expect(planning.closed).toBe(true);
+  expect(runnerOf(impl).resumed).toBe(planning.id);
   writeFileSync(join(runnerOf(impl).opts.cwd, 'ttl.ts'), 'export {};\n');
-  expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
+  expect((await finish('ttl', IMPLEMENTED)).status).toBe('apply');
 
   const reviewProposal = await client.request('launch.suggest', {
     session: session.id,
@@ -205,7 +219,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
     mission: reviewProposal.mission!,
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
-  expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl-2' });
+  expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl' });
   expect(review.step).toMatchObject({ index: 2, current: true });
   const reviewer = review.agent.id;
   await until(() => runnerOf(reviewer)?.sent.length === 1, 'the review brief');
@@ -223,7 +237,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
   const woken = runnerOf(impl);
   await until(() => woken.sent.length === 1, 'the findings sent back');
   expect(woken.sent[0]?.text).toContain('1. [blocking] cart.ts:3: expiry never set');
-  expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
+  expect((await finish('ttl', IMPLEMENTED)).status).toBe('apply');
 
   const back = await client.request('agent.report', { session: session.id, agent: 'ttl-check' });
   expect(back.summary?.step).toMatchObject({ current: true });
@@ -251,9 +265,137 @@ test('the feature workflow runs from plan to review through the protocol alone',
   });
   expect(triaged.outcome).toBe('closed');
 
-  await client.request('agent.close', { session: session.id, agent: 'ttl-2', reason: 'merged' });
+  await client.request('agent.close', { session: session.id, agent: 'ttl', reason: 'merged' });
   const { workspaces } = await client.request('state.snapshot', { workspace: 'shop' });
   const agents = workspaces[0]!.sessions.find((one) => one.id === session.id)?.agents ?? [];
   expect(agents.filter((agent) => agent.status !== 'closed')).toEqual([]);
   expect(runnerOf(impl).closed && runnerOf(reviewer).closed).toBe(true);
+});
+
+test('a cold reviewer promoted after its last round keeps its conversation', async () => {
+  const { root, harness, client, session } = await boot();
+  const { runnerOf, finish } = scripted(root, harness, client, session.id);
+  const request = { session: session.id, mode: 'cold' as const };
+
+  const created = await client.request('agent.create', {
+    ...request,
+    name: 'ttl',
+    task: 'Expire carts',
+    kind: 'implement',
+    model: 'sonnet',
+    mission: 'Expire carts',
+    then: [{ kind: 'review', via: 'spawn', loop: { rounds: 1, exhausted: 'promote implement' } }],
+  });
+  const ttl = created.agent.id;
+  await until(() => runnerOf(ttl)?.sent.length === 1, 'the implement brief');
+  writeFileSync(join(runnerOf(ttl).opts.cwd, 'ttl.ts'), 'export {};\n');
+  await finish('ttl', IMPLEMENTED);
+
+  const review = await client.request('agent.create', {
+    ...request,
+    name: 'ttl-check',
+    task: 'Review the expiry',
+    workflowRun: created.step!.run.id,
+    model: 'opus',
+    mission: 'Review it',
+  });
+  const reviewer = review.agent.id;
+  await until(() => runnerOf(reviewer)?.sent.length === 1, 'the review brief');
+  const reviewing = runnerOf(reviewer);
+  const gap = { findings: [{ severity: 'blocking', text: 'expiry never set' }] };
+  await finish('ttl-check', '## Verdict\n\nOne gap.\n', gap);
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'ttl-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await until(() => runnerOf(ttl).sent.length === 1, 'the findings sent back');
+  await finish('ttl', IMPLEMENTED);
+  await client.request('agent.modify', {
+    session: session.id,
+    agent: 'ttl-check',
+    text: 'Check again',
+  });
+  await finish('ttl-check', '## Verdict\n\nStill open.\n', gap);
+  const { findings } = await client.request('findings.list', {
+    session: session.id,
+    agent: 'ttl-check',
+  });
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'ttl-check',
+    decisions: [{ n: findings[0]!.n, decision: 'promoted' }],
+  });
+
+  const promoted = await client.request('agent.promote', {
+    session: session.id,
+    agent: 'ttl-check',
+    kind: 'implement',
+  });
+  expect(promoted.replaced).toBeUndefined();
+  expect(promoted.agent).toMatchObject({ id: reviewer, name: 'ttl-check', kind: 'implement' });
+  await until(() => runnerOf(reviewer).sent.length === 1, 'the promotion message');
+  const fixing = runnerOf(reviewer);
+  expect(fixing).not.toBe(reviewing);
+  expect(fixing.resumed).toBe(reviewing.id);
+  expect(fixing.opts).toMatchObject({
+    cwd: runnerOf(ttl).opts.cwd,
+    access: 'worktree',
+    model: 'opus',
+  });
+  expect(fixing.opts.roots).toContain(fixing.opts.cwd);
+  expect(fixing.opts.systemAppend).toContain('Your contract (implement)');
+  expect(fixing.sent[0]?.text).toContain('You are now an implement agent');
+});
+
+test('a promotion that failed to resume is told ahead of the next message', async () => {
+  const { root, harness, client, session } = await boot();
+  const { runnerOf, finish } = scripted(root, harness, client, session.id);
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Expire carts',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan the expiry',
+  });
+  await until(() => runnerOf(agent.id)?.sent.length === 1, 'the plan brief');
+  const planning = runnerOf(agent.id);
+  await finish('ttl', PLAN);
+  const noted = async (pattern: RegExp) => {
+    for (let i = 0; i < 300; i++) {
+      const { workspaces } = await client.request('state.snapshot', { workspace: 'shop' });
+      const rows = workspaces[0]!.sessions.find((one) => one.id === session.id)?.agents ?? [];
+      if (pattern.test(rows.find((row) => row.id === agent.id)?.note ?? '')) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`no note ${pattern}`);
+  };
+  const say = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'ttl' },
+      text,
+    });
+
+  harness.startError = new Error('no such conversation');
+  await client.request('agent.promote', { session: session.id, agent: 'ttl', kind: 'implement' });
+  await noted(/did not restart: no such conversation/);
+
+  harness.startError = undefined;
+  harness.streamError = new Error('process gone');
+  harness.deathReported = true;
+  await say('go on');
+  await noted(/did not resume: process gone/);
+
+  harness.streamError = undefined;
+  await say('go on');
+  await until(() => runnerOf(agent.id).sent.length === 1, 'the message');
+  const resumed = runnerOf(agent.id);
+  expect(resumed.resumed).toBe(planning.id);
+  expect(resumed.sent[0]?.text).toMatch(/^You are now an implement agent[\s\S]*go on$/);
+
+  await say('again');
+  await until(() => resumed.sent.length === 2, 'the next message');
+  expect(resumed.sent[1]?.text).toBe('again');
 });
