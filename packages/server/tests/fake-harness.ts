@@ -297,6 +297,8 @@ type FakeHarness = Harness & {
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
+  // The highest image number each conversation's record holds.
+  recordedImages?: Record<string, number>;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -337,6 +339,7 @@ export function fakeHarness(): FakeHarness {
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
     fork: (parent, opts) => make(opts, undefined, parent),
+    lastImage: (id) => harness.recordedImages?.[id] ?? 0,
   };
   return harness;
 }

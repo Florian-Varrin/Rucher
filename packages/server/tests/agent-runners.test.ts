@@ -676,7 +676,11 @@ test('chat.send carries images to the main and to an agent; a harness without im
     text: 'this one',
     images,
   });
-  expect(runner.sent.at(-1)).toEqual({ id: expect.any(String), text: 'this one', images });
+  expect(runner.sent.at(-1)).toEqual({
+    id: expect.any(String),
+    text: 'this one',
+    images: [{ ...images[0], number: 1 }],
+  });
   await client.request('chat.send', { ...target, target: { to: 'main' }, text: 'plain' });
   expect(main.sent.at(-1)).not.toHaveProperty('images');
 });
@@ -713,7 +717,11 @@ test("a message with images to a fork deferred behind the main's turn reaches it
   await until(() => runnerOf(harness, agent.id) !== undefined, 'the fork');
   const fork = runnerOf(harness, agent.id)!;
   await until(() => fork.sent.length === 2, 'the fork messages');
-  expect(fork.sent[1]).toEqual({ id: expect.any(String), text: 'with this', images });
+  expect(fork.sent[1]).toEqual({
+    id: expect.any(String),
+    text: 'with this',
+    images: [{ ...images[0], number: 1 }],
+  });
 });
 
 const LOOK = {

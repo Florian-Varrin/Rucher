@@ -22,12 +22,22 @@ interface Held extends OutboxMessage {
 
 /** The message as `chat.history` gives it once read. */
 export function shownText({ text, images = [] }: RunnerInput): string {
-  return shownMessage(text, images.length);
+  return shownMessage(
+    text,
+    images.map((image, at) => image.number ?? at + 1),
+  );
 }
 
-export function imageCount({ images }: { images?: readonly unknown[] | null | undefined }) {
-  return images?.length ? { images: images.length } : {};
+export function imageCount({ images }: { images?: RunnerInput['images'] | null }) {
+  if (!images?.length) return {};
+  const first = images[0]!.number;
+  return { images: images.length, ...(first === undefined ? {} : { firstImage: first }) };
 }
+
+const imagesOf = ({ images, firstImage }: Pick<OutboxMessage, 'images' | 'firstImage'>) => ({
+  ...(images === undefined ? {} : { images }),
+  ...(firstImage === undefined ? {} : { firstImage }),
+});
 
 function source({ session, agent, thread }: OutboxMessage) {
   return {
@@ -45,7 +55,10 @@ function source({ session, agent, thread }: OutboxMessage) {
 export class Outbox {
   private held: Held[] = [];
 
-  constructor(private readonly emit: Emit) {}
+  constructor(
+    private readonly emit: Emit,
+    private readonly unsent: (conversation: Conversation, messageId: string) => void = () => {},
+  ) {}
 
   private of({ session, agent }: Conversation): Held[] {
     return this.held.filter((item) => item.session === session && item.agent === agent);
@@ -64,10 +77,12 @@ export class Outbox {
       messageId: item.messageId,
       role: 'user',
       text: item.text,
+      ...imagesOf(item),
     });
   }
 
   private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
+    this.unsent(item, item.messageId);
     if (item.silent) return;
     this.emit('chat.withdrawn', {
       ...source(item),
@@ -94,11 +109,11 @@ export class Outbox {
   queued(conversation: Conversation, thread?: number): QueuedMessage[] {
     return this.of(conversation)
       .filter((item) => !item.shown && !item.silent && item.thread === thread)
-      .map(({ messageId, text, at, images }) => ({
+      .map(({ messageId, text, at, images, firstImage }) => ({
         messageId,
         text,
         at,
-        ...(images === undefined ? {} : { images }),
+        ...imagesOf({ images, firstImage }),
         state: 'queued' as const,
       }));
   }
@@ -119,13 +134,13 @@ export class Outbox {
       return;
     }
     if (message.silent) return;
-    const { messageId, text, at, images } = message;
+    const { messageId, text, at } = message;
     this.emit('chat.queued', {
       ...source(message),
       messageId,
       text,
       at,
-      ...(images === undefined ? {} : { images }),
+      ...imagesOf(message),
       state: 'queued',
     });
   }

@@ -1,4 +1,5 @@
 import {
+  type ChatImage,
   type ChatTarget,
   encodeLine,
   ERROR_CODES,
@@ -7,12 +8,15 @@ import {
   type MethodResult,
   notification,
   parseLine,
+  imageRange,
+  renumberImages,
   shownMessage,
   PROTOCOL_VERSION,
   RucherError,
   success,
   type Transport,
 } from '@rucher/protocol';
+import { numbersOf } from '../chat/marks.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
 import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
@@ -359,7 +363,26 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
   }
 
-  type Sent = { id: string; text: string; shown: string; images?: number; forced?: boolean };
+  type Sent = {
+    id: string;
+    text: string;
+    shown: string;
+    images?: number;
+    firstImage?: number;
+    forced?: boolean;
+  };
+  // By conversation: the last image number given.
+  const lastImages = new Map<string, number>();
+  const pictures = ({ images, firstImage }: Sent) => (images ? { images, firstImage } : {});
+
+  // As the server does: the message's images go on from those of the conversations it reaches.
+  function numbered(keys: string[], text: string, images: ChatImage[], keep?: number) {
+    const last = Math.max(0, ...keys.map((key) => lastImages.get(key) ?? 0));
+    const first = keep ?? last + 1;
+    const result = renumberImages(text, images, first);
+    for (const key of keys) lastImages.set(key, Math.max(last, first + images.length - 1));
+    return { text: result.text, numbers: numbersOf(result.images), first };
+  }
   // By conversation: what waits for its scripted turn to read it, in the order it goes.
   const unread = new Map<string, Sent[]>();
   const playing = new Set<string>();
@@ -367,14 +390,15 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   const held = new Set<string>();
 
   function read(from: Record<string, string>, sent: Sent): void {
-    emit('chat.message', { ...from, messageId: sent.id, role: 'user', text: sent.shown });
+    const { id: messageId, shown: text } = sent;
+    emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
   }
 
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
     const at = new Date().toISOString();
-    const images = sent.images ? { images: sent.images } : {};
-    emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state, ...images });
+    const { id: messageId, shown: text } = sent;
+    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent) });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -601,15 +625,26 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
       }
       case 'chat.send': {
         const session = String(params.session);
-        const images = Array.isArray(params.images) ? params.images : [];
-        const written = typeof params.text === 'string' ? params.text : '';
-        const text = written || (images.length > 0 ? '[image]' : '');
+        const images = Array.isArray(params.images) ? (params.images as ChatImage[]) : [];
         const target = params.target as ChatTarget;
+        const agents = target.to === 'agent' ? [target.name] : [''];
+        if (target.to === 'all') agents.push(RUNNING_AGENT.name);
+        const typed = typeof params.text === 'string' ? params.text : '';
+        const given = images.length
+          ? numbered(
+              agents.map((agent) => `${session}/${agent}`),
+              typed,
+              images,
+            )
+          : undefined;
+        const written = given?.text ?? typed;
+        const text = written || (images.length > 0 ? '[image]' : '');
         const sent = {
           id: typeof params.messageId === 'string' ? params.messageId : crypto.randomUUID(),
           text,
-          shown: shownMessage(written, images.length),
+          shown: shownMessage(written, given?.numbers ?? 0),
           images: images.length,
+          ...(given ? { firstImage: given.first } : {}),
         };
         const recipient = target.to === 'agent' ? target.name : '';
         const steer = params.mode === 'steer';
@@ -626,9 +661,19 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const session = String(params.session);
         const sent = unread.get(`${session}/`)?.find((item) => item.id === params.messageId);
         if (!sent || sent.forced) return { edited: false };
-        if (Array.isArray(params.images)) sent.images = params.images.length;
         sent.text = String(params.text);
-        sent.shown = shownMessage(sent.text, sent.images ?? 0);
+        if (Array.isArray(params.images)) {
+          sent.images = params.images.length;
+          const given = numbered(
+            [`${session}/`],
+            sent.text,
+            params.images as ChatImage[],
+            sent.firstImage,
+          );
+          sent.text = given.text;
+          sent.firstImage = given.first;
+        }
+        sent.shown = shownMessage(sent.text, imageRange(sent.images ?? 0, sent.firstImage));
         announce({ session }, sent);
         return { edited: true };
       }
@@ -651,7 +696,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
       }
       case 'chat.history': {
         if (params.session !== sessions[0]!.id) {
-          return { messages: [], start: 0, total: 0 };
+          return { messages: [], start: 0, total: 0, nextImage: 1 };
         }
         const page = pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
           ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
@@ -663,11 +708,12 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
           messageId: sent.id,
           text: sent.shown,
-          ...(sent.images ? { images: sent.images } : {}),
+          ...pictures(sent),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
         }));
-        return { ...page, queued };
+        const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
+        return { ...page, queued, nextImage };
       }
       case 'session.list': {
         const views = new Map(

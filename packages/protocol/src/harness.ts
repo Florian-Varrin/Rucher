@@ -79,6 +79,8 @@ export interface Harness {
   fork?(parentId: string, opts: StartOpts): Runner;
   // Its commands that empty the conversation, which Carnet's session is bound to.
   clearCommands?: readonly string[];
+  // The highest image number in a conversation's record; 0 when it has none.
+  lastImage?(id: string, cwd: string): number;
 }
 
 // A command or skill the harness runs when a message starts with `/<name>`.
@@ -94,7 +96,8 @@ export interface RunnerInput {
   // A uuid: with `capabilities.delivery`, the runner reports the message `delivered` under it.
   id?: string;
   text: string;
-  images?: { mediaType: string; data: string }[];
+  // `number`: the one of its label, 1 and up in order when absent.
+  images?: { mediaType: string; data: string; number?: number | undefined }[];
 }
 
 export interface Runner {

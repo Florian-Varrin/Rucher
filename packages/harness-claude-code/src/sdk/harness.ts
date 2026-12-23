@@ -46,6 +46,7 @@ import {
   pageOf,
   textOf,
 } from './history.ts';
+import { lastImageNumber } from '../claude-code-transcript.ts';
 
 export type { HistoryMessage, HistoryPage, HistoryQuery };
 
@@ -148,7 +149,7 @@ function messageContent({ text, images = [] }: RunnerInput): MessageContent {
   if (images.length === 0) return text;
   return [
     ...images.flatMap((image, index) => [
-      { type: 'text' as const, text: imageMark(index + 1) },
+      { type: 'text' as const, text: imageMark(image.number ?? index + 1) },
       {
         type: 'image' as const,
         source: {
@@ -881,6 +882,10 @@ export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
     id: 'claude-code',
     capabilities: { ...CAPABILITIES, writeFence },
     clearCommands: CLEAR_COMMANDS,
+    lastImage: (id, cwd) => {
+      const path = transcriptPath(id, cwd);
+      return path === undefined ? 0 : lastImageNumber(path);
+    },
     models: (): Promise<ModelInfo[]> =>
       Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
     start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),

@@ -3,7 +3,14 @@ import { EditorState, type Transaction } from '@codemirror/state';
 import { expect, test } from 'vite-plus/test';
 import { createImageMarks } from '../src/chat/image-editor.ts';
 import type { PendingImage } from '../src/chat/images.ts';
-import { placeMarks, remarked, stripMarks, stripUnheld, withoutImages } from '../src/chat/marks.ts';
+import {
+  moved,
+  placeMarks,
+  remarked,
+  stripMarks,
+  stripUnheld,
+  withoutImages,
+} from '../src/chat/marks.ts';
 import { createUnsent } from '../src/chat/unsent.ts';
 
 const image = (id: string): PendingImage => ({ id, mediaType: 'image/png', data: id, bytes: 1 });
@@ -92,4 +99,32 @@ test('what leaves the field takes its marks, what stays keeps its own', () => {
   expect(unsent.field).toEqual({ text: ' [Image #1] more', images: [b] });
   unsent.drop('k', ' [Image #1] more');
   expect(unsent.field).toEqual({ text: '[Image #1]', images: [b] });
+});
+
+test('marks go on from the number of the conversation, a number typed by hand left alone', () => {
+  const marks = createImageMarks();
+  const doc = marks.write({ text: 'as in [Image #1]: [Image #3]', images: [a], first: 3 });
+  const state = EditorState.create({ doc });
+  expect(marks.read(state.doc, 3).text).toBe('as in [Image #1]: [Image #3]');
+  expect(marks.read(state.doc, 5).text).toBe('as in [Image #1]: [Image #5]');
+  expect(placeMarks('[Image #1]', 2, 4)).toBe('[Image #1] [Image #4] [Image #5]');
+  expect(stripMarks('[Image #1] x [Image #4]', 1, 4)).toBe('[Image #1] x');
+  expect(stripUnheld('[Image #1] [Image #4]', 1, 4)).toBe('[Image #1]');
+  expect(withoutImages('[Image #4] [Image #5]', [a, b], ['a'], 4)).toEqual({
+    text: ' [Image #4]',
+    images: [b],
+  });
+  expect(remarked('[Image #5] [Image #4] [Image #1]', [a, b], 4)).toEqual({
+    text: '[Image #4] [Image #5] [Image #1]',
+    images: [b, a],
+  });
+  expect(moved('[Image #1] [Image #3]', 1, 3, 6)).toBe('[Image #1] [Image #6]');
+});
+
+test('a field renumbered while its message left keeps only what was written since', () => {
+  const unsent = createUnsent();
+  unsent.show('k');
+  Object.assign(unsent.field, { text: '[Image #5] hi', images: [a], first: 5 });
+  unsent.drop('k', '[Image #3] hi', ['a'], 3);
+  expect(unsent.field).toMatchObject({ text: '', images: [] });
 });

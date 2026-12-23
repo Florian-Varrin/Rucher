@@ -33,6 +33,8 @@ import {
   sessionExtras,
   sessionFiles,
   takeMainContext,
+  agentFence,
+  type Agent,
 } from '@rucher/core';
 import {
   type Effort,
@@ -73,6 +75,7 @@ import {
   Permissions,
   setCompacting,
 } from './runner-events.ts';
+import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
@@ -197,6 +200,7 @@ export class Runners {
   private readonly agents: AgentRunners;
   private readonly outbox: Outbox;
   private readonly queue: SessionQueue;
+  private readonly numbering: ImageNumbering;
   private readonly reconciling = new Map<string, Promise<void>>();
   // The last list each conversation's harness gave, for one whose runner has stopped.
   private readonly known = new Map<string, HarnessCommand[]>();
@@ -219,8 +223,13 @@ export class Runners {
         return session.name ?? session.id.slice(0, 8);
       },
     );
-    this.outbox = new Outbox(options.emit);
-    this.queue = new SessionQueue(options.emit);
+    this.numbering = new ImageNumbering(options.harness, options.log);
+    this.outbox = new Outbox(options.emit, ({ session, agent }, id) =>
+      this.numbering.forget(conversationKey(session, agent), id),
+    );
+    this.queue = new SessionQueue(options.emit, (session, id) =>
+      this.numbering.forget(conversationKey(session), id),
+    );
     this.agents = new AgentRunners({
       ...options,
       outbox: this.outbox,
@@ -941,6 +950,64 @@ export class Runners {
     return released;
   }
 
+  private mainConversation(carnet: Carnet, session: Session): NumberedConversation {
+    return {
+      key: conversationKey(session.id),
+      ref: session.harnessRef ?? session.id,
+      cwd: session.cwd,
+      queue: { carnet, session: session.id },
+    };
+  }
+
+  private agentConversation(carnet: Carnet, agent: Agent): NumberedConversation {
+    let cwd: string | null = null;
+    try {
+      cwd = agentFence(carnet, agent).cwd;
+    } catch (error) {
+      this.options.log(`agent ${agent.name} directory not read: ${(error as Error).message}`);
+    }
+    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd };
+  }
+
+  private conversations(reference: string, target: ChatTarget): NumberedConversation[] {
+    const { carnet, session } = this.resolve(reference);
+    const main = () => this.mainConversation(carnet, session);
+    switch (target.to) {
+      case 'main':
+        return [main()];
+      case 'agent':
+        return [this.agentConversation(carnet, carnet.agents.require(session.id, target.name))];
+      case 'thread': {
+        const { agent } = carnet.discussions.requireThread(session.id, target.id);
+        return [this.agentConversation(carnet, agent)];
+      }
+      case 'all': {
+        const working = new Set(this.agents.working(session.id));
+        const agents = carnet.agents.list(session.id).filter((agent) => working.has(agent.id));
+        return [main(), ...agents.map((agent) => this.agentConversation(carnet, agent))];
+      }
+    }
+  }
+
+  /** The message with its images numbered as the conversations it goes to will know them. */
+  numbered<T extends RunnerInput & { id: string }>(
+    reference: string,
+    target: ChatTarget,
+    input: T,
+  ): T {
+    if (!input.images?.length) return input;
+    return this.numbering.number(this.conversations(reference, target), input);
+  }
+
+  forgetImages(messageId: string): void {
+    this.numbering.drop(messageId);
+  }
+
+  nextImage(reference: string, agent?: string): number {
+    const target: ChatTarget = agent === undefined ? { to: 'main' } : { to: 'agent', name: agent };
+    return this.numbering.last(this.conversations(reference, target)[0]!) + 1;
+  }
+
   /** A message to the main, an agent of the session, or the main and every agent at work. */
   async send(
     reference: string,
@@ -1201,7 +1268,16 @@ export class Runners {
     }
     await this.live.get(session.id)?.reconciled;
     const row = this.queue.waiting(carnet, session.id, messageId);
-    if (row?.kind !== 'message' || !carnet.queue.edit(messageId, text, images)) return false;
+    if (row?.kind !== 'message') return false;
+    const message: { text: string; images?: RunnerInput['images'] } =
+      images === undefined
+        ? { text }
+        : this.numbering.number(
+            [this.mainConversation(carnet, session)],
+            { id: messageId, text, images },
+            row.images,
+          );
+    if (!carnet.queue.edit(messageId, message.text, message.images)) return false;
     this.queue.announce(carnet, messageId);
     return true;
   }

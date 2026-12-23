@@ -6,6 +6,7 @@ import {
   type ReplyLine,
   shownMessage,
 } from '@rucher/protocol';
+import { numbersOf } from './marks.ts';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -120,6 +121,7 @@ export interface QueuedMessage {
   images?: ChatImage[];
   // What the server says it holds, whether or not this client has them.
   imageCount?: number | undefined;
+  firstImage?: number | undefined;
   // forced: it goes into the running turn.
   state: 'queued' | 'forced';
   // The line of a text the server sent on its own.
@@ -149,6 +151,8 @@ export interface Thread {
   liveMatched: number;
   // Ids of the items that came from the history, as against the live stream.
   fromHistory: Set<string>;
+  // The number the next image of the conversation takes, as the server last told.
+  nextImage?: number | undefined;
   // What the session said it read, by line id: it can come before the line.
   receipts: Record<string, Received>;
 }
@@ -268,12 +272,13 @@ function queuedOf({
   state,
   label,
   images,
+  firstImage,
 }: Pick<
   EventPayload<'chat.queued'>,
-  'messageId' | 'text' | 'state' | 'label' | 'images'
+  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage'
 >): QueuedMessage {
   // `imageCount` is always set: a rewritten message may have lost its images.
-  const row = { id: messageId, text, state, imageCount: images };
+  const row = { id: messageId, text, state, imageCount: images, firstImage };
   return label === undefined ? row : { ...row, label };
 }
 
@@ -284,7 +289,19 @@ export function unmarked(text: string): string {
 
 // Whether what this client holds with its images is still what the server has.
 function stillHeld(local: QueuedMessage, text: string): boolean {
-  return Boolean(local.images) && shownMessage(local.text, local.images!.length) === text;
+  return Boolean(local.images) && shownMessage(local.text, numbersOf(local.images!)) === text;
+}
+
+function taken(
+  thread: Thread,
+  { firstImage, images }: { firstImage?: number | undefined; images?: number | undefined },
+) {
+  if (firstImage === undefined || images === undefined) return;
+  thread.nextImage = Math.max(thread.nextImage ?? 1, firstImage + images);
+}
+
+function readNextImage(thread: Thread, page: HistoryPage): void {
+  if (page.nextImage !== undefined) thread.nextImage = page.nextImage;
 }
 
 // The queue in the order it goes out; a row the server did not list stays after.
@@ -306,6 +323,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       break;
     }
     case 'message': {
+      taken(thread, event);
       if (event.kind === 'event') {
         thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
         if (thread.items.some((item) => item.id === event.messageId)) break;
@@ -329,6 +347,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       break;
     }
     case 'queued': {
+      taken(thread, event);
       const known = thread.queued.find((each) => each.id === event.messageId);
       // Rewritten elsewhere: what was held here is out of date.
       if (known?.images && !stillHeld(known, event.text)) delete known.images;
@@ -336,7 +355,13 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       else thread.queued.push(queuedOf(event));
       break;
     }
-    case 'withdrawn':
+    case 'withdrawn': {
+      // The numbers of a message never read are free again.
+      const gone = thread.queued.find((each) => each.id === event.messageId);
+      const { firstImage, imageCount } = gone ?? {};
+      if (firstImage && imageCount && thread.nextImage === firstImage + imageCount) {
+        thread.nextImage = firstImage;
+      }
       thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
       removeItem(thread, event.messageId);
       if (event.reason === 'stopped') {
@@ -347,6 +372,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         );
       }
       break;
+    }
     case 'reasoning': {
       const item = message(thread, event.messageId, 'assistant');
       const duration = event.durationMs ?? null;
@@ -657,6 +683,7 @@ function received(thread: Thread, page: HistoryPage): void {
 // History comes from the harness transcript, under other ids than the live stream (Carnet's
 // lines keep theirs): what the live stream already shows is dropped from the history's tail.
 export function loadHistory(thread: Thread, page: HistoryPage): void {
+  readNextImage(thread, page);
   const entries = pageEntries(page);
   let keep = entries.length;
   if (thread.fromHistory.size === 0) {
@@ -750,6 +777,7 @@ function insert(thread: Thread, item: ThreadItem, after: readonly HistoryEntry[]
 // Entries that land in the transcript after the first history load (agent finished, slash
 // command), for a live thread: the rest it already has from the stream.
 export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
+  readNextImage(thread, page);
   const seen = new Set(thread.items.map((item) => item.id));
   for (const [index, { entry, items }] of pageEntries(page).entries()) {
     if (entry.kind === undefined || seen.has(entry.id)) continue;
@@ -764,6 +792,7 @@ export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
 // A followed transcript read again: the entries not shown yet are added, and the calls shown
 // take their status.
 export function appendHistory(thread: Thread, page: HistoryPage): void {
+  readNextImage(thread, page);
   const entries = pageEntries(page);
   for (const call of entries.flatMap((each) => each.items.flatMap(callsOf))) {
     const known = findTool(thread, call.id);

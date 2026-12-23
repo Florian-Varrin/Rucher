@@ -68,16 +68,35 @@ test('an agent hand-back is an event named after its sender', () => {
   });
 });
 
-test('a slash command is an event with its arguments', () => {
-  const text =
-    '<command-message>rucher:next</command-message>\n<command-name>/rucher:next</command-name>\n<command-args>translation-tab-error</command-args>';
-  expect(entry(user(text, { origin: { kind: 'human' } }))).toMatchObject({
-    text: '/rucher:next translation-tab-error',
-    kind: 'event',
-  });
-  expect(
-    entry(user('<command-name>/login</command-name>\n<command-args></command-args>')),
-  ).toMatchObject({ text: '/login', kind: 'event' });
+test('a compaction stays an event, with or without a focus', () => {
+  const compact = (args: string) =>
+    entry(
+      user(
+        `<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>${args}</command-args>`,
+      ),
+    );
+  expect(compact('')).toMatchObject({ kind: 'event', text: '/compact' });
+  expect(compact('the tests')).toMatchObject({ kind: 'event', text: '/compact the tests' });
+});
+
+test('a slash command reads as it was typed', () => {
+  const command = (args: string, name = '/rucher:next') =>
+    `<command-message>x</command-message>\n<command-name>${name}</command-name>\n<command-args>${args}</command-args>`;
+  const read = (args: string, name?: string) =>
+    entry(user(command(args, name), { origin: { kind: 'human' } }));
+  for (const args of [
+    'translation-tab-error',
+    ' two  spaces\n\n  and a line\n\tmore [Image #3]',
+    '\nbelow the name',
+    'x'.repeat(400),
+    'a </command-args> quoted',
+  ]) {
+    expect(read(args)).toMatchObject({ text: `/rucher:next ${args}`, context: [] });
+    expect(read(args)).not.toHaveProperty('kind');
+  }
+  expect(read('', '/login')).toMatchObject({ text: '/login' });
+  // What the harness ran on its own stays a line of its own.
+  expect(entry(user(command('now'), { is_meta: true }))).toMatchObject({ kind: 'event' });
 });
 
 test('a human message keeps its text and loses the injected block around it', () => {

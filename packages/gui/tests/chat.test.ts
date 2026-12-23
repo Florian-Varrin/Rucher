@@ -1112,6 +1112,42 @@ test('a message rewritten by another client shows the text of the server', async
   ]);
 });
 
+test('images the server numbered anew keep their place in the text shown', async () => {
+  const chat = createChat();
+  const listeners = new Map<string, (payload: unknown) => void>();
+  chat.attach({
+    on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener),
+    request: () => Promise.resolve({ messages: [] }),
+  } as unknown as Client);
+  const main = { session: 's', agent: null };
+  const image = { mediaType: 'image/png' as const, data: 'QUJD' };
+  vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('0-0-0-0-own');
+  await chat.send(main, { to: 'main' }, 'not [Image #1]: [Image #2]', { working: [] }, [
+    { ...image, number: 2 },
+  ]);
+  vi.restoreAllMocks();
+  listeners.get('chat.queued')!({
+    session: 's',
+    messageId: '0-0-0-0-own',
+    text: 'not [Image #1]: [Image #4]',
+    at: '',
+    state: 'queued',
+    images: 1,
+    firstImage: 4,
+  });
+  expect(chat.thread(main).queued).toMatchObject([
+    { text: 'not [Image #1]: [Image #4]', firstImage: 4, images: [{ ...image, number: 4 }] },
+  ]);
+  expect(chat.thread(main).nextImage).toBe(5);
+  listeners.get('chat.withdrawn')!({
+    session: 's',
+    messageId: '0-0-0-0-own',
+    text: 'not [Image #1]: [Image #4]',
+    reason: 'withdrawn',
+  });
+  expect(chat.thread(main).nextImage).toBe(4);
+});
+
 // A server that keeps what it received across connections, each cut by the test.
 function cuttable() {
   const chat = createChat();

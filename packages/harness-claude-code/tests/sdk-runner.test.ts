@@ -335,7 +335,7 @@ test('images alone are sent without an empty text block', async () => {
   expect(second.message.content.map((block) => block.type)).toEqual(['text', 'image', 'text']);
 
   const other = { mediaType: 'image/png', data: 'BB==' };
-  const sentAs = async (text: string, images: (typeof image)[]) => {
+  const sentAs = async (text: string, images: (typeof image & { number?: number })[]) => {
     await runner.send({ text, images });
     return ((await sent.next()).value as { message: { content: Block[] } }).message.content;
   };
@@ -369,6 +369,13 @@ test('images alone are sent without an empty text block', async () => {
     '[Image #1] look\n[image]',
   );
   expect(read(await sentAs('', [image])).text).toBe('[image]');
+  // Numbered by the conversation: the labels say so, and the history reads them.
+  const later = await sentAs('[Image #1] again [Image #7] [Image #8]', [
+    { ...image, number: 7 },
+    { ...other, number: 8 },
+  ]);
+  expect(of(later)).toEqual(['[Image #7]', 'AA==', '[Image #8]', 'BB==', expect.any(String)]);
+  expect(read(later).text).toBe('[Image #1] again [Image #7] [Image #8]');
   // Written before labels: the images first, then the text.
   const before = { type: 'image', source: { data: 'AA==' } };
   expect(read([before, { type: 'text', text: 'see this' }]).text).toBe('see this\n[image]');

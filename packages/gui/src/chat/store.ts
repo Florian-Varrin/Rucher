@@ -7,11 +7,13 @@ import {
   type MethodParams,
   type MethodResult,
   ProtocolError,
+  renumberImages,
   shownMessage,
 } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
 import { byteSize } from './images.ts';
+import { numbersOf } from './marks.ts';
 import { routeInput } from './route.ts';
 import { createSeen, localSeenStore, type Seen } from './seen.ts';
 import {
@@ -156,6 +158,9 @@ function chatTarget(target: ThreadTarget): ChatTarget {
   return target.agent === null ? { to: 'main' } : { to: 'agent', name: target.agent };
 }
 
+// The server may number the images otherwise than the field did.
+const unnumbered = (text: string) => text.replace(/\[Image #\d+\]/g, '[Image]');
+
 // The thread of each runner, the main's and every agent's, fed by the chat events as they come.
 export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.localStorage))): Chat {
   const threads = reactive<Record<string, Thread>>({});
@@ -184,6 +189,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   const olders = new Map<string, symbol>();
   // By message id: what the human wrote with images, which the server does not send back.
   const pictured = new Map<string, { text: string; images: ChatImage[] }>();
+  // By message id: the line a thread keeps of a message sent to another.
+  const pictureTraces = new Map<string, { from: ThreadTarget; id: string; to: string }>();
 
   function thread(target: ThreadTarget): Thread {
     threads[threadKey(target)] ??= newThread('full');
@@ -222,8 +229,19 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       seen.arrived(threadKey(target), at);
     }
     let sent = pictured.get(event.messageId);
+    const first = event.firstImage;
+    // The server numbered its images otherwise than the field did.
+    if (sent && first !== undefined && first !== numbersOf(sent.images)[0]) {
+      sent = renumberImages(sent.text, sent.images, first);
+      pictured.set(event.messageId, sent);
+      const trace = pictureTraces.get(event.messageId);
+      if (trace) {
+        const line = `${trace.to} ${sent.text}`.trimEnd();
+        showSent(thread(trace.from), trace.id, line, sent.images);
+      }
+    }
     // Rewritten elsewhere: the server's text stands.
-    if (sent && shownMessage(sent.text, sent.images.length) !== event.text) {
+    if (sent && shownMessage(sent.text, numbersOf(sent.images)) !== event.text) {
       pictured.delete(event.messageId);
       sent = undefined;
     }
@@ -253,6 +271,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     const sent = pictured.get(id);
     void keepUnsent(target, {
       text: sent?.text ?? unmarked(text),
+      ...(sent ? { first: numbersOf(sent.images)[0]! } : {}),
       images: (sent?.images ?? []).map((image) => ({
         ...image,
         id: crypto.randomUUID(),
@@ -374,7 +393,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       }
       // Messages read together are one entry, under the id of the last one.
       const alike = pages.some(({ messages }) =>
-        messages.some((each) => each.role === 'user' && each.text.includes(shownText)),
+        messages.some(
+          (each) => each.role === 'user' && unnumbered(each.text).includes(unnumbered(shownText)),
+        ),
       );
       return alike ? 'unknown' : 'missing';
     }
@@ -522,7 +543,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const shown = main.items.some((item) => item.kind === 'reply' && item.id === line.id);
         const left = traces.find(
           (each) =>
-            each.session === session && each.agent === line.to.name && each.text === line.sent,
+            each.session === session &&
+            each.agent === line.to.name &&
+            unnumbered(each.text) === unnumbered(line.sent ?? ''),
         );
         if (left && !shown) dropTrace(main, left.id);
         applyReply(main, line);
@@ -598,8 +621,10 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       // The conversations it goes to show it once the server says so; this one keeps a trace.
       let trace: string | undefined;
       if (!reach.some((each) => threadKey(each) === threadKey(from))) {
-        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`.trimEnd();
+        const to = `@${target.to === 'agent' ? target.name : target.to}`;
+        const shown = `${to} ${text}`.trimEnd();
         trace = `sent-${++counter}`;
+        if (images.length > 0) pictureTraces.set(messageId, { from, id: trace, to });
         addUserMessage(thread(from), trace, shown, images);
         if (target.to === 'agent' && !from.agent) {
           const sent = text || '[image]';
@@ -622,7 +647,12 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const cut = reachable && used.isClosed;
         if (cut) {
           checks[messageId] = { key, text, state: 'checking' };
-          const state = await delivery(used, messageId, shownMessage(text, images.length), reach);
+          const state = await delivery(
+            used,
+            messageId,
+            shownMessage(text, numbersOf(images)),
+            reach,
+          );
           if (state === 'sent') {
             delete checks[messageId];
             return false;
@@ -661,8 +691,14 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       return failed ? 'failed' : 'sent';
     },
     async edit(target, id, text, images) {
-      // Read before the request: its event no longer matches what is held.
-      const held = images ?? pictured.get(id)?.images;
+      const before = pictured.get(id);
+      const held = images ?? before?.images;
+      // Set before the request: its event may say the server numbered the images otherwise.
+      if (held) pictured.set(id, { text, images: held });
+      const restore = () => {
+        if (before) pictured.set(id, before);
+        else pictured.delete(id);
+      };
       try {
         const result = await client?.request('chat.edit', {
           session: target.session,
@@ -670,16 +706,18 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           text,
           ...(images ? { images } : {}),
         });
-        if (!result?.edited) return 'gone';
+        if (!result?.edited) {
+          restore();
+          return 'gone';
+        }
       } catch (error) {
+        restore();
         failed(target, error);
         return 'failed';
       }
       // The server sends the text back without the images held here.
-      if (held) {
-        pictured.set(id, { text, images: held });
-        showSent(thread(target), id, text, held);
-      }
+      const sent = pictured.get(id);
+      if (held && sent) showSent(thread(target), id, sent.text, sent.images);
       return 'saved';
     },
     async force(target, id) {

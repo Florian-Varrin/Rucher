@@ -148,6 +148,8 @@ export const ChatImageSchema = z.object({
     .refine((data) => base64Bytes(data) <= CHAT_IMAGE_MAX_BYTES, {
       message: `an image is at most ${CHAT_IMAGE_MAX_BYTES} bytes`,
     }),
+  // The number its mark has in the sender's text, 1 and up in order when absent.
+  number: z.number().int().positive().optional(),
 });
 export type ChatImage = z.infer<typeof ChatImageSchema>;
 
@@ -258,6 +260,8 @@ export const QueuedMessageSchema = z.object({
   text: z.string(),
   // How many images it carries, when it has some.
   images: z.number().int().positive().optional(),
+  // The number of its first image; the others follow it.
+  firstImage: z.number().int().positive().optional(),
   at: z.string(),
   // forced: it goes into the running turn.
   state: z.enum(['queued', 'forced']),
@@ -322,6 +326,8 @@ export const ChatHistoryResultSchema = z.object({
   restarted: z.literal(true).optional(),
   // The main's only: every job line of the session as it stands, in the page or not.
   jobs: z.array(JobLineSchema).optional(),
+  // The number the conversation's next image takes.
+  nextImage: z.number().int().positive().optional(),
 });
 
 export const ChatCompactParamsSchema = z.object({
@@ -452,6 +458,8 @@ export const ChatTextMessageEventSchema = z.object({
   text: z.string(),
   // A line the server sent into the conversation, not words typed or answered.
   kind: z.literal('event').optional(),
+  images: z.number().int().positive().optional(),
+  firstImage: z.number().int().positive().optional(),
 });
 // Sent again with the same `messageId` on an edit or a state change.
 export const ChatQueuedEventSchema = z.object({ ...fromChat, ...QueuedMessageSchema.shape });

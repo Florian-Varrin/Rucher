@@ -46,7 +46,10 @@ function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedM
 
 /** The messages a session has not read, kept in Carnet, and how clients hear of them. */
 export class SessionQueue {
-  constructor(private readonly emit: Emit) {}
+  constructor(
+    private readonly emit: Emit,
+    private readonly unsent: (session: string, messageId: string) => void = () => {},
+  ) {}
 
   views(carnet: Carnet, session: string): QueuedMessage[] {
     return wakeLast(carnet.queue.list(session)).map(view);
@@ -99,6 +102,7 @@ export class SessionQueue {
       messageId: input.id!,
       role: 'user',
       text: wake ?? (launch ? label : shownText(input)),
+      ...imageCount(input),
       ...(event ? { kind: 'event' as const } : {}),
     });
   }
@@ -112,6 +116,7 @@ export class SessionQueue {
   }
 
   withdrawn(session: string, row: Row, reason: 'withdrawn' | 'failed'): void {
+    this.unsent(session, row.id);
     this.emit('chat.withdrawn', {
       session,
       messageId: row.id,

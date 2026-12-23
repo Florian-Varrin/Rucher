@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace } from '@rucher/core';
-import type { Client, MethodParams } from '@rucher/protocol';
+import type { Client, MethodParams, RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
@@ -424,4 +424,91 @@ test('a queued message says how many images it carries', async () => {
   await served.send('look [Image #1]', { images: [image, image] });
   const { queued } = await served.client.request('chat.history', { session: SESSION });
   expect(queued).toMatchObject([{ text: 'look [Image #1]\n[image]', images: 2 }]);
+});
+
+const image = { mediaType: 'image/png' as const, data: 'AA==' };
+const given = (input: RunnerInput) => [input.text, input.images?.map((each) => each.number)];
+
+async function pictured() {
+  const served = await working(await serve());
+  served.harness.capabilities.images = true;
+  const images = (count: number, first = 1) =>
+    Array.from({ length: count }, (_, at) => ({ ...image, number: first + at }));
+  const next = async () =>
+    (await served.client.request('chat.history', { session: SESSION })).nextImage;
+  return { ...served, images, next };
+}
+
+test('image numbers go on through the conversation, for a client that numbers from 1', async () => {
+  const { send, next, client, runner, done, idle } = await pictured();
+  done();
+  await idle();
+  runner.holding = false;
+  const shown: [string, number | undefined][] = [];
+  client.on('chat.message', (event) => {
+    if (event.role === 'user') shown.push([event.text, event.firstImage]);
+  });
+  await send('[Image #1] and [Image #2]', { images: [image, image] });
+  await idle();
+  await send('not [Image #2], but [Image #1]', { images: [image] });
+  await vi.waitFor(() => expect(shown).toHaveLength(2));
+  expect(shown).toEqual([
+    ['[Image #1] and [Image #2]', 1],
+    ['not [Image #2], but [Image #3]', 3],
+  ]);
+  expect(given(runner.sent.at(-1)!)).toEqual(['not [Image #2], but [Image #3]', [3]]);
+  expect(await next()).toBe(4);
+});
+
+test('a waiting message keeps its numbers when edited, and frees them when withdrawn', async () => {
+  const { send, images, next, client, runner, done } = await pictured();
+  const first = randomUUID();
+  const second = randomUUID();
+  await send('a [Image #1]', { images: images(1), messageId: first });
+  // Numbered by a client that had not heard of the first; a number typed by hand stays.
+  await send('as in [Image #1]: [Image #5]', { images: images(1, 5), messageId: second });
+  const queued = async () =>
+    (await client.request('chat.history', { session: SESSION })).queued?.map((each) => [
+      each.text,
+      each.firstImage,
+    ]);
+  expect(await queued()).toEqual([
+    ['a [Image #1]', 1],
+    ['as in [Image #1]: [Image #2]', 2],
+  ]);
+  const edit = (messageId: string, text: string, count: number, from: number) =>
+    client.request('chat.edit', {
+      session: SESSION,
+      messageId,
+      text,
+      images: images(count, from),
+    });
+  await edit(second, '[Image #2] [Image #3]', 2, 2);
+  expect((await queued())![1]).toEqual(['[Image #2] [Image #3]', 2]);
+  // The first grows past the second's numbers: it moves after them, text and labels together.
+  await edit(first, '[Image #1] [Image #2]', 2, 1);
+  expect((await queued())![0]).toEqual(['[Image #4] [Image #5]', 4]);
+  expect(await next()).toBe(6);
+  await client.request('chat.withdraw', { session: SESSION, messageId: first });
+  expect(await next()).toBe(4);
+  await send('again [Image #1]', { images: images(1) });
+  expect((await queued())!.at(-1)).toEqual(['again [Image #4]', 4]);
+  done();
+  await vi.waitFor(() =>
+    expect(given(runner.sent.at(-1)!)).toEqual(['[Image #2] [Image #3]', [2, 3]]),
+  );
+  await runner.read('prompt');
+});
+
+test('the numbers go on after a restart, from the record and from the queue', async () => {
+  const first = await pictured();
+  await first.send('[Image #1]', { images: first.images(1) });
+  await first.stop();
+  const served = await serve(first.home);
+  served.harness.capabilities.images = true;
+  const { nextImage } = await served.client.request('chat.history', { session: SESSION });
+  expect(nextImage).toBe(2);
+  const { sessions } = await served.client.request('session.list', {});
+  served.harness.recordedImages = { [sessions[0]!.id]: 8 };
+  expect((await served.client.request('chat.history', { session: SESSION })).nextImage).toBe(9);
 });

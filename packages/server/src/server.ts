@@ -653,28 +653,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       let lines: StoredReplyLine[] = [];
       let untell = () => {};
       const { target } = params;
+      const message = runners.numbered(params.session, target, {
+        id: messageId,
+        text: params.text,
+        ...(params.images?.length ? { images: params.images } : {}),
+      });
       // Written first, so it stands where it was sent, not where the agent's turn ended.
       if (target.to !== 'main') {
         const { carnet, session } = runners.resolve(params.session);
-        const text = params.text || '[image]';
+        const text = message.text || '[image]';
         lines = writeLines(carnet, session.id, target, text);
         if (target.to === 'agent') untell = tellMessaged(connection, carnet, lines[0]!, text);
       }
       try {
-        const state = await runners.send(
-          params.session,
-          {
-            id: messageId,
-            text: params.text,
-            ...(params.images?.length ? { images: params.images } : {}),
-          },
-          target,
-          params.mode,
-        );
+        const state = await runners.send(params.session, message, target, params.mode);
         return { accepted: true, messageId, state };
       } catch (error) {
         untell();
         for (const line of lines) failReply(runners.resolve(params.session).carnet, line);
+        runners.forgetImages(messageId);
         throw error;
       }
     },
@@ -729,14 +726,24 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           discussion.settledAt,
           query,
         );
-        return { ...page, messages: timed(page), ...waiting(agent.name, discussion.id) };
+        return {
+          ...page,
+          messages: timed(page),
+          ...waiting(agent.name, discussion.id),
+          nextImage: runners.nextImage(session.id, agent.name),
+        };
       }
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         const page = agent.harnessRef
           ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
           : { messages: [], start: 0, total: 0 };
-        return { ...page, messages: timed(page), ...waiting(agent.name) };
+        return {
+          ...page,
+          messages: timed(page),
+          ...waiting(agent.name),
+          nextImage: runners.nextImage(session.id, agent.name),
+        };
       }
       const received = receivedLines(carnet, session.id, RECEIVED_LINES);
       const jobs = jobLines(carnet, session.id);
@@ -758,7 +765,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         query,
         HISTORY_MAX,
       );
-      return { ...page, messages, jobs, ...waiting() };
+      return { ...page, messages, jobs, ...waiting(), nextImage: runners.nextImage(session.id) };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);

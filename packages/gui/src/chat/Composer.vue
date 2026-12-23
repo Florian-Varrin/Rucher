@@ -26,6 +26,9 @@ const props = defineProps<{
   modelValue: string;
   // Those of the text, in the order of its marks.
   images: PendingImage[];
+  // The number of the first mark of the text, and the one the field numbers from.
+  first?: number;
+  next?: number;
   vim: boolean;
   placeholder: string;
   label: string;
@@ -38,6 +41,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: string];
   'update:images': [value: PendingImage[]];
+  'update:first': [value: number];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -154,8 +158,16 @@ function claimed(event: KeyboardEvent, editor: EditorView): boolean {
   return action !== null && action !== 'type';
 }
 
+// Ctrl+X over a selection is the browser's cut, before vim or the pane reads the key.
+function cuts(event: KeyboardEvent, editor: EditorView): boolean {
+  if (event.key !== 'x' || !event.ctrlKey || event.altKey || event.metaKey) return false;
+  if (!editor.contentDOM.contains(event.target as Node)) return false;
+  return editor.state.selection.ranges.some((range) => !range.empty);
+}
+
 function capture(event: KeyboardEvent): void {
-  if (view && (popupKey(event, view) || claimed(event, view))) {
+  if (view && cuts(event, view)) event.stopPropagation();
+  else if (view && (popupKey(event, view) || claimed(event, view))) {
     event.preventDefault();
     event.stopPropagation();
   } else leaveOnTab(event);
@@ -186,13 +198,15 @@ const escape = Prec.highest(
 // drop a change that one key takes back.
 function publish(): void {
   if (!view) return;
-  const { text, images } = marks.read(view.state.doc);
+  const first = marks.first(view.state);
+  const { text, images } = marks.read(view.state.doc, first);
+  emit('update:first', first);
   emit('update:images', images);
   emit('update:modelValue', text);
 }
 
 function shows(text: string, images: readonly PendingImage[]): boolean {
-  const shown = marks.read(view!.state.doc);
+  const shown = marks.read(view!.state.doc, props.first ?? 1);
   return (
     shown.text === text &&
     shown.images.length === images.length &&
@@ -208,11 +222,17 @@ function contentAttributes() {
   });
 }
 
+const written = () => ({
+  text: props.modelValue,
+  images: props.images,
+  first: props.first ?? 1,
+});
+
 onMounted(() => {
   view = new EditorView({
     parent: host.value!,
     state: EditorState.create({
-      doc: marks.write({ text: props.modelValue, images: props.images }),
+      doc: marks.write(written()),
       extensions: [
         escape,
         vimSlot.of(props.vim ? vim() : []),
@@ -229,6 +249,7 @@ onMounted(() => {
       ],
     }),
   });
+  marks.number(view, props.next ?? 1);
   publish();
   if (props.vim) {
     enterInsert();
@@ -244,17 +265,24 @@ onBeforeUnmount(() => {
 
 watch(
   () =>
-    [props.modelValue, props.images.map((image) => image.id).join(), props.conversation] as const,
-  ([value, , conversation], [, , before]) => {
+    [
+      props.modelValue,
+      props.images.map((image) => image.id).join(),
+      props.conversation,
+      props.first ?? 1,
+      props.next ?? 1,
+    ] as const,
+  ([value, , conversation, first, next], [, , before]) => {
     if (!view) return;
+    marks.number(view, next);
     if (!shows(value, props.images)) {
-      const doc = marks.write({ text: value, images: props.images });
+      const doc = marks.write(written());
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: doc },
         // A text brought back is written on from its end.
         selection: { anchor: doc.length },
       });
-    }
+    } else if (first !== next) publish();
     if (conversation === before) return;
     view.dispatch({ effects: past.reconfigure([]) });
     view.dispatch({ effects: past.reconfigure(history()) });

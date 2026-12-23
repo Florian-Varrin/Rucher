@@ -36,7 +36,7 @@ function isImage(block: unknown): boolean {
   );
 }
 
-const IMAGE_LABEL = /^\[Image #\d+\]$/;
+const IMAGE_LABEL = /^\[Image #(\d+)\]$/;
 
 // The label in front of an image is added when the message is sent, not written by the human.
 export function withoutImageLabels(content: unknown): unknown {
@@ -46,10 +46,76 @@ export function withoutImageLabels(content: unknown): unknown {
   );
 }
 
+// Each image's label number, in order; undefined for one without a label.
+function labelNumbers(content: unknown[]): (number | undefined)[] {
+  return content.flatMap((block, at) => {
+    if (!isImage(block)) return [];
+    const label = IMAGE_LABEL.exec(textBlocks([content[at - 1]]));
+    return [label ? Number(label[1]) : undefined];
+  });
+}
+
+// How many images the text has no mark for.
+export function unmarkedImages(content: unknown, text: string): number {
+  if (!Array.isArray(content)) return 0;
+  const labels = labelNumbers(content);
+  const numbers = labels.every((number) => number !== undefined) ? labels : labels.length;
+  return labels.length - imageMarks(text, numbers).length;
+}
+
 function imageMarkers(content: unknown, role: string, text: string): string[] {
-  if (role !== 'user' || !Array.isArray(content)) return [];
-  const images = content.filter(isImage).length;
-  return Array<string>(images - imageMarks(text, images).length).fill('[image]');
+  return role === 'user' ? Array<string>(unmarkedImages(content, text)).fill('[image]') : [];
+}
+
+function lastImageIn(line: string): number {
+  let record: Record<string, unknown>;
+  try {
+    record = (JSON.parse(line) ?? {}) as Record<string, unknown>;
+  } catch {
+    return 0;
+  }
+  if (record.isSidechain === true) return 0;
+  const content =
+    record.type === 'user'
+      ? (record.message as Record<string, unknown> | undefined)?.content
+      : (record.attachment as Record<string, unknown> | undefined)?.prompt;
+  if (!Array.isArray(content) || !content.some(isImage)) return 0;
+  const numbers = labelNumbers(content).filter((number) => number !== undefined);
+  // Pasted in a terminal, an image has no label: its mark is in the text.
+  if (numbers.length === 0) {
+    for (const mark of textBlocks(content).matchAll(/\[Image #(\d+)\]/g)) {
+      numbers.push(Number(mark[1]));
+    }
+  }
+  return Math.max(0, ...numbers);
+}
+
+// By path: how far the transcript was read, and the highest image number up to there.
+const lastImages = new Map<string, { offset: number; last: number }>();
+
+// Compactions included: the file keeps what came before them. Only what was added is read again.
+export function lastImageNumber(path: string): number {
+  const descriptor = openSync(path, 'r');
+  try {
+    const size = fstatSync(descriptor).size;
+    let { offset, last } = lastImages.get(path) ?? { offset: 0, last: 0 };
+    if (size < offset) [offset, last] = [0, 0];
+    if (size > offset) {
+      const buffer = Buffer.alloc(size - offset);
+      readSync(descriptor, buffer, 0, buffer.length, offset);
+      const end = buffer.lastIndexOf(NEWLINE) + 1;
+      for (let start = 0; start < end;) {
+        const next = buffer.indexOf(NEWLINE, start);
+        const line = buffer.subarray(start, next);
+        if (line.includes('"image"')) last = Math.max(last, lastImageIn(line.toString('utf8')));
+        start = next + 1;
+      }
+      lastImages.set(path, { offset: offset + end, last });
+    }
+    return last;
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 interface Message {

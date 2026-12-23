@@ -1,5 +1,13 @@
 import { isolateHistory } from '@codemirror/commands';
-import { EditorState, type Extension, StateEffect, StateField, type Text } from '@codemirror/state';
+import {
+  Compartment,
+  EditorState,
+  type Extension,
+  Facet,
+  StateEffect,
+  StateField,
+  type Text,
+} from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -8,17 +16,21 @@ import {
   type Tooltip,
   WidgetType,
 } from '@codemirror/view';
-import { imageMark } from '@rucher/protocol';
+import { imageMark, imageRange } from '@rucher/protocol';
 import { imageProblem, imageUrl, type PendingImage } from './images.ts';
 import { placeMarks, type Written } from './marks.ts';
 
 // In the editor a mark is one private-use character, so it moves, goes and comes back whole, with
-// its image. The text outside reads `[Image #N]`, numbered by its place.
+// its image. The text outside reads `[Image #N]`, numbered by its place from the facet below.
 const FIRST = 0xf600;
 const LAST = 0xf6ff;
 const TOKEN = /[\uf600-\uf6ff]/g;
 
+// The number of the first mark: images go on from those of the conversation.
+const base = Facet.define<number, number>({ combine: (values) => values[0] ?? 1 });
+
 export function createImageMarks() {
+  const numbering = new Compartment();
   const images = new Map<string, PendingImage>();
   let next = FIRST;
   let copied: { out: string; raw: string } | null = null;
@@ -38,22 +50,23 @@ export function createImageMarks() {
     });
   }
 
-  // The text as the human reads it, numbering the tokens from `before`.
-  function readable(text: string, before = 0): string {
-    let number = before;
-    return text.replace(TOKEN, (token) => (images.has(token) ? imageMark(++number) : token));
+  // The text as the human reads it, numbering the tokens from `first`.
+  function readable(text: string, first: number): string {
+    let number = first;
+    return text.replace(TOKEN, (token) => (images.has(token) ? imageMark(number++) : token));
   }
 
-  function read(doc: Text): Written<PendingImage> {
+  function read(doc: Text, first = 1): Written<PendingImage> {
     const text = doc.toString();
-    return { text: readable(text), images: found(text).map((each) => each.image) };
+    return { text: readable(text, first), images: found(text).map((each) => each.image) };
   }
 
-  function write({ text, images: given }: Written<PendingImage>): string {
-    let out = placeMarks(text, given.length);
+  function write({ text, images: given, first = 1 }: Written<PendingImage>): string {
+    let out = placeMarks(text, given.length, first);
     let at = 0;
-    given.forEach((image, index) => {
-      const mark = imageMark(index + 1);
+    imageRange(given.length, first).forEach((number, index) => {
+      const image = given[index]!;
+      const mark = imageMark(number);
       const from = out.indexOf(mark, at);
       out = out.slice(0, from) + tokenOf(image) + out.slice(from + mark.length);
       at = from + 1;
@@ -91,7 +104,7 @@ export function createImageMarks() {
     return Decoration.set(
       found(state.doc.toString()).map(({ at }, index) =>
         Decoration.replace({
-          widget: new Mark(state.sliceDoc(at, at + 1), index + 1),
+          widget: new Mark(state.sliceDoc(at, at + 1), state.facet(base) + index),
         }).range(at, at + 1),
       ),
     );
@@ -179,14 +192,14 @@ export function createImageMarks() {
   const clipboard: Extension = [
     EditorView.clipboardOutputFilter.of((raw, state) => {
       const before = found(state.sliceDoc(0, state.selection.main.from)).length;
-      copied = { out: readable(raw, before), raw };
+      copied = { out: readable(raw, state.facet(base) + before), raw };
       return copied.out;
     }),
     EditorView.clipboardInputFilter.of((text) => (copied?.out === text ? copied.raw : text)),
   ];
 
   const extension: Extension = [
-    EditorView.decorations.compute(['doc'], decorate),
+    EditorView.decorations.compute(['doc', base], decorate),
     EditorView.editorAttributes.compute(['doc', 'selection'], (state) => {
       const { head } = state.selection.main;
       return { class: images.has(state.sliceDoc(head, head + 1)) ? 'cm-on-mark' : '' };
@@ -198,7 +211,13 @@ export function createImageMarks() {
   ];
 
   return {
-    extension,
+    extension: [numbering.of(base.of(1)), extension],
+    // The number of the first mark from here on.
+    number(view: EditorView, first: number): void {
+      if (view.state.facet(base) === first) return;
+      view.dispatch({ effects: numbering.reconfigure(base.of(first)) });
+    },
+    first: (state: EditorState): number => state.facet(base),
     read,
     write,
     readable,

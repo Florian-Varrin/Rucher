@@ -8,6 +8,8 @@ export const MAX_DRAFT_BYTES = 30 * 1024 * 1024;
 export interface DraftContent {
   text: string;
   images: PendingImage[];
+  // The number of its first mark, 1 when absent.
+  first?: number;
 }
 
 export interface Draft extends DraftContent {
@@ -26,6 +28,7 @@ export interface StoredDraft {
   target: string;
   text: string;
   images: StoredImage[];
+  first?: number;
   bytes: number;
 }
 
@@ -154,6 +157,7 @@ async function decode(stored: StoredDraft): Promise<Draft> {
   return {
     id: stored.id,
     text: stored.text,
+    ...(stored.first === undefined ? {} : { first: stored.first }),
     images: await Promise.all(
       stored.images.map(async (image): Promise<PendingImage> => ({
         id: image.id,
@@ -285,6 +289,7 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     const id = await store.add({
       target,
       text: content.text,
+      ...(content.first === undefined ? {} : { first: content.first }),
       images: content.images.map((image) => ({
         id: image.id,
         mediaType: image.mediaType,
@@ -293,7 +298,8 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
       })),
       bytes: sizeOf(content),
     });
-    stack(target).push({ id, text: content.text, images: content.images });
+    const first = content.first === undefined ? {} : { first: content.first };
+    stack(target).push({ id, text: content.text, images: content.images, ...first });
     return 'saved';
   }
 

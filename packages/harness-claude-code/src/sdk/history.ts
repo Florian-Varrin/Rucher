@@ -1,6 +1,6 @@
 import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
-import { imageMarks, type ToolAct, type ToolCategory } from '@rucher/protocol';
-import { INJECTED_BLOCK, withoutImageLabels } from '../claude-code-transcript.ts';
+import type { ToolAct, ToolCategory } from '@rucher/protocol';
+import { INJECTED_BLOCK, unmarkedImages, withoutImageLabels } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
 
 export interface HistoryMessage {
@@ -95,11 +95,7 @@ export function textOf(content: unknown): string {
 
 // A line for each image the text has no mark for.
 function imageMarkers(content: unknown, text: string): string {
-  if (!Array.isArray(content)) return '';
-  const images = content.filter((block) => block?.type === 'image').length;
-  return Array<string>(images - imageMarks(text, images).length)
-    .fill('[image]')
-    .join('\n');
+  return Array<string>(unmarkedImages(content, text)).fill('[image]').join('\n');
 }
 
 function tag(text: string, name: string): string | undefined {
@@ -131,6 +127,17 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
   return undefined;
 }
 
+// The human's own command, as typed: Claude Code records its name and its arguments apart.
+function typedCommand(text: string): string | undefined {
+  // A record of its own: a message that quotes these tags is not one.
+  if (!/^\s*<command-(?:name|message)>/.test(text)) return undefined;
+  const name = tag(text, 'command-name');
+  // Rucher compacts through its own action, never through a message.
+  if (!name?.startsWith('/') || name === '/compact') return undefined;
+  const args = /<command-args>([\s\S]*)<\/command-args>/.exec(text)?.[1];
+  return args ? `${name} ${args}` : name;
+}
+
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
   if (record.isCompactSummary) {
@@ -146,6 +153,10 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
     : [typed, imageMarkers(content, typed.replace(RUCHER_CONTEXT, ''))].filter(Boolean).join('\n');
   if (!injected && INTERRUPTED.test(human)) {
     return { text: 'Interrupted', kind: 'event', context: [] };
+  }
+  if (!injected && record.is_meta !== true && record.isMeta !== true) {
+    const command = typedCommand(text);
+    if (command !== undefined) return { text: command, context: [] };
   }
   const asked = typed.replace(RUCHER_CONTEXT, '');
   const wake = !injected ? passOnLabel(asked) : undefined;

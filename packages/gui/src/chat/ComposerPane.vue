@@ -98,6 +98,11 @@ watch(
 );
 const draft = toRef(props.chat.field, 'text');
 const images = toRef(props.chat.field, 'images');
+// The number of the field's first mark.
+const first = computed({
+  get: () => props.chat.field.first ?? 1,
+  set: (number) => (props.chat.field.first = number),
+});
 const imageNotice = ref<string | null>(null);
 // Bumped when the pending images are emptied: a read begun before it is dropped.
 let epoch = 0;
@@ -132,14 +137,14 @@ function refusal(): string | null {
 // The field's text as a message of its own: without the marks of images it does not hold.
 function ownText(): string {
   const unheld = editing.value?.unheld ?? 0;
-  return unheld ? stripUnheld(draft.value, unheld) : draft.value;
+  return unheld ? stripUnheld(draft.value, unheld, first.value) : draft.value;
 }
 
 // An image comes in at the cursor, as a mark.
 function attach(image: PendingImage): void {
   if (composer.value) return composer.value.insertImage(image);
   images.value = [...images.value, image];
-  draft.value = placeMarks(draft.value, images.value.length);
+  draft.value = placeMarks(draft.value, images.value.length, first.value);
 }
 
 async function paste(event: ClipboardEvent): Promise<void> {
@@ -239,7 +244,7 @@ onUnmounted(
 // An edit left unsaved goes to the drafts of its conversation.
 async function leaveEdit(key: string): Promise<void> {
   if (!editing.value) return;
-  const content = { text: draft.value, images: [...images.value] };
+  const content = { text: draft.value, images: [...images.value], first: first.value };
   const alone = ownText();
   const unchanged = stillWritten(editing.value.opened, {
     key,
@@ -308,7 +313,8 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
     if (problem) imageNotice.value = problem;
     return false;
   }
-  draft.value = placeMarks(restored.text, restored.images.length);
+  first.value = restored.first ?? 1;
+  draft.value = placeMarks(restored.text, restored.images.length, first.value);
   images.value = restored.images;
   editing.value = null;
   imageNotice.value = null;
@@ -319,7 +325,7 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
 async function keepDraft(): Promise<void> {
   if (!target.value) return;
   const key = threadKey(target.value);
-  const written = { text: ownText(), images: images.value };
+  const written = { text: ownText(), images: images.value, first: first.value };
   const typed = draft.value;
   if (written.text.trim() !== '' || written.images.length > 0) {
     const ids = written.images.map((image) => image.id);
@@ -334,7 +340,7 @@ async function keepDraft(): Promise<void> {
     if (result === 'saved') {
       if (!unchanged) return;
       if (target.value && threadKey(target.value) === key) clearField();
-      else props.chat.unsent.drop(key, typed, ids);
+      else props.chat.unsent.drop(key, typed, ids, written.first);
     } else if (result !== 'empty') imageNotice.value = PUSH_NOTICE[result];
     return;
   }
@@ -355,6 +361,7 @@ async function pickDraft(picked: Draft): Promise<boolean> {
   const result = await props.chat.drafts.swap(key, picked.id, {
     text: ownText(),
     images: images.value,
+    first: first.value,
   });
   if ('draft' in result) {
     if (!(await restoreDraft(key, result.draft))) return false;
@@ -401,6 +408,8 @@ const picked = computed(() => queued.value.find((each) => each.id === pickedId.v
 // `opened`: the field as it last matched the message.
 const editing = ref<{
   id: string;
+  // The number of its first image, when it has some.
+  first: number | undefined;
   hadImages: boolean;
   // Images the server holds for it and this client does not.
   unheld: number;
@@ -422,6 +431,8 @@ watch(
   { immediate: true },
 );
 
+// The number the field's first image will have: an edited message keeps its own.
+const nextImage = computed(() => editing.value?.first ?? thread.value?.nextImage ?? 1);
 const empty = computed(() => draft.value === '' && images.value.length === 0);
 watch(empty, (now) => {
   if (!now) pickedId.value = undefined;
@@ -435,7 +446,10 @@ function edit(row: QueuedMessage): void {
   if (!editable(row)) return;
   pickedId.value = undefined;
   // Without the images, the text may still end with the server's line for each.
-  draft.value = row.images ? placeMarks(row.text, row.images.length) : unmarked(row.text);
+  first.value = row.firstImage ?? 1;
+  draft.value = row.images
+    ? placeMarks(row.text, row.images.length, first.value)
+    : unmarked(row.text);
   images.value = (row.images ?? []).map((image) => ({
     ...image,
     id: crypto.randomUUID(),
@@ -443,6 +457,7 @@ function edit(row: QueuedMessage): void {
   }));
   editing.value = {
     id: row.id,
+    first: row.firstImage,
     hadImages: Boolean(row.images?.length),
     unheld: row.images ? 0 : (row.imageCount ?? 0),
     opened: {
@@ -469,7 +484,9 @@ async function save(): Promise<string | undefined> {
   if (!shown || !current || sending) return;
   const text = draft.value.trim();
   if (!text && images.value.length === 0 && !current.hadImages) return;
-  if (parseAction(stripMarks(text, images.value.length), props.actions?.commands ?? [])) {
+  if (
+    parseAction(stripMarks(text, images.value.length, first.value), props.actions?.commands ?? [])
+  ) {
     if (text.startsWith('/')) {
       routeNotice.value = 'An action does not go in the queue: send it as a new message.';
       return;
@@ -485,7 +502,7 @@ async function save(): Promise<string | undefined> {
   if (queued.value.some((each) => each.id === current.id)) {
     sending = true;
     result = await props.chat
-      .edit(shown, current.id, text, replaced ? toChatImages(images.value) : undefined)
+      .edit(shown, current.id, text, replaced ? toChatImages(images.value, first.value) : undefined)
       .finally(() => (sending = false));
   }
   if (editing.value?.id !== current.id || result === 'failed') return;
@@ -507,6 +524,7 @@ async function save(): Promise<string | undefined> {
   if (!stillWritten(sent, now)) {
     editing.value = {
       id: current.id,
+      first: current.first,
       hadImages: sent.images.length > 0,
       unheld: current.unheld,
       opened: sent,
@@ -682,7 +700,7 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   const call =
     props.actions &&
     actionCall(
-      stripMarks(draft.value, images.value.length),
+      stripMarks(draft.value, images.value.length, first.value),
       props.actions.commands,
       props.actions.host,
     );
@@ -697,6 +715,7 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   const text = draft.value;
   const pending = images.value;
   const sent = pending.map((image) => image.id);
+  const numbered = first.value;
   let left = false;
   sending = true;
   try {
@@ -704,13 +723,13 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       agents: agentNames.value,
       workspace: summary.value?.workspace ?? null,
       working: working.value,
-      images: toChatImages(pending),
+      images: toChatImages(pending, numbered),
       mode,
       ...(moves ? { mainOnly: true, attach: () => props.attach(shown) } : {}),
       beforeSend() {
         left = true;
         sending = false;
-        props.chat.unsent.drop(key, text, sent);
+        props.chat.unsent.drop(key, text, sent, numbered);
         if (!here()) return;
         emit('sent');
         imageNotice.value = null;
@@ -720,7 +739,7 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       // Images added meanwhile are all the field may hold: they follow those of the message.
       const now = {
         key: target.value ? threadKey(target.value) : null,
-        text: stripMarks(draft.value, images.value.length),
+        text: stripMarks(draft.value, images.value.length, first.value),
       };
       if (
         !unmounted &&
@@ -729,9 +748,10 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
         mergeImages(pending, images.value).dropped === 0
       ) {
         const { kept } = mergeImages(pending, images.value);
-        draft.value = placeMarks(text, kept.length);
+        first.value = numbered;
+        draft.value = placeMarks(text, kept.length, numbered);
         images.value = kept;
-      } else await props.chat.keepUnsent(from, { text, images: pending });
+      } else await props.chat.keepUnsent(from, { text, images: pending, first: numbered });
     }
   } finally {
     // Another send may have begun since this one left.
@@ -753,11 +773,14 @@ function key(event: KeyboardEvent): void {
       editorNotice.value = 'The editor opens in the desktop app.';
     } else {
       const written = target.value && threadKey(target.value);
+      const numbered = first.value;
       void props.desk.platform
         .editText(draft.value)
         .then((edited) => {
           const held = written ? props.chat.unsent.of(written) : undefined;
-          if (edited !== null && held) Object.assign(held, remarked(edited, held.images));
+          if (edited !== null && held) {
+            Object.assign(held, remarked(edited, held.images, numbered), { first: numbered });
+          }
         })
         .catch((error: unknown) => {
           editorNotice.value = String((error as Error)?.message ?? error);
@@ -883,11 +906,14 @@ const addressee = computed(() => {
     @dragover="over"
     @drop="drop"
     @paste.capture="paste"
+    @cut="editorChord = false"
   >
     <Composer
       ref="composer"
       v-model="draft"
       v-model:images="images"
+      v-model:first="first"
+      :next="nextImage"
       :vim="vimStore.on"
       :conversation="target ? threadKey(target) : undefined"
       :label="`Message to ${recipient}`"

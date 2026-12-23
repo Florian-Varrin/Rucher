@@ -121,7 +121,15 @@ export {
   WorkflowStepSchema,
 } from './kinds.ts';
 export { type EventName, type EventPayload, EVENTS, type Events, isEventName } from './events.ts';
-export { imageMark, imageMarks, shownMessage } from './image-marks.ts';
+export {
+  imageMark,
+  imageMarks,
+  type ImageNumbers,
+  imageRange,
+  renumberImages,
+  replaceImageMarks,
+  shownMessage,
+} from './image-marks.ts';
 export { createLineDecoder, encodeLine, type LineDecoder, MAX_LINE_LENGTH } from './framing.ts';
 export {
   classify,

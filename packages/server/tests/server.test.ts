@@ -435,6 +435,7 @@ test('agents, reports, questions and findings read through the socket, and answe
     start: 0,
     total: 0,
     queued: [],
+    nextImage: 1,
   });
 });
 
