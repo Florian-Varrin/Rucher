@@ -145,7 +145,7 @@ export interface Agent {
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
-  // When the status last changed, so Waiting on supervisor can put the longest waiting first.
+  // When the status last changed, so Waiting on the user can put the longest waiting first.
   statusSince: string;
   harness: string | null;
   model: string | null;

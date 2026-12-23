@@ -256,7 +256,7 @@ function sendBackOutcome(
   });
 }
 
-/** Carries out one of the options offered on an agent waiting on the supervisor. */
+/** Carries out one of the options offered on an agent waiting on the user. */
 export function nextAction(
   carnet: Carnet,
   session: string,

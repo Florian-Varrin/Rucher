@@ -19,7 +19,7 @@ import type { AgentStatus } from './status/model.ts';
 // Several deliverables are handled in this order: questions → plan → report → findings → worktree.
 const GESTURE_ORDER: readonly SupervisorGesture[] = ['question', 'plan', 'read', 'triage', 'apply'];
 
-// The word Waiting on supervisor shows; its rank lives with the status view.
+// The word Waiting on the user shows; its rank lives with the status view.
 export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
   question: 'validate',
   plan: 'validate',

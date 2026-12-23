@@ -85,7 +85,7 @@ test('renderStatus matches the spec format', () => {
       'Main',
       '  ⚙️ Step 11 Preview/Run — applying (main working)',
       '',
-      'Waiting on supervisor',
+      'Waiting on the user',
       '  1. 👀 [pl] setParent fix (develop)  validate · plan — review, name branch',
       '',
       'No job',
@@ -93,7 +93,7 @@ test('renderStatus matches the spec format', () => {
       '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
       '[pl] plan',
-      '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+      '⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
     ].join('\n'),
   );
 });
@@ -101,8 +101,8 @@ test('renderStatus matches the spec format', () => {
 test('renderStatus without table and with empty sections', () => {
   const { carnet } = withSession();
   const view = carnet.status.view({ session: SESSION });
-  expect(renderStatus(view)).toContain('Waiting on supervisor\n  nothing\n\n⚙️');
-  expect(renderStatus(view)).toContain('Main\n  idle\n\nWaiting on supervisor');
+  expect(renderStatus(view)).toContain('Waiting on the user\n  nothing\n\n⚙️');
+  expect(renderStatus(view)).toContain('Main\n  idle\n\nWaiting on the user');
 });
 
 function mainLine(carnet: ReturnType<typeof withSession>['carnet']): string | undefined {
@@ -118,9 +118,9 @@ test('the Main line follows the turn: working, waiting, then the table status', 
   carnet.turn.start(SESSION);
   expect(mainLine(carnet)).toBe('  ⚙️ main working');
   carnet.turn.wait(SESSION);
-  expect(mainLine(carnet)).toBe('  ⏸ waiting on supervisor');
+  expect(mainLine(carnet)).toBe('  ⏸ waiting on the user');
   carnet.table.set(SESSION, { text: 'cart applied, test next', status: 'test' });
-  expect(mainLine(carnet)).toBe('  ⏸ cart applied, test next (waiting on supervisor)');
+  expect(mainLine(carnet)).toBe('  ⏸ cart applied, test next (waiting on the user)');
   carnet.turn.start(SESSION);
   expect(mainLine(carnet)).toBe('  ⚙️ cart applied, test next (main working)');
   carnet.turn.end(SESSION);
@@ -139,7 +139,7 @@ test('a failed turn shows its mark until the next turn starts', () => {
   expect(mainLine(carnet)).toBe('  ⚙️ cart applying (main working)');
 });
 
-test('an agent named on the Main line leaves Waiting on supervisor until the line moves on', () => {
+test('an agent named on the Main line leaves Waiting on the user until the line moves on', () => {
   const { carnet } = withSession();
   for (const name of ['cart', 'cart-badge']) {
     carnet.agents.start(SESSION, { name, task: 't', kind: 'implement' });

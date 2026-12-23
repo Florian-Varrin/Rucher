@@ -32,7 +32,7 @@ export function renderTableLine(item: TableItem): string {
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
 }
 
-// A model reads "you" as itself, so what one reads names the supervisor.
+// A model reads "you" as itself, so what one reads names the user.
 export type Reader = 'human' | 'model';
 
 const TURN_MARKS = {
@@ -41,7 +41,7 @@ const TURN_MARKS = {
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
-const forModel = (text: string) => text.replace('waiting on you', 'waiting on supervisor');
+const forModel = (text: string) => text.replace('waiting on you', 'waiting on the user');
 
 export const MAIN_IDLE = 'idle';
 
@@ -168,7 +168,7 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
     `  ${renderMainLine(view.main, view.turn, options.reader)}`,
     '',
   );
-  out.push(options.reader === 'model' ? 'Waiting on supervisor' : WAITING_HEADER);
+  out.push(options.reader === 'model' ? 'Waiting on the user' : WAITING_HEADER);
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = widthOf(view.waiting);
   view.waiting.forEach((agent, index) => {

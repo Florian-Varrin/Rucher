@@ -10,4 +10,4 @@ argument-hint: '[agent] [--text]'
 
 Arguments: $ARGUMENTS
 
-Call `agent_report` with the agent named in the arguments, or without a name for the first agent of "Waiting on supervisor". Show its summary as is, then follow its `Next:` steps; `--text` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
+Call `agent_report` with the agent named in the arguments, or without a name for the first agent of "Waiting on the user". Show its summary as is, then follow its `Next:` steps; `--text` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.

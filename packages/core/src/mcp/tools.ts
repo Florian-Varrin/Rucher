@@ -650,7 +650,7 @@ const agentReport = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const name = nextAgent(carnet, sessionId, args.name);
-    if (!name) return { text: 'Nothing waiting on supervisor.' };
+    if (!name) return { text: 'Nothing waiting on the user.' };
     return { text: renderReportSummary(carnet.agents.summary(sessionId, name)) };
   },
 });
@@ -840,7 +840,7 @@ const queueReorder = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only, when asked. Pin agents first in Waiting on supervisor, each until its status changes.',
+    'Main only, when asked. Pin agents first in Waiting on the user, each until its status changes.',
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
   }),

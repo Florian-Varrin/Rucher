@@ -35,7 +35,7 @@ exports[`agent_list, queue and report header snapshot > none 1`] = `"no open age
 
 exports[`agent_list, queue and report header snapshot > reorder 1`] = `"Waiting order: cache, tested, prose, design, webhook-qa, webhook, auth, chat, old-check"`;
 
-exports[`agent_list, queue and report header snapshot > resume 1`] = `"Rucher session shop resumed: Main: login plan under review; 9 waiting on supervisor, first cache (plan validate · 2 questions); 4 running; 1 blocked; last event HH:MM  finished  old-check  <root>/old-check.md. Full state: session_resume_info."`;
+exports[`agent_list, queue and report header snapshot > resume 1`] = `"Rucher session shop resumed: Main: login plan under review; 9 waiting on the user, first cache (plan validate · 2 questions); 4 running; 1 blocked; last event HH:MM  finished  old-check  <root>/old-check.md. Full state: session_resume_info."`;
 
 exports[`agent_list, queue and report header snapshot > review 1`] = `
 "👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md) (job 1)
@@ -56,7 +56,7 @@ exports[`status pane snapshot 1`] = `
 Main
   ⚙️ login plan under review (main working)
 
-Waiting on supervisor
+Waiting on the user
   1.📌 👀 [rs] auth        inject
   2. 🧪 [im] tested      test — run the e2e suite
   3. ❓ [pl] cache       validate · 2 questions
@@ -88,7 +88,7 @@ No job
   👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 2`] = `
@@ -97,14 +97,14 @@ exports[`status pane snapshot 2`] = `
 Main
   idle
 
-Waiting on supervisor
+Waiting on the user
   nothing
 
 No job
   ⏳ [rs] docs
 
 [rs] research
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status pane snapshot 3`] = `
@@ -113,10 +113,10 @@ exports[`status pane snapshot 3`] = `
 Main
   idle
 
-Waiting on supervisor
+Waiting on the user
   nothing
 
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`status sections snapshot, per kind > all kinds 1`] = `

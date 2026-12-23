@@ -1076,7 +1076,7 @@ function withAgent(state: Snapshot): Snapshot {
   return state;
 }
 
-// A second workspace with an idle session and one agent waiting on the supervisor.
+// A second workspace with an idle session and one agent waiting on the user.
 function withDocs(state: Snapshot): Snapshot {
   const [template] = agentList.response.result.agents;
   const waiting = {

@@ -53,7 +53,7 @@ export const AgentViewSchema = z.object({
   later: z.enum(['plain', 'after', 'recalled']).nullable(),
   // The agent a Later waits on; the item comes back first once it has handed in or closed.
   laterAfter: z.string().nullable(),
-  // Back from a Later after an agent: at the head of waiting on the supervisor.
+  // Back from a Later after an agent: at the head of waiting on the user.
   recalled: z.boolean(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
@@ -190,7 +190,7 @@ export const SessionViewSchema = z.object({
   runLabel: z.string().nullable().optional(),
   // The context the main last held.
   contextTokens: count.nullable().optional(),
-  // The agents waiting on the supervisor and the launch proposals ready for it.
+  // The agents waiting on the user and the launch proposals ready for it.
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),

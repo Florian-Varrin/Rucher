@@ -537,7 +537,7 @@ export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question
 export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
 export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
 
-// The server decides the supervisor must be told: an item entered Waiting on supervisor, or a
+// The server decides the supervisor must be told: an item entered Waiting on the user, or a
 // permission or a question is held. Clients notify from it and do not diff the state themselves.
 export const AttentionEventSchema = z.object({
   ...fromRunner,
