@@ -48,6 +48,8 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     composing: true,
     canOpenPending: true,
     canOpenDetail: false,
+    canSelectLine: true,
+    selectLine: record('line'),
     canModify: true,
     canStream: true,
     running: false,

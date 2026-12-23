@@ -110,7 +110,7 @@ test('a thinking duration comes from the transcript, and preserved messages are 
         uuid: 'a2',
         parentUuid: 'b1',
         thinkingDurationMs: 1012,
-        message: { content: [{ type: 'thinking', thinking: 'hm' }] },
+        message: { id: 'msg_1', content: [{ type: 'thinking', thinking: 'hm' }] },
       }),
   );
   // The SDK reader returns the preserved a1 again, and no duration or parent link.
@@ -120,10 +120,10 @@ test('a thinking duration comes from the transcript, and preserved messages are 
       transcriptRecord({
         type: 'assistant',
         uuid: 'a2',
-        message: { content: [{ type: 'thinking', thinking: 'hm' }] },
+        message: { id: 'msg_1', content: [{ type: 'thinking', thinking: 'hm' }] },
       })!,
     ]);
   const entries = await new ConversationCache().entries(path, sdk);
   expect(entries.map((entry) => entry.id)).toEqual(['u1', 'a1', 'a2']);
-  expect(entries[2]).toMatchObject({ reasoning: 'hm', reasoningMs: 1012 });
+  expect(entries[2]).toMatchObject({ ref: 'msg_1', reasoning: 'hm', reasoningMs: 1012 });
 });

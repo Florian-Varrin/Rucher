@@ -8,7 +8,7 @@
   color: var(--muted);
   font-size: var(--fs);
 }
-.head:focus-visible {
+.head:focus {
   outline: 2px solid var(--focus);
 }
 .icon,

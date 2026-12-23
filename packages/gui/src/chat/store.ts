@@ -535,6 +535,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           `context-${++counter}`,
           event.lines,
           event.via,
+          event.messageId ?? event.at,
         );
       });
       if (reconnected) for (const each of [shown, above]) if (each) void chatOpen(each);

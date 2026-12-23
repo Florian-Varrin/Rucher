@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import type { PendingItem, PendingOption } from '@rucher/protocol';
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  onUpdated,
+  provide,
+  ref,
+  watch,
+} from 'vue';
 import { targetRuns } from '../chat/activity.ts';
+import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
 import { gutterLabel } from '../chat/gutter.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
@@ -77,6 +87,8 @@ const target = computed(() =>
 );
 const thread = computed(() => (target.value ? props.chat.thread(target.value) : null));
 const messages = computed(() => (thread.value ? workItems(thread.value.items) : []));
+provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
+useKeptSelection(() => root.value);
 watch(
   () => (target.value ? threadKey(target.value) : null),
   () => {

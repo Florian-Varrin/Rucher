@@ -298,8 +298,18 @@ export class Runners {
     return delivery?.text;
   }
 
-  private tellContext(session: string, { lines, via, at }: MainContextDelivery): void {
-    this.options.emit('main.context', { session, lines, via, at });
+  private tellContext(
+    session: string,
+    { lines, via, at }: MainContextDelivery,
+    messageId?: string,
+  ): void {
+    this.options.emit('main.context', {
+      session,
+      lines,
+      via,
+      at,
+      ...(messageId === undefined ? {} : { messageId }),
+    });
   }
 
   // Only once the model has read it: the line's mark, and what woke the session.
@@ -689,7 +699,7 @@ export class Runners {
     live.queue.contexts.delete(id);
     // A steered message is read here; one that opens a turn has its receipt awaiting.
     if (context) {
-      this.tellContext(live.session, context);
+      this.tellContext(live.session, context, id);
       this.tellReceived(live.session, context);
     }
     this.queue.read(carnet, live.session, id);
@@ -745,7 +755,7 @@ export class Runners {
     live.goesOn = false;
     this.working(carnet, live);
     const context = this.contextFor(live.session, row.text);
-    if (context) this.tellContext(live.session, context);
+    if (context) this.tellContext(live.session, context, row.id);
     this.expect(live, row.id, row.text, context);
     this.readRow(carnet, live, row.id);
     const input = rowInput(row);
@@ -1030,7 +1040,7 @@ export class Runners {
     }
     this.working(carnet, live);
     const context = this.contextFor(session.id, message.text);
-    if (context) this.tellContext(session.id, context);
+    if (context) this.tellContext(session.id, context, message.id);
     this.expect(live, message.id, message.text, context);
     if (server) {
       live.acting.add(message.text);

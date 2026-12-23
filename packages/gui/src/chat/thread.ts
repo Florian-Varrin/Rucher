@@ -14,6 +14,8 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
+  // The id the live stream gave a message the history holds under another one.
+  ref?: string;
   // The transcript's time, else when the final live message came.
   at?: string;
   // Only on a line sent from this client: history shows an [image] marker in the text.
@@ -39,6 +41,8 @@ export interface ContextItem {
   id: string;
   lines: string[];
   via: EventPayload<'main.context'>['via'];
+  // The message it came with, else when it came.
+  ref: string;
 }
 
 // What the session read about a line.
@@ -91,6 +95,8 @@ export interface WorkItem {
   kind: 'work';
   id: string;
   thoughts: Reasoning[];
+  // The message of each thought.
+  refs: string[];
   tools: ToolCall[];
 }
 
@@ -439,8 +445,9 @@ export function addContext(
   id: string,
   lines: string[],
   via: ContextItem['via'],
+  ref: string = id,
 ): void {
-  thread.items.push({ kind: 'context', id, lines, via });
+  thread.items.push({ kind: 'context', id, lines, via, ref });
 }
 
 interface EntryItems {
@@ -485,7 +492,13 @@ function entryItems(entry: HistoryEntry): EntryItems {
   }
   const items: ThreadItem[] = [];
   if (entry.context.length > 0) {
-    items.push({ kind: 'context', id: `context-${entry.id}`, lines: entry.context, via: 'prompt' });
+    items.push({
+      kind: 'context',
+      id: `context-${entry.id}`,
+      lines: entry.context,
+      via: 'prompt',
+      ref: entry.id,
+    });
   }
   if (text !== '' || entry.reasoning) {
     items.push({
@@ -497,6 +510,7 @@ function entryItems(entry: HistoryEntry): EntryItems {
       reasoning: entry.reasoning
         ? { text: entry.reasoning, durationMs: entry.reasoningMs ?? null }
         : null,
+      ...(entry.ref === undefined ? {} : { ref: entry.ref }),
       ...time,
     });
   }
@@ -746,21 +760,31 @@ function hasText(item: MessageItem): boolean {
 export function workItems(items: ThreadItem[]): ViewItem[] {
   const view: (ThreadItem | WorkItem)[] = [];
   let run: WorkItem | null = null;
+  const said = new Set<string>();
   const open = (id: string): WorkItem => {
     if (!run) {
-      run = { kind: 'work', id: `work-${id}`, thoughts: [], tools: [] };
+      run = { kind: 'work', id: `work-${id}`, thoughts: [], refs: [], tools: [] };
       view.push(run);
     }
     return run;
+  };
+  const think = (message: MessageItem): void => {
+    if (!message.reasoning) return;
+    const work = open(message.id);
+    const ref = message.ref ?? message.id;
+    work.thoughts.push(message.reasoning);
+    // Thinking after its message's own text is another line.
+    work.refs.push(said.has(ref) ? `${ref}+` : ref);
   };
   for (const item of items) {
     if (item.kind === 'tools') {
       open(item.id).tools.push(...item.tools);
     } else if (item.kind === 'message' && item.role === 'assistant' && !hasText(item)) {
-      if (item.reasoning) open(item.id).thoughts.push(item.reasoning);
+      think(item);
     } else {
-      if (item.kind === 'message' && item.role === 'assistant' && item.reasoning) {
-        open(item.id).thoughts.push(item.reasoning);
+      if (item.kind === 'message' && item.role === 'assistant') {
+        think(item);
+        said.add(item.ref ?? item.id);
       }
       run = null;
       view.push(item);

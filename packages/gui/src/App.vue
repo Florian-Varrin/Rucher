@@ -2,6 +2,7 @@
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { composerFocused, focusComposer, submitComposer } from './chat/focus.ts';
+import { hasFoldLines, isLineToggle, selectLine } from './chat/folds.ts';
 import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
@@ -186,6 +187,9 @@ const host: CommandHost = {
   get modalOpen() {
     return modal.state.view !== null;
   },
+  get canSelectLine() {
+    return !paletteOpen.value && hasFoldLines();
+  },
   get canModify() {
     return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
   },
@@ -259,6 +263,7 @@ const host: CommandHost = {
   openDetail() {
     if (readable.value) modal.open(readable.value);
   },
+  selectLine,
   async next(args) {
     const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
     if (!name) {
@@ -446,6 +451,8 @@ const paletteActions = computed(() => [
 const slash = computed(() => slashCommands(COMMANDS, host));
 
 function onKey(event: KeyboardEvent): void {
+  // A selected line takes Ctrl+O for itself.
+  if (isLineToggle(event)) return;
   const command = dispatch(COMMANDS, event, host, {
     // Letters and digits belong to the open item, not to the app.
     typing:

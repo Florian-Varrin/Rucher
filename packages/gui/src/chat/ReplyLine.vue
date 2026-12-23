@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
+import { useFold } from './folds.ts';
 import type { Received, ReplyItem } from './thread.ts';
 import { lineParts } from './tools.ts';
 
 const props = defineProps<{ item: ReplyItem; received?: Received | undefined }>();
-const open = ref(false);
+const { open, line } = useFold('reply', () => [props.item.id]);
 const state = computed(() => {
   const { state } = props.item.line;
   return state === 'failed' ? 'failed' : state === 'passed-on' ? 'passed on' : null;
@@ -13,7 +14,7 @@ const state = computed(() => {
 
 <template>
   <div class="reply" data-testid="reply-line" :data-state="item.line.state">
-    <button type="button" class="head" :aria-expanded="open" @click="open = !open">
+    <button type="button" class="head" v-bind="line">
       <svg class="icon" viewBox="0 0 18 18" aria-hidden="true">
         <path d="M4 4v5h10M10.5 5.5L14 9l-3.5 3.5" />
       </svg>

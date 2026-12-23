@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
+import { useFold } from './folds.ts';
 import { imageUrl } from './images.ts';
 import JobEvents from './JobEvents.vue';
 import ReplyLine from './ReplyLine.vue';
@@ -19,7 +20,12 @@ const props = defineProps<{
 const received = (line: { id: string; received?: Received | undefined }) =>
   props.receivedOf ? props.receivedOf(line) : line.received;
 const got = computed(() => (props.item.kind === 'event' ? received(props.item) : undefined));
-const open = ref(false);
+const { open: contextOpen, line: contextLine } = useFold('context', () =>
+  props.item.kind === 'context' ? [props.item.ref ?? props.item.id] : [],
+);
+const { open: eventOpen, line: eventLine } = useFold('event', () =>
+  props.item.kind === 'event' ? [props.item.id] : [],
+);
 
 function contextLabel(lines: string[]): string {
   return `Context added by Rucher · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
@@ -58,8 +64,13 @@ function contextLabel(lines: string[]): string {
         />
       </template>
       <WorkBlock v-else-if="item.kind === 'work'" :work="item" :waiting="waiting" />
-      <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
-        <summary>{{ contextLabel(item.lines) }}</summary>
+      <details
+        v-else-if="item.kind === 'context'"
+        class="context"
+        :open="contextOpen"
+        data-testid="context"
+      >
+        <summary v-bind="contextLine">{{ contextLabel(item.lines) }}</summary>
         <ul>
           <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
         </ul>
@@ -69,14 +80,15 @@ function contextLabel(lines: string[]): string {
           v-if="got"
           type="button"
           class="event-line unfold"
-          :aria-expanded="open"
+          v-bind="eventLine"
           data-testid="event"
-          @click="open = !open"
         >
-          {{ item.text }} {{ open ? '▾' : '▸' }}
+          {{ item.text }} {{ eventOpen ? '▾' : '▸' }}
         </button>
         <p v-else class="event-line" data-testid="event">{{ item.text }}</p>
-        <pre v-if="got && open" class="received" data-testid="received-text">{{ got.text }}</pre>
+        <pre v-if="got && eventOpen" class="received" data-testid="received-text">{{
+          got.text
+        }}</pre>
       </template>
       <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
       <JobEvents v-else-if="item.kind === 'events'" :item="item" :received-of="received" />
@@ -155,6 +167,9 @@ function contextLabel(lines: string[]): string {
   cursor: pointer;
   width: fit-content;
 }
+.context summary:focus {
+  outline: 2px solid var(--focus);
+}
 .context ul {
   margin: 0.3rem 0 0;
   padding-left: 0.6rem;
@@ -175,7 +190,7 @@ function contextLabel(lines: string[]): string {
   font-size: var(--fs-s);
   color: var(--muted);
 }
-.unfold:focus-visible {
+.unfold:focus {
   outline: 2px solid var(--focus);
 }
 .received {

@@ -1,49 +1,170 @@
-import { nextTick, reactive } from 'vue';
+import {
+  computed,
+  inject,
+  type InjectionKey,
+  nextTick,
+  onBeforeUpdate,
+  onUpdated,
+  reactive,
+} from 'vue';
+import { focusComposer } from './focus.ts';
 
-export const FOLDS_KEY = 'rucher.gui.folds';
+export type FoldKind = 'thought' | 'tool' | 'job' | 'reply' | 'event' | 'context';
 
-export type FoldKind = 'thoughts' | 'tools';
+// The open lines of one thread, by member id.
+export type Folds = Set<string>;
 
-export interface Folds {
-  readonly open: Record<FoldKind, boolean>;
-  toggle(kind: FoldKind): void;
+export const FOLDS: InjectionKey<() => Folds> = Symbol('folds');
+
+export const createFolds = (): Folds => reactive(new Set<string>());
+
+const threads = new Map<string, Folds>();
+
+export function threadFolds(thread: string): Folds {
+  let folds = threads.get(thread);
+  if (!folds) threads.set(thread, (folds = createFolds()));
+  return folds;
 }
 
-function stored(text: string | null | undefined): Record<FoldKind, boolean> {
-  let value: unknown;
-  try {
-    value = JSON.parse(text ?? 'null');
-  } catch {
-    value = null;
+// A line is open when one of its members is: it takes new members without changing.
+export const isOpen = (folds: Folds, members: readonly string[]): boolean =>
+  members.some((member) => folds.has(member));
+
+export function toggleFold(folds: Folds, members: readonly string[]): void {
+  const open = isOpen(folds, members);
+  for (const member of members) {
+    if (open) folds.delete(member);
+    else folds.add(member);
   }
-  const kept = (typeof value === 'object' && value !== null ? value : {}) as Partial<
-    Record<FoldKind, unknown>
-  >;
-  return { thoughts: kept.thoughts === true, tools: kept.tools === true };
 }
 
-// One state per kind of row: every thought, or every tool group, opens and folds together.
-export function createFolds(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined): Folds {
-  const open = reactive(stored(storage?.getItem(FOLDS_KEY)));
-  return {
-    open,
-    toggle(kind) {
-      open[kind] = !open[kind];
-      storage?.setItem(FOLDS_KEY, JSON.stringify(open));
-    },
+const membersOf = (line: HTMLElement): string[] => (line.dataset.fold ?? '').split(' ');
+
+function foldLines(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-fold]')).filter(
+    (line) => line.getClientRects().length > 0,
+  );
+}
+
+const reachable = (): HTMLElement[] =>
+  typeof document === 'undefined'
+    ? []
+    : foldLines(document.querySelector('dialog[open]') ?? document);
+
+export const hasFoldLines = (): boolean => reachable().length > 0;
+
+// The line before or after the selected one; the last one while none is.
+export function selectLine(delta: 1 | -1): void {
+  const lines = reachable();
+  const at = lines.indexOf(document.activeElement as HTMLElement);
+  const line = at < 0 ? lines.at(-1) : (lines[at + delta] ?? lines[at]);
+  line?.focus({ preventScroll: true });
+  line?.scrollIntoView({ block: 'nearest' });
+}
+
+function leave(line: HTMLElement): void {
+  const thread = line.closest<HTMLElement>('[data-testid="thread"]');
+  const dock = document.querySelector<HTMLElement>('[data-testid="item-dock"]');
+  if (line.closest('dialog')) thread?.focus();
+  else if (dock) dock.focus();
+  else {
+    void focusComposer().then(() => {
+      if (document.activeElement === line) thread?.focus();
+    });
+  }
+}
+
+const isToggleKey = (event: KeyboardEvent): boolean =>
+  (event.ctrlKey || event.metaKey) &&
+  !event.altKey &&
+  !event.shiftKey &&
+  event.key.toLowerCase() === 'o';
+
+export const isLineToggle = (event: KeyboardEvent): boolean =>
+  isToggleKey(event) && Boolean((event.target as Element | null)?.closest?.('[data-fold]'));
+
+export function lineKey(event: KeyboardEvent): void {
+  const line = event.currentTarget as HTMLElement;
+  const take = (): void => {
+    event.preventDefault();
+    event.stopPropagation();
   };
+  if (isToggleKey(event)) {
+    take();
+    if (!event.repeat) line.click();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    take();
+    selectLine(event.key === 'ArrowUp' ? -1 : 1);
+  } else if (event.key === 'Escape') {
+    take();
+    leave(line);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    // The line's own click: what holds the thread must not take it too.
+    event.stopPropagation();
+    if (event.repeat) event.preventDefault();
+  }
 }
 
-export const folds = createFolds(globalThis.localStorage);
-
-// The rows above change height too: the clicked one stays where the reader clicked it.
-export async function toggleInPlace(kind: FoldKind, clicked: Element): Promise<void> {
-  const scroller = clicked.closest<HTMLElement>('[role="log"]');
-  const top = clicked.getBoundingClientRect().top;
-  folds.toggle(kind);
+// The rows around change height too: the line stays where the reader saw it.
+async function toggleInPlace(
+  folds: Folds,
+  members: readonly string[],
+  line: HTMLElement,
+): Promise<void> {
+  // WebKit does not focus what is clicked.
+  line.focus({ preventScroll: true });
+  const scroller = line.closest<HTMLElement>('[role="log"]');
+  const top = line.getBoundingClientRect().top;
+  toggleFold(folds, members);
   await nextTick();
   if (!scroller) return;
-  scroller.scrollTop += clicked.getBoundingClientRect().top - top;
+  scroller.scrollTop += line.getBoundingClientRect().top - top;
   // An unchanged position fires nothing, and a thread still following would jump to its new end.
   scroller.dispatchEvent(new Event('scroll'));
+}
+
+/** A foldable line: whether it is open, and what its head element binds. */
+export function useFold(kind: FoldKind, ids: () => readonly string[]) {
+  const folds = inject(
+    FOLDS,
+    () => {
+      const own = createFolds();
+      return () => own;
+    },
+    true,
+  );
+  const members = computed(() => ids().map((id) => `${kind}:${id}`));
+  const open = computed(() => isOpen(folds(), members.value));
+  const line = computed(() => ({
+    'data-fold': members.value.join(' '),
+    'aria-expanded': open.value,
+    onClick: (event: Event) => {
+      event.preventDefault();
+      void toggleInPlace(folds(), members.value, event.currentTarget as HTMLElement);
+    },
+    onKeydown: lineKey,
+  }));
+  return { open, line };
+}
+
+// A row rebuilt under the selection, as when an older chunk joins it, would drop the focus.
+export function useKeptSelection(root: () => HTMLElement | null): void {
+  let held: HTMLElement | null = null;
+  onBeforeUpdate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    held = active?.dataset.fold !== undefined && root()?.contains(active) ? active : null;
+  });
+  onUpdated(() => {
+    const area = root();
+    if (!held || !area || document.activeElement === held) return;
+    const members = new Set(membersOf(held));
+    const next = held.isConnected
+      ? held
+      : foldLines(area).find((line) => membersOf(line).some((member) => members.has(member)));
+    next?.focus({ preventScroll: true });
+    held = null;
+  });
 }

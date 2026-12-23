@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import { activityLine, workingRow } from './activity.ts';
+import { FOLDS, threadFolds, useKeptSelection } from './folds.ts';
 import { createFollow } from './follow.ts';
 import { gutterLabel } from './gutter.ts';
 import NewMarker from './NewMarker.vue';
@@ -72,6 +73,8 @@ const workRow = computed(() =>
 const scroller = ref<HTMLElement | null>(null);
 const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
+provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
+useKeptSelection(() => scroller.value);
 // What an entry weighs in pixels, from the rows shown: the spacer of the entries not loaded.
 const row = ref(DEFAULT_ROW_PX);
 const spacerHeight = computed(() => spacerPx(thread.value?.start ?? null, row.value));

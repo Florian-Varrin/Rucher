@@ -562,6 +562,8 @@ export const MainContextEventSchema = z.object({
   lines: z.array(z.string()),
   via: z.enum(['prompt', 'tool-result', 'compaction']),
   at: z.string(),
+  // The message they went with, when they went with one.
+  messageId: z.string().optional(),
 });
 
 // The launch proposal's defaults, resolved as agent.create would, without starting anything.

@@ -390,7 +390,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
       announce(from, added);
       return;
     }
-    if (!agent) tellMain(session);
+    if (!agent) tellMain(session, sent.id);
     read(from, sent);
     play(session, agent, sent.text);
   }
@@ -505,9 +505,10 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
 
   // Lines queued for the main go with the human's next message to it.
   let queued = [`agent ${RUNNING_AGENT.name} launched by the human (gui) · implement · cold`];
-  function tellMain(session: string): void {
+  function tellMain(session: string, messageId: string): void {
     if (queued.length === 0) return;
-    emit('main.context', { session, lines: queued, via: 'prompt', at: new Date().toISOString() });
+    const at = new Date().toISOString();
+    emit('main.context', { session, lines: queued, via: 'prompt', at, messageId });
     queued = [];
   }
 

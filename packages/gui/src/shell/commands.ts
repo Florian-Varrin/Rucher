@@ -144,6 +144,7 @@ export interface CommandHost {
   // An open item or an unsaved plan edit has more to read.
   readonly canOpenDetail: boolean;
   readonly modalOpen: boolean;
+  readonly canSelectLine: boolean;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
@@ -165,6 +166,7 @@ export interface CommandHost {
   moveSession(delta: 1 | -1): void;
   openPending(): void;
   openDetail(): void;
+  selectLine(delta: 1 | -1): void;
   // `[agent] [action]`; why it could not, or null.
   next(args: string): Promise<string | null>;
   // `<agent> <text>`; why it could not, or null.
@@ -288,6 +290,24 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     keys: [{ code: 'KeyO', mod: true }],
     when: (host) => host.canOpenDetail,
     run: (host) => host.openDetail(),
+  },
+  {
+    id: 'line-previous',
+    label: 'Select the previous folded line',
+    keys: [alt('ArrowUp')],
+    unlisted: true,
+    modal: true,
+    when: (host) => host.canSelectLine,
+    run: (host) => host.selectLine(-1),
+  },
+  {
+    id: 'line-next',
+    label: 'Select the next folded line',
+    keys: [alt('ArrowDown')],
+    unlisted: true,
+    modal: true,
+    when: (host) => host.canSelectLine,
+    run: (host) => host.selectLine(1),
   },
   {
     id: 'modify',

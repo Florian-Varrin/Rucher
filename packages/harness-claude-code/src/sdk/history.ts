@@ -14,6 +14,8 @@ export interface HistoryMessage {
   received?: { at: string; text: string };
   // When the transcript recorded it, ISO.
   at?: string;
+  // The message's id as the live stream gave it.
+  ref?: string;
   reasoning?: string;
   reasoningMs?: number;
   tools?: HistoryTool[];
@@ -214,7 +216,9 @@ const RESUME_FILLER = 'No response requested.';
 
 function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   const blocks = blocksOf(record);
-  const message = record.message as { content?: unknown; model?: unknown } | undefined;
+  const message = record.message as
+    | { id?: unknown; content?: unknown; model?: unknown }
+    | undefined;
   const text = textOf(message?.content);
   if (message?.model === '<synthetic>' && text.trim() === RESUME_FILLER) return null;
   const reasoning = blocks
@@ -246,6 +250,7 @@ function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryM
     const duration = context?.thinkingMs.get(record.uuid);
     if (duration !== undefined) entry.reasoningMs = duration;
   }
+  if (typeof message?.id === 'string') entry.ref = message.id;
   if (tools.length > 0) entry.tools = tools;
   return entry;
 }

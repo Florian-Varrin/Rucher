@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { folds, toggleInPlace } from './folds.ts';
+import { useFold } from './folds.ts';
 import {
   failureDetail,
   failureText,
@@ -12,7 +12,7 @@ import {
 } from './tools.ts';
 
 const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
-const open = computed(() => folds.open.tools);
+const { open, line: head } = useFold('tool', () => props.tools.map((tool) => tool.id));
 
 interface Line {
   tool: ToolCall;
@@ -59,11 +59,10 @@ const opens = computed(
     <button
       type="button"
       class="head"
-      :aria-expanded="opens ? open : undefined"
+      v-bind="opens ? head : {}"
       :aria-label="`${tools.length} tool calls: ${summary}`"
       data-testid="tool-group-toggle"
       :disabled="!opens"
-      @click="toggleInPlace('tools', $event.currentTarget as Element)"
     >
       <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
       <svg class="icon" viewBox="0 0 18 18" aria-hidden="true">
@@ -119,7 +118,7 @@ const opens = computed(
 .head:disabled {
   cursor: default;
 }
-.head:focus-visible {
+.head:focus {
   outline: 2px solid var(--focus);
 }
 .chevron {

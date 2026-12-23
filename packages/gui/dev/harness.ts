@@ -18,6 +18,7 @@ export interface TranscriptEntry {
   role: 'user' | 'assistant';
   text: string;
   kind?: 'event';
+  ref?: string;
   reasoning?: string;
   reasoningMs?: number;
   tools?: {
@@ -294,6 +295,7 @@ class ScriptedRunner implements Runner {
             id: randomUUID(),
             role: 'assistant',
             text: '',
+            ref: messageId,
             reasoning: text,
             reasoningMs: durationMs,
           }),

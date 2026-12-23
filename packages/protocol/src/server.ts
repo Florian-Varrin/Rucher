@@ -223,6 +223,8 @@ export const ChatMessageSchema = z.object({
   job: z.number().int().positive().nullable().optional(),
   jobTitle: z.string().optional(),
   received: z.object({ at: z.string(), text: z.string() }).nullable().optional(),
+  // The message's id in the live stream, when the entry's is another one.
+  ref: z.string().min(1).optional(),
   // The model's summarized thinking before this entry, and how long it took.
   reasoning: z.string().optional(),
   reasoningMs: z.number().int().nonnegative().optional(),
