@@ -9,18 +9,26 @@ const props = defineProps<{
   // The session's queue, whose messages can be edited and sent now.
   session?: boolean | undefined;
   running?: boolean | undefined;
+  held?: boolean | undefined;
   picked?: string | undefined;
   editing?: string | undefined;
 }>();
 const emit = defineEmits<{ withdraw: [id: string]; steer: [id: string] }>();
 
 // The server sends a queued message as soon as its turn ends, unless it holds the queue.
-const held = computed(() => props.session && !props.running);
+const onHold = computed(() => props.session && (!props.running || props.held));
+// Only the session's queue goes out one message per turn.
+const first = computed(() => props.messages.find((message) => message.state === 'queued')?.id);
+function stateOf(message: QueuedMessage): string {
+  if (message.state === 'forced') return 'Sending after this tool';
+  if (!props.session || onHold.value) return 'Queued';
+  return message.id === first.value ? 'Goes when this turn ends' : 'Goes after the one above';
+}
 const announced = computed(() => {
   const at = props.messages.findIndex((message) => message.id === props.picked);
   const message = props.messages[at];
   if (!message) return '';
-  const state = message.state === 'forced' ? 'sending after this tool' : 'queued';
+  const state = stateOf(message).toLowerCase();
   return `${at + 1} of ${props.messages.length}, ${state}: ${message.label ?? message.text}`;
 });
 // The one Ctrl+Enter acts on from the field.
@@ -47,7 +55,7 @@ const hint = computed(() => {
     :aria-label="`Not read by ${name} yet`"
     data-testid="queued"
   >
-    <p v-if="held" class="note" data-testid="queued-title">
+    <p v-if="onHold" class="note" data-testid="queued-title">
       On hold · your next message goes first, these follow
     </p>
     <ul>
@@ -58,9 +66,7 @@ const hint = computed(() => {
         :aria-current="message.id === picked ? 'true' : undefined"
         data-testid="queued-message"
       >
-        <span class="state" data-testid="queued-state">{{
-          message.state === 'forced' ? 'Sending after this tool' : 'Queued'
-        }}</span>
+        <span class="state" data-testid="queued-state">{{ stateOf(message) }}</span>
         <span class="text">{{ message.label ?? message.text }}</span>
         <img
           v-for="(image, index) in message.images ?? []"
@@ -104,6 +110,7 @@ const hint = computed(() => {
   flex-direction: column;
   gap: 4px;
   font-size: var(--fs-l);
+  container-type: inline-size;
 }
 .sr {
   position: absolute;
@@ -197,6 +204,25 @@ li:has(.how) {
 }
 li:not(:has(.how)):is(:hover, :focus-within) {
   padding-right: 36px;
+}
+/* Beside its state, a message would be left a few letters a line. */
+@container (max-width: 30rem) {
+  li {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .state {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+  }
+  .text,
+  img {
+    order: 1;
+  }
+  .text {
+    flex-basis: 100%;
+  }
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

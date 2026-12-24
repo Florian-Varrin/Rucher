@@ -508,6 +508,7 @@ export class Runners {
         compact: this.compactAvailable() && typeof live.runner.compact === 'function',
         images: this.options.harness.capabilities.images,
         ...(live.compacting ? { compacting: true } : {}),
+        ...(live.queue.held ? { held: true } : {}),
       })),
       ...this.agents.info(),
     ];

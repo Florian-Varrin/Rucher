@@ -19,7 +19,7 @@ import {
 import type { CommandHost } from '../shell/commands.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
-import { capabilitiesOf, harnessIdOf } from './activity.ts';
+import { capabilitiesOf, harnessIdOf, runnerOf } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
@@ -871,6 +871,7 @@ const addressee = computed(() => {
     :name="targetName"
     :session="ownQueue"
     :running="running"
+    :held="target ? runnerOf(desk.state, target.session, null)?.held : undefined"
     :picked="picked?.id"
     :editing="editing?.id"
     @withdraw="withdraw"

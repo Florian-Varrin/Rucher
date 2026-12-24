@@ -52,6 +52,18 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 
+test('a message queued for the session reads the runners again', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const desk = createDesk({ ...mockPlatform(), connect: () => Promise.resolve(client) });
+  await desk.start();
+  const before = desk.state.snapshot;
+  const queued = { messageId: 'm1', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' };
+  server.send(encodeLine(notification('chat.queued', { session: 'cache', ...queued })));
+  await vi.waitFor(() => expect(desk.state.snapshot).not.toBe(before));
+  desk.stop();
+});
+
 test('the mock refuses what its fixtures do not play', async () => {
   const [client, server] = memoryTransportPair();
   serveMock(server);

@@ -260,6 +260,32 @@ test('Apply turns the session and leaves held messages held; a text asks for cha
   await expect.poll(() => lineState(changed.line)).toBe('done');
 });
 
+test('a turn the server starts leaves the queue held until a message releases it', async () => {
+  const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf } = await boot();
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  const held = async () => {
+    const { runners } = await client.request('state.snapshot', {});
+    const runner = runners.find((each) => each.session === id && !each.agent)!;
+    return [runner.activity, runner.held ?? false];
+  };
+
+  await say('ask go');
+  main().holding = true;
+  await say('later on');
+  await client.request('chat.interrupt', { session: id, target: { to: 'main' } });
+
+  const item = await of('cart', 'apply');
+  const before = turns();
+  await reply(item.id, { option: byLabel(item, 'Apply') });
+  await expect.poll(turns).toBe(before + 1);
+  expect(await held()).toEqual(['working', true]);
+
+  await say('go on');
+  expect(await held()).toEqual(['working', false]);
+});
+
 test('a proposal is put off, talked about with the session, or dismissed', async () => {
   const { client, id, of, find, reply, turns, launch, handIn, list } = await boot();
   await launch('digest', 'research');

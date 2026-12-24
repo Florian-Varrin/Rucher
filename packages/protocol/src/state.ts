@@ -362,6 +362,8 @@ export const RunnerInfoSchema = z.object({
   images: z.boolean().optional(),
   // Its conversation is being compacted now.
   compacting: z.boolean().optional(),
+  // The session's queue waits for the supervisor's next message, even once a turn ends.
+  held: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

@@ -217,6 +217,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         void refreshSessions().catch(fail);
       });
     }
+    // A message released mid-turn is told by its queue alone.
+    current.on('chat.queued', ({ agent }) => {
+      if (!agent) void refresh().catch(fail);
+    });
     current.on('attention', ({ session, agent, title, body }) => {
       platform.notify({ title, body, target: { session, agent: agent ?? null } });
     });
