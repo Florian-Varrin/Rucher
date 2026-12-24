@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type Deliver, RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 
 export type JobState = 'open' | 'closed';
@@ -12,6 +12,8 @@ export interface Job {
   owner: 'session';
   // Follows its agents and runs: triggers keep it.
   state: JobState;
+  summary: string | null;
+  deliver: Deliver | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -22,6 +24,8 @@ interface JobRow {
   title: string;
   owner: 'session';
   state: JobState;
+  summary: string | null;
+  deliver: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +37,8 @@ function toJob(row: JobRow): Job {
     title: row.title,
     owner: row.owner,
     state: row.state,
+    summary: row.summary,
+    deliver: row.deliver === null ? null : (JSON.parse(row.deliver) as Deliver),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -73,6 +79,27 @@ export function renameJob(ctx: Ctx, session: string, id: number, title: string):
   ctx.db
     .prepare('UPDATE jobs SET title = ?, updated_at = ? WHERE id = ?')
     .run(next, nowIso(ctx), id);
+  return requireJob(ctx, session, id);
+}
+
+export function updateJob(
+  ctx: Ctx,
+  session: string,
+  id: number,
+  update: { summary?: string | undefined; deliver?: Deliver | undefined },
+): Job {
+  requireJob(ctx, session, id);
+  ctx.db
+    .prepare(
+      `UPDATE jobs SET summary = COALESCE(?, summary), deliver = COALESCE(?, deliver),
+         updated_at = ? WHERE id = ?`,
+    )
+    .run(
+      update.summary ?? null,
+      update.deliver ? JSON.stringify(update.deliver) : null,
+      nowIso(ctx),
+      id,
+    );
   return requireJob(ctx, session, id);
 }
 

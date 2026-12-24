@@ -194,6 +194,8 @@ export {
 export { PARITY, type ParityEntry, TOOLS_WITHOUT_METHOD } from './parity.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
+export { CountSchema, DurationSchema } from './budget.ts';
+export * from './step.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';

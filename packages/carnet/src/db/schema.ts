@@ -15,6 +15,7 @@ import {
   SEARCH_TRIGGERS,
   SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
+import { V51_JOB_STEPS } from './v51-job-steps.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1393,6 +1394,7 @@ DROP TABLE job_repair_new;
   V48_ISOLATED,
   V49_APPLIES,
   V50_SPECS,
+  V51_JOB_STEPS,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

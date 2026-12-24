@@ -4,7 +4,9 @@ import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../e
 import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { listJobSteps } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
+import { stepViews } from '../step-state.ts';
 import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
 import {
@@ -385,19 +387,43 @@ export function launchProposalView(proposal: LaunchProposal): LaunchProposalView
   };
 }
 
+function stepsOf(ctx: Ctx, job: number, agents: readonly Agent[]): JobView['steps'] {
+  const rows = listJobSteps(ctx, job);
+  if (rows.length === 0) return undefined;
+  const open = new Set(agents.filter((a) => a.status !== 'closed').map((a) => a.name));
+  return stepViews(
+    rows.map(({ step, status, round, agentId }) => {
+      const agent = agents.find((entry) => entry.id === agentId);
+      return {
+        step,
+        status,
+        round,
+        agent: agent && {
+          name: agent.name,
+          status: agent.status,
+          blocked: agent.status === 'blocked' || (!!agent.blockedOn && open.has(agent.blockedOn)),
+        },
+      };
+    }),
+  );
+}
+
 function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
   const jobs = listJobs(ctx, session, 'open');
   if (jobs.length === 0) return [];
-  const agents = listAgents(ctx, session, { includeClosed: true }).filter(
-    (agent) => !kind || agent.kind === kind,
-  );
-  return jobs.map(({ id, title, owner, state }) => {
+  const all = listAgents(ctx, session, { includeClosed: true });
+  const agents = all.filter((agent) => !kind || agent.kind === kind);
+  return jobs.map(({ id, title, owner, state, summary, deliver }) => {
+    const steps = stepsOf(ctx, id, all);
     const own = agents.filter((agent) => agent.job === id);
     return {
       id,
       title,
       owner,
       state,
+      ...(summary === null ? {} : { summary }),
+      ...(deliver === null ? {} : { deliver }),
+      ...(steps ? { steps } : {}),
       agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
       finished: own
         .filter((agent) => agent.status === 'closed')
@@ -437,6 +463,7 @@ function buildSession(
     days,
   );
   const agents = entries.map(({ view }) => view);
+  const jobs = jobViews(ctx, session.id, kind);
   const waitingIds = new Set(waiting.map((view) => view.id));
   return {
     view: {
@@ -456,7 +483,7 @@ function buildSession(
       effort: session.effort,
       turn: getTurn(ctx, session.id),
       main,
-      jobs: jobViews(ctx, session.id, kind),
+      jobs,
       agents,
       waiting,
       // Whatever its status, even one registered as running before its launch.
@@ -468,7 +495,7 @@ function buildSession(
         .filter((agent) => agent.reportPath)
         .map((agent) => ({ name: agent.name, plan: mayProduce(agent, 'plan') })),
     },
-    shown: all.length > 0 || main !== null || proposals.length > 0,
+    shown: all.length > 0 || main !== null || proposals.length > 0 || jobs.some((job) => job.steps),
   };
 }
 

@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { JobStepViewSchema, StepProblemSchema } from './step.ts';
 import { PendingItemSchema, ReplyLineSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 import {
@@ -409,6 +410,9 @@ export const PlanShowResultSchema = z.object({
   content: z.string(),
   frozen: z.boolean(),
   versions: z.array(z.object({ n: planVersion, author: planAuthor, at: z.string() })),
+  // The `steps` block of this content, none started; `problems` instead when one is refused.
+  steps: z.array(JobStepViewSchema).optional(),
+  problems: z.array(StepProblemSchema).optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({

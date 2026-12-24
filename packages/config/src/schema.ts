@@ -1,8 +1,10 @@
 import {
+  CountSchema,
   DELIVER_LEVELS,
   DELIVER_TARGETS,
   type Deliver,
   DeliverSchema,
+  DurationSchema,
   EffortSchema,
   GESTURES,
   HARNESS_IDS,
@@ -37,27 +39,6 @@ export const DECISION_USAGES = [
 
 const pairSchema = RunPairSchema;
 
-const COUNT_UNITS: Record<string, number> = { k: 1e3, m: 1e6 };
-const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
-
-const count = z.union([
-  z.number().int().nonnegative(),
-  z
-    .string()
-    .regex(/^\d+(\.\d+)?[kKmM]$/, 'a number, or a count like 80k or 2M')
-    .transform((value) =>
-      Math.round(Number(value.slice(0, -1)) * (COUNT_UNITS[value.at(-1)!.toLowerCase()] ?? 1)),
-    ),
-]);
-
-const duration = z.union([
-  z.number().int().nonnegative(),
-  z
-    .string()
-    .regex(/^\d+[smhd]$/, 'seconds, or a duration like 30m, 4h or 2d')
-    .transform((value) => Number(value.slice(0, -1)) * (DURATION_UNITS[value.at(-1)!] ?? 1)),
-]);
-
 const providerModel = z
   .string()
   .regex(/^[a-z0-9-]+\/.+$/, 'provider/model, e.g. cloudflare/clef-flash');
@@ -77,9 +58,9 @@ const autonomySchema = z.union([
       .optional(),
     budget: z
       .strictObject({
-        tokens: count.optional(),
+        tokens: CountSchema.optional(),
         waves: z.number().int().positive().optional(),
-        timeout: duration.optional(),
+        timeout: DurationSchema.optional(),
         reviewRounds: z.number().int().nonnegative().optional(),
       })
       .optional(),
@@ -179,11 +160,11 @@ export const configSchema = z.strictObject({
     .optional(),
   context: z
     .strictObject({
-      coldAbove: count.optional(),
+      coldAbove: CountSchema.optional(),
       // A share of the harness's effective compaction threshold, in percent.
       compactAbove: z.number().int().min(1).max(100).optional(),
       // Claude Code refuses an auto-compact window under 100k.
-      compactAt: count.pipe(z.number().min(100_000)).optional(),
+      compactAt: CountSchema.pipe(z.number().min(100_000)).optional(),
     })
     .optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),

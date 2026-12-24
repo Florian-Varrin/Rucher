@@ -78,10 +78,17 @@ export const ResolvedDeliverSchema = z.strictObject({
 });
 
 /** A level alone, or `{ level, target }`, as written. */
-export const DeliverInputSchema = z.union([
-  DeliverLevelSchema,
-  z.strictObject({ level: DeliverLevelSchema, target: z.enum(DELIVER_TARGETS).optional() }),
-]);
+export const DeliverInputSchema = z.union(
+  [
+    DeliverLevelSchema,
+    z.strictObject({ level: DeliverLevelSchema, target: z.enum(DELIVER_TARGETS).optional() }),
+  ],
+  {
+    error: (issue) =>
+      renamedWord((issue.input as { level?: unknown } | null)?.level ?? issue.input, 'isolated') ??
+      'isolated, apply, commit or pr, alone or as { level, target: main, task or own }',
+  },
+);
 
 /** The written form normalized; the target defaults to main. */
 export const DeliverSchema = DeliverInputSchema.transform((value): Deliver =>

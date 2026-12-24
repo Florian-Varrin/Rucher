@@ -1,4 +1,6 @@
 import * as z from 'zod/v4';
+import { ResolvedDeliverSchema } from './kinds.ts';
+import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
 // data. An item's id is `permission:<id>`, `question:<agentId>:<n>`, `finding:<agentId>:<n>`,
@@ -103,5 +105,11 @@ export const JobViewSchema = z.object({
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
   // Absent on an older server. stop: one of its agents is in a turn.
   can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
+  // What it gave back once finished.
+  summary: z.string().optional(),
+  // How far its changes go, and where they land.
+  deliver: z.object(ResolvedDeliverSchema.shape).optional(),
+  // In the order written; absent for a job without steps.
+  steps: z.array(JobStepViewSchema).optional(),
 });
 export type JobView = z.infer<typeof JobViewSchema>;
