@@ -10,7 +10,7 @@ export interface BriefResult extends Brief {
 
 export function receiveBrief(carnet: Carnet, ctx: Ctx, session: string, name: string): BriefResult {
   const agent = carnet.agents.require(session, name);
-  const brief = buildBrief(ctx, agent.id, carnet.workspace ?? undefined);
+  const brief = buildBrief(ctx, agent.id, carnet);
   const received = !hasAgentEvent(ctx, agent.id, 'briefed');
   if (received) {
     carnet.events.log(session, {

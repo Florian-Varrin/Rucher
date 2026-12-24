@@ -20,7 +20,7 @@ import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
-import { agentNotes } from './notes.ts';
+import { agentNotes, writePlaces } from './notes.ts';
 import { agentResources } from './resources.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
@@ -161,17 +161,17 @@ export function agentCallContext(
   const agent = carnet.agents.byId(agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const fence = agentFence(carnet, agent);
+  const temporaryRoots = scratchRoots(carnet.env);
   return {
     access: fence.access,
     context: {
       label: `the ${agent.kind} contract`,
       worktree: agent.worktree,
-      sandbox: agent.sandbox,
-      notes: carnet.workspace ? agentNotes(carnet.workspace, agent) : undefined,
+      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
       // Every root but the worktree and sandbox is a file of the agent's own.
       scratchRoots: [
         ...fence.roots.filter((root) => root !== agent.worktree && root !== agent.sandbox),
-        ...scratchRoots(carnet.env),
+        ...temporaryRoots,
       ],
       roots: fence.roots,
     },

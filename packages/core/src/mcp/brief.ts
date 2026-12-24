@@ -1,5 +1,12 @@
 import type { Brief, BriefPart } from '../brief.ts';
-import { ENVIRONMENT_RULE, formatBytes, loopRule, notesRule, RESOURCES_RULE } from '@rucher/render';
+import {
+  ENVIRONMENT_RULE,
+  formatBytes,
+  loopRule,
+  notesRule,
+  RESOURCES_RULE,
+  writeRule,
+} from '@rucher/render';
 
 function partLines(part: BriefPart): string[] {
   const missing = part.missing ? ' (missing)' : '';
@@ -41,6 +48,7 @@ export function renderBrief(brief: Brief, resources?: string): string {
     lines.push('## Contract', '', ...replaces, brief.contract, '');
   }
   lines.push('## Environment', '', ENVIRONMENT_RULE, '', RESOURCES_RULE, '');
+  if (brief.writes) lines.push('## Where you may write', '', writeRule(brief.writes), '');
   if (brief.notesPath) lines.push('## Notes', '', notesRule(brief.notesPath), '');
   if (brief.loop) lines.push('## Loop', '', loopRule(brief.loop.target), '');
   if (resources) lines.push('## Resources', '', resources, '');

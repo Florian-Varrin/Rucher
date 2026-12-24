@@ -1102,7 +1102,7 @@ export class Carnet {
 
   // What the agent was given, without marking the brief received.
   loaded(session: string, name: string): Brief {
-    return buildBrief(this.ctx, this.agents.require(session, name).id, this.workspace ?? undefined);
+    return buildBrief(this.ctx, this.agents.require(session, name).id, this);
   }
 
   readonly search = {

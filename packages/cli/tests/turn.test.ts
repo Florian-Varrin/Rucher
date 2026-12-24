@@ -313,7 +313,7 @@ test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", 
           .hookSpecificOutput.permissionDecisionReason;
   };
   expect(reason(`${sandbox}/spike.ts`)).toBeUndefined();
-  expect(reason('/repo/src/a.ts')).toContain(`its sandbox ${sandbox}`);
+  expect(reason('/repo/src/a.ts')).toContain(`the sandbox ${sandbox}`);
 });
 
 test("the main agent's launches are guarded: built-in Plan, plan mode, wrong subagent type", () => {

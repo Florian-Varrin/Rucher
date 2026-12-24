@@ -17,10 +17,11 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag } from '@rucher/render';
+import { agentTag, type WritePlaces } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
-import type { RunDirectoryOwner } from '@rucher/system';
-import { agentNotes } from './notes.ts';
+import { writePlaces } from './notes.ts';
+import type { Carnet } from './carnet.ts';
+import { scratchRoots } from './guard.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -53,6 +54,8 @@ export interface Brief {
   contract?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
+  // Where a read-only agent may write.
+  writes?: WritePlaces | undefined;
   // A cold agent's own contract, when its definition holds another one.
   replacesDefinition?: boolean | undefined;
   // A promoted cold agent's: it still holds the contract it started with.
@@ -258,13 +261,18 @@ function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
   ];
 }
 
-function notesOf(agent: Agent, workspace: RunDirectoryOwner | undefined): Pick<Brief, 'notesPath'> {
-  if (!workspace || agentAccess(agent) !== 'read-only') return {};
-  const notesPath = agentNotes(workspace, agent);
-  return notesPath ? { notesPath } : {};
+function placesOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'notesPath' | 'writes'> {
+  if (!host || agentAccess(agent) !== 'read-only') return {};
+  const writes = writePlaces(host.workspace, agent, {
+    temporaryRoots: scratchRoots(host.env),
+    server: host.sessions.get(agent.session)?.mode === 'server',
+  });
+  return { writes, ...(writes.notes ? { notesPath: writes.notes } : {}) };
 }
 
-export function buildBrief(ctx: Ctx, agentId: number, workspace?: RunDirectoryOwner): Brief {
+type BriefHost = Pick<Carnet, 'workspace' | 'env' | 'sessions'>;
+
+export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
@@ -301,7 +309,7 @@ export function buildBrief(ctx: Ctx, agentId: number, workspace?: RunDirectoryOw
     ...formerMissionOf(ctx, agent),
     ...contractOf(agent),
     ...loopOf(ctx, agent),
-    ...notesOf(agent, workspace),
+    ...placesOf(agent, host),
     parts,
   };
 }

@@ -3,11 +3,17 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
+import { type Carnet, forkStartContext, reportDocument, scratchRoots } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { ENVIRONMENT_RULE, notesRule, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
+import {
+  ENVIRONMENT_RULE,
+  notesRule,
+  renderAgentLine,
+  RESOURCES_RULE,
+  writeRule,
+} from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -536,6 +542,9 @@ async function implementWithReview(): Promise<void> {
 
 test('the brief of a cold reviewer gives its mission and its target', async () => {
   await implementWithReview();
+  const { id } = carnet.agents.require(SESSION, 'hook-check');
+  const notes = join(root, 'notes', `hook-check-${id}.md`);
+  const temporary = join(scratchRoots(carnet.env)[0]!, `hook-check-${id}`);
   expect((await call('agent_brief', { name: 'hook-check' })).text).toBe(
     [
       '# Brief of hook-check (review)',
@@ -550,11 +559,13 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       '',
       RESOURCES_RULE,
       '',
+      '## Where you may write',
+      '',
+      writeRule({ notes, temporary }),
+      '',
       '## Notes',
       '',
-      notesRule(
-        join(root, 'notes', `hook-check-${carnet.agents.require(SESSION, 'hook-check').id}.md`),
-      ),
+      notesRule(notes),
       '',
       '## Target hook',
       '',

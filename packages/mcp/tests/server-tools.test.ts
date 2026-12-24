@@ -133,6 +133,17 @@ test('a server main gets the server tools and instructions, and no launch call t
   await client.close();
 });
 
+test('agent_create makes the sandbox it is asked for', async () => {
+  const { carnet, session, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const args = { name: 'spike', task: 't', kind: 'research', fork: true, sandbox: true };
+  const created = await call('agent_create', args);
+  const sandbox = carnet.agents.require(session, 'spike').sandbox!;
+  expect(sandbox).toMatch(/sandboxes[\\/]spike$/);
+  expect(created).toContain(`Sandbox: ${sandbox}`);
+  await client.close();
+});
+
 test('agent_create makes a worktree in the repo it names', async () => {
   const { carnet, session, fetch } = served();
   const { client, call } = await connect(fetch, 'main-token');

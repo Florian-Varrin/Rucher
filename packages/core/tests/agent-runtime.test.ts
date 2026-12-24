@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   agentCallContext,
+  agentFence,
   type AgentEffect,
   type AgentRuntime,
   applyEffects,
@@ -15,9 +16,11 @@ import {
   openWorkspaceCarnet,
   prepareAgentStart,
   prepareServerNew,
+  scratchRoots,
   STOPPED_NOTE,
 } from '../src/index.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
+import { writePlacesText } from '@rucher/render';
 import { tempDirectory } from './helpers.ts';
 
 function git(cwd: string, ...args: string[]): string {
@@ -459,4 +462,104 @@ test("a reviewer that takes over its target's worktree is asked no repo", () => 
   });
   expect(outcome.open).toBeUndefined();
   expect(carnet.agents.list(session).map((agent) => agent.worktree)).toContain(target.worktree);
+});
+
+test('a read-only agent is told the same places by its brief and both refusals', () => {
+  const { carnet, session } = serverSession();
+  const places = (name: string, sandbox?: true) => {
+    const { agent } = carnet.agents.create(session, {
+      name,
+      task: 't',
+      kind: 'research',
+      fork: true,
+      sandbox,
+    });
+    const { access, context } = agentCallContext(carnet, agent.id);
+    const reason = (roots: string[] | undefined) => {
+      const call = { tool: 'Write', filePath: '/etc/x' };
+      const verdict = checkToolCall(access, call, { ...context, roots });
+      return verdict.allow ? '' : verdict.reason;
+    };
+    return {
+      agent,
+      writes: carnet.brief(session, name).writes!,
+      brief: renderBrief(carnet.brief(session, name)),
+      fence: reason(context.roots),
+      contract: reason(undefined),
+    };
+  };
+  const boxed = places('spike', true);
+  const folder = join(sandboxesDirectory(carnet.workspace!), 'spike');
+  expect(boxed.agent.sandbox).toBe(folder);
+  expect(existsSync(folder)).toBe(true);
+  expect(agentFence(carnet, boxed.agent).cwd).toBe(folder);
+  const plain = places('look');
+  const temporary = join(scratchRoots(carnet.env)[0]!, `look-${plain.agent.id}`);
+  expect(boxed.writes).toMatchObject({ sandbox: folder, temporary: undefined });
+  expect(plain.writes).toMatchObject({ temporary });
+  for (const { agent, writes, brief, fence, contract } of [boxed, plain]) {
+    const text = writePlacesText(writes);
+    expect(text).toContain(reportPath(carnet.workspace!, agent.name, agent.id));
+    expect(text).toContain(notesPath(carnet.workspace!, agent.name, agent.id));
+    for (const told of [brief, fence, contract]) expect(told).toContain(text);
+  }
+  expect(plain.brief).toContain('delete it before you finish');
+  expect(boxed.brief).not.toContain('delete it before you finish');
+  const { access, context } = agentCallContext(carnet, plain.agent.id);
+  const inTemporary = { tool: 'Write', filePath: join(temporary, 'a.ts') };
+  expect(checkToolCall(access, inTemporary, context).allow).toBe(true);
+});
+
+test('a made sandbox takes a number when its folder exists, and goes when the agent closes', () => {
+  const { carnet, session } = serverSession();
+  const taken = join(sandboxesDirectory(carnet.workspace!), 'spike');
+  mkdirSync(taken, { recursive: true });
+  const { agent } = carnet.agents.create(session, {
+    name: 'spike',
+    task: 't',
+    kind: 'research',
+    fork: true,
+    sandbox: true,
+  });
+  expect(agent.sandbox).toBe(`${taken}-2`);
+  expect(carnet.agents.drop(session, 'spike').sandboxRemoved).toBe(true);
+  expect(existsSync(`${taken}-2`)).toBe(false);
+  expect(existsSync(taken)).toBe(true);
+});
+
+test('a kind that writes code gets no sandbox, and keeps no worktree', () => {
+  const { carnet, session, repos } = serverSession();
+  const worktrees = () => git(repos[0]!, 'worktree', 'list').split('\n').length;
+  const before = worktrees();
+  expect(() =>
+    carnet.agents.create(session, {
+      name: 'expiry',
+      task: 't',
+      kind: 'implement',
+      fork: true,
+      sandbox: true,
+    }),
+  ).toThrow('Only a read-only agent gets a sandbox');
+  expect(worktrees()).toBe(before);
+  expect(carnet.agents.get(session, 'expiry')).toBeUndefined();
+  expect(existsSync(join(sandboxesDirectory(carnet.workspace!), 'expiry'))).toBe(false);
+});
+
+test('a sandboxed review is told its contract write limits do not apply there', () => {
+  const { carnet, session } = serverSession();
+  carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement', fork: true });
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md' });
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry-check',
+    task: 't',
+    kind: 'review',
+    target: 'expiry',
+    fork: true,
+    sandbox: true,
+  });
+  const text = renderBrief(carnet.brief(session, 'expiry-check'));
+  expect(text).toContain(`the sandbox ${agent.sandbox}`);
+  expect(text).toContain(
+    "Your contract's limits on Write and on shell commands that write do not apply inside these places.",
+  );
 });

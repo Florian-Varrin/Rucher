@@ -36,6 +36,32 @@ export function notesRule(path: string): string {
   return `Keep working notes in \`${path}\`, with Write, not the shell. Add to them at each real finding or decision, not every turn: findings with file:line, decisions and why, rejected options and why, open questions, what is left to do. Keep them short: they are for you after a compaction, not a second report.`;
 }
 
+export interface WritePlaces {
+  // Unknown to Rucher when it sits in the agent's scratchpad.
+  report?: string | undefined;
+  notes?: string | undefined;
+  sandbox?: string | null | undefined;
+  temporary?: string | undefined;
+}
+
+export function writePlacesText({ report, notes, sandbox, temporary }: WritePlaces): string {
+  const places = [
+    report ? `the report ${report}` : 'the report in your scratchpad',
+    notes && `the notes ${notes}`,
+    sandbox ? `the sandbox ${sandbox}` : temporary && `the temporary folder ${temporary}`,
+  ].filter(Boolean);
+  const last = places.pop();
+  return places.length ? `${places.join(', ')} and ${last}` : last!;
+}
+
+export function writeRule(places: WritePlaces): string {
+  const cleanup =
+    !places.sandbox && places.temporary
+      ? ' The temporary folder is yours, for throwaway files: create it if you need it, and delete it before you finish.'
+      : '';
+  return `Write only to ${writePlacesText(places)}. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
+}
+
 export function contextWarningText(path: string): string {
   return `Your context is close to being compacted. Bring your notes in \`${path}\` up to date now, then go on: this is not a reason to cut the work short.`;
 }

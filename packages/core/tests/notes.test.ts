@@ -139,7 +139,7 @@ test('a refused write names the notes of an agent that has them', () => {
   const look = agent(carnet, session, 'look');
   carnet.agents.pairSubagent(session, 'sub-look', ['look'], 'fork');
   const file = join(repo, 'cart.ts');
-  const reason = `the research contract is read-only: write only the report in the scratchpad and your notes ${look.notes}`;
+  const reason = `the research contract is read-only: write only to the report in your scratchpad and the notes ${look.notes}`;
   expect(
     subagentVerdict(
       carnet,
@@ -148,8 +148,12 @@ test('a refused write names the notes of an agent that has them', () => {
       ['look'],
     ),
   ).toMatchObject({ allow: false, reason });
+  const report = reportPath(carnet.workspace!, 'look', look.id);
   const { access, context } = agentCallContext(carnet, look.id);
   expect(
     checkToolCall(access, { tool: 'Write', filePath: file }, { ...context, roots: undefined }),
-  ).toMatchObject({ allow: false, reason });
+  ).toMatchObject({
+    allow: false,
+    reason: expect.stringContaining(`the report ${report}, the notes ${look.notes} and`),
+  });
 });

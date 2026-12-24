@@ -184,7 +184,9 @@ A worktree agent that has a row and no worktree writes in the main repo. A cold 
 
 The guard checks only what it can check exactly: file paths and git publishing. It reads the Bash command just enough to find real `git` calls and the folder each one runs in, after its `cd`, `-C`, `--git-dir` or `GIT_DIR`, and one level into `bash -c`, `eval` and `xargs`. Text in quotes, comments and heredocs is not a call, and `git stash list` and `show` pass. A sandboxed commit whose folder can't be known, like after `cd -` or `cd $DIR`, is refused. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
 
-A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a read-only agent (research, plan, review) starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by drop, commit, a promotion to a worktree kind, or a session drop, so the report lists only what the agent left outside it.
+A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a read-only agent (research, plan, review) starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by drop, commit, a promotion to a worktree kind, or a session drop, so the report lists only what the agent left outside it. On the [Rucher server](server.md), `agent_create` takes `sandbox: true` and Carnet names the folder after the agent, `sandboxes/<name>`, with a number added when that one exists. It is never given unasked: it becomes the agent's working directory, and closing the agent erases the path that leads to its conversation.
+
+A read-only agent's brief says where it may write, under `## Where you may write`, and the guard's refusal names the same places: its report, its notes and its sandbox, or without a sandbox a folder of its own in the temporary folder, `<per-user temporary folder>/<name>-<id>`, which it creates if needed and deletes before it finishes.
 
 **Launches by the main agent** go through the same hook:
 

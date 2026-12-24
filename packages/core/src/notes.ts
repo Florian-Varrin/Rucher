@@ -1,13 +1,14 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
-import { compactionText, contextWarningText } from '@rucher/render';
+import { compactionText, contextWarningText, type WritePlaces } from '@rucher/render';
 import {
   isPlainFile,
   notesDirectory,
   notesPath,
   plainFileOrAbsent,
+  reportPath,
   type RunDirectoryOwner,
 } from '@rucher/system';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // Undefined when the path could open more than one file: a name that leaves the folder, or a link
 // or folder standing where the file goes.
@@ -17,6 +18,27 @@ export function agentNotes(
 ): string | undefined {
   const path = notesPath(workspace, agent.name, agent.id);
   return dirname(path) === notesDirectory(workspace) && plainFileOrAbsent(path) ? path : undefined;
+}
+
+// An agent's name as one folder name.
+export function folderName(name: string): string {
+  return name.replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+}
+
+/** Where a read-only agent may write, as its brief and the guard name it. */
+export function writePlaces(
+  workspace: RunDirectoryOwner | null | undefined,
+  agent: Pick<Agent, 'name' | 'id' | 'sandbox'>,
+  { temporaryRoots, server }: { temporaryRoots: string[]; server: boolean },
+): WritePlaces {
+  const [root] = temporaryRoots;
+  return {
+    report: server && workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
+    notes: workspace ? agentNotes(workspace, agent) : undefined,
+    sandbox: agent.sandbox ?? undefined,
+    temporary:
+      agent.sandbox || !root ? undefined : join(root, `${folderName(agent.name)}-${agent.id}`),
+  };
 }
 
 /** What an agent whose context was compacted rereads before going on. */

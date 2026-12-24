@@ -227,12 +227,14 @@ const agentCreate = defineTool({
   schema: launchSchema.extend({
     worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
     repo,
+    sandbox: z.literal(true).optional().describe('Read-only kinds: own folder to write in'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const result = carnet.agents.create(sessionId, {
       ...launchInput(args),
       worktree: args.worktree,
       repo: args.repo,
+      sandbox: args.sandbox,
       ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
     });
     return { text: createAgentText(carnet, sessionId, result), effects: result.effects };

@@ -1,7 +1,8 @@
 import { RucherError } from '@rucher/protocol';
 import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expandHome, removeInside, sandboxesDirectory, strictlyInside } from '@rucher/system';
+import { folderName } from './notes.ts';
 import type { Workspace } from './workspace/workspace.ts';
 
 // A sandbox lives only in the run directory's sandboxes folder, so removing it can never reach
@@ -24,6 +25,16 @@ export function resolveSandbox(workspace: Workspace | null, path: string): strin
     }
   }
   return resolved;
+}
+
+// A new folder named after the agent, to be checked like a given one.
+export function freeSandbox(workspace: Workspace | null, name: string): string {
+  const folder = folderName(name);
+  let free = folder;
+  for (let n = 2; workspace && existsSync(join(sandboxesDirectory(workspace), free)); n += 1) {
+    free = `${folder}-${n}`;
+  }
+  return join('sandboxes', free);
 }
 
 export function createSandbox(path: string): void {

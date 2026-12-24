@@ -21,6 +21,7 @@ import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
 import { notesDirectory, reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
+import { freeSandbox } from '../sandbox.ts';
 import { type WorkflowRun } from '@rucher/carnet';
 import {
   handedOn,
@@ -52,7 +53,8 @@ export interface CreateAgentInput {
   baseCommit?: string | undefined;
   // False: a worktree kind the human allows to run without one.
   worktree?: string | false | undefined;
-  sandbox?: string | undefined;
+  // True: a folder made for this agent.
+  sandbox?: string | true | undefined;
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   model?: string | undefined;
@@ -266,7 +268,7 @@ function createAgent(
       target,
       baseCommit: resolved.baseCommit,
       worktree: resolved.worktree,
-      sandbox: input.sandbox,
+      sandbox: input.sandbox === true ? freeSandbox(workspace, input.name) : input.sandbox,
       harness: run.harness,
       model: run.model,
       effort: unapplied ? parent.effort : untaken ? undefined : run.effort,
