@@ -5,6 +5,7 @@ export {
   SERVER_RULES,
 } from './generated/core-rules.ts';
 export { BUILT_IN_KINDS } from './generated/kinds.ts';
+export { BUILT_IN_PRESETS } from './generated/presets.ts';
 export { NEXT_ACTIONS } from './generated/next-actions.ts';
 export { BUILT_IN_WORKFLOWS } from './generated/workflows.ts';
 export {
@@ -52,6 +53,17 @@ export {
   loadKinds,
   requireKind,
 } from './kind-registry.ts';
+export {
+  type BuiltInPreset,
+  loadPresets,
+  type PresetCommandNames,
+  PRESET_VALUES,
+  type PresetRegistry,
+  PRESETS_DIRECTORY,
+  presetText,
+  type PresetValue,
+  presetValues,
+} from './preset-registry.ts';
 export {
   type BuiltInWorkflow,
   findWorkflow,

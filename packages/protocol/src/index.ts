@@ -199,6 +199,7 @@ export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
+export { type PresetFields, PresetFieldsSchema, PresetRunObjectSchema } from './preset.ts';
 export * from './pending.ts';
 export * from './server.ts';
 export * from './spec-index.ts';

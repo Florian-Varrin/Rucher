@@ -8,12 +8,14 @@ import {
   KindFieldsSchema,
   WorkflowFieldsSchema,
 } from '../../protocol/src/kinds.ts';
+import { type PresetFields, PresetFieldsSchema } from '../../protocol/src/preset.ts';
 import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
 export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
+export const PRESETS_DIRECTORY = `${repositoryRoot}docs/presets`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
@@ -237,6 +239,48 @@ export function renderBuiltInWorkflows(docs: WorkflowDoc[]): string {
   return `${GENERATED_TS('docs/workflows/*.md')}\nimport type { BuiltInWorkflow } from '../workflow-registry.ts';\n\nexport const BUILT_IN_WORKFLOWS: readonly BuiltInWorkflow[] = [\n${workflows.join('\n')}\n];\n`;
 }
 
+export interface PresetDoc {
+  name: string;
+  fields: PresetFields;
+  text: string;
+}
+
+export function parsePreset(file: string, text: string): PresetDoc {
+  const { meta, body } = parseFrontmatter(text);
+  const { name, ...rest } = meta;
+  if (name !== file) throw new Error(`docs/presets/${file}.md declares name ${String(name)}`);
+  const parsed = PresetFieldsSchema.safeParse(rest);
+  if (!parsed.success || !parsed.data.kind) {
+    const issues = parsed.success
+      ? ['kind: required']
+      : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`docs/presets/${file}.md: ${issues.join('; ')}`);
+  }
+  return { name, fields: parsed.data, text: body.trim() };
+}
+
+export function readPresets(): PresetDoc[] {
+  return readdirSync(PRESETS_DIRECTORY)
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+    .map((file) =>
+      parsePreset(
+        file.slice(0, -'.md'.length),
+        readFileSync(`${PRESETS_DIRECTORY}/${file}`, 'utf8'),
+      ),
+    );
+}
+
+export function renderBuiltInPresets(docs: PresetDoc[]): string {
+  const presets = docs.map((doc) => {
+    const fields = Object.entries(doc.fields).map(([key, value]) =>
+      fieldLine(key, value, '      '),
+    );
+    return `  {\n    name: '${doc.name}',\n    fields: {\n${fields.join('\n')}\n    },\n    text: ${templateLiteral(doc.text)},\n  },`;
+  });
+  return `${GENERATED_TS('docs/presets/*.md')}\nimport type { BuiltInPreset } from '../preset-registry.ts';\n\nexport const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [\n${presets.join('\n')}\n];\n`;
+}
+
 export function generatedFiles(
   docs: KindDoc[],
   actions: ActionDoc[],
@@ -246,6 +290,7 @@ export function generatedFiles(
     ['next-actions.ts', renderNextSteps(actions)],
     ['kinds.ts', renderBuiltInKinds(docs)],
     ['workflows.ts', renderBuiltInWorkflows(workflows)],
+    ['presets.ts', renderBuiltInPresets(readPresets())],
   ]);
 }
 

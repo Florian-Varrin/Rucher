@@ -156,6 +156,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 ## Configuration
 
+- **A preset's `run` is extended key by key, unlike a config `run` pair, which is replaced whole**: a personal preset writes only what differs. A `run` that changes the harness drops the model and effort below, which belong to the other harness. (2026-12-24)
+- **A command or skill file of the same name only warns a preset**: anyone, a cloned repo included, can add one, and it must not disable a preset. Only a command the harness ships refuses the name. (2026-12-24)
+- **`rucher presets check` does not judge model names**: the account's list is only read by the server, at launch, and it changes with the account. (2026-12-24)
 - **Config files are JSON; definitions are markdown with YAML frontmatter**, parsed at runtime by the `yaml` package (frontmatter, and the spec index). Profiles, kinds and workflows need nested values (`gestures: { commit: human }`, `then: [a, b]`), which a hand-written subset parser would have to cover anyway.
 
 - **Effort resolves like harness and model, but a fork or a promotion may change it** (`resolveRun`, `config/src/resolve.ts`): the prompt cache is kept across an effort change, on a fork and a resumed conversation, at start or live (checked with Claude Code 2.1.357 on Haiku 5.5, Sonnet 5.6 and Opus 5.6, 2026-12-23). Config `run` applies to cold agents only, its effort included: a fork keeps the main's unless the launch or the step says otherwise.

@@ -33,7 +33,7 @@
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md`, `docs/workflows/*.md` and `docs/presets/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows and presets), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests

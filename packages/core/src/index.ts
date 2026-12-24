@@ -195,6 +195,7 @@ export {
   type TranscriptChunk,
   type TranscriptSlice,
   type TranscriptUsage,
+  type CommandNames,
 } from './harnesses/registry.ts';
 export { rucherServer } from './harnesses/rucher.ts';
 export {
@@ -400,6 +401,10 @@ export {
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
   type KindRegistry,
+  type LayerProblem,
+  type PresetRegistry,
+  presetText,
+  presetValues,
   kindSnapshot,
   type Layered,
   type ResolvedConfig,

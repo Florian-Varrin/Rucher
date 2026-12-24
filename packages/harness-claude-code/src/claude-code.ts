@@ -29,6 +29,7 @@ import { RucherError, THEN_PRIMITIVES } from '@rucher/protocol';
 import type { Interface, RunDirectoryRender, ProjectRelocation } from '@rucher/core';
 import { shellQuote, type UndoStep } from '@rucher/core';
 import { claudeConfigFile, claudeProjectFolder } from './claude-code-store.ts';
+import { claudeCommandNames } from './claude-code-commands.ts';
 import { claudeCodeHooks } from './claude-code-hooks.ts';
 import { claudeCodeLaunch } from './claude-code-launch.ts';
 
@@ -243,6 +244,7 @@ export const claudeCode: Interface = {
   // Waves need the server's scheduler.
   thenPrimitives: THEN_PRIMITIVES.filter((primitive) => primitive !== 'waves'),
   renderRunDirectory: renderClaudeRunDirectory,
+  commandNames: claudeCommandNames,
   relocateProject,
   moveTrust,
   hooks: claudeCodeHooks,
