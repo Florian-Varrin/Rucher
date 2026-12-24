@@ -312,7 +312,7 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
-    runner.deathReported = harness.deathReported ?? false;
+    runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
     runner.usageGate = harness.usageGate;
     runners.push(runner);
