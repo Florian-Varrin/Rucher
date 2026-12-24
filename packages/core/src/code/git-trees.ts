@@ -17,7 +17,7 @@ export interface TreeMove extends GitTree {
 export function treeHolders(db: DatabaseSync, path: string): GitTreeHolder[] {
   return db
     .prepare(
-      `SELECT session, name FROM agents WHERE status != 'closed' AND worktree = ?
+      `SELECT session, name FROM agents WHERE status != 'closed' AND isolated_space = ?
        ORDER BY session, name`,
     )
     .all(path) as unknown as GitTreeHolder[];

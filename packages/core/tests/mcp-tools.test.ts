@@ -136,7 +136,7 @@ test('carnet errors come back as tool errors, validation errors too', async () =
     name: 'p',
     task: 't',
     kind: 'plan',
-    worktree: '/wt/p',
+    isolated: '/wt/p',
   });
   expect(planWithWorktree.text).toContain('INVALID_KIND');
   const bad = await call('table_set', { text: 'x', status: 'closed' });
@@ -192,7 +192,7 @@ test('agent_done copies the report to the workspace destination', async () => {
 test('agent_start records the kind, refused when omitted, and a review target', async () => {
   await call('agent_start', { name: 'look', task: 't', kind: 'research' });
   await call('agent_start', { name: 'plain', task: 't', kind: 'plan' });
-  await call('agent_start', { name: 'built', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'built', task: 't', kind: 'implement', isolated: false });
   carnet.agents.update(SESSION, 'built', { status: 'apply' });
   await call('agent_start', {
     name: 'audit',
@@ -291,7 +291,7 @@ test('an ignored workspace config refuses cold agents only', async () => {
 });
 
 test('agent_start launches plan and implement as forks unless told cold, and checks the choice', async () => {
-  await call('agent_start', { name: 'quick', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'quick', task: 't', kind: 'implement', isolated: false });
   expect(carnet.agents.get(SESSION, 'quick')?.context).toBe('fork');
   expect(
     (
@@ -299,7 +299,7 @@ test('agent_start launches plan and implement as forks unless told cold, and che
         name: 'brief-less',
         task: 't',
         kind: 'implement',
-        worktree: false,
+        isolated: false,
         cold: true,
       })
     ).text,
@@ -308,7 +308,7 @@ test('agent_start launches plan and implement as forks unless told cold, and che
     name: 'checkout',
     task: 't',
     kind: 'implement',
-    worktree: false,
+    isolated: false,
     cold: true,
     mission: 'Implement the plan',
   });
@@ -338,7 +338,7 @@ test('table_set sets text and status only, the turn stays with the hooks', async
 });
 
 test('agent_step walks a fork from answers to commit in one call per step', async () => {
-  await call('agent_start', { name: 'cart', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'cart', task: 't', kind: 'implement', isolated: false });
   await call('agent_done', { name: 'cart', report_path: 'cart.md', has_questions: true });
   expect((await call('agent_step', { name: 'cart', step: 'answered', note: 'yes' })).text).toBe(
     'logged answered · 📥 cart apply',

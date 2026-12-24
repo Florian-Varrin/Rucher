@@ -76,13 +76,13 @@ test('kinds check and config check report invalid kinds', () => {
   const ok = makeIo({ env });
   expect(kindsCheck(ok)).toBe(0);
   expect(ok.output.join('')).toBe('kinds ok\n');
-  write('workspace', 'writer', '---\nextends: research\nabbr: wr\naccess: worktree\n---\n');
+  write('workspace', 'writer', '---\nextends: research\nabbr: wr\naccess: isolated\n---\n');
   const io = makeIo({ env });
   expect(kindsCheck(io)).toBe(1);
   expect(io.errors.join('')).toContain(
-    "writer.md: access worktree is wider than research's (read-only), whose cold agent runs it",
+    "writer.md: access isolated is wider than research's (read-only), whose cold agent runs it",
   );
   const config = makeIo({ env });
   expect(configCheck(config)).toBe(1);
-  expect(config.errors.join('')).toContain('writer.md: access worktree is wider');
+  expect(config.errors.join('')).toContain('writer.md: access isolated is wider');
 });

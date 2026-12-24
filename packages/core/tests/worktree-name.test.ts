@@ -70,7 +70,7 @@ test('agent_start without a worktree gives the command to create it', async () =
     kind: 'implement',
     base_commit: 'abc1234',
   });
-  expect(text).toContain('WORKTREE_REQUIRED');
+  expect(text).toContain('ISOLATION_REQUIRED');
   const label = sessionLabel(carnet.sessions.require(SESSION));
   const leaf = `cart-[a-z0-9]{4}`;
   expect(text).toMatch(
@@ -84,19 +84,35 @@ test('agent_start without a worktree gives the command to create it', async () =
 test('a promotion into a worktree kind needs a worktree or false', async () => {
   await call('agent_start', { name: 'look', task: 't', kind: 'research', sandbox: 'sandboxes/l' });
   const refused = await call('agent_promote', { name: 'look', kind: 'implement' });
-  expect(refused).toContain('WORKTREE_REQUIRED');
+  expect(refused).toContain('ISOLATION_REQUIRED');
   expect(refused).toMatch(/git worktree add -b rucher\/\S+\/look-[a-z0-9]{4} /);
   expect(carnet.agents.get(SESSION, 'look')).toMatchObject({
     kind: 'research',
     sandbox: expect.stringContaining('sandboxes'),
   });
   expect(
-    await call('agent_promote', { name: 'look', kind: 'implement', worktree: false }),
+    await call('agent_promote', { name: 'look', kind: 'implement', isolated: false }),
   ).toContain('promoted to implement');
-  expect(carnet.agents.get(SESSION, 'look')).toMatchObject({ kind: 'implement', worktree: null });
+  expect(carnet.agents.get(SESSION, 'look')).toMatchObject({
+    kind: 'implement',
+    isolatedSpace: null,
+  });
 });
 
 test('a worktree given by path is kept as is', async () => {
-  await call('agent_start', { name: 'old', task: 't', kind: 'implement', worktree: '/tmp/wt/old' });
-  expect(carnet.agents.get(SESSION, 'old')?.worktree).toBe('/tmp/wt/old');
+  await call('agent_start', { name: 'old', task: 't', kind: 'implement', isolated: '/tmp/wt/old' });
+  expect(carnet.agents.get(SESSION, 'old')?.isolatedSpace).toBe('/tmp/wt/old');
+});
+
+test('an interactive main still passing worktree is refused and nothing changes', async () => {
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  const refused = 'INVALID_INPUT: worktree is now isolated';
+  expect(
+    await call('agent_start', { name: 'old', task: 't', kind: 'free', worktree: '/tmp/wt/old' }),
+  ).toBe(refused);
+  expect(
+    await call('agent_promote', { name: 'look', kind: 'implement', worktree: '/tmp/wt/look' }),
+  ).toBe(refused);
+  expect(carnet.agents.get(SESSION, 'old')).toBeUndefined();
+  expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
 });

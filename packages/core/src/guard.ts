@@ -9,9 +9,9 @@ import { type GitCall, gitCalls, shellWrites } from './shell.ts';
 export const GUARDED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
 export const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
 
-// read-only writes only its scratchpad and sandbox, worktree only its worktree, and main is the
+// read-only writes only its scratchpad and sandbox, isolated only its isolated space, and main is the
 // human's own session, where only launches are checked.
-export type Access = 'read-only' | 'worktree' | 'main';
+export type Access = 'read-only' | 'isolated' | 'main';
 
 export interface ToolCall {
   tool: string;
@@ -24,7 +24,7 @@ export interface ToolCall {
 export interface CallContext {
   // Names the broken rule in deny reasons, like "the plan contract".
   label: string;
-  worktree?: string | null | undefined;
+  isolatedSpace?: string | null | undefined;
   // A read-only agent's throwaway folder, where it may write, install and commit.
   sandbox?: string | null | undefined;
   // The agent's notes file, to name in a deny reason; being writable comes from scratchRoots.
@@ -34,7 +34,7 @@ export interface CallContext {
   temporary?: string | undefined;
   // Claude Code's per-user temporary folders, where agents write their reports.
   scratchRoots: string[];
-  // A cold implement has no Carnet row. A paired implement with no worktree works in the main repo.
+  // A cold implement has no Carnet row. A paired implement with no isolated space works in the main repo.
   unpaired?: boolean | undefined;
   launch?: { named?: Agent | undefined; pendingPlan?: Agent | undefined } | undefined;
   // The folders a server-run session may write in, whatever its access.
@@ -44,7 +44,7 @@ export interface CallContext {
 export type DenyRule =
   | 'write-read-only'
   | 'write-outside-sandbox'
-  | 'write-outside-worktree'
+  | 'write-outside-isolated-space'
   | 'write-outside-roots'
   | 'write-other-agent'
   | 'git-publish'
@@ -107,8 +107,8 @@ function publishing(call: GitCall): boolean {
 }
 
 function fileToolVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict {
-  if (access === 'worktree') {
-    if (!ctx.worktree) {
+  if (access === 'isolated') {
+    if (!ctx.isolatedSpace) {
       if (ctx.unpaired && call.filePath && !inScratch(absolute(call.filePath, call.cwd), ctx)) {
         return deny(
           'write-read-only',
@@ -119,10 +119,10 @@ function fileToolVerdict(access: Access, call: ToolCall, ctx: CallContext): Verd
     }
     if (!call.filePath) return ALLOW;
     const path = absolute(call.filePath, call.cwd);
-    if (inside(path, ctx.worktree) || inScratch(path, ctx)) return ALLOW;
+    if (inside(path, ctx.isolatedSpace) || inScratch(path, ctx)) return ALLOW;
     return deny(
-      'write-outside-worktree',
-      `${ctx.label} limits writes to its worktree ${ctx.worktree}`,
+      'write-outside-isolated-space',
+      `${ctx.label} limits writes to its isolated space ${ctx.isolatedSpace}`,
     );
   }
   if (call.filePath && writable(absolute(call.filePath, call.cwd), ctx)) return ALLOW;
@@ -138,7 +138,7 @@ function bashVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict 
   const calls = gitCalls(call.command ?? '', call.cwd).filter(publishing);
   if (calls.length === 0) return ALLOW;
   const sandbox = ctx.sandbox;
-  if (!sandbox || access === 'worktree') {
+  if (!sandbox || access === 'isolated') {
     return deny(
       'git-publish',
       `${ctx.label} forbids git commit, push and stash: the human commits`,
@@ -231,7 +231,7 @@ export function kindOfAgentType(agentType: string | undefined): string | undefin
   return name && builtInKind(name) ? name : undefined;
 }
 
-// Without a row there is no worktree, so the built-in's default access applies.
+// Without a row there is no isolated space, so the built-in's default access applies.
 export function builtInAccess(kind: string): Access | undefined {
   const access = builtInKind(kind)?.fields.access;
   return access === undefined ? undefined : [access].flat()[0];

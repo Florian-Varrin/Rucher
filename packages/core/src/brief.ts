@@ -17,7 +17,7 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag, type PromotedReport, type WritePlaces } from '@rucher/render';
+import { agentTag, baseCommitOf, type PromotedReport, type WritePlaces } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
 import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
@@ -122,7 +122,7 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
       : 'target main, the uncommitted changes of the main repo';
   }
   const agent = getAgent(ctx, session, target);
-  if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'worktree')) return undefined;
+  if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'isolated')) return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
   const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
@@ -131,8 +131,9 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
   if (agent.reportPath && !(versioned && deliverablesOf(agent).includes('plan'))) {
     lines.push(`report: ${agent.reportPath}`);
   }
-  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
-  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  if (agent.isolatedSpace) lines.push(`worktree: ${agent.isolatedSpace}`);
+  const base = baseCommitOf(agent);
+  if (base) lines.push(`base: ${base}`);
   for (const kept of agent.reportPath ? keptReports(agent.reportPath) : []) {
     if (versioned && kept.kind === 'plan') continue;
     lines.push(`${kept.kind}: ${kept.path}`);
@@ -285,8 +286,8 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
   const workplace = [
-    agent.worktree && `worktree: ${agent.worktree}`,
-    agent.baseCommit && `base: ${agent.baseCommit}`,
+    agent.isolatedSpace && `worktree: ${agent.isolatedSpace}`,
+    baseCommitOf(agent) && `base: ${baseCommitOf(agent)}`,
     agent.sandbox && `sandbox: ${agent.sandbox}`,
   ].filter(Boolean);
   if (workplace.length) {

@@ -61,9 +61,9 @@ export function isWholePlan(kind: string | undefined, steps: number): boolean {
   return kind === 'implement' && steps >= 2;
 }
 
-function worktreeKinds(carnet: Carnet): string[] {
+function isolatedKinds(carnet: Carnet): string[] {
   return [...carnet.kinds().resolved]
-    .filter(([, kind]) => [kind.value.access].flat()[0] === 'worktree')
+    .filter(([, kind]) => [kind.value.access].flat()[0] === 'isolated')
     .map(([name]) => name);
 }
 
@@ -116,7 +116,7 @@ function nextStepsInput(
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     promoteTo: keptToPromote(carnet, session, agent),
-    worktreeKinds: worktreeKinds(carnet),
+    isolatedKinds: isolatedKinds(carnet),
     running: carnet.agents
       .list(session)
       .filter((other) => other.status === 'running' && other.name !== agent.name)
@@ -155,7 +155,7 @@ export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): stri
       run,
       step.transition,
       agent,
-      worktreeKinds(carnet),
+      isolatedKinds(carnet),
       runsAgents(carnet, agent.session),
     )
   );

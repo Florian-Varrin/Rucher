@@ -2,8 +2,8 @@
 name: implement
 abbr: im
 mode: fork
-access: worktree
-produces: [questions, worktree]
+access: isolated
+produces: [questions, changes]
 supervisor: [apply]
 then: [apply, spawn review]
 deliver: { level: apply, target: main }

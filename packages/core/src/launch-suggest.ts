@@ -90,7 +90,7 @@ function targetChoices(carnet: Carnet, session: string): string[] {
     'main',
     ...carnet.agents
       .list(session)
-      .filter((agent) => agentAccess(agent) === 'worktree' && agent.status !== 'running')
+      .filter((agent) => agentAccess(agent) === 'isolated' && agent.status !== 'running')
       .map((agent) => agent.name),
   ];
 }

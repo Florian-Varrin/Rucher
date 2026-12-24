@@ -22,6 +22,7 @@ import {
   type Resolved,
 } from './layers.ts';
 import { BUILT_IN_KINDS } from './generated/kinds.ts';
+import { renamedInKind } from './renamed.ts';
 
 export const KINDS_DIRECTORY = 'kinds';
 
@@ -45,6 +46,8 @@ export function builtInKind(name: string): BuiltInKind | undefined {
 }
 
 function kindFields(meta: Record<string, unknown>): KindFields {
+  const renamed = renamedInKind(meta);
+  if (renamed.length) throw new Error(renamed.join('; '));
   const parsed = KindFieldsSchema.safeParse(meta);
   if (parsed.success) return parsed.data;
   throw new Error(
@@ -108,17 +111,17 @@ function kindProblemsOf(
     problems.push(`extends ${base.name}, whose open deliverable is no base for another kind`);
   }
   const access = accessList(fields);
-  if (fixed?.includes('worktree') && access.includes('read-only')) {
-    problems.push('produces worktree needs access worktree only');
+  if (fixed?.includes('changes') && access.includes('read-only')) {
+    problems.push('produces changes needs access isolated only');
   }
   const possible = possibleDeliverables(fields.produces);
   if (
     !fixed &&
     Array.isArray(possible) &&
-    possible.includes('worktree') &&
-    !access.includes('worktree')
+    possible.includes('changes') &&
+    !access.includes('isolated')
   ) {
-    problems.push('declares a worktree its read-only access never allows');
+    problems.push('declares changes its read-only access never allows');
   }
   for (const gesture of fields.supervisor ?? []) {
     const deliverable = GESTURE_DELIVERABLE[gesture];
@@ -128,8 +131,8 @@ function kindProblemsOf(
   }
   for (const text of fields.then ?? []) {
     const step = parseThen(text);
-    if (step?.primitive === 'apply' && !mayProduce(fields.produces, 'worktree')) {
-      problems.push('then apply needs produces worktree');
+    if (step?.primitive === 'apply' && !mayProduce(fields.produces, 'changes')) {
+      problems.push('then apply needs produces changes');
     }
     if (step?.primitive === 'waves' && !mayProduce(fields.produces, 'plan')) {
       problems.push('then waves needs produces plan');
@@ -142,7 +145,7 @@ function kindProblemsOf(
     }
   }
   if (fields.deliver) {
-    if (!mayProduce(fields.produces, 'worktree')) problems.push('deliver needs produces worktree');
+    if (!mayProduce(fields.produces, 'changes')) problems.push('deliver needs produces changes');
     const problem = deliverProblem(fields.deliver);
     if (problem) problems.push(`deliver: ${problem}`);
   }

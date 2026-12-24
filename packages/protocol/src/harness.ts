@@ -31,7 +31,7 @@ export interface Capabilities extends HarnessCapabilities {
   effort(model: string): Effort[];
 }
 
-export type Access = 'read-only' | 'worktree' | 'main';
+export type Access = 'read-only' | 'isolated' | 'main';
 
 export interface StartOpts {
   cwd: string;

@@ -417,7 +417,7 @@ test('findings sent back wake their target with the list, and close the review',
     mode: 'cold',
     mission: 'Cache carts.',
   });
-  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('worktree');
+  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('isolated');
   await finish('cache');
   await until(() => runnerOf(harness, target.agent.id)!.closed, 'the target to stop');
   const review = await client.request('agent.create', {

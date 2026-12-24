@@ -171,15 +171,15 @@ test('deliver: a level alone or with a target, per kind like run, each value rep
   });
   expect(source.get('deliver')).toEqual({ level: 'commit', target: 'main' });
   expect(source.get('deliver.kinds.implement')).toEqual({ level: 'pr', target: 'own' });
-  expect(parse({ deliver: 'worktree' }).get('deliver')).toEqual({
-    level: 'worktree',
+  expect(parse({ deliver: 'isolated' }).get('deliver')).toEqual({
+    level: 'isolated',
     target: 'main',
   });
   const over = resolveConfig({
     global: parse({ deliver: { level: 'pr', target: 'own' } }),
-    workspace: parse({ deliver: 'worktree' }),
+    workspace: parse({ deliver: 'isolated' }),
   });
-  expect(over.values.get('deliver')).toEqual({ level: 'worktree', target: 'main' });
+  expect(over.values.get('deliver')).toEqual({ level: 'isolated', target: 'main' });
   expect(() => parse({ deliver: { target: 'own' } })).toThrow(/target needs a level/);
   expect(() => parse({ apply: { target: 'branch' } })).toThrow(
     /apply.target was replaced by deliver/,
@@ -212,17 +212,17 @@ test('a profile replaces the lower one whole: bot deliver goes, keys stay', () =
 
 test('deliver resolves kind default, then config per kind or nearest base, then launch', () => {
   const config = {
-    global: parse({ deliver: { level: 'commit', kinds: { implement: 'worktree' } } }),
+    global: parse({ deliver: { level: 'commit', kinds: { implement: 'isolated' } } }),
   };
   const kindDefault = { level: 'apply', target: 'main' } as const;
   expect(resolveDeliver({ kind: 'implement', kindDefault }).value).toEqual(kindDefault);
   expect(resolveDeliver({ kind: 'implement', kindDefault, config })).toEqual({
-    value: { level: 'worktree', target: 'main' },
+    value: { level: 'isolated', target: 'main' },
     source: { key: 'deliver.kinds.implement', source: { level: 'global', origin: 'key' } },
   });
   expect(
     resolveDeliver({ kind: 'secure-implement', bases: ['implement'], kindDefault, config }).value,
-  ).toEqual({ level: 'worktree', target: 'main' });
+  ).toEqual({ level: 'isolated', target: 'main' });
   expect(resolveDeliver({ kind: 'free', kindDefault, config }).value).toEqual({
     level: 'commit',
     target: 'main',

@@ -836,7 +836,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         job: params.job,
         target: params.target,
         baseCommit: params.baseCommit,
-        worktree: params.worktree,
+        isolated: params.isolated,
         cold: cold || undefined,
         fork: !cold && mode === 'fork' ? true : undefined,
         model: params.model,
@@ -867,7 +867,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
         kind: params.kind,
-        worktree: params.worktree,
+        isolated: params.isolated,
         baseCommit: params.baseCommit,
         cold: params.mode === 'cold' || undefined,
         fork: params.mode === 'fork' || undefined,

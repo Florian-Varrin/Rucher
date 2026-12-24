@@ -104,7 +104,7 @@ test("an agent's edit in its worktree is asked like any other: no rule allows it
     mode: 'cold',
     mission: 'Make carts expire.',
   });
-  const worktree = read((carnet) => carnet.agents.byId(agent.id)?.worktree);
+  const worktree = read((carnet) => carnet.agents.byId(agent.id)?.isolatedSpace);
   const file = join(worktree!, 'src', 'cart.ts');
   const asked = next(client, 'permission.requested');
   await client.request('chat.send', {

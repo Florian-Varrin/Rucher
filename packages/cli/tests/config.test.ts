@@ -123,7 +123,7 @@ test('config check refuses apply.target and a pr on main, and names deliver per 
   expect(replaced.errors.join('')).toContain(
     'apply.target was replaced by deliver: { level, target }',
   );
-  writeGlobal({ deliver: { kinds: { implment: 'worktree' } } });
+  writeGlobal({ deliver: { kinds: { implment: 'isolated' } } });
   writeWorkspace({ deliver: 'pr' });
   const io = makeIo({ env });
   expect(configCheck(io)).toBe(1);

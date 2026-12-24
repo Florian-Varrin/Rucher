@@ -276,9 +276,9 @@ export function renderColdAgent(doc: KindDoc): string {
   // worktree agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };
   const access = [doc.fields.access ?? []].flat();
-  if (!access.includes('worktree')) fields.disallowedTools = 'Edit, NotebookEdit';
-  const worktree = access[0] === 'worktree' ? COLD_WORKTREE : COLD_MAYBE_WORKTREE;
-  const brief = access.includes('worktree') ? `${COLD_BRIEF} ${worktree}` : COLD_BRIEF;
+  if (!access.includes('isolated')) fields.disallowedTools = 'Edit, NotebookEdit';
+  const worktree = access[0] === 'isolated' ? COLD_WORKTREE : COLD_MAYBE_WORKTREE;
+  const brief = access.includes('isolated') ? `${COLD_BRIEF} ${worktree}` : COLD_BRIEF;
   return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 

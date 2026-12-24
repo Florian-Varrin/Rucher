@@ -21,3 +21,4 @@ export * from './agents/wake.ts';
 export * from './agents/pending.ts';
 export * from './agents/reply.ts';
 export * from './main-context.ts';
+export * from './agents/provider-data.ts';

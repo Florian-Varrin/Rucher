@@ -115,7 +115,7 @@ test('archive --purge deletes the conversations of its own agents only', () => {
   };
   session('a1', 'active', 'shop-auth');
   session('b1', 'active', 'shop-cart');
-  agent('a1', 'cart', 'ref-worktree', { worktree: removed });
+  agent('a1', 'cart', 'ref-worktree', { isolated_space: removed });
   agent('a1', 'trial', 'ref-sandbox', { sandbox });
   agent('a1', 'notes', 'ref-run');
   agent('a1', 'subagent', null);

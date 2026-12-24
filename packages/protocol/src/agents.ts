@@ -229,7 +229,7 @@ export const ReportSummarySchema = z.object({
       notVerified: lines,
     })
     .optional(),
-  worktree: z
+  changes: z
     .object({
       done: lines,
       deviations: lines,
@@ -259,11 +259,11 @@ const launchFields = {
   mode: AgentModeSchema.optional(),
   target: z.string().optional(),
   baseCommit: z.string().optional(),
-  // false: no worktree, for a kind that would get one.
-  worktree: z.literal(false).optional(),
+  // false: no isolated space, for a kind that would get one.
+  isolated: z.literal(false).optional(),
   mission: z.string().optional(),
   deliver: DeliverInputSchema.optional(),
-  // The workspace repo the server makes a worktree from, by name; needed when it has several.
+  // The workspace repo the server makes the isolated space from, by name; needed when it has several.
   repo: z.string().min(1).optional(),
 };
 
@@ -620,7 +620,7 @@ export const LaunchSuggestResultSchema = z.object({
   name: z.string().nullable(),
   // The one-line label of the agent, from the first sentence of the task, else of the mission.
   label: z.string().nullable(),
-  // What this kind can target: main, and the open worktree agents that are not running; empty when
+  // What this kind can target: main, and the open isolated agents that are not running; empty when
   // the kind takes no target.
   targets: z.array(z.string()),
   // What the harness the agent would run on offers; empty when it lists none.

@@ -20,9 +20,13 @@ test('start, update, finish and drop follow the lifecycle and log events', () =>
     name: 'banner',
     task: 'Add banner',
     kind: 'plan',
-    baseCommit: 'abc123',
+    providerData: { baseCommit: 'abc123' },
   });
-  expect(started).toMatchObject({ status: 'running', baseCommit: 'abc123', note: null });
+  expect(started).toMatchObject({
+    status: 'running',
+    providerData: { baseCommit: 'abc123' },
+    note: null,
+  });
 
   const updated = carnet.agents.update(SESSION, 'banner', {
     status: 'running',
@@ -92,7 +96,7 @@ test('an agent records its required kind, only a review takes a target, only an 
         name: 'design',
         task: 'plan',
         kind: 'plan',
-        worktree: '/wt/plan',
+        isolatedSpace: '/wt/plan',
       }),
     ),
   ).toBe('INVALID_KIND');
@@ -101,9 +105,9 @@ test('an agent records its required kind, only a review takes a target, only an 
       name: 'build',
       task: 'b',
       kind: 'implement',
-      worktree: '/wt/build',
+      isolatedSpace: '/wt/build',
     }),
-  ).toMatchObject({ kind: 'implement', worktree: '/wt/build' });
+  ).toMatchObject({ kind: 'implement', isolatedSpace: '/wt/build' });
   expect(
     carnet.agents.start(SESSION, {
       name: 'check',

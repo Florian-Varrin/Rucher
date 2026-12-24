@@ -128,7 +128,7 @@ test('a workflow suggests its first step; a run its next spawn with what the ste
   };
   carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
   finish('## Plan\n\n1. Add the table\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', isolated: '/wt/cart' });
   finish('## Done\n\n- cart\n');
   const result = suggest(carnet, { workflowRun: 1, mode: 'cold', task: 'Review the cart' });
   expect(result).toMatchObject({
@@ -197,7 +197,7 @@ test('targets are main and the open worktree agents at rest; none for a kind wit
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
   const path = join(root, 'cart.md');

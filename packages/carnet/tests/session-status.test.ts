@@ -197,7 +197,11 @@ function insertAgent(
       fields.name,
       fields.status,
       fields.kind,
-      JSON.stringify(V20_KIND_DEFS[fields.kind]),
+      JSON.stringify(
+        fields.kind === 'implement'
+          ? { ...(V20_KIND_DEFS.implement as object), access: ['isolated'], produces: ['changes'] }
+          : V20_KIND_DEFS[fields.kind],
+      ),
       fields.target ?? null,
     );
 }

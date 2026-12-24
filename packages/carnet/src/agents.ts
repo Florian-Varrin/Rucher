@@ -6,6 +6,8 @@ import {
   fromJsonColumn,
   type Produced,
   produced as producedSchema,
+  providerData,
+  type ProviderData,
   type RecommendedThen,
   recommendedThen as recommendedThenSchema,
   type Snapshot,
@@ -55,16 +57,16 @@ export function agentMode(
   return mode;
 }
 
-// The first access is the default; a worktree given at launch picks worktree when the kind allows it.
+// The first access is the default; an isolated space given at launch picks isolated when the kind allows it.
 export function accessOf(
   kindDef: Pick<KindDefinition, 'access'>,
-  worktree: string | null | undefined,
+  isolatedSpace: string | null | undefined,
 ): KindAccess {
-  return worktree && kindDef.access.includes('worktree') ? 'worktree' : kindDef.access[0]!;
+  return isolatedSpace && kindDef.access.includes('isolated') ? 'isolated' : kindDef.access[0]!;
 }
 
-export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>): KindAccess {
-  return accessOf(kindDefOf(agent), agent.worktree);
+export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>): KindAccess {
+  return accessOf(kindDefOf(agent), agent.isolatedSpace);
 }
 
 const NAME_SEPARATOR = /[-_.\s]+/;
@@ -125,7 +127,7 @@ export interface Agent {
   name: string;
   kind: string;
   promotedFrom: string | null;
-  // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
+  // The agent whose work it takes, or main[:<range>], when its kind takes a target.
   target: string | null;
   // Another open agent of the session this one waits on; the view holds it until that one closes.
   blockedOn: string | null;
@@ -133,8 +135,10 @@ export interface Agent {
   status: AgentStatus;
   note: string | null;
   reportPath: string | null;
-  baseCommit: string | null;
-  worktree: string | null;
+  // Where it writes without touching the checkout, made by its domain's provider.
+  isolatedSpace: string | null;
+  // What the provider keeps about it; Carnet never reads inside.
+  providerData: ProviderData | null;
   sandbox: string | null;
   queueOrder: number | null;
   // Put off: to the end of the queue, or until `laterAfter` has handed in or closed (then recalled).
@@ -166,7 +170,7 @@ export interface Agent {
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
-  // It ended with nothing changed in its worktree.
+  // It ended with nothing changed in its isolated space.
   nothingToApply: boolean;
   // Every question is answered, one at least since it ended: it has not read the answers.
   answered: boolean;
@@ -181,8 +185,8 @@ export interface StartAgentInput {
   task: string;
   kind: string;
   target?: string | undefined;
-  baseCommit?: string | undefined;
-  worktree?: string | undefined;
+  isolatedSpace?: string | undefined;
+  providerData?: ProviderData | undefined;
   // Absolute, under the run directory's sandboxes folder.
   sandbox?: string | undefined;
   context?: AgentContext | undefined;
@@ -241,8 +245,8 @@ export interface AgentRow {
   status: AgentStatus;
   note: string | null;
   report_path: string | null;
-  base_commit: string | null;
-  worktree: string | null;
+  isolated_space: string | null;
+  provider_data: string | null;
   sandbox: string | null;
   queue_order: number | null;
   later: 'plain' | 'after' | 'recalled' | null;
@@ -302,8 +306,8 @@ export function toAgent(row: AgentRow): Agent {
     status: row.status,
     note: row.note,
     reportPath: row.report_path,
-    baseCommit: row.base_commit,
-    worktree: row.worktree,
+    isolatedSpace: row.isolated_space,
+    providerData: fromJsonColumn(providerData, row.provider_data),
     sandbox: row.sandbox,
     queueOrder: row.queue_order,
     later: row.later ?? null,
@@ -479,8 +483,8 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
   if (mainTargetRange(target) !== undefined) return null;
   const agent = getAgent(ctx, session, target);
-  if (!agent || (!anyAgent && agentAccess(agent) !== 'worktree')) {
-    return `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`;
+  if (!agent || (!anyAgent && agentAccess(agent) !== 'isolated')) {
+    return `Target "${target}" is no agent of this session working in an isolated space; use its name, or main[:<range>]`;
   }
   if (agent.status === 'running') return `Target "${target}" is still running`;
   if (agent.status === 'closed') {
@@ -500,7 +504,7 @@ export function targetProblem(
 ): string | null {
   const target = raw?.trim() || null;
   if (kindDef.target === 'required' && !target) {
-    return `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`;
+    return `A ${kind} agent needs a target: an agent with an isolated space, or main[:<range>]`;
   }
   if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
   return target ? checkTarget(ctx, session, target, anyAgent) : null;
@@ -527,10 +531,10 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   if (!input.kindDef) throw new RucherError('INVALID_KIND', `${name} has no kind definition`);
   const kindDef = kindDefOf({ name, kindDef: input.kindDef });
-  if (input.worktree && !kindDef.access.includes('worktree')) {
+  if (input.isolatedSpace && !kindDef.access.includes('isolated')) {
     throw new RucherError(
       'INVALID_KIND',
-      `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
+      `A ${kind} agent is read-only and takes no isolated space: start ${name} with a kind whose access allows isolated, or promote it with agent_promote`,
     );
   }
   const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
@@ -542,7 +546,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     input.target?.trim() === previous.name;
   const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
   if (input.sandbox)
-    checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
+    checkSandbox(ctx, session, name, accessOf(kindDef, input.isolatedSpace), input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -551,7 +555,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
-      `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
+      `INSERT INTO agents (session, name, kind, target, task, status, isolated_space, provider_data,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
          attachments, kind_def, workflow_run, step_index, job)
        VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -562,8 +566,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       kind,
       target,
       input.task,
-      input.baseCommit ?? null,
-      input.worktree ?? null,
+      input.isolatedSpace ?? null,
+      toJsonColumn(providerData, input.providerData, 'provider_data'),
       input.sandbox ?? null,
       at,
       at,
@@ -652,7 +656,7 @@ function producesFindings(agent: Agent): boolean {
   return possible === 'all' || possible.includes('findings');
 }
 
-// A sandbox is where a read-only agent may write; a worktree agent has its worktree.
+// A sandbox is where a read-only agent may write; an isolated agent has its isolated space.
 function checkSandbox(
   ctx: Ctx,
   session: string,
@@ -663,7 +667,7 @@ function checkSandbox(
   if (access !== 'read-only') {
     throw new RucherError(
       'INVALID_KIND',
-      `Only a read-only agent gets a sandbox; ${name} works in a worktree`,
+      `Only a read-only agent gets a sandbox; ${name} works in an isolated space`,
     );
   }
   const holder = ctx.db
@@ -888,8 +892,9 @@ export function promotionsOf(agent: Agent, kinds: KindCatalog): string[] {
 
 export interface PromoteAgentInput {
   kind: string | undefined;
-  worktree?: string | undefined;
-  baseCommit?: string | undefined;
+  isolatedSpace?: string | undefined;
+  // Merged into what the agent keeps, or replacing it when its isolated space changes.
+  providerData?: ProviderData | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
   kindDef?: Snapshot | undefined;
   // cold and fork only route the promotion; a given mission replaces a cold agent's.
@@ -902,8 +907,8 @@ export interface PromoteAgentInput {
   stepIndex?: number | undefined;
   // The agent has a conversation to be told of its new kind in.
   untold?: boolean | undefined;
-  // Thrown as WORKTREE_REQUIRED when the agent would work in a worktree it doesn't have.
-  worktreeRequired?: string | undefined;
+  // Thrown as ISOLATION_REQUIRED when the agent would work in an isolated space it doesn't have.
+  isolationRequired?: string | undefined;
 }
 
 /** The checked target kind of a promotion, whether the same agent continues or a new one starts. */
@@ -928,10 +933,10 @@ export function checkPromotion(
     );
   }
   const targetDef = kindDefOf({ name, kindDef: input.kindDef });
-  if (input.worktree && !targetDef.access.includes('worktree')) {
+  if (input.isolatedSpace && !targetDef.access.includes('isolated')) {
     throw new RucherError(
       'INVALID_KIND',
-      `A ${target} agent is read-only and takes no worktree: promote ${name} without one`,
+      `A ${target} agent is read-only and takes no isolated space: promote ${name} without one`,
     );
   }
   const supplied = input.target?.trim() || null;
@@ -984,12 +989,14 @@ export function promoteAgent(
 ): Agent {
   const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
   const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
+  const data = toJsonColumn(providerData, input.providerData, 'provider_data');
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
       `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
-         pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
+         pending_status = NULL, note = NULL, blocked_on = NULL, isolated_space = COALESCE(?, isolated_space),
+         provider_data = CASE WHEN ? != isolated_space THEN ?
+           ELSE COALESCE(json_patch(COALESCE(provider_data, '{}'), ?), provider_data) END, mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
          kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
@@ -999,8 +1006,10 @@ export function promoteAgent(
       target,
       nextTarget,
       agent.kind,
-      input.worktree ?? null,
-      input.baseCommit ?? null,
+      input.isolatedSpace ?? null,
+      input.isolatedSpace ?? null,
+      data,
+      data,
       agent.context === 'cold' ? input.mission?.trim() || null : null,
       nowIso(ctx),
       nowIso(ctx),
@@ -1090,31 +1099,31 @@ export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions
   return rows.map(toAgent);
 }
 
-export interface AgentWorktree {
+export interface IsolatedAgent {
   session: string;
   name: string;
   open: boolean;
-  worktree: string;
+  isolatedSpace: string;
   committed: boolean;
   // Delivered on its own branch: the branch is the only copy of its commit until a PR holds it.
   own: boolean;
   pr: boolean;
 }
 
-export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
+export function isolatedAgents(ctx: Ctx): IsolatedAgent[] {
   const rows = ctx.db
     .prepare(
-      `SELECT session, name, status != 'closed' AS open, worktree,
+      `SELECT session, name, status != 'closed' AS open, isolated_space AS isolatedSpace,
          EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed,
          COALESCE(json_extract(kind_def, '$.deliver.target') = 'own', 0) AS own,
          EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'pr') AS pr
-       FROM agents WHERE worktree IS NOT NULL ORDER BY id`,
+       FROM agents WHERE isolated_space IS NOT NULL ORDER BY id`,
     )
     .all() as unknown as {
     session: string;
     name: string;
     open: number;
-    worktree: string;
+    isolatedSpace: string;
     committed: number;
     own: number;
     pr: number;

@@ -197,7 +197,7 @@ function suggest(params: Record<string, unknown>): Suggestion {
     (params.mode as Suggestion['mode'] | undefined) ?? (row.mode === 'cold' ? 'cold' : 'fork');
   const task = typeof params.task === 'string' ? params.task : undefined;
   const cold = mode === 'cold';
-  const repos = row.access?.[0] === 'worktree' ? base.repos : [];
+  const repos = row.access?.[0] === 'isolated' ? base.repos : [];
   return {
     ...base,
     kind,

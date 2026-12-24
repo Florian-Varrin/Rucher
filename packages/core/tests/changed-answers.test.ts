@@ -82,7 +82,7 @@ function setup(
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     baseCommit: git(repo, 'rev-parse', 'HEAD'),
     ...fields,
   });
@@ -92,7 +92,7 @@ function setup(
     writeFileSync(reportPath, '## Done\n\n- The cart.\n');
     carnet.agents.finishWith(session, 'cart', {
       reportPath,
-      ...(fields.kind === 'free' ? { produced: ['worktree'] } : {}),
+      ...(fields.kind === 'free' ? { produced: ['changes'] } : {}),
       ...extra,
     });
   };
@@ -275,7 +275,7 @@ test.each(MODES)('%s: a committed pull request no longer waits on the answers', 
 });
 
 test.each(MODES)('%s: a worktree kept as is reads resume too', (mode) => {
-  const { done, options, answer, action } = setup(mode, { deliver: 'worktree' });
+  const { done, options, answer, action } = setup(mode, { deliver: 'isolated' });
   done({ questions: [QUESTION] });
   answer('memory');
   expect(action()).toBe('resume');

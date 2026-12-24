@@ -18,7 +18,7 @@ import {
   type FinishAgentInput,
   getAgent,
   agentAccess,
-  agentWorktrees,
+  isolatedAgents,
   listAgents,
   type ListAgentsOptions,
   checkPromotion,
@@ -691,8 +691,8 @@ export class Carnet {
       const ref = agent.harnessRef;
       // Anything but a plain id could resolve to a folder shared with other conversations.
       if (!ref || !/^[\w-]+$/.test(ref)) return [];
-      // A promoted agent may have talked in the run directory before it had a worktree.
-      return [agent.worktree, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
+      // A promoted agent may have talked in the run directory before it had an isolated space.
+      return [agent.isolatedSpace, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
         cwd ? files.transcriptFiles({ ...session, id: ref, cwd }, this.env) : [],
       );
     });
@@ -758,7 +758,7 @@ export class Carnet {
         }
         return agent;
       }),
-    // A kind or a workflow step, checked (run settings, worktree, mission) then started.
+    // A kind or a workflow step, checked (run settings, isolated space, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
     setHarnessRef: (id: number, harnessRef: string | null) =>
@@ -836,10 +836,10 @@ export class Carnet {
         const kinds = this.kinds();
         const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
         const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
-        if (input.worktreeRequired && agentAccess(agent) === 'worktree' && !agent.worktree) {
-          throw new RucherError('WORKTREE_REQUIRED', input.worktreeRequired);
+        if (input.isolationRequired && agentAccess(agent) === 'isolated' && !agent.isolatedSpace) {
+          throw new RucherError('ISOLATION_REQUIRED', input.isolationRequired);
         }
-        return agentAccess(agent) === 'worktree'
+        return agentAccess(agent) === 'isolated'
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };
       }),
@@ -859,7 +859,7 @@ export class Carnet {
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
-    worktrees: () => agentWorktrees(this.ctx),
+    isolated: () => isolatedAgents(this.ctx),
     sweepOverdue: (session?: string) =>
       this.write(() => {
         const published = sweepOverdue(this.ctx, session);

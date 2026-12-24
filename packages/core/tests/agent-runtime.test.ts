@@ -71,11 +71,11 @@ test('a server launch of a worktree kind makes the worktree the main would have 
     cold: true,
     mission: MISSION,
   });
-  const worktree = created.agent.worktree!;
+  const worktree = created.agent.isolatedSpace!;
   expect(worktree.startsWith(join(carnet.workspace!.runDirectory, 'worktrees', 'cart'))).toBe(true);
   expect(existsSync(join(worktree, 'README.md'))).toBe(true);
   expect(git(worktree, 'branch', '--show-current')).toMatch(/^rucher\/cart\/expiry-[a-z0-9]{4}$/);
-  expect(created.agent.baseCommit).toBe(head);
+  expect(created.agent.providerData).toMatchObject({ baseCommit: head });
   expect(created.effects).toEqual([{ type: 'launch', agent: created.agent.id }]);
 });
 
@@ -101,7 +101,7 @@ test('a server worktree needs the repo named when the workspace has several', ()
     repo: 'shop-1',
   });
   expect(git(repos[1]!, 'worktree', 'list').split('\n')).toHaveLength(2);
-  expect(created.agent.worktree).toBeTruthy();
+  expect(created.agent.isolatedSpace).toBeTruthy();
 });
 
 test('an interactive session still asks the main for the worktree, and gets no effects', () => {
@@ -160,8 +160,8 @@ test('a fork starts from the main conversation with its launch line', () => {
   const start = prepareAgentStart(carnet, agent, main);
   expect(start.mode).toBe('fork');
   expect(start.forkOf).toBe(main.id);
-  expect(start.cwd).toBe(agent.worktree);
-  expect(start.access).toBe('worktree');
+  expect(start.cwd).toBe(agent.isolatedSpace);
+  expect(start.access).toBe('isolated');
   expect(start.dirs).toContain(carnet.workspace!.runDirectory);
   expect(start.firstMessage()).toContain('`agent_brief` with your name');
   expect(start.firstMessage()).toContain(SERVER_AGENT_RULES);
@@ -201,7 +201,7 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
       ].join('\n'),
     },
   ]);
-  expect(write(join(promoted.agent.worktree!, 'cart.ts'))).toBe(true);
+  expect(write(join(promoted.agent.isolatedSpace!, 'cart.ts'))).toBe(true);
   expect(write(repoFile)).toBe(false);
 });
 
@@ -500,7 +500,9 @@ test("a reviewer that takes over its target's worktree is asked no repo", () => 
     forkUnavailable: null,
   });
   expect(outcome.open).toBeUndefined();
-  expect(carnet.agents.list(session).map((agent) => agent.worktree)).toContain(target.worktree);
+  expect(carnet.agents.list(session).map((agent) => agent.isolatedSpace)).toContain(
+    target.isolatedSpace,
+  );
 });
 
 test('a read-only agent is told the same places by its brief and both refusals', () => {

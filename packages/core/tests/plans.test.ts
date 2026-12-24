@@ -37,7 +37,7 @@ test('a plan with no stored version is read from its report, and approval keeps 
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree: join(root, 'wt'),
+    isolated: join(root, 'wt'),
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
   expect(carnet.plans.latest(agent.id)).toMatchObject({ n: 1, frozenAt: expect.any(String) });

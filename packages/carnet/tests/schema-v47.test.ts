@@ -19,7 +19,7 @@ test('v47 leaves a jobless run whose closed agent has no spawn after it', () => 
   const run = addRun(db, 's1');
   hold(db, run, addAgent(db, 's1', 'plan', { run, task: 'Cache the cart', status: 'closed' }));
 
-  migrate(db);
+  migrate(db, 47);
 
   expect(schemaVersion(db)).toBe(47);
   expect(db.prepare('SELECT status, job FROM workflow_runs WHERE id = ?').get(run)).toEqual({
@@ -39,7 +39,7 @@ test('v47 gives a job to a running run waiting on its next spawn', () => {
   db.prepare('UPDATE workflow_runs SET snapshot = ? WHERE id = ?').run(SPAWN, run);
   hold(db, run, addAgent(db, 's1', 'plan', { run, task: 'Cache the cart', status: 'closed' }));
 
-  migrate(db);
+  migrate(db, 47);
 
   expect(schemaVersion(db)).toBe(47);
   expect(
@@ -64,7 +64,7 @@ test('v47 leaves the jobless runs of an archived session', () => {
   db.prepare('UPDATE workflow_runs SET snapshot = ? WHERE id = ?').run(SPAWN, run);
   hold(db, run, addAgent(db, 's1', 'plan', { run, status: 'closed' }));
 
-  migrate(db);
+  migrate(db, 47);
 
   expect(db.prepare('SELECT status, job FROM workflow_runs WHERE id = ?').get(run)).toEqual({
     status: 'left',
@@ -87,7 +87,7 @@ test('v47 attaches a jobless run to the job its later agent already has', () => 
   db.prepare('UPDATE agents SET job = ? WHERE id = ?').run(job, next);
   db.prepare('UPDATE workflow_runs SET agent_id = ? WHERE id = ?').run(next, run);
 
-  migrate(db);
+  migrate(db, 47);
 
   expect(db.prepare('SELECT job FROM workflow_runs WHERE id = ?').get(run)).toEqual({ job });
   expect(db.prepare("SELECT job FROM agents WHERE name = 'plan'").get()).toEqual({ job });

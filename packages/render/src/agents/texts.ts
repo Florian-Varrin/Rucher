@@ -1,3 +1,4 @@
+import { baseCommitOf } from './provider-data.ts';
 import { DEFAULT_DELIVER, deliverText, kindDefOf, type ReportSummaryData } from '@rucher/protocol';
 import { sourceLabel, type ResolvedRun } from '@rucher/config';
 import {
@@ -109,8 +110,8 @@ export function launchText(agent: Agent): string {
     return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
   }
   const given = [
-    agent.baseCommit && `the base commit ${agent.baseCommit}`,
-    agent.worktree && `the worktree ${agent.worktree}`,
+    baseCommitOf(agent) && `the base commit ${baseCommitOf(agent)}`,
+    agent.isolatedSpace && `the worktree ${agent.isolatedSpace}`,
     agent.sandbox && `the sandbox ${agent.sandbox}`,
   ].filter(Boolean);
   return `Launch: Agent, subagent_type fork, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
@@ -359,7 +360,7 @@ export function renderReportSummary(summary: ReportSummary): string {
       ...block('Gaps', summary.report.gaps),
     );
   }
-  const { plan, findings, worktree } = summary;
+  const { plan, findings, changes } = summary;
   if (plan) {
     lines.push(
       ...block('Understanding', plan.understanding),
@@ -380,13 +381,13 @@ export function renderReportSummary(summary: ReportSummary): string {
       ...block('Not verified', findings.notVerified),
     );
   }
-  if (worktree) {
-    if (worktree.nothingToApply) lines.push(worktree.nothingToApply);
+  if (changes) {
+    if (changes.nothingToApply) lines.push(changes.nothingToApply);
     lines.push(
-      ...block('Done', worktree.done),
-      ...block('Deviations', worktree.deviations),
-      ...block('Risks', worktree.risks),
-      ...block('Commit message', worktree.commitMessage),
+      ...block('Done', changes.done),
+      ...block('Deviations', changes.deviations),
+      ...block('Risks', changes.risks),
+      ...block('Commit message', changes.commitMessage),
     );
   }
   if (summary.recommendedThen) {
@@ -430,11 +431,12 @@ export function promoteResultText(result: PromoteTextInput): string {
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
-  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  if (agent.isolatedSpace) lines.push(`worktree: ${agent.isolatedSpace}`);
   if (result.handedOver) lines.push(`${result.handedOver} dropped: its worktree goes on here`);
   const deliver = deliverLine(agent).trim();
   if (deliver) lines.push(deliver);
-  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  const base = baseCommitOf(agent);
+  if (base) lines.push(`base: ${base}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
   if (result.effort) lines.push(effortText(result.effort));

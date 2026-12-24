@@ -28,7 +28,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - Harnesses: `claude-code` and `grok-build`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "permissions", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
-- **`deliver`:** how far a worktree agent's code goes, as a level (`worktree`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.
+- **`deliver`:** how far an isolated agent's code goes, as a level (`isolated`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.
 - **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`.
 
 ## Detailed keys
@@ -53,10 +53,10 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 **Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove`, `branches.prefix` and `autonomy.budget.timeout` act in the claude-code interface:**
 
 - a cold research or review gets its model from `run`;
-- a worktree agent's next steps follow its `deliver`, and target `task` is refused at launch, `bot`'s included;
+- an isolated agent's next steps follow its `deliver`, and target `task` is refused at launch, `bot`'s included;
 - a fork keeps the main's model;
 - `agent_start` suggests `--cold` above `context.coldAbove`;
-- `WORKTREE_REQUIRED` names the agent's branch under `branches.prefix`;
+- `ISOLATION_REQUIRED` names the agent's branch under `branches.prefix`;
 - an agent's Resources line shows `autonomy.budget.timeout` beside its time.
 
 Every other key is checked, resolved and shown by `rucher config show`, and waits for the Rucher server.

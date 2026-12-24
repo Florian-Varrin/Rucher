@@ -78,11 +78,20 @@ test('read-only kinds run any shell command but git commit, push and stash', () 
 test('implement writes only in its worktree and never commits, pushes or stashes', () => {
   const worktree = '/wt/hook';
   const implement = (toolName: string, extra: { filePath?: string; command?: string }) =>
-    guardToolCall({ kind: 'implement', toolName, worktree, scratchRoots, cwd: worktree, ...extra });
+    guardToolCall({
+      kind: 'implement',
+      toolName,
+      isolatedSpace: worktree,
+      scratchRoots,
+      cwd: worktree,
+      ...extra,
+    });
   expect(implement('Edit', { filePath: '/wt/hook/src/a.ts' })).toBeUndefined();
   expect(implement('Write', { filePath: 'src/b.ts' })).toBeUndefined();
   expect(implement('Write', { filePath: report })).toBeUndefined();
-  expect(implement('Edit', { filePath: '/repo/src/a.ts' })).toContain('its worktree /wt/hook');
+  expect(implement('Edit', { filePath: '/repo/src/a.ts' })).toContain(
+    'its isolated space /wt/hook',
+  );
   expect(implement('Bash', { command: 'pnpm install --frozen-lockfile' })).toBeUndefined();
   expect(implement('Bash', { command: 'git reset --hard abc' })).toBeUndefined();
   expect(implement('Bash', { command: 'git stash list' })).toBeUndefined();

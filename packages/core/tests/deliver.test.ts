@@ -73,9 +73,9 @@ function repoWithWorktree(branch: string): string {
 }
 
 test('deliver resolves from the kind, then the config, then the launch, only with a worktree', async () => {
-  await call('agent_start', { name: 'one', task: 't', kind: 'implement', worktree: '/wt/one' });
+  await call('agent_start', { name: 'one', task: 't', kind: 'implement', isolated: '/wt/one' });
   expect(deliverOf('one')).toEqual({ level: 'apply', target: 'main' });
-  await call('agent_start', { name: 'two', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'two', task: 't', kind: 'implement', isolated: false });
   expect(deliverOf('two')).toBeUndefined();
   expect(
     (
@@ -83,7 +83,7 @@ test('deliver resolves from the kind, then the config, then the launch, only wit
         name: 'three',
         task: 't',
         kind: 'implement',
-        worktree: false,
+        isolated: false,
         deliver: 'commit',
       })
     ).text,
@@ -93,14 +93,14 @@ test('deliver resolves from the kind, then the config, then the launch, only wit
   );
   expect(deliverOf('look')).toBeUndefined();
 
-  carnet.workspace!.config!.set('deliver.kinds.implement', { level: 'worktree', target: 'main' });
-  await call('agent_start', { name: 'four', task: 't', kind: 'implement', worktree: '/wt/four' });
-  expect(deliverOf('four')).toEqual({ level: 'worktree', target: 'main' });
+  carnet.workspace!.config!.set('deliver.kinds.implement', { level: 'isolated', target: 'main' });
+  await call('agent_start', { name: 'four', task: 't', kind: 'implement', isolated: '/wt/four' });
+  expect(deliverOf('four')).toEqual({ level: 'isolated', target: 'main' });
   const started = await call('agent_start', {
     name: 'five',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/five',
+    isolated: '/wt/five',
     deliver: 'pr own',
   });
   expect(started.text).toContain('Deliver: pr on own');
@@ -115,12 +115,12 @@ test('a broken config file never stops a worktree fork: the kind deliver holds',
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
+    isolated: '/wt/fix',
     deliver: 'commit',
   });
   expect(started.isError).toBe(false);
   expect(deliverOf('fix')).toEqual({ level: 'commit', target: 'main' });
-  await call('agent_start', { name: 'other', task: 't', kind: 'implement', worktree: '/wt/o' });
+  await call('agent_start', { name: 'other', task: 't', kind: 'implement', isolated: '/wt/o' });
   expect(deliverOf('other')).toEqual({ level: 'apply', target: 'main' });
 });
 
@@ -132,7 +132,7 @@ test('target task is refused without the server, bot profile included', async ()
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
+    isolated: '/wt/fix',
   });
   expect(refused.text).toContain('DELIVER_UNAVAILABLE');
   expect(refused.text).toContain('target task');
@@ -140,7 +140,7 @@ test('target task is refused without the server, bot profile included', async ()
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
+    isolated: '/wt/fix',
     deliver: 'commit',
   });
   expect(kept.isError).toBe(false);
@@ -152,7 +152,7 @@ test('a promotion resolves deliver again for the new kind', async () => {
   const promoted = await call('agent_promote', {
     name: 'cache',
     kind: 'implement',
-    worktree: '/wt/cache',
+    isolated: '/wt/cache',
     deliver: 'commit own',
   });
   expect(promoted.text).toContain('Deliver: commit on own');
@@ -164,8 +164,8 @@ test('deliver worktree leaves apply out: the agent waits under keep and closes w
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
-    deliver: 'worktree',
+    isolated: '/wt/fix',
+    deliver: 'isolated',
   });
   expect(
     (await call('agent_done', { name: 'fix', report_path: report('fix', '## Done\n\nx') })).text,
@@ -187,7 +187,7 @@ test('deliver commit on main offers the commit right after the checks', async ()
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
+    isolated: '/wt/fix',
     deliver: 'commit',
   });
   await call('agent_done', { name: 'fix', report_path: report('fix', '## Done\n\nx') });
@@ -205,7 +205,7 @@ test('deliver pr on own: commit, push and PR, each a step, then the agent closes
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     deliver: 'pr own',
   });
   await call('agent_done', {
@@ -238,7 +238,7 @@ test('deliver pr on own: commit, push and PR, each a step, then the agent closes
   ).toBe('✅ fix PR https://example.test/pr/1, closed');
   const events = carnet.events.read(SESSION).map((event) => [event.type, event.link]);
   expect(events).toContainEqual(['pr', 'https://example.test/pr/1']);
-  expect(carnet.agents.worktrees().find((agent) => agent.name === 'fix')).toMatchObject({
+  expect(carnet.agents.isolated().find((agent) => agent.name === 'fix')).toMatchObject({
     own: true,
     committed: true,
     pr: true,
@@ -252,7 +252,7 @@ test('a branch outside the prefix is never committed nor pushed', async () => {
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     deliver: 'pr own',
   });
   await call('agent_done', { name: 'fix', report_path: report('fix', '## Done\n\nx') });
@@ -275,7 +275,7 @@ test('the PR base is the branch the worktree was cut from, recorded at launch', 
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     deliver: 'pr own',
   });
   expect(deliverOf('fix')).toEqual({ level: 'pr', target: 'own', base: 'main' });
@@ -302,7 +302,7 @@ test('a detached main checkout gives no base and no push', async () => {
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     deliver: 'pr own',
   });
   expect(deliverOf('fix')).toEqual({ level: 'pr', target: 'own' });
@@ -318,7 +318,7 @@ test('deliver commit on own closes the agent at its commit', async () => {
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/fix',
+    isolated: '/wt/fix',
     deliver: 'commit own',
   });
   await call('agent_done', { name: 'fix', report_path: report('fix', '## Done\n\nx') });
@@ -338,9 +338,9 @@ test('a PR title and body come from the report, without a token spent', () => {
 
 test('a snapshot taken before deliver reads as apply on main, and only with a worktree', () => {
   const kindDef = { ...builtInDef('implement'), deliver: undefined };
-  expect(deliverOfAgent({ name: 'old', kindDef, worktree: '/wt/old' })).toEqual({
+  expect(deliverOfAgent({ name: 'old', kindDef, isolatedSpace: '/wt/old' })).toEqual({
     level: 'apply',
     target: 'main',
   });
-  expect(deliverOfAgent({ name: 'old', kindDef, worktree: null })).toBeUndefined();
+  expect(deliverOfAgent({ name: 'old', kindDef, isolatedSpace: null })).toBeUndefined();
 });

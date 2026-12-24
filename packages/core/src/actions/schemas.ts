@@ -16,18 +16,18 @@ import { AGENT_STEPS } from './agents.ts';
 // Shapes only: the business rules (limits, allowed decisions, routes) stay in the actions, with
 // their own error codes. Keys are the protocol's method names; agent.done and agent.step are the
 // interactive tools' own.
-const worktree = z.union([z.string().min(1), z.literal(false)]).optional();
+const isolated = z.union([z.string().min(1), z.literal(false)]).optional();
 
 export const ACTION_SCHEMAS = {
-  // A launch from the interactive harness also takes a run, a sandbox, a worktree path and cold
+  // A launch from the interactive harness also takes a run, a sandbox, an isolated space path and cold
   // or fork flags.
   'agent.create': AgentCreateParamsSchema.omit({
     session: true,
     mode: true,
-    worktree: true,
+    isolated: true,
   }).extend({
     workflowRun: z.number().int().min(1).optional(),
-    worktree,
+    isolated,
     sandbox: z.union([z.string(), z.literal(true)]).optional(),
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),
@@ -37,10 +37,10 @@ export const ACTION_SCHEMAS = {
     agent: true,
     kind: true,
     mode: true,
-    worktree: true,
+    isolated: true,
   }).extend({
     kind: z.string().optional(),
-    worktree,
+    isolated,
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),
   }),

@@ -13,6 +13,7 @@ import {
   RunPairSchema,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
+import { renamedInConfig } from './renamed.ts';
 
 export const HARNESSES = HARNESS_IDS;
 export type Harness = HarnessId;
@@ -261,6 +262,8 @@ function withoutObsolete(value: unknown): unknown {
 }
 
 export function parseConfig(value: unknown, origin: string): Source {
+  const renamed = renamedInConfig(value);
+  if (renamed.length) throw new RucherError('CONFIG_INVALID', `${origin}: ${renamed.join('; ')}`);
   const result = configSchema.safeParse(withoutObsolete(value));
   if (!result.success) {
     throw new RucherError(

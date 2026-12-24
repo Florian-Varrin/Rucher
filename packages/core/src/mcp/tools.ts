@@ -105,7 +105,7 @@ const agentName = z.string().min(1).describe('Short agent name, no paths');
 
 // Only when the human names how far the code goes, else the kind and the config decide. A level
 // alone lands on main; own keeps the agent's branch.
-const DELIVER_CHOICES = ['worktree', 'apply', 'commit', 'commit own', 'pr own'] as const;
+const DELIVER_CHOICES = ['isolated', 'apply', 'commit', 'commit own', 'pr own'] as const;
 
 const deliver = z.enum(DELIVER_CHOICES).optional();
 
@@ -188,10 +188,10 @@ const agentStart = defineTool({
   description:
     'Main only. Register an agent before launching it in a later message; returns the exact launch.',
   schema: launchSchema.extend({
-    worktree: z
+    isolated: z
       .union([z.string().min(1), z.literal(false)])
       .optional()
-      .describe('Worktree kinds: path, or false'),
+      .describe('Isolated kinds: the worktree path, or false'),
     sandbox: z
       .string()
       .optional()
@@ -203,7 +203,7 @@ const agentStart = defineTool({
       sessionId,
       carnet.agents.create(sessionId, {
         ...launchInput(args),
-        worktree: args.worktree,
+        isolated: args.isolated,
         sandbox: args.sandbox,
       }),
     ),
@@ -214,7 +214,7 @@ const repo = z
   .string()
   .min(1)
   .optional()
-  .describe('Worktree kinds: the repo the server makes it from, when the workspace has several');
+  .describe('Isolated kinds: the repo of the worktree, when the workspace has several');
 
 const agentCreate = defineTool({
   name: 'agent_create',
@@ -225,14 +225,14 @@ const agentCreate = defineTool({
   description:
     'Main only, when the supervisor asked for this launch (a triage route counts), or for a running workflow step; else launch_propose. The server runs the agent, a fork once your turn ends.',
   schema: launchSchema.extend({
-    worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
+    isolated: z.literal(false).optional().describe('Isolated kinds: false for no worktree'),
     repo,
     sandbox: z.literal(true).optional().describe('Read-only kinds: own folder to write in'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const result = carnet.agents.create(sessionId, {
       ...launchInput(args),
-      worktree: args.worktree,
+      isolated: args.isolated,
       repo: args.repo,
       sandbox: args.sandbox,
       ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
@@ -670,7 +670,7 @@ const promoteSchema = z.object({
     .string({ error: PROMOTE_KIND_REQUIRED })
     .min(1, { error: PROMOTE_KIND_REQUIRED })
     .describe('A kind its then names'),
-  worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
+  isolated: z.union([z.string().min(1), z.literal(false)]).optional(),
   base_commit: z.string().optional().describe('Worktree base commit'),
   cold: z.boolean().optional().describe('--cold: a new agent starts, the old one closes'),
   fork: z.boolean().optional(),
@@ -681,7 +681,7 @@ const promoteSchema = z.object({
 });
 
 const promoteServerSchema = promoteSchema.extend({
-  worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
+  isolated: z.literal(false).optional().describe('Isolated kinds: false for no worktree'),
   repo,
 });
 
@@ -694,7 +694,7 @@ function promoteOutput(
 ): ToolOutput {
   const result = carnet.agents.promoteWith(sessionId, args.name, {
     kind: args.kind,
-    worktree: args.worktree,
+    isolated: args.isolated,
     baseCommit: args.base_commit,
     cold: args.cold,
     fork: args.fork,

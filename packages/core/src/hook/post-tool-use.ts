@@ -90,7 +90,7 @@ export function subagentVerdict(
     },
     {
       label: `the ${kind} contract`,
-      worktree: agent?.worktree,
+      isolatedSpace: agent?.isolatedSpace,
       ...places,
       scratchRoots: notes ? [...scratchRoots, notes] : scratchRoots,
       unpaired: !agent,

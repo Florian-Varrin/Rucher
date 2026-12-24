@@ -1,4 +1,4 @@
-import type { Agent } from '@rucher/carnet';
+import type { Agent, ProviderData } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 
@@ -11,13 +11,13 @@ export interface WorkspaceInput {
 
 export interface ProvidedWorkspace {
   path: string;
-  // What it starts from, resolved when none was given.
-  base: string;
+  // What the domain keeps about it, stored with the agent as it is.
+  data: ProviderData;
   // Takes it back when the launch it was made for fails.
   discard(): void;
 }
 
-// How a domain makes the place a server-launched agent works in.
+// How a domain makes the isolated space a server-launched agent works in.
 export interface WorkspaceProvider {
   needed(definition: KindDefinition): boolean;
   // Throws what provide would refuse, without making anything.
@@ -25,8 +25,8 @@ export interface WorkspaceProvider {
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;
   // Why an interactive launch needs one, and how the main makes it.
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
-  // Whether the agent leaves its workspace as it found it; false when that cannot be told.
+  // Whether the agent leaves its isolated space as it found it; false when that cannot be told.
   unchanged(agent: Agent): boolean;
-  // Takes back the workspace of an agent closed on its committed work: what it did, if anything.
+  // Takes back the isolated space of an agent closed on its committed work: what it did, if anything.
   release(carnet: Carnet, agent: Agent): string | undefined;
 }

@@ -11,7 +11,7 @@ test('a then on a kind starts an inline workflow run whose steps are fixed', () 
     name: 'cart',
     task: 'Add a cart',
     kind: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
     then: [review],
   });
   expect(first.step?.run).toMatchObject({ name: 'implement-review', id: 1 });
@@ -39,7 +39,7 @@ test('a then is refused with a run, a from or a workflow, and with a step the ki
       carnet.agents.create(SESSION, {
         name: 'x',
         task: 't',
-        worktree: '/wt/x',
+        isolated: '/wt/x',
         ...input,
       } as never);
     } catch (error) {

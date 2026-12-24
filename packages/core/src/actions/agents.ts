@@ -123,7 +123,7 @@ function finishBlocked(
 function hasNothingToApply(agent: Agent): boolean {
   return (
     gesturesOf({ ...agent, nothingToApply: false }).includes('apply') &&
-    deliverOf(agent)?.level !== 'worktree' &&
+    deliverOf(agent)?.level !== 'isolated' &&
     WORKSPACE_PROVIDER.unchanged(agent)
   );
 }
@@ -397,7 +397,7 @@ function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr')
   if (deliver?.level !== 'pr' || deliver.target !== 'own') {
     throw new RucherError(
       'DELIVER_INVALID',
-      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no worktree'}: ${step} is a step of a pr on its own branch`,
+      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no changes'}: ${step} is a step of a pr on its own branch`,
     );
   }
   const before = PULL_REQUEST_BEFORE[step];
@@ -484,17 +484,17 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { laterAfter: after });
     }
     case 'applying': {
-      if (agentAccess(agent) !== 'worktree') {
+      if (agentAccess(agent) !== 'isolated') {
         throw new RucherError(
           'INVALID_KIND',
-          `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
+          `${name} is ${agent.kind}: only an agent working in an isolated space is applied`,
         );
       }
       if (skipsApply(agent)) {
         const deliver = deliverOf(agent)!;
         throw new RucherError(
           'DELIVER_INVALID',
-          `${name} delivers ${deliverText(deliver)}: its worktree is never applied in the main repo`,
+          `${name} delivers ${deliverText(deliver)}: its changes are never applied in the main repo`,
         );
       }
       carnet.table.set(session, { text: `${name} applying` });

@@ -399,7 +399,7 @@ test('agents, reports, questions and findings read through the socket, and answe
     reportPath: report('cache', '## Plan\n\n1. x\n'),
     questions: [{ text: 'Where?', recommendation: 'Redis' }],
   });
-  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', isolated: '/wt/cart' });
   carnet.agents.finishWith(id, 'cart', { reportPath: report('cart', '## Done\n\n- cart\n') });
   carnet.agents.start(id, { name: 'cart-check', task: 't', kind: 'review', target: 'cart' });
   carnet.agents.finishWith(id, 'cart-check', {

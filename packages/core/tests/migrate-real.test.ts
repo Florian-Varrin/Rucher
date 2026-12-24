@@ -96,7 +96,7 @@ test('a populated v19 database migrates to the current schema whole', () => {
   for (const agent of agents) {
     const definition = JSON.parse(agent.kind_def!) as { name: string; produces?: string[] };
     expect(definition.name, `agent ${agent.id}`).toBe(agent.kind);
-    if (agent.kind === 'implement') expect(definition.produces).toEqual(['questions', 'worktree']);
+    if (agent.kind === 'implement') expect(definition.produces).toEqual(['questions', 'changes']);
   }
   expect(JSON.parse(agents.find((agent) => agent.kind === 'security')!.kind_def!)).toMatchObject({
     layer: 'workspace',

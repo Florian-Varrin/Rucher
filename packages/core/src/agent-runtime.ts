@@ -143,7 +143,7 @@ export interface AgentFence {
 export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
   const report = reportPath(workspace, agent.name, agent.id);
-  const place = agent.worktree ?? agent.sandbox;
+  const place = agent.isolatedSpace ?? agent.sandbox;
   const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
@@ -166,11 +166,11 @@ export function agentCallContext(
     access: fence.access,
     context: {
       label: `the ${agent.kind} contract`,
-      worktree: agent.worktree,
+      isolatedSpace: agent.isolatedSpace,
       ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
-      // Every root but the worktree and sandbox is a file of the agent's own.
+      // Every root but the isolated space and sandbox is a file of the agent's own.
       scratchRoots: [
-        ...fence.roots.filter((root) => root !== agent.worktree && root !== agent.sandbox),
+        ...fence.roots.filter((root) => root !== agent.isolatedSpace && root !== agent.sandbox),
         ...temporaryRoots,
       ],
       roots: fence.roots,

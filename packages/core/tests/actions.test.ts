@@ -175,7 +175,7 @@ test('a promotion that fails at the kept report keeps the kind and the run step'
   expect(() =>
     carnet.agents.promoteWith(SESSION, 'cart', {
       kind: 'implement',
-      worktree: '/wt/cart',
+      isolated: '/wt/cart',
       cold: true,
       mission: 'm',
     }),
@@ -194,7 +194,7 @@ test('a promotion on the workflow path moves the run in the same action', () => 
 
   const result = carnet.agents.promoteWith(SESSION, 'cart', {
     kind: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   expect(result).toMatchObject({ from: 'plan', cold: false, run: { left: false } });
   expect(result.run?.run).toMatchObject({ stepIndex: 1, agentId: result.agent.id });
@@ -219,12 +219,12 @@ test('agent_start and agent_promote give the same rows as their actions', () => 
   tool('agent_promote').run(byTool.carnet, SESSION, {
     name: 'cart',
     kind: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   const byAction = withSession();
   byAction.carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature' });
   finish(byAction.carnet, byAction.root);
-  byAction.carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
+  byAction.carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', isolated: '/wt/cart' });
   expect(snapshot(byTool.carnet)).toEqual(snapshot(byAction.carnet));
   expect(snapshot(byTool.carnet).runs).toEqual([
     { name: 'feature', step_index: 1, status: 'running' },

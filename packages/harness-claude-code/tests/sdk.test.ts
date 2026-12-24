@@ -199,7 +199,7 @@ function startOpts(over: Partial<StartOpts>): StartOpts {
     dirs: [],
     systemAppend: '',
     mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
-    access: 'worktree',
+    access: 'isolated',
     roots: ['/wt/fix', '/reports/fix.md'],
     permissionMode: 'default',
     ...over,
@@ -343,7 +343,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       dirs: [],
       systemAppend: 'contract',
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
-      access: 'worktree',
+      access: 'isolated',
       roots: ['/wt/fix'],
       permissionMode: 'default',
       agent: { session: 's1', id: 7 },
@@ -383,7 +383,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     },
   );
   expect(seen).toEqual([
-    ['pre', 's1', 7, 'worktree', false],
+    ['pre', 's1', 7, 'isolated', false],
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);

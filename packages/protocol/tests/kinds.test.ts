@@ -23,8 +23,8 @@ test('then elements parse into a primitive and its kind', () => {
 
 test('kind fields refuse unknown keys, repeats and bad values', () => {
   expect(
-    KindFieldsSchema.parse({ access: ['read-only', 'worktree'], produces: { declared: 'all' } }),
-  ).toEqual({ access: ['read-only', 'worktree'], produces: { declared: 'all' } });
+    KindFieldsSchema.parse({ access: ['read-only', 'isolated'], produces: { declared: 'all' } }),
+  ).toEqual({ access: ['read-only', 'isolated'], produces: { declared: 'all' } });
   expect(KindFieldsSchema.safeParse({ tools: 'full' }).success).toBe(false);
   expect(KindFieldsSchema.safeParse({ supervisor: ['read', 'read'] }).success).toBe(false);
   expect(KindFieldsSchema.safeParse({ supervisor: ['commit'] }).success).toBe(false);
@@ -32,7 +32,7 @@ test('kind fields refuse unknown keys, repeats and bad values', () => {
 });
 
 test('deliver takes a bare level or a level and a target, main by default', () => {
-  expect(DeliverSchema.parse('worktree')).toEqual({ level: 'worktree', target: 'main' });
+  expect(DeliverSchema.parse('isolated')).toEqual({ level: 'isolated', target: 'main' });
   expect(DeliverSchema.parse({ level: 'pr', target: 'own' })).toEqual({
     level: 'pr',
     target: 'own',
@@ -48,7 +48,7 @@ test('deliver takes a bare level or a level and a target, main by default', () =
 test('deliver refuses a pr on main and an apply on own', () => {
   expect(deliverProblem({ level: 'pr', target: 'main' })).toMatch(/pr needs target task or own/);
   expect(deliverProblem({ level: 'apply', target: 'own' })).toMatch(/never applied/);
-  for (const level of ['worktree', 'apply', 'commit'] as const) {
+  for (const level of ['isolated', 'apply', 'commit'] as const) {
     expect(deliverProblem({ level, target: 'main' })).toBeUndefined();
   }
   expect(deliverProblem({ level: 'pr', target: 'own' })).toBeUndefined();

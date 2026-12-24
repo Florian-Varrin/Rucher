@@ -56,8 +56,8 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
     fields: {
       abbr: 'im',
       mode: 'fork',
-      access: 'worktree',
-      produces: ['questions', 'worktree'],
+      access: 'isolated',
+      produces: ['questions', 'changes'],
       supervisor: ['apply'],
       then: ['apply', 'spawn review'],
       deliver: { level: 'apply', target: 'main' },
@@ -117,7 +117,7 @@ End with \`agent_done\` (your name, the report path, \`findings\`) as your last 
     fields: {
       abbr: 'fr',
       mode: 'fork',
-      access: ['read-only', 'worktree'],
+      access: ['read-only', 'isolated'],
       produces: { declared: 'all' },
       deliver: { level: 'apply', target: 'main' },
     },
@@ -127,12 +127,12 @@ Write your report in the sections your deliverable needs:
 
 - a report: \`## For the main\`, a dense answer of 15 lines at most that stands on its own, then the details;
 - a plan: \`## Understanding\`, then \`## Plan\` with its steps and the files touched;
-- a worktree: \`## Done\`, \`## Deviations\`, \`## To test\`, \`## Risks\`, \`## Commit message\`;
+- changes: \`## Done\`, \`## Deviations\`, \`## To test\`, \`## Risks\`, \`## Commit message\`;
 - findings go through \`agent_done\`, not the report;
 - then \`## Learnings\`: candidate learnings, or \`none\`.
 
 Questions for the human go through \`agent_done\`, each with a \`text\`, a \`recommendation\`, an optional short \`context\`, and at most 3 \`alternatives\`.
 
-End with \`agent_done\` as your last tool action: your name, the report path, \`produced\` (what you hand in: \`report\`, \`plan\`, \`findings\`, \`worktree\`, a list), \`questions\` or \`findings\` when you have some, and optionally \`recommended_then\` (\`{then, reason}\`, the next step you recommend, like \`promote implement\`). Then reply with one line: \`<name> done, report written\`.`,
+End with \`agent_done\` as your last tool action: your name, the report path, \`produced\` (what you hand in: \`report\`, \`plan\`, \`findings\`, \`changes\`, a list), \`questions\` or \`findings\` when you have some, and optionally \`recommended_then\` (\`{then, reason}\`, the next step you recommend, like \`promote implement\`). Then reply with one line: \`<name> done, report written\`.`,
   },
 ];

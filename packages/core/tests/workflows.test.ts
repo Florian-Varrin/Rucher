@@ -225,10 +225,10 @@ test('feature runs from plan to review, a human gesture between each step', asyn
   expect(plan).toContain(
     "**Implement the whole plan with one agent (Recommended):** the workflow's next step: `agent_promote` with `kind: implement`",
   );
-  expect(plan).toContain('`WORKTREE_REQUIRED` gives the `git worktree add` command');
+  expect(plan).toContain('`ISOLATION_REQUIRED` gives the `git worktree add` command');
 
   expect(
-    (await call('agent_promote', { name: 'cart', kind: 'implement', worktree: '/wt/cart' })).text,
+    (await call('agent_promote', { name: 'cart', kind: 'implement', isolated: '/wt/cart' })).text,
   ).toContain('workflow feature (run 1): step 2/3 implement');
   expect(run(1)).toMatchObject({ stepIndex: 1 });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
@@ -334,7 +334,7 @@ test('a loop sends back at most its rounds, then the run goes on with the open f
       '---',
     ].join('\n'),
   );
-  await call('agent_start', { name: 'ring', task: 't', kind: 'twice', worktree: '/wt/ring' });
+  await call('agent_start', { name: 'ring', task: 't', kind: 'twice', isolated: '/wt/ring' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
   await call('agent_start', { name: 'ring-check', task: 't', workflow_run: 1, mission: 'm' });
   const reviewer = carnet.agents.require(SESSION, 'ring-check').id;
@@ -382,7 +382,7 @@ test('a loop sends back at most its rounds, then the run goes on with the open f
   expect(exit.text).toContain('**Spawn implement:**');
   expect(run(1)).toMatchObject({ status: 'running', reviewRounds: 2, stepIndex: 1 });
 
-  await call('agent_start', { name: 'ring-polish', task: 't', workflow_run: 1, worktree: false });
+  await call('agent_start', { name: 'ring-polish', task: 't', workflow_run: 1, isolated: false });
   const next = carnet.agents.require(SESSION, 'ring-polish');
   expect(next.attachments).toEqual([{ type: 'findings', review: reviewer, n: [2] }]);
   expect(run(1)).toMatchObject({ stepIndex: 2, agentId: next.id, reviewRounds: 0 });
@@ -410,7 +410,7 @@ async function loopOnce(name: string, loop: string): Promise<number> {
     name: 'ring',
     task: 't',
     kind: name,
-    worktree: '/wt/ring',
+    isolated: '/wt/ring',
     base_commit: 'b1',
   });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
@@ -493,8 +493,8 @@ test('loop rounds spent with findings open: the reviewer keeps them and is promo
   expect(promoted.text).toContain('ring dropped: its worktree goes on here');
   expect(carnet.agents.require(SESSION, 'ring-check-2')).toMatchObject({
     kind: 'implement',
-    worktree: '/wt/ring',
-    baseCommit: 'b1',
+    isolatedSpace: '/wt/ring',
+    providerData: { baseCommit: 'b1' },
   });
   expect(carnet.agents.get(SESSION, 'ring-check')?.status).toBe('closed');
   expect(carnet.agents.get(SESSION, 'ring')?.status).toBe('closed');
@@ -541,13 +541,13 @@ test('--from skips steps, a run step refuses the wrong kind, and an off-path pro
     kind: 'bugfix',
     from: 'implement',
   });
-  expect(started.text).toContain('WORKTREE_REQUIRED');
+  expect(started.text).toContain('ISOLATION_REQUIRED');
   await call('agent_start', {
     name: 'sso',
     task: 't',
     kind: 'feature',
     from: 'implement',
-    worktree: '/wt/sso',
+    isolated: '/wt/sso',
   });
   expect(carnet.agents.require(SESSION, 'sso')).toMatchObject({ kind: 'implement', stepIndex: 1 });
   expect(
@@ -565,7 +565,7 @@ test('--from skips steps, a run step refuses the wrong kind, and an off-path pro
   await call('agent_start', { name: 'look', task: 't', kind: 'probe' });
   await call('agent_done', { name: 'look', report_path: report('look', '## For the main\n\nok') });
   expect(
-    (await call('agent_promote', { name: 'look', kind: 'implement', worktree: '/wt/l' })).text,
+    (await call('agent_promote', { name: 'look', kind: 'implement', isolated: '/wt/l' })).text,
   ).toContain('workflow probe (run 3) left: implement is off its path');
   expect(run(3).status).toBe('left');
   expect(carnet.agents.require(SESSION, 'look').workflowRun).toBeNull();
@@ -668,7 +668,7 @@ test('closing the implementer lets the loop reviewer resume', async () => {
       '---',
     ].join('\n'),
   );
-  await call('agent_start', { name: 'cart', task: 't', kind: 'loop', worktree: '/wt/cart' });
+  await call('agent_start', { name: 'cart', task: 't', kind: 'loop', isolated: '/wt/cart' });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
   await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
   await call('agent_done', {
@@ -716,7 +716,7 @@ test('a feature reviewer resumed after its implementer closed keeps the run step
     task: 't',
     kind: 'feature',
     from: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
   await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });

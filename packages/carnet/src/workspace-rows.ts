@@ -68,7 +68,7 @@ const RUN_PATH_COLUMNS = [
   ['sessions', 'cwd'],
   ['agents', 'report_path'],
   ['agents', 'sandbox'],
-  ['agents', 'worktree'],
+  ['agents', 'isolated_space'],
   ['events', 'link'],
   ['reference_docs', 'path'],
 ] as const;

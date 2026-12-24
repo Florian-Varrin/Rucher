@@ -100,6 +100,7 @@ export {
   KindFieldsSchema,
   KindTargetSchema,
   parseThen,
+  renamedWord,
   type Produces,
   ProducesSchema,
   SUPERVISOR_GESTURES,

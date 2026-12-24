@@ -81,11 +81,11 @@ test('implement ignores a sandbox and keeps its worktree fence', () => {
       kind: 'implement',
       toolName: 'Write',
       filePath: `${sandbox}/a.ts`,
-      worktree: '/wt/x',
+      isolatedSpace: '/wt/x',
       sandbox,
       scratchRoots,
     }),
-  ).toContain('limits writes to its worktree');
+  ).toContain('limits writes to its isolated space');
 });
 
 function startSandboxed(name: string, kind: 'research' | 'plan' = 'research') {

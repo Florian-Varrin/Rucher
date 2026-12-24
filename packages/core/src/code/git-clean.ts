@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path';
-import type { AgentWorktree } from '@rucher/carnet';
+import type { IsolatedAgent } from '@rucher/carnet';
 import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import { branchPrefix } from './worktree-name.ts';
@@ -42,19 +42,19 @@ function listBranches(repo: string, prefix: string): string[] {
 
 // The path pairs first; the leaf covers a branch whose worktree is gone or was renamed on merge.
 function agentsOf(
-  agents: readonly AgentWorktree[],
+  agents: readonly IsolatedAgent[],
   path: string,
   leaf: string,
-): readonly AgentWorktree[] {
-  const byPath = agents.filter((agent) => realPath(agent.worktree) === path);
+): readonly IsolatedAgent[] {
+  const byPath = agents.filter((agent) => realPath(agent.isolatedSpace) === path);
   if (byPath.length) return byPath;
   return agents.filter((agent) => {
-    const name = basename(agent.worktree);
+    const name = basename(agent.isolatedSpace);
     return name === leaf || name.endsWith(`-${leaf}`);
   });
 }
 
-function keepReasons(agents: readonly AgentWorktree[], worktree: Worktree | undefined): string[] {
+function keepReasons(agents: readonly IsolatedAgent[], worktree: Worktree | undefined): string[] {
   const reasons: string[] = [];
   if (agents.length && !agents.some((agent) => agent.committed)) {
     reasons.push(`${agents.map((agent) => agent.name).join(', ')} closed without committed`);
@@ -67,7 +67,7 @@ function keepReasons(agents: readonly AgentWorktree[], worktree: Worktree | unde
 }
 
 // Its own branch holds the only copy of its commit until a PR has it, so even --force keeps it.
-function unshipped(agents: readonly AgentWorktree[]): string | undefined {
+function unshipped(agents: readonly IsolatedAgent[]): string | undefined {
   const names = agents.filter((agent) => agent.own && agent.committed && !agent.pr);
   return names.length
     ? `${names.map((agent) => agent.name).join(', ')} committed on its own branch, no PR (push it and open its PR first)`
@@ -75,7 +75,7 @@ function unshipped(agents: readonly AgentWorktree[]): string | undefined {
 }
 
 // A branch is <prefix><session>/<agent>-<suffix>: its agent, when no worktree path leads to it.
-function ownersByName(agents: readonly AgentWorktree[], leaf: string): AgentWorktree[] {
+function ownersByName(agents: readonly IsolatedAgent[], leaf: string): IsolatedAgent[] {
   const name = leaf.replace(/-[a-z0-9]+$/, '');
   return agents.filter((agent) => agent.own && agent.name === name);
 }
@@ -94,7 +94,7 @@ export function gitCleanup(
   if (!workspace) return;
   const prefix = branchPrefix(carnet.env, workspace);
   const root = realPath(worktreesDirectory(workspace));
-  const agents = carnet.agents.worktrees();
+  const agents = carnet.agents.isolated();
   for (const repo of workspace.repos) {
     let worktrees: Worktree[];
     let branches: string[];

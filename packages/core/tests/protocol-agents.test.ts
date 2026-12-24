@@ -58,7 +58,7 @@ test("the agent, questions and findings results match the protocol's schemas", (
 
   carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
   finish(carnet, root, 'cart', '## Plan\n\n1. Add the table\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', isolated: '/wt/cart' });
   finish(carnet, root, 'cart', '## Done\n\n- cart\n');
   carnet.agents.create(SESSION, { name: 'cart-check', task: 't', workflowRun: 1, mission: 'm' });
   finish(carnet, root, 'cart-check', '## Verdict\n\nOK with remarks\n', {
