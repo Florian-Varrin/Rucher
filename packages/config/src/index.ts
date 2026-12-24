@@ -60,6 +60,7 @@ export {
   PRESET_VALUES,
   type PresetRegistry,
   PRESETS_DIRECTORY,
+  mergeRun,
   presetText,
   type PresetValue,
   presetValues,

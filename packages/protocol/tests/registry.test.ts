@@ -80,6 +80,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'kinds.save',
     'kinds.customize',
     'kinds.delete',
+    'presets.list',
     'workflows.list',
     'workflows.show',
     'workflows.check',

@@ -41,6 +41,9 @@ function missionLines(brief: Brief): string[] {
 export function renderBrief(brief: Brief, resources?: string): string {
   const lines = [`# Brief of ${brief.name} (${brief.kind})`, ''];
   lines.push('## Mission', '', ...missionLines(brief), '');
+  if (brief.preset) {
+    lines.push(`## Way of working (preset ${brief.preset.name})`, '', brief.preset.text, '');
+  }
   if (brief.contract) {
     const replaced = brief.replacesEarlier
       ? 'the contract you started with'

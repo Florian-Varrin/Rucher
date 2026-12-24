@@ -12,6 +12,7 @@ export interface LaunchedLine {
   kind: string;
   mode: string;
   task: string | null;
+  preset?: string | undefined;
 }
 
 export interface EndedLine {
@@ -167,7 +168,7 @@ interface Fragment {
 
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
   'agent.launched': (data: LaunchedLine, actor) => ({
-    line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
+    line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.preset ? ` · preset ${data.preset}` : ''}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
   }),
   'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: true }),
   'agent.injected': (data: InjectedLine, actor) => ({

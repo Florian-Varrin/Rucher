@@ -120,6 +120,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'kinds.save': { action: null, tool: null, reason: EDITORS },
   'kinds.customize': { action: null, tool: null, reason: EDITORS },
   'kinds.delete': { action: null, tool: null, reason: EDITORS },
+  'presets.list': {
+    action: null,
+    tool: null,
+    reason: 'For a client that offers them; a main names a preset and agent_create resolves it',
+  },
   'workflows.list': { action: 'workflows', tool: null, reason: KINDS },
   'workflows.show': { action: 'workflows', tool: null, reason: KINDS },
   'workflows.check': { action: null, tool: null, reason: EDITORS },

@@ -4,6 +4,7 @@ import {
   type InterfaceId,
   type LaunchProposalFields,
   type LaunchRequest,
+  PresetSnapshotSchema,
   RucherError,
 } from '@rucher/protocol';
 import { dirname } from 'node:path';
@@ -25,6 +26,7 @@ import {
   moveSandbox,
   promoteAgent,
   promotionOf,
+  presetOf,
   successorName,
   type PromoteAgentInput,
   reorderQueue,
@@ -847,6 +849,7 @@ export class Carnet {
       return checkPromotion(this.ctx, session, name, { ...input, kinds, kindDef });
     },
     moveSandbox: (from: number, to: number) => this.write(() => moveSandbox(this.ctx, from, to)),
+    preset: (id: number) => PresetSnapshotSchema.safeParse(presetOf(this.ctx, id)).data,
     successorName: (session: string, name: string) =>
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>

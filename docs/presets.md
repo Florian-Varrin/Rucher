@@ -1,6 +1,6 @@
 # Presets
 
-A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there. A preset is checked and shown from the command line; launching one is not built yet.
+A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there. A preset is checked and shown from the command line, and launched in a [server session](server.md).
 
 ## Format
 
@@ -40,6 +40,21 @@ A definition that fails its checks is ignored and reported, and its name falls b
 ## Built in
 
 [`feature`](presets/feature.md): a forked plan that does its own research, then a cold implement and a cold review in a loop. It names no model.
+
+## Launching
+
+A preset and a mission start the agent, with no turn of the main: a client calls `agent.create` with `preset` and `mission`, and the server names the agent from the mission. The main reads one line about it with its next turn. The main can also pass `preset` to `agent_create`, or propose it with `launch_propose`. Claude Code outside a server has no presets.
+
+The agent's brief holds the mission as written, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
+
+Each value comes from what is said at launch, else the preset, else the [usual resolution](config.md) (for a fork, the main's run). The launch says where each one came from.
+
+A launch is refused when:
+
+- a definition of the preset's name is wrong, even with a valid one below: the error names the file and the key;
+- it forks on a harness or model other than the main's. Launch it with `mode: cold`, or take `run` out of the preset. A model name and the id it stands for are the same model, as told by the account's model list: when it cannot be read, write the full id.
+
+A command or skill file of the same name changes nothing here: `preset` only names a preset.
 
 ## Commands
 

@@ -200,7 +200,15 @@ export * from './agents.ts';
 export * from './apply.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
-export { type PresetFields, PresetFieldsSchema, PresetRunObjectSchema } from './preset.ts';
+export {
+  type LaunchSources,
+  LaunchSourcesSchema,
+  type PresetFields,
+  PresetFieldsSchema,
+  PresetRunObjectSchema,
+  type PresetSnapshot,
+  PresetSnapshotSchema,
+} from './preset.ts';
 export * from './pending.ts';
 export * from './server.ts';
 export * from './spec-index.ts';

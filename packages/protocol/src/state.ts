@@ -96,6 +96,7 @@ export const LaunchProposalFieldsSchema = z.object({
   task: z.string().min(1),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
+  preset: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),

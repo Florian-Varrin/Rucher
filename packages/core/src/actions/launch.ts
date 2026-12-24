@@ -1,4 +1,13 @@
-import { type ChainStep, type DeliverInput, type Effort, RucherError } from '@rucher/protocol';
+import {
+  type AgentMode,
+  type ChainStep,
+  type DeliverInput,
+  type Effort,
+  type LaunchSources,
+  type ModelInfo,
+  type PresetSnapshot,
+  RucherError,
+} from '@rucher/protocol';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Attachment, AttachmentInput, ProviderData } from '@rucher/carnet';
 import {
@@ -14,6 +23,14 @@ import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
+import {
+  type LaunchPreset,
+  launchPreset,
+  presetMode,
+  presetRun,
+  presetSnapshot,
+} from '../launch-preset.ts';
+import { suggestAgentName } from '../launch-suggest.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -50,6 +67,12 @@ export interface CreateAgentInput {
   task?: string | undefined;
   // A kind or a workflow.
   kind?: string | undefined;
+  // Sets the kind, run, mode and way of working that the launch leaves out.
+  preset?: string | undefined;
+  // Set when the launch is cold because the session cannot fork: why, and the mode asked for.
+  noFork?: { reason: string; asked?: AgentMode | undefined } | undefined;
+  // The models the harness offers, to tell an alias from another model.
+  models?: readonly ModelInfo[] | undefined;
   from?: string | undefined;
   workflowRun?: number | undefined;
   // The steps after `kind`, an inline workflow.
@@ -89,6 +112,8 @@ export interface CreateResult {
   // An effort asked for a fork the interface cannot set it on.
   unappliedEffort?: { effort: Effort; source: string } | undefined;
   step?: RunStep | undefined;
+  // Set for a preset launch.
+  preset?: { name: string; sources: LaunchSources } | undefined;
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
   effects: AgentEffect[];
@@ -115,6 +140,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     name: input.name || stored.name,
     task: input.task || stored.task,
     kind: input.kind ?? stored.kind,
+    preset: input.preset ?? stored.preset,
     workflowRun: input.workflowRun ?? stored.workflowRun,
     then: input.then ?? stored.then,
     job: input.job ?? stored.job,
@@ -131,8 +157,38 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
   };
 }
 
+// What a preset launch leaves to the server: the kind, and a name and label from the mission.
+function withPreset(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  preset: LaunchPreset,
+): CreateAgentInput {
+  if (!runsAgents(carnet, session)) {
+    throw new RucherError('INVALID_INPUT', 'A preset launches in a server session only');
+  }
+  if (input.workflowRun !== undefined || input.from) {
+    throw new RucherError('INVALID_INPUT', 'A preset starts an agent, not a step of a workflow');
+  }
+  const mission = input.mission?.trim();
+  if (!mission && !input.task) {
+    throw new RucherError('MISSION_REQUIRED', `Preset ${preset.name} needs a mission`);
+  }
+  const taken = new Set([
+    ...carnet.agents.list(session).map((agent) => agent.name),
+    ...carnet.launchProposals.open(session).flatMap((proposal) => proposal.fields?.name ?? []),
+  ]);
+  const name =
+    input.name ||
+    suggestAgentName(mission ?? input.task!, carnet.kinds(), taken) ||
+    carnet.agents.successorName(session, preset.name);
+  return { ...input, name, kind: input.kind ?? preset.kind };
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
   input = fromProposal(carnet, session, input);
+  const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
+  if (preset) input = withPreset(carnet, session, input, preset);
   const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
   if (!input.name || !task) {
     throw new RucherError('INVALID_INPUT', 'name and a task or a mission are required');
@@ -161,6 +217,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       kind,
       definition,
       runStart,
+      preset,
       isolatedSpace: made?.path ?? (named.isolated || undefined),
       providerData: providerData(made?.data, named.baseCommit),
       server,
@@ -186,10 +243,13 @@ function createAgent(
     isolatedSpace: string | undefined;
     providerData: ProviderData | undefined;
     server: boolean;
+    preset?: LaunchPreset | undefined;
+    // The one a new agent takes over with its predecessor's work.
+    carried?: PresetSnapshot | undefined;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
-  const { kind, definition, runStart } = resolved;
+  const { kind, definition, runStart, preset } = resolved;
   const step = runStart?.workflow.steps[runStart.index];
   const kindDef = withDeliver(
     carnet,
@@ -203,10 +263,11 @@ function createAgent(
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
   if (target) requireNotHeld(carnet, session, target, `a new agent targeting it`);
   const launched = input.cold || input.fork;
+  const written = step?.mode ?? preset?.mode;
   const cold =
     agentMode(kindDef, {
-      cold: launched ? input.cold : step?.mode === 'cold',
-      fork: launched ? input.fork : step?.mode === 'fork',
+      cold: launched ? input.cold : written === 'cold',
+      fork: launched ? input.fork : written === 'fork',
     }) === 'cold';
   const given = input.harness !== undefined || input.model !== undefined;
   const bases = kindBases(carnet.kinds(), kind);
@@ -216,8 +277,25 @@ function createAgent(
     model: main.model ?? undefined,
     effort: (main.effort ?? undefined) as Effort | undefined,
   };
+  const said = {
+    harness: input.harness,
+    model: input.model,
+    effort: input.effort as Effort | undefined,
+  };
+  const fromPreset =
+    preset &&
+    presetRun({
+      carnet,
+      preset,
+      kind,
+      mode: cold ? 'cold' : 'fork',
+      said,
+      step: step?.run,
+      parent,
+      models: input.models,
+    });
   // A step's fork is a fork of the main: its run may only name the main's own.
-  if (!cold && !given && step?.run) {
+  if (!preset && !cold && !given && step?.run) {
     resolveRun({
       kind,
       bases,
@@ -227,17 +305,36 @@ function createAgent(
       interface: 'claude-code',
     });
   }
-  const run = resolveRun({
-    kind,
-    bases,
-    context: cold ? 'cold' : 'fork',
-    override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
-    effort: input.effort as Effort | undefined,
-    stepEffort: step?.run?.effort,
-    parent: cold ? undefined : parent,
-    interface: 'claude-code',
-    config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
-  });
+  const run =
+    fromPreset?.run ??
+    resolveRun({
+      kind,
+      bases,
+      context: cold ? 'cold' : 'fork',
+      override: given
+        ? { harness: input.harness, model: input.model }
+        : cold
+          ? step?.run
+          : undefined,
+      effort: said.effort,
+      stepEffort: step?.run?.effort,
+      parent: cold ? undefined : parent,
+      interface: 'claude-code',
+      config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
+    });
+  const askedMode = input.cold ? 'cold' : input.fork ? 'fork' : undefined;
+  const sources = preset &&
+    fromPreset && {
+      ...fromPreset.sources,
+      mode: presetMode({
+        preset,
+        kind,
+        kindMode: kindDef.mode,
+        asked: input.noFork ? input.noFork.asked : askedMode,
+        step: step?.mode,
+        noFork: input.noFork?.reason,
+      }),
+    };
   // The claude-code interface starts a fork with the Agent call, which takes no effort.
   const asked = (input.effort as Effort | undefined) ?? step?.run?.effort;
   const unapplied =
@@ -250,6 +347,7 @@ function createAgent(
   if (untaken && input.effort) {
     throw new RucherError('INVALID_INPUT', untakenEffortText(run.model!, run.effort!, takes!));
   }
+  if (sources && untaken) sources.effort = null;
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
       'MISSION_REQUIRED',
@@ -284,6 +382,7 @@ function createAgent(
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
       origin: input.origin,
+      preset: sources ? presetSnapshot(preset!, sources) : resolved.carried,
     },
     input.attachments,
     runStart,
@@ -301,6 +400,7 @@ function createAgent(
     ...(untaken ? { ignoredEffort: run.effort } : {}),
     ...(unapplied ? { unappliedEffort: unapplied } : {}),
     step: runStepOf(carnet, agent),
+    ...(sources ? { preset: { name: preset!.name, sources } } : {}),
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };
@@ -683,6 +783,7 @@ function promoteAsNew(
       isolatedSpace,
       providerData: keptData,
       server,
+      carried: carnet.agents.preset(current.id),
     },
   );
   // A read-only kind goes on in the same sandbox; an isolated kind has its isolated space instead.

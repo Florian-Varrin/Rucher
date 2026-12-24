@@ -22,6 +22,7 @@ import {
   injectedContext,
   jobRenamedContext,
   kindsListData,
+  presetsListData,
   launchFixes,
   kindsShowData,
   launchProposalView,
@@ -114,6 +115,8 @@ export interface ServerOptions {
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
+  // How often the files behind presets.list are read again.
+  presetPollMs?: number;
   idleMinutes?: number;
   // How long session.close waits for a runner to stop before releasing it anyway.
   closeTimeoutMs?: number;
@@ -174,6 +177,11 @@ function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   const resolved = resolvedConfig(env, undefined, { profiles: false });
   const value = resolved.values.get('server.idleMinutes');
   return typeof value === 'number' ? value : 15;
+}
+
+function presetData(carnet: Carnet, agent: number) {
+  const preset = carnet.agents.preset(agent);
+  return preset ? { preset } : {};
 }
 
 // Read before a launch, so an effort is checked against the account's catalogue.
@@ -238,6 +246,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const told = new Map<string, string>();
   const moved = new Set<string>();
   let stopping: Promise<void> | undefined;
+  // What presets.list last answered for each workspace a client listed.
+  const listedPresets = new Map<string | undefined, string>();
+  const unreadPresets = new Set<string | undefined>();
+
+  function readPresets(workspace: string | undefined) {
+    return presetsListData(definitions(env, workspaceOf(workspace, env)).presets());
+  }
+
+  // Files change with nobody telling: what was listed is read again and compared.
+  function checkPresets(): void {
+    if (![...connections].some((connection) => connection.client)) return;
+    for (const [workspace, last] of listedPresets) {
+      try {
+        const text = JSON.stringify(readPresets(workspace));
+        unreadPresets.delete(workspace);
+        if (text === last) continue;
+        listedPresets.set(workspace, text);
+        broadcast('presets.changed', workspace ? { workspace } : {}, true);
+      } catch (error) {
+        if (unreadPresets.has(workspace)) continue;
+        unreadPresets.add(workspace);
+        log.write(`presets not read: ${(error as Error).message}`);
+      }
+    }
+  }
 
   function markMoved(event: EventName, payload: object): void {
     const sessions =
@@ -800,6 +833,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         context: brief.context,
         task: brief.task,
         mission: brief.mission,
+        ...presetData(carnet, brief.agentId),
         attachments: brief.parts
           .filter((part) => part.type !== 'workplace' && part.type !== 'target')
           .map((part) => ({
@@ -815,8 +849,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
     'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
-      // Awaited first: nothing may yield between the checks below and the write.
-      const efforts = await knownEfforts(harness);
+      // Read first: nothing may yield between the checks below and the write.
+      const models = await runners.readModels();
+      const efforts = (model: string) => harness.capabilities.effort(model);
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const forkUnavailable = runners.forkUnavailable(session);
@@ -830,6 +865,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         name: params.name,
         task: params.task,
         kind: params.kind,
+        preset: params.preset,
+        models,
+        noFork:
+          forkUnavailable !== null && mode !== 'cold'
+            ? { reason: forkUnavailable, asked: mode }
+            : undefined,
         from: params.from,
         workflowRun: params.workflowRun,
         then: params.then,
@@ -849,7 +890,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         repo: params.repo,
         proposal: params.proposal,
       });
-      tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
+      tellMain(connection, carnet, session.id, [
+        launchedContext(result.agent, result.cold, result.preset?.name),
+      ]);
       await carryOut(result.effects);
       return {
         agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
@@ -859,6 +902,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         effort: isEffort(result.agent.effort) ? result.agent.effort : null,
         reportPath: result.reportPath ?? null,
         ...(result.step ? { step: runStepData(result.step) } : {}),
+        ...(result.preset ? { preset: result.preset } : {}),
       };
     },
     'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
@@ -950,12 +994,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { agent: carnet.status.agent(agent) };
     },
     'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
+      const models = await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const { label: _label, recommended: _recommended, ...pick } = params.option;
       const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
         forkUnavailable: runners.forkUnavailable(session),
         efforts: (model) => harness.capabilities.effort(model),
+        models,
       });
       if (runsAgents(carnet, session.id) && !result.open) {
         // A send-back delivers the text to the reviewed agent, a back to the looper.
@@ -1050,19 +1096,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         forkUnavailable: runners.forkUnavailable(session),
         mainTokens,
         efforts: (model) => harness.capabilities.effort(model),
-        models: await harness.models().catch(() => []),
+        models: await runners.readModels(),
       });
     },
     'launch.request': async (params: MethodParams<'launch.request'>) => {
       const { session: reference, ...request } = params;
       return { proposal: await runners.request(reference, request) };
     },
-    'launch.prepare': (params: ParsedMethodParams<'launch.prepare'>) => {
+    'launch.prepare': async (params: ParsedMethodParams<'launch.prepare'>) => {
+      const models = await runners.readModels();
       const { session: reference, proposal, ...fields } = params;
       const { carnet, session } = runners.resolve(reference);
       const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
         forkUnavailable: runners.forkUnavailable(session),
         efforts: (model) => harness.capabilities.effort(model),
+        ...(models.length ? { models } : {}),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { proposal: enrichProposal(launchProposalView(prepared)) };
@@ -1073,6 +1121,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tellMain(connection, carnet, session.id, [proposalContext('dismissed', dismissed)]);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { proposal: params.proposal };
+    },
+    'presets.list': (params: { workspace?: string }) => {
+      const data = readPresets(params.workspace);
+      listedPresets.set(params.workspace, JSON.stringify(data));
+      return data;
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
@@ -1368,6 +1421,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }, options.pollMs ?? 250);
 
+  const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
+
   const idleLimit = (options.idleMinutes ?? configuredIdleMinutes(env)) * 60_000;
   const idle = setInterval(
     () => {
@@ -1390,6 +1445,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   function stop(): Promise<void> {
     stopping ??= (async () => {
       clearInterval(poll);
+      clearInterval(presetPoll);
       clearInterval(idle);
       await runners.closeAll();
       for (const connection of connections) connection.transport.close();

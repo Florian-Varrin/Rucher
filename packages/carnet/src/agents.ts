@@ -203,6 +203,8 @@ export interface StartAgentInput {
   job?: number | undefined;
   // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
+  // The preset as it was at launch, so editing or removing its file changes nothing.
+  preset?: Snapshot | undefined;
 }
 
 export interface AgentOrigin {
@@ -589,7 +591,9 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     agent: name,
     agentId: id,
     note: input.task,
-    ...(input.origin ? { payload: { origin: input.origin } } : {}),
+    ...(input.origin || input.preset
+      ? { payload: { origin: input.origin, preset: input.preset } }
+      : {}),
   });
   return agentById(ctx, id);
 }
@@ -964,6 +968,17 @@ export function successorName(
       .get(session, candidate);
     if (!taken && !(kinds && kindWordIn(candidate, kinds))) return candidate;
   }
+}
+
+/** The preset an agent was launched with, from its first journal entry. */
+export function presetOf(ctx: Ctx, agentId: number): Snapshot | undefined {
+  const row = ctx.db
+    .prepare(
+      "SELECT payload FROM events WHERE agent_id = ? AND type = 'started' ORDER BY id LIMIT 1",
+    )
+    .get(agentId) as { payload: string | null } | undefined;
+  const payload = fromJsonColumn(snapshot, row?.payload ?? null);
+  return snapshot.safeParse(payload?.preset).data;
 }
 
 /** The agent a new one replaced, from its first journal entry. */

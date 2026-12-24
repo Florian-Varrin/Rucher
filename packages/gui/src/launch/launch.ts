@@ -23,6 +23,8 @@ export interface LaunchForm {
   name: string;
   // A kind or a workflow.
   pick: string;
+  // The preset of a proposal, which needs no pick.
+  preset: string | null;
   // The run of a workflow whose next step this launch takes.
   workflowRun: number | null;
   // The agent it works on, for a spawn from a finished agent.
@@ -46,6 +48,7 @@ export function emptyForm(): LaunchForm {
     label: '',
     name: '',
     pick: '',
+    preset: null,
     workflowRun: null,
     target: null,
     mode: null,
@@ -66,9 +69,10 @@ export function suggestParams(
   // The mission as the human edited it: a blank one is a problem the server reports.
   mission?: string,
 ): MethodParams<'launch.suggest'> | null {
-  if (!form.pick && form.workflowRun === null) return null;
+  if (!form.pick && !form.preset && form.workflowRun === null) return null;
   return {
     session,
+    ...(form.preset ? { preset: form.preset } : {}),
     ...(form.pick ? { kind: form.pick } : {}),
     ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
     ...(form.mode ? { mode: form.mode } : {}),
@@ -84,7 +88,8 @@ export function suggestParams(
   };
 }
 
-// The mode is the suggestion's, so the agent starts as the proposal shows it.
+// The mode is the suggestion's, so the agent starts as the proposal shows it; a preset's is left to
+// the server, which would otherwise take it as chosen at launch.
 export function createParams(
   session: string,
   form: LaunchForm,
@@ -96,10 +101,11 @@ export function createParams(
     name: form.name.trim(),
     ...(form.label.trim() ? { task: form.label.trim() } : {}),
     ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.preset ? { preset: form.preset } : {}),
     ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
     ...(form.then ? { then: form.then } : {}),
     ...(form.target ? { target: form.target } : {}),
-    mode: suggestion.mode,
+    ...(!form.preset || form.mode ? { mode: suggestion.mode } : {}),
     ...(form.harness ? { harness: form.harness } : {}),
     ...(form.model.trim() ? { model: form.model.trim() } : {}),
     ...(form.effort ? { effort: form.effort } : {}),
@@ -241,6 +247,7 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
     label: fields?.task ?? '',
     name: fields?.name ?? '',
     pick: fields?.kind ?? proposal.request.kind ?? '',
+    preset: fields?.preset ?? null,
     workflowRun: fields?.workflowRun ?? null,
     target: fields?.target ?? proposal.request.target ?? null,
     mode: fields?.mode ?? null,

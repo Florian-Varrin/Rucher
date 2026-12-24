@@ -66,7 +66,7 @@ function presetFields(meta: Record<string, unknown>): PresetFields {
 }
 
 // Another harness has its own models and efforts, so none of the base's is kept.
-function mergeRun(base: RunPair | undefined, child: RunPair): RunPair {
+export function mergeRun(base: RunPair | undefined, child: RunPair): RunPair {
   const moved = child.harness && child.harness !== (base?.harness ?? DEFAULT_HARNESS);
   return moved ? child : { ...base, ...child };
 }

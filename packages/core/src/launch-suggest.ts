@@ -30,6 +30,7 @@ import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { DISK_DOCUMENTS } from './documents.ts';
+import { launchPreset, presetMode, presetRun } from './launch-preset.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
 import {
   chainLabel,
@@ -159,12 +160,14 @@ export function suggestLaunch(
 ): LaunchSuggestion {
   const session = carnet.sessions.require(sessionId);
   const problems: string[] = [];
-  const { then, ...plain } = input;
+  const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
+  const planned = preset ? { ...input, kind: input.kind ?? preset.kind } : input;
+  const { then, ...plain } = planned;
   const chain = then?.length ? chainWorkflow(carnet, { ...plain, then }) : undefined;
   if (chain) problems.push(...chain.problems);
-  const runStart = planRunStart(carnet, session.id, chain && !chain.workflow ? plain : input);
+  const runStart = planRunStart(carnet, session.id, chain && !chain.workflow ? plain : planned);
   const step = runStart?.workflow.steps[runStart.index];
-  const kind = step?.kind ?? input.kind;
+  const kind = step?.kind ?? planned.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const kindDef = carnet.kindDefinition(kind);
   const attempt = <T>(run: () => T): T | undefined => {
@@ -177,7 +180,7 @@ export function suggestLaunch(
     }
   };
 
-  const chosen = input.mode ?? step?.mode;
+  const chosen = input.mode ?? step?.mode ?? preset?.mode;
   let mode: AgentMode = chosen ?? kindDef.mode;
   if (mode === 'fork' && host.forkUnavailable) {
     if (input.mode === 'fork') problems.push(`No fork: ${host.forkUnavailable}`);
@@ -189,7 +192,26 @@ export function suggestLaunch(
   }
 
   const given = input.harness !== undefined || input.model !== undefined;
-  const run: ResolvedRun | undefined = attempt(() =>
+  const parent = {
+    harness: (session.harness ?? undefined) as Harness | undefined,
+    model: session.model ?? undefined,
+    effort: (session.effort ?? undefined) as Effort | undefined,
+  };
+  const fromPreset =
+    preset &&
+    attempt(() =>
+      presetRun({
+        carnet,
+        preset,
+        kind,
+        mode,
+        said: { harness: input.harness, model: input.model, effort: input.effort },
+        step: step?.run,
+        parent,
+        models: host.models,
+      }),
+    );
+  const resolveOwn = () =>
     resolveRun({
       kind,
       bases: kindBases(carnet.kinds(), kind),
@@ -197,25 +219,27 @@ export function suggestLaunch(
       override: given ? { harness: input.harness, model: input.model } : step?.run,
       effort: input.effort,
       stepEffort: step?.run?.effort,
-      parent: {
-        harness: (session.harness ?? undefined) as Harness | undefined,
-        model: session.model ?? undefined,
-        effort: (session.effort ?? undefined) as Effort | undefined,
-      },
+      parent,
       interface: 'claude-code',
       config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
-    }),
-  );
+    });
+  const run: ResolvedRun | undefined = preset ? fromPreset?.run : attempt(resolveOwn);
   const harness = (run?.harness ??
     input.harness ??
     session.harness ??
     DEFAULT_HARNESS) as HarnessId;
   const model = run ? (run.model ?? null) : (input.model ?? null);
+  const placed = fromPreset?.sources;
+  const fromDefinition = [placed?.model, placed?.harness].find((from) =>
+    from?.startsWith('preset'),
+  );
   const runSource = !run
     ? 'unresolved'
-    : run.source === 'parent'
-      ? "the session's"
-      : `${run.key} (${sourceLabel(run.source)})`;
+    : fromDefinition
+      ? fromDefinition
+      : run.source === 'parent'
+        ? "the session's"
+        : `${run.key} (${sourceLabel(run.source)})`;
   const notes: string[] = [];
   let effort = run ? (run.effort ?? null) : (input.effort ?? null);
   const takes = model ? host.efforts?.(model) : undefined;
@@ -296,6 +320,22 @@ export function suggestLaunch(
     ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
     runSource,
     effortSource: effort ? (run?.effortSource ?? null) : null,
+    ...(preset && fromPreset
+      ? {
+          sources: {
+            ...fromPreset.sources,
+            effort: effort ? fromPreset.sources.effort : null,
+            mode: presetMode({
+              preset,
+              kind,
+              kindMode: kindDef.mode,
+              asked: input.mode,
+              step: step?.mode,
+              noFork: host.forkUnavailable,
+            }),
+          },
+        }
+      : {}),
     notes,
     // A workflow or a run has its steps already: a chain offered there would be refused.
     thenLabel: then?.length && chain?.workflow ? chainLabel(kind, then) : null,

@@ -66,6 +66,7 @@ function checkProposal(
     session,
     {
       kind: fields.kind,
+      preset: fields.preset,
       workflowRun: fields.workflowRun,
       then: fields.then,
       mode: fields.mode,

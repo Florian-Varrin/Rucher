@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
+import { type Client, createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import LaunchProposal from '../src/launch/LaunchProposal.vue';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
@@ -282,3 +282,49 @@ test.each(['ask', 'launch'] as const)(
     expect(launcher.state.form.task).toBe('');
   },
 );
+
+test('a suggestion the server refuses keeps its reason when launching', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const launcher = createLauncher();
+  launcher.attach(rpc);
+  await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+  const reason = 'preset study: study.md: unknown key modle';
+  vi.spyOn(rpc, 'request').mockRejectedValue(new Error(reason));
+
+  expect(await launcher.launch()).toBeNull();
+  expect(launcher.state.error).toBe(reason);
+});
+
+test('a preset proposal is edited and launched with its preset, the mode left to it', async () => {
+  const request = vi.fn((method: string) => {
+    if (method === 'kinds.list') return Promise.resolve({ kinds: [] });
+    if (method === 'workflows.list') return Promise.resolve({ workflows: [] });
+    if (method === 'agent.create') return Promise.resolve({});
+    return Promise.resolve({ mode: 'cold', mission: null, repos: [], problems: [] });
+  });
+  const launcher = createLauncher();
+  launcher.attach({ request } as unknown as Client);
+  await launcher.openProposal(SESSION, 'shop', {
+    id: 3,
+    status: 'ready',
+    request: { instruction: 'Add CSV export' },
+    label: 'Add CSV export',
+    fields: { name: 'csv', task: 'CSV', preset: 'study', mission: 'Add CSV export' },
+    problem: null,
+    createdAt: '2026-12-24T10:00:00.000Z',
+  });
+  expect(request).toHaveBeenCalledWith(
+    'launch.suggest',
+    expect.objectContaining({ preset: 'study' }),
+  );
+
+  launcher.state.form.model = 'opus';
+  await launcher.launch();
+  const created = request.mock.calls.find((call) => call[0] === 'agent.create') as unknown[];
+  expect(created[1]).toMatchObject({ proposal: 3, preset: 'study', model: 'opus' });
+  expect(created[1]).not.toHaveProperty('mode');
+  expect(created[1]).not.toHaveProperty('kind');
+});

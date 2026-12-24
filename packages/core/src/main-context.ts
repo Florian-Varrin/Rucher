@@ -34,12 +34,17 @@ import type { Carnet } from './carnet.ts';
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
 // events are queued: what the main did itself, its tool's answer already told it.
 
-export function launchedContext(agent: Agent, cold: boolean): EnqueueMainContextInput {
+export function launchedContext(
+  agent: Agent,
+  cold: boolean,
+  preset?: string,
+): EnqueueMainContextInput {
   const data: LaunchedLine = {
     name: agent.name,
     kind: agent.kind,
     mode: cold ? 'cold' : 'fork',
     task: agent.task,
+    ...(preset ? { preset } : {}),
   };
   return { kind: 'agent.launched', agentId: agent.id, data };
 }

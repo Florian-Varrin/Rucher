@@ -17,3 +17,25 @@ export const PresetFieldsSchema = z.strictObject({
   mode: AgentModeSchema.optional(),
 });
 export type PresetFields = z.infer<typeof PresetFieldsSchema>;
+
+// Where each value of a preset launch comes from, in words.
+export const LaunchSourcesSchema = z.object({
+  mode: z.string(),
+  harness: z.string(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+});
+export type LaunchSources = z.infer<typeof LaunchSourcesSchema>;
+
+// The preset as an agent was launched with it.
+export const PresetSnapshotSchema = z.object({
+  name: z.string(),
+  layer: z.string(),
+  path: z.string().optional(),
+  kind: z.string(),
+  run: PresetRunObjectSchema.optional(),
+  mode: AgentModeSchema.optional(),
+  text: z.string(),
+  sources: LaunchSourcesSchema,
+});
+export type PresetSnapshot = z.infer<typeof PresetSnapshotSchema>;

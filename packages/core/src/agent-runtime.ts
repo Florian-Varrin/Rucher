@@ -1,5 +1,5 @@
 import type { SupervisorWords } from './actions/reply.ts';
-import { type ContextGaugeView, type Effort, RucherError } from '@rucher/protocol';
+import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
@@ -68,6 +68,8 @@ export interface AgentRuntime {
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
   efforts?(model: string): readonly Effort[];
+  // The models last read from the harness; empty before a read succeeds.
+  models?(): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
   atWork?(agent: number): boolean;
   // Whether a turn of the agent runs that an interrupt would stop.

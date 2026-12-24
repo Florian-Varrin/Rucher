@@ -3,6 +3,7 @@ import {
   type KindFields,
   type KindsListResultSchema,
   type KindsShowResultSchema,
+  type PresetsListResultSchema,
   type WorkflowsListResultSchema,
   type WorkflowsShowResultSchema,
   WORKFLOW_STEP_DEFAULTS,
@@ -10,6 +11,8 @@ import {
 import {
   type KindRegistry,
   kindSnapshot,
+  type PresetRegistry,
+  presetText,
   requireKind,
   requireWorkflow,
   type Resolved,
@@ -64,6 +67,34 @@ function rawOf(path: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+export function presetsListData(registry: PresetRegistry): z.infer<typeof PresetsListResultSchema> {
+  const refused = new Set(registry.problems.map((problem) => problem.name));
+  const problem = (found: PresetRegistry['problems'][number]) => ({
+    ...(found.name ? { name: found.name } : {}),
+    layer: found.layer,
+    path: found.path ?? null,
+    message: found.message,
+  });
+  return {
+    presets: [...registry.top.keys()].sort().map((name) => {
+      const resolved = registry.resolved.get(name);
+      const definition = registry.top.get(name)!;
+      return {
+        name,
+        layer: resolved?.layer ?? definition.layer,
+        path: (resolved ? resolved.path : definition.path) ?? null,
+        valid: !!resolved && !refused.has(name),
+        kind: resolved?.value.kind ?? null,
+        mode: resolved?.value.mode ?? null,
+        run: typeof resolved?.value.run === 'object' ? resolved.value.run : null,
+        text: resolved ? presetText(resolved) : '',
+      };
+    }),
+    problems: registry.problems.map(problem),
+    warnings: registry.warnings.map(problem),
+  };
 }
 
 export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResultSchema> {

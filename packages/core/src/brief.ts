@@ -1,4 +1,4 @@
-import { kindDefOf, RucherError } from '@rucher/protocol';
+import { kindDefOf, PresetSnapshotSchema, RucherError } from '@rucher/protocol';
 import { exists, stat } from '@rucher/system';
 import type { Attachment } from '@rucher/carnet';
 import {
@@ -9,6 +9,7 @@ import {
   getAgentById,
   mainTargetRange,
   promotionOf,
+  presetOf,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -51,6 +52,8 @@ export interface Brief {
   context: AgentContext | null;
   task: string | null;
   mission: string | null;
+  // The way of working of the preset it was launched with, as it was then.
+  preset?: { name: string; text: string } | undefined;
   contract?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
@@ -316,12 +319,18 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     task: agent.task,
     mission: agent.mission,
     ...formerMissionOf(ctx, agent),
+    ...presetPart(ctx, agent.id),
     ...contractOf(agent),
     ...loopOf(ctx, agent),
     ...placesOf(agent, host),
     ...reportOf(agent, host),
     parts,
   };
+}
+
+function presetPart(ctx: Ctx, agentId: number): Pick<Brief, 'preset'> {
+  const preset = PresetSnapshotSchema.safeParse(presetOf(ctx, agentId)).data;
+  return preset?.text ? { preset: { name: preset.name, text: preset.text } } : {};
 }
 
 function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {

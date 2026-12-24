@@ -1,3 +1,4 @@
+import { LaunchSourcesSchema, PresetSnapshotSchema } from './preset.ts';
 import * as z from 'zod/v4';
 import {
   AgentModeSchema,
@@ -273,6 +274,8 @@ export const AgentCreateParamsSchema = z.object({
   task: z.string().min(1).optional(),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
+  // Sets what the launch leaves out; with a mission, name and task may be left out.
+  preset: z.string().min(1).optional(),
   from: z.string().min(1).optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
@@ -296,6 +299,8 @@ export const AgentCreateResultSchema = z.object({
   effort: EffortSchema.nullable(),
   reportPath: z.string().nullable(),
   step: RunStepSchema.optional(),
+  // For a preset launch: where each value came from.
+  preset: z.object({ name: z.string(), sources: LaunchSourcesSchema }).optional(),
 });
 
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });
@@ -308,6 +313,8 @@ export const AgentContextResultSchema = z.object({
   context: AgentModeSchema.nullable(),
   task: z.string().nullable(),
   mission: z.string().nullable(),
+  // The preset as the agent was launched with it.
+  preset: PresetSnapshotSchema.optional(),
   attachments: z.array(
     z.object({
       type: z.string(),
@@ -571,6 +578,7 @@ export const LaunchSuggestParamsSchema = z.object({
   session,
   // A kind or a workflow; a workflow suggests its first step.
   kind: z.string().min(1).optional(),
+  preset: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   mode: AgentModeSchema.optional(),
@@ -602,6 +610,8 @@ export const LaunchSuggestResultSchema = z.object({
   modelEfforts: z.array(EffortSchema).optional(),
   // Where the effort comes from; null without one.
   effortSource: z.string().nullable().optional(),
+  // For a preset: where each value came from.
+  sources: LaunchSourcesSchema.optional(),
   // What the human should know of the run, which refuses nothing.
   notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.

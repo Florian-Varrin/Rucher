@@ -132,10 +132,10 @@ const launchFields = {
     .union([z.number().int(), z.string().min(1)])
     .optional()
     .describe(
-      "A job number or open name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
+      "An open job's number or name, or a new 2-4 word name; default: the followed agent's job, else its own",
     ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
-  cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
+  cold: z.boolean().optional().describe("--cold; default: the kind's"),
   fork: z.boolean().optional(),
   model: z.string().min(1).optional().describe('Cold agents only'),
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
@@ -214,7 +214,9 @@ const repo = z
   .string()
   .min(1)
   .optional()
-  .describe('Isolated kinds: the repo of the worktree, when the workspace has several');
+  .describe("Isolated kinds: the worktree's repo, when there are several");
+
+const preset = z.string().min(1).optional().describe("A preset's name, in place of kind");
 
 const agentCreate = defineTool({
   name: 'agent_create',
@@ -227,6 +229,7 @@ const agentCreate = defineTool({
   schema: launchSchema.extend({
     isolated: z.literal(false).optional().describe('Isolated kinds: false for no worktree'),
     repo,
+    preset,
     sandbox: z.literal(true).optional().describe('Read-only kinds: own folder to write in'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
@@ -235,6 +238,8 @@ const agentCreate = defineTool({
       isolated: args.isolated,
       repo: args.repo,
       sandbox: args.sandbox,
+      preset: args.preset,
+      models: runtime?.models?.(),
       ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
     });
     return { text: createAgentText(carnet, sessionId, result), effects: result.effects };
@@ -245,8 +250,9 @@ const proposalSchema = z.object({
   name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
   task: z.string().min(1).describe('One-line label of the task'),
   kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
+  preset,
   workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
-  mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
+  mode: z.enum(['fork', 'cold']).optional().describe("Default: the preset's or kind's"),
   model: z.string().min(1).optional(),
   harness: z.enum(HARNESSES).optional(),
   effort: z.enum(EFFORTS).optional(),
@@ -270,6 +276,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     name: args.name,
     task: args.task,
     kind: args.kind,
+    preset: args.preset,
     workflowRun: args.workflow_run,
     then: args.then,
     target: args.target,
@@ -286,7 +293,9 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
 }
 
 function launchHost(sessionId: string, runtime: AgentRuntime | undefined): LaunchHost {
+  const models = runtime?.models?.();
   return {
+    ...(models?.length ? { models } : {}),
     forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
     ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
   };
@@ -305,7 +314,7 @@ const launchPrepare = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, for a launch request, or to revise an open launch proposal. Prepare it for the supervisor, who launches or dismisses it: never launch it yourself.',
+    'Main only, for a launch request or to revise an open proposal. The supervisor launches or dismisses it: never launch it yourself.',
   schema: proposalSchema.extend({
     proposal: z.number().int().min(1).describe('The launch request number'),
   }),
@@ -333,7 +342,7 @@ const launchPropose = defineTool({
       .string()
       .min(1)
       .optional()
-      .describe('A kind or a workflow; required unless workflow_run is given'),
+      .describe('A kind or a workflow; required unless workflow_run or preset'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const proposal = carnet.launchProposals.propose(

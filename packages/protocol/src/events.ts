@@ -26,6 +26,7 @@ import {
   TurnChangedEventSchema,
   UsageEventSchema,
 } from './server.ts';
+import { PresetsChangedEventSchema } from './catalog.ts';
 
 // Payloads of events caused by a command carry the command's `actor`. Carnet state (agents, questions,
 // findings, discussions, the Main line) reaches clients only through `changes`: an event names only
@@ -61,6 +62,7 @@ export const EVENTS = {
   'job.changed': finalEvent(JobChangedEventSchema),
   'apply.changed': finalEvent(ApplyChangedEventSchema),
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),
+  'presets.changed': finalEvent(PresetsChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

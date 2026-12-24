@@ -1,5 +1,11 @@
 import { baseCommitOf } from './provider-data.ts';
-import { DEFAULT_DELIVER, deliverText, kindDefOf, type ReportSummaryData } from '@rucher/protocol';
+import {
+  DEFAULT_DELIVER,
+  deliverText,
+  kindDefOf,
+  type LaunchSources,
+  type ReportSummaryData,
+} from '@rucher/protocol';
 import { sourceLabel, type ResolvedRun } from '@rucher/config';
 import {
   type Agent,
@@ -125,6 +131,7 @@ export interface CreateTextInput {
   ignoredEffort?: string | undefined;
   unappliedEffort?: Pick<EffortReport, 'effort' | 'source'> | undefined;
   step?: RunStep | undefined;
+  preset?: { name: string; sources: LaunchSources } | undefined;
   reportPath?: string | undefined;
   workspace?: string | undefined;
   // A fork inherits the main's context, so its size is the reason to suggest cold.
@@ -191,9 +198,19 @@ function effortLine({ cold, run, ignoredEffort, unappliedEffort }: CreateTextInp
   return `\n${effortText({ effort: run.effort, source })}`;
 }
 
+function presetSources({ sources }: NonNullable<CreateTextInput['preset']>): string {
+  return Object.entries(sources)
+    .filter(([, source]) => source)
+    .map(([value, source]) => `${value} from ${source}`)
+    .join(', ');
+}
+
 export function createText(input: CreateTextInput): string {
   const { agent, cold, run, step } = input;
   const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
+  const presetLine = input.preset
+    ? `\nPreset ${input.preset.name}: ${presetSources(input.preset)}`
+    : '';
   const workflowLine = step ? `\n${runLabel(step)}` : '';
   const briefLine =
     agent.mission || agent.attachments?.length
@@ -202,7 +219,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }

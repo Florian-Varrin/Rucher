@@ -63,6 +63,7 @@ import {
   type SessionSummary,
   slashName,
   type MethodResult,
+  type ModelInfo,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
 import { harnessInfo } from './harness-info.ts';
@@ -283,6 +284,13 @@ export class Runners {
     };
   }
 
+  private modelList: readonly ModelInfo[] = [];
+
+  async readModels(): Promise<readonly ModelInfo[]> {
+    this.modelList = await this.options.harness.models().catch(() => this.modelList);
+    return this.modelList;
+  }
+
   // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
   readonly runtime: AgentRuntime = {
     launch: (agent) => this.agents.launch(agent),
@@ -297,6 +305,7 @@ export class Runners {
     },
     forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
     efforts: (model) => this.options.harness.capabilities.effort(model),
+    models: () => this.modelList,
     atWork: (agent) => this.agents.atWork(agent),
     inTurn: (agent) => this.agents.inTurn(agent),
     goesOn: (agent) => this.agents.goesOn(agent),
@@ -472,6 +481,7 @@ export class Runners {
     return {
       forkUnavailable: this.forkUnavailable(session),
       efforts: (model) => this.options.harness.capabilities.effort(model),
+      models: this.modelList,
     };
   }
 
@@ -1214,6 +1224,8 @@ export class Runners {
     input: RunnerInput,
     { mode, server }: SendOptions = {},
   ): Promise<SendState> {
+    // Read ahead of the turn, whose launches compare model names.
+    void this.readModels();
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
