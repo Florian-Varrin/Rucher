@@ -13,25 +13,80 @@ export interface List {
   items: (string | List)[][];
 }
 
+export type Align = 'left' | 'center' | 'right' | null;
+
 export type Block =
   | { type: 'heading'; level: number; text: string }
   // indent: the columns the fence sat at, inside a list item.
   | { type: 'code'; lang: string; text: string; indent: number }
   | ({ type: 'list' } & List)
+  | { type: 'table'; align: Align[]; header: string[]; rows: string[][] }
   | { type: 'text'; text: string };
 
 // No two neighbouring parts take the same characters, so that a failing match stays linear.
 const FENCE = /^( *)(`{3,}|~{3,})\s*(?:([\w+-]+)\s*)?$/;
 const HEADING = /^(#{1,6})\s(.*)$/;
 const ITEM = /^( *)([-*]|\d+\.)\s(.*)$/;
+const DELIMITER = /^:?-+:?$/;
 
 function closes(line: string, marker: string): boolean {
   const trimmed = line.trim();
   return trimmed.length >= marker.length && trimmed === marker[0]!.repeat(trimmed.length);
 }
 
-// Markdown as blocks to show without HTML: headings, fenced code at any indentation, lists, the rest
-// as written.
+// Where the code a run of backticks opens ends: with the next run of the same length.
+function codeEnds(row: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const last = new Map<number, number>();
+  for (const { 0: run, index } of row.matchAll(/`+/g)) {
+    const from = last.get(run.length);
+    if (from !== undefined) ends.set(from, index + run.length - 1);
+    last.set(run.length, index);
+  }
+  return ends;
+}
+
+// The cells of a table row, or null when no `|` splits the line.
+function cells(line: string): string[] | null {
+  const row = line.trim();
+  const ends = codeEnds(row);
+  const found: string[] = [];
+  let from = 0;
+  const cell = (to: number) => row.slice(from, to).trim().replaceAll('\\|', '|');
+  for (let at = 0; at < row.length; at++) {
+    if (row[at] === '\\' && row[at + 1] === '|') at++;
+    else if (row[at] === '`') at = ends.get(at) ?? at;
+    else if (row[at] === '|') {
+      found.push(cell(at));
+      from = at + 1;
+    }
+  }
+  if (found.length === 0) return null;
+  found.push(cell(row.length));
+  // The outer pipes are optional: they hold no cell.
+  if (found[0] === '') found.shift();
+  if (found.length > 1 && found.at(-1) === '') found.pop();
+  return found;
+}
+
+function alignments(line: string): Align[] | null {
+  const marks = cells(line);
+  if (!marks?.every((mark) => DELIMITER.test(mark))) return null;
+  return marks.map((mark) => {
+    if (mark.endsWith(':')) return mark.startsWith(':') ? 'center' : 'right';
+    return mark.startsWith(':') ? 'left' : null;
+  });
+}
+
+// What is past the last column stays in it, so that no text is lost. A short row is left short:
+// filled up, the cells would grow as the source squared.
+function fitted(row: string[], columns: number): string[] {
+  if (row.length <= columns) return row;
+  return [...row.slice(0, columns - 1), row.slice(columns - 1).join(' | ')];
+}
+
+// Markdown as blocks to show without HTML: headings, fenced code at any indentation, lists, tables,
+// the rest as written.
 export function markdownBlocks(source: string): Block[] {
   const blocks: Block[] = [];
   let text: string[] = [];
@@ -106,6 +161,23 @@ export function markdownBlocks(source: string): Block[] {
       }
       if (!level) lists.push((level = { indent, list: addList(ordered, marker) }));
       level.list.items.push([content.trimStart()]);
+      continue;
+    }
+    const align = alignments(lines[index + 1] ?? '');
+    const header = align && cells(line);
+    if (header && header.length === align.length) {
+      flushList();
+      flushText();
+      const rows: string[][] = [];
+      for (index += 2; index < lines.length; index++) {
+        const next = lines[index]!;
+        if (FENCE.test(next) || HEADING.test(next) || ITEM.test(next)) break;
+        const row = cells(next);
+        if (!row) break;
+        rows.push(fitted(row, align.length));
+      }
+      index--;
+      blocks.push({ type: 'table', align, header, rows });
       continue;
     }
     const indent = line.length - line.trimStart().length;
