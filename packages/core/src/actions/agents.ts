@@ -1,5 +1,4 @@
 import { deliverText, LATER, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
@@ -19,7 +18,7 @@ import { renderFindings } from '@rucher/render';
 import { thenContext } from '../next-steps.ts';
 import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
-import { reportPath, reportsDirectory } from '@rucher/system';
+import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
@@ -68,9 +67,9 @@ export interface FinishResult {
 function keepReport(carnet: Carnet, agent: Agent, reportFile: string): string {
   if (!carnet.workspace) return reportFile;
   const destination = reportPath(carnet.workspace, agent.name, agent.id);
-  if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
-  mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
-  copyFileSync(reportFile, destination);
+  if (resolve(reportFile) === destination || !exists(reportFile)) return reportFile;
+  mkdir(reportsDirectory(carnet.workspace), { recursive: true });
+  copyFile(reportFile, destination);
   return destination;
 }
 
@@ -106,7 +105,7 @@ function finishBlocked(
   checkBlocked(agent.name, input);
   const blocked = { ...input.blocked, cause: input.blocked.cause.trim() };
   // A report is still the record of what was tried, even when the agent wrote none.
-  if (!existsSync(input.reportPath)) writeFileSync(input.reportPath, `# ${agent.name}\n`);
+  if (!exists(input.reportPath)) writeFile(input.reportPath, `# ${agent.name}\n`);
   const kept = keepReport(carnet, agent, input.reportPath);
   carnet.discussions.settle(agent.id, null, null);
   const report = readReport(kept);

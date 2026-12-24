@@ -1,4 +1,7 @@
 import {
+  appendFileSync,
+  closeSync,
+  copyFileSync,
   type CopySyncOptions,
   cpSync,
   type Dirent,
@@ -6,8 +9,10 @@ import {
   lstatSync,
   type MakeDirectoryOptions,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   type RmOptions,
   rmSync,
@@ -41,6 +46,7 @@ export function lstat(path: string): Stats {
   return lstatSync(path);
 }
 
+// Undefined for a missing path. A link is followed.
 export function stat(path: string): Stats | undefined {
   return statSync(path, { throwIfNoEntry: false });
 }
@@ -71,4 +77,23 @@ export function cp(from: string, to: string, options?: CopySyncOptions): void {
 
 export function rm(path: string, options?: RmOptions): void {
   rmSync(path, options);
+}
+
+export function readStart(path: string, bytes: number): string {
+  const fd = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const read = readSync(fd, buffer, 0, bytes, 0);
+    return buffer.subarray(0, read).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function appendFile(path: string, text: string): void {
+  appendFileSync(path, text);
+}
+
+export function copyFile(source: string, destination: string): void {
+  copyFileSync(source, destination);
 }

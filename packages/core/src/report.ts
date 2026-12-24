@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFile, exists, readdir, readFile } from '@rucher/system';
 import { basename, dirname, join } from 'node:path';
 
 const HEADING = /^##\s+(.+?)\s*$/;
@@ -90,14 +90,14 @@ export function replaceSections(
 }
 
 export function readReport(path: string | null): string | undefined {
-  return path && existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+  return path && exists(path) ? readFile(path) : undefined;
 }
 
 export function appendToReport(path: string | null, markdown: string): void {
   const current = readReport(path);
   if (current === undefined || !path) return;
   const separator = current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
-  appendFileSync(path, `${separator}${markdown.trimEnd()}\n`);
+  appendFile(path, `${separator}${markdown.trimEnd()}\n`);
 }
 
 // A promoted agent's next report replaces this one, and a review still needs the plan.
@@ -111,7 +111,7 @@ export function keptReports(report: string): { kind: string; path: string }[] {
   const folder = dirname(report);
   let files: string[];
   try {
-    files = readdirSync(folder);
+    files = readdir(folder);
   } catch {
     return [];
   }

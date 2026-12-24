@@ -80,17 +80,10 @@ const OWN_IMPORTS: Record<string, { paths?: RestrictedNames[]; patterns: Restric
 
 // Core files that still reach the OS directly: move them behind @rucher/system, then drop them here.
 const CORE_OS_DEBT = [
-  'actions/agents.ts',
-  'actions/launch.ts',
-  'brief.ts',
-  'carnet.ts',
-  'documents.ts',
   'guard.ts',
   'launch-plan.ts',
   'prompt/prompt.ts',
   'render.ts',
-  'report.ts',
-  'sandbox.ts',
   'search.ts',
   'shell.ts',
   'status/line.ts',

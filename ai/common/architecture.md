@@ -32,7 +32,7 @@ Each package imports only those below it; `vite.config.ts` (`ALLOWED_IMPORTS`) m
 
 ## System
 
-`@rucher/system` (`packages/system`, private) holds the access to the machine: XDG and run-directory paths (`paths.ts`, typed on `RunDirectoryOwner` so it never needs a workspace), process liveness (`processAlive`, `processStart`: a start stamp from `/proc/<pid>/stat` on Linux, `ps -o lstart=` elsewhere, so a reused PID never passes for the old process), command execution (`runCommand`, `git`), the editor, folder helpers (`strictlyInside`, `removeInside`), atomic file writes (`writeFileAtomic`) and git tree discovery (`findGitTrees`, `repairWorktree`). It imports no other package and throws its own `SystemError` (with the failed `command`); callers that need a coded error map it to `RucherError`.
+`@rucher/system` (`packages/system`, private) holds the access to the machine: XDG and run-directory paths (`paths.ts`, typed on `RunDirectoryOwner` so it never needs a workspace), process liveness (`processAlive`, `processStart`: a start stamp from `/proc/<pid>/stat` on Linux, `ps -o lstart=` elsewhere, so a reused PID never passes for the old process), command execution (`runCommand`, `git`), the editor, folder helpers (`strictlyInside`, `removeInside`), plain file and folder calls, most named after the `node:fs` function they wrap (`stat` gives undefined for a missing path), atomic file writes (`writeFileAtomic`) and git tree discovery (`findGitTrees`, `repairWorktree`). It imports no other package and throws its own `SystemError` (with the failed `command`); callers that need a coded error map it to `RucherError`.
 
 ## Writers into Carnet
 

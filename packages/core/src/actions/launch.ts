@@ -1,5 +1,4 @@
 import { type ChainStep, type DeliverInput, type Effort, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import {
@@ -19,7 +18,14 @@ import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
-import { notesDirectory, reportPath, reportsDirectory } from '@rucher/system';
+import {
+  copyFile,
+  exists,
+  mkdir,
+  notesDirectory,
+  reportPath,
+  reportsDirectory,
+} from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { freeSandbox } from '../sandbox.ts';
 import { type WorkflowRun } from '@rucher/carnet';
@@ -278,7 +284,7 @@ function createAgent(
   approveSources(carnet, session, agent);
   if (workspace) {
     for (const folder of [reportsDirectory(workspace), notesDirectory(workspace)]) {
-      mkdirSync(folder, { recursive: true });
+      mkdir(folder, { recursive: true });
     }
   }
   return {
@@ -548,9 +554,9 @@ function promoteAgent(
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
   const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
   let keptReport: string | undefined;
-  if (current.reportPath && existsSync(current.reportPath)) {
+  if (current.reportPath && exists(current.reportPath)) {
     keptReport = keptReportPath(current.reportPath, current.kind);
-    copyFileSync(current.reportPath, keptReport);
+    copyFile(current.reportPath, keptReport);
   }
   return {
     agent,
@@ -627,7 +633,7 @@ function promoteAsNew(
   const attachments: AttachmentInput[] = handed.filter(
     (attachment) => attachment.type !== 'findings',
   );
-  if (!handed.length && current.reportPath && existsSync(current.reportPath)) {
+  if (!handed.length && current.reportPath && exists(current.reportPath)) {
     attachments.push({ type: 'deliverable', agent: current.id, section: 'report' });
   }
   const created = createAgent(

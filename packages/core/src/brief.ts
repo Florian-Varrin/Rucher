@@ -1,5 +1,5 @@
 import { kindDefOf, RucherError } from '@rucher/protocol';
-import { existsSync, statSync } from 'node:fs';
+import { exists, stat } from '@rucher/system';
 import type { Attachment } from '@rucher/carnet';
 import {
   type Agent,
@@ -107,7 +107,7 @@ export function answeredPlan(
 }
 
 function fileBytes(path: string): number | null {
-  return existsSync(path) ? statSync(path).size : null;
+  return exists(path) ? (stat(path)?.size ?? null) : null;
 }
 
 function missingPart(type: BriefPartType, title: string): BriefPart {
@@ -169,7 +169,7 @@ function planPart(ctx: Ctx, reader: Agent, source: Agent): BriefPart {
     source.reportPath && source.promotedFrom && !deliverablesOf(source).includes('plan')
       ? keptReportPath(source.reportPath, source.promotedFrom)
       : null;
-  const path = kept && existsSync(kept) ? kept : source.reportPath;
+  const path = kept && exists(kept) ? kept : source.reportPath;
   const report = readReport(path);
   const text = report && planAsAnswered(heading, report, questionsOf(ctx, source.id));
   return text && path

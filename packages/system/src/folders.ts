@@ -11,6 +11,10 @@ export function realPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : resolve(path);
 }
 
+export function realPathStrict(path: string): string {
+  return realpathSync(path);
+}
+
 // A link is not followed: one to a file is refused too.
 export function plainFileOrAbsent(path: string): boolean {
   try {

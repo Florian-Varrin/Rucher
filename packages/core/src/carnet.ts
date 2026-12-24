@@ -6,7 +6,6 @@ import {
   type LaunchRequest,
   RucherError,
 } from '@rucher/protocol';
-import { mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -58,7 +57,7 @@ import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
 import { MEMORY_DB, openDatabase } from '@rucher/carnet';
-import { databasePath, processAlive, rucherPaths } from '@rucher/system';
+import { databasePath, mkdir, processAlive, rm, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   compactionCount,
@@ -565,7 +564,7 @@ export class Carnet {
           ...(sessionFiles(session)?.transcriptFiles(session, this.env) ?? []),
           ...this.agentTranscripts(session),
         ];
-        for (const file of transcripts) rmSync(file, { recursive: true, force: true });
+        for (const file of transcripts) rm(file, { recursive: true, force: true });
         return transcripts;
       }),
     // Deletes the row, so its name is free again.
@@ -1190,7 +1189,7 @@ export interface OpenCarnetOptions extends CarnetOptions {
 
 function openDb(options: OpenCarnetOptions): DatabaseSync {
   const path = options.dbPath ?? databasePath(options.env);
-  if (path !== MEMORY_DB) mkdirSync(dirname(path), { recursive: true });
+  if (path !== MEMORY_DB) mkdir(dirname(path), { recursive: true });
   return openDatabase(path);
 }
 

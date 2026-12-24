@@ -1,5 +1,7 @@
 export { editorCommand, openInEditor } from './editor.ts';
 export {
+  appendFile,
+  copyFile,
   cp,
   exists,
   lstat,
@@ -7,6 +9,7 @@ export {
   readdir,
   readdirEntries,
   readFile,
+  readStart,
   removeFile,
   rename,
   rm,
@@ -19,6 +22,7 @@ export {
   isPlainFile,
   plainFileOrAbsent,
   realPath,
+  realPathStrict,
   removeInside,
   strictlyInside,
 } from './folders.ts';

@@ -3,12 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
+  appendFile,
+  copyFile,
   cp,
   exists,
   lstat,
   mkdir,
   readdir,
   readdirEntries,
+  readFile,
+  readStart,
+  realPathStrict,
   rename,
   rm,
   stat,
@@ -59,4 +64,31 @@ test('folders are made, listed, copied, renamed and removed', () => {
   expect(() => rm(join(root, 'd'))).toThrow();
   rm(join(root, 'd'), { recursive: true, force: true });
   expect(exists(join(root, 'd'))).toBe(false);
+});
+
+test('a missing path has no stat, while lstat and realPathStrict throw', () => {
+  const missing = join(temporary(), 'none');
+  expect(exists(missing)).toBe(false);
+  expect(stat(missing)).toBeUndefined();
+  expect(() => lstat(missing)).toThrow('ENOENT');
+  expect(() => realPathStrict(missing)).toThrow('ENOENT');
+});
+
+test('a file is written, appended to, copied and removed with its folder', () => {
+  const nested = join(temporary(), 'a', 'b');
+  mkdir(nested, { recursive: true });
+  writeFile(join(nested, 'one'), 'ab');
+  appendFile(join(nested, 'one'), 'cd');
+  copyFile(join(nested, 'one'), join(nested, 'two'));
+  expect(readFile(join(nested, 'two'))).toBe('abcd');
+  expect(readdir(nested).sort()).toEqual(['one', 'two']);
+  rm(nested, { recursive: true, force: true });
+  expect(exists(nested)).toBe(false);
+});
+
+test('only the start of a file is read, all of it when shorter', () => {
+  const path = join(temporary(), 'long');
+  writeFile(path, 'abcdef');
+  expect(readStart(path, 3)).toBe('abc');
+  expect(readStart(path, 100)).toBe('abcdef');
 });
