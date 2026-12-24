@@ -305,6 +305,7 @@ const LOW_LEVEL = new Set([
   'reply-lines.ts',
   'search.ts',
   'sessions.ts',
+  'specs.ts',
   'subagents.ts',
   'table.ts',
   'turn.ts',

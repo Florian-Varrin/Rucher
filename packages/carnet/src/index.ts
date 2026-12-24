@@ -29,6 +29,7 @@ export * from './references.ts';
 export * from './reply-lines.ts';
 export * from './session-status.ts';
 export * from './sessions.ts';
+export * from './specs.ts';
 export * from './status/model.ts';
 export * from './status/note.ts';
 export * from './status/view.ts';

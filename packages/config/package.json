@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@rucher/protocol": "workspace:*",
+    "markdown-it": "catalog:",
     "yaml": "catalog:",
     "zod": "catalog:"
   },

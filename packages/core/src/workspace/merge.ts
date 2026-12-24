@@ -300,6 +300,14 @@ function normalizeRun(settings: Record<string, unknown>): Record<string, unknown
   return { ...settings, run: next };
 }
 
+// Both workspaces' folders; a list that is none is left for its reader to refuse.
+function mergedSpecs(from: unknown, into: unknown): { specs?: unknown } {
+  if (!Array.isArray(from)) return {};
+  if (into !== undefined && !Array.isArray(into)) return {};
+  const all = [...((into as unknown[] | undefined) ?? []), ...from];
+  return { specs: [...new Map(all.map((item) => [JSON.stringify(item), item])).values()] };
+}
+
 function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): void {
   const fromFile = readFile(from);
   const intoFile = readFile(into);
@@ -310,6 +318,7 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
       isLeaf,
     ),
     name: into.name,
+    ...mergedSpecs(fromFile.specs, intoFile.specs),
     repos: [
       ...(intoFile.repos ?? []),
       // loadWorkspace resolves the repos in file order.

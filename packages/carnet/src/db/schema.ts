@@ -41,6 +41,45 @@ const V35_LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
 
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
+// An agent's rows name it; NULL is the session's own. Snapshots are of a folder on disk, whoever
+// reads it, and a read keeps the hash of what was read.
+const V50_SPECS = `
+CREATE TABLE spec_folders (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX spec_folders_owner
+  ON spec_folders(session, COALESCE(agent_id, 0), path, index_file);
+
+CREATE TABLE spec_snapshots (
+  id INTEGER PRIMARY KEY,
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  revision TEXT,
+  entries TEXT NOT NULL,
+  taken_at TEXT NOT NULL
+);
+CREATE INDEX spec_snapshots_folder ON spec_snapshots(folder, index_file, id);
+
+CREATE TABLE spec_reads (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  entry TEXT NOT NULL,
+  section TEXT,
+  revision TEXT,
+  hash TEXT NOT NULL,
+  read_at TEXT NOT NULL
+);
+CREATE INDEX spec_reads_reader ON spec_reads(session, agent_id);
+`;
+
 const AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_commit, worktree,
   queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
   target, blocked_on, sandbox, launch_requested_at, status_since, backend, model, backend_ref,
@@ -1353,6 +1392,7 @@ DROP TABLE job_repair_new;
 `,
   V48_ISOLATED,
   V49_APPLIES,
+  V50_SPECS,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

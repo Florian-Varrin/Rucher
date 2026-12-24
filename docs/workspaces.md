@@ -26,7 +26,7 @@ rucher ws merge store shop           # merge store into shop, then remove store
 rucher ws drop store                 # archive its sessions, remove the definition
 ```
 
-`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
+`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. `specs` lists its [spec folders](specs.md#spec-folders). It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
 
 ## Renaming a workspace
 
@@ -57,7 +57,7 @@ The rename is refused while a session of the workspace runs, and when the new na
   - generated files are rendered again for `into`.
 - **Claude Code:** `from`'s conversations join `into`'s project folder. Its memory files join `into`'s, with a `<from>-` prefix on a taken name, and its `MEMORY.md` lines are appended under `## Ex-workspace <from>`. `from`'s trust entry is dropped.
 - **Definition:**
-  - the repos are united;
+  - the repos are united, and so are the `specs` folders;
   - every other setting of `workspace.json` is merged, `into`'s value winning;
   - `from`'s instructions are appended to `into`'s `AGENTS.md` under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that);
   - `from`'s `repos/<repo>.md` are appended the same way to `into`'s, under `into`'s name for a repo both hold.

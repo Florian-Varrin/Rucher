@@ -159,7 +159,7 @@ test('v48 keeps every row and moves the worktree and base commit to the isolated
 test('v48 rewrites the kept kind definitions, which stay readable', () => {
   const { db, cart, free, closed } = populated();
 
-  migrate(db);
+  migrate(db, 48);
 
   const ctx = testContext(db);
   const agent = (id: number) => getAgentById(ctx, id)!;
@@ -181,7 +181,7 @@ test('v48 rewrites the kept kind definitions, which stay readable', () => {
 test('v48 leaves a running loop usable', () => {
   const { db, run, cart, check } = populated();
 
-  migrate(db);
+  migrate(db, 48);
 
   const ctx = testContext(db);
   expect(getRun(ctx, run)).toMatchObject({ status: 'looping', workflow: LOOP });
@@ -210,7 +210,7 @@ test('v48 rewrites the deliver level of launch proposals and the lines not yet d
      VALUES ('s1', 'agent.ended', ?, ?)`,
   ).run(JSON.stringify({ name: 'cart', status: 'apply', produced: ['worktree'] }), AT);
 
-  migrate(db);
+  migrate(db, 48);
 
   const ctx = testContext(db);
   expect(openLaunchProposals(ctx, 's1').map((open) => open.fields?.deliver)).toEqual([

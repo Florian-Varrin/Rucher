@@ -52,6 +52,18 @@ import { handedOn, type RunStart } from './workflow-steps.ts';
 import { applyRepo, applyStatus } from '@rucher/carnet';
 import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
+import {
+  attachSpecFolder,
+  detachSpecFolder,
+  readSpecPiece,
+  readSpecs,
+  specChanges,
+  specFolders,
+  type SpecFolderInput,
+  type SpecOwner,
+  type SpecPieceOptions,
+  staleSpecReads,
+} from './specs.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
@@ -1059,6 +1071,43 @@ export class Carnet {
       this.write(() => putOffLaunchProposal(this.ctx, session, id)),
     dismissOpen: (session: string) =>
       this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
+  };
+
+  private specOwner(session: string, agent?: string): SpecOwner {
+    return {
+      ctx: this.ctx,
+      workspace: this.workspace,
+      env: this.env,
+      session,
+      agent,
+      write: (run) => this.write(run),
+    };
+  }
+
+  // Reading a spec notes the hashes seen. Each call writes in its own transaction, once the files
+  // are read, so that no other writer waits on the disk.
+  readonly specs = {
+    // With an agent, the folder is that open agent's own.
+    add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
+      attachSpecFolder(this.specOwner(session, input.agent), input),
+    remove: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
+      this.write(() => detachSpecFolder(this.specOwner(session, input.agent), input)),
+    folders: (session: string, options: { agent?: string | undefined } = {}) =>
+      specFolders(this.specOwner(session, options.agent)),
+    read: (session: string, options: { agent?: string | undefined } = {}) =>
+      readSpecs(this.specOwner(session, options.agent)),
+    piece: (
+      session: string,
+      ref: string,
+      options: SpecPieceOptions & { agent?: string | undefined } = {},
+    ) => readSpecPiece(this.specOwner(session, options.agent), ref, options),
+    changes: (
+      session: string,
+      since: { revision: string } | { at: string },
+      options: { agent?: string | undefined } = {},
+    ) => specChanges(this.specOwner(session, options.agent), since),
+    stale: (session: string, options: { agent?: string | undefined } = {}) =>
+      staleSpecReads(this.specOwner(session, options.agent)),
   };
 
   readonly references = {

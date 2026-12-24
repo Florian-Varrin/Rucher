@@ -48,6 +48,7 @@
     "@rucher/carnet": "workspace:*",
     "@rucher/protocol": "workspace:*",
     "citty": "catalog:",
+    "markdown-it": "catalog:",
     "yaml": "catalog:",
     "zod": "catalog:"
   },

@@ -73,6 +73,9 @@ const RUN_PATH_COLUMNS = [
   ['reference_docs', 'path'],
   ['apply_repos', 'repo'],
   ['apply_locks', 'repo'],
+  ['spec_folders', 'path'],
+  ['spec_snapshots', 'folder'],
+  ['spec_reads', 'folder'],
 ] as const;
 
 // realFrom is realpath(from) taken before the directory moves. After the move, from is gone,

@@ -25,6 +25,7 @@ export interface WorkspaceFile extends ConfigFile {
   name?: string | undefined;
   repos?: { path: string; name?: string | undefined }[] | undefined;
   harnesses?: Workspace['harnesses'] | undefined;
+  specs?: unknown;
 }
 
 export type { Workspace, WorkspaceRepo } from '@rucher/carnet';
@@ -169,6 +170,7 @@ function readWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace {
       return { path, name: repo.name ?? basename(path) };
     }),
     harnesses: workspaceFileHarnesses(file),
+    specs: file.specs,
     ...tolerantConfig(file, workspaceFilePath(name, env)),
   };
 }

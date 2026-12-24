@@ -89,6 +89,7 @@ export {
   type Resolved,
 } from './layers.ts';
 export { loadSpecIndex, parseSpecIndex, SPEC_INDEX_FILE } from './spec-index.ts';
+export * from './spec-sections.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,

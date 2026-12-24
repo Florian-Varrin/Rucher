@@ -12,6 +12,18 @@ export {
   type ResolvedCarnet,
 } from './carnet.ts';
 export { CarnetStore } from './store.ts';
+export {
+  type ReadSpecFolder,
+  type SpecEntryChange,
+  type SpecFolder,
+  type SpecFolderChanges,
+  type SpecFolderInput,
+  type SpecLevel,
+  type SpecPiece,
+  type SpecPieceOptions,
+  type SpecSectionChange,
+  type StaleSpecRead,
+} from './specs.ts';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {

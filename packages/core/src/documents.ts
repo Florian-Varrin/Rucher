@@ -41,7 +41,7 @@ function pathKeys(idOrPath: string, runDirectory?: string): string[] {
   return [...new Set(keys)];
 }
 
-function underRunDirectory(absolute: string, runDirectory: string): string {
+export function underRunDirectory(absolute: string, runDirectory: string): string {
   try {
     const real = realPathStrict(absolute);
     const rest = relative(realPathStrict(runDirectory), real);
