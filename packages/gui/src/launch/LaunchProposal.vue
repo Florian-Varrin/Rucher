@@ -3,11 +3,13 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { AttachmentInput } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
+import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
 import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
+import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
@@ -37,6 +39,7 @@ const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
 const list = ref<HTMLElement | null>(null);
+const outside = clickOutside(() => dialog.value?.close());
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
@@ -84,6 +87,13 @@ const docs = computed(() =>
 const attachedLabels = computed(() =>
   form.attachments.map((attachment) => attachmentKey(attachment)),
 );
+
+function closed(): void {
+  props.launcher.close();
+  // What held the focus before may be gone, as the palette is.
+  const active = document.activeElement;
+  if (active === document.body || dialog.value?.contains(active)) void focusComposer();
+}
 
 async function focusStep(): Promise<void> {
   await nextTick();
@@ -253,10 +263,12 @@ function key(event: KeyboardEvent): void {
     tabindex="-1"
     aria-labelledby="launch-title"
     data-testid="launch-proposal"
-    @close="launcher.close()"
+    @close="closed"
     @dragover="over"
     @drop="drop"
     @keydown="key"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <form v-if="state.session" @submit.prevent="submit">
       <h2 id="launch-title">
@@ -275,6 +287,7 @@ function key(event: KeyboardEvent): void {
           testid="launch-task"
           placeholder="What to launch: the session prepares the proposal"
           :rows="5"
+          cursor-at-end
           @submit="submit"
         />
 

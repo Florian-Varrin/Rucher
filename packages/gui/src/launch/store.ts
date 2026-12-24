@@ -104,6 +104,35 @@ export function createLauncher(): Launcher {
   let client: Client | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
+  // The instructions typed and not sent, per session.
+  const unsent = new Map<string, string>();
+  // The texts changed on a prepared proposal, until it is launched or dismissed.
+  const edits = new Map<string, Partial<Pick<LaunchForm, 'task' | 'mission'>>>();
+  let prepared: { key: string; task: string; mission: string } | null = null;
+  // An answer may come after its window was closed, even after another one opened.
+  let opening = 0;
+  // The open window began on its instruction: a proposal from elsewhere holds someone else's text.
+  let typing = false;
+
+  function keep(): void {
+    if (!state.session) return;
+    if (typing) {
+      if (state.form.task.trim()) unsent.set(state.session, state.form.task);
+      else unsent.delete(state.session);
+    } else if (prepared) {
+      const { task, mission } = state.form;
+      edits.set(prepared.key, {
+        ...(task === prepared.task ? {} : { task }),
+        ...(state.missionEdited && mission !== prepared.mission ? { mission } : {}),
+      });
+    }
+  }
+
+  // A newer text, typed while this one was sent, stays.
+  function forget(session: string, sent: string): void {
+    if (unsent.get(session) === sent) unsent.delete(session);
+    if (typing && state.session === session && state.form.task === sent) state.form.task = '';
+  }
 
   function suggestParamsOf(): MethodParams<'launch.suggest'> | null {
     const session = state.session;
@@ -141,6 +170,10 @@ export function createLauncher(): Launcher {
 
   function begin(session: string, form: LaunchForm): void {
     clearTimeout(timer);
+    keep();
+    opening++;
+    typing = false;
+    prepared = null;
     // In place: views hold the form.
     Object.assign(state.form, emptyForm(), form);
     Object.assign(state, {
@@ -197,20 +230,29 @@ export function createLauncher(): Launcher {
     },
     load,
     async open(session, workspace, preset = {}) {
-      begin(session, { ...emptyForm(), ...preset });
-      state.step = opensProposal(preset) ? 'proposal' : 'request';
+      keep();
+      const task = preset.task || (opensProposal(preset) ? '' : (unsent.get(session) ?? ''));
+      begin(session, { ...emptyForm(), ...preset, task });
+      typing = !opensProposal(preset);
+      // The window holds it now: closing puts it back.
+      if (typing) unsent.delete(session);
+      state.step = typing ? 'request' : 'proposal';
       await load(workspace);
       if (state.form.pick) state.group = groupOf(state.form.pick, state.kinds, state.workflows);
       if (state.step === 'proposal') await suggest();
     },
     async openProposal(session, workspace, proposal) {
       begin(session, formFromProposal(proposal));
+      const { task, mission } = state.form;
+      prepared = { key: `${session}/${proposal.id}`, task, mission };
+      const edited = edits.get(prepared.key);
+      Object.assign(state.form, edited);
       state.step = 'proposal';
       state.proposal = proposal.id;
       state.proposalProblem = proposal.problem;
       state.nameEdited = true;
       state.labelEdited = state.form.label !== '';
-      state.missionEdited = state.form.mission !== '';
+      state.missionEdited = edited?.mission !== undefined || state.form.mission !== '';
       await load(workspace);
       await suggest();
     },
@@ -243,12 +285,14 @@ export function createLauncher(): Launcher {
       const session = state.session;
       const proposal = state.proposal;
       if (!client || !session || proposal === null) return false;
+      const sending = opening;
       try {
         await client.request('launch.dismiss', { session, proposal });
-        state.session = null;
+        edits.delete(`${session}/${proposal}`);
+        if (sending === opening) state.session = null;
         return true;
       } catch (error) {
-        state.error = (error as Error).message;
+        if (sending === opening) state.error = (error as Error).message;
         return false;
       }
     },
@@ -257,6 +301,8 @@ export function createLauncher(): Launcher {
       state.labelEdited = label.trim() !== '';
     },
     close() {
+      keep();
+      opening++;
       clearTimeout(timer);
       asked++;
       state.session = null;
@@ -279,7 +325,9 @@ export function createLauncher(): Launcher {
       const session = state.session;
       if (!client || !session || state.busy) return null;
       clearTimeout(timer);
+      const sending = opening;
       await suggest();
+      if (sending !== opening) return null;
       const suggestion = state.suggestion;
       const problem = problemOf(false);
       if (problem || !suggestion) {
@@ -287,18 +335,22 @@ export function createLauncher(): Launcher {
         return null;
       }
       state.busy = true;
+      const sent = typing ? state.form.task : null;
+      const proposal = state.proposal;
       try {
         const result = await client.request(
           'agent.create',
           createParams(session, state.form, suggestion, state.proposal),
         );
-        state.session = null;
+        if (sent !== null) forget(session, sent);
+        if (proposal !== null) edits.delete(`${session}/${proposal}`);
+        if (sending === opening) state.session = null;
         return result;
       } catch (error) {
-        state.error = (error as Error).message;
+        if (sending === opening) state.error = (error as Error).message;
         return null;
       } finally {
-        state.busy = false;
+        if (sending === opening) state.busy = false;
       }
     },
     async ask() {
@@ -306,15 +358,18 @@ export function createLauncher(): Launcher {
       const params = session && requestParams(session, state.form);
       if (!client || !params || state.busy) return null;
       state.busy = true;
+      const sent = state.form.task;
+      const sending = opening;
       try {
         const { proposal } = await client.request('launch.request', params);
-        state.session = null;
+        forget(session, sent);
+        if (sending === opening) state.session = null;
         return proposal;
       } catch (error) {
-        state.error = (error as Error).message;
+        if (sending === opening) state.error = (error as Error).message;
         return null;
       } finally {
-        state.busy = false;
+        if (sending === opening) state.busy = false;
       }
     },
   };

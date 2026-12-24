@@ -471,15 +471,19 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
     state.armed = null;
   }
 
+  // Back one step, then close.
+  function escape(): void {
+    let before = state.back.pop();
+    while (before !== undefined && before === state.text) before = state.back.pop();
+    if (before === undefined) out.close();
+    else state.text = before;
+  }
+
   function key(event: PaletteKey): void {
     if (event.isComposing) return;
     const row = selected.value;
-    if (event.key === 'Escape') {
-      let before = state.back.pop();
-      while (before !== undefined && before === state.text) before = state.back.pop();
-      if (before === undefined) out.close();
-      else state.text = before;
-    } else if (event.key === 'Enter' && event.repeat) {
+    if (event.key === 'Escape') escape();
+    else if (event.key === 'Enter' && event.repeat) {
       // A held key must neither confirm nor take a second step's first row.
     } else if (event.key === 'ArrowDown') move(1);
     else if (event.key === 'ArrowUp') move(-1);
@@ -498,6 +502,7 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
     selected,
     pick,
     key,
+    escape,
     reset(text: string): void {
       state.back = [];
       state.selected = null;

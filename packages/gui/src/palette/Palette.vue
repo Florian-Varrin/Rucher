@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="Host">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { Registry } from '../shell/actions.ts';
+import { clickOutside } from '../ui/outside.ts';
 import type { GotoRow } from './goto.ts';
 import { createPalette, type Row } from './results.ts';
 import type { FoundSession } from './search.ts';
@@ -32,6 +33,7 @@ const palette = createPalette<Host>(() => props, {
 const field = ref<HTMLInputElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const groups = palette.groups;
+const outside = clickOutside(() => palette.escape());
 const active = computed(() => palette.selected.value?.key);
 const rowId = (key: string) => `palette-row-${key.replace(/\s/g, '-')}`;
 
@@ -60,7 +62,13 @@ const label = (row: Row) =>
 </script>
 
 <template>
-  <div v-if="open" class="backdrop" data-testid="palette" @click.self="emit('close')">
+  <div
+    v-if="open"
+    class="backdrop"
+    data-testid="palette"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
+  >
     <div class="palette" role="dialog" aria-label="Palette" @keydown="palette.key">
       <input
         ref="field"

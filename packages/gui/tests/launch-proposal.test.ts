@@ -153,3 +153,132 @@ test('dismissing a ready proposal removes it, and a direct proposal has no dismi
   expect(await launcher.dismiss()).toBe(true);
   expect(await proposals()).toEqual([]);
 });
+
+const OTHER = 'another-session';
+
+// A server that holds the answer to what is sent until released.
+async function slowLauncher() {
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const request = (async (...[method, params]: Parameters<typeof rpc.request>) => {
+    if (method === 'launch.request' || method === 'agent.create') await held;
+    return rpc.request(method, params);
+  }) as typeof rpc.request;
+  const launcher = createLauncher();
+  launcher.attach({ ...rpc, request });
+  return { launcher, release: () => release() };
+}
+
+test.each([
+  ['the same session', SESSION],
+  ['another session', OTHER],
+])('a late answer leaves the window reopened on %s', async (_, session) => {
+  const { launcher, release } = await slowLauncher();
+  await launcher.open(SESSION, 'shop');
+  launcher.state.form.task = 'Audit the TTLs';
+  const sent = launcher.ask();
+  launcher.close();
+  await launcher.open(session, 'shop');
+  launcher.state.form.task = 'Then the keys';
+  release();
+  expect(await sent).toBeGreaterThan(0);
+  expect([launcher.state.session, launcher.state.form.task]).toEqual([session, 'Then the keys']);
+  launcher.close();
+  await launcher.open(session, 'shop');
+  expect(launcher.state.form.task).toBe('Then the keys');
+});
+
+test('a late answer clears the sent instruction still shown in a reopened window', async () => {
+  const { launcher, release } = await slowLauncher();
+  await launcher.open(SESSION, 'shop');
+  launcher.state.form.task = 'Audit the TTLs';
+  const sent = launcher.ask();
+  launcher.close();
+  await launcher.open(SESSION, 'shop');
+  release();
+  await sent;
+  expect([launcher.state.session, launcher.state.form.task]).toEqual([SESSION, '']);
+});
+
+test('a late launch leaves the window reopened since', async () => {
+  const { launcher, release } = await slowLauncher();
+  await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+  await launcher.direct();
+  const sent = launcher.launch();
+  await vi.waitFor(() => expect(launcher.state.busy).toBe(true));
+  launcher.close();
+  await launcher.open(OTHER, 'shop');
+  release();
+  expect(await sent).not.toBeNull();
+  expect(launcher.state.session).toBe(OTHER);
+});
+
+test.each(['launch', 'dismiss'] as const)(
+  'the texts changed on a proposal are kept until %s',
+  async (end) => {
+    const [client, server] = memoryTransportPair();
+    serveMock(server, undefined, 1);
+    const rpc = createClient(client);
+    await handshake(rpc, { name: 'test' });
+    const launcher = createLauncher();
+    launcher.attach(rpc);
+    await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+    const id = await launcher.ask();
+    const ready = async () =>
+      (await rpc.request('state.snapshot', {})).workspaces
+        .flatMap((workspace) => workspace.sessions)
+        .find((view) => view.id === SESSION)!.proposals[0];
+    await vi.waitFor(async () => expect((await ready())?.status).toBe('ready'));
+    const proposal = (await ready())!;
+    expect(proposal.id).toBe(id);
+    const reopen = () => launcher.openProposal(SESSION, 'shop', proposal);
+
+    await reopen();
+    const prepared = [launcher.state.form.task, launcher.state.form.mission];
+    launcher.setTask('Audit the TTLs and the keys');
+    launcher.setMission('Only read');
+    launcher.close();
+    await reopen();
+    expect([launcher.state.form.task, launcher.state.form.mission]).toEqual([
+      'Audit the TTLs and the keys',
+      'Only read',
+    ]);
+
+    if (end === 'launch') expect(await launcher.launch()).not.toBeNull();
+    else expect(await launcher.dismiss()).toBe(true);
+    await reopen();
+    expect([launcher.state.form.task, launcher.state.form.mission]).toEqual(prepared);
+  },
+);
+
+test.each(['ask', 'launch'] as const)(
+  'a kept instruction edited and then sent by %s is cleared',
+  async (end) => {
+    const [client, server] = memoryTransportPair();
+    serveMock(server, undefined, 1);
+    const rpc = createClient(client);
+    await handshake(rpc, { name: 'test' });
+    const launcher = createLauncher();
+    launcher.attach(rpc);
+    const reopen = () => launcher.open(SESSION, 'shop', { pick: 'research' });
+
+    await reopen();
+    launcher.state.form.task = 'old draft';
+    launcher.close();
+    await reopen();
+    expect(launcher.state.form.task).toBe('old draft');
+    launcher.state.form.task = 'old draft, finished';
+    if (end === 'ask') {
+      expect(await launcher.ask()).toBeGreaterThan(0);
+    } else {
+      await launcher.direct();
+      expect(await launcher.launch()).not.toBeNull();
+    }
+    await reopen();
+    expect(launcher.state.form.task).toBe('');
+  },
+);
