@@ -680,7 +680,7 @@ test('a denial with a reason is delivered, whatever its agent does next', async 
   });
 });
 
-test('a proposal keeps a job that closed since, and no new one may name it', async () => {
+test('a closed job is kept by its proposals, and may be named by a new one', async () => {
   const booted = await boot();
   const { client, id, launch, handIn, reply, find } = booted;
   await launch('first', 'research');
@@ -704,9 +704,9 @@ test('a proposal keeps a job that closed since, and no new one may name it', asy
   await handIn('first', '## For the main\n\nDone.\n');
   await client.request('agent.close', { session: id, agent: 'first' });
 
-  await expect(propose('late')).rejects.toThrow(/No open job/);
+  await propose('late');
   await expect(
-    client.request('agent.create', { session: id, proposal: second, job }),
+    client.request('agent.create', { session: id, proposal: second, job: job + 100 }),
   ).rejects.toMatchObject({ data: { code: 'JOB_NOT_FOUND' } });
   const item = await find((entry) => entry.id === `proposal:${second}`);
   await reply(item.id, { option: 'launch' });

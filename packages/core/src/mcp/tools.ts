@@ -132,7 +132,7 @@ const launchFields = {
     .union([z.number().int(), z.string().min(1)])
     .optional()
     .describe(
-      "An open job's number or name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
+      "A job number or open name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
     ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),

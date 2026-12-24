@@ -81,8 +81,8 @@ function checkProposal(
   );
   const found = [...problems, ...suggestion.problems];
   const number = jobNumber(fields.job);
-  if (number !== undefined && !carnet.jobs.list(session, 'open').some((job) => job.id === number)) {
-    found.push(`No open job ${number} in this session`);
+  if (number !== undefined && !carnet.jobs.list(session).some((job) => job.id === number)) {
+    found.push(`No job ${number} in this session`);
   }
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
     found.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);
