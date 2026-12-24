@@ -62,7 +62,8 @@ export function findingNote(location: string | null, fix: string | null): string
   return [location, fix && `Proposed fix: ${fix}`].filter(Boolean).join('\n') || null;
 }
 
-export function handedTitle(who: string, type: HandedType): string {
+export function handedTitle(who: string, type: HandedType, resumes = false): string {
+  if (resumes) return `${who} has answers to work on`;
   switch (type) {
     case 'plan':
       return `${who} finished its plan`;

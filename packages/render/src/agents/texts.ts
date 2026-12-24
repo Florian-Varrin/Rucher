@@ -11,6 +11,7 @@ import {
   type Question,
   recommendedRoute,
   type WorkflowRun,
+  outdatedByAnswers,
 } from '@rucher/carnet';
 import { EMOJI } from '../status/symbols.ts';
 import { formatFinding, underDiscussionText } from './items.ts';
@@ -258,6 +259,9 @@ export function answerText(result: AnswerTextInput): string {
         ? `answered ${answered}${put} · ${open} of ${total} open`
         : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
     );
+    if (!open && status && outdatedByAnswers(agent)) {
+      lines.splice(1, 0, `resume ${agent.name} with the answers before applying it`);
+    }
   }
   return lines.join('\n');
 }

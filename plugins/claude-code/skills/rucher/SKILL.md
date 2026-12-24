@@ -49,7 +49,7 @@ An agent can continue under another kind (research into plan or implement, a val
 ## When an agent finishes
 
 - `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
-- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓ (👀 close when its worktree holds nothing to apply, resume when it asked first and has its answers), review 👀 triage, free from what it declares.
+- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓ (👀 close when its worktree holds nothing to apply, resume when it asked first and has its answers, or when an answer is not what its changes were built on), review 👀 triage, free from what it declares.
 - An agent its environment stops (a service down, a missing dependency, a tool failing) ends with `agent_done` `blocked: { on: 'environment', cause, tried }` instead of working around it, and waits 🚧 blocked with its cause. Once the human fixed the environment, `agent_step answered` puts it back to running, and `SendMessage` resumes it.
 - `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
 - Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.

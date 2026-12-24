@@ -1,6 +1,6 @@
 # apply
 
-The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers.
+The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers. An implement agent with changes leads with Resume too, Apply right below it, when one of those answers is not its recommendation (case, outer spaces and a final `(Recommended)` aside): its work does not follow that answer. In a workflow run, the run's own step is the one right below Resume. Once committed, the answers no longer count.
 
 <!-- next:ask -->
 

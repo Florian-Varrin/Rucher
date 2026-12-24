@@ -4,6 +4,8 @@ An agent continues as another kind. In a [server session](../server.md) it stays
 
 A new agent of a read-only kind takes over the old agent's sandbox; of a worktree kind, the sandbox files don't survive: the old agent closes and its sandbox is removed.
 
+When the plan has several steps, the promotion to implement reads "Implement the whole plan with one agent".
+
 <!-- next:option -->
 
 - **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with `kind: {{kind}}`.

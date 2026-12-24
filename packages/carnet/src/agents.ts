@@ -170,6 +170,9 @@ export interface Agent {
   nothingToApply: boolean;
   // Every question is answered, one at least since it ended: it has not read the answers.
   answered: boolean;
+  // One of those answers is not the recommendation it was asked with.
+  answerDiffers: boolean;
+  committed: boolean;
   job: number | null;
 }
 
@@ -266,7 +269,24 @@ export interface AgentRow {
   deferred: number;
   nothing_to_apply: number;
   answered?: number;
+  answers_since_end?: string;
+  committed?: number;
   job: number | null;
+}
+
+function comparable(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/\(recommended\)$/, '')
+    .trim();
+}
+
+function differs(answers: string | undefined): boolean {
+  const pairs = JSON.parse(answers ?? '[]') as [string, string][];
+  return pairs.some(
+    ([recommendation, answer]) => comparable(answer) !== comparable(recommendation),
+  );
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -310,6 +330,8 @@ export function toAgent(row: AgentRow): Agent {
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
     answered: row.answered === 1,
+    answerDiffers: differs(row.answers_since_end),
+    committed: row.committed === 1,
     job: row.job === null ? null : Number(row.job),
   };
 }
@@ -405,7 +427,12 @@ const AGENT_COLUMNS = `agents.*, (
     EXISTS (SELECT 1 FROM agent_questions
       WHERE agent_id = agents.id AND answered_at >= agents.done_at)
     AND NOT EXISTS (SELECT 1 FROM agent_questions WHERE agent_id = agents.id AND answer IS NULL)
-  ) AS answered`;
+  ) AS answered, (
+    SELECT json_group_array(json_array(recommendation, answer)) FROM agent_questions
+    WHERE agent_id = agents.id AND answered_at >= agents.done_at
+  ) AS answers_since_end, EXISTS (
+    SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed'
+  ) AS committed`;
 
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
 export const AGENT_BY_NAME_SQL = `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? AND name = ?

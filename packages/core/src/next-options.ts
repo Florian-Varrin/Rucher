@@ -1,8 +1,8 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
-import { type Agent, resumesWithAnswers } from '@rucher/carnet';
-import { optionLabel, type OptionLabelInput } from '@rucher/render';
+import { type Agent, outdatedByAnswers, resumesWithAnswers } from '@rucher/carnet';
+import { optionLabel, type OptionLabelInput, runThen } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-import { nextThen } from './next-steps.ts';
+import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
 import { heldBy, type RunStep, runStepOf } from './workflow-steps.ts';
 
 function option(
@@ -28,13 +28,24 @@ function laterOptions(
   ];
 }
 
-function thenOptions(agent: Agent, step: RunStep | undefined, text: string): NextOptionData[] {
+function thenOptions(
+  agent: Agent,
+  step: RunStep | undefined,
+  text: string,
+  planSteps: number,
+): NextOptionData[] {
   const parsed = parseThen(text);
   switch (parsed?.primitive) {
     case 'inject':
       return [option('inject'), option('summarize')];
     case 'promote':
-      return [option('promote', { kind: parsed.kind }, { kind: parsed.kind! })];
+      return [
+        option(
+          'promote',
+          { kind: parsed.kind, wholePlan: isWholePlan(parsed.kind, planSteps) },
+          { kind: parsed.kind! },
+        ),
+      ];
     case 'spawn': {
       const run = step?.current && step.transition === text ? step.run.id : undefined;
       return [
@@ -132,9 +143,17 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
     return recommendFirst([...lead, option('triage'), ...laterOptions(carnet, session, agent)]);
   }
   const held = heldBy(carnet, session, agent.name) !== undefined;
-  const steps = nextThen(carnet, session, agent).flatMap((text) => thenOptions(agent, step, text));
+  const { planSteps } = thenContext(carnet, session, agent, step);
+  const then = nextThen(carnet, session, agent);
+  const steps = then.flatMap((text) => thenOptions(agent, step, text, planSteps));
   if (agent.status === 'apply' && !held && !steps.some((item) => item.type === 'apply')) {
     steps.unshift(option('apply'));
+  }
+  // Apply stays right below the resume that goes first, or below the workflow's own step.
+  const apply = steps.findIndex((item) => item.type === 'apply');
+  if (apply > 0 && outdatedByAnswers(agent)) {
+    const inRun = !!step?.current && !!runThen(step).first?.includes(then[0]!);
+    steps.splice(inRun ? 1 : 0, 0, ...steps.splice(apply, 1));
   }
   const options = [...lead, ...steps];
   if (!options.some((item) => item.type === 'close')) options.push(option('close'));
