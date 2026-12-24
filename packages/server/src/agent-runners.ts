@@ -33,9 +33,12 @@ import {
 import {
   type CompactionState,
   type Emit,
+  endProgress,
   forwardCompaction,
+  forwardProgress,
   forwardStream,
   gaugeView,
+  type ProgressState,
   harnessPermissionMode,
   type Permissions,
   setCompacting,
@@ -49,7 +52,7 @@ const STOPPED_BY_CLOSE = 'stopped: session closed';
 const NOTE_LIMIT = 60;
 const GAUGE_READ_MS = 30_000;
 
-interface AgentLive extends CompactionState {
+interface AgentLive extends CompactionState, ProgressState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -990,6 +993,7 @@ export class AgentRunners {
 
   private release(live: AgentLive): void {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
+    endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, live.name, false);
     this.options.outbox.stopped({ session: live.session, agent: live.name });
     if (live.unsent) this.forgetConversation(live);
@@ -1137,6 +1141,9 @@ export class AgentRunners {
               this.threads.get(live.id),
             );
             break;
+          case 'progress':
+            forwardProgress(emit, live, live.session, live.name, event, this.threads.get(live.id));
+            break;
           case 'run':
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
               log(
@@ -1159,6 +1166,7 @@ export class AgentRunners {
               this.noteTold(carnet, live);
             }
             const conversation = { session: live.session, agent: live.name };
+            endProgress(emit, live);
             setCompacting(emit, live, live.session, live.name, false);
             this.options.outbox.turnEnded(conversation);
             if (this.options.outbox.waits(conversation)) live.goesOn = true;

@@ -1,4 +1,7 @@
 {"jsonrpc": "2.0", "method": "chat.reasoning", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "text": "The cache needs a client first.", "durationMs": 1200}}
+{"jsonrpc": "2.0", "method": "chat.progress", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "doing": "thinking"}}
+{"jsonrpc": "2.0", "method": "chat.progress", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "agent": "redis-client", "thread": 3, "doing": "call", "category": "edit"}}
+{"jsonrpc": "2.0", "method": "chat.progress", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "doing": null}}
 {"jsonrpc": "2.0", "method": "chat.delta", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "text": "Done"}}
 {"jsonrpc": "2.0", "method": "chat.message", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "role": "assistant", "text": "Done: client in src/cache.ts."}}
 {"jsonrpc": "2.0", "method": "chat.tool", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "id": "t1", "name": "Write", "status": "done", "line": "writes `src/cache.ts`", "category": "edit", "target": "src/cache.ts", "raw": {"file_path": "src/cache.ts"}}}

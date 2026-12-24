@@ -14,6 +14,7 @@ import {
   SessionKindSchema,
   SessionSummarySchema,
   StatusViewSchema,
+  ToolCategorySchema,
 } from './state.ts';
 
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
@@ -481,6 +482,14 @@ export const ChatReasoningEventSchema = z.object({
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
+export const PROGRESS = ['thinking', 'writing', 'call'] as const;
+// What the model has begun to write; `null` once that ends. `category` comes with a `call`.
+export const ChatProgressEventSchema = z.object({
+  ...fromChat,
+  doing: z.enum(PROGRESS).nullable(),
+  category: ToolCategorySchema.optional(),
+});
+export type ChatProgressEvent = z.infer<typeof ChatProgressEventSchema>;
 export const ChatToolEventSchema = z.object({
   ...fromChat,
   ...ToolCallSchema.omit({ error: true }).shape,

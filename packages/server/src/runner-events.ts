@@ -275,6 +275,30 @@ export interface CompactionState {
   compacting?: boolean;
 }
 
+export interface ProgressState {
+  // Whose progress clients still show.
+  writing?: { session: string; agent?: string; thread?: number };
+}
+
+export function endProgress(emit: Emit, live: ProgressState): void {
+  if (!live.writing) return;
+  emit('chat.progress', { ...live.writing, doing: null });
+  delete live.writing;
+}
+
+export function forwardProgress(
+  emit: Emit,
+  live: ProgressState,
+  session: string,
+  agent: string | undefined,
+  { type: _type, ...progress }: Extract<RunnerEvent, { type: 'progress' }>,
+  thread?: number,
+): void {
+  if (progress.doing === null) return endProgress(emit, live);
+  live.writing = { ...from(session, agent), ...(thread === undefined ? {} : { thread }) };
+  emit('chat.progress', { ...live.writing, ...progress });
+}
+
 /** Records whether a runner compacts, and tells clients when that changes. */
 export function setCompacting(
   emit: Emit,

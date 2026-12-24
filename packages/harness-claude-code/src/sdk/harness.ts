@@ -38,7 +38,7 @@ import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
 import { ModelCatalogue } from './models.ts';
-import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -401,6 +401,26 @@ export function sessionOptions(
   };
 }
 
+type Progress = Extract<RunnerEvent, { type: 'progress' }>;
+type StreamedBlock = Extract<
+  Extract<SDKMessage, { type: 'stream_event' }>['event'],
+  { type: 'content_block_start' }
+>['content_block'];
+
+function progressOf(block: StreamedBlock): Progress | undefined {
+  switch (block.type) {
+    case 'thinking':
+    case 'redacted_thinking':
+      return { type: 'progress', doing: 'thinking' };
+    case 'text':
+      return { type: 'progress', doing: 'writing' };
+    case 'tool_use':
+      return { type: 'progress', doing: 'call', category: categoryOf(block.name) };
+    default:
+      return undefined;
+  }
+}
+
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
 // so a client joins the streamed text to the message it becomes. A thinking block is timed on the
 // stream, since the assistant message that carries it has no duration.
@@ -411,18 +431,35 @@ export function createTranslator(
   const thoughts: number[] = [];
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
+  let writing = false;
+  const written = (): RunnerEvent[] => {
+    if (!writing) return [];
+    writing = false;
+    return [{ type: 'progress', doing: null }];
+  };
   return (message) => {
     switch (message.type) {
       case 'stream_event': {
         if (message.parent_tool_use_id) return [];
         const event = message.event;
-        if (event.type === 'message_start') streaming = event.message.id;
-        if (event.type === 'content_block_start' && event.content_block.type === 'thinking') {
-          thinkingSince = now();
+        if (event.type === 'message_start') {
+          streaming = event.message.id;
+          // A retried call leaves its block unfinished.
+          return written();
         }
-        if (event.type === 'content_block_stop' && thinkingSince !== undefined) {
-          thoughts.push(now() - thinkingSince);
-          thinkingSince = undefined;
+        if (event.type === 'content_block_start') {
+          if (event.content_block.type === 'thinking') thinkingSince = now();
+          const progress = progressOf(event.content_block);
+          if (!progress) return [];
+          writing = true;
+          return [progress];
+        }
+        if (event.type === 'content_block_stop') {
+          if (thinkingSince !== undefined) {
+            thoughts.push(now() - thinkingSince);
+            thinkingSince = undefined;
+          }
+          return written();
         }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
@@ -482,6 +519,7 @@ export function createTranslator(
         return events;
       }
       case 'system':
+        if (message.subtype === 'api_retry') return written();
         if (message.subtype === 'init') {
           return [
             {
@@ -519,6 +557,7 @@ export function createTranslator(
         return [];
       case 'result':
         streaming = undefined;
+        writing = false;
         thinkingSince = undefined;
         thoughts.length = 0;
         return [

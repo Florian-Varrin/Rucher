@@ -7,6 +7,7 @@ import {
   ChatCompactingEventSchema,
   ChatDeltaEventSchema,
   ChatMessageEventSchema,
+  ChatProgressEventSchema,
   ChatQueuedEventSchema,
   ChatReasoningEventSchema,
   ChatToolEventSchema,
@@ -38,6 +39,7 @@ export const EVENTS = {
   attention: finalEvent(AttentionEventSchema),
 
   'chat.delta': finalEvent(ChatDeltaEventSchema),
+  'chat.progress': finalEvent(ChatProgressEventSchema),
   'chat.message': finalEvent(ChatMessageEventSchema),
   'chat.queued': finalEvent(ChatQueuedEventSchema),
   'chat.withdrawn': finalEvent(ChatWithdrawnEventSchema),

@@ -575,6 +575,8 @@ test('the translator keys streamed text and its message by the API message id', 
   const translate = createTranslator(() => (clock += 700));
   const events = recorded.flatMap((message) => translate(message as never));
   expect(events).toEqual([
+    { type: 'progress', doing: 'thinking' },
+    { type: 'progress', doing: null },
     { type: 'delta', messageId: 'msg_1', text: 'Po' },
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
     { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
@@ -608,6 +610,47 @@ test('the translator keys streamed text and its message by the API message id', 
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
   ]);
+});
+
+const streamed = (event: object, parent: string | null = null) =>
+  ({ type: 'stream_event', parent_tool_use_id: parent, uuid: 'u', event }) as never;
+const opens = (block: object, parent: string | null = null) =>
+  streamed({ type: 'content_block_start', index: 0, content_block: block }, parent);
+const closes = (parent: string | null = null) =>
+  streamed({ type: 'content_block_stop', index: 0 }, parent);
+
+test('the translator says when a thought, a text or a call begins and ends', () => {
+  const translate = createTranslator();
+  const block = (content: object) => [...translate(opens(content)), ...translate(closes())];
+  const around = (doing: string, category?: string) => [
+    { type: 'progress', doing, ...(category ? { category } : {}) },
+    { type: 'progress', doing: null },
+  ];
+  expect(block({ type: 'thinking', thinking: '' })).toEqual(around('thinking'));
+  expect(block({ type: 'redacted_thinking', data: 'x' })).toEqual(around('thinking'));
+  expect(block({ type: 'text', text: '' })).toEqual(around('writing'));
+  expect(block({ type: 'tool_use', id: 't1', name: 'Edit', input: {} })).toEqual(
+    around('call', 'edit'),
+  );
+  expect(block({ type: 'tool_use', id: 't2', name: 'mcp__db__query', input: {} })).toEqual(
+    around('call', 'other'),
+  );
+  expect(block({ type: 'server_tool_use', id: 's1', name: 'web_search', input: {} })).toEqual([]);
+});
+
+test('a subagent block is left out, and a retried call ends the block it cut', () => {
+  const translate = createTranslator();
+  const starts = streamed({ type: 'message_start', message: { id: 'msg_1' } });
+  expect(translate(opens({ type: 'text', text: '' }, 't9'))).toEqual([]);
+  expect(translate(starts)).toEqual([]);
+  translate(opens({ type: 'text', text: '' }));
+  expect(translate(closes('t9'))).toEqual([]);
+  expect(translate(starts)).toEqual([{ type: 'progress', doing: null }]);
+  expect(translate(closes())).toEqual([]);
+  translate(opens({ type: 'thinking', thinking: '' }));
+  const retry = { type: 'system', subtype: 'api_retry', retry_delay_ms: 1000 } as never;
+  expect(translate(retry)).toEqual([{ type: 'progress', doing: null }]);
+  expect(translate(retry)).toEqual([]);
 });
 
 test('the init message names the model the runner runs', () => {

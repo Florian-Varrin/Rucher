@@ -1312,6 +1312,42 @@ test('a turn that waits on a message taken back ends with it', async () => {
   expect(runners.map((item) => item.activity)).toEqual(['idle']);
 });
 
+test('what the model writes is told for the main and an agent, and ends with the turn', async () => {
+  const { client, main, agent } = await compactions('typed');
+  const events: { name: string }[] = [];
+  client.on('chat.progress', ({ session: _session, agent: name = 'main', ...progress }) =>
+    events.push({ name, ...progress }),
+  );
+  main.report({ type: 'progress', doing: 'thinking' });
+  main.report({ type: 'progress', doing: null });
+  main.report({ type: 'progress', doing: null });
+  agent.report({ type: 'progress', doing: 'call', category: 'run' });
+  agent.report({ type: 'turn-end', reason: 'failed' });
+  main.report({ type: 'progress', doing: 'writing' });
+  main.report({ type: 'turn-end', reason: 'interrupted' });
+  await vi.waitFor(() => expect(events).toHaveLength(6));
+  expect(events.filter((event) => event.name === 'main')).toEqual([
+    { name: 'main', doing: 'thinking' },
+    { name: 'main', doing: null },
+    { name: 'main', doing: 'writing' },
+    { name: 'main', doing: null },
+  ]);
+  expect(events.filter((event) => event.name === 'look')).toEqual([
+    { name: 'look', doing: 'call', category: 'run' },
+    { name: 'look', doing: null },
+  ]);
+});
+
+test('a runner that stops mid-block ends what it was writing', async () => {
+  const { client, session, main } = await compactions('halted');
+  const events: unknown[] = [];
+  client.on('chat.progress', (event) => events.push(event.doing));
+  main.report({ type: 'progress', doing: 'writing' });
+  await vi.waitFor(() => expect(events).toEqual(['writing']));
+  await client.request('session.close', { session: session.id });
+  await vi.waitFor(() => expect(events).toEqual(['writing', null]));
+});
+
 // A server session with an agent at work, and what clients hear of its compactions.
 async function compactions(name: string) {
   const { server, harness } = await boot();

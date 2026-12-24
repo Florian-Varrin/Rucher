@@ -68,9 +68,12 @@ import { harnessInfo } from './harness-info.ts';
 import {
   type CompactionState,
   type Emit,
+  endProgress,
   forwardCompaction,
+  forwardProgress,
   forwardStream,
   gaugeView,
+  type ProgressState,
   harnessPermissionMode,
   Permissions,
   setCompacting,
@@ -91,7 +94,7 @@ interface SendOptions {
   server?: { label: string } | undefined;
 }
 
-interface Live extends CompactionState {
+interface Live extends CompactionState, ProgressState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -723,6 +726,9 @@ export class Runners {
             }
             forwardCompaction(emit, live, session, undefined, event);
             break;
+          case 'progress':
+            forwardProgress(emit, live, session, undefined, event);
+            break;
           case 'run':
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
               this.options.log(
@@ -756,6 +762,7 @@ export class Runners {
             if (event.reason !== 'done') live.hooked = [];
             await live.reconciled;
             live.conversed = true;
+            endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
             this.outbox.turnEnded({ session });
             if (!live.closing) await this.afterTurn(carnet, live, event.reason);
@@ -945,6 +952,7 @@ export class Runners {
 
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
+    endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
     this.outbox.stopped({ session: live.session });
     for (const id of live.queue.contexts.keys()) {
