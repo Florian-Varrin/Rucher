@@ -27,6 +27,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## Agents and reports
 
 - **Releasing an agent's sandbox erases its path from Carnet** (`releaseSandbox`, `core/src/carnet.ts`), the only way to locate that agent's conversation, which Claude Code files under its cwd: read the transcript paths (`purgeTranscripts`) before a release.
+- **A promoted agent resumes from another directory than the one its conversation is filed under** (run directory or sandbox, then worktree). Claude Code finds a session id across projects from 2.1.223; before, only in the current project and its git worktrees (session docs, checked 2026-12, not run live). Rucher's floor is above it, but an older binary only warns at start.
 - **A name lookup returns the open agent, else the latest closed one**: closed agents keep their history under a reused name, so every write goes by agent id.
 - **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole (`findGitTrees` in `@rucher/system`) and run `git worktree repair` from the new path.
 - **Reference paths are stored in the run directory's own form** (`reference_docs.path`, `references.ts`). A real path under that directory is mapped back to it. The rename also rewrites `realpath` of the old run directory when that differs, so a row stored before the mapping, or resolved from a physical cwd, still moves.
@@ -35,7 +36,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Forks ignore a model override** and always run on the session's model; a per-launch model only applies to cold agents.
 - **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
 - **Subagents share the main's working directory**: a cold implement agent reaches its worktree by absolute paths and `cd <worktree> &&`, as a fork does; the guard checks writes against the agent's worktree, not the cwd.
-- **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
+- **A fork's Write outside its scratchpad opens a permission prompt unless an allow rule covers the folder.** With an `Edit(//<absolute folder>/**)` rule, forks and cold agents write there, report files included (live, Claude Code 2.1.357, permission mode `default`, 2026-12-23). Terminal agents' reports are still written in the scratchpad and copied by `agent_done`.
 - **The `git commit` guard judges the command, not the repo**: it also blocks a commit in a throwaway repo. Make test repos with `git clone` of an existing one, or give a brief that needs no commit.
 - **A flag kept on the agent row across a server restart** (`deferred`) is cleared on every other path: close, `closeSession`, `stopRunningAgents` with any other note.
 - **A reboot clears `/tmp`**, scratchpads and any worktree there: Rucher puts agent worktrees under `<run directory>/worktrees/<session>/`, never in `/tmp`.
@@ -47,6 +48,11 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
+- **A subagent's compaction fires that SessionStart too**, with its `agent_id` and `agent_type`; `session_id` and `transcript_path` stay the main's, so `agent_id` is the only safe test. `PreCompact` and `PostCompact` carry the same identity (live, Claude Code 2.1.357, 2026-12-23).
+- **Each subagent compaction also fires a `SubagentStop`** with an unknown `agent_id`, an empty `agent_type` and the summary as last message: never count, pair or end an agent on it (same check).
+- **A terminal compaction can be recorded long after it happened**: `PostToolUse` only reads the transcript's tail, `SubagentStop` the whole file. Order events by the boundary's `timestamp` (`at` in the `compacted` payload), not by the row's id.
+- **A hook payload's `context_window.context_window_size` is the model's window**, not the auto-compact one: 1M under a 100k `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (live, Claude Code 2.1.357, 2026-12-23).
+- **The auto-compact window is saved per model**: `/autocompact` writes `modelSettings.<canonical name>.autoCompactWindow` (a number or `auto`). Across settings files the highest one setting either that or the top-level `autoCompactWindow` decides ([settings reference](https://code.claude.com/docs/en/settings-reference.md#modelsettings), read 2026-12-24).
 - **Claude Code writes a transcript only at the first message**: a session closed before it has a Carnet row but nothing to resume.
 - **Continuing a conversation under a new id** writes `continued-in` in the old transcript and `derived-from` in the new; Carnet merges the parent into the new id.
 - **PreToolUse cannot tell the main agent from a subagent by matcher**; inside subagents the payload carries `agent_id` and `agent_type`, which find the Carnet agent through `host_agent_id`.
@@ -126,7 +132,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Tauri async commands run concurrently**, and concurrent invokes may reach Rust out of order: relay sends go through one queue (`platform/tauri.ts`) to keep the line order.
 - **`tokio::fs::File::write_all` returning does not mean the data is in the file**: `flush()` before handing the file to another process, or it may read it empty.
 - **`<dialog>.showModal()` does not focus a disabled button**: refocus the recommended choice once the busy flag clears.
-- **Ctrl+X in a text field is the OS cut**: a chord on it swallows the cut, so the composer's Ctrl+X Ctrl+E starts only with nothing selected (`chat/Composer.vue`); editor chords need a key the text field does not use. In vim's normal mode Ctrl+X is vim's decrement, so the chord only works in insert mode.
+- **`@click.self` on a dialog or a backdrop also fires when a press inside is released outside**, and the reverse: a click goes to the element holding both ends. Check where the button was pressed and where it was released (`gui/src/ui/outside.ts`).
+- **Ctrl+X in a text field is the OS cut**: a chord on it swallows the cut, so editor chords need a key the text field does not use. In vim, Ctrl+X is the decrement: over a selection the composer keeps the cut (`chat/Composer.vue`).
 - **The vim plugin sees keys before CodeMirror's keymaps**: a key the composer must decide on in every mode (Esc) goes in a `Prec.highest` DOM handler, ahead of `vim()` (`chat/Composer.vue`). The composer is a contenteditable `div`, not a `textarea`: code that recognizes a text field by tag name misses it.
 - **codemirror-vim hides the native selection and draws nothing itself**: `vim()` makes `::selection` transparent and relies on `drawSelection()` for the selection layer, which a hand-built extension list lacks, so `v`/`V`/Ctrl+V selected invisibly (`chat/Composer.vue` adds `drawSelection()` and styles `.cm-selectionBackground`, with a selector as specific as the base theme's `.cm-focused > .cm-scroller > .cm-selectionLayer` one, which wins otherwise). Blockwise visual also needs `EditorState.allowMultipleSelections`, or the state collapses its ranges to one line.
 

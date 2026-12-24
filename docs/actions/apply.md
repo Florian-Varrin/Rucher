@@ -1,6 +1,6 @@
 # apply
 
-The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers.
+The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers. An implement agent with changes leads with Resume too, Apply right below it, when one of those answers is not its recommendation (case, outer spaces and a final `(Recommended)` aside): its work does not follow that answer. In a workflow run, the run's own step is the one right below Resume. Once committed, the answers no longer count.
 
 <!-- next:ask -->
 
@@ -30,7 +30,7 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
 3. Run typecheck and tests in the main repo, and audit the comments.
 4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on the user". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then `SendMessage` the fork the new base: it rebases and finishes again.
 
@@ -42,7 +42,7 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
 3. Run typecheck and tests in the main repo, and audit the comments.
 4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on the user". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, then `agent_step answered` with `next: running` and the conflict and the new base as `note`: the server sends the note to the agent, which rebases and finishes again.
 

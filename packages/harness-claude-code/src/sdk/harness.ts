@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID, type UUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CanUseTool,
@@ -17,6 +17,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
   type SlashCommand,
+  type ModelInfo as SdkModel,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
@@ -26,7 +27,6 @@ import type {
   Harness,
   HarnessCommand,
   LiveUsage,
-  ModelInfo,
   PermissionCause,
   Runner,
   RunnerEvent,
@@ -37,7 +37,8 @@ import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
-import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { ModelCatalogue } from './models.ts';
+import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -99,9 +100,7 @@ export interface ClaudeCodeHarnessOptions {
   writeFence?: boolean;
 }
 
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-const CAPABILITIES: Capabilities = {
+const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   fork: true,
   resume: true,
   steer: 'full',
@@ -118,19 +117,23 @@ const CAPABILITIES: Capabilities = {
   reasoning: true,
   delivery: true,
   setCompactAt: true,
-  effort: () => EFFORTS,
 };
 
 const READ_TIMEOUT_MS = 2000;
+// The catalogue is read from a process started for it.
+const CATALOGUE_TIMEOUT_MS = 15_000;
 
 // `/clear` starts another conversation, which the session would not follow.
 const CLEAR_COMMANDS = ['clear', 'reset', 'new'];
 
 // Undefined when the harness does not answer in time or fails: such a read is informative.
-async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
+async function readInTime<T>(
+  read: () => Promise<T>,
+  limit = READ_TIMEOUT_MS,
+): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<undefined>((resolve) => {
-    timer = setTimeout(resolve, READ_TIMEOUT_MS, undefined);
+    timer = setTimeout(resolve, limit, undefined);
   });
   try {
     return await Promise.race([read(), timeout]);
@@ -325,7 +328,8 @@ export function sessionOptions(
     return verdict === undefined ? {} : deny(verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'SessionStart') return {};
+    // A subagent's start or compaction is not the conversation's.
+    if (input.hook_event_name !== 'SessionStart' || input.agent_id !== undefined) return {};
     const context = harness.hooks.sessionStart(session, input.source, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }
@@ -333,6 +337,8 @@ export function sessionOptions(
   };
   const postToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {};
+    // An agent's subagent must not take what is meant for the agent.
+    if (agent !== undefined && input.agent_id !== undefined) return {};
     const context = harness.hooks.postToolUse(session, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
@@ -395,6 +401,26 @@ export function sessionOptions(
   };
 }
 
+type Progress = Extract<RunnerEvent, { type: 'progress' }>;
+type StreamedBlock = Extract<
+  Extract<SDKMessage, { type: 'stream_event' }>['event'],
+  { type: 'content_block_start' }
+>['content_block'];
+
+function progressOf(block: StreamedBlock): Progress | undefined {
+  switch (block.type) {
+    case 'thinking':
+    case 'redacted_thinking':
+      return { type: 'progress', doing: 'thinking' };
+    case 'text':
+      return { type: 'progress', doing: 'writing' };
+    case 'tool_use':
+      return { type: 'progress', doing: 'call', category: categoryOf(block.name) };
+    default:
+      return undefined;
+  }
+}
+
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
 // so a client joins the streamed text to the message it becomes. A thinking block is timed on the
 // stream, since the assistant message that carries it has no duration.
@@ -405,18 +431,35 @@ export function createTranslator(
   const thoughts: number[] = [];
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
+  let writing = false;
+  const written = (): RunnerEvent[] => {
+    if (!writing) return [];
+    writing = false;
+    return [{ type: 'progress', doing: null }];
+  };
   return (message) => {
     switch (message.type) {
       case 'stream_event': {
         if (message.parent_tool_use_id) return [];
         const event = message.event;
-        if (event.type === 'message_start') streaming = event.message.id;
-        if (event.type === 'content_block_start' && event.content_block.type === 'thinking') {
-          thinkingSince = now();
+        if (event.type === 'message_start') {
+          streaming = event.message.id;
+          // A retried call leaves its block unfinished.
+          return written();
         }
-        if (event.type === 'content_block_stop' && thinkingSince !== undefined) {
-          thoughts.push(now() - thinkingSince);
-          thinkingSince = undefined;
+        if (event.type === 'content_block_start') {
+          if (event.content_block.type === 'thinking') thinkingSince = now();
+          const progress = progressOf(event.content_block);
+          if (!progress) return [];
+          writing = true;
+          return [progress];
+        }
+        if (event.type === 'content_block_stop') {
+          if (thinkingSince !== undefined) {
+            thoughts.push(now() - thinkingSince);
+            thinkingSince = undefined;
+          }
+          return written();
         }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
@@ -476,6 +519,7 @@ export function createTranslator(
         return events;
       }
       case 'system':
+        if (message.subtype === 'api_retry') return written();
         if (message.subtype === 'init') {
           return [
             {
@@ -513,6 +557,7 @@ export function createTranslator(
         return [];
       case 'result':
         streaming = undefined;
+        writing = false;
         thinkingSince = undefined;
         thoughts.length = 0;
         return [
@@ -656,7 +701,12 @@ export class ClaudeCodeRunner implements Runner {
   // The turn's API calls by message id: a message comes once per content block.
   private readonly turnUsage = new Map<string, number>();
 
-  constructor(harness: ClaudeCodeHarnessOptions, opts: StartOpts, start: Start) {
+  constructor(
+    harness: ClaudeCodeHarnessOptions,
+    opts: StartOpts,
+    start: Start,
+    catalogue: ModelCatalogue,
+  ) {
     // A fork without a chosen id learns it from the harness.
     const known = start.kind === 'resume' ? start.id : opts.sessionId;
     this.id = known ?? randomUUID();
@@ -680,6 +730,12 @@ export class ClaudeCodeRunner implements Runner {
       options: { ...options, ...conversationOptions(start, opts) },
     });
     void this.pump();
+    if (!catalogue.known) void this.readModels(catalogue);
+  }
+
+  private async readModels(catalogue: ModelCatalogue): Promise<void> {
+    const rows = await readInTime(() => this.query.supportedModels(), CATALOGUE_TIMEOUT_MS);
+    if (rows) catalogue.keep(rows);
   }
 
   private ask(
@@ -875,22 +931,53 @@ export class ClaudeCodeRunner implements Runner {
   }
 }
 
+// A query that is sent nothing: it costs a process and no tokens.
+async function readModels(harness: ClaudeCodeHarnessOptions): Promise<SdkModel[]> {
+  const input = new AsyncQueue<SDKUserMessage>();
+  const cwd = tmpdir();
+  const probe = query({
+    prompt: input,
+    options: {
+      pathToClaudeCodeExecutable: harness.path,
+      cwd,
+      persistSession: false,
+      settingSources: ['user'],
+      settings: { enabledPlugins: rucherPluginsOff(harness.env, [cwd]) },
+      env: withoutSessionEnv(harness.env),
+    },
+  });
+  try {
+    const rows = await readInTime(() => probe.supportedModels(), CATALOGUE_TIMEOUT_MS);
+    if (!rows?.length) throw new Error("Claude Code did not list the account's models");
+    return rows;
+  } finally {
+    input.close();
+    probe.close();
+  }
+}
+
 export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
   const writeFence = given.writeFence ?? sandboxAvailable();
   const options = { ...given, writeFence };
+  const catalogue = new ModelCatalogue();
+  const runner = (opts: StartOpts, start: Start) =>
+    new ClaudeCodeRunner(options, opts, start, catalogue);
   return {
     id: 'claude-code',
-    capabilities: { ...CAPABILITIES, writeFence },
+    capabilities: {
+      ...CAPABILITIES,
+      writeFence,
+      effort: (model) => catalogue.efforts(model),
+    },
     clearCommands: CLEAR_COMMANDS,
     lastImage: (id, cwd) => {
       const path = transcriptPath(id, cwd);
       return path === undefined ? 0 : lastImageNumber(path);
     },
-    models: (): Promise<ModelInfo[]> =>
-      Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
-    start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),
-    resume: (id, opts) => new ClaudeCodeRunner(options, opts, { kind: 'resume', id }),
-    fork: (parent, opts) => new ClaudeCodeRunner(options, opts, { kind: 'fork', parent }),
+    models: () => catalogue.read(() => readModels(options)),
+    start: (opts) => runner(opts, { kind: 'start' }),
+    resume: (id, opts) => runner(opts, { kind: 'resume', id }),
+    fork: (parent, opts) => runner(opts, { kind: 'fork', parent }),
   };
 }
 

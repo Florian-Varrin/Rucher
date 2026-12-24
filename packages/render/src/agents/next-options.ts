@@ -3,6 +3,8 @@ import type { NextType } from '@rucher/protocol';
 // The wording of what a waiting agent offers the supervisor, and of what the server then says on
 // the supervisor's behalf to the main.
 
+export const WHOLE_PLAN_LABEL = 'Implement the whole plan with one agent';
+
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export interface OptionLabelInput {
@@ -12,6 +14,8 @@ export interface OptionLabelInput {
   round?: { used: number; rounds: number } | undefined;
   // Resume on an agent whose questions were answered.
   answers?: boolean | undefined;
+  // Promotion to implement of a plan with several steps.
+  wholePlan?: boolean | undefined;
   // Later on an applied agent that is only waiting for a commit.
   notYet?: boolean | undefined;
 }
@@ -34,7 +38,7 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
     case 'summarize':
       return 'Inject and summarize';
     case 'promote':
-      return `${capitalized(input.kind ?? '')} next`;
+      return input.wholePlan ? WHOLE_PLAN_LABEL : `${capitalized(input.kind ?? '')} next`;
     case 'spawn':
       return `Spawn ${input.kind ?? ''}`;
     case 'send-back':

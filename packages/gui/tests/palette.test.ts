@@ -23,7 +23,7 @@ function action(
   more: Partial<Command<Host>> = {},
 ): Command<Host> {
   const run = (host: Host, args: string) =>
-    void host.ran.push(`${namespace} ${name} ${args}`.trim());
+    void host.ran.push(`${namespace}:${name} ${args}`.trim());
   return { id: `${namespace}-${name}`, namespace, name, explain, run, ...more };
 }
 
@@ -94,7 +94,7 @@ test('opened empty it shows at most 5 recents and 3 categories, never the action
   ];
   const view = open({ goto, recents, current: '0' });
   expect(view.labels()).toEqual([
-    'gui vim',
+    'gui:vim',
     'shop / 1',
     'shop / 2',
     'shop / 3',
@@ -110,10 +110,10 @@ test('a prefix or a namespace narrows, and Esc goes back a step then closes', ()
   const view = open({ goto: [row('session:a', 'shop / gui work')] });
   view.press('Enter');
   expect(view.palette.state.text).toBe('/');
-  expect(view.labels()).toEqual(['gui', 'agent', 'session', 'ref']);
+  expect(view.labels()).toEqual(['gui:', 'agent:', 'session:', 'ref:']);
   view.press('Enter');
-  expect(view.palette.state.text).toBe('/gui ');
-  expect(view.labels()).toEqual(['gui vim']);
+  expect(view.palette.state.text).toBe('/gui:');
+  expect(view.labels()).toEqual(['gui:vim']);
   view.press('Escape');
   view.press('Escape');
   expect(view.palette.state.text).toBe('');
@@ -122,7 +122,7 @@ test('a prefix or a namespace narrows, and Esc goes back a step then closes', ()
   expect(view.out).toEqual(['close']);
 
   view.type('gui');
-  expect(view.labels()).toEqual(['gui vim']);
+  expect(view.labels()).toEqual(['gui:vim']);
   view.type('@gui');
   expect(view.labels()).toEqual(['shop / gui work']);
 });
@@ -130,7 +130,7 @@ test('a prefix or a namespace narrows, and Esc goes back a step then closes', ()
 test('typing finds every category, 5 per group, and a last row narrows to all', () => {
   const goto = Array.from({ length: 7 }, (_, index) => row(`session:${index}`, `vim ${index}`));
   const view = open({ goto }, 'vim');
-  expect(view.labels()).toEqual(['gui vim', 'vim 0', 'vim 1', 'vim 2', 'vim 3', 'vim 4', '2 more']);
+  expect(view.labels()).toEqual(['gui:vim', 'vim 0', 'vim 1', 'vim 2', 'vim 3', 'vim 4', '2 more']);
   for (let at = 0; at < 6; at++) view.press('ArrowDown');
   view.press('Enter');
   expect(view.palette.state.text).toBe('@vim');
@@ -140,76 +140,76 @@ test('typing finds every category, 5 per group, and a last row narrows to all', 
 test('the arrows move over every row, and letters stay text', () => {
   const view = open({}, '/');
   view.press('ArrowUp');
-  expect(view.palette.selected.value?.label).toBe('ref');
+  expect(view.palette.selected.value?.label).toBe('ref:');
   view.press('ArrowDown');
   view.press('j');
-  expect(view.palette.selected.value?.label).toBe('gui');
+  expect(view.palette.selected.value?.label).toBe('gui:');
 });
 
 test('an action runs, asks for its required value, or takes what is typed', () => {
   const run = open({}, 'vim');
   run.press('Enter');
-  expect([run.out, run.ran]).toEqual([['close'], ['gui vim']]);
+  expect([run.out, run.ran]).toEqual([['close'], ['gui:vim']]);
 
-  const value = open({}, 'agent stop');
+  const value = open({}, 'agent:stop');
   value.press('Enter');
-  expect(value.palette.state.text).toBe('agent stop ');
-  expect(value.labels()).toEqual(['agent stop api', 'agent stop web']);
+  expect(value.palette.state.text).toBe('agent:stop ');
+  expect(value.labels()).toEqual(['agent:stop api', 'agent:stop web']);
   value.press('ArrowDown');
   value.press('Enter');
-  expect(value.ran).toEqual(['agent stop web']);
+  expect(value.ran).toEqual(['agent:stop web']);
 
-  const free = open({}, 'session rename ');
+  const free = open({}, 'session:rename ');
   expect(free.labels()).toEqual([]);
-  expect(free.notes()).toEqual(['Say the name: session rename <name>']);
-  free.type('session rename new cache');
+  expect(free.notes()).toEqual(['Say the name: session:rename <name>']);
+  free.type('session:rename new cache');
   free.press('Enter');
-  expect(free.ran).toEqual(['session rename new cache']);
+  expect(free.ran).toEqual(['session:rename new cache']);
 
-  const optional = open({}, 'session compact');
+  const optional = open({}, 'session:compact');
   optional.press('Tab');
-  expect(optional.palette.state.text).toBe('session compact ');
+  expect(optional.palette.state.text).toBe('session:compact ');
   optional.press('Escape');
   optional.press('Enter');
-  expect(optional.ran).toEqual(['session compact']);
+  expect(optional.ran).toEqual(['session:compact']);
 });
 
 test('a confirmation takes a second Enter, and moving or typing drops it', () => {
-  const view = open({}, 'session archive');
+  const view = open({}, 'session:archive');
   view.press('Enter');
   expect(view.ran).toEqual([]);
   view.type('session archiv');
-  view.type('session archive');
+  view.type('session:archive');
   view.press('Enter');
   expect(view.ran).toEqual([]);
   view.press('Enter');
-  expect(view.ran).toEqual(['session archive']);
+  expect(view.ran).toEqual(['session:archive']);
 });
 
 test('a confirmation shows what it will do', () => {
-  const view = open({}, 'session archive');
+  const view = open({}, 'session:archive');
   view.press('Enter');
-  expect(view.palette.state.armed).toBe('session archive');
+  expect(view.palette.state.armed).toBe('session:archive');
   expect(view.out).toEqual([]);
 });
 
 test('values the server is asked for show once read', async () => {
-  const view = open({}, 'ref remove ');
+  const view = open({}, 'ref:remove ');
   expect(view.notes()).toEqual(['Loading…']);
   await Promise.resolve();
   await Promise.resolve();
-  expect(view.labels()).toEqual(['ref remove 3']);
+  expect(view.labels()).toEqual(['ref:remove 3']);
   view.press('Enter');
-  expect(view.ran).toEqual(['ref remove 3']);
+  expect(view.ran).toEqual(['ref:remove 3']);
 });
 
 test('an action not possible now is offered nowhere, and typed it says why', () => {
   const commands = [action('gui', 'stream', 'the stream', { when: () => false }), ...ACTIONS];
   const view = open({ recents: ['action:gui-stream'] }, '', commands);
   expect(view.labels()).toEqual(['Actions', 'Go to', 'Search']);
-  view.type('gui stream');
+  view.type('gui:stream');
   expect(view.labels()).toEqual([]);
-  expect(view.notes()).toEqual(['/gui stream is not available now.']);
+  expect(view.notes()).toEqual(['/gui:stream is not available now.']);
 });
 
 test('what runs from either way in is a recent, unless refused or confirmed', async () => {
@@ -267,14 +267,14 @@ test('search starts at two characters, resumes with Ctrl+Enter and opens a repor
 });
 
 test('a held Enter neither confirms nor runs the first row of a second step', () => {
-  const confirm = open({}, 'session archive');
+  const confirm = open({}, 'session:archive');
   confirm.press('Enter');
   confirm.hold();
   expect([confirm.ran, confirm.out]).toEqual([[], []]);
-  const step = open({}, 'agent stop');
+  const step = open({}, 'agent:stop');
   step.press('Enter');
   step.hold();
-  expect([step.palette.state.text, step.ran]).toEqual(['agent stop ', []]);
+  expect([step.palette.state.text, step.ran]).toEqual(['agent:stop ', []]);
 });
 
 test('Enter while a search is pending does not widen it', async () => {
@@ -295,14 +295,14 @@ test('a replaced name with its argument is offered', () => {
   const view = open({}, '/compact tests', commands);
   expect(view.labels()).toEqual(['compact tests']);
   view.press('Enter');
-  expect(view.ran).toEqual(['session compact tests']);
+  expect(view.ran).toEqual(['session:compact tests']);
 });
 
 test('a narrowed category without a match says so, whatever the case of a namespace', () => {
   expect(open({}, '/zzz').notes()).toEqual(['No action found.']);
   expect(open({}, '@zzz').notes()).toEqual(['Nothing to go to.']);
-  expect(open({}, 'gui foo').notes()).toEqual(['/gui takes an action: vim.']);
-  expect(open({}, 'Gui vim').labels()).toEqual(['gui vim']);
+  expect(open({}, 'gui foo').notes()).toEqual(['/gui takes an action: /gui:vim.']);
+  expect(open({}, 'Gui vim').labels()).toEqual(['gui:vim']);
 });
 
 test('one Esc closes once Backspace has brought the empty view back', () => {
@@ -321,14 +321,14 @@ test('a name equal to what is typed ranks first', () => {
 test('letters alone find an action or a place, after the literal matches', () => {
   const goto = [row('session:a', 'shop / search history'), row('session:b', 'shop / sehi')];
   const view = open({ goto }, 'sehi');
-  expect(view.labels()).toEqual(['session archive', 'shop / sehi', 'shop / search history']);
+  expect(view.labels()).toEqual(['session:archive', 'shop / sehi', 'shop / search history']);
   view.type('/sehi');
-  expect(view.labels()).toEqual(['session archive']);
+  expect(view.labels()).toEqual(['session:archive']);
   view.type('session arv');
-  expect(view.labels()).toEqual(['session archive']);
+  expect(view.labels()).toEqual(['session:archive']);
   view.press('Enter');
   expect(view.ran).toEqual([]);
-  expect(view.palette.state.armed).toBe('session archive');
+  expect(view.palette.state.armed).toBe('session:archive');
 });
 
 test('the answer of an old search never replaces that of a newer one', async () => {
@@ -431,5 +431,5 @@ test('the rendered palette shows an action with its key', async () => {
       initial: 'vim',
     }),
   );
-  expect(html).toMatch(/data-testid="palette-action:gui-vim"[\s\S]*gui vim[\s\S]*>Alt\+V<\/kbd>/);
+  expect(html).toMatch(/data-testid="palette-action:gui-vim"[\s\S]*gui:vim[\s\S]*>Alt\+V<\/kbd>/);
 });

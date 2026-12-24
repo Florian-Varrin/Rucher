@@ -1,8 +1,10 @@
 # promote
 
-An agent continues as another kind: the same agent as a fork, a new agent when cold, the old one closing.
+An agent continues as another kind. In a [server session](../server.md) it stays the same agent, fork or cold, with its conversation, harness and model, unless cold is asked. In an interactive session only a fork does: a cold agent is replaced by a new agent, the old one closing.
 
-A cold promotion to a read-only kind hands the old agent's sandbox to the new one; to a worktree kind, the sandbox files don't survive: the old agent closes and its sandbox is removed.
+A new agent of a read-only kind takes over the old agent's sandbox; of a worktree kind, the sandbox files don't survive: the old agent closes and its sandbox is removed.
+
+When the plan has several steps, the promotion to implement reads "Implement the whole plan with one agent".
 
 <!-- next:option -->
 
@@ -10,7 +12,7 @@ A cold promotion to a read-only kind hands the old agent's sandbox to the new on
 
 <!-- next:option_server -->
 
-- **{{Kind}} next:** ask what it should do, unless the human said it, then `agent_promote` with `kind: {{kind}}`, and a `mission` when it goes cold: the server continues it, or starts a new agent and closes the old one when cold.
+- **{{Kind}} next:** ask what it should do, unless the human said it, then `agent_promote` with `kind: {{kind}}`, plus `cold: true` and a `mission` only to start a new agent: otherwise the server continues the same one.
 
 <!-- next:workflow -->
 

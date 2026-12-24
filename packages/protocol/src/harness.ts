@@ -1,5 +1,5 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { EFFORTS } from './server.ts';
+import type { ChatProgressEvent, EFFORTS } from './server.ts';
 import type {
   HarnessCapabilities,
   PermissionCause,
@@ -20,6 +20,10 @@ export interface ModelInfo {
   label?: string;
   contextWindow?: number;
   default?: boolean;
+  // The full id an alias stands for.
+  resolved?: string;
+  // Empty: the model takes none. Absent: not known.
+  efforts?: Effort[];
 }
 
 // What the harness declares, as the schema says it, plus what depends on the model.
@@ -131,6 +135,8 @@ export interface Runner {
 
 export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
+  // A turn's end ends it too.
+  | { type: 'progress'; doing: ChatProgressEvent['doing']; category?: ToolCategory }
   | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
   // The model reads this message now: the events before it came first, the ones after it next.
   | { type: 'delivered'; id: string }

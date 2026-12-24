@@ -11,6 +11,7 @@ import {
   type Question,
   recommendedRoute,
   type WorkflowRun,
+  outdatedByAnswers,
 } from '@rucher/carnet';
 import { EMOJI } from '../status/symbols.ts';
 import { formatFinding, underDiscussionText } from './items.ts';
@@ -18,17 +19,73 @@ import { formatTokens } from '../usage.ts';
 import { renderReportHeader } from '../status/render.ts';
 import { type RunStep, runLabel } from './run-step.ts';
 import { promotingText } from './next-steps.ts';
+import { compactionsText } from './compaction.ts';
 
 // Said once for every kind: a workaround would hand in a wrong result as a good one.
 export const ENVIRONMENT_RULE =
   "If your environment keeps you from working (a service down, a missing dependency, a port taken, a key absent, a tool failing with no message), stop: end with `agent_done` and `blocked: { on: 'environment', cause, tried }` instead of working around it, such as by disabling a test or changing a config.";
 
 export const RESOURCES_RULE =
-  'When a Resources line shows you near a limit, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off.';
+  'When a Resources line shows you near a limit of time, tokens or rounds, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off. The context limit is not one of these: near it, bring your notes up to date if you keep some, then go on.';
 
 export function loopRule(target: string | null): string {
   const before = target ? `\`${target}\`` : 'the agent before you';
   return `You are a step of a workflow loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
+}
+
+export function notesRule(path: string): string {
+  return `Keep working notes in \`${path}\`, with Write, not the shell. Add to them at each real finding or decision, not every turn: findings with file:line, decisions and why, rejected options and why, open questions, what is left to do. Keep them short: they are for you after a compaction, not a second report.`;
+}
+
+export interface WritePlaces {
+  // Unknown to Rucher when it sits in the agent's scratchpad.
+  report?: string | undefined;
+  notes?: string | undefined;
+  sandbox?: string | null | undefined;
+  temporary?: string | undefined;
+}
+
+export function writePlacesText({ report, notes, sandbox, temporary }: WritePlaces): string {
+  const places = [
+    report ? `the report ${report}` : 'the report in your scratchpad',
+    notes && `the notes ${notes}`,
+    sandbox ? `the sandbox ${sandbox}` : temporary && `the temporary folder ${temporary}`,
+  ].filter(Boolean);
+  const last = places.pop();
+  return places.length ? `${places.join(', ')} and ${last}` : last!;
+}
+
+export function writeRule(places: WritePlaces): string {
+  const cleanup =
+    !places.sandbox && places.temporary
+      ? ' The temporary folder is yours, for throwaway files: create it if you need it, and delete it before you finish.'
+      : '';
+  return `Write only to ${writePlacesText(places)}. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
+}
+
+export function contextWarningText(path: string): string {
+  return `Your context is close to being compacted. Bring your notes in \`${path}\` up to date now, then go on: this is not a reason to cut the work short.`;
+}
+
+export function compactionText(agent: {
+  path: string | undefined;
+  written: boolean;
+  keepsNotes: boolean;
+  promoted: boolean;
+}): string {
+  const { path, written, keepsNotes, promoted } = agent;
+  const lost = 'Your context was just compacted, so details may be missing.';
+  const recheck = 'recheck in the code any reference you can no longer vouch for.';
+  const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
+  const brief = 'your brief with `agent_brief`';
+  const notes = path && `your notes in \`${path}\``;
+  if (!keepsNotes) {
+    return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);
+  }
+  if (!notes) return reread(brief);
+  if (written) return reread(promoted ? `${brief} and ${notes}` : notes);
+  const first = promoted ? ` Before going on, reread ${brief}.` : '';
+  return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
 }
 
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -48,7 +105,8 @@ export function launchText(agent: Agent): string {
   const report = `the report path <scratchpad>/${agent.name}.md`;
   if (agent.context === 'cold') {
     const model = agent.model ? `, model ${agent.model}` : '';
-    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
+    const effort = agent.effort ? `, effort ${agent.effort}` : '';
+    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
   }
   const given = [
     agent.baseCommit && `the base commit ${agent.baseCommit}`,
@@ -62,7 +120,9 @@ export interface CreateTextInput {
   agent: Agent;
   job?: { id: number; title: string } | undefined;
   cold: boolean;
-  run: Pick<ResolvedRun, 'model' | 'source'>;
+  run: Pick<ResolvedRun, 'model' | 'source' | 'effort' | 'effortSource'>;
+  ignoredEffort?: string | undefined;
+  unappliedEffort?: Pick<EffortReport, 'effort' | 'source'> | undefined;
   step?: RunStep | undefined;
   reportPath?: string | undefined;
   workspace?: string | undefined;
@@ -96,6 +156,40 @@ function deliverLine(agent: Agent): string {
   return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
 }
 
+export function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
+  const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
+  return `${model} does not take effort ${effort}: it takes ${list}`;
+}
+
+export interface EffortReport {
+  effort: string;
+  source: string;
+  // The model that does not take it, so it was not passed.
+  untakenBy?: string | undefined;
+  // The interface has no way to set it on this agent.
+  unapplied?: boolean | undefined;
+}
+
+function effortText({ effort, source, untakenBy, unapplied }: EffortReport): string {
+  const said = `Effort: ${effort} (${source})`;
+  if (unapplied) {
+    return `${said} not applied: in the claude-code interface a fork runs at the session's`;
+  }
+  return untakenBy ? `${said} not passed, ${untakenBy} does not take it` : said;
+}
+
+function effortLine({ cold, run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
+  if (unappliedEffort) return `\n${effortText({ ...unappliedEffort, unapplied: true })}`;
+  const source = run.effortSource;
+  if (!run.effort || !source) return '';
+  if (ignoredEffort) {
+    return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
+  }
+  // A fork's effort goes without saying unless this launch chose it.
+  if (!cold && source !== 'launch' && source !== 'step') return '';
+  return `\n${effortText({ effort: run.effort, source })}`;
+}
+
 export function createText(input: CreateTextInput): string {
   const { agent, cold, run, step } = input;
   const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
@@ -107,7 +201,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -165,6 +259,9 @@ export function answerText(result: AnswerTextInput): string {
         ? `answered ${answered}${put} · ${open} of ${total} open`
         : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
     );
+    if (!open && status && outdatedByAnswers(agent)) {
+      lines.splice(1, 0, `resume ${agent.name} with the answers before applying it`);
+    }
   }
   return lines.join('\n');
 }
@@ -252,6 +349,8 @@ export type ReportSummary = Omit<ReportSummaryData, 'agent' | 'step'> & {
 // A preview before the kind's action, so the main agent never reads a whole report into its context.
 export function renderReportSummary(summary: ReportSummary): string {
   const lines = [renderReportHeader(summary.agent)];
+  const compacted = compactionsText(summary.agent.compactions);
+  if (compacted) lines.push(compacted);
   if (summary.step) lines.push(runLabel(summary.step));
   if (summary.blocked) lines.push(...block('Blocked', summary.blocked));
   if (summary.report) {
@@ -308,9 +407,10 @@ export interface PromoteTextInput {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   kept?: string | undefined;
   handedOver?: string | undefined;
-  // Cold: the agent it replaced, closed.
+  // The agent a new one replaced, closed.
   replaced?: string | undefined;
   server?: boolean | undefined;
+  effort?: EffortReport | undefined;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
@@ -337,16 +437,17 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
+  if (result.effort) lines.push(effortText(result.effort));
   if (result.server) {
     lines.push(
-      result.cold
+      result.replaced
         ? `The server starts it cold, with its mission and ${result.replaced}'s report`
         : `The server tells it it is now ${article(agent.kind)} agent`,
     );
     return lines.join('\n');
   }
   lines.push(
-    result.cold
+    result.replaced
       ? launchText(agent)
       : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
   );

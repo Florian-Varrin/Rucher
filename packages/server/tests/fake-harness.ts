@@ -31,6 +31,8 @@ export class FakeRunner implements Runner {
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
   died: Error | undefined;
+  // As the Claude adapter tells it: an error, then a failed turn.
+  deathReported = false;
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
   // The answers each allowed permission handed back, by permission id.
@@ -283,17 +285,20 @@ export class FakeRunner implements Runner {
   events(): AsyncIterable<RunnerEvent> {
     const died = this.died;
     if (!died) return this.output;
+    const reported = this.deathReported;
     return (async function* () {
-      yield* [];
-      throw died;
+      if (!reported) throw died;
+      yield { type: 'error', message: died.message } as const;
+      yield { type: 'turn-end', reason: 'failed' } as const;
     })();
   }
 }
 
 type FakeHarness = Harness & {
   runners: FakeRunner[];
-  startError?: Error;
-  streamError?: Error;
+  startError?: Error | undefined;
+  streamError?: Error | undefined;
+  deathReported?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
@@ -307,6 +312,7 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
+    runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
     runner.usageGate = harness.usageGate;
     runners.push(runner);

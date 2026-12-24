@@ -78,7 +78,7 @@ export interface PromotedLine {
   name: string;
   kind: string;
   mode: string;
-  // The agent a cold promotion closed.
+  // The agent a new one replaced.
   replaced?: string;
 }
 

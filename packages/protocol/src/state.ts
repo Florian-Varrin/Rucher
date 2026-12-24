@@ -53,7 +53,7 @@ export const AgentViewSchema = z.object({
   later: z.enum(['plain', 'after', 'recalled']).nullable(),
   // The agent a Later waits on; the item comes back first once it has handed in or closed.
   laterAfter: z.string().nullable(),
-  // Back from a Later after an agent: at the head of waiting on the supervisor.
+  // Back from a Later after an agent: at the head of waiting on the user.
   recalled: z.boolean(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
@@ -76,6 +76,11 @@ export const AgentViewSchema = z.object({
   doing: z.string().nullable().optional(),
   job: z.number().int().positive().nullable(),
   contextTokens: count.nullable(),
+  // How often its conversation was compacted, and the same as a line; null at zero.
+  compactions: count.optional(),
+  compactionsText: z.string().nullable().optional(),
+  // Set while a running agent's context is nearly full.
+  contextHint: z.string().nullable().optional(),
 });
 
 export const AttachableSchema = z.object({
@@ -190,7 +195,7 @@ export const SessionViewSchema = z.object({
   runLabel: z.string().nullable().optional(),
   // The context the main last held.
   contextTokens: count.nullable().optional(),
-  // The agents waiting on the supervisor and the launch proposals ready for it.
+  // The agents waiting on the user and the launch proposals ready for it.
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),
@@ -357,6 +362,8 @@ export const RunnerInfoSchema = z.object({
   images: z.boolean().optional(),
   // Its conversation is being compacted now.
   compacting: z.boolean().optional(),
+  // The session's queue waits for the supervisor's next message, even once a turn ends.
+  held: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

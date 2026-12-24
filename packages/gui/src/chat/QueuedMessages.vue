@@ -9,17 +9,26 @@ const props = defineProps<{
   // The session's queue, whose messages can be edited and sent now.
   session?: boolean | undefined;
   running?: boolean | undefined;
+  held?: boolean | undefined;
   picked?: string | undefined;
+  editing?: string | undefined;
 }>();
-const emit = defineEmits<{ withdraw: [id: string] }>();
+const emit = defineEmits<{ withdraw: [id: string]; steer: [id: string] }>();
 
 // The server sends a queued message as soon as its turn ends, unless it holds the queue.
-const held = computed(() => props.session && !props.running);
+const onHold = computed(() => props.session && (!props.running || props.held));
+// Only the session's queue goes out one message per turn.
+const first = computed(() => props.messages.find((message) => message.state === 'queued')?.id);
+function stateOf(message: QueuedMessage): string {
+  if (message.state === 'forced') return 'Sending after this tool';
+  if (!props.session || onHold.value) return 'Queued';
+  return message.id === first.value ? 'Goes when this turn ends' : 'Goes after the one above';
+}
 const announced = computed(() => {
   const at = props.messages.findIndex((message) => message.id === props.picked);
   const message = props.messages[at];
   if (!message) return '';
-  const state = message.state === 'forced' ? 'sending after this tool' : 'queued';
+  const state = stateOf(message).toLowerCase();
   return `${at + 1} of ${props.messages.length}, ${state}: ${message.label ?? message.text}`;
 });
 // The one Ctrl+Enter acts on from the field.
@@ -46,7 +55,7 @@ const hint = computed(() => {
     :aria-label="`Not read by ${name} yet`"
     data-testid="queued"
   >
-    <p v-if="held" class="note" data-testid="queued-title">
+    <p v-if="onHold" class="note" data-testid="queued-title">
       On hold · your next message goes first, these follow
     </p>
     <ul>
@@ -57,9 +66,7 @@ const hint = computed(() => {
         :aria-current="message.id === picked ? 'true' : undefined"
         data-testid="queued-message"
       >
-        <span class="state" data-testid="queued-state">{{
-          message.state === 'forced' ? 'Sending after this tool' : 'Queued'
-        }}</span>
+        <span class="state" data-testid="queued-state">{{ stateOf(message) }}</span>
         <span class="text">{{ message.label ?? message.text }}</span>
         <img
           v-for="(image, index) in message.images ?? []"
@@ -67,9 +74,22 @@ const hint = computed(() => {
           :src="imageUrl(image)"
           alt="attached image"
         />
-        <span v-if="message.id === next" class="how">Ctrl+Enter</span>
+        <!-- The second click of a double click would interrupt the turn. -->
+        <button
+          v-if="message.id === next && message.id !== editing"
+          type="button"
+          class="how"
+          data-testid="queued-steer"
+          :aria-label="`${message.state === 'forced' ? 'Interrupt the turn' : 'Send now'} (Ctrl+Enter)`"
+          :title="message.state === 'forced' ? 'Interrupt the turn' : 'Send now'"
+          @mousedown.prevent
+          @click="$event.detail > 1 || emit('steer', message.id)"
+        >
+          Ctrl+Enter
+        </button>
         <button
           type="button"
+          class="remove"
           data-testid="queued-cancel"
           :aria-label="`Remove: ${message.label ?? (message.text || 'image')}`"
           title="Remove"
@@ -90,6 +110,7 @@ const hint = computed(() => {
   flex-direction: column;
   gap: 4px;
   font-size: var(--fs-l);
+  container-type: inline-size;
 }
 .sr {
   position: absolute;
@@ -144,9 +165,17 @@ li.picked {
   overflow-wrap: anywhere;
 }
 .how {
+  padding: 0;
+  border: 0;
+  background: none;
   font-size: var(--fs);
   color: var(--muted);
   white-space: nowrap;
+  cursor: pointer;
+}
+.how:hover {
+  color: var(--fg-strong);
+  text-decoration: underline;
 }
 img {
   height: 32px;
@@ -154,7 +183,7 @@ img {
   object-fit: cover;
   border-radius: 4px;
 }
-button {
+.remove {
   position: absolute;
   top: 6px;
   right: 8px;
@@ -164,16 +193,36 @@ button {
   color: var(--muted);
   opacity: 0;
 }
-li:hover button,
-button:focus-visible {
+li:hover .remove,
+.remove:focus-visible {
   opacity: 1;
   color: var(--fg-strong);
 }
-li:is(:hover, :focus-within) .how {
-  visibility: hidden;
+/* Room for the other button, so a near miss removes nothing. */
+li:has(.how) {
+  padding-right: 44px;
 }
 li:not(:has(.how)):is(:hover, :focus-within) {
   padding-right: 36px;
+}
+/* Beside its state, a message would be left a few letters a line. */
+@container (max-width: 30rem) {
+  li {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .state {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+  }
+  .text,
+  img {
+    order: 1;
+  }
+  .text {
+    flex-basis: 100%;
+  }
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

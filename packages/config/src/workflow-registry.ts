@@ -66,10 +66,10 @@ function builtIns(): { name: string; value: WorkflowFields; body: string }[] {
   });
 }
 
-function samePair(left: WorkflowStep['run'], right: WorkflowStep['run']): boolean {
-  return (
-    (left?.harness ?? null) === (right?.harness ?? null) &&
-    (left?.model ?? null) === (right?.model ?? null)
+// A step's effort may differ; only a harness or a model of its own would move the agent.
+function movesRun(step: WorkflowStep['run'], origin: WorkflowStep['run']): boolean {
+  return (['harness', 'model'] as const).some(
+    (field) => step?.[field] !== undefined && step[field] !== origin?.[field],
   );
 }
 
@@ -117,7 +117,7 @@ export function workflowStepProblems(
           `${label}: via promote needs promote ${step.kind} in ${previous.kind}'s then`,
         );
       }
-      if (step.run && !samePair(step.run, steps[origin]?.run)) {
+      if (movesRun(step.run, steps[origin]?.run)) {
         problems.push(`${label}: via promote keeps the agent's harness and model, so no other run`);
       }
       if (step.mode === 'fork') {

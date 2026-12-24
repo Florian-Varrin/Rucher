@@ -86,6 +86,10 @@ export interface HarnessSessionPayload {
   source?: string | undefined;
   session_title?: string | undefined;
   model?: string | undefined;
+  // Set when the hook fires inside a subagent; session_id and transcript_path stay the main's.
+  agent_id?: string | undefined;
+  agent_type?: string | undefined;
+  transcript_path?: string | undefined;
 }
 
 export type HookSessionPayload = HarnessSessionPayload;

@@ -3,11 +3,17 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
+import { type Carnet, forkStartContext, reportDocument, scratchRoots } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { ENVIRONMENT_RULE, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
+import {
+  ENVIRONMENT_RULE,
+  notesRule,
+  renderAgentLine,
+  RESOURCES_RULE,
+  writeRule,
+} from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -391,7 +397,7 @@ test('promote turns a research straight into implement', async () => {
   });
 });
 
-test('a cold promotion starts a new agent from the old one, which closes', async () => {
+test('an interactive promotion going cold starts a new agent, and the old one closes', async () => {
   await call('agent_start', { name: 'sso', task: 'Add SSO', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   carnet.agents.pairSubagent(SESSION, 'host-1', ['sso'], 'fork');
@@ -456,14 +462,21 @@ test('a cold promotion starts a new agent from the old one, which closes', async
   expect(brief).toContain('base: abc');
 });
 
-test('a new name only goes with a cold promotion', async () => {
+test('in an interactive session a cold agent is promoted as a new agent', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'research', cold: true, mission: 'm' });
+  await call('agent_done', { name: 'fix', report_path: report('fix', 'found') });
+  const text = (await call('agent_promote', { name: 'fix', kind: 'plan' })).text;
+  expect(text.split('\n')[0]).toBe('⏳ fix-2 started as plan, from research fix (closed)');
+});
+
+test('a new name only goes with a new agent', async () => {
   await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
   expect(
     (await call('agent_promote', { name: 'fix', kind: 'plan', new_name: 'other' })).text,
   ).toContain('INVALID_NAME');
 });
 
-test('a cold promotion numbers the new name past the taken ones, and keeps a given one', async () => {
+test('a new agent is numbered past the taken names, and keeps a given one', async () => {
   await call('agent_start', { name: 'sso', task: 't', kind: 'research', cold: true, mission: 'm' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## For the main\n\nx') });
   await call('agent_start', { name: 'sso-2', task: 't', kind: 'research' });
@@ -529,6 +542,9 @@ async function implementWithReview(): Promise<void> {
 
 test('the brief of a cold reviewer gives its mission and its target', async () => {
   await implementWithReview();
+  const { id } = carnet.agents.require(SESSION, 'hook-check');
+  const notes = join(root, 'notes', `hook-check-${id}.md`);
+  const temporary = join(scratchRoots(carnet.env)[0]!, `hook-check-${id}`);
   expect((await call('agent_brief', { name: 'hook-check' })).text).toBe(
     [
       '# Brief of hook-check (review)',
@@ -542,6 +558,14 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       ENVIRONMENT_RULE,
       '',
       RESOURCES_RULE,
+      '',
+      '## Where you may write',
+      '',
+      writeRule({ notes, temporary }),
+      '',
+      '## Notes',
+      '',
+      notesRule(notes),
       '',
       '## Target hook',
       '',
@@ -810,6 +834,18 @@ test('agent_report summarises a research and inject echo false only confirms', a
   expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('review');
 });
 
+test('agent_report says how often the agent was compacted, under its header', async () => {
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  await call('agent_done', { name: 'auth', report_path: report('auth', '# auth\n') });
+  const lines = async () => (await call('agent_report', { name: 'auth' })).text.split('\n');
+  expect((await lines()).some((line) => line.startsWith('compacted'))).toBe(false);
+  const agent = carnet.agents.require(SESSION, 'auth');
+  carnet.events.compacted(agent, [{ uuid: 'a' }]);
+  expect((await lines())[1]).toBe('compacted once');
+  carnet.events.compacted(agent, [{ uuid: 'b' }, { uuid: 'c' }]);
+  expect((await lines())[1]).toBe('compacted 3 times');
+});
+
 test('extractSection skips a heading inside a code fence', () => {
   const markdown =
     '## Plan\n\n### 1. Doc\n\n```\n## Understanding\n```\n\n### 2. Tool\n\n## Learnings\n\nnone';
@@ -926,8 +962,8 @@ test('agent_report keeps an implement short and counts a review by severity', as
   );
 });
 
-test('agent_report without a name takes the first of Waiting on supervisor, a pin first', async () => {
-  expect((await call('agent_report')).text).toBe('Nothing waiting on supervisor.');
+test('agent_report without a name takes the first of Waiting on the user, a pin first', async () => {
+  expect((await call('agent_report')).text).toBe('Nothing waiting on the user.');
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
@@ -1166,7 +1202,7 @@ test('a decided finding is refused unless overridden', async () => {
   ).toBe('decided 1 · 1 to decide, 1 to route of 2');
 });
 
-test('an override that opens a finding puts a triaged review back on Waiting on supervisor', async () => {
+test('an override that opens a finding puts a triaged review back on Waiting on the user', async () => {
   for (const decision of ['deferred', 'fix'] as const) {
     const name = `again-${decision}`;
     await call('agent_start', {
@@ -1449,7 +1485,9 @@ test('agent_report ends with the gesture of the agent state, then its then optio
     report_path: report('design', '## Plan\n\n1. a\n2. b'),
     questions: QUESTIONS,
   });
-  const implementNext = promote.replace('{{Kind}}', 'Implement').replace('{{kind}}', 'implement');
+  const implementNext = promote
+    .replace('{{Kind}} next', 'Implement the whole plan with one agent')
+    .replace('{{kind}}', 'implement');
   expect(await nextOf('design')).toBe(
     [
       action('question', 'questions'),
@@ -1523,7 +1561,7 @@ test('a plan never shows waves on Claude Code, whatever its steps', async () => 
   });
   const next = (await nextOf('design')) ?? '';
   expect(next).not.toContain('Waves');
-  expect(next).toContain('**Implement next (Recommended):**');
+  expect(next).toContain('**Implement the whole plan with one agent (Recommended):**');
 });
 
 test('a recommended next step shows as Recommended; one that does not apply is ignored', async () => {
@@ -1579,7 +1617,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   expect(text).toContain('Plan, 2 steps:');
   const next = text.split('\n\nNext:\n')[1] ?? '';
   expect(next.startsWith(action('plan', 'ask'))).toBe(true);
-  expect(next).toContain('**Implement next (Recommended):**');
+  expect(next).toContain('**Implement the whole plan with one agent (Recommended):**');
   expect(next).not.toContain('**Plan next');
   expect(next).not.toContain('**Review next');
   expect((await call('agent_list', { kind: 'free' })).text).toContain(

@@ -106,7 +106,7 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export const START_ARGUMENTS =
-  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree] [--deliver <how>]';
+  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]';
 
 const START_MARKER = '<!-- skill:start -->';
 
@@ -147,7 +147,7 @@ ${GENERATED('docs/actions/*.md')}
 
 Arguments: $ARGUMENTS
 
-Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on supervisor". Show its summary as is, then follow its \`Next:\` steps; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
+Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on the user". Show its summary as is, then follow its \`Next:\` steps; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
 `;
 }
 
@@ -271,7 +271,7 @@ function firstSentence(text: string): string {
 
 export function renderColdAgent(doc: KindDoc): string {
   const flag = doc.fields.mode === 'cold' ? '' : ' --cold';
-  const description = `Cold Rucher ${doc.kind} agent: ${firstSentence(doc.intro)} Only through /rucher:start ${doc.kind}${flag} or a cold promotion.`;
+  const description = `Cold Rucher ${doc.kind} agent: ${firstSentence(doc.intro)} Only through /rucher:start ${doc.kind}${flag} or a promotion that starts a new agent.`;
   // No model key: the model comes from the config at launch. The guard, not the tool list, keeps a
   // worktree agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };

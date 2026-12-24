@@ -13,6 +13,7 @@ import {
 } from './symbols.ts';
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
 import { runTag } from './run-tag.ts';
+import { CONTEXT_HINT, contextHint } from '../agents/compaction.ts';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
@@ -27,12 +28,13 @@ export const JOB_HEADER_PATTERN = new RegExp(`^(?:Job \\d+ · |${NO_JOB_HEADER}$
 export const WAITING_HEADER = 'Waiting on you';
 export const MAIN_WAITING_SUFFIX = '(waiting on you)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
+export const CONTEXT_HINT_SUFFIX = ` · ${CONTEXT_HINT}`;
 
 export function renderTableLine(item: TableItem): string {
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
 }
 
-// A model reads "you" as itself, so what one reads names the supervisor.
+// A model reads "you" as itself, so what one reads names the user.
 export type Reader = 'human' | 'model';
 
 const TURN_MARKS = {
@@ -41,7 +43,7 @@ const TURN_MARKS = {
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
-const forModel = (text: string) => text.replace('waiting on you', 'waiting on supervisor');
+const forModel = (text: string) => text.replace('waiting on you', 'waiting on the user');
 
 export const MAIN_IDLE = 'idle';
 
@@ -151,6 +153,8 @@ export interface SectionOptions {
   // Each agent's and the main's harness, model and effort: for the human's pane only.
   runTags?: boolean | undefined;
   reader?: Reader | undefined;
+  // For the supervisor only: an agent cannot narrow its own scope.
+  contextHints?: boolean | undefined;
 }
 
 export function renderSections(view: SessionView, options: SectionOptions = {}): string {
@@ -158,8 +162,10 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Aligns the actions of one section, so the eye reads them as a column.
   const widthOf = (agents: readonly AgentView[]) =>
     Math.max(0, ...agents.map((agent) => labelOf(agent, tagOf(agent)).length));
-  const line = (agent: AgentView, width: number) =>
-    renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
+  const line = (agent: AgentView, width: number) => {
+    const text = renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
+    return options.contextHints && contextHint(agent) ? `${text}${CONTEXT_HINT_SUFFIX}` : text;
+  };
   const out: string[] = [];
   const mainTag = tagOf(view);
   // Always shown, so the sections below never jump when a turn starts or ends.
@@ -168,7 +174,7 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
     `  ${renderMainLine(view.main, view.turn, options.reader)}`,
     '',
   );
-  out.push(options.reader === 'model' ? 'Waiting on supervisor' : WAITING_HEADER);
+  out.push(options.reader === 'model' ? 'Waiting on the user' : WAITING_HEADER);
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = widthOf(view.waiting);
   view.waiting.forEach((agent, index) => {

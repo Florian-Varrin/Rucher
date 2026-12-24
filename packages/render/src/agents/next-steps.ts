@@ -4,11 +4,13 @@ import {
   type Discussion,
   gesturesOf,
   onlyCloses,
+  outdatedByAnswers,
   recommendedStep,
   resumesWithAnswers,
   type WorkflowRun,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
+import { WHOLE_PLAN_LABEL } from './next-options.ts';
 import { NEXT_ACTIONS } from '@rucher/config';
 import { type RunStep, runThen } from './run-step.ts';
 
@@ -100,7 +102,7 @@ function loopBackLine(
   server: boolean,
 ): string | undefined {
   const text = part('workflow', 'back', server);
-  return text && recommend(fill(text, { agent: agentName, round, rounds }));
+  return text && fill(text, { agent: agentName, round, rounds });
 }
 
 /** The then step an agent's options lead with: its run's step, else its recommendation. */
@@ -134,8 +136,9 @@ function optionsBlock(
   input: NextStepsInput,
   applicable: readonly string[],
   step: RunStep | undefined,
-  // An option of the agent's own gesture, recommended ahead of its then steps.
-  own?: { option: string; steps: string },
+  // An option of the agent's own gesture, recommended ahead of its then steps. When the work is
+  // outdated, the step it would have led with stays right below, `instead` ahead of that one.
+  own?: { option: string; steps: string; outdated?: boolean; instead?: string | undefined },
 ): string[] {
   const { agent } = input;
   const server = input.server === true;
@@ -143,7 +146,8 @@ function optionsBlock(
   const leading = leadingThen(agent, applicable, step);
   const { workflowStep } = leading;
   const recommended = own ? undefined : leading.recommended;
-  const ordered = orderedThen(applicable, recommended ?? workflowStep);
+  const demoted = own?.outdated && applicable.includes('apply') ? 'apply' : undefined;
+  const ordered = orderedThen(applicable, recommended ?? workflowStep ?? demoted);
   const lead: string[] = own ? [recommend(own.option)] : [];
   const options: string[] = [];
   const steps: string[] = own ? [own.steps] : [];
@@ -152,30 +156,35 @@ function optionsBlock(
     const rounds = step.loop?.rounds ?? (loopStep ? input.nextLoopRounds : undefined);
     const round = step.loop?.used ?? step.run.reviewRounds;
     const line = loopBackLine(back.name, round, rounds, server);
-    if (line) lead.push(line);
+    if (line) lead.push(own ? line : recommend(line));
   }
   // A round of a loop with no findings is counted by the send-back step, not by a plain resume.
   const loop = step?.current ? step.loop : undefined;
   const loopValues = loop && { agent: agent.name, round: loop.used + 1, rounds: loop.rounds };
   for (const text of ordered) {
     const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
-    const option =
+    let option =
       text === workflowStep || sendsBack
         ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds, server, loopValues)
         : stepText(text, 'option', agent, server);
     if (!option) continue;
+    if (input.wholePlan && text === 'promote implement') {
+      option = option.replace('**Implement next', `**${WHOLE_PLAN_LABEL}`);
+    }
     if (text === recommended) lead.push(recommend(option));
     else options.push(option);
     const extra = stepText(text, 'steps', agent, server);
     if (extra) steps.push(extra);
   }
+  if (own?.instead) options.splice(workflowStep ? 1 : 0, 0, own.instead);
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
   const close = part('close', 'option', server);
   // One step can offer several options, like inject and inject and summarize.
   const [head, ...rest] = [...lead, ...options].flatMap((option) => option.split(/\n(?=- )/));
-  // Back leads a resumed loop step, the run's own step right after it.
-  const runHead = back && workflowStep ? rest.shift() : undefined;
+  // Back leads a resumed loop step, the run's own step right after it. Behind an option of the
+  // agent's own, what it displaced comes right after.
+  const runHead = (back && (workflowStep || own)) || own?.outdated ? rest.shift() : undefined;
   const first = [
     closeRecommended && close ? recommend(close) : '',
     head ?? '',
@@ -227,6 +236,8 @@ function optionPages(
 /** What the next steps of a waiting agent depend on, gathered from Carnet. */
 export interface NextStepsInput {
   agent: Agent;
+  // Its plan has several steps.
+  wholePlan?: boolean | undefined;
   step?: RunStep | undefined;
   // Its open discussions.
   discussions: readonly Discussion[];
@@ -387,9 +398,17 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
           steps: deliveryPart('steps', agent, delivery),
         }
       : undefined;
-  const own = resumesWithAnswers(agent)
-    ? { option: part('apply', 'resume', server) ?? '', steps: '' }
-    : deliverOption;
+  const resume = part('apply', 'resume', server) ?? '';
+  const own = outdatedByAnswers(agent)
+    ? {
+        option: resume,
+        steps: deliverOption?.steps ?? '',
+        outdated: true,
+        instead: deliverOption?.option,
+      }
+    : resumesWithAnswers(agent)
+      ? { option: resume, steps: '' }
+      : deliverOption;
   if (agent.nothingToApply) parts.push(part('apply', 'nothing', server) ?? '');
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {

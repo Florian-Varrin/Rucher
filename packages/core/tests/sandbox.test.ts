@@ -20,7 +20,9 @@ test('a sandboxed agent writes files in its sandbox and the scratchpad only', ()
       guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoots });
     expect(write(`${sandbox}/spike.ts`)).toBeUndefined();
     expect(write(`${scratchRoot}/p/s/scratchpad/report.md`)).toBeUndefined();
-    expect(write('/repo/src/a.ts')).toContain(`limits writes to its sandbox ${sandbox}`);
+    expect(write('/repo/src/a.ts')).toContain(
+      `limits writes to the report in your scratchpad and the sandbox ${sandbox}`,
+    );
   }
 });
 

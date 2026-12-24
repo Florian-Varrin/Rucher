@@ -1,6 +1,9 @@
 import { RucherError } from '@rucher/protocol';
 import {
   AGENT_BRIEF_HINT,
+  compactionReminder,
+  contextSettings,
+  contextWarning,
   forkStartContext,
   GUARDED_TOOLS,
   handleSessionEnd,
@@ -15,11 +18,16 @@ import {
   mainLaunchVerdict,
   openCarnet,
   openResolvedCarnet,
+  pairsByFallback,
+  pastCompactAbove,
+  resolveWorkspace,
   type WorkspaceResolution,
   scratchRoots,
   SUBAGENT_RULES,
+  type SubagentTail,
   subagentVerdict,
   WAITING_TOOL,
+  type Workspace,
 } from '@rucher/core';
 import { claudeCode, claudeCodeHooks, claudeTranscriptUsage } from '@rucher/harness-claude-code';
 import type { Io } from '../io.ts';
@@ -68,6 +76,11 @@ function withCarnet(
 export function sessionStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseSessionPayload(stdinText);
+    const subagent = payload.agent_id;
+    if (subagent) {
+      if (payload.source === 'compact') remindSubagent(payload, subagent, io);
+      return;
+    }
     withCarnet(payload, io, (carnet) => {
       const { additionalContext, notices } = handleSessionStart(carnet, payload, {
         interface: claudeCode.id,
@@ -79,11 +92,28 @@ export function sessionStart(stdinText: string, io: Io): number {
         CLAUDE_CONFIG_DIR: io.env.CLAUDE_CONFIG_DIR,
       });
       for (const notice of notices) io.stderr(`${notice}\n`);
-      if (additionalContext) {
-        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
-        io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
-      }
+      if (additionalContext) sessionStartContext(io, additionalContext);
     });
+  });
+}
+
+function sessionStartContext(io: Io, additionalContext: string): void {
+  const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
+  io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+}
+
+function remindSubagent(
+  payload: ReturnType<HarnessHooks['parseSessionPayload']>,
+  agentId: string,
+  io: Io,
+): void {
+  // A helper named like an agent must neither read its line nor take its pairing.
+  if (!pairsByFallback(payload.agent_type)) return;
+  withCarnet(payload, io, (carnet) => {
+    const names = subagentToolNames({ ...payload, agent_id: agentId });
+    const agent = carnet.agents.confirmSubagent(payload.session_id, agentId, names);
+    if (!agent || agent.status === 'closed') return;
+    sessionStartContext(io, compactionReminder(carnet.workspace, agent));
   });
 }
 
@@ -125,15 +155,22 @@ export function subagentStop(stdinText: string, io: Io): number {
           : carnet.agents.nudgeSubagent(payload.session_id, payload.agent_id, names);
         if (nudge) {
           io.stdout(`${JSON.stringify({ decision: 'block', reason: nudge })}\n`);
-          return;
+        } else {
+          const transcript = payload.agent_transcript_path;
+          carnet.agents.stopSubagent(
+            payload.session_id,
+            payload.agent_id,
+            names,
+            transcript ? claudeTranscriptUsage(transcript) : undefined,
+          );
         }
-        const transcript = payload.agent_transcript_path;
-        carnet.agents.stopSubagent(
-          payload.session_id,
-          payload.agent_id,
-          names,
-          transcript ? claudeTranscriptUsage(transcript) : undefined,
-        );
+        // Catches the compactions no tool call's tail showed.
+        if (!pairsByFallback(payload.agent_type)) return;
+        const compactions = hooks.subagentCompactions(payload);
+        const agent =
+          compactions.length &&
+          carnet.agents.byHarnessAgentId(payload.session_id, payload.agent_id);
+        if (agent) carnet.events.compacted(agent, compactions);
       },
       { sweep: true },
     );
@@ -162,11 +199,63 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
 export function postToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseToolPayload(stdinText);
-    if (payload.agent_id) return;
+    if (payload.agent_id) {
+      watchSubagentContext(payload, payload.agent_id, io);
+      return;
+    }
     withCarnet(payload, io, (carnet) => {
       handleToolUse(carnet, payload);
     });
   });
+}
+
+function watchSubagentContext(payload: HarnessToolPayload, agentId: string, io: Io): void {
+  if (!pairsByFallback(payload.agent_type)) return;
+  const tail = hooks.subagentTail({
+    session_id: payload.session_id,
+    agent_id: agentId,
+    transcript_path: payload.transcript_path,
+  });
+  const near = nearCompaction(payload, tail, io);
+  if (!near && !tail.compactions.length) return;
+  withCarnet(payload, io, (carnet) => {
+    const names = subagentToolNames(payload);
+    const agent = carnet.agents.confirmSubagent(payload.session_id, agentId, names);
+    if (!agent) return;
+    // First, so a compaction the tail holds is not taken for one that follows the warning.
+    if (tail.compactions.length) carnet.events.compacted(agent, tail.compactions);
+    // Past its hand-in, an agent is not told to go on.
+    const atWork = agent.status === 'running' || agent.status === 'discussing';
+    if (!near || !atWork || agent.pendingStatus) return;
+    if (!carnet.events.contextWarned(agent)) return;
+    const additionalContext = contextWarning(carnet.workspace, agent);
+    if (!additionalContext) return;
+    const hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext };
+    io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+  });
+}
+
+// Against an estimated threshold: nothing here is a measure to show.
+function nearCompaction(payload: HarnessToolPayload, tail: SubagentTail, io: Io): boolean {
+  const { context_window: window, cwd = io.cwd } = payload;
+  if (!window || tail.context === undefined) return false;
+  const project = hooks.projectDirectory(io.env) ?? cwd;
+  const compactAt = hooks.estimatedCompactAt(window, io.env, project, tail.model);
+  const { compactAbove } = contextSettings({ env: io.env, workspace: workspaceByFiles(cwd, io) });
+  return (
+    pastCompactAbove(tail.context, compactAt, compactAbove) &&
+    !hooks.autoCompactOff(io.env, project)
+  );
+}
+
+// Without the database, a workspace the environment misnames is not found through the session.
+function workspaceByFiles(cwd: string, io: Io): Workspace | null {
+  try {
+    return resolveWorkspace({ cwd, env: io.env, tolerant: true }).workspace;
+  } catch (error) {
+    if (error instanceof RucherError) return null;
+    throw error;
+  }
 }
 
 // Search must never cost the hook its main work, so its failure is only reported.
@@ -199,7 +288,9 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
-function subagentToolNames(payload: HarnessToolPayload): string[] {
+function subagentToolNames(
+  payload: Pick<HarnessToolPayload, 'session_id' | 'agent_id' | 'transcript_path'>,
+): string[] {
   if (!payload.agent_id) return [];
   return hooks.subagentNames({
     session_id: payload.session_id,

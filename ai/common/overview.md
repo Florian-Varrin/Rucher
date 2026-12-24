@@ -39,6 +39,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 - **Interface:** what the session is worked from, `claude-code` or `rucher`; it fixes the session's **mode**, `interactive` (the harness runs the agents) or `server` (the Rucher server does). Old names: backend for harness, host for interface, orchestration for mode; none is read any more.
 - **Workflow run:** a chain of kinds (`docs/workflows.md`) whose steps the human still takes one gesture at a time.
 - **Report:** an agent's Markdown result, copied by `agent_done` into the run directory's `reports/`.
+- **Notes:** what a read-only agent keeps for itself in the run directory's `notes/`.
 
 ## Packages and versions
 

@@ -10,8 +10,9 @@ import {
   ProtocolError,
   type Transport,
 } from '@rucher/protocol';
-import { contextOf } from '../src/chat/activity.ts';
+import { contextOf, currentStep } from '../src/chat/activity.ts';
 import ChatView from '../src/chat/Chat.vue';
+import ThreadPane from '../src/chat/ThreadPane.vue';
 import ToolGroup from '../src/chat/ToolGroup.vue';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
@@ -25,7 +26,7 @@ import {
   FOLLOW_MS,
   HISTORY_CHUNK,
 } from '../src/chat/store.ts';
-import { loadHistory, workItems } from '../src/chat/thread.ts';
+import { applyEvent, loadHistory, newThread, workItems } from '../src/chat/thread.ts';
 import { longConversation, pageHistory } from '../src/mock/history.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -43,7 +44,6 @@ function mockPlatform(stepMs = 1): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -248,7 +248,7 @@ test('the context gauge reads against the threshold, and suggests compaction onl
   };
   expect(contextGauge(gauge, true)).toEqual({
     text: 'ctx 300k / 367k',
-    warning: 'compaction suggested: /session compact',
+    warning: 'compaction suggested: /session:compact',
   });
   expect(contextGauge(gauge, false).warning).toBeNull();
   expect(
@@ -1214,6 +1214,22 @@ test('a send cut after delivery is sent, once in the thread, from the history or
   }
 });
 
+test('a check is dismissed once settled, never while it runs', async () => {
+  const { chat, connect } = cuttable();
+  const first = connect();
+  const sending = cutSend(chat);
+  first.cut();
+  await settle();
+  const [id] = Object.keys(chat.checks);
+  chat.dismissCheck(id!);
+  expect(chat.checks[id!]).toMatchObject({ state: 'checking' });
+  connect();
+  expect(await sending).toBe(true);
+  expect(chat.checks[id!]).toMatchObject({ state: 'missing' });
+  chat.dismissCheck(id!);
+  expect(chat.checks).toEqual({});
+});
+
 test('the check reads the conversation the message went to', async () => {
   const { chat, received, page, history, connect, entry } = cuttable();
   const first = connect();
@@ -1341,4 +1357,97 @@ test('a refusal of the server, or a connection already lost, fails at once', asy
   expect(await cutSend(chat)).toBe(true);
   expect(chat.checks).toEqual({});
   expect(chat.thread(cutMain).items.at(-1)).toMatchObject({ kind: 'notice', text: 'refused' });
+});
+
+test('what a runner writes and runs is gone once its turn ends, or after a reconnect', async () => {
+  const listeners = new Map<string, (payload: unknown) => void>();
+  const client = {
+    on(event: string, listener: (payload: unknown) => void) {
+      listeners.set(event, listener);
+      return () => {};
+    },
+    request: () => Promise.resolve({ messages: [] }),
+  } as unknown as Client;
+  const chat = createChat();
+  chat.attach(client);
+  const emit = (event: string, payload: Record<string, unknown>) =>
+    listeners.get(event)!({ session: 's1', ...payload });
+  const main = chat.thread({ session: 's1', agent: null });
+  const agent = chat.thread({ session: 's1', agent: 'a' });
+  const discussion = chat.thread({ session: 's1', agent: 'a', thread: 3 });
+  const begin = (from: Record<string, unknown> = {}) => {
+    emit('chat.progress', { ...from, doing: 'thinking' });
+    emit('chat.tool', {
+      ...from,
+      id: `c-${Object.keys(from).length}`,
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      raw: {},
+      status: 'started',
+    });
+  };
+
+  emit('chat.progress', { agent: 'a', thread: 3, doing: 'writing' });
+  expect(currentStep(discussion)?.text).toBe('Writing the answer');
+  expect(currentStep(agent)).toBeNull();
+
+  // A turn done, failed or stopped ends the same way.
+  begin();
+  emit('turn.changed', { turn: null });
+  expect(currentStep(main)).toBeNull();
+
+  begin({ agent: 'a' });
+  emit('agent.status', { agent: 'a', activity: 'idle' });
+  expect(currentStep(agent)).toBeNull();
+
+  emit('chat.progress', { doing: 'thinking' });
+  chat.attach(client);
+  expect(currentStep(main)).toBeNull();
+});
+
+test('the group line keeps its running call while the row says something else', async () => {
+  const thread = newThread('full');
+  const running = {
+    type: 'tool',
+    session: 's1',
+    id: 'c1',
+    name: 'Bash',
+    line: 'runs `ls`',
+    category: 'run',
+    target: 'ls',
+    raw: {},
+    status: 'started',
+  } as const;
+  applyEvent(thread, running);
+  applyEvent(thread, { ...running, id: 'c2' });
+  const permission = { id: 'p1', tool: 'Bash', line: 'runs `ls`', toolCallId: 'c1' };
+  const render = (props: { permissions?: unknown[]; compacting?: boolean }) =>
+    renderToString(
+      createSSRApp(ThreadPane, {
+        desk: createDesk(mockPlatform()),
+        chat: createChat(),
+        target: { session: 's1', agent: null },
+        thread,
+        targetName: 'cache',
+        agent: false,
+        interactive: true,
+        served: true,
+        running: true,
+        permissions: [],
+        compacting: false,
+        ...props,
+      }),
+    );
+
+  const named = await render({});
+  expect(named).toContain('2 calls');
+  expect(named).not.toMatch(/2 calls running/i);
+  expect(named).toContain('aria-live="off"');
+
+  expect(await render({ compacting: true })).toMatch(/2 calls running/i);
+  const asked = await render({ permissions: [permission] });
+  expect(asked).toContain('data-testid="tool-group-running"');
+  expect(asked).not.toContain('aria-live="off"');
 });

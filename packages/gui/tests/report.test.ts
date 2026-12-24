@@ -1,5 +1,8 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair, type ReportSummaryData } from '@rucher/protocol';
+import Markdown from '../src/chat/Markdown.vue';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
@@ -25,7 +28,6 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -237,8 +239,11 @@ const listText = (list: List): string[] =>
   list.items.flatMap((item) =>
     item.flatMap((part) => (typeof part === 'string' ? [read(part)] : listText(part))),
   );
-const blockText = (block: Block): string[] =>
-  block.type === 'list' ? listText(block) : [block.type === 'text' ? read(block.text) : block.text];
+const blockText = (block: Block): string[] => {
+  if (block.type === 'list') return listText(block);
+  if (block.type === 'table') return [...block.header, ...block.rows.flat()].map(read);
+  return [block.type === 'text' ? read(block.text) : block.text];
+};
 
 test('every word comes out, in the order it came in', () => {
   const documents = [
@@ -247,6 +252,7 @@ test('every word comes out, in the order it came in', () => {
     '- w1\n    - w2\n  1. w3\n  w4\n- w5\n\n  w6\n\n- w7',
     '    - w1\n- w2\n  w3\n      - w4\n1. w5\n   ```\n   w6\n   ```\n   w7\n   - w8\n# w9\nw10',
     '- **w1\n  w2** [w3] w4\n  - `w5`\n  *w6*\n\nw7 [w8](https://a.b) w9',
+    'w1\n| w2 | **w3** |\n|---|---|\n| w4 |\n| w5 | w6 | w7 |\nw8',
   ];
   for (const source of documents) {
     const out = markdownBlocks(source).flatMap(blockText).join(' ');
@@ -262,4 +268,118 @@ test('a bracket that makes no link opens nothing', () => {
     { type: 'text', text: ' ' },
     { type: 'link', href: 'https://x.y', children: [{ type: 'text', text: 'l' }] },
   ]);
+});
+
+const table = (header: string[], align: unknown[], ...rows: string[][]) => ({
+  type: 'table',
+  align,
+  header,
+  rows,
+});
+
+test('a table is read with its alignment, between the text before and after', () => {
+  const source = [
+    'before',
+    '| a | b | c | d |',
+    '|:--|:-:|--:|---|',
+    '| 1 | 2 | 3 | 4 |',
+    'after',
+  ].join('\n');
+  expect(markdownBlocks(source)).toEqual([
+    { type: 'text', text: 'before' },
+    table(['a', 'b', 'c', 'd'], ['left', 'center', 'right', null], ['1', '2', '3', '4']),
+    { type: 'text', text: 'after' },
+  ]);
+  expect(markdownBlocks('a | b\n---|---\n1 | 2')).toEqual([
+    table(['a', 'b'], [null, null], ['1', '2']),
+  ]);
+});
+
+test('a short row stays short, and what is past the last column stays in it', () => {
+  expect(markdownBlocks('|a|b|\n|-|-|\n|1|\n|1|2|3|4|\n||2|')).toEqual([
+    table(['a', 'b'], [null, null], ['1'], ['1', '2 | 3 | 4'], ['', '2']),
+  ]);
+});
+
+test('the columns a row lacks are drawn as one empty cell', async () => {
+  const text = '|a|b|c|\n|-|-|-|\n|1|\n|1|2|3|';
+  const html = await renderToString(createSSRApp(Markdown, { text }));
+  expect(html.match(/<td/g)).toHaveLength(5);
+  expect(html.match(/colspan="2"/g)).toHaveLength(1);
+});
+
+test('code opened by several backticks closes on as many', () => {
+  expect(markdownBlocks('a|b\n-|-\n| ``x`` | `c` |\n| ``p ` | q`` | r |\n| `` | s |')).toEqual([
+    table(['a', 'b'], [null, null], ['``x``', '`c`'], ['``p ` | q``', 'r'], ['``', 's']),
+  ]);
+});
+
+test('a pipe that is escaped or inside code does not split a cell', () => {
+  expect(markdownBlocks('| a \\| b | `x|y` |\n|---|---|\n| `p \\| q` | **r** \\|')).toEqual([
+    table(['a | b', '`x|y`'], [null, null], ['`p | q`', '**r** |']),
+  ]);
+});
+
+test('a table ends at a blank line, a heading, a list, a fence or a line with no pipe', () => {
+  const head = 'a|b\n-|-';
+  for (const [next, type] of [
+    ['\nc|d', 'text'],
+    ['# c|d', 'heading'],
+    ['- c|d', 'list'],
+    ['```c\nx|y', 'code'],
+    ['run `c|d` now', 'text'],
+  ]) {
+    expect(markdownBlocks(`${head}\n${next}`).map((block) => block.type)).toEqual(['table', type]);
+  }
+  expect(markdownBlocks(`- item\n  ${head}\n- next`).map((block) => block.type)).toEqual([
+    'list',
+    'table',
+    'list',
+  ]);
+});
+
+test('lines with pipes that make no table stay text', () => {
+  for (const source of [
+    'a | b',
+    'run a|b\nthen c',
+    'a | b\n---',
+    'a | b\n|---|',
+    'a\n|---|---|',
+    'a | b\n--- | - -',
+    'a `|` b\n---|---',
+  ]) {
+    expect(markdownBlocks(source)).toEqual([{ type: 'text', text: source }]);
+  }
+});
+
+test('a table cut at any character is read, and stays text until its second line', () => {
+  const source = '| `a|a` | b \\| c |\n| :--- | ---: |\n| **1** | [2](https://a.b) |\n\nend';
+  const header = source.indexOf('\n');
+  for (let length = 0; length <= source.length; length++) {
+    const blocks = markdownBlocks(source.slice(0, length));
+    if (length <= header + 1) expect(blocks.map((block) => block.type)).not.toContain('table');
+  }
+  expect(markdownBlocks(source)[0]).toMatchObject({ type: 'table' });
+});
+
+test('very long rows of pipes are read at once', () => {
+  const pipes = '|'.repeat(200_000);
+  const header = `${'a|'.repeat(5000)}\n${'-|'.repeat(5000)}`;
+  const runs = Array.from({ length: 600 }, (_, at) => '`'.repeat(at + 1)).join('|');
+  const started = performance.now();
+  for (const source of [
+    pipes,
+    `${pipes}\n${pipes}`,
+    `a|b\n-|-\n${pipes}`,
+    `${'a|'.repeat(50_000)}\n${'-|'.repeat(50_000)}`,
+    `${header}\n${'x|\n'.repeat(5000)}`,
+    `${'`a|'.repeat(50_000)}\n-|-`,
+    `${'\\|'.repeat(50_000)}\n-|-`,
+    'a|b\n'.repeat(20_000),
+    `${runs}\n-|-`,
+    `${'``a|`'.repeat(40_000)}\n-|-`,
+  ]) {
+    markdownBlocks(source);
+  }
+  expect(performance.now() - started).toBeLessThan(2000);
 });

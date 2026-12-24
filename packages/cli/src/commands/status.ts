@@ -1,5 +1,6 @@
 import {
   type Carnet,
+  CONTEXT_HINT_SUFFIX,
   workspaceLabel,
   JOB_HEADER_PATTERN,
   KIND_TAG_PATTERN,
@@ -43,6 +44,20 @@ function truncate(line: string, columns: number): string {
   return chars.length > columns ? `${chars.slice(0, Math.max(columns - 1, 1)).join('')}…` : line;
 }
 
+const SHORT_HINT = `${CONTEXT_HINT_SUFFIX.split(':')[0]}…`;
+
+// The hint ends its line: what comes before it gives way first, unless that would hide the agent.
+function cutBeforeHint(line: string, columns: number): { head: string; hint: string } {
+  if (!line.endsWith(CONTEXT_HINT_SUFFIX)) return { head: truncate(line, columns), hint: '' };
+  const head = line.slice(0, -CONTEXT_HINT_SUFFIX.length);
+  const room = columns - Array.from(SHORT_HINT).length;
+  const whole =
+    Array.from(line).length <= columns || Array.from(head).length <= room || room < columns / 2;
+  const cut = whole ? truncate(line, columns) : `${truncate(head, room)}${SHORT_HINT}`;
+  const at = whole ? head.length : cut.length - SHORT_HINT.length;
+  return { head: cut.slice(0, at), hint: cut.slice(at) };
+}
+
 function colorizeLine(line: string, io: Io): string {
   const colors = paint(io);
   if (line === LEGEND) return colors.dim(line);
@@ -55,9 +70,11 @@ function colorizeLine(line: string, io: Io): string {
   if (line === '  nothing' || line === `  ${MAIN_IDLE}`) return colors.dim(cut);
   // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
   if (!AGENT_LINE.test(cut)) return cut;
-  return cut
+  const { head, hint } = cutBeforeHint(line, io.columns);
+  const colored = head
     .replace(AGENT_RUN_TAG, (_match, before: string, run: string) => `${before}${colors.dim(run)}`)
     .replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
+  return hint ? `${colored}${colors.dim(hint)}` : colored;
 }
 
 export function colorizeStatus(text: string, io: Io): string {
@@ -80,7 +97,7 @@ function sessionHeader(session: Named, io: Io): string {
 
 function sessionLines(view: SessionView, io: Io): string[] {
   if (view.age === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
-  return renderSections(view, { runTags: true })
+  return renderSections(view, { runTags: true, contextHints: true })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }

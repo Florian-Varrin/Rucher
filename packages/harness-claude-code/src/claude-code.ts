@@ -77,6 +77,8 @@ export function workspaceSettings(workspace: Workspace): Record<string, unknown>
       '//': GENERATED_MARKER,
       permissions: {
         additionalDirectories: workspace.repos.map((repo) => repo.path),
+        // The guard narrows this to each agent's own file.
+        allow: ['Edit(/notes/**)'],
         // The copies are rewritten on every render: instructions are edited in the definition.
         deny: [...runDirectoryCopies(workspace).keys()].sort().map((name) => `Edit(/${name})`),
       },

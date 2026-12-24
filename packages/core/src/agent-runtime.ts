@@ -13,12 +13,14 @@ import {
   coldLaunchMessage,
   coldSystemAppend,
   forkLaunchMessage,
+  promotedMessage,
   resourcesText,
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
+import { agentNotes, writePlaces, promotedReport } from './notes.ts';
 import { agentResources } from './resources.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
@@ -142,10 +144,11 @@ export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
   const report = reportPath(workspace, agent.name, agent.id);
   const place = agent.worktree ?? agent.sandbox;
+  const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
     cwd: place ?? workspace.runDirectory,
-    roots: [...(place ? [place] : []), report],
+    roots: [...(place ? [place] : []), report, ...(notes ? [notes] : [])],
     reportPath: report,
   };
 }
@@ -158,16 +161,30 @@ export function agentCallContext(
   const agent = carnet.agents.byId(agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const fence = agentFence(carnet, agent);
+  const temporaryRoots = scratchRoots(carnet.env);
   return {
     access: fence.access,
     context: {
       label: `the ${agent.kind} contract`,
       worktree: agent.worktree,
-      sandbox: agent.sandbox,
-      scratchRoots: [fence.reportPath, ...scratchRoots(carnet.env)],
+      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
+      // Every root but the worktree and sandbox is a file of the agent's own.
+      scratchRoots: [
+        ...fence.roots.filter((root) => root !== agent.worktree && root !== agent.sandbox),
+        ...temporaryRoots,
+      ],
       roots: fence.roots,
     },
   };
+}
+
+/** What its conversation has yet to read of a promotion. */
+export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
+  return carnet.agents.untold(agent.id) ? promotionMessage(carnet, agent) : undefined;
+}
+
+export function promotionMessage(carnet: Carnet, agent: Agent): string {
+  return promotedMessage(agent.kind, promotedReport(requireWorkspace(carnet), agent));
 }
 
 /** What a harness adapter needs to run an agent of a server session. */

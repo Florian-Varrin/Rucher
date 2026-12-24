@@ -12,17 +12,15 @@ import type { JobRenamedLine } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 
 export interface JobSource {
-  // An open job's number or name, or the name of a new one.
+  // A job's number, an open one's name, or the name of a new one.
   job?: number | string | undefined;
   // The launched agent's, which titles a job given no short name.
   name: string;
-  // The number was checked open when the launch was proposed: kept though it closed since.
-  reopen?: boolean | undefined;
   task: string;
   run?: WorkflowRun | undefined;
   // The run's former agent, whose deliverable the next step takes.
   previous?: Agent | undefined;
-  // The agent a cold promotion replaces.
+  // The agent the launched one replaces.
   origin?: AgentOrigin | undefined;
   target?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;
@@ -149,28 +147,20 @@ export function findJob(carnet: Carnet, session: string, job: number | string): 
   return found;
 }
 
+function join(carnet: Carnet, session: string, id: number): number {
+  if (carnet.jobs.require(session, id).state !== 'open') carnet.jobs.reopen(session, id);
+  return id;
+}
+
 /** The job a launched agent belongs to, opened when it starts a new objective. */
 export function jobOf(carnet: Carnet, session: string, source: JobSource): number {
   const number = jobNumber(source.job);
-  if (number !== undefined) {
-    const job = carnet.jobs.require(session, number);
-    if (job.state !== 'open') {
-      if (!source.reopen) {
-        throw new RucherError('JOB_NOT_FOUND', `No open job ${number} in this session`);
-      }
-      carnet.jobs.reopen(session, job.id);
-    }
-    return job.id;
-  }
+  if (number !== undefined) return join(carnet, session, number);
   const inherited =
     source.run?.job ?? followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
   const text = oneLine(String(source.job ?? ''));
   const kept = (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited;
-  if (kept != null) {
-    const job = carnet.jobs.require(session, kept);
-    if (job.state !== 'open') carnet.jobs.reopen(session, job.id);
-    return job.id;
-  }
+  if (kept != null) return join(carnet, session, kept);
   const title = text && text.length <= JOB_TITLE_MAX ? text : readableName(source.name);
   return carnet.jobs.open(session, title).id;
 }

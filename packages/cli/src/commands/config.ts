@@ -42,9 +42,13 @@ function carnetErrors(io: Io, run: () => number): number {
   }
 }
 
+function placeText({ harness, model }: RunPair): string {
+  if (!harness) return model ? `${model} (harness from the level below)` : '';
+  return model ? `${harness}/${model}` : `${harness} (its default model)`;
+}
+
 function pairText(pair: RunPair): string {
-  if (!pair.harness) return `${pair.model} (harness from the level below)`;
-  return pair.model ? `${pair.harness}/${pair.model}` : `${pair.harness} (its default model)`;
+  return [placeText(pair), pair.effort && `effort ${pair.effort}`].filter(Boolean).join(' ');
 }
 
 function valueText(key: string, value: unknown): string {
@@ -83,7 +87,12 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
             workspace: workspace?.name ?? null,
             values: Object.fromEntries(resolved.values),
             sources: Object.fromEntries(resolved.sources),
-            run: Object.fromEntries(runs.map(({ kind, pair, key }) => [kind, { ...pair, key }])),
+            run: Object.fromEntries(
+              runs.map(({ kind, pair, key, effort }) => [
+                kind,
+                { ...pair, ...(effort ? { effort: effort.value } : {}), key },
+              ]),
+            ),
             problems,
           },
           null,
@@ -103,11 +112,15 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     }
     lines.push(colors.bold('run, cold agents'));
     const width = Math.max(...kinds.map((kind) => kind.length));
-    for (const { kind, pair, key, source } of runs) {
+    for (const { kind, pair, key, source, effort } of runs) {
       const unavailable =
         pair.harness === 'claude-code' ? '' : colors.yellow('  not in claude-code');
+      const from =
+        effort && effort.key !== key
+          ? `, effort ${effort.key} · ${sourceLabel(effort.source)}`
+          : '';
       lines.push(
-        `  ${kind.padEnd(width)}  ${pairText(pair)}  ${colors.dim(`${key} · ${sourceLabel(source)}`)}${unavailable}`,
+        `  ${kind.padEnd(width)}  ${pairText({ ...pair, effort: effort?.value })}  ${colors.dim(`${key} · ${sourceLabel(source)}${from}`)}${unavailable}`,
       );
     }
     lines.push(

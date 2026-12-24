@@ -1,6 +1,6 @@
 ---
 name: implement
-description: 'Cold Rucher implement agent: implements a task in its own git worktree, without committing. Only through /rucher:start implement --cold or a cold promotion.'
+description: 'Cold Rucher implement agent: implements a task in its own git worktree, without committing. Only through /rucher:start implement --cold or a promotion that starts a new agent.'
 ---
 
 <!-- Generated from docs/kinds/implement.md by pnpm run build. Do not edit. -->
@@ -22,6 +22,6 @@ Report sections, in this order:
 - `## Commit message`: one line.
 - `## Learnings`: candidate learnings, or `none`.
 
-Questions for the human go through `agent_done`, not the report: each a `text`, a `recommendation`, an optional `context`, at most 3 `alternatives`. Review findings sent back to you come as a list of fixes: handle them, then finish again.
+Questions for the human go through `agent_done`, not the report: each a `text`, a `recommendation`, an optional `context`, at most 3 `alternatives`. Build what you recommend before handing in, so an answer that keeps it needs no more work. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.

@@ -16,6 +16,7 @@ const READY: Record<string, string> = {
   validate: 'waits for validation',
   answer: 'waits for an answer',
   discuss: 'is in discussion',
+  resume: 'has answers to work on',
   triage: 'waits for triage',
   apply: 'is ready to apply',
   commit: 'is ready to commit',

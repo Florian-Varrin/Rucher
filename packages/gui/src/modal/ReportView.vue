@@ -63,6 +63,9 @@ defineExpose({ keydown, focus: () => reading.value?.focus(), head });
       <p v-if="!read.state.loaded">Loading…</p>
       <p v-else-if="!summary && !read.state.error" data-testid="report-none">No report.</p>
       <template v-if="summary">
+        <p v-if="summary.agent.compactionsText" class="who" data-testid="report-compactions">
+          {{ summary.agent.compactionsText }}
+        </p>
         <p class="who">
           [{{ summary.agent.abbr }}] {{ summary.agent.action }}
           <template v-if="summary.agent.runTag"

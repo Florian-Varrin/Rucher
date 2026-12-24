@@ -238,32 +238,36 @@ type Played = [method: string, params: Record<string, unknown>];
 function turn(from: Record<string, string>, text: string, n: number): Played[] {
   const id = `mock-${n}`;
   const reply = `Mocked reply to: ${text}`;
-  const call = (
-    tool: string,
+  type Outcome = { status: 'done' } | { status: 'failed'; output: string };
+  const tool = (key: string, name: string, input: Record<string, string>) => ({
+    ...from,
+    id: `${id}-${key}`,
+    ...mockCall(name, input),
+  });
+  const started = (key: string, name: string, input: Record<string, string>): Played => [
+    'chat.tool',
+    { ...tool(key, name, input), raw: input, status: 'started' },
+  ];
+  const ended = (
+    key: string,
     name: string,
     input: Record<string, string>,
-    outcome: { status: 'done' } | { status: 'failed'; output: string } = { status: 'done' },
-  ): Played[] => [
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-${tool}`,
-        ...mockCall(name, input),
-        raw: input,
-        status: 'started',
-      },
-    ],
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-${tool}`,
-        ...mockCall(name, input),
-        raw: null,
-        ...outcome,
-      },
-    ],
+    outcome: Outcome = { status: 'done' },
+  ): Played => ['chat.tool', { ...tool(key, name, input), raw: null, ...outcome }];
+  const call = (
+    key: string,
+    name: string,
+    input: Record<string, string>,
+    outcome?: Outcome,
+  ): Played[] => [started(key, name, input), ended(key, name, input, outcome)];
+  const progress = (doing: string | null, category?: string): Played => [
+    'chat.progress',
+    { ...from, doing, ...(category ? { category } : {}) },
+  ];
+  const writing = (category: string, ...played: Played[]): Played[] => [
+    progress('call', category),
+    progress(null),
+    ...played,
   ];
   const thought = (messageId: string, thinking: string, durationMs: number): Played => [
     'chat.reasoning',
@@ -271,19 +275,39 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
   ];
   const note = 'Two tests fail, fixing them.';
   return [
+    progress('thinking'),
     thought(`${id}-a`, 'Read the cache first.', 2400),
-    ...call('t1', 'Read', { file_path: 'src/cache.ts' }),
-    ...call('t2', 'Grep', { pattern: 'createClient' }),
+    progress(null),
+    ...writing('read', started('t1', 'Read', { file_path: 'src/cache.ts' })),
+    ...writing('search', started('t2', 'Grep', { pattern: 'createClient' })),
+    ended('t1', 'Read', { file_path: 'src/cache.ts' }),
+    ended('t2', 'Grep', { pattern: 'createClient' }),
+    progress('thinking'),
     thought(`${id}-n`, 'The search found the client: run the tests.', 1800),
+    progress(null),
+    progress('writing'),
     ['chat.message', { ...from, messageId: `${id}-n`, role: 'assistant', text: note }],
-    ...call('t3', 'Bash', { command: 'pnpm test' }, { status: 'failed', output: '2 tests failed' }),
+    progress(null),
+    ...writing(
+      'run',
+      ...call(
+        't3',
+        'Bash',
+        { command: 'pnpm test' },
+        { status: 'failed', output: '2 tests failed' },
+      ),
+    ),
+    progress('thinking'),
     thought(`${id}-b`, 'Fix the client, then run the tests again.', 3100),
-    ...call('t4', 'Edit', { file_path: 'src/cache.ts' }),
-    ...call('t5', 'Bash', { command: 'pnpm test' }),
+    progress(null),
+    ...writing('edit', ...call('t4', 'Edit', { file_path: 'src/cache.ts' })),
+    ...writing('run', ...call('t5', 'Bash', { command: 'pnpm test' })),
+    progress('writing'),
     ...reply
       .split(/(?<= )/)
       .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
     ['chat.message', { ...from, messageId: `${id}-r`, role: 'assistant', text: reply }],
+    progress(null),
     [
       'context',
       {
@@ -1076,7 +1100,7 @@ function withAgent(state: Snapshot): Snapshot {
   return state;
 }
 
-// A second workspace with an idle session and one agent waiting on the supervisor.
+// A second workspace with an idle session and one agent waiting on the user.
 function withDocs(state: Snapshot): Snapshot {
   const [template] = agentList.response.result.agents;
   const waiting = {

@@ -9,6 +9,7 @@ import {
 import {
   applyMessage,
   approveLabel,
+  WHOLE_PLAN_LABEL,
   ASK_LABELS,
   askTitle,
   commitMessage,
@@ -267,7 +268,7 @@ function nextPendingOption(
   approve: { several: boolean } | undefined,
 ): PendingOption {
   const label =
-    approve && next.type === 'promote'
+    approve && next.type === 'promote' && next.label !== WHOLE_PLAN_LABEL
       ? approveLabel(approve.several ? next.kind : undefined)
       : next.label;
   const role =
@@ -338,7 +339,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     author: 'agent',
     agent: agent.name,
     job: jobOf(scope, agent.job),
-    title: handedTitle(agent.name, type),
+    title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
     text: type === 'plan' ? PLAN_QUESTION : text,
     note: type === 'plan' ? [text, reason].filter(Boolean).join('\n\n') || null : reason,
     options: options.map((next) => nextPendingOption(scope, agent, next, approve)),

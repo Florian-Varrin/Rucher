@@ -152,7 +152,7 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       it over that version.
     </p>
     <p v-if="state.leaving" class="stale" role="alert" data-testid="plan-leaving">
-      Unsaved changes: Ctrl+S saves them, Esc again discards them.
+      Unsaved changes: Ctrl+S saves them, Esc or another click outside discards them.
     </p>
 
     <div v-if="edit" class="editing" :class="{ compared: edit.refused }">

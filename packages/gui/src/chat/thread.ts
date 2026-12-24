@@ -128,12 +128,20 @@ export interface QueuedMessage {
   label?: string;
 }
 
+// What the model has begun to write, since this client saw it begin.
+export interface Progress {
+  doing: NonNullable<EventPayload<'chat.progress'>['doing']>;
+  category?: EventPayload<'chat.progress'>['category'];
+  since: number;
+}
+
 export interface Thread {
   items: ThreadItem[];
   queued: QueuedMessage[];
   mode: StreamMode;
   // A compaction was asked of an idle runner, which has not started it yet.
   compactAsked: boolean;
+  progress?: Progress | undefined;
   history: 'none' | 'loading' | 'loaded';
   // Entries before the oldest one loaded, and in the whole conversation: null from a server that
   // does not page.
@@ -163,7 +171,8 @@ export type ChatEvent =
   | ({ type: 'queued' } & EventPayload<'chat.queued'>)
   | ({ type: 'withdrawn' } & EventPayload<'chat.withdrawn'>)
   | ({ type: 'reasoning' } & EventPayload<'chat.reasoning'>)
-  | ({ type: 'tool' } & EventPayload<'chat.tool'>);
+  | ({ type: 'tool' } & EventPayload<'chat.tool'>)
+  | ({ type: 'progress' } & EventPayload<'chat.progress'>);
 
 export function newThread(mode: StreamMode): Thread {
   return {
@@ -390,6 +399,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     case 'tool':
       mergeTool(thread, {
         live: true,
+        ...(event.status === 'started' ? { since: Date.now() } : {}),
         id: event.id,
         name: event.name,
         line: event.line,
@@ -401,6 +411,11 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         status: event.status,
         ...(event.output === undefined ? {} : { output: event.output }),
       });
+      break;
+    case 'progress':
+      thread.progress = event.doing
+        ? { doing: event.doing, category: event.category, since: Date.now() }
+        : undefined;
       break;
   }
 }
@@ -415,26 +430,41 @@ export function endTurn(thread: Thread): void {
 
 // What streamed live may have ended unheard.
 export function forgetLive(thread: Thread): void {
-  for (const call of thread.items.flatMap(callsOf)) delete call.live;
+  delete thread.progress;
+  for (const call of thread.items.flatMap(callsOf)) {
+    delete call.live;
+    delete call.since;
+  }
 }
 
+// The turn is over: what it was writing or running is too.
 export function cutCalls(thread: Thread): void {
+  delete thread.progress;
   for (const call of thread.items.flatMap(callsOf)) {
     if (call.status === 'started') call.cut = true;
   }
 }
 
 // The calls no answer or reread message came after: the only ones that can still be running.
-export function openCalls(thread: Thread): Set<string> {
-  const open = new Set<string>();
+// Before a message that opened a turn, only those received live.
+function latestCalls(thread: Thread): ToolCall[] {
+  const calls: ToolCall[] = [];
+  let earlierTurn = false;
   for (let index = thread.items.length - 1; index >= 0; index--) {
     const item = thread.items[index]!;
-    if (item.kind === 'tools') for (const call of item.tools) open.add(call.id);
-    else if (item.kind === 'message' && item.text !== '') {
-      if (item.role === 'assistant' || thread.fromHistory.has(item.id)) break;
+    if (item.kind === 'tools') {
+      calls.push(...item.tools.filter((call) => !earlierTurn || call.live).toReversed());
+    } else if (item.kind === 'message') {
+      const reread = thread.fromHistory.has(item.id);
+      if (item.text !== '' && (item.role === 'assistant' || reread)) break;
+      if (item.role === 'user' && !reread && !item.during) earlierTurn = true;
     }
   }
-  return open;
+  return calls.toReversed();
+}
+
+export function openCalls(thread: Thread): Set<string> {
+  return new Set(latestCalls(thread).map((call) => call.id));
 }
 
 export function applyReply(thread: Thread, line: ReplyLine): void {
@@ -872,13 +902,8 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
   return view;
 }
 
-export function runningTool(thread: Thread): ToolCall | undefined {
-  for (let index = thread.items.length - 1; index >= 0; index--) {
-    const item = thread.items[index]!;
-    if (item.kind !== 'tools') continue;
-    return item.tools.findLast((call) => call.status === 'started');
-  }
-  return undefined;
+export function runningCalls(thread: Thread): ToolCall[] {
+  return latestCalls(thread).filter((call) => call.status === 'started' && !call.cut);
 }
 
 // "Thought 8s": the time of every thought summed, or just "Thought" when none was timed.
@@ -886,8 +911,9 @@ export function thoughtLabel(thoughts: Reasoning[]): string {
   const timed = thoughts.filter((thought) => thought.durationMs !== null);
   if (timed.length === 0) return 'Thought';
   const seconds = Math.round(timed.reduce((sum, thought) => sum + thought.durationMs!, 0) / 1000);
-  if (seconds < 1) return 'Thought for <1s';
-  return seconds < 60
-    ? `Thought for ${seconds}s`
-    : `Thought for ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return seconds < 1 ? 'Thought for <1s' : `Thought for ${duration(seconds)}`;
+}
+
+export function duration(seconds: number): string {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }

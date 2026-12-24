@@ -25,6 +25,7 @@ import {
   checkPromotion,
   moveSandbox,
   promoteAgent,
+  promotionOf,
   successorName,
   type PromoteAgentInput,
   reorderQueue,
@@ -60,7 +61,11 @@ import { MEMORY_DB, openDatabase } from '@rucher/carnet';
 import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
+  compactionCount,
+  type CompactionRecord,
   hasAgentEvent,
+  logCompaction,
+  logContextWarning,
   refusedPlan,
   sentPlanVersion,
   logEvent,
@@ -252,6 +257,7 @@ import { renderSections, renderStatus } from '@rucher/render';
 import { enrichAgent } from './status/view.ts';
 import {
   agentView,
+  agentViews,
   heldTargets,
   sessionView,
   statusView,
@@ -760,6 +766,12 @@ export class Carnet {
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
+    // Whether its conversation has yet to read what it was promoted to.
+    untold: (id: number): boolean => promotionOf(this.ctx, id)?.untold === true,
+    told: (session: string, agent: Agent) =>
+      this.write(() => {
+        logEvent(this.ctx, session, { type: 'told', agent: agent.name, agentId: agent.id });
+      }),
     recordRun: (id: number, run: ObservedRun) =>
       this.write(() => recordAgentRun(this.ctx, id, run)),
     setDeferred: (id: number, deferred: boolean) =>
@@ -1005,6 +1017,12 @@ export class Carnet {
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+    compacted: (agent: Agent, compactions: readonly CompactionRecord[]) =>
+      this.write(() => {
+        for (const compaction of compactions) logCompaction(this.ctx, agent, compaction);
+      }),
+    compactions: (agentId: number) => compactionCount(this.ctx, agentId),
+    contextWarned: (agent: Agent) => this.write(() => logContextWarning(this.ctx, agent)),
   };
 
   readonly launchProposals = {
@@ -1084,7 +1102,7 @@ export class Carnet {
 
   // What the agent was given, without marking the brief received.
   loaded(session: string, name: string): Brief {
-    return buildBrief(this.ctx, this.agents.require(session, name).id);
+    return buildBrief(this.ctx, this.agents.require(session, name).id, this);
   }
 
   readonly search = {
@@ -1147,6 +1165,7 @@ export class Carnet {
     session: (session: Session, kind?: string) =>
       sessionView(this.ctx, session, kind, this.ageThresholds()),
     agent: (agent: Agent) => enrichAgent(agentView(this.ctx, agent)),
+    agents: (session: string, agents: readonly Agent[]) => agentViews(this.ctx, session, agents),
     held: (session: string) => heldTargets(this.ctx, session),
     waitingCount: (session: Session) => waitingCount(this.ctx, session),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),

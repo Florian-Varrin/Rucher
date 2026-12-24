@@ -18,9 +18,18 @@ export const EVENT_TYPES = [
   'briefed',
   'plan_sent',
   'plan_refused',
+  'told',
+  'compacted',
+  'context_warned',
 ] as const;
 
-const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused'] as const;
+const SERVER_EVENT_TYPES = [
+  'plan_sent',
+  'plan_refused',
+  'told',
+  'compacted',
+  'context_warned',
+] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
   (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>
@@ -148,7 +157,8 @@ export function readEvents(
   { session, limit = 20, agentOnly = false, kind }: ReadEventsOptions,
 ): CarnetEvent[] {
   const filters = [
-    "AND type <> 'session.active'",
+    // Frequent, and they would push out what a short read is for.
+    "AND type NOT IN ('session.active', 'compacted', 'context_warned')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -161,6 +171,89 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/** A compaction of an agent's conversation; `uuid` is its boundary's in the harness's transcript. */
+export interface CompactionRecord {
+  uuid: string;
+  trigger?: 'manual' | 'auto' | undefined;
+  preTokens?: number | undefined;
+  postTokens?: number | undefined;
+  // When the harness compacted, which may be well before it is recorded.
+  at?: string | undefined;
+}
+
+// Unique per agent only: copied transcripts share uuids.
+export function logCompaction(
+  ctx: Ctx,
+  agent: { id: number; name: string; session: string },
+  compaction: CompactionRecord,
+): void {
+  const known = ctx.db
+    .prepare(
+      `SELECT 1 FROM events
+       WHERE agent_id = ? AND type = 'compacted' AND json_extract(payload, '$.uuid') = ?`,
+    )
+    .get(agent.id, compaction.uuid);
+  if (known) return;
+  const { uuid, trigger, preTokens, postTokens, at } = compaction;
+  logEvent(ctx, agent.session, {
+    type: 'compacted',
+    agent: agent.name,
+    agentId: agent.id,
+    payload: { uuid, trigger, preTokens, postTokens, at },
+  });
+}
+
+export function compactionCount(ctx: Ctx, agentId: number): number {
+  const row = ctx.db
+    .prepare(`SELECT COUNT(*) AS count FROM events WHERE agent_id = ? AND type = 'compacted'`)
+    .get(agentId) as { count: number };
+  return Number(row.count);
+}
+
+// A compaction recorded late may be older than the warning: its own time tells.
+const WARNINGS_SINCE_COMPACTION = `FROM events AS warning
+  WHERE warning.type = 'context_warned' AND NOT EXISTS (
+    SELECT 1 FROM events AS compaction
+    WHERE compaction.agent_id = warning.agent_id AND compaction.type = 'compacted'
+      AND compaction.id > warning.id
+      AND COALESCE(json_extract(compaction.payload, '$.at') > warning.at, 1))`;
+
+// False when the agent was already warned since its last compaction.
+export function logContextWarning(
+  ctx: Ctx,
+  agent: { id: number; name: string; session: string },
+): boolean {
+  const warned = ctx.db
+    .prepare(`SELECT 1 ${WARNINGS_SINCE_COMPACTION} AND warning.agent_id = ?`)
+    .get(agent.id);
+  if (warned) return false;
+  logEvent(ctx, agent.session, { type: 'context_warned', agent: agent.name, agentId: agent.id });
+  return true;
+}
+
+/** The ids of a session's agents warned since their last compaction. */
+export function warnedAgents(ctx: Ctx, session: string): Set<number> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT warning.agent_id ${WARNINGS_SINCE_COMPACTION}
+       AND warning.agent_id IN (SELECT id FROM agents WHERE session = ?)`,
+    )
+    .all(session) as { agent_id: number }[];
+  return new Set(rows.map((row) => Number(row.agent_id)));
+}
+
+/** By agent id, for a session's agents; one never compacted has no entry. */
+export function compactionCounts(ctx: Ctx, session: string): Map<number, number> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT agent_id, COUNT(*) AS count FROM events
+       WHERE type = 'compacted' AND agent_id IN (SELECT id FROM agents WHERE session = ?)
+       GROUP BY agent_id`,
+    )
+    .all(session) as { agent_id: number; count: number }[];
+  return new Map(rows.map((row) => [Number(row.agent_id), Number(row.count)]));
 }
 
 /** The last plan version an agent was sent, 0 when none. */

@@ -56,7 +56,7 @@ export function resumeSummary(carnet: Carnet, session: Session): string {
   const view = carnet.status.session(session);
   const [next] = view.waiting;
   const waiting = next
-    ? `${view.waiting.length} waiting on supervisor, first ${next.name} (${[next.kind, agentAction(next)].filter(Boolean).join(' ')})`
+    ? `${view.waiting.length} waiting on the user, first ${next.name} (${[next.kind, agentAction(next)].filter(Boolean).join(' ')})`
     : undefined;
   const [last] = carnet.events.read(session.id, 1, true);
   const parts = [

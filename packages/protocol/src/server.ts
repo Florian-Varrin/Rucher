@@ -14,6 +14,7 @@ import {
   SessionKindSchema,
   SessionSummarySchema,
   StatusViewSchema,
+  ToolCategorySchema,
 } from './state.ts';
 
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
@@ -21,7 +22,7 @@ import {
 
 import { EffortSchema } from './effort.ts';
 
-export { EFFORTS, EffortSchema, isEffort } from './effort.ts';
+export { EFFORTS, EffortSchema, isEffort, modelNamed } from './effort.ts';
 
 const session = z.string().min(1);
 
@@ -481,6 +482,14 @@ export const ChatReasoningEventSchema = z.object({
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
+export const PROGRESS = ['thinking', 'writing', 'call'] as const;
+// What the model has begun to write; `null` once that ends. `category` comes with a `call`.
+export const ChatProgressEventSchema = z.object({
+  ...fromChat,
+  doing: z.enum(PROGRESS).nullable(),
+  category: ToolCategorySchema.optional(),
+});
+export type ChatProgressEvent = z.infer<typeof ChatProgressEventSchema>;
 export const ChatToolEventSchema = z.object({
   ...fromChat,
   ...ToolCallSchema.omit({ error: true }).shape,
@@ -537,7 +546,7 @@ export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question
 export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
 export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
 
-// The server decides the supervisor must be told: an item entered Waiting on supervisor, or a
+// The server decides the supervisor must be told: an item entered Waiting on the user, or a
 // permission or a question is held. Clients notify from it and do not diff the state themselves.
 export const AttentionEventSchema = z.object({
   ...fromRunner,

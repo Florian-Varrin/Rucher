@@ -109,7 +109,7 @@ rucher find cache --all       # every workspace
 rucher find --reindex         # rebuild the workspace's index, then search if a question is given
 ```
 
-`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, age, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on the supervisor, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
+`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, age, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on you, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
 
 What is searched: session names, purposes and titles, agent names and tasks, questions and their answers, review findings, the journal's notes, agent reports, and the text of the conversation itself. Carnet rows are indexed as they are written; reports and the conversation are read at the end of each turn (the `Stop` hook), when the session ends, and by `find` itself for what no hook caught (a turn interrupted before its end). From the conversation, only what you and Claude wrote is kept: tool calls and their outputs, thinking, images and injected reminders are left out, each message is cut at 8 KB, and a session's indexed conversation stops at 4 MB (`find` then says it is partly indexed). Each end of turn reads at most 2 MB, and one `find` catches up at most 16 MB: when more is left, it says so and `rucher find --reindex` reads it all.
 
@@ -178,7 +178,7 @@ rucher sessions move shop-auth --to shop             # agents, Main line, journa
 rucher sessions move shop-auth --to shop --merge     # when shop already has the session
 ```
 
-`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: every agent moves, closed ones included, and an open agent whose name is open in the target is closed, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
+`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: every agent moves, closed ones included, and an open agent whose name is open in the target is closed, and the target keeps its Main line when it has one. Report and notes files are not moved: copy them to the target's `reports/` and `notes/` by hand.
 
 ## Housekeeping
 

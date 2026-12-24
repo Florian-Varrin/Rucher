@@ -57,6 +57,10 @@ export function applicableRoutes(carnet: Carnet, session: string, agent: Agent):
   );
 }
 
+export function isWholePlan(kind: string | undefined, steps: number): boolean {
+  return kind === 'implement' && steps >= 2;
+}
+
 function worktreeKinds(carnet: Carnet): string[] {
   return [...carnet.kinds().resolved]
     .filter(([, kind]) => [kind.value.access].flat()[0] === 'worktree')
@@ -94,10 +98,12 @@ function nextStepsInput(
   // A held target offers only its work in progress: no apply, no promotion, no new step.
   const held = heldBy(carnet, session, agent.name) !== undefined;
   const awaited = view.awaiting ? carnet.agents.get(session, view.awaiting) : undefined;
+  const context = thenContext(carnet, session, agent, step);
   return {
     held,
     agent,
     step,
+    wholePlan: isWholePlan('implement', context.planSteps),
     awaitingReview: view.awaiting ?? undefined,
     awaitingKind: awaited && !mayProduce(awaited, 'findings') ? awaited.kind : undefined,
     discussions: carnet.discussions.openOf(agent.id),
@@ -106,7 +112,7 @@ function nextStepsInput(
     toDecide: carnet.findings
       .list(session, agent.name, 'open')
       .filter((finding) => finding.decision !== 'fix' && !finding.deferredThisRound).length,
-    applicable: held ? [] : applicableThen(agent, thenContext(carnet, session, agent, step)),
+    applicable: held ? [] : applicableThen(agent, context),
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     promoteTo: keptToPromote(carnet, session, agent),

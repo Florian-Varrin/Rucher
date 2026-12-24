@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import {
+  EFFORTS,
   ChainStepSchema,
   type Deliver,
   type DeliverLevel,
@@ -125,24 +126,20 @@ const launchFields = {
     .describe('A kind (research, plan, implement, review, free…) or a workflow'),
   from: z.string().min(1).optional().describe('--from: workflow step to start at'),
   workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
-  then: z
-    .array(ChainStepSchema)
-    .optional()
-    .describe(
-      'With a kind (not a workflow): the steps after it, fixed now, as an inline workflow: {kind, via spawn|promote, loop?: {rounds?, exhausted?}, mode?, run?}',
-    ),
+  then: z.array(ChainStepSchema).optional().describe('With a kind: the next steps, fixed now'),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
   job: z
     .union([z.number().int(), z.string().min(1)])
     .optional()
     .describe(
-      "An open job's number or name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
+      "A job number or open name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
     ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
-  fork: z.boolean().optional().describe('--fork'),
-  model: z.string().min(1).optional().describe('Cold agents only: --model override'),
-  harness: z.enum(HARNESSES).optional().describe('Cold agents only: --harness override'),
+  fork: z.boolean().optional(),
+  model: z.string().min(1).optional().describe('Cold agents only'),
+  harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
+  effort: z.enum(EFFORTS).optional(),
   mission: z
     .string()
     .optional()
@@ -175,6 +172,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     fork: args.fork,
     model: args.model,
     harness: args.harness,
+    effort: args.effort,
     mission: args.mission,
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
@@ -229,12 +227,15 @@ const agentCreate = defineTool({
   schema: launchSchema.extend({
     worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
     repo,
+    sandbox: z.literal(true).optional().describe('Read-only kinds: own folder to write in'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const result = carnet.agents.create(sessionId, {
       ...launchInput(args),
       worktree: args.worktree,
       repo: args.repo,
+      sandbox: args.sandbox,
+      ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
     });
     return { text: createAgentText(carnet, sessionId, result), effects: result.effects };
   },
@@ -248,7 +249,7 @@ const proposalSchema = z.object({
   mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
   model: z.string().min(1).optional(),
   harness: z.enum(HARNESSES).optional(),
-  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  effort: z.enum(EFFORTS).optional(),
   repo,
   then: launchFields.then,
   target: launchFields.target,
@@ -650,7 +651,7 @@ const agentReport = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const name = nextAgent(carnet, sessionId, args.name);
-    if (!name) return { text: 'Nothing waiting on supervisor.' };
+    if (!name) return { text: 'Nothing waiting on the user.' };
     return { text: renderReportSummary(carnet.agents.summary(sessionId, name)) };
   },
 });
@@ -672,9 +673,9 @@ const promoteSchema = z.object({
   worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
   base_commit: z.string().optional().describe('Worktree base commit'),
   cold: z.boolean().optional().describe('--cold: a new agent starts, the old one closes'),
-  fork: z.boolean().optional().describe('--fork'),
-  mission: z.string().optional().describe('Required when it goes cold'),
-  new_name: agentName.optional().describe('Cold: the new agent name, else the old one numbered'),
+  fork: z.boolean().optional(),
+  mission: z.string().optional().describe('Required when a new agent starts'),
+  new_name: agentName.optional().describe('New agent name, else the old one numbered'),
   target: z.string().optional(),
   deliver,
 });
@@ -688,6 +689,8 @@ function promoteOutput(
   carnet: Carnet,
   sessionId: string,
   args: z.infer<typeof promoteSchema> & { repo?: string | undefined },
+  _currentId?: unknown,
+  runtime?: AgentRuntime,
 ): ToolOutput {
   const result = carnet.agents.promoteWith(sessionId, args.name, {
     kind: args.kind,
@@ -700,6 +703,7 @@ function promoteOutput(
     target: args.target,
     deliver: deliverInput(args.deliver),
     repo: args.repo,
+    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
   });
   return {
     text: promoteResultText({ ...result, server: runsAgents(carnet, sessionId) }),
@@ -714,7 +718,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the returned message line. Cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the reviewed worktree.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the returned message line. For a cold agent or with cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the reviewed worktree.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -726,7 +730,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it. Cold, the server starts a new agent from its report and closes the old one. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server resumes it, a cold one too. With cold, a new agent starts from its report and the old one closes. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });
@@ -840,7 +844,7 @@ const queueReorder = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only, when asked. Pin agents first in Waiting on supervisor, each until its status changes.',
+    'Main only, when asked. Pin agents first in Waiting on the user, each until its status changes.',
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
   }),

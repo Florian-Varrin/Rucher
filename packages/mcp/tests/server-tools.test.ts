@@ -133,6 +133,17 @@ test('a server main gets the server tools and instructions, and no launch call t
   await client.close();
 });
 
+test('agent_create makes the sandbox it is asked for', async () => {
+  const { carnet, session, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const args = { name: 'spike', task: 't', kind: 'research', fork: true, sandbox: true };
+  const created = await call('agent_create', args);
+  const sandbox = carnet.agents.require(session, 'spike').sandbox!;
+  expect(sandbox).toMatch(/sandboxes[\\/]spike$/);
+  expect(created).toContain(`Sandbox: ${sandbox}`);
+  await client.close();
+});
+
 test('agent_create makes a worktree in the repo it names', async () => {
   const { carnet, session, fetch } = served();
   const { client, call } = await connect(fetch, 'main-token');
@@ -172,6 +183,7 @@ test('the gestures of a server main hand their effects to the runtime', async ()
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
   const promoted = await call('agent_promote', { name: 'expiry', kind: 'plan' });
+  const kept = carnet.agents.require(session, 'expiry').reportPath!;
   expect(promoted).toContain('The server tells it it is now a plan agent');
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
@@ -183,7 +195,11 @@ test('the gestures of a server main hand their effects to the runtime', async ()
     {
       type: 'wake',
       agent: expiry.id,
-      message: 'You are now a plan agent: read your contract with `agent_brief`.',
+      message: [
+        'You are now a plan agent: read your contract with `agent_brief`.',
+        `Your report: ${kept}`,
+        `Your earlier report is kept in ${kept.replace(/md$/, 'research.md')}`,
+      ].join('\n'),
     },
     { type: 'close', agent: expiry.id },
   ]);

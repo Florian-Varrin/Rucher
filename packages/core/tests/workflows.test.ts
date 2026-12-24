@@ -223,7 +223,7 @@ test('feature runs from plan to review, a human gesture between each step', asyn
   const plan = (await call('agent_report', { name: 'cart' })).text;
   expect(plan).toContain('Workflow feature (run 1): step 1/3 plan, next implement (promote)');
   expect(plan).toContain(
-    "**Implement next (Recommended):** the workflow's next step: `agent_promote` with `kind: implement`",
+    "**Implement the whole plan with one agent (Recommended):** the workflow's next step: `agent_promote` with `kind: implement`",
   );
   expect(plan).toContain('`WORKTREE_REQUIRED` gives the `git worktree add` command');
 

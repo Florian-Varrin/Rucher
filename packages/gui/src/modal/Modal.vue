@@ -4,6 +4,7 @@ import { direction, isTyping, stepOf } from '../shell/commands.ts';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
+import { clickOutside } from '../ui/outside.ts';
 import AgentThread from './AgentThread.vue';
 import PlanView from './PlanView.vue';
 import ReportView from './ReportView.vue';
@@ -132,10 +133,15 @@ function keydown(event: KeyboardEvent): void {
   // A field that keeps its Esc, leaving a vim mode, marks it.
   if (event.defaultPrevented || event.isComposing) return;
   event.preventDefault();
-  if (event.repeat) return;
+  if (!event.repeat) escape();
+}
+
+function escape(): void {
   if (!layer.value?.escape?.()) close();
   else void nextTick(() => layer.value?.focus());
 }
+
+const outside = clickOutside(escape);
 </script>
 
 <template>
@@ -150,6 +156,8 @@ function keydown(event: KeyboardEvent): void {
     @cancel.prevent
     @close="close"
     @focusout="left"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <header>
       <h2 data-testid="modal-title">

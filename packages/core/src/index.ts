@@ -32,8 +32,10 @@ export {
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
+export { compactionReminder, contextWarning } from './notes.ts';
 export {
   contextSettings,
+  pastCompactAbove,
   permissionModeSetting,
   locateAgent,
   nextAgent,
@@ -188,6 +190,7 @@ export {
   type HarnessSubagentPayload,
   type ProjectRelocation,
   type RelocatedFolder,
+  type SubagentTail,
   type TranscriptChunk,
   type TranscriptSlice,
   type TranscriptUsage,
@@ -240,7 +243,12 @@ export {
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
-export { PAIRING_WINDOW_MILLISECONDS, STOP_NUDGE, STOPPED_NOTE } from './subagents.ts';
+export {
+  PAIRING_WINDOW_MILLISECONDS,
+  pairsByFallback,
+  STOP_NUDGE,
+  STOPPED_NOTE,
+} from './subagents.ts';
 export {
   type AgentEffect,
   agentCallContext,
@@ -253,6 +261,7 @@ export {
   type PassOn,
   prepareAgentStart,
   runsAgents,
+  untoldPromotion,
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
 export { type FixOutcome, launchFixes } from './actions/fixes.ts';
@@ -300,6 +309,7 @@ export {
   renderAgentListLine,
   renderReportHeader,
   renderSections,
+  CONTEXT_HINT_SUFFIX,
   renderStatus,
   renderMainLine,
   renderTableLine,

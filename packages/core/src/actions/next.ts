@@ -24,7 +24,7 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
-import { promotionIsCold, reviewedWorktree } from './launch.ts';
+import { promotionStartsNew, reviewedWorktree } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
@@ -112,7 +112,6 @@ function spawnProposal(
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),
-    ...(suggestion.effort ? { effort: suggestion.effort } : {}),
     ...(cold && suggestion.mission ? { mission: suggestion.mission } : {}),
   };
   carnet.launchProposals.ready(
@@ -142,10 +141,14 @@ export function promotionNeeds(
     !pick.repo &&
     !agent.worktree &&
     !reviewedWorktree(carnet, session, agent, carnet.kindDefinition(kind), { kind });
+  const startsNew = () =>
+    promotionStartsNew(carnet, session, agent, { kind }, carnet.kindDefinition(kind));
+  // A cold agent that continues needs no fork of the main, and keeps its mission.
   const cold = pick.mode
     ? pick.mode === 'cold'
-    : suggestion.forkUnavailable !== null ||
-      promotionIsCold(agent, { kind }, carnet.kindDefinition(kind));
+    : agent.context === 'cold'
+      ? startsNew()
+      : suggestion.forkUnavailable !== null || startsNew();
   return {
     repos: pickRepo ? suggestion.repos : null,
     mission: cold && !pick.mission?.trim() && !agent.mission,
@@ -171,6 +174,7 @@ function promoteOutcome(
   }
   const result = carnet.agents.promoteWith(session, agent.name, {
     kind,
+    efforts: host.efforts,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),
@@ -256,7 +260,29 @@ function sendBackOutcome(
   });
 }
 
-/** Carries out one of the options offered on an agent waiting on the supervisor. */
+function backOutcome(
+  carnet: Carnet,
+  session: string,
+  looper: string,
+  text: string | undefined,
+): NextOutcome {
+  const done = `${looper} checks it again.`;
+  if (!text) {
+    const resumed = carnet.agents.step(session, {
+      name: looper,
+      step: 'answered',
+      next: 'running',
+    });
+    return outcome(done, { effects: resumed.effects });
+  }
+  const result = carnet.agents.modify(session, looper, text);
+  return outcome(done, {
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, text)],
+  });
+}
+
+/** Carries out one of the options offered on an agent waiting on the user. */
 export function nextAction(
   carnet: Carnet,
   session: string,
@@ -289,15 +315,8 @@ export function nextAction(
       );
     case 'resume':
       return resumeOutcome(carnet, session, agent);
-    case 'back': {
-      const looper = option.target!;
-      const resumed = carnet.agents.step(session, {
-        name: looper,
-        step: 'answered',
-        next: 'running',
-      });
-      return outcome(`${looper} checks it again.`, { effects: resumed.effects });
-    }
+    case 'back':
+      return backOutcome(carnet, session, option.target!, text?.trim());
     case 'inject':
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');

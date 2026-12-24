@@ -1,4 +1,9 @@
-import { type CarnetStore, guardServerCall, sessionContext } from '@rucher/core';
+import {
+  type CarnetStore,
+  compactionReminder,
+  guardServerCall,
+  sessionContext,
+} from '@rucher/core';
 import {
   claudeCodeHarness,
   type ClaudeCodeHooks,
@@ -25,10 +30,14 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         fenced,
       }),
     postToolUse: (session, agent) =>
-      agent === undefined ? main.context(session, 'tool') : undefined,
+      agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
-      if (agent !== undefined) return undefined;
+      if (agent !== undefined && source !== 'compact') return undefined;
       const carnet = store.forSession(id);
+      if (agent !== undefined) {
+        const row = carnet.agents.byId(agent);
+        return row && compactionReminder(carnet.workspace, row);
+      }
       const parts = sessionContext(carnet, carnet.sessions.require(id), source);
       const queued = source === 'compact' ? main.context(id, 'compaction') : undefined;
       if (queued) parts.push(queued);

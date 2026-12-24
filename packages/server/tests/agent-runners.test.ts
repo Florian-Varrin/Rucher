@@ -1,14 +1,22 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
-import { agentFence, createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import { dirname, join } from 'node:path';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import {
+  agentFence,
+  type Carnet,
+  createWorkspace,
+  openCarnetStore,
+  prepareServerNew,
+  globalConfigPath,
+} from '@rucher/core';
 import { claudeProjectFolder } from '@rucher/harness-claude-code';
-import type { Client, EventName, EventPayload } from '@rucher/protocol';
+import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
-import { startServer } from '../src/index.ts';
+import { type MainChannel, startServer } from '../src/index.ts';
+import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -42,10 +50,14 @@ function home() {
 
 async function serve(root: string, env: NodeJS.ProcessEnv) {
   const harness = fakeHarness();
+  let channel!: MainChannel;
   const server = await startServer({
     env,
     version: '0.0.0-test',
-    harness: () => harness,
+    harness: (_store, main) => {
+      channel = main;
+      return harness;
+    },
     history: (ref: string, cwd: string) =>
       Promise.resolve({
         messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}`, context: [] }],
@@ -60,12 +72,12 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
-  return { harness, server };
+  return { harness, server, channel };
 }
 
 async function boot() {
   const { root, env } = home();
-  const { harness, server } = await serve(root, env);
+  const { harness, server, channel } = await serve(root, env);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -81,7 +93,8 @@ async function boot() {
     writeFileSync(path, body);
     return path;
   };
-  return { env, root, server, harness, client, session, main: harness.runners[0]!, report };
+  const main = harness.runners[0]!;
+  return { env, root, server, channel, harness, client, session, main, report };
 }
 
 function next<E extends EventName>(
@@ -613,6 +626,145 @@ test("a fork launched with no effort runs at the main's, which survives the main
   await client.request('session.close', { session: session.id });
   await client.request('session.resume', { session: session.id });
   expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main', effort: 'high' });
+});
+
+test("a config's model and effort reach a cold agent's runner, a main's agent_create too", async () => {
+  const { client, session, harness, env } = await boot();
+  const path = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: { model: 'opus', effort: 'low' } } }));
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'audit',
+    task: 'Review the cart',
+    kind: 'review',
+    mode: 'cold',
+    mission: 'Review the cart.',
+    target: 'main',
+  });
+  expect(review).toMatchObject({ model: 'opus', effort: 'low' });
+  await until(() => runnerOf(harness, review.agent.id) !== undefined, 'the review');
+  expect(runnerOf(harness, review.agent.id)!.opts).toMatchObject({ model: 'opus', effort: 'low' });
+
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_create', {
+      name: 'ttl',
+      task: 'Find the ttl',
+      kind: 'research',
+      cold: true,
+      mission: 'Find the ttl.',
+      effort: 'medium',
+    }),
+  });
+  await until(() => harness.runners.length === 3, 'the research');
+  expect(harness.runners[2]!.opts.effort).toBe('medium');
+  await expect(
+    client.request('agent.create', {
+      session: session.id,
+      name: 'far',
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+      model: 'opus',
+      effort: 'max',
+    }),
+  ).rejects.toThrow('does not take effort max');
+});
+
+test('a message waits for a changed effort, in order, whether the runner stops or refuses', async () => {
+  const { client, session, harness, env } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    effort: 'low',
+  });
+  const id = created.agent.id;
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const asks: { effort: string; done: () => void; refuse: () => void }[] = [];
+  const runner = () => runnerOf(harness, id)!;
+  const slow = (target: FakeRunner) =>
+    Object.assign(target, {
+      setEffort: (effort: string) =>
+        new Promise<void>((done, reject) => {
+          asks.push({ effort, done, refuse: () => reject(new Error('refused')) });
+        }),
+    });
+  const change = (effort: string) => store.forSession(session.id).agents.setEffort(id, effort);
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  const read = (target: FakeRunner) => target.sent.map((input) => input.text.split('\n').at(-1));
+  await until(() => runner() !== undefined && runner().sent.length === 1, 'the brief');
+  const first = slow(runner());
+
+  change('medium');
+  const one = send('one');
+  await until(() => asks.length === 1, 'the change');
+  const two = send('two');
+  expect(first.sent).toHaveLength(1);
+  asks[0]!.done();
+  await Promise.all([one, two]);
+  await until(() => first.sent.length === 3, 'both messages');
+  expect(read(first).slice(1)).toEqual(['one', 'two']);
+  expect(asks).toHaveLength(1);
+
+  change('high');
+  const three = send('three');
+  await until(() => asks.length === 2, 'the change');
+  asks[1]!.refuse();
+  await three;
+  await until(() => first.sent.length === 4, 'the message');
+  const four = send('four');
+  await until(() => asks.length === 3, 'the retry');
+
+  await first.close();
+  asks[2]!.done();
+  await four;
+  await until(() => runner() !== first, 'the resumed runner');
+  await until(() => read(runner()).includes('four'), 'the message');
+  expect(runner().opts.effort).toBe('high');
+  expect(read(first)).not.toContain('four');
+});
+
+test('a session closing by the time the catalogue is read gets no agent', async () => {
+  const { client, session, harness, main } = await boot();
+  let closed!: () => void;
+  main.closeGate = new Promise((resolve) => (closed = resolve));
+  let release!: () => void;
+  let reading = false;
+  harness.models = () =>
+    new Promise((resolve) => {
+      reading = true;
+      release = () => resolve([]);
+    });
+  const created = client.request('agent.create', {
+    session: session.id,
+    name: 'late',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const refused = expect(created).rejects.toThrow();
+  await until(() => reading, 'the read');
+  const closing = client.request('session.close', { session: session.id });
+  await until(() => main.closed, 'the close');
+  release();
+  await refused;
+  closed();
+  await closing;
+  expect(harness.runners).toHaveLength(1);
 });
 
 test('the model a runner reports fills an unknown model, never one already known', async () => {
@@ -1182,4 +1334,207 @@ test("a Modify sent during an agent's turn holds its runner, and clients see not
   }
   expect(await activity()).toBe('idle');
   expect(events).toEqual(['user ask first']);
+});
+
+test("an agent's compactions are counted once, across a restart and a session merge", async () => {
+  const { env, server, client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  for (const id of ['u1', 'u1', 'u2']) {
+    runner.report({ type: 'compacted', id, trigger: 'auto', preTokens: 300_000 });
+  }
+  const { session: other } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'checkout',
+    kind: 'active',
+  });
+  const counted = () => {
+    const store = openCarnetStore({ env });
+    try {
+      return store.workspace('shop').events.compactions(agent.id);
+    } finally {
+      store.close();
+    }
+  };
+  await until(() => counted() === 2, 'both compactions');
+  client.close();
+  await server.stop();
+  const store = openCarnetStore({ env });
+  try {
+    store.workspace('shop').sessions.merge(session.id, other.id);
+  } finally {
+    store.close();
+  }
+  expect(counted()).toBe(2);
+});
+
+const NEAR = { ...GAUGE, tokens: 300_000 };
+const WARNING = 'Your context is close to being compacted.';
+
+// The PostToolUse hook as the server wires it, for one agent.
+function toolHook(env: NodeJS.ProcessEnv, channel: MainChannel, session: string, agent: number) {
+  return () => {
+    const store = openCarnetStore({ env });
+    try {
+      return hooks(store, channel).postToolUse(session, agent);
+    } finally {
+      store.close();
+    }
+  };
+}
+
+function inCarnet<T>(env: NodeJS.ProcessEnv, read: (carnet: Carnet) => T): T {
+  const store = openCarnetStore({ env });
+  try {
+    return read(store.workspace('shop'));
+  } finally {
+    store.close();
+  }
+}
+
+async function agentAt(
+  booted: Awaited<ReturnType<typeof boot>>,
+  gauge: ContextGauge,
+  kind = 'research',
+) {
+  const { env, client, channel, session, harness } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind,
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  runner.report({ type: 'context', ...gauge });
+  await context;
+  return { agent, runner, hook: toolHook(env, channel, session.id, agent.id) };
+}
+
+const warned = (env: NodeJS.ProcessEnv, id: number) =>
+  inCarnet(env, (carnet) => carnet.events.hasAgentEvent(id, 'context_warned'));
+
+test('an agent near a compaction is warned once, across a restart, and again after one', async () => {
+  const booted = await boot();
+  const { env, root, server, client, session } = booted;
+  const { agent, runner, hook } = await agentAt(booted, NEAR);
+  const sent = runner.sent.length;
+
+  const warning = hook();
+  expect(warning).toContain(WARNING);
+  expect(warning).toContain(`look-${agent.id}.md`);
+  for (let i = 0; i < 5; i++) expect(hook()).toBeUndefined();
+  expect(runner.sent).toHaveLength(sent);
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'look')?.activity).toBe('idle');
+
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const other = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => other.close());
+  await other.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  const resumed = runnerOf(again.harness, agent.id)!;
+  const report = async (gauge: ContextGauge) => {
+    const context = next(other, 'context', (payload) => payload.agent === 'look');
+    resumed.report({ type: 'context', ...gauge });
+    await context;
+  };
+  const after = toolHook(env, again.channel, session.id, agent.id);
+  await report(NEAR);
+  expect(after()).toBeUndefined();
+
+  resumed.report({ type: 'compacted', id: 'u1', trigger: 'auto', preTokens: 300_000 });
+  await until(
+    () => inCarnet(env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  // The gauge still holds what came before.
+  expect(after()).toBeUndefined();
+  await report(NEAR);
+  expect(after()).toContain(WARNING);
+  expect(after()).toBeUndefined();
+  const types = inCarnet(env, (carnet) => carnet.events.read(session.id, 100)).map(
+    (event) => event.type,
+  );
+  expect(types).not.toContain('context_warned');
+});
+
+test('no warning while auto-compaction is off', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, {
+    tokens: 390_000,
+    window: 400_000,
+    autoCompact: false,
+  });
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('a worktree agent near a compaction is told nothing, and it is recorded', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, NEAR, 'implement');
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(true);
+});
+
+test('a tool call reads the gauge again at most every 30 seconds', async () => {
+  const booted = await boot();
+  const { runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  cleanups.push(() => clock.mockRestore());
+  const read = vi.spyOn(runner, 'readUsage');
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+
+  expect(hook()).toBeUndefined();
+  now += 60_000;
+  // One read at a time.
+  expect(hook()).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  const context = next(booted.client, 'context', (payload) => payload.tokens === NEAR.tokens);
+  release();
+  await context;
+  expect(hook()).toContain(WARNING);
+  expect(read).toHaveBeenCalledTimes(2);
+  now += 29_000;
+  hook();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('a gauge read across a compaction is dropped', async () => {
+  const booted = await boot();
+  const { agent, runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+  expect(hook()).toBeUndefined();
+  runner.report({ type: 'compacted', id: 'u1', trigger: 'auto' });
+  await until(
+    () => inCarnet(booted.env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
 });

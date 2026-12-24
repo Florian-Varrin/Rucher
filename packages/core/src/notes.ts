@@ -1,0 +1,83 @@
+import { type Agent, agentAccess } from '@rucher/carnet';
+import {
+  compactionText,
+  contextWarningText,
+  type PromotedReport,
+  type WritePlaces,
+} from '@rucher/render';
+import {
+  isPlainFile,
+  notesDirectory,
+  notesPath,
+  plainFileOrAbsent,
+  reportPath,
+  type RunDirectoryOwner,
+} from '@rucher/system';
+import { dirname, join } from 'node:path';
+import { keptReportPath } from './report.ts';
+
+// Undefined when the path could open more than one file: a name that leaves the folder, or a link
+// or folder standing where the file goes.
+export function agentNotes(
+  workspace: RunDirectoryOwner,
+  agent: Pick<Agent, 'name' | 'id'>,
+): string | undefined {
+  const path = notesPath(workspace, agent.name, agent.id);
+  return dirname(path) === notesDirectory(workspace) && plainFileOrAbsent(path) ? path : undefined;
+}
+
+// An agent's name as one folder name.
+export function folderName(name: string): string {
+  return name.replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+}
+
+/** Where a read-only agent may write, as its brief and the guard name it. */
+export function writePlaces(
+  workspace: RunDirectoryOwner | null | undefined,
+  agent: Pick<Agent, 'name' | 'id' | 'sandbox'>,
+  { temporaryRoots, server }: { temporaryRoots: string[]; server: boolean },
+): WritePlaces {
+  const [root] = temporaryRoots;
+  return {
+    report: server && workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
+    notes: workspace ? agentNotes(workspace, agent) : undefined,
+    sandbox: agent.sandbox ?? undefined,
+    temporary:
+      agent.sandbox || !root ? undefined : join(root, `${folderName(agent.name)}-${agent.id}`),
+  };
+}
+
+export function promotedReport(
+  workspace: RunDirectoryOwner,
+  agent: Pick<Agent, 'name' | 'id' | 'reportPath' | 'promotedFrom'>,
+): PromotedReport {
+  const kept =
+    agent.reportPath && agent.promotedFrom
+      ? keptReportPath(agent.reportPath, agent.promotedFrom)
+      : undefined;
+  return {
+    path: reportPath(workspace, agent.name, agent.id),
+    kept: kept && isPlainFile(kept) ? kept : undefined,
+  };
+}
+
+/** What an agent whose context was compacted rereads before going on. */
+export function compactionReminder(workspace: RunDirectoryOwner | null, agent: Agent): string {
+  const path = workspace ? agentNotes(workspace, agent) : undefined;
+  return compactionText({
+    path,
+    written: path !== undefined && isPlainFile(path),
+    keepsNotes: agentAccess(agent) === 'read-only',
+    promoted: agent.promotedFrom !== null,
+  });
+}
+
+/** What an agent near a compaction is told; undefined when it keeps no notes. */
+export function contextWarning(
+  workspace: RunDirectoryOwner | null,
+  agent: Agent,
+): string | undefined {
+  if (!workspace || agentAccess(agent) !== 'read-only') return undefined;
+  const path = agentNotes(workspace, agent);
+  return path && contextWarningText(path);
+}

@@ -31,9 +31,23 @@ import { extractSection, firstLines, hasSection, planSteps } from './report.ts';
 import { reportWithPlan } from './plans.ts';
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
-export function numberSetting(carnet: Carnet, key: string): number | undefined {
+export function numberSetting(
+  carnet: Pick<Carnet, 'env' | 'workspace'>,
+  key: string,
+): number | undefined {
   const value = lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, key);
   return typeof value === 'number' ? value : undefined;
+}
+
+const DEFAULT_COMPACT_ABOVE = 80;
+
+/** Whether a context passed `context.compactAbove` percent of its compaction threshold. */
+export function pastCompactAbove(
+  tokens: number,
+  compactAt: number,
+  compactAbove?: number,
+): boolean {
+  return tokens > (compactAt * (compactAbove ?? DEFAULT_COMPACT_ABOVE)) / 100;
 }
 
 export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
@@ -45,11 +59,11 @@ export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
   return value === 'auto' ? 'auto' : 'default';
 }
 
-export function coldAboveSetting(carnet: Carnet): number | undefined {
+export function coldAboveSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): number | undefined {
   return numberSetting(carnet, 'context.coldAbove');
 }
 
-export function contextSettings(carnet: Carnet): {
+export function contextSettings(carnet: Pick<Carnet, 'env' | 'workspace'>): {
   coldAbove?: number | undefined;
   compactAbove?: number | undefined;
   compactAt?: number | undefined;
@@ -117,7 +131,7 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
   );
 }
 
-// The named agent (or the only one starting with it), else the first of Waiting on supervisor, so the
+// The named agent (or the only one starting with it), else the first of Waiting on the user, so the
 // model never sorts the queue itself.
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {

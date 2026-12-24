@@ -12,7 +12,7 @@ function fixture() {
   return { carnet, view };
 }
 
-test('an agent waiting on another open agent leaves Waiting on supervisor for its job block', () => {
+test('an agent waiting on another open agent leaves Waiting on the user for its job block', () => {
   const { carnet, view } = fixture();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(renderSections(view())).toBe(

@@ -95,7 +95,7 @@ test('a deny carries the context label in its reason', () => {
   expect(verdict).toEqual({
     allow: false,
     rule: 'write-read-only',
-    reason: 'the test contract is read-only: write only the report in the scratchpad',
+    reason: 'the test contract is read-only: write only to the report in your scratchpad',
   });
 });
 

@@ -1,4 +1,4 @@
-import { plainLine, visible } from './tools.ts';
+import { capital, plainLine, type ToolCall, visible } from './tools.ts';
 import type {
   ContextGaugeView,
   HarnessCapabilities,
@@ -8,11 +8,40 @@ import type {
 } from '@rucher/protocol';
 import { activityKey, type DeskState } from '../desk/store.ts';
 import type { TreeSession } from '../tree/tree.ts';
-import { runningTool, type Thread } from './thread.ts';
+import { type Progress, runningCalls, type Thread } from './thread.ts';
 
 export const COMPACTING = 'compacting…';
 
-// The live line of a runner, from the last thing its thread shows: no token spent.
+// What a runner is at, from what its thread was told: no token spent.
+export interface Step {
+  text: string;
+  // When this client saw it begin.
+  since?: number;
+}
+
+function callText({ category, target, act, line }: ToolCall): string {
+  if (category === 'run' && target) return `Running ${visible(target.replace(/\s+/g, ' '))}`;
+  return capital(act?.now ? visible(act.now) : plainLine(line));
+}
+
+function written({ doing, category, since }: Progress): Step {
+  if (doing === 'thinking') return { text: 'Thinking', since };
+  if (doing === 'writing') return { text: 'Writing the answer' };
+  if (category === 'edit') return { text: 'Writing a file', since };
+  return { text: category === 'run' ? 'Writing a command' : 'Preparing a call', since };
+}
+
+export function currentStep(thread: Thread | undefined): Step | null {
+  if (!thread) return null;
+  const calls = runningCalls(thread);
+  if (calls.length === 0) return thread.progress ? written(thread.progress) : null;
+  const text = calls.length === 1 ? callText(calls[0]!) : `Running ${calls.length} calls`;
+  const starts = calls.flatMap((call) => (call.since === undefined ? [] : [call.since]));
+  // One start unseen leaves the time unknown.
+  return starts.length === calls.length ? { text, since: Math.min(...starts) } : { text };
+}
+
+// The live line of a runner, for its row.
 export function activityLine(
   thread: Thread | undefined,
   running: boolean,
@@ -22,7 +51,8 @@ export function activityLine(
   if (permission) return `⏸ waits for your permission: ${permissionLine(permission)}`;
   if (compacting) return `⏳ ${COMPACTING}`;
   if (!running) return null;
-  return `⏳ ${workLine(thread) ?? 'works'}`;
+  const text = currentStep(thread)?.text;
+  return `⏳ ${text ? text.charAt(0).toLowerCase() + text.slice(1) : 'works'}`;
 }
 
 // The row closing the thread while its runner is at work.
@@ -30,7 +60,8 @@ export function workingRow(
   running: boolean,
   permission: PendingPermission | undefined,
   compacting = false,
-): { waiting: boolean; text: string } | null {
+  thread?: Thread,
+): ({ waiting: boolean } & Step) | null {
   if (permission) {
     const asked = permission.question?.questions[0]?.text;
     const text = asked
@@ -39,21 +70,11 @@ export function workingRow(
     return { waiting: true, text };
   }
   if (compacting) return { waiting: false, text: 'Compacting…' };
-  return running ? { waiting: false, text: 'Working…' } : null;
+  return running ? { waiting: false, ...(currentStep(thread) ?? { text: 'Working…' }) } : null;
 }
 
 function permissionLine(permission: PendingPermission): string {
   return plainLine(permission.line);
-}
-
-function workLine(thread: Thread | undefined): string | null {
-  if (!thread) return null;
-  const tool = runningTool(thread);
-  if (tool) return plainLine(tool.line);
-  const last = thread.items.at(-1);
-  return last?.kind === 'message' && last.role === 'assistant' && last.streaming
-    ? 'writes'
-    : 'thinking';
 }
 
 export function runnerOf(

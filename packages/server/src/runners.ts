@@ -68,9 +68,12 @@ import { harnessInfo } from './harness-info.ts';
 import {
   type CompactionState,
   type Emit,
+  endProgress,
   forwardCompaction,
+  forwardProgress,
   forwardStream,
   gaugeView,
+  type ProgressState,
   harnessPermissionMode,
   Permissions,
   setCompacting,
@@ -91,7 +94,7 @@ interface SendOptions {
   server?: { label: string } | undefined;
 }
 
-interface Live extends CompactionState {
+interface Live extends CompactionState, ProgressState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -100,7 +103,7 @@ interface Live extends CompactionState {
   activity: RunnerInfo['activity'];
   // Set from the close request until the runner has stopped: its late events are dropped.
   closing?: Promise<Session>;
-  // A new session whose runner has sent nothing yet: if it fails now, nothing is kept.
+  // A new session that has done and received nothing: it is removed if its runner dies now.
   unstarted: boolean;
   // Its conversation exists on the harness: an agent can fork it.
   conversed: boolean;
@@ -178,6 +181,12 @@ function isModelOutput(event: RunnerEvent): boolean {
     default:
       return false;
   }
+}
+
+// The harness names its model before any turn, and reports a death as an error and a failed turn.
+function isStartupOrDeath(event: RunnerEvent): boolean {
+  if (event.type === 'turn-end') return event.reason === 'failed';
+  return event.type === 'run' || event.type === 'error';
 }
 
 function closingError(session: Session): ProtocolError {
@@ -289,6 +298,10 @@ export class Runners {
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };
+
+  agentToolDone(agent: number): string | undefined {
+    return this.agents.toolDone(agent);
+  }
 
   inThread(agent: number): boolean {
     return this.agents.isAnsweringThread(agent);
@@ -495,6 +508,7 @@ export class Runners {
         compact: this.compactAvailable() && typeof live.runner.compact === 'function',
         images: this.options.harness.capabilities.images,
         ...(live.compacting ? { compacting: true } : {}),
+        ...(live.queue.held ? { held: true } : {}),
       })),
       ...this.agents.info(),
     ];
@@ -684,8 +698,7 @@ export class Runners {
     const session = live.session;
     try {
       for await (const event of live.runner.events()) {
-        // The harness names its model before any turn: that alone does not start the session.
-        if (event.type !== 'run') live.unstarted = false;
+        if (!isStartupOrDeath(event)) live.unstarted = false;
         if (live.closing) continue;
         if (isModelOutput(event)) {
           for (const delivery of live.hooked.splice(0)) this.tellReceived(session, delivery);
@@ -713,6 +726,9 @@ export class Runners {
               this.options.log(`session ${session} compacted (${event.trigger})`);
             }
             forwardCompaction(emit, live, session, undefined, event);
+            break;
+          case 'progress':
+            forwardProgress(emit, live, session, undefined, event);
             break;
           case 'run':
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
@@ -747,6 +763,7 @@ export class Runners {
             if (event.reason !== 'done') live.hooked = [];
             await live.reconciled;
             live.conversed = true;
+            endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
             this.outbox.turnEnded({ session });
             if (!live.closing) await this.afterTurn(carnet, live, event.reason);
@@ -765,8 +782,12 @@ export class Runners {
     }
     if (live.closing || this.live.get(session) !== live) return;
     try {
-      if (live.unstarted) this.options.log(`session ${session} never started: removed`);
-      this.release(carnet, live, live.unstarted);
+      const discard =
+        live.unstarted &&
+        carnet.agents.list(session, { includeClosed: true }).length === 0 &&
+        carnet.references.list(session, { all: true }).length === 0;
+      if (discard) this.options.log(`session ${session} never started: removed`);
+      this.release(carnet, live, discard);
     } catch (error) {
       this.options.log(`session ${session} release failed: ${(error as Error).message}`);
     }
@@ -932,6 +953,7 @@ export class Runners {
 
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
+    endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
     this.outbox.stopped({ session: live.session });
     for (const id of live.queue.contexts.keys()) {
@@ -1158,6 +1180,8 @@ export class Runners {
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
     refuseClosing(live, session);
+    // What was written to it is never discarded.
+    live.unstarted = false;
     const conversation = { session: session.id };
     const released = !server && live.queue.held;
     if (!server) live.queue.held = false;

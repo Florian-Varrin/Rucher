@@ -3,6 +3,7 @@ import {
   DELIVER_TARGETS,
   type Deliver,
   DeliverSchema,
+  EffortSchema,
   GESTURES,
   HARNESS_IDS,
   type HarnessId,
@@ -152,7 +153,12 @@ const ageSchema = z.strictObject({
 
 export const configSchema = z.strictObject({
   run: z
-    .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
+    .object({
+      default: pairSchema.optional(),
+      // The effort of an agent whose pair names none.
+      effort: EffortSchema.optional(),
+      kinds: z.record(z.string(), pairSchema).optional(),
+    })
     .catchall(pairSchema)
     .optional(),
   // The interface rucher new and tmp start a session in.
@@ -270,7 +276,9 @@ export function isLeaf(path: readonly string[]): boolean {
   return (
     key === 'run.default' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
-    (path.length === 2 && path[0] === 'run' && path[1] !== 'default' && path[1] !== 'kinds') ||
+    (path.length === 2 &&
+      path[0] === 'run' &&
+      !['default', 'effort', 'kinds'].includes(path[1]!)) ||
     (path.length === 3 && key.startsWith('deliver.kinds.'))
   );
 }
@@ -305,7 +313,8 @@ function flatten(file: z.output<typeof configSchema>): Source {
   const source: Source = new Map();
   if (deliver !== undefined) flattenDeliver(deliver, source);
   if (run) {
-    const { default: fallbackPair, kinds, ...shorthand } = run;
+    const { default: fallbackPair, effort, kinds, ...shorthand } = run;
+    walk(effort, ['run', 'effort'], source);
     walk(fallbackPair, ['run', 'default'], source);
     for (const [kind, pair] of Object.entries({ ...shorthand, ...kinds })) {
       walk(pair, ['run', 'kinds', kind], source);

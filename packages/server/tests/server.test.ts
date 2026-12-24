@@ -783,15 +783,77 @@ test('a session whose harness fails to start leaves its name free', async () => 
     kind: 'active',
   });
   expect(session).toMatchObject({ name: 'retry', activity: 'idle' });
-  harness.streamError = new Error('claude died');
-  await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
-  await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
-  delete harness.streamError;
-  expect(
-    (await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' }))
-      .session.name,
-  ).toBe('died');
+  // A death is reported as an error and a failed turn, or thrown by the event stream.
+  for (const [name, reported] of [
+    ['died', true],
+    ['thrown', false],
+  ] as const) {
+    harness.streamError = new Error('claude died');
+    harness.deathReported = reported;
+    await client.request('session.create', { workspace: 'shop', name, kind: 'active' });
+    await vi.waitFor(async () =>
+      expect((await client.request('server.status', {})).runners).toBe(1),
+    );
+    delete harness.streamError;
+    expect(
+      (await client.request('session.create', { workspace: 'shop', name, kind: 'active' })).session
+        .name,
+    ).toBe(name);
+    await client.request('session.close', { session: name });
+  }
 });
+
+test.each(['nothing', 'a message', 'an agent', 'a closed agent', 'a reference'])(
+  'a new session that dies after %s is removed only if it got nothing',
+  async (got) => {
+    const { server, harness, env } = await boot();
+    const client = await connect(server);
+    const { session } = await client.request('session.create', {
+      workspace: 'shop',
+      name: 'early',
+      kind: 'active',
+    });
+    const main = harness.runners[0]!;
+    if (got === 'a message') {
+      // The harness keeps them unread: it has shown no sign of life.
+      main.holding = true;
+      for (const text of ['sent', 'queued']) {
+        await client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+      }
+    }
+    if (got === 'a reference') {
+      const path = join(env.RUCHER_HOME!, 'notes.md');
+      writeFileSync(path, '# Notes\n');
+      await client.request('ref.add', { session: session.id, path });
+    }
+    if (got === 'an agent' || got === 'a closed agent') {
+      await client.request('agent.create', {
+        session: session.id,
+        name: 'look',
+        task: 'look',
+        kind: 'research',
+        mode: 'cold',
+        mission: 'Look.',
+      });
+    }
+    if (got === 'a closed agent') {
+      const store = openCarnetStore({ env });
+      store.workspace('shop').agents.drop(session.id, 'look');
+      store.close();
+    }
+    main.report({ type: 'error', message: 'claude died' });
+    main.report({ type: 'turn-end', reason: 'failed' });
+    await main.close();
+    await vi.waitFor(async () => {
+      const { sessions } = await client.request('session.list', { workspace: 'shop' });
+      expect(sessions.filter((item) => item.holder === 'server')).toEqual([]);
+      expect(sessions.map((item) => item.name)).toEqual(got === 'nothing' ? [] : ['early']);
+    });
+    const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
+    expect(log.includes('never started: removed')).toBe(got === 'nothing');
+    expect(log).not.toContain('not removed');
+  },
+);
 
 test('a failed reopen keeps an existing session that has no conversation yet', async () => {
   const { server, harness, env } = await boot();
@@ -1248,6 +1310,42 @@ test('a turn that waits on a message taken back ends with it', async () => {
   await client.request('chat.withdraw', { session: 'back', messageId });
   const { runners } = await client.request('state.snapshot', {});
   expect(runners.map((item) => item.activity)).toEqual(['idle']);
+});
+
+test('what the model writes is told for the main and an agent, and ends with the turn', async () => {
+  const { client, main, agent } = await compactions('typed');
+  const events: { name: string }[] = [];
+  client.on('chat.progress', ({ session: _session, agent: name = 'main', ...progress }) =>
+    events.push({ name, ...progress }),
+  );
+  main.report({ type: 'progress', doing: 'thinking' });
+  main.report({ type: 'progress', doing: null });
+  main.report({ type: 'progress', doing: null });
+  agent.report({ type: 'progress', doing: 'call', category: 'run' });
+  agent.report({ type: 'turn-end', reason: 'failed' });
+  main.report({ type: 'progress', doing: 'writing' });
+  main.report({ type: 'turn-end', reason: 'interrupted' });
+  await vi.waitFor(() => expect(events).toHaveLength(6));
+  expect(events.filter((event) => event.name === 'main')).toEqual([
+    { name: 'main', doing: 'thinking' },
+    { name: 'main', doing: null },
+    { name: 'main', doing: 'writing' },
+    { name: 'main', doing: null },
+  ]);
+  expect(events.filter((event) => event.name === 'look')).toEqual([
+    { name: 'look', doing: 'call', category: 'run' },
+    { name: 'look', doing: null },
+  ]);
+});
+
+test('a runner that stops mid-block ends what it was writing', async () => {
+  const { client, session, main } = await compactions('halted');
+  const events: unknown[] = [];
+  client.on('chat.progress', (event) => events.push(event.doing));
+  main.report({ type: 'progress', doing: 'writing' });
+  await vi.waitFor(() => expect(events).toEqual(['writing']));
+  await client.request('session.close', { session: session.id });
+  await vi.waitFor(() => expect(events).toEqual(['writing', null]));
 });
 
 // A server session with an agent at work, and what clients hear of its compactions.

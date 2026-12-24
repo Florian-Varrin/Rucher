@@ -19,7 +19,7 @@ import type { AgentStatus } from './status/model.ts';
 // Several deliverables are handled in this order: questions → plan → report → findings → worktree.
 const GESTURE_ORDER: readonly SupervisorGesture[] = ['question', 'plan', 'read', 'triage', 'apply'];
 
-// The word Waiting on supervisor shows; its rank lives with the status view.
+// The word Waiting on the user shows; its rank lives with the status view.
 export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
   question: 'validate',
   plan: 'validate',
@@ -29,7 +29,7 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 };
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
-  Partial<Pick<Agent, 'nothingToApply' | 'answered'>>;
+  Partial<Pick<Agent, 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>>;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
 
 /** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
@@ -80,9 +80,24 @@ export function onlyCloses(agent: EndAgent): boolean {
   return agent.nothingToApply === true && mainGesture(agent) === undefined;
 }
 
-/** It asked before changing anything: its answers go to it before anything else. */
+/** Its worktree does not follow the answers: it changed, and one is not what was recommended. */
+export function outdatedByAnswers(agent: EndAgent): boolean {
+  const kindDef = kindDefOf(agent);
+  return (
+    agent.answered === true &&
+    agent.answerDiffers === true &&
+    agent.nothingToApply !== true &&
+    agent.committed !== true &&
+    agent.status !== 'running' &&
+    agent.status !== 'test' &&
+    (kindDef.root ?? kindDef.name) === 'implement' &&
+    mainGesture(agent) === 'apply'
+  );
+}
+
+/** Its answers go to it before anything else: it changed nothing yet, or not what they ask. */
 export function resumesWithAnswers(agent: EndAgent): boolean {
-  return agent.nothingToApply === true && agent.answered === true;
+  return (agent.nothingToApply === true && agent.answered === true) || outdatedByAnswers(agent);
 }
 
 /** A worktree kept as is is read, not applied: the agent waits under review. */
@@ -107,6 +122,7 @@ export function actionWord(
   if (status === 'blocked') return 'unblock';
   if (status === 'answer') return gesturesOf(agent).includes('question') ? 'validate' : 'answer';
   const gesture = mainGesture(agent);
+  if ((status === 'apply' || status === 'review') && outdatedByAnswers(agent)) return 'resume';
   if (gesture === 'apply' && (status === 'apply' || status === 'review')) {
     const word = deliverWord(agent, committed);
     if (word) return word;

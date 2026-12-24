@@ -9,7 +9,7 @@ export interface ContextGaugeText {
 // A compaction is suggested between two steps only: mid-turn, it would cut the agent's work.
 export function contextGauge(gauge: ContextGaugeView, idle: boolean): ContextGaugeText {
   const used = formatTokens(gauge.tokens);
-  const warning = gauge.compactSuggested && idle ? 'compaction suggested: /session compact' : null;
+  const warning = gauge.compactSuggested && idle ? 'compaction suggested: /session:compact' : null;
   const limit = gauge.compactAt === undefined ? '' : ` / ${formatTokens(gauge.compactAt)}`;
   return { text: `ctx ${used}${limit}`, warning };
 }

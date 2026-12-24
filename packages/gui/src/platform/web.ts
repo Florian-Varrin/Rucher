@@ -47,6 +47,5 @@ export function webPlatform(options: WebOptions): Platform {
     setTitle(title) {
       document.title = title;
     },
-    editText: () => Promise.resolve(null),
   };
 }

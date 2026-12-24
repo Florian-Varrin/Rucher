@@ -302,7 +302,7 @@ export function createHost(context: HostContext) {
         host.openPending();
         return null;
       }
-      if (rest.length > 0) return 'One action at a time: /agent next [agent] [action].';
+      if (rest.length > 0) return 'One action at a time: /agent:next [agent] [action].';
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       const { session, agent } = found;
@@ -316,7 +316,7 @@ export function createHost(context: HostContext) {
     },
     async modify(args) {
       const [, name, text] = /^(\S+)\s+([\s\S]+)$/.exec(args) ?? [];
-      if (!name || !text) return 'Say who and what: /agent modify <agent> <changes>.';
+      if (!name || !text) return 'Say who and what: /agent:modify <agent> <changes>.';
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
@@ -377,7 +377,7 @@ export function createHost(context: HostContext) {
       const session = context.session();
       const found = jobIn(renamable(), args);
       if (!session || !found) return 'No such job can be renamed.';
-      if (!found.rest) return 'Say the new name: /job rename <job> <name>.';
+      if (!found.rest) return 'Say the new name: /job:rename <job> <name>.';
       await desk.request('job.rename', {
         session: session.id,
         job: found.job.id,

@@ -442,6 +442,7 @@ function mergePlanLines(plan: MergePlan): string[] {
     ),
     `  Claude Code project folder of ${plan.from} merged into ${plan.into}'s (conversations, memory), trust entry dropped`,
     ...moveList('reports', plan.reports),
+    ...moveList('notes', plan.notes),
     ...moveList('sandboxes', plan.sandboxes),
     ...treeList(plan.trees),
     ...moveList('other files', plan.files),

@@ -28,7 +28,7 @@ export const ACTION_SCHEMAS = {
   }).extend({
     workflowRun: z.number().int().min(1).optional(),
     worktree,
-    sandbox: z.string().optional(),
+    sandbox: z.union([z.string(), z.literal(true)]).optional(),
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),
   }),

@@ -160,7 +160,7 @@ function claimed(event: KeyboardEvent, editor: EditorView): boolean {
   return action !== null && action !== 'type';
 }
 
-// Ctrl+X over a selection is the browser's cut, before vim or the pane reads the key.
+// Ctrl+X over a selection is the browser's cut, before vim reads the key.
 function cuts(event: KeyboardEvent, editor: EditorView): boolean {
   if (event.key !== 'x' || !event.ctrlKey || event.altKey || event.metaKey) return false;
   if (!editor.contentDOM.contains(event.target as Node)) return false;

@@ -1,12 +1,12 @@
 # Configuration
 
-Which harness and model each agent runs on, and the autonomy settings the Rucher server will act on. With no configuration at all, Rucher behaves as described in the rest of these docs: profile `off`, every gesture yours.
+Which harness, model and effort each agent runs on, and the autonomy settings the Rucher server will act on. With no configuration at all, Rucher behaves as described in the rest of these docs: profile `off`, every gesture yours.
 
 ## Where it lives
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
-- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), or a workflow step's `run`.
+- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or a workflow step's `run`.
 
 Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
 
@@ -20,10 +20,11 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 }
 ```
 
-- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model.
+- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model, and the effort.
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
-  - The long form `{ "harness": "claude-code", "model": "opus" }` is accepted too.
+  - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.
+  - `run.effort` sets the effort of every agent whose entry names none.
   - Harnesses: `claude-code` and `grok-build`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "permissions", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
@@ -39,7 +40,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `autonomy.budget`                                                        | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them                                                   |
 | `decide.fallback`, `decide.decisions.<usage>`                            | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                                                                                                                                                                    |
 | `context.coldAbove`                                                      | context size over which a cold agent is suggested (`180k` by default)                                                                                                                                                                                                                                                               |
-| `context.compactAbove`                                                   | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/session compact` between two steps (`80` by default)                                                                                                                                                                           |
+| `context.compactAbove`                                                   | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/session:compact` between two steps and a server agent is [told to update its notes](agents.md#notes); a terminal agent is told the same past that percent of an estimated threshold (`80` by default)                          |
 | `context.compactAt`                                                      | the compaction threshold the server asks its harness for at each runner start, at least `100k`; unset by default, the harness's own config deciding. The harness's config may still override it: the gauge shows the effective threshold                                                                                            |
 | `server.idleMinutes`                                                     | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                                                                                                                                                                   |
 | `sessions.age.named.<past\|dormant\|archived>`, `sessions.age.tmp.<...>` | active days of the workspace an idle session waits before it is shown folded, hidden, then archived (named: `3`, `10`, `60`; temp: `1`, `3`, `10`); positive integers with past < dormant < archived                                                                                                                                |
@@ -66,7 +67,7 @@ Levels stack from the most general to the most precise:
 1. Rucher's defaults;
 2. global: its profile, then its keys;
 3. workspace: its profile, then its keys;
-4. launch: `--model`, `--deliver`.
+4. launch: `--model`, `--effort`, `--deliver`.
 
 For each key, the last value written wins:
 
@@ -78,19 +79,34 @@ For each key, the last value written wins:
 
 - a global `run.review` therefore beats a workspace `run.default` for reviews;
 - a `security-review` that extends `review` runs on `run.review` until `run.security-review` is set;
-- a `run.<kind>` that names only a model keeps the harness below it.
+- a `run.<kind>` that names only a model keeps the harness and effort below it.
+
+### Effort
+
+`low`, `medium`, `high`, `xhigh` or `max`. For a cold agent, the first of these that sets one wins:
+
+1. the launch (`--effort`, `agent_create`, a launch proposal);
+2. the workflow step's `run`;
+3. the `run` entry the kind runs on (`run.<kind>`, else `run.default`);
+4. `run.effort`;
+5. none: the harness's own default.
+
+An entry replaces the ones after it whole: a `run.review` with no effort does not take `run.default`'s. An entry that names only an effort keeps the harness and model of the next one.
+
+Each model takes its own levels, some none, as the Rucher server's harness lists them for your account. An effort said at launch that the model does not take is refused; one that comes from the config or a step is not passed on, and the launch says so. Where the server cannot read the list, or in the claude-code interface, nothing is checked.
 
 Rucher's defaults give every kind `claude-code` with the harness's own model.
 
 `deliver` resolves the same way, after the kind's own `deliver`: `deliver.kinds.<kind>`, else that of the nearest kind it extends, else `deliver`, else the kind's.
 
-`rucher config show --sources` prints each key with the level and the source that set it: `default`, `profile <name>` or `key`. It also prints the pair each kind runs on.
+`rucher config show --sources` prints each key with the level and the source that set it: `default`, `profile <name>` or `key`. It also prints the pair and effort each kind runs on.
 
 **Forks and promotions:**
 
 - a fork runs on the main's harness and model;
 - a promotion keeps the agent's;
-- a model given for either is refused with `RUN_FIXED`.
+- a model given for either is refused with `RUN_FIXED`;
+- the effort may differ: a launch or a step sets it, else a fork takes the main's and a promotion the agent's. `run` in the config does not apply to them. In the claude-code interface, a fork always runs at the main's, and the result says the asked effort is not applied.
 
 The claude-code interface runs the `claude-code` harness only. A cold agent resolved to another harness is refused with `HARNESS_UNAVAILABLE`.
 

@@ -1,5 +1,4 @@
 mod desktop;
-mod editor;
 mod relay;
 mod server;
 
@@ -75,11 +74,6 @@ fn rucher_send(state: State<'_, AppState>, id: u32, line: String) -> bool {
 #[tauri::command]
 fn rucher_close(state: State<'_, AppState>, id: u32) {
     state.relay.close(id)
-}
-
-#[tauri::command]
-async fn edit_text(text: String) -> Result<Option<String>, String> {
-    editor::edit_text(text).await
 }
 
 #[tauri::command]
@@ -215,7 +209,6 @@ pub fn run() {
             rucher_connect,
             rucher_send,
             rucher_close,
-            edit_text,
             take_pending_open,
             pick_files,
             read_image,

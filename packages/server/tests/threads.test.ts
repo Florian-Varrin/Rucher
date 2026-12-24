@@ -8,7 +8,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import type { HistoryPage } from '../src/history.ts';
 import { startServer } from '../src/index.ts';
-import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { fakeHarness, FakeRunner } from './fake-harness.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -220,6 +220,13 @@ test('a thread resumes its agent, which stays discussing until the answer settle
     nextImage: 1,
   });
 
+  const progress: unknown[] = [];
+  client.on('chat.progress', (payload) => progress.push(payload));
+  const send = Reflect.get(FakeRunner.prototype, 'send') as FakeRunner['send'];
+  vi.spyOn(FakeRunner.prototype, 'send').mockImplementationOnce(function (this: FakeRunner, input) {
+    this.report({ type: 'progress', doing: 'writing' });
+    return send.call(this, input);
+  });
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'thread', id: thread.id },
@@ -240,6 +247,13 @@ test('a thread resumes its agent, which stays discussing until the answer settle
     agent: 'look',
     thread: thread.id,
   });
+
+  const told = { session: session.id, agent: 'look', thread: thread.id };
+  await until(() => progress.length === 2, 'the progress to end');
+  expect(progress).toEqual([
+    { ...told, doing: 'writing' },
+    { ...told, doing: null },
+  ]);
 
   // The turn ended on a discussing agent: no end is published, its status holds.
   await until(() => runner.closed, 'the idle runner to stop');

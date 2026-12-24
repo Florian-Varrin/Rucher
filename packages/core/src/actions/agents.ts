@@ -432,7 +432,7 @@ export function laterAgent(carnet: Carnet, session: string, name: string, after?
   if (!isUserActionStatus(agent.status)) {
     throw new RucherError(
       'INVALID_STATUS',
-      `${name} is not waiting on the supervisor: only a waiting item is put off`,
+      `${name} is not waiting on the user: only a waiting item is put off`,
     );
   }
   if (after === undefined) return carnet.agents.setLater(agent.id, 'plain');

@@ -373,3 +373,92 @@ test('sessions.age thresholds must grow, whichever level overrides one of them',
   const valid = resolveConfig({ global: parse({ sessions: { age: { named: { past: 5 } } } }) });
   expect(valid.problems).toEqual([]);
 });
+
+test('effort comes from the pair a kind runs on, else run.effort, else nowhere', () => {
+  const run = (kind: string, config: object, bases?: string[]) =>
+    resolveRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
+  expect(run('review', {}).effort).toBeUndefined();
+
+  const global = parse({
+    run: {
+      effort: 'high',
+      review: { model: 'opus', effort: 'low' },
+      research: 'claude-code/haiku',
+    },
+  });
+  expect(run('review', { global })).toMatchObject({
+    model: 'opus',
+    effort: 'low',
+    effortSource: 'run.kinds.review (global · key)',
+  });
+  expect(run('security-review', { global }, ['review'])).toMatchObject({ effort: 'low' });
+  expect(run('plan', { global })).toMatchObject({
+    effort: 'high',
+    effortSource: 'run.effort (global · key)',
+  });
+  // An entry replaces run.default whole, so it takes the general effort, not the default's.
+  const detailed = parse({ run: { default: { model: 'opus', effort: 'max' } } });
+  expect(run('research', { global: detailed, workspace: global })).toMatchObject({
+    model: 'haiku',
+    effort: 'high',
+  });
+  expect(run('plan', { global: detailed })).toMatchObject({ model: 'opus', effort: 'max' });
+
+  // A level naming only a model keeps the effort below, still signed by who wrote it.
+  expect(
+    run('review', { global, workspace: parse({ run: { review: { model: 'sonnet' } } }) }),
+  ).toMatchObject({
+    model: 'sonnet',
+    effort: 'low',
+    effortSource: 'run.kinds.review (global · key)',
+  });
+  // A level naming only an effort keeps where the kind runs.
+  const only = parse({ run: { default: 'claude-code/opus', review: { effort: 'medium' } } });
+  expect(run('review', { global: only })).toMatchObject({ model: 'opus', effort: 'medium' });
+  expect(run('security-review', { global: only }, ['review'])).toMatchObject({
+    model: 'opus',
+    effort: 'medium',
+  });
+});
+
+test('a profile sets an effort, and another profile drops it', () => {
+  const profiles = (name: string) =>
+    parse(name === 'deep' ? { run: { default: { model: 'opus', effort: 'xhigh' } } } : {});
+  const deep = parse({ autonomy: 'deep' });
+  const run = (config: object) =>
+    resolveRun({ kind: 'plan', context: 'cold', interface: 'claude-code', config });
+  expect(run({ workspace: deep, profiles })).toMatchObject({
+    effort: 'xhigh',
+    effortSource: 'run.default (workspace · profile deep)',
+  });
+  expect(run({ global: deep, workspace: parse({ autonomy: 'other' }), profiles }).effort).toBe(
+    undefined,
+  );
+});
+
+test('the effort said at launch wins over the step, and both over the config', () => {
+  const global = parse({ run: { review: { model: 'opus', effort: 'low' } } });
+  const base = {
+    kind: 'review',
+    context: 'cold' as const,
+    interface: 'claude-code',
+    config: { global },
+  };
+  expect(resolveRun({ ...base, stepEffort: 'high' })).toMatchObject({
+    effort: 'high',
+    effortSource: 'step',
+  });
+  expect(resolveRun({ ...base, stepEffort: 'high', effort: 'max' })).toMatchObject({
+    effort: 'max',
+    effortSource: 'launch',
+  });
+  // A fork and a promotion refuse a model, never an effort.
+  const parent = { harness: 'claude-code' as const, model: 'opus', effort: 'high' as const };
+  for (const context of ['fork', 'promote'] as const) {
+    expect(resolveRun({ ...base, context, parent })).toMatchObject({ effort: 'high' });
+    expect(resolveRun({ ...base, context, parent, effort: 'low' })).toMatchObject({
+      model: 'opus',
+      effort: 'low',
+    });
+  }
+});

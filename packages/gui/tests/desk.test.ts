@@ -31,7 +31,6 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -51,6 +50,18 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   });
   await desk.refresh();
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
+});
+
+test('a message queued for the session reads the runners again', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const desk = createDesk({ ...mockPlatform(), connect: () => Promise.resolve(client) });
+  await desk.start();
+  const before = desk.state.snapshot;
+  const queued = { messageId: 'm1', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' };
+  server.send(encodeLine(notification('chat.queued', { session: 'cache', ...queued })));
+  await vi.waitFor(() => expect(desk.state.snapshot).not.toBe(before));
+  desk.stop();
 });
 
 test('the mock refuses what its fixtures do not play', async () => {
@@ -146,7 +157,6 @@ function recordingPlatform(options: { failures?: number } = {}) {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
   return { platform, connections, drop };
 }
@@ -331,6 +341,40 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
   expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
   expect(html).toContain('data-testid="finished-old-plan"');
+});
+
+test("an agent row says how often it was compacted, and nothing when it wasn't", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  Object.assign(agent, { compactions: 3, compactionsText: 'compacted 3 times' });
+  const compacted = await renderPanel(desk);
+  Object.assign(agent, { compactions: 0, compactionsText: null });
+  const never = await renderPanel(desk);
+  desk.stop();
+  const testid = `data-testid="compactions-${agent.name}"`;
+  expect(compacted).toMatch(new RegExp(`${testid}[^>]*>compacted 3 times<`));
+  expect(compacted).toContain(`, ${agent.status}, compacted 3 times`);
+  expect(never).not.toContain(testid);
+});
+
+test('an agent row colours the context and names the hint, outside what waits on the user', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  const hint = 'Consider splitting redis-client';
+  Object.assign(agent, { contextTokens: 340_000, contextHint: null });
+  const plain = await renderPanel(desk);
+  Object.assign(agent, { contextHint: hint });
+  const warned = await renderPanel(desk);
+  desk.stop();
+  expect(plain).not.toContain(hint);
+  expect(warned).toMatch(
+    new RegExp(`class="warn context"[^>]*data-testid="context-${agent.name}" title="${hint}"`),
+  );
+  expect(warned).toMatch(new RegExp(`aria-label="Agent ${agent.name},[^"]*, ${hint}"`));
+  // The label and the tooltip of its own row, and nowhere else.
+  expect(warned.split(hint)).toHaveLength(3);
 });
 
 test('agents no job lists are kept under their own group', () => {

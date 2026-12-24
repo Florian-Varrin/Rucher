@@ -167,6 +167,10 @@ function otherTool(name: string): Pick<ToolLine, 'act' | 'args'> {
   };
 }
 
+export function categoryOf(name: string): ToolCategory {
+  return VERBS[name]?.category ?? 'other';
+}
+
 // Only the common tools and Rucher's are translated; any other one is named.
 export function describeTool(name: string, input: unknown): ToolLine {
   const known = VERBS[name];

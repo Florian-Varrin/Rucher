@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
-import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
+import type { AttachmentInput } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
+import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
 import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
+import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
@@ -15,6 +17,7 @@ import {
   LAUNCH_GROUPS,
   type LaunchGroup,
   launchOptions,
+  effortChoices,
   modelChoices,
   moveActive,
   sameChain,
@@ -36,6 +39,7 @@ const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
 const list = ref<HTMLElement | null>(null);
+const outside = clickOutside(() => dialog.value?.close());
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
@@ -62,6 +66,11 @@ const sessionTitle = computed(
 const choices = computed(() => launchOptions(state.kinds, state.workflows, state.group));
 const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
 const models = computed(() => modelChoices(suggestion.value, form.model));
+const efforts = computed(() => effortChoices(suggestion.value, form.effort));
+const defaultEffort = computed(() => {
+  const { effort, effortSource } = suggestion.value ?? {};
+  return !form.effort && effort ? ` (${effort}, ${effortSource})` : '';
+});
 
 const options = computed(() => {
   const view = treeOf(props.desk.state)
@@ -78,6 +87,13 @@ const docs = computed(() =>
 const attachedLabels = computed(() =>
   form.attachments.map((attachment) => attachmentKey(attachment)),
 );
+
+function closed(): void {
+  props.launcher.close();
+  // What held the focus before may be gone, as the palette is.
+  const active = document.activeElement;
+  if (active === document.body || dialog.value?.contains(active)) void focusComposer();
+}
 
 async function focusStep(): Promise<void> {
   await nextTick();
@@ -247,10 +263,12 @@ function key(event: KeyboardEvent): void {
     tabindex="-1"
     aria-labelledby="launch-title"
     data-testid="launch-proposal"
-    @close="launcher.close()"
+    @close="closed"
     @dragover="over"
     @drop="drop"
     @keydown="key"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <form v-if="state.session" @submit.prevent="submit">
       <h2 id="launch-title">
@@ -269,6 +287,7 @@ function key(event: KeyboardEvent): void {
           testid="launch-task"
           placeholder="What to launch: the session prepares the proposal"
           :rows="5"
+          cursor-at-end
           @submit="submit"
         />
 
@@ -441,8 +460,8 @@ function key(event: KeyboardEvent): void {
           <label class="field">
             <span>Effort</span>
             <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
-              <option :value="null">default</option>
-              <option v-for="effort in EFFORTS" :key="effort" :value="effort">{{ effort }}</option>
+              <option :value="null">default{{ defaultEffort }}</option>
+              <option v-for="effort in efforts" :key="effort" :value="effort">{{ effort }}</option>
             </select>
           </label>
           <div v-if="cold" class="field mission">
@@ -519,6 +538,9 @@ function key(event: KeyboardEvent): void {
         data-testid="launch-problem"
       >
         {{ problem }}
+      </p>
+      <p v-for="note in suggestion?.notes ?? []" :key="note" class="hint" data-testid="launch-note">
+        {{ note }}
       </p>
 
       <div class="buttons">

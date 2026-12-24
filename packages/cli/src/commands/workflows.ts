@@ -73,9 +73,13 @@ export function workflowsShow(io: Io, name: string, options: WorkflowsOptions = 
     if (resolved.path) lines.push(colors.dim(`  ${resolved.path}`));
     snapshot.steps.forEach((step, index) => {
       const via = step.via ? ` via ${step.via}` : '';
-      const run = step.run
-        ? ` run ${[step.run.harness, step.run.model].filter(Boolean).join('/')}`
-        : '';
+      const pair = step.run
+        ? [
+            [step.run.harness, step.run.model].filter(Boolean).join('/'),
+            step.run.effort && `effort ${step.run.effort}`,
+          ]
+        : [];
+      const run = step.run ? ` run ${pair.filter(Boolean).join(' ')}` : '';
       const loop = step.loop
         ? ` loop ${step.loop.back}${step.loop.rounds === undefined ? '' : ` × ${step.loop.rounds}`}${step.loop.exhausted ? `, exhausted ${step.loop.exhausted}` : ''}`
         : '';

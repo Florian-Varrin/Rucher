@@ -487,3 +487,348 @@ test('a stop of a fork that is not running, or not a fork, is never blocked', ()
   subagentStop(event('SubagentStop', 'stranger'), io);
   expect(io.output).toHaveLength(before);
 });
+
+function subagentsAtWork() {
+  const { root, env: base } = workspace();
+  const env: NodeJS.ProcessEnv = { ...base };
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  const ids = Object.fromEntries(
+    (
+      [
+        ['map', 'plan'],
+        ['fix', 'implement'],
+      ] as const
+    ).map(([name, kind]) => {
+      const { id } = carnet.agents.start(SESSION, { name, task: 't', kind });
+      carnet.agents.pairSubagent(SESSION, `a-${kind}`, [name], 'fork');
+      return [kind, id];
+    }),
+  );
+  carnet.close();
+  const notes = join(root, 'notes', `map-${ids.plan}.md`);
+  const start = (
+    agentId: string | undefined,
+    source = 'compact',
+    extra: Record<string, unknown> = {},
+  ) => {
+    const io = makeIo({ env });
+    const payload = {
+      session_id: SESSION,
+      cwd: root,
+      source,
+      ...(agentId ? { agent_id: agentId, agent_type: 'fork' } : {}),
+      ...extra,
+    };
+    expect(sessionStart(JSON.stringify(payload), io)).toBe(0);
+    expect(io.errors).toEqual([]);
+    return io.output.length
+      ? (JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string)
+      : undefined;
+  };
+  return { root, env, ids, notes, start };
+}
+
+test('a compacted subagent is told what to reread, never the main digest', () => {
+  const { notes, ids, root, start } = subagentsAtWork();
+  expect(start('a-plan')).toBe(
+    `Your context was just compacted, so details may be missing. You have no notes: start \`${notes}\` now with what you still know, and recheck in the code any reference you can no longer vouch for.`,
+  );
+  mkdirSync(dirname(notes), { recursive: true });
+  writeFileSync(notes, 'finding\n');
+  expect(start('a-plan')).toBe(
+    `Your context was just compacted, so details may be missing. Before going on, reread your notes in \`${notes}\`, then recheck in the code any reference you can no longer vouch for.`,
+  );
+  expect(start('a-implement')).toBe(
+    'Your context was just compacted, so details may be missing. Before going on, reread your brief with `agent_brief` and your diff, then recheck in the code any reference you can no longer vouch for.',
+  );
+  const kept = join(root, 'notes', `fix-${ids.implement}.md`);
+  writeFileSync(kept, 'from the plan\n');
+  expect(start('a-implement')).toContain(
+    `with \`agent_brief\`, your notes in \`${kept}\` and your diff`,
+  );
+  const main = start(undefined);
+  expect(main).toContain('Agents: 2 running');
+  expect(main).not.toContain('just compacted');
+});
+
+test('a subagent session start never runs the main one', () => {
+  const { root, env, start } = subagentsAtWork();
+  const state = () => {
+    const carnet = openCarnet({ cwd: root, env });
+    const read = {
+      session: carnet.sessions.get(SESSION),
+      events: carnet.events.read(SESSION, 50),
+    };
+    carnet.close();
+    return read;
+  };
+  const before = state();
+  expect(start('a-helper')).toBeUndefined();
+  expect(start('a-plan', 'startup')).toBeUndefined();
+  expect(start('a-plan', 'resume')).toBeUndefined();
+  expect(state()).toEqual(before);
+});
+
+test('the stop of the compaction summarizer is ignored', () => {
+  const { root, env } = subagentsAtWork();
+  const agents = () => {
+    const carnet = openCarnet({ cwd: root, env });
+    const listed = carnet.agents.list(SESSION);
+    carnet.close();
+    return listed;
+  };
+  const before = agents();
+  const io = makeIo({ env });
+  const payload = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'a-summarizer',
+    agent_type: '',
+    agent_transcript_path: join(root, 'missing', 'agent-a-summarizer.jsonl'),
+    last_assistant_message: 'Summary of the conversation',
+    stop_hook_active: false,
+  });
+  expect(subagentStop(payload, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
+  expect(agents()).toEqual(before);
+});
+
+test('a helper named like an agent gets nothing and leaves its pairing', () => {
+  const { root, env, start } = subagentsAtWork();
+  const transcript = subagentMetadata('a-helper', 'map');
+  const helper = { agent_type: 'general-purpose', transcript_path: transcript };
+  expect(start('a-helper', 'compact', helper)).toBeUndefined();
+  const carnet = openCarnet({ cwd: root, env });
+  expect(carnet.agents.get(SESSION, 'map')?.harnessAgentId).toBe('a-plan');
+  carnet.close();
+});
+
+test('a closed agent gets no reread line', () => {
+  const { root, env, start } = subagentsAtWork();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.drop(SESSION, 'map');
+  carnet.close();
+  expect(start('a-plan')).toBeUndefined();
+});
+
+function boundary(uuid: string, agentId: string): string {
+  return JSON.stringify({
+    type: 'system',
+    subtype: 'compact_boundary',
+    uuid,
+    agentId,
+    isSidechain: true,
+    compactMetadata: { trigger: 'auto', preTokens: 70_000, postTokens: 20_000 },
+  });
+}
+
+// The transcript Claude Code keeps for a subagent, beside the main's.
+function compactingAgent() {
+  const { root, env, ids } = subagentsAtWork();
+  const carnet = openCarnet({ cwd: root, env });
+  ids.research = carnet.agents.start(SESSION, { name: 'dig', task: 't', kind: 'research' }).id;
+  carnet.agents.pairSubagent(SESSION, 'a-research', ['dig'], 'fork');
+  carnet.close();
+  const main = join(tempDirectory('transcripts-'), `${SESSION}.jsonl`);
+  const directory = join(dirname(main), SESSION, 'subagents');
+  mkdirSync(directory, { recursive: true });
+  const write = (agentId: string, lines: string[]) =>
+    writeFileSync(join(directory, `agent-${agentId}.jsonl`), `${lines.join('\n')}\n`);
+  const run = (
+    hook: typeof postToolUse,
+    agentId: string,
+    extra: object = {},
+    io = makeIo({ env }),
+  ) => {
+    const payload = {
+      session_id: SESSION,
+      cwd: root,
+      transcript_path: main,
+      agent_id: agentId,
+      agent_type: 'fork',
+      tool_name: 'Read',
+      ...extra,
+    };
+    expect(hook(JSON.stringify(payload), io)).toBe(0);
+    return io.errors;
+  };
+  const counted = (id: number) => {
+    const carnet = openCarnet({ cwd: root, env });
+    const count = carnet.events.compactions(id);
+    carnet.close();
+    return count;
+  };
+  return { env, ids, write, run, counted };
+}
+
+test('each compaction of a subagent counts once, however many hooks read it', () => {
+  const { ids, write, run, counted } = compactingAgent();
+  write('a-plan', [boundary('u1', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+  write('a-plan', [boundary('u1', 'a-plan'), boundary('u2', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(2);
+  // A copied transcript shares uuids with its source.
+  write('a-research', [boundary('u1', 'a-research'), boundary('u2', 'a-plan')]);
+  expect(run(postToolUse, 'a-research')).toEqual([]);
+  expect(counted(ids.research!)).toBe(1);
+});
+
+test('the stop counts the compactions the tail no longer holds', () => {
+  const { ids, write, run, counted } = compactingAgent();
+  const later = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(600_000) } });
+  write('a-plan', [boundary('u1', 'a-plan'), later]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(counted(ids.plan!)).toBe(0);
+  expect(run(subagentStop, 'a-plan')).toEqual([]);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+});
+
+test('a tool call opens the database only for a boundary of its own', () => {
+  const { env, write, run } = compactingAgent();
+  // Not a database: opening it reports an error.
+  writeFileSync(databasePath(env), 'x'.repeat(4096));
+  write('a-plan', [JSON.stringify({ type: 'user', message: { content: 'compact_boundary' } })]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  write('a-plan', [boundary('u1', 'another')]);
+  expect(run(postToolUse, 'a-plan')).toEqual([]);
+  expect(run(postToolUse, 'a-missing')).toEqual([]);
+  write('a-plan', [boundary('u1', 'a-plan')]);
+  expect(run(postToolUse, 'a-plan')).toHaveLength(1);
+});
+
+const WARNING = 'Your context is close to being compacted.';
+
+// With a 100k window the estimate is 67k, and the default share of it 53.6k.
+function nearlyFull(settings: Record<string, unknown> = {}) {
+  const { env, ids, write, run, counted } = compactingAgent();
+  env.CLAUDE_CONFIG_DIR = tempDirectory('claude-');
+  writeFileSync(
+    join(env.CLAUDE_CONFIG_DIR, 'settings.json'),
+    JSON.stringify({ autoCompactWindow: 100_000, ...settings }),
+  );
+  const used = (tokens: number) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { id: `m${tokens}`, usage: { input_tokens: tokens } },
+    });
+  const context_window = { context_window_size: 1_000_000 };
+  const call = (agentId: string, extra: object = {}) => {
+    const io = makeIo({ env });
+    const errors = run(postToolUse, agentId, { context_window, ...extra }, io);
+    expect(errors).toEqual([]);
+    return io.output.length
+      ? (JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string)
+      : undefined;
+  };
+  const warnings = (id: number) => {
+    const database = new DatabaseSync(databasePath(env));
+    const row = database
+      .prepare(`SELECT COUNT(*) AS n FROM events WHERE agent_id = ? AND type = 'context_warned'`)
+      .get(id) as { n: number };
+    database.close();
+    return row.n;
+  };
+  return { env, ids, write, run, counted, used, call, warnings };
+}
+
+const compactedAt = (uuid: string, agentId: string, at: number) =>
+  JSON.stringify({ ...JSON.parse(boundary(uuid, agentId)), timestamp: new Date(at).toISOString() });
+
+test('a terminal agent past the estimate is warned once, and again after a compaction', () => {
+  const { ids, write, used, call, warnings } = nearlyFull();
+  write('a-plan', [used(53_000)]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000)]);
+  expect(call('a-plan')).toContain(`${WARNING} Bring your notes in `);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(1);
+  const compaction = compactedAt('u1', 'a-plan', Date.now() + 1);
+  write('a-plan', [used(60_000), compaction]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(60_000), compaction, used(55_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(2);
+});
+
+test('a compaction recorded late does not arm the warning again', () => {
+  const { ids, write, run, counted, used, call, warnings } = nearlyFull();
+  const early = compactedAt('u1', 'a-plan', Date.now() - 60_000);
+  const later = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(600_000) } });
+  write('a-plan', [early, later, used(54_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  expect(counted(ids.plan!)).toBe(0);
+  expect(run(subagentStop, 'a-plan', { stop_hook_active: true })).toEqual([]);
+  expect(counted(ids.plan!)).toBe(1);
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(1);
+});
+
+test('a RUCHER_WS that names no workspace costs neither the count nor the warning', () => {
+  const { env, ids, write, counted, used, call } = nearlyFull();
+  env.RUCHER_WS = 'renamed';
+  write('a-plan', [boundary('u1', 'a-plan'), used(54_000)]);
+  expect(call('a-plan')).toContain(WARNING);
+  delete env.RUCHER_WS;
+  expect(counted(ids.plan!)).toBe(1);
+});
+
+test('a worktree agent is told nothing, but its warning is recorded', () => {
+  const { ids, write, used, call, warnings } = nearlyFull();
+  write('a-implement', [used(54_000)]);
+  expect(call('a-implement')).toBeUndefined();
+  expect(warnings(ids.implement!)).toBe(1);
+});
+
+test('no warning without a window, without auto-compaction, or for an agent that handed in', () => {
+  const { env, ids, write, used, call, warnings } = nearlyFull();
+  write('a-plan', [used(999_000)]);
+  expect(call('a-plan', { context_window: undefined })).toBeUndefined();
+  env.DISABLE_AUTO_COMPACT = '1';
+  expect(call('a-plan')).toBeUndefined();
+  delete env.DISABLE_AUTO_COMPACT;
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR!, '.claude.json'), '{"autoCompactEnabled":false}');
+  expect(call('a-plan')).toBeUndefined();
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR!, '.claude.json'), '{}');
+  const carnet = openCarnet({ env, workspace: 'shop' });
+  carnet.agents.finish(SESSION, 'map', {
+    reportPath: join(tempDirectory('report-'), 'map.md'),
+    hasQuestions: false,
+  });
+  carnet.close();
+  expect(call('a-plan')).toBeUndefined();
+  expect(warnings(ids.plan!)).toBe(0);
+});
+
+test('a tool call below the estimate never opens the database', () => {
+  const { env, write, used, call, run } = nearlyFull();
+  writeFileSync(databasePath(env), 'x'.repeat(4096));
+  write('a-plan', [used(53_000)]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000)]);
+  expect(run(postToolUse, 'a-plan', { context_window: { context_window_size: 1e6 } })).toHaveLength(
+    1,
+  );
+});
+
+test("the window saved for the transcript's model moves the estimate", () => {
+  const { write, call } = nearlyFull({
+    modelSettings: { 'claude-haiku-5-5': { autoCompactWindow: 200_000 } },
+  });
+  const used = (tokens: number, model: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { id: `m${tokens}`, model, usage: { input_tokens: tokens } },
+    });
+  write('a-plan', [used(54_000, 'claude-haiku-5-5-20260101')]);
+  expect(call('a-plan')).toBeUndefined();
+  write('a-plan', [used(54_000, 'claude-opus-5-5')]);
+  expect(call('a-plan')).toContain(WARNING);
+});

@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import type { TranscriptUsage } from '@rucher/carnet';
+import type { CompactionRecord, TranscriptUsage } from '@rucher/carnet';
 import type { Mode, ThenPrimitive } from '@rucher/protocol';
 import type { Workspace } from '../workspace/locate.ts';
 import type { HarnessSessionPayload, Session } from '@rucher/carnet';
@@ -56,6 +56,13 @@ export interface TranscriptSlice {
   size: number;
 }
 
+// What the latest entries of a subagent's transcript show.
+export interface SubagentTail {
+  compactions: CompactionRecord[];
+  context?: number | undefined;
+  model?: string | undefined;
+}
+
 export interface HarnessToolPayload {
   session_id: string;
   cwd?: string | undefined;
@@ -74,6 +81,8 @@ export interface HarnessToolPayload {
   // What an Agent call asks its subagent to run.
   launch_model?: string | undefined;
   launch_effort?: string | undefined;
+  // The model's context window, in tokens.
+  context_window?: number | undefined;
 }
 
 export interface HarnessCommand {
@@ -111,6 +120,17 @@ export interface HarnessHooks {
   parseSessionEndPayload(json: string): HarnessSessionEndPayload;
   parseToolPayload(json: string): HarnessToolPayload;
   subagentNames(payload: HarnessSubagentPayload): string[];
+  // Every compaction in the subagent's own transcript.
+  subagentCompactions(payload: HarnessSubagentPayload): CompactionRecord[];
+  subagentTail(payload: HarnessSubagentPayload): SubagentTail;
+  // Where auto-compaction is expected to start: hooks are not told the real threshold.
+  estimatedCompactAt(
+    window: number,
+    env: NodeJS.ProcessEnv,
+    projectDirectory?: string,
+    model?: string,
+  ): number;
+  autoCompactOff(env: NodeJS.ProcessEnv, projectDirectory?: string): boolean;
   subagentInheritsContext(payload: HarnessSubagentPayload): boolean;
   rendersSystemPrompt(source: string): boolean;
   promptTitle(payload: HarnessPromptPayload): string | undefined;

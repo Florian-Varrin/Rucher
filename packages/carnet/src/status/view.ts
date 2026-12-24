@@ -1,7 +1,7 @@
 import { type AgentRunStep, type JobView, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
-import { hasAgentEvent } from '../events.ts';
+import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { listJobs } from '../jobs.ts';
@@ -68,7 +68,7 @@ export interface AgentView {
   // Its Later after an agent is over: it heads the queue.
   recalled: boolean;
   promotedFrom: string | null;
-  // The agent a cold promotion replaced, as "plan sso".
+  // The agent a new one replaced, as "plan sso".
   origin?: string;
   reportPath: string | null;
   sandbox: string | null;
@@ -79,6 +79,9 @@ export interface AgentView {
   context: string | null;
   step: AgentRunStep | null;
   job: number | null;
+  compactions: number;
+  // Warned that its context is nearly full, and not compacted since.
+  contextWarned: boolean;
 }
 
 export interface LaunchProposalView {
@@ -184,6 +187,8 @@ interface OpenAgents {
   // Target name → the agent whose workflow loop holds it.
   held: ReadonlyMap<string, Agent>;
   runs: Map<number, WorkflowRun | undefined>;
+  compactions: ReadonlyMap<number, number>;
+  warned: ReadonlySet<number>;
 }
 
 // Deferring every finding is the human's choice to move on.
@@ -206,7 +211,7 @@ export function heldTargets(ctx: Ctx, session: string): Map<string, Agent> {
   return loopHeld(ctx, listAgents(ctx, session));
 }
 
-function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
+function openAgents(ctx: Ctx, session: string, agents: readonly Agent[]): OpenAgents {
   const reviews = new Map<string, string>();
   for (const agent of agents) {
     // A review sent back to its target waits on it: the target's next action is its own again.
@@ -226,6 +231,8 @@ function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
     reviews,
     held: loopHeld(ctx, agents),
     runs: new Map(),
+    compactions: compactionCounts(ctx, session),
+    warned: warnedAgents(ctx, session),
   };
 }
 
@@ -288,12 +295,20 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     context: agent.context,
     step: withStep ? stepOf(ctx, agent, open) : null,
     job: agent.job,
+    compactions: open.compactions.get(agent.id) ?? 0,
+    contextWarned: open.warned.has(agent.id),
   };
 }
 
 /** One agent, open or closed. */
 export function agentView(ctx: Ctx, agent: Agent): AgentView {
-  return toView(ctx, agent, openAgents(ctx, listAgents(ctx, agent.session)));
+  return agentViews(ctx, agent.session, [agent])[0]!;
+}
+
+/** Agents of one session, open or closed, read together. */
+export function agentViews(ctx: Ctx, session: string, agents: readonly Agent[]): AgentView[] {
+  const open = openAgents(ctx, session, listAgents(ctx, session));
+  return agents.map((agent) => toView(ctx, agent, open));
 }
 
 function rankOf(view: AgentView): number {
@@ -343,7 +358,7 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
 // One pass, with no workflow step: only the count is wanted.
 export function waitingCount(ctx: Ctx, session: Session): number {
   const all = listAgents(ctx, session.id);
-  const open = openAgents(ctx, all);
+  const open = openAgents(ctx, session.id, all);
   const main = getTable(ctx, session.id) ?? null;
   const agents = all.filter((agent) =>
     isWaitingOnSupervisor(toView(ctx, agent, open, false), main),
@@ -400,7 +415,7 @@ function buildSession(
   overlay: ActivityOverlay = {},
 ): Built {
   const all = listAgents(ctx, session.id);
-  const open = openAgents(ctx, all);
+  const open = openAgents(ctx, session.id, all);
   const entries = all
     .filter((agent) => !kind || agent.kind === kind)
     .map((agent) => ({ agent, view: toView(ctx, agent, open) }));

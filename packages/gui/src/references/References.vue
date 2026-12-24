@@ -4,6 +4,7 @@ import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { routeDrop } from '../platform/native-files.ts';
+import { clickOutside } from '../ui/outside.ts';
 import { carriesFiles, droppedPaths } from './paths.ts';
 import type { References } from './store.ts';
 
@@ -17,6 +18,7 @@ watch(session, (id) => void props.references.show(id), { immediate: true });
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
 const shown = ref(false);
+const outside = clickOutside(() => dialog.value?.close());
 
 function open(): void {
   if (!session.value || !dialog.value || dialog.value.open) return;
@@ -106,7 +108,8 @@ onBeforeUnmount(() => {
     aria-labelledby="references-title"
     data-testid="references-window"
     @close="closed"
-    @click.self="dialog?.close()"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <section
       v-if="session"

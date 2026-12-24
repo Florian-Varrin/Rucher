@@ -6,6 +6,7 @@ import {
   type HarnessId,
   type KindCatalog,
   type ModelInfo,
+  modelNamed,
   type LaunchSuggestParamsSchema,
   type LaunchSuggestResultSchema,
   RucherError,
@@ -19,7 +20,12 @@ import {
   kindWordIn,
 } from '@rucher/carnet';
 import { type Harness, kindBases, type ResolvedRun, resolveRun, sourceLabel } from '@rucher/config';
-import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
+import {
+  coldMissionText,
+  type MissionAttachment,
+  taskLabel,
+  untakenEffortText,
+} from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
@@ -189,9 +195,12 @@ export function suggestLaunch(
       bases: kindBases(carnet.kinds(), kind),
       context: mode,
       override: given ? { harness: input.harness, model: input.model } : step?.run,
+      effort: input.effort,
+      stepEffort: step?.run?.effort,
       parent: {
         harness: (session.harness ?? undefined) as Harness | undefined,
         model: session.model ?? undefined,
+        effort: (session.effort ?? undefined) as Effort | undefined,
       },
       interface: 'claude-code',
       config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
@@ -207,8 +216,23 @@ export function suggestLaunch(
     : run.source === 'parent'
       ? "the session's"
       : `${run.key} (${sourceLabel(run.source)})`;
-  if (input.effort && model && host.efforts && !host.efforts(model).includes(input.effort)) {
-    problems.push(`${model} does not take effort ${input.effort}`);
+  const notes: string[] = [];
+  let effort = run ? (run.effort ?? null) : (input.effort ?? null);
+  const takes = model ? host.efforts?.(model) : undefined;
+  if (effort && takes && !takes.includes(effort)) {
+    const text = untakenEffortText(model!, effort, takes);
+    if (input.effort) problems.push(text);
+    else {
+      notes.push(`${text} (${run!.effortSource})`);
+      effort = null;
+    }
+  }
+  if (model && host.models) {
+    if (!host.models.length) {
+      notes.push(`The model list could not be read: ${model} and its effort are not checked`);
+    } else if (!modelNamed(host.models, model)) {
+      notes.push(`${model} is not in the account's model list`);
+    }
   }
 
   const target =
@@ -258,6 +282,8 @@ export function suggestLaunch(
       .flatMap((proposal) => (proposal.fields?.name ? [proposal.fields.name] : [])),
   ]);
 
+  const modelEfforts = model ? modelNamed(host.models ?? [], model)?.efforts : undefined;
+
   return {
     kind,
     workflow: runStart?.workflow.name ?? null,
@@ -266,8 +292,11 @@ export function suggestLaunch(
     forkUnavailable: host.forkUnavailable,
     harness,
     model,
-    effort: input.effort ?? null,
+    effort,
+    ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
     runSource,
+    effortSource: effort ? (run?.effortSource ?? null) : null,
+    notes,
     // A workflow or a run has its steps already: a chain offered there would be refused.
     thenLabel: then?.length && chain?.workflow ? chainLabel(kind, then) : null,
     chains: runStart && !chain?.workflow ? [] : suggestedChains(carnet, kind),
@@ -278,10 +307,11 @@ export function suggestLaunch(
     name: source ? suggestAgentName(source, carnet.kinds(), openNames) : null,
     label: source ? taskLabel(source) : null,
     targets: kindDef.target === 'none' ? [] : targetChoices(carnet, session.id),
-    models: (host.models ?? []).map(({ id, label, default: isDefault }) => ({
+    models: (host.models ?? []).map(({ id, label, default: isDefault, efforts }) => ({
       id,
       ...(label ? { label } : {}),
       ...(isDefault ? { default: true } : {}),
+      ...(efforts ? { efforts } : {}),
     })),
     problems,
   };

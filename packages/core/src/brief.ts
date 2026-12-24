@@ -8,6 +8,7 @@ import {
   getAgent,
   getAgentById,
   mainTargetRange,
+  promotionOf,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -16,8 +17,11 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag } from '@rucher/render';
+import { agentTag, type PromotedReport, type WritePlaces } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
+import { promotedReport, writePlaces } from './notes.ts';
+import type { Carnet } from './carnet.ts';
+import { scratchRoots } from './guard.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -48,8 +52,18 @@ export interface Brief {
   task: string | null;
   mission: string | null;
   contract?: string | undefined;
+  // Where a read-only agent of a workspace keeps what must survive a compaction.
+  notesPath?: string | undefined;
+  // A promoted agent of a server session is told it in a message only.
+  report?: PromotedReport | undefined;
+  // Where a read-only agent may write.
+  writes?: WritePlaces | undefined;
   // A cold agent's own contract, when its definition holds another one.
   replacesDefinition?: boolean | undefined;
+  // A promoted cold agent's: it still holds the contract it started with.
+  replacesEarlier?: boolean | undefined;
+  // Set when the mission is the one of this former kind.
+  missionOf?: string | undefined;
   // The agent is a loop step of its workflow run, looping with this target.
   loop?: { target: string | null } | undefined;
   parts: BriefPart[];
@@ -214,8 +228,10 @@ function findingsPart(ctx: Ctx, attachment: Extract<Attachment, { type: 'finding
   const review = getAgentById(ctx, attachment.review);
   if (!review) return missingPart('findings', `Findings of review ${attachment.review}`);
   const findings = findingsOf(ctx, review.id).filter((finding) => attachment.n.includes(finding.n));
-  const target = review.target ? targetText(ctx, review.session, review.target) : undefined;
-  const lines = [`From review ${review.name} of ${review.target ?? 'its target'}.`];
+  // Promoted to fix them, a review no longer targets what it reviewed.
+  const reviewed = review.target ?? promotionOf(ctx, review.id)?.formerTarget;
+  const target = reviewed ? targetText(ctx, review.session, reviewed) : undefined;
+  const lines = [`From review ${review.name} of ${reviewed ?? 'its target'}.`];
   if (target) lines.push(target);
   lines.push('Findings:', ...findingLines(findings));
   return {
@@ -247,7 +263,24 @@ function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
   ];
 }
 
-export function buildBrief(ctx: Ctx, agentId: number): Brief {
+function placesOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'notesPath' | 'writes'> {
+  if (!host || agentAccess(agent) !== 'read-only') return {};
+  const writes = writePlaces(host.workspace, agent, {
+    temporaryRoots: scratchRoots(host.env),
+    server: host.sessions.get(agent.session)?.mode === 'server',
+  });
+  return { writes, ...(writes.notes ? { notesPath: writes.notes } : {}) };
+}
+
+function reportOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'report'> {
+  if (!host?.workspace || !agent.promotedFrom) return {};
+  if (host.sessions.get(agent.session)?.mode !== 'server') return {};
+  return { report: promotedReport(host.workspace, agent) };
+}
+
+type BriefHost = Pick<Carnet, 'workspace' | 'env' | 'sessions'>;
+
+export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
@@ -281,10 +314,18 @@ export function buildBrief(ctx: Ctx, agentId: number): Brief {
     context: agent.context,
     task: agent.task,
     mission: agent.mission,
+    ...formerMissionOf(ctx, agent),
     ...contractOf(agent),
     ...loopOf(ctx, agent),
+    ...placesOf(agent, host),
+    ...reportOf(agent, host),
     parts,
   };
+}
+
+function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {
+  if (agent.context !== 'cold' || !agent.promotedFrom) return {};
+  return promotionOf(ctx, agent.id)?.missionKept ? { missionOf: agent.promotedFrom } : {};
 }
 
 function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
@@ -294,9 +335,15 @@ function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
 }
 
 // A cold agent runs as its root's cold agent, whose definition holds the root's contract.
-function contractOf(agent: Agent): Pick<Brief, 'contract' | 'replacesDefinition'> {
+function contractOf(
+  agent: Agent,
+): Pick<Brief, 'contract' | 'replacesDefinition' | 'replacesEarlier'> {
   const kindDef = kindDefOf(agent);
   if (agent.context !== 'cold') return { contract: kindDef.contract || undefined };
+  // A resumed conversation keeps the system prompt it was started with.
+  if (agent.promotedFrom) {
+    return { contract: kindDef.contract || undefined, replacesEarlier: true };
+  }
   const own = kindDef.root ? builtInKind(kindDef.root)?.contract : undefined;
   if (!kindDef.contract || kindDef.contract === own) return {};
   return { contract: kindDef.contract, replacesDefinition: true };

@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Agent } from '@rucher/carnet';
 import { builtInKind } from '@rucher/config';
+import { writePlacesText } from '@rucher/render';
 import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
 import { type GitCall, gitCalls, shellWrites } from './shell.ts';
 
@@ -27,6 +28,11 @@ export interface CallContext {
   worktree?: string | null | undefined;
   // A read-only agent's throwaway folder, where it may write, install and commit.
   sandbox?: string | null | undefined;
+  // The agent's notes file, to name in a deny reason; being writable comes from scratchRoots.
+  notes?: string | undefined;
+  // A read-only agent's report and its own temporary folder, to name in a deny reason too.
+  report?: string | undefined;
+  temporary?: string | undefined;
   // Claude Code's per-user temporary folders, where agents write their reports.
   scratchRoots: string[];
   // A cold implement has no Carnet row. A paired implement with no worktree works in the main repo.
@@ -121,12 +127,10 @@ function fileToolVerdict(access: Access, call: ToolCall, ctx: CallContext): Verd
     );
   }
   if (call.filePath && writable(absolute(call.filePath, call.cwd), ctx)) return ALLOW;
+  const places = writePlacesText(ctx);
   return ctx.sandbox
-    ? deny(
-        'write-outside-sandbox',
-        `${ctx.label} limits writes to its sandbox ${ctx.sandbox} and the scratchpad`,
-      )
-    : deny('write-read-only', `${ctx.label} is read-only: write only the report in the scratchpad`);
+    ? deny('write-outside-sandbox', `${ctx.label} limits writes to ${places}`)
+    : deny('write-read-only', `${ctx.label} is read-only: write only to ${places}`);
 }
 
 // Only exact checks: file paths and git publishing. Other shell writes are left to the contract,
@@ -157,10 +161,12 @@ function insideRoots(path: string, ctx: CallContext, roots: string[]): boolean {
   return roots.some((root) => inside(path, root)) || writable(path, ctx) || inside(path, '/dev');
 }
 
-function rootsVerdict(call: ToolCall, ctx: CallContext): Verdict {
+function rootsVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict {
   const roots = ctx.roots;
   if (!roots) return ALLOW;
-  const fence = `${ctx.label} limits writes to the workspace: ${roots.join(', ')}`;
+  const places =
+    access === 'read-only' ? writePlacesText(ctx) : `the workspace: ${roots.join(', ')}`;
+  const fence = `${ctx.label} limits writes to ${places}`;
   if (FILE_TOOLS.has(call.tool) && call.filePath) {
     const path = absolute(call.filePath, call.cwd);
     return insideRoots(path, ctx, roots) ? ALLOW : deny('write-outside-roots', fence);
@@ -179,7 +185,7 @@ function rootsVerdict(call: ToolCall, ctx: CallContext): Verdict {
 }
 
 export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext): Verdict {
-  const roots = rootsVerdict(call, ctx);
+  const roots = rootsVerdict(access, call, ctx);
   if (!roots.allow) return roots;
   if (access === 'main') {
     if (!LAUNCH_TOOLS.has(call.tool) || !ctx.launch) return ALLOW;
