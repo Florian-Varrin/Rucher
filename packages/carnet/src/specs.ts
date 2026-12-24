@@ -149,25 +149,36 @@ export function recordSpecSnapshot(
 
 /**
  * The state a revision was first seen in, so an edit that kept the number still counts as a change
- * since it; or the last state seen at a date.
+ * since it; the last state seen at a date; the one before the latest; or the first one.
  */
 export function findSpecSnapshot(
   ctx: Ctx,
   folder: string,
   indexFile: string,
-  since: { revision: string } | { at: string },
+  since: { revision: string } | { at: string } | { previous: true } | { first: true },
 ): SpecSnapshot | undefined {
-  const [condition, order, value] =
+  const [condition, order, ...values] =
     'revision' in since
       ? ['revision = ?', 'ASC', since.revision]
-      : ['taken_at <= ?', 'DESC', since.at];
-  const row = ctx.db
+      : 'at' in since
+        ? ['taken_at <= ?', 'DESC', since.at]
+        : ['TRUE', 'first' in since ? 'ASC' : 'DESC'];
+  const rows = ctx.db
     .prepare(
       `SELECT * FROM spec_snapshots WHERE folder = ? AND index_file = ? AND ${condition}
-       ORDER BY id ${order} LIMIT 1`,
+       ORDER BY id ${order} LIMIT 2`,
     )
-    .get(folder, indexFile, value) as SnapshotRow | undefined;
+    .all(folder, indexFile, ...values) as unknown as SnapshotRow[];
+  const row = 'previous' in since ? (rows[1] ?? rows[0]) : rows[0];
   return row && toSnapshot(row);
+}
+
+/** Every state kept of a folder, oldest first. */
+export function listSpecSnapshots(ctx: Ctx, folder: string, indexFile: string): SpecSnapshot[] {
+  const rows = ctx.db
+    .prepare('SELECT * FROM spec_snapshots WHERE folder = ? AND index_file = ? ORDER BY id')
+    .all(folder, indexFile) as unknown as SnapshotRow[];
+  return rows.map(toSnapshot);
 }
 
 export function specRevisions(ctx: Ctx, folder: string, indexFile: string): string[] {

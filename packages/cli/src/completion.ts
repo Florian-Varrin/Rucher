@@ -229,6 +229,28 @@ export const completionConfig = {
         remove: { options: { session: sessions, ...workspace } },
       },
     },
+    spec: {
+      options: workspace,
+      subCommands: {
+        import: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        remove: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        index: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        diff: { options: { agent: agents, session: sessions, ...workspace } },
+        regen: {
+          options: { folder: directories, agent: agents, session: sessions, ...workspace },
+        },
+        skill: { args: { folder: directories } },
+      },
+    },
     ws: {
       options: workspace,
       subCommands: {
@@ -291,6 +313,12 @@ export const uncompletedArguments = [
   'fork name',
   'ref add paths',
   'ref remove ref',
+  'spec import --index',
+  'spec remove --index',
+  'spec index --index',
+  'spec diff --since',
+  'spec regen ids',
+  'spec regen --index',
   'sessions rename name',
   'sessions promote name',
   'ws create name',

@@ -62,8 +62,10 @@ import {
   specChanges,
   specFolders,
   type SpecFolderInput,
+  type SpecSince,
   type SpecOwner,
   type SpecPieceOptions,
+  staleSpecDescriptions,
   staleSpecReads,
 } from './specs.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -1104,13 +1106,12 @@ export class Carnet {
       ref: string,
       options: SpecPieceOptions & { agent?: string | undefined } = {},
     ) => readSpecPiece(this.specOwner(session, options.agent), ref, options),
-    changes: (
-      session: string,
-      since: { revision: string } | { at: string },
-      options: { agent?: string | undefined } = {},
-    ) => specChanges(this.specOwner(session, options.agent), since),
+    changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
+      specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecReads(this.specOwner(session, options.agent)),
+    staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
+      staleSpecDescriptions(this.specOwner(session, options.agent)),
   };
 
   readonly references = {

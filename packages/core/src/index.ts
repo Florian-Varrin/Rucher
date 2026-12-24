@@ -12,7 +12,12 @@ export {
   type ResolvedCarnet,
 } from './carnet.ts';
 export { CarnetStore } from './store.ts';
+export { type SpecIndexRequest, specIndexRequestText } from './spec-request.ts';
 export {
+  checkSpecFolder,
+  type SpecCheck,
+  type SpecProblem,
+  type SpecSince,
   type ReadSpecFolder,
   type SpecEntryChange,
   type SpecFolder,
@@ -424,6 +429,8 @@ export {
   type Source,
   sourceLabel,
   type WorkflowRegistry,
+  SPEC_INDEX_FILE,
+  SPEC_SKILL,
   workflowSnapshot,
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';

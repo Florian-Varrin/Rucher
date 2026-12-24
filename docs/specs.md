@@ -2,7 +2,7 @@
 
 A spec is a folder of files in any format. An index next to them, `rucher-index.yaml`, lists what each one holds, so that a reader can open one file or one section instead of all of them. Rucher reads the index and never writes into a spec file.
 
-Spec folders can be declared and Rucher can read them, but no command or tool does it yet: only a workspace's `specs` can be set, and no session or agent is given them.
+Folders are attached, checked and compared with [`rucher spec`](#commands). No agent is given them yet: there is no tool to read an entry.
 
 ```yaml
 # specs/rucher-index.yaml
@@ -56,7 +56,7 @@ An index is taken whole or not at all, and each problem is reported with its lin
 - a path, an id, a section title of one entry, or a dependency listed twice;
 - a dependency no entry has, or a cycle.
 
-Whether the files and headings exist is not part of this check.
+Whether the files and headings exist is not part of this check: [`rucher spec index`](#commands) also checks them.
 
 ## Spec folders
 
@@ -82,6 +82,29 @@ Rucher never writes in a spec folder.
 
 Each time it reads an index, Rucher keeps a hash of every entry and listed section, in its database. A folder can then be compared with an earlier revision, or with a date when the index has none: entries and sections added, removed or modified, and entries whose file changed but not their description.
 
-- Only a revision Rucher has read can be compared with.
+- Only a revision Rucher has read can be compared with. A date (`2026-01-31`) can be given for a spec without revisions; one from before the first read means that first state.
 - A revision stands for what it held when Rucher first read it, so a file edited without a new number still shows as changed since it.
 - Each session and agent also keeps what it read, and can ask which of those pieces have changed or are gone. Those of a folder that cannot be read, such as one whose index is invalid, are reported as unreadable with the reason.
+
+## Commands
+
+| Command                            | Effect                                                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `rucher spec import <folder>`      | attaches the folder to the session, or with `--agent` to one agent; without an index, see below |
+| `rucher spec remove <folder>`      | detaches it                                                                                     |
+| `rucher spec index [<folder>]`     | checks the index of the folder, or of each attached one, against its files                      |
+| `rucher spec diff [--since <rev>]` | what changed since a revision or a date; without `--since`, the last change Rucher saw          |
+| `rucher spec regen [<id>…]`        | prints the request that redoes these entries, by default those that need it                     |
+| `rucher spec skill [<folder>]`     | prints the skill that writes a spec, or writes it to `<folder>/rucher-spec/SKILL.md`            |
+
+Without ids, `regen` takes the index's problems and, for an attached folder, the entries whose file changed since their description was written.
+
+`--index <name>` names an index other than `rucher-index.yaml`. `index` reports as errors a listed file that is missing and a title no heading starts with, and as warnings the markdown files the index leaves out. With a folder, it needs no workspace.
+
+## Writing an index
+
+**Where the spec is written.** The skill from `rucher spec skill` writes a spec and its index together, without Rucher installed: put its `rucher-spec` folder in a ZIP to upload it to Claude web or Desktop.
+
+**For a spec that has no index.** `rucher spec import` attaches nothing and prints a request to paste into your session: one agent, without a worktree, reads the folder and writes the index beside the files. Review it, then run `import` again. Rucher itself writes nothing there, and never regenerates an index on its own: `rucher spec regen` prints a request only when you ask.
+
+A session of the [Rucher server](server.md) refuses an agent's writes outside the workspace and the temporary folder, so the spec folder has to be in one of them.

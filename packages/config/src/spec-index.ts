@@ -312,6 +312,17 @@ export function parseSpecIndex(text: string, origin: string): SpecIndex {
   return { ...parsed.data, entries };
 }
 
+/** The line of each entry of a valid index, and of each of its sections. */
+export function specIndexLines(text: string): { line: number; sections: number[] }[] {
+  const lines = new LineCounter();
+  const document = parseDocument(text, { lineCounter: lines });
+  const lineOf = (node: unknown) => lines.linePos(offsetOf(node) ?? 0).line;
+  return entryNodes(document).map((entry) => {
+    const sections = isMap(entry) ? entry.get('sections', true) : undefined;
+    return { line: lineOf(entry), sections: isSeq(sections) ? sections.items.map(lineOf) : [] };
+  });
+}
+
 /** Undefined when there is no index; one that cannot be read or is invalid is refused. */
 export function loadSpecIndex(path: string): SpecIndex | undefined {
   let text: string;

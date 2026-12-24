@@ -4,6 +4,7 @@ import {
   findSpecSnapshot,
   listSpecFolders,
   listSpecReads,
+  listSpecSnapshots,
   recordSpecRead,
   recordSpecSnapshot,
   removeSpecFolder,
@@ -11,13 +12,21 @@ import {
   type SpecEntryState,
   type SpecFolderRow,
   type SpecReadRow,
+  type SpecSnapshot,
   specRevisions,
   type Workspace,
 } from '@rucher/carnet';
-import { parseSpecIndex, SPEC_INDEX_FILE, type SpecDocument, specDocument } from '@rucher/config';
+import {
+  parseSpecIndex,
+  SPEC_INDEX_FILE,
+  type SpecDocument,
+  specDocument,
+  specIndexLines,
+} from '@rucher/config';
 import { RucherError, type SpecEntry, type SpecIndex } from '@rucher/protocol';
 import {
   expandHome,
+  readdirEntries,
   readFile,
   realPath,
   realPathStrict,
@@ -63,6 +72,8 @@ export interface SpecEntryChange {
   sections: SpecSectionChange[];
   /** The file changed and its description did not. */
   descriptionMayBeStale: boolean;
+  /** The listed file can no longer be read. */
+  missing?: true | undefined;
 }
 
 export type SpecFolderChanges = SpecFolder &
@@ -465,7 +476,9 @@ function entryChanges(
           path: entry.path,
           change: 'modified',
           sections,
-          descriptionMayBeStale: content && was.description === entry.description,
+          descriptionMayBeStale:
+            content && entry.hash !== null && was.description === entry.description,
+          ...(entry.hash === null && { missing: true as const }),
         },
       ];
     }),
@@ -473,21 +486,40 @@ function entryChanges(
   ];
 }
 
-/** What changed in each folder since a revision of its index, or since a date (ISO, UTC). */
-export function specChanges(
-  owner: SpecOwner,
-  since: { revision: string } | { at: string },
-): SpecFolderChanges[] {
+export type SpecSince = { revision: string } | { at: string } | { previous: true };
+
+// A date stands where a revision is asked; one from before the first state seen means that state.
+function snapshotSince(owner: SpecOwner, folder: Loaded, since: SpecSince) {
+  const found = findSpecSnapshot(owner.ctx, folder.key, folder.indexFile, since);
+  if (found || !('revision' in since)) return found;
+  const date = /^\d{4}-\d{2}-\d{2}(T|$)/.test(since.revision) ? new Date(since.revision) : null;
+  if (!date || Number.isNaN(date.getTime())) return undefined;
+  return (
+    findSpecSnapshot(owner.ctx, folder.key, folder.indexFile, { at: date.toISOString() }) ??
+    findSpecSnapshot(owner.ctx, folder.key, folder.indexFile, { first: true })
+  );
+}
+
+/**
+ * What changed in each folder since a revision of its index, since a date (ISO, UTC), or with the
+ * last change seen.
+ */
+export function specChanges(owner: SpecOwner, since: SpecSince): SpecFolderChanges[] {
   const folders = specFolders(owner).map((folder) => tryLoad(owner, folder));
   owner.write(() => keep(owner, folders));
   return folders.map((loaded) => {
     const { level: folderLevel, path, indexFile } = loaded;
     const base = { level: folderLevel, path, indexFile };
     if ('problem' in loaded) return { ...base, problem: loaded.problem };
-    const before = findSpecSnapshot(owner.ctx, loaded.key, indexFile, since);
+    const before = snapshotSince(owner, loaded, since);
     if (!before) {
       const seen = specRevisions(owner.ctx, loaded.key, indexFile).join(', ') || 'none';
-      const asked = 'revision' in since ? `at revision ${since.revision}` : `by ${since.at}`;
+      const asked =
+        'revision' in since
+          ? `at revision ${since.revision}`
+          : 'at' in since
+            ? `by ${since.at}`
+            : '';
       return { ...base, problem: `Never read ${asked}; revisions seen: ${seen}` };
     }
     return {
@@ -496,6 +528,32 @@ export function specChanges(
       revision: loaded.revision,
       entries: entryChanges(before.entries, loaded.entries),
     };
+  });
+}
+
+// The content the entry had when its description was written, against the one it has now.
+function outdated(history: readonly SpecSnapshot[], entry: SpecEntryState): boolean {
+  let described: string | null = null;
+  for (let at = history.length - 1; at >= 0; at--) {
+    const was = history[at]!.entries.find((candidate) => candidate.id === entry.id);
+    if (!was || was.description !== entry.description) break;
+    described = was.hash ?? described;
+  }
+  return entry.hash !== null && described !== null && described !== entry.hash;
+}
+
+/** Per readable folder, the entries whose file changed since their description was written. */
+export function staleSpecDescriptions(
+  owner: SpecOwner,
+): { folder: string; indexFile: string; ids: string[] }[] {
+  const folders = specFolders(owner).map((folder) => tryLoad(owner, folder));
+  owner.write(() => keep(owner, folders));
+  return folders.flatMap((loaded) => {
+    if ('problem' in loaded) return [];
+    const { path, indexFile, key, entries } = loaded;
+    const history = listSpecSnapshots(owner.ctx, key, indexFile);
+    const ids = entries.filter((entry) => outdated(history, entry)).map((entry) => entry.id);
+    return [{ folder: path, indexFile, ids }];
   });
 }
 
@@ -549,4 +607,73 @@ export function staleSpecReads(owner: SpecOwner): StaleSpecRead[] {
     const change = hash === undefined ? 'removed' : 'modified';
     return [{ ...piece, change, revision: folder?.revision ?? null }];
   });
+}
+
+export interface SpecProblem {
+  severity: 'error' | 'warning';
+  /** The entry the problem is in; absent for a file the index does not list. */
+  id?: string | undefined;
+  message: string;
+}
+
+export interface SpecCheck {
+  folder: string;
+  indexFile: string;
+  /** Absent when the folder has no index. */
+  index?: SpecIndex | undefined;
+  problems: SpecProblem[];
+}
+
+function markdownFiles(folder: string, under = ''): string[] {
+  return readdirEntries(join(folder, under)).flatMap((entry) => {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') return [];
+    const path = under ? `${under}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return markdownFiles(folder, path);
+    return entry.name.endsWith('.md') ? [path] : [];
+  });
+}
+
+/**
+ * A folder's index against its files: missing files and headings are errors, markdown files left out
+ * are warnings. An invalid index throws.
+ */
+export function checkSpecFolder(input: SpecFolderInput, env: NodeJS.ProcessEnv): SpecCheck {
+  const folder = resolve(input.cwd ?? process.cwd(), expandHome(input.path, env));
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  if (!stat(folder)?.isDirectory()) {
+    throw new RucherError('INVALID_SPEC', `No spec folder ${folder}`);
+  }
+  if (!stat(join(folder, indexFile))) return { folder, indexFile, problems: [] };
+  const text = readInside(folder, indexFile);
+  const index = parseSpecIndex(text, join(folder, indexFile));
+  const lines = specIndexLines(text);
+  const problems: SpecProblem[] = [];
+  index.entries.forEach((entry, at) => {
+    const refuse = (line: number, message: string) =>
+      problems.push({
+        severity: 'error',
+        id: entry.id,
+        message: `line ${line}: entry ${at + 1} (${entry.path}): ${message}`,
+      });
+    let content: string;
+    try {
+      content = readInside(folder, entry.path);
+    } catch (error) {
+      refuse(lines[at]!.line, reason(error));
+      return;
+    }
+    const document = specDocument(content);
+    entry.sections.forEach(({ title }, section) => {
+      if (!document.section(title)) {
+        refuse(lines[at]!.sections[section]!, `no heading starts with "${title}"`);
+      }
+    });
+  });
+  const listed = new Set(index.entries.map((entry) => entry.path));
+  for (const path of markdownFiles(folder).sort()) {
+    if (!listed.has(path)) {
+      problems.push({ severity: 'warning', message: `${path}: not in the index` });
+    }
+  }
+  return { folder, indexFile, index, problems };
 }

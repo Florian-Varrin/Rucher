@@ -137,7 +137,11 @@ export default defineConfig({
   staged: {
     '*': 'vp check --fix',
   },
-  fmt: { singleQuote: true },
+  fmt: {
+    singleQuote: true,
+    // The skill shows the quoting it recommends, which an apostrophe does not break.
+    overrides: [{ files: ['docs/spec-skill/**'], options: { singleQuote: false } }],
+  },
   lint: {
     jsPlugins: [
       { name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' },

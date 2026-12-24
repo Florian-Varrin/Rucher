@@ -17,6 +17,7 @@ export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
 export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
 export const PRESETS_DIRECTORY = `${repositoryRoot}docs/presets`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
+export const SPEC_SKILL_SOURCE = `${repositoryRoot}docs/spec-skill/SKILL.md`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
 export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
@@ -281,6 +282,10 @@ export function renderBuiltInPresets(docs: PresetDoc[]): string {
   return `${GENERATED_TS('docs/presets/*.md')}\nimport type { BuiltInPreset } from '../preset-registry.ts';\n\nexport const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [\n${presets.join('\n')}\n];\n`;
 }
 
+export function renderSpecSkill(text: string): string {
+  return `${GENERATED_TS('docs/spec-skill/SKILL.md')}\nexport const SPEC_SKILL = ${templateLiteral(text)};\n`;
+}
+
 export function generatedFiles(
   docs: KindDoc[],
   actions: ActionDoc[],
@@ -291,6 +296,7 @@ export function generatedFiles(
     ['kinds.ts', renderBuiltInKinds(docs)],
     ['workflows.ts', renderBuiltInWorkflows(workflows)],
     ['presets.ts', renderBuiltInPresets(readPresets())],
+    ['spec-skill.ts', renderSpecSkill(readFileSync(SPEC_SKILL_SOURCE, 'utf8'))],
   ]);
 }
 

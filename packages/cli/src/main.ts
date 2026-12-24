@@ -52,6 +52,15 @@ import { openInterface } from './commands/desktop.ts';
 import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
+import {
+  specDiff,
+  specImport,
+  specIndex,
+  specRegen,
+  specRemove,
+  specSkill,
+  type WithCarnet,
+} from './commands/spec.ts';
 import { runMcp } from './commands/mcp.ts';
 import {
   serverChat,
@@ -580,6 +589,166 @@ const refCommand = defineCommand({
   setup: forwardWorkspace,
   default: 'list',
   subCommands: { list: refListCommand, add: refAddCommand, remove: refRemoveCommand },
+});
+
+function runSpec(io: Io, run: () => number | void): void {
+  try {
+    process.exitCode = run() ?? 0;
+  } catch (error) {
+    fail(io, error);
+  }
+}
+
+const specWorkspace =
+  (io: Io, workspace: string | undefined): WithCarnet =>
+  (run) => {
+    const carnet = openCliCarnet(io, workspace);
+    try {
+      run(carnet);
+    } finally {
+      carnet.close();
+    }
+  };
+
+const specIndexOption = {
+  index: { type: 'string', description: 'Index file name, when not rucher-index.yaml' },
+} as const;
+
+const specAgentOption = {
+  agent: { type: 'string', description: 'An open agent: the folder is its own' },
+} as const;
+
+const specImportCommand = defineCommand({
+  meta: {
+    name: 'import',
+    description: 'Attach a spec folder; without an index, print the request that writes one',
+  },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: true },
+    ...specIndexOption,
+    ...specAgentOption,
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specImport(io, specWorkspace(io, args.ws), args.folder, args));
+  },
+});
+
+const specRemoveCommand = defineCommand({
+  meta: { name: 'remove', description: 'Detach a spec folder' },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: true },
+    ...specIndexOption,
+    ...specAgentOption,
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => specRemove(carnet, io, args.folder, args));
+  },
+});
+
+const specIndexCommand = defineCommand({
+  meta: {
+    name: 'index',
+    description: 'Check the index of a folder, or of each attached one, against its files',
+  },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: false },
+    ...specIndexOption,
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  async setup({ args }) {
+    // A folder given by path needs no workspace.
+    if (!args.folder) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    runSpec(io, () => specIndex(io, specWorkspace(io, args.ws), args.folder, args));
+  },
+});
+
+const specDiffCommand = defineCommand({
+  meta: { name: 'diff', description: 'What changed in the attached spec folders' },
+  args: {
+    since: {
+      type: 'string',
+      description: 'A revision of the index, or a date (default: the last change seen)',
+    },
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    withCarnet(io, args.ws, (carnet) => {
+      process.exitCode = specDiff(carnet, io, args);
+    });
+  },
+});
+
+const specRegenCommand = defineCommand({
+  meta: {
+    name: 'regen',
+    description: 'Print the request that redoes entries of an index, by default those that need it',
+  },
+  args: {
+    ids: { type: 'positional', description: 'Entry ids', required: false },
+    folder: { type: 'string', description: 'Spec folder, when not the only one attached' },
+    ...specIndexOption,
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  async setup({ args }) {
+    if (!args.folder) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specRegen(io, specWorkspace(io, args.ws), args._, args));
+  },
+});
+
+const specSkillCommand = defineCommand({
+  meta: {
+    name: 'skill',
+    description: 'The skill that writes a spec and its index, for Claude web or Desktop',
+  },
+  args: {
+    folder: {
+      type: 'positional',
+      description: 'Where to write rucher-spec/SKILL.md (default: printed)',
+      required: false,
+    },
+  },
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specSkill(io, args.folder));
+  },
+});
+
+const specCommand = defineCommand({
+  meta: { name: 'spec', description: 'Indexed specs: attach, check, compare, and write them' },
+  args: { ...workspaceArgument },
+  setup: forwardWorkspace,
+  subCommands: {
+    import: specImportCommand,
+    remove: specRemoveCommand,
+    index: specIndexCommand,
+    diff: specDiffCommand,
+    regen: specRegenCommand,
+    skill: specSkillCommand,
+  },
 });
 
 async function launch(
@@ -1525,6 +1694,7 @@ export const main = defineCommand({
     fork: forkCommand,
     sessions: sessionsCommand,
     ref: refCommand,
+    spec: specCommand,
     ws: wsCommand,
     config: configCommand,
     profiles: profilesCommand,
