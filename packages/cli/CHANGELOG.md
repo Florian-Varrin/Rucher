@@ -1,5 +1,21 @@
 # @rucher/cli
 
+## 0.8.0-beta.0
+
+### Minor Changes
+
+- 2743969: When an answer differs from what an implement agent recommended, resuming it comes before applying its work, so the answer is not lost. Promoting a plan of several steps says that one agent gets the whole plan.
+- 2743969: Actions are written `namespace:name`, as in `/gui:vim`, the way harness commands are.
+- 2743969: Agents survive a compaction better: a read-only agent keeps a notes file, is told once to bring it up to date before a compaction, and every agent is told what to read again after one. The agent's row and its report say how often it was compacted, and its context turns amber when it is nearly full.
+- 2743969: A new session whose Claude dies before doing anything is removed, so its name is free again.
+- 2743969: Set the effort wherever a harness and a model are set: in the config, at a launch, in a workflow step or a promotion. The model list is the account's own, with the efforts each model takes. This raises the protocol to version 6: update the CLI and the desktop app together. Before going back to 0.7, close the agents of a workflow whose steps set an effort and remove any effort from the global config, or 0.7 refuses to read them.
+- 2743969: Launching with the number of a closed job opens that job again.
+- 2743969: In a server session, an agent promoted to its next step stays the same agent: it keeps its conversation, its harness and its model, and it is told where its new report goes.
+- 2743969: Each queued message says when it goes, and a held queue says so even during a turn.
+- 2743969: A read-only agent can be given its own folder to work in (`sandbox` in `agent_create`), and its brief and every refusal say where it may write.
+- 2743969: Texts read by the model say "Waiting on the user".
+- 2743969: The last line of a thread says what is happening and for how long: the running command, a thought, a file being written.
+
 ## 0.7.0
 
 ### Minor Changes
