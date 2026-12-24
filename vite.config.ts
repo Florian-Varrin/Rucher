@@ -78,17 +78,6 @@ const OWN_IMPORTS: Record<string, { paths?: RestrictedNames[]; patterns: Restric
   },
 };
 
-// Core files that still reach the OS directly: move them behind @rucher/system, then drop them here.
-const CORE_OS_DEBT = [
-  'guard.ts',
-  'launch-plan.ts',
-  'prompt/prompt.ts',
-  'render.ts',
-  'search.ts',
-  'shell.ts',
-  'status/line.ts',
-];
-
 const CODE_ACCESS: Restriction = {
   regex: '^\\.{1,2}/(\\.\\./)*code/',
   message:
@@ -112,9 +101,6 @@ const CODE_DEBT = [
 // The code module itself, the package's public face and the composition point of the domains.
 const CODE_ALLOWED = ['code/**', 'index.ts', 'domains.ts'];
 
-const knowsCode = (file: string) =>
-  file.startsWith('code/') || CODE_ALLOWED.includes(file) || CODE_DEBT.includes(file);
-
 const restricted = (paths: RestrictedNames[], patterns: Restriction[]) => ({
   'no-restricted-imports': ['error', { paths, patterns }] as ['error', object],
 });
@@ -128,19 +114,11 @@ const overrides = [
       ...TOOLS[name]!,
     ]),
   })),
-  // A later override replaces the rule's options, so each debt file gets the limits it still keeps.
-  // A glob comes first so the files it covers can still override it.
-  ...[...new Set([...CODE_ALLOWED, ...CORE_OS_DEBT, ...CODE_DEBT])].map((file) => ({
-    files: [`packages/core/src/${file}`],
-    rules: restricted(
-      [],
-      [
-        ...(CORE_OS_DEBT.includes(file) ? [] : [OS_ACCESS]),
-        ...(knowsCode(file) ? [] : [CODE_ACCESS]),
-        ...TOOLS.core!,
-      ],
-    ),
-  })),
+  // A later override replaces the rule's options, so these files are given the limits they still keep.
+  {
+    files: [...CODE_ALLOWED, ...CODE_DEBT].map((file) => `packages/core/src/${file}`),
+    rules: restricted([], [OS_ACCESS, ...TOOLS.core!]),
+  },
   {
     files: ['packages/cli/scripts/**'],
     rules: restricted(

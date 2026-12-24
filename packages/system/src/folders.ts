@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export function strictlyInside(path: string, folder: string): boolean {
@@ -11,9 +11,12 @@ export function realPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : resolve(path);
 }
 
+// Unlike realPath, throws when the path cannot be resolved.
 export function realPathStrict(path: string): string {
   return realpathSync(path);
 }
+
+export { homedir, tmpdir };
 
 // A link is not followed: one to a file is refused too.
 export function plainFileOrAbsent(path: string): boolean {

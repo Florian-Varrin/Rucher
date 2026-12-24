@@ -1,9 +1,8 @@
-import { realpathSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Agent } from '@rucher/carnet';
 import { builtInKind } from '@rucher/config';
 import { writePlacesText } from '@rucher/render';
+import { homedir, realPathStrict, tmpdir } from '@rucher/system';
 import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
 import { type GitCall, gitCalls, shellWrites } from './shell.ts';
 
@@ -77,7 +76,7 @@ function realish(path: string): string {
   const full = resolve(path);
   const parent = dirname(full);
   try {
-    return realpathSync(full);
+    return realPathStrict(full);
   } catch {
     return parent === full ? full : join(realish(parent), basename(full));
   }

@@ -19,12 +19,14 @@ export {
 } from './files.ts';
 export {
   expandHome,
+  homedir,
   isPlainFile,
   plainFileOrAbsent,
   realPath,
   realPathStrict,
   removeInside,
   strictlyInside,
+  tmpdir,
 } from './folders.ts';
 export { findGitTrees, type GitTree, type GitTreeKind, repairWorktree } from './git-trees.ts';
 export {

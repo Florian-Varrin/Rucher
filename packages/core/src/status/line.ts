@@ -1,7 +1,6 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Carnet } from '../carnet.ts';
-import { rucherPaths } from '@rucher/system';
+import { removeFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { renderStatusLine } from '@rucher/render';
 
 export function statusLinePath(sessionId: string, env?: NodeJS.ProcessEnv): string {
@@ -22,12 +21,9 @@ export function writeStatusLine(
   const path = statusLinePath(sessionId, options.env);
   const session = carnet.sessions.get(sessionId);
   if (!session || session.archivedAt !== null) {
-    rmSync(path, { force: true });
+    removeFile(path);
     return;
   }
   const line = renderStatusLine(carnet.status.session(session));
-  mkdirSync(join(path, '..'), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, line ? `${line}\n` : '');
-  renameSync(temporary, path);
+  writeFileAtomic(path, line ? `${line}\n` : '');
 }

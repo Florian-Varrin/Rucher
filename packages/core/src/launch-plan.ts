@@ -1,10 +1,10 @@
 import { RucherError } from '@rucher/protocol';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Carnet } from './carnet.ts';
 import type { Mode } from '@rucher/protocol';
+import { exists, readFile } from '@rucher/system';
 import {
   type Interface,
   interfaceById,
@@ -116,7 +116,7 @@ export function buildLaunchPlan(input: LaunchPlanInput): LaunchPlan {
 
 // Settings directories apply only once the run directory is trusted, and never load the repos' CLAUDE.md.
 function repoDirectories(workspace: Workspace | null): string[] {
-  return (workspace?.repos ?? []).map((repo) => repo.path).filter((path) => existsSync(path));
+  return (workspace?.repos ?? []).map((repo) => repo.path).filter((path) => exists(path));
 }
 
 function sessionWorkspace(
@@ -147,7 +147,7 @@ function sessionLabel(session: Pick<Session, 'id' | 'name'>): string {
 
 // Harnesses store conversations per project directory, so a session only reopens from its original cwd.
 function sessionDirectory(session: Session): string {
-  if (session.cwd && existsSync(session.cwd)) return session.cwd;
+  if (session.cwd && exists(session.cwd)) return session.cwd;
   throw new RucherError(
     'SESSION_CWD_MISSING',
     `The directory of session ${sessionLabel(session)} no longer exists: ${session.cwd ?? 'none recorded'}`,
@@ -342,7 +342,7 @@ function serverStart(
     session,
     cwd: workspace.runDirectory,
     dirs,
-    systemAppend: readFileSync(append.path, 'utf8'),
+    systemAppend: readFile(append.path),
     roots: [workspace.runDirectory, ...dirs],
     resume,
   };
