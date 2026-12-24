@@ -76,6 +76,7 @@ export {
   loadLayered,
   type Resolved,
 } from './layers.ts';
+export { loadSpecIndex, parseSpecIndex, SPEC_INDEX_FILE } from './spec-index.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,

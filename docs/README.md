@@ -19,6 +19,7 @@ In reading order:
 Reference:
 
 - [CLI](reference/cli.md): every command and option.
+- [Spec index](specs.md): the format that lists the files and sections of a spec.
 - [MCP tools](reference/mcp.md): the Carnet tools and the statuses they enforce.
 - [Files and environment](reference/files-and-env.md): where data lives, environment variables.
 - [Error codes](reference/errors.md): what each refusal means and what to do.

@@ -15,6 +15,7 @@ export * from './agents/log.ts';
 export * from './agents/compaction.ts';
 export * from './agents/mission.ts';
 export * from './references.ts';
+export * from './spec-map.ts';
 export * from './status/symbols.ts';
 export * from './agents/wake.ts';
 export * from './agents/pending.ts';

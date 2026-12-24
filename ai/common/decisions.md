@@ -155,11 +155,13 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 ## Configuration
 
-- **Config files are JSON; definitions are markdown with YAML frontmatter**, parsed at runtime by the `yaml` package (frontmatter only). Profiles, kinds and workflows need nested values (`gestures: { commit: human }`, `then: [a, b]`), which a hand-written subset parser would have to cover anyway.
+- **Config files are JSON; definitions are markdown with YAML frontmatter**, parsed at runtime by the `yaml` package (frontmatter, and the spec index). Profiles, kinds and workflows need nested values (`gestures: { commit: human }`, `then: [a, b]`), which a hand-written subset parser would have to cover anyway.
 
 - **Effort resolves like harness and model, but a fork or a promotion may change it** (`resolveRun`, `config/src/resolve.ts`): the prompt cache is kept across an effort change, on a fork and a resumed conversation, at start or live (checked with Claude Code 2.1.357 on Haiku 5.5, Sonnet 5.6 and Opus 5.6, 2026-12-23). Config `run` applies to cold agents only, its effort included: a fork keeps the main's unless the launch or the step says otherwise.
 - **An effort the model does not take is refused only when said at launch**; one from the config or a step is set aside and reported, since a model with no effort levels would otherwise be unlaunchable under a general `run.effort`.
 - **The model catalogue is Claude Code's** (`supportedModels()`, `harness-claude-code/src/sdk/models.ts`), read from a query that is sent no message and kept for the server's life. A slow or failed read is waited for once, so no launch pays for it twice. A model it does not list, or a list that cannot be read, refuses nothing: the model may exist.
+- **A spec index is refused rather than interpreted** (`config/src/spec-index.ts`, format in `docs/specs.md`): agents are to read parts of a spec from it, so one text must have one reading. It is refused whole, since a map with entries missing would pass for the spec. It is YAML, not JSON, because its author writes it by hand. Missing files and headings are not format errors: a spec moves faster than its index.
+- **An entry without an id takes its path without extension**, not its file name: two folders may hold the same file name, and an id is what briefs keep.
 
 ## GUI
 

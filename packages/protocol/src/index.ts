@@ -200,4 +200,5 @@ export * from './attachments.ts';
 export * from './catalog.ts';
 export * from './pending.ts';
 export * from './server.ts';
+export * from './spec-index.ts';
 export * from './state.ts';
