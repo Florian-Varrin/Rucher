@@ -1,5 +1,6 @@
 import type * as z from 'zod/v4';
 import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
+import { ApplyBlockedEventSchema, ApplyChangedEventSchema } from './apply.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
   AttentionEventSchema,
@@ -58,6 +59,8 @@ export const EVENTS = {
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
   'job.changed': finalEvent(JobChangedEventSchema),
+  'apply.changed': finalEvent(ApplyChangedEventSchema),
+  'apply.blocked': finalEvent(ApplyBlockedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

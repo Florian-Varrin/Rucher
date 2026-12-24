@@ -49,6 +49,7 @@ import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
+import { applyRepo, applyStatus } from '@rucher/carnet';
 import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -488,6 +489,11 @@ export class Carnet {
     ) => this.write(() => answeredPermission(this, session, asked, choice, allow, reason)),
     settle: (session: string) => this.write(() => settleReplies(this, session)),
     passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
+  };
+
+  readonly applies = {
+    status: () => applyStatus(this.ctx),
+    repo: (repo: string) => applyRepo(this.ctx, repo),
   };
 
   readonly plans = {

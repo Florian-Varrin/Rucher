@@ -1101,6 +1101,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
     },
+    'apply.status': (params: MethodParams<'apply.status'>) => ({
+      repos: runners.resolve(params.session).carnet.applies.status(),
+    }),
     'plan.show': (params: MethodParams<'plan.show'>) => {
       const { carnet, session } = runners.resolve(params.session);
       return carnet.plans.show(session.id, params.agent, params.version);

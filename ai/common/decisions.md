@@ -154,6 +154,11 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 - **Prompt suggestions are opt-in (`sessions.promptSuggestions`, off), for the main only**: a live check (2026-12, Claude Code 2.1.357) found each one costs a model call that rereads the context from cache, about a third more on a short Opus chat and growing with the context, and arrives 1 to 5 s after the turn. A message sent first cancels it. An agent's would be paid for and read by nobody.
 
+- **Apply state is rows by state, and the lock is its own table** (schema v49): queue and stack are the same `applies` rows, so an entry moves without being copied. The lock is apart because unapply and commit write the repo too, and a crash is found from a lock left with `writing_at`.
+- **A blocked or sent back apply holds only the rest of its own request**: the agents of one ordered list may build on each other, while other requests are rebuilt on the repo's current state, and one job must not freeze another. After a failed check the changes are still in the repo, so the whole repo waits for the choice.
+- **A repo that refuses an apply is its own cause** (`target`), answered by `retry` or `cancel`: the agent can do nothing about it, so it is never sent back, and `queued` alone would be retried without end.
+- **The provider's data of an apply is opaque to Carnet**, as for isolated spaces: it keeps what the provider needs to take an apply back (the repo before, the merged result, the agent's work), and the provider also gives the lines shown for a conflict or a failed check.
+
 ## Configuration
 
 - **A preset's `run` is extended key by key, unlike a config `run` pair, which is replaced whole**: a personal preset writes only what differs. A `run` that changes the harness drops the model and effort below, which belong to the other harness. (2026-12-24)

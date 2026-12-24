@@ -79,7 +79,9 @@ export type RucherErrorCode =
   | 'JOB_NOT_FOUND'
   | 'JOB_TITLE_TAKEN'
   | 'PLAN_CHANGED'
-  | 'PLAN_FROZEN';
+  | 'PLAN_FROZEN'
+  | 'APPLY_PENDING'
+  | 'APPLY_STATE';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;

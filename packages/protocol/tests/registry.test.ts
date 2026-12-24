@@ -93,6 +93,11 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'find',
     'plan.show',
     'plan.save',
+    'apply.enqueue',
+    'apply.status',
+    'apply.unapply',
+    'apply.commit',
+    'apply.resolve',
   ]);
 });
 

@@ -136,7 +136,7 @@ test('v48 keeps every row and moves the worktree and base commit to the isolated
   const tables = ['agents', 'workflow_runs', 'jobs', 'events', 'sessions'];
   const before = tables.map((table) => count(db, table));
 
-  migrate(db);
+  migrate(db, 48);
 
   expect(schemaVersion(db)).toBe(48);
   expect(tables.map((table) => count(db, table))).toEqual(before);

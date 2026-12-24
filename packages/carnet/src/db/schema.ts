@@ -135,6 +135,41 @@ UPDATE main_context SET data = ${renameInList('data', '$.produced', 'changes')}
 WHERE kind = 'agent.ended' AND json_type(data, '$.produced') = 'array';
 `;
 
+// The applies of the server: queue and stack are `applies` rows by state, a lock row per repo.
+const V49_APPLIES = `
+CREATE TABLE applies (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  request INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN (
+    'queued', 'applying', 'blocked', 'sent-back', 'applied', 'committed', 'unapplied', 'cancelled')),
+  flags TEXT,
+  blocked TEXT,
+  stack_order INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX applies_agent ON applies(agent_id);
+CREATE UNIQUE INDEX applies_waiting ON applies(agent_id)
+  WHERE state IN ('queued', 'applying', 'blocked', 'sent-back');
+CREATE TABLE apply_repos (
+  apply_id INTEGER NOT NULL REFERENCES applies(id) ON DELETE CASCADE,
+  repo TEXT NOT NULL,
+  files TEXT,
+  provider_data TEXT,
+  PRIMARY KEY (apply_id, repo)
+);
+CREATE INDEX apply_repos_repo ON apply_repos(repo);
+CREATE TABLE apply_locks (
+  repo TEXT PRIMARY KEY,
+  operation TEXT NOT NULL CHECK (operation IN ('apply', 'unapply', 'commit')),
+  apply_id INTEGER REFERENCES applies(id) ON DELETE CASCADE,
+  taken_at TEXT NOT NULL,
+  writing_at TEXT,
+  provider_data TEXT
+);
+`;
+
 export const migrations: readonly string[] = [
   `
 CREATE TABLE sessions (
@@ -1317,6 +1352,7 @@ DROP TABLE job_repair_max;
 DROP TABLE job_repair_new;
 `,
   V48_ISOLATED,
+  V49_APPLIES,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

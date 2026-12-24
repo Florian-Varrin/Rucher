@@ -50,6 +50,18 @@ import {
   RefRemoveParamsSchema,
 } from './agents.ts';
 import {
+  ApplyCommitParamsSchema,
+  ApplyCommitResultSchema,
+  ApplyEnqueueParamsSchema,
+  ApplyEnqueueResultSchema,
+  ApplyResolveParamsSchema,
+  ApplyResolveResultSchema,
+  ApplyStatusParamsSchema,
+  ApplyStatusResultSchema,
+  ApplyUnapplyParamsSchema,
+  ApplyUnapplyResultSchema,
+} from './apply.ts';
+import {
   DefinitionCheckParamsSchema,
   DefinitionCustomizeParamsSchema,
   DefinitionParamsSchema,
@@ -263,8 +275,11 @@ export const METHODS = {
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 
-  'apply.enqueue': draft('server step 5'),
-  'apply.status': draft('server step 5'),
+  'apply.enqueue': finalMethod(ApplyEnqueueParamsSchema, ApplyEnqueueResultSchema),
+  'apply.status': finalMethod(ApplyStatusParamsSchema, ApplyStatusResultSchema),
+  'apply.unapply': finalMethod(ApplyUnapplyParamsSchema, ApplyUnapplyResultSchema),
+  'apply.commit': finalMethod(ApplyCommitParamsSchema, ApplyCommitResultSchema),
+  'apply.resolve': finalMethod(ApplyResolveParamsSchema, ApplyResolveResultSchema),
 
   'decisions.list': draft('decisions (B3)'),
   'decide.stats': draft('decisions (B3)'),

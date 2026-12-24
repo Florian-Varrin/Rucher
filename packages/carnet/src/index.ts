@@ -1,6 +1,7 @@
 export * from './agent-json.ts';
 export * from './agent-lines.ts';
 export * from './agents.ts';
+export * from './applies.ts';
 export * from './changes.ts';
 export * from './context.ts';
 export * from './db/changes-schema.ts';
