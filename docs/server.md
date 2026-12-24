@@ -42,6 +42,12 @@ The main gets the server rules of the [workflow](workflow.md#server-rules) and t
 - **The turn.** The server keeps the main turn in Carnet: working, waiting on a permission, failed or ended.
 - **A restart.** A server that dies leaves its sessions attached in Carnet; nothing else can take them while its lock names a live process. The next server releases them at start, and they resume from their conversation. Their agents still running keep the note `stopped: server restarted`: Modify resumes one.
 
+### Next message suggestion
+
+With [`sessions.promptSuggestions`](config.md) on and a harness that has `capabilities.promptSuggestions`, the server asks the harness to propose your next message, for the session's main only. `prompt.suggestion {session, text}` carries it, and `text: null` withdraws it as soon as a newer message or turn starts, a compaction runs or the runner stops; one that arrives after that is dropped. `state.snapshot` gives the current one in `RunnerInfo.suggestion`. It is kept in memory only.
+
+It is off by default for its cost: with Claude Code, each suggestion is one more model call that reads the whole conversation from the cache. It comes a few seconds after the turn, never after the first one, and Claude Code also withholds it in plan mode, after an API error, near the plan limit, or with `promptSuggestionEnabled: false` in its settings.
+
 ## Agents
 
 The server runs the agents of its sessions, launched by the main's `agent_create` or a client's `agent.create`, each in its own Claude Code conversation with its own token.

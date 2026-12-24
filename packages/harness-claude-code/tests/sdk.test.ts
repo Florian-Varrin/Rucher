@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -227,6 +228,23 @@ test('thinking is asked as a summary through the flag settings', () => {
     showThinkingSummaries: true,
   });
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
+});
+
+test('prompt suggestions are asked only on request, and come as their event', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('promptSuggestions');
+  expect(sessionOptions(harness, startOpts({ suggest: true }), runner)).toMatchObject({
+    promptSuggestions: true,
+  });
+  const translate = createTranslator();
+  expect(
+    translate({
+      type: 'prompt_suggestion',
+      suggestion: 'Run the tests',
+      uuid: randomUUID(),
+      session_id: 's1',
+    }),
+  ).toEqual([{ type: 'suggestion', text: 'Run the tests' }]);
 });
 
 test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {

@@ -37,6 +37,7 @@ export {
   contextSettings,
   pastCompactAbove,
   permissionModeSetting,
+  promptSuggestionsSetting,
   locateAgent,
   nextAgent,
   type ReportDocument,

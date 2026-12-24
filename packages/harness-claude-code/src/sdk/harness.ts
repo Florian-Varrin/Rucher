@@ -117,6 +117,7 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   reasoning: true,
   delivery: true,
   setCompactAt: true,
+  promptSuggestions: true,
 };
 
 const READ_TIMEOUT_MS = 2000;
@@ -390,6 +391,7 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    ...(opts.suggest ? { promptSuggestions: true } : {}),
     // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
     extraArgs: { 'replay-user-messages': null },
     env: {
@@ -518,6 +520,8 @@ export function createTranslator(
         }
         return events;
       }
+      case 'prompt_suggestion':
+        return [{ type: 'suggestion', text: message.suggestion }];
       case 'system':
         if (message.subtype === 'api_retry') return written();
         if (message.subtype === 'init') {

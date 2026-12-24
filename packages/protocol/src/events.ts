@@ -19,6 +19,7 @@ import {
   PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
+  PromptSuggestionEventSchema,
   ReplyChangedEventSchema,
   SessionChangedEventSchema,
   TurnChangedEventSchema,
@@ -46,6 +47,7 @@ export const EVENTS = {
   'chat.compacting': finalEvent(ChatCompactingEventSchema),
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
+  'prompt.suggestion': finalEvent(PromptSuggestionEventSchema),
   usage: finalEvent(UsageEventSchema),
   context: finalEvent(ContextEventSchema),
 

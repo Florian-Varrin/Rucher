@@ -192,7 +192,9 @@ export const configSchema = z.strictObject({
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
   // 0 keeps the server up.
   server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),
-  sessions: z.strictObject({ age: ageSchema.optional() }).optional(),
+  sessions: z
+    .strictObject({ promptSuggestions: z.boolean().optional(), age: ageSchema.optional() })
+    .optional(),
 });
 
 type PairInput = z.input<typeof pairSchema>;

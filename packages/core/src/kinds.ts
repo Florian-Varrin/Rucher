@@ -59,6 +59,11 @@ export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
   return value === 'auto' ? 'auto' : 'default';
 }
 
+export function promptSuggestionsSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): boolean {
+  const config = rucherPaths(carnet.env).config;
+  return lenientSetting(config, carnet.workspace, 'sessions.promptSuggestions') === true;
+}
+
 export function coldAboveSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): number | undefined {
   return numberSetting(carnet, 'context.coldAbove');
 }

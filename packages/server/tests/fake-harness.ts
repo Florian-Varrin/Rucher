@@ -338,6 +338,7 @@ export function fakeHarness(): FakeHarness {
       reasoning: true,
       delivery: true,
       setCompactAt: false,
+      promptSuggestions: true,
       effort: () => ['low', 'medium', 'high'],
     },
     clearCommands: ['clear', 'new'],

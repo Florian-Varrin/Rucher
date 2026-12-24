@@ -338,6 +338,8 @@ export const HarnessCapabilitiesSchema = z.object({
   delivery: z.boolean(),
   // Honours `StartOpts.compactAt`.
   setCompactAt: z.boolean(),
+  // Proposes the human's next message. Absent on an older server.
+  promptSuggestions: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 
@@ -364,6 +366,8 @@ export const RunnerInfoSchema = z.object({
   compacting: z.boolean().optional(),
   // The session's queue waits for the supervisor's next message, even once a turn ends.
   held: z.boolean().optional(),
+  // The next message the harness proposes, until a newer message or turn starts.
+  suggestion: z.string().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

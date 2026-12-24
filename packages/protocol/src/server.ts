@@ -474,6 +474,8 @@ export const ChatWithdrawnEventSchema = z.object({
 // A compaction starts or ends, whether or not a turn runs. A finished one is told by a
 // `chat.message` of kind `event`, under the id its entry has in `chat.history`.
 export const ChatCompactingEventSchema = z.object({ ...fromRunner, active: z.boolean() });
+// The next message the harness proposes to the session; `null` withdraws it.
+export const PromptSuggestionEventSchema = z.object({ session, text: z.string().nullable() });
 export const ChatMessageEventSchema = ChatTextMessageEventSchema;
 export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
 export const ChatReasoningEventSchema = z.object({
