@@ -512,6 +512,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       client.on('chat.withdrawn', (event) =>
         feed(event.session, event.agent, { type: 'withdrawn', ...event }, event.thread),
       );
+      client.on('chat.progress', (event) =>
+        feed(event.session, event.agent, { type: 'progress', ...event }, event.thread),
+      );
       client.on('chat.reasoning', (event) =>
         feed(event.session, event.agent, { type: 'reasoning', ...event }, event.thread),
       );

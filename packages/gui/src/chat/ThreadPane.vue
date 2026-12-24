@@ -19,6 +19,7 @@ import {
 } from './paging.ts';
 import { type Chat, threadKey } from './store.ts';
 import {
+  duration,
   openCalls,
   type Received,
   receivedOf,
@@ -28,7 +29,7 @@ import {
   workItems,
 } from './thread.ts';
 import ThreadItem from './ThreadItem.vue';
-import type { ToolCall } from './tools.ts';
+import { SAID_BELOW, type ToolCall } from './tools.ts';
 import { useUnread } from './unread.ts';
 
 const props = defineProps<{
@@ -90,7 +91,33 @@ const received = (line: { id: string; received?: Received | undefined }) =>
 const activity = computed(() =>
   activityLine(thread.value, props.running, permissions.value[0], props.compacting),
 );
-const workRow = computed(() => workingRow(props.running, permissions.value[0], props.compacting));
+const workRow = computed(() =>
+  workingRow(props.running, permissions.value[0], props.compacting, thread.value),
+);
+provide(
+  SAID_BELOW,
+  () => props.served && props.running && permissions.value.length === 0 && !props.compacting,
+);
+
+// A step shorter than this shows no time.
+const TIMED_FROM = 2;
+const now = ref(Date.now());
+let ticking: ReturnType<typeof setInterval> | undefined;
+watch(
+  () => workRow.value?.since,
+  (since) => {
+    clearInterval(ticking);
+    now.value = Date.now();
+    if (since !== undefined) ticking = setInterval(() => (now.value = Date.now()), 1000);
+  },
+  { immediate: true },
+);
+const elapsed = computed(() => {
+  const since = workRow.value?.since;
+  if (since === undefined) return null;
+  const seconds = Math.floor((now.value - since) / 1000);
+  return seconds < TIMED_FROM ? null : duration(seconds);
+});
 const scroller = ref<HTMLElement | null>(null);
 const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
@@ -293,6 +320,7 @@ watch(
   { flush: 'post' },
 );
 onUnmounted(() => {
+  clearInterval(ticking);
   observer?.disconnect();
   mutations?.disconnect();
   paging?.disconnect();
@@ -359,9 +387,13 @@ defineExpose({ followBottom: () => follow.reset() });
       v-if="served && workRow && (!saidAtCall || (running && !agent))"
       class="working"
       :class="{ waiting: workRow.waiting }"
+      :aria-live="workRow.waiting ? 'polite' : 'off'"
       data-testid="thread-working"
     >
-      <span v-if="!saidAtCall" class="work">{{ workRow.text }}</span>
+      <span v-if="!saidAtCall" class="said">
+        <span class="work" :title="workRow.text">{{ workRow.text }}</span>
+        <span v-if="elapsed" class="elapsed" aria-hidden="true">· {{ elapsed }}</span>
+      </span>
       <button
         v-if="running && !agent"
         type="button"
@@ -449,8 +481,25 @@ ol.thread:not(.column) {
   align-items: baseline;
   color: var(--muted);
 }
+.said {
+  display: flex;
+  gap: 0.5ch;
+  min-width: 0;
+}
 .working .work {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.elapsed,
+.stop {
+  flex: none;
+  white-space: nowrap;
+}
+/* What is asked is read whole. */
+.working.waiting .work {
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .working:not(.waiting) .work {

@@ -1,4 +1,4 @@
-import type { MethodParams, MethodResult } from '@rucher/protocol';
+import type { MethodParams, MethodResult, ToolCategory } from '@rucher/protocol';
 
 type Page = MethodResult<'chat.history'>;
 type Entry = Page['messages'][number];
@@ -21,18 +21,27 @@ const WORK: { name: string; input: Record<string, string>; failed?: string }[] =
 export function mockCall(name: string, input: Record<string, unknown>) {
   const file = typeof input.file_path === 'string' ? input.file_path : '';
   const base = file.split('/').at(-1);
-  const acts: Record<string, [text: string, now: string, many: string]> = {
-    Read: [`read ${base}`, `reading ${base}`, 'read {n} files'],
-    Edit: [`edited ${base}`, `editing ${base}`, 'edited {n} files'],
-    Grep: ['searched the code', 'searching the code', 'searched the code'],
-    Bash: ['ran a command', 'running a command', 'ran {n} commands'],
+  type Worded = [ToolCategory, verb: string, text: string, now: string, many: string];
+  const acts: Record<string, Worded> = {
+    Read: ['read', 'reads', `read ${base}`, `reading ${base}`, 'read {n} files'],
+    Edit: ['edit', 'edits', `edited ${base}`, `editing ${base}`, 'edited {n} files'],
+    Grep: ['search', 'searches', 'searched the code', 'searching the code', 'searched the code'],
+    Bash: ['run', 'runs', 'ran a command', 'running a command', 'ran {n} commands'],
   };
-  const [text, now, many] = acts[name] ?? [`used ${name}`, `using ${name}`, `used ${name}`];
+  const unknown: Worded = [
+    'other',
+    `uses ${name}`,
+    `used ${name}`,
+    `using ${name}`,
+    `used ${name}`,
+  ];
+  const [category, verb, text, now, many] = acts[name] ?? unknown;
   const args = file || input.pattern || input.command;
   return {
     name,
-    line: `uses ${name}`,
-    category: 'other' as const,
+    line: typeof args === 'string' ? `${verb} \`${args}\`` : verb,
+    category,
+    ...(typeof args === 'string' ? { target: args } : {}),
     act: { text, now, many, ...(file ? { key: file } : {}) },
     ...(typeof args === 'string' ? { args } : {}),
   };
