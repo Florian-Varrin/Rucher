@@ -1,8 +1,7 @@
 import { RucherError } from '@rucher/protocol';
-import { renameSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { join, relative } from 'node:path';
-import { type GitTree, repairWorktree } from '@rucher/system';
+import { type GitTree, rename, repairWorktree } from '@rucher/system';
 import { shellQuote, type UndoList } from '../workspace/undo.ts';
 
 export interface GitTreeHolder {
@@ -45,14 +44,14 @@ export function moveWithTrees(
 ): void {
   const linked = trees.filter((tree) => tree.kind === 'worktree');
   const at = (base: string, tree: GitTree) => join(base, relative(move.from, tree.path));
-  renameSync(move.from, move.to);
+  rename(move.from, move.to);
   undo.push({
     command: [
       `mv ${shellQuote(move.to)} ${shellQuote(move.from)}`,
       ...linked.map((tree) => repairCommand(tree.path)),
     ].join(' && '),
     run: () => {
-      renameSync(move.to, move.from);
+      rename(move.to, move.from);
       for (const tree of linked) repairOrFail(tree.path);
     },
   });

@@ -1,5 +1,19 @@
 export { editorCommand, openInEditor } from './editor.ts';
-export { readFile, removeFile, writeFileAtomic } from './files.ts';
+export {
+  cp,
+  exists,
+  lstat,
+  mkdir,
+  readdir,
+  readdirEntries,
+  readFile,
+  removeFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+  writeFileAtomic,
+} from './files.ts';
 export {
   expandHome,
   isPlainFile,

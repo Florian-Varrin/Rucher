@@ -1,14 +1,16 @@
 import { RucherError } from '@rucher/protocol';
 import { sessionLive } from '../attach.ts';
 import { realPathOf } from '../documents.ts';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { join, relative } from 'node:path';
 import {
   backupFolder,
   defaultRunDirectory,
+  exists,
   findGitTrees,
+  readFile,
   workspaceDefinition,
+  writeFile,
 } from '@rucher/system';
 import { renderRunDirectory } from '../render.ts';
 import {
@@ -65,10 +67,10 @@ function requireFree(db: DatabaseSync, name: string, env: NodeJS.ProcessEnv): vo
   const rows = workspaceRowCounts(db, name);
   const taken = [
     workspaceExists(name, env) ? 'a definition' : null,
-    existsSync(workspaceDefinition(name, env)) && !workspaceExists(name, env)
+    exists(workspaceDefinition(name, env)) && !workspaceExists(name, env)
       ? 'a definition folder'
       : null,
-    existsSync(defaultRunDirectory(name, env)) ? 'a run directory' : null,
+    exists(defaultRunDirectory(name, env)) ? 'a run directory' : null,
     rows.sessions > 0 ? 'sessions kept after a drop' : null,
   ].filter((reason): reason is string => reason !== null);
   if (taken.length) {
@@ -101,7 +103,7 @@ export function planWorkspaceRename(
     { what: 'definition', from: workspace.definition, to: workspaceDefinition(to, env) },
   ];
   const runDirectory = defaultRunDirectory(to, env);
-  if (existsSync(workspace.runDirectory)) {
+  if (exists(workspace.runDirectory)) {
     moves.push({ what: 'run directory', from: workspace.runDirectory, to: runDirectory });
   }
   const trees = findGitTrees(workspace.runDirectory).map((tree) => ({
@@ -121,9 +123,9 @@ export function planWorkspaceRename(
 
 function rewriteName(definition: string, name: string): void {
   const file = join(definition, WORKSPACE_FILE);
-  const content = JSON.parse(readFileSync(file, 'utf8')) as WorkspaceFile;
+  const content = JSON.parse(readFile(file)) as WorkspaceFile;
   if (!('name' in content)) return;
-  writeFileSync(file, serializeWorkspaceFile({ ...content, name }));
+  writeFile(file, serializeWorkspaceFile({ ...content, name }));
 }
 
 // The folders move first and the database last: a failure undoes the moves, the database never changed.
