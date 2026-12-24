@@ -1,5 +1,10 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
-import { compactionText, contextWarningText, type WritePlaces } from '@rucher/render';
+import {
+  compactionText,
+  contextWarningText,
+  type PromotedReport,
+  type WritePlaces,
+} from '@rucher/render';
 import {
   isPlainFile,
   notesDirectory,
@@ -9,6 +14,7 @@ import {
   type RunDirectoryOwner,
 } from '@rucher/system';
 import { dirname, join } from 'node:path';
+import { keptReportPath } from './report.ts';
 
 // Undefined when the path could open more than one file: a name that leaves the folder, or a link
 // or folder standing where the file goes.
@@ -38,6 +44,20 @@ export function writePlaces(
     sandbox: agent.sandbox ?? undefined,
     temporary:
       agent.sandbox || !root ? undefined : join(root, `${folderName(agent.name)}-${agent.id}`),
+  };
+}
+
+export function promotedReport(
+  workspace: RunDirectoryOwner,
+  agent: Pick<Agent, 'name' | 'id' | 'reportPath' | 'promotedFrom'>,
+): PromotedReport {
+  const kept =
+    agent.reportPath && agent.promotedFrom
+      ? keptReportPath(agent.reportPath, agent.promotedFrom)
+      : undefined;
+  return {
+    path: reportPath(workspace, agent.name, agent.id),
+    kept: kept && isPlainFile(kept) ? kept : undefined,
   };
 }
 

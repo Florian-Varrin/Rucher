@@ -183,6 +183,7 @@ test('the gestures of a server main hand their effects to the runtime', async ()
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
   const promoted = await call('agent_promote', { name: 'expiry', kind: 'plan' });
+  const kept = carnet.agents.require(session, 'expiry').reportPath!;
   expect(promoted).toContain('The server tells it it is now a plan agent');
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
@@ -194,7 +195,11 @@ test('the gestures of a server main hand their effects to the runtime', async ()
     {
       type: 'wake',
       agent: expiry.id,
-      message: 'You are now a plan agent: read your contract with `agent_brief`.',
+      message: [
+        'You are now a plan agent: read your contract with `agent_brief`.',
+        `Your report: ${kept}`,
+        `Your earlier report is kept in ${kept.replace(/md$/, 'research.md')}`,
+      ].join('\n'),
     },
     { type: 'close', agent: expiry.id },
   ]);

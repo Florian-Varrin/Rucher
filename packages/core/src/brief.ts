@@ -17,9 +17,9 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag, type WritePlaces } from '@rucher/render';
+import { agentTag, type PromotedReport, type WritePlaces } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
-import { writePlaces } from './notes.ts';
+import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
 import { scratchRoots } from './guard.ts';
 
@@ -54,6 +54,8 @@ export interface Brief {
   contract?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
+  // A promoted agent of a server session is told it in a message only.
+  report?: PromotedReport | undefined;
   // Where a read-only agent may write.
   writes?: WritePlaces | undefined;
   // A cold agent's own contract, when its definition holds another one.
@@ -270,6 +272,12 @@ function placesOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'notes
   return { writes, ...(writes.notes ? { notesPath: writes.notes } : {}) };
 }
 
+function reportOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'report'> {
+  if (!host?.workspace || !agent.promotedFrom) return {};
+  if (host.sessions.get(agent.session)?.mode !== 'server') return {};
+  return { report: promotedReport(host.workspace, agent) };
+}
+
 type BriefHost = Pick<Carnet, 'workspace' | 'env' | 'sessions'>;
 
 export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
@@ -310,6 +318,7 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     ...contractOf(agent),
     ...loopOf(ctx, agent),
     ...placesOf(agent, host),
+    ...reportOf(agent, host),
     parts,
   };
 }

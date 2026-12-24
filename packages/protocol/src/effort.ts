@@ -4,7 +4,7 @@ import * as z from 'zod/v4';
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const EffortSchema = z.enum(EFFORTS);
 
-/** The catalogue's entry for a model, by its name or the full id an alias stands for. */
+/** The catalogue's entry for a model, by its name or the id an alias stands for, dated or not. */
 export function modelNamed<T extends { id: string; resolved?: string }>(
   models: readonly T[],
   name: string,
@@ -13,7 +13,8 @@ export function modelNamed<T extends { id: string; resolved?: string }>(
   const plain = name.replace(/\[[^\]]*\]$/, '');
   return (
     models.find((model) => model.id === name) ??
-    models.find((model) => model.id === plain || model.resolved === plain)
+    models.find((model) => model.id === plain || model.resolved === plain) ??
+    models.find((model) => model.resolved?.replace(/-\d{8}$/, '') === plain)
   );
 }
 

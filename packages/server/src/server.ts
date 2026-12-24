@@ -958,8 +958,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         efforts: (model) => harness.capabilities.effort(model),
       });
       if (runsAgents(carnet, session.id) && !result.open) {
-        // Only a send-back delivers the text, and to the reviewed agent.
-        const words = params.option.type === 'send-back' ? params.text?.trim() : undefined;
+        // A send-back delivers the text to the reviewed agent, a back to the looper.
+        const { type } = params.option;
+        const words = type === 'send-back' || type === 'back' ? params.text?.trim() : undefined;
         const target = words
           ? (params.option.target ?? carnet.agents.get(session.id, params.agent)?.target)
           : undefined;

@@ -569,6 +569,15 @@ test('the catalogue is the one Claude Code lists, with the efforts each model ta
   expect(read.capabilities.effort('claude-next')).toHaveLength(5);
 });
 
+test('a dated model takes the same efforts under its short name', () => {
+  const catalogue = new ModelCatalogue();
+  const haiku = { value: 'haiku', displayName: 'Haiku', description: '' };
+  catalogue.keep([{ ...haiku, resolvedModel: 'claude-haiku-4-5-20251001' }]);
+  expect(catalogue.efforts('claude-haiku-4-5')).toEqual([]);
+  expect(catalogue.efforts('claude-haiku-4-5[1m]')).toEqual([]);
+  expect(catalogue.efforts('claude-haiku-4')).toHaveLength(5);
+});
+
 test('a catalogue that hangs or fails is waited for once, then tried again behind', async () => {
   let reads = 0;
   const hangs = new ModelCatalogue(20, 0);

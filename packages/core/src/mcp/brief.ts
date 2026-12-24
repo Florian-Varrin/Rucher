@@ -4,6 +4,7 @@ import {
   formatBytes,
   loopRule,
   notesRule,
+  reportLines,
   RESOURCES_RULE,
   writeRule,
 } from '@rucher/render';
@@ -48,6 +49,7 @@ export function renderBrief(brief: Brief, resources?: string): string {
     lines.push('## Contract', '', ...replaces, brief.contract, '');
   }
   lines.push('## Environment', '', ENVIRONMENT_RULE, '', RESOURCES_RULE, '');
+  if (brief.report) lines.push('## Report', '', ...reportLines(brief.report), '');
   if (brief.writes) lines.push('## Where you may write', '', writeRule(brief.writes), '');
   if (brief.notesPath) lines.push('## Notes', '', notesRule(brief.notesPath), '');
   if (brief.loop) lines.push('## Loop', '', loopRule(brief.loop.target), '');

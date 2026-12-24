@@ -33,10 +33,10 @@ import {
 } from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
-import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { type EffortReport, promotedMessage, taskLabel, untakenEffortText } from '@rucher/render';
+import { type EffortReport, taskLabel, untakenEffortText } from '@rucher/render';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -559,7 +559,7 @@ function promoteAgent(
     run,
     kept: keptReport,
     ...(effort ? { effort } : {}),
-    effects: server ? promoteEffects(current, agent) : [],
+    effects: server ? promoteEffects(carnet, current, agent) : [],
   };
 }
 
@@ -700,8 +700,8 @@ function effortOf({ run, ignoredEffort }: CreateResult): Pick<PromoteResult, 'ef
 }
 
 // A runner is fenced where it started, and a cold one's prompt holds its contract: both restart it.
-function promoteEffects(current: Agent, agent: Agent): AgentEffect[] {
-  const message = promotedMessage(agent.kind);
+function promoteEffects(carnet: Carnet, current: Agent, agent: Agent): AgentEffect[] {
+  const message = promotionMessage(carnet, agent);
   return agent.context === 'cold' || agent.worktree !== current.worktree
     ? [{ type: 'restart', agent: agent.id, message }]
     : [{ type: 'wake', agent: agent.id, message }];

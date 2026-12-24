@@ -127,8 +127,21 @@ export function planUnreadMessage(authors: readonly string[], diff: string): str
   ].join('\n');
 }
 
-export function promotedMessage(kind: string): string {
-  return `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`;
+/** Where a promoted agent reports, and where the report of its former kind stays. */
+export interface PromotedReport {
+  path: string;
+  kept?: string | undefined;
+}
+
+export function reportLines({ path, kept }: PromotedReport): string[] {
+  return [`Your report: ${path}`, ...(kept ? [`Your earlier report is kept in ${kept}`] : [])];
+}
+
+export function promotedMessage(kind: string, report: PromotedReport): string {
+  return [
+    `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`,
+    ...reportLines(report),
+  ].join('\n');
 }
 
 export function findingsSentMessage(review: string, findings: readonly Finding[]): string {

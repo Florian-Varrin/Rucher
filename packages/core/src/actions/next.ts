@@ -260,6 +260,28 @@ function sendBackOutcome(
   });
 }
 
+function backOutcome(
+  carnet: Carnet,
+  session: string,
+  looper: string,
+  text: string | undefined,
+): NextOutcome {
+  const done = `${looper} checks it again.`;
+  if (!text) {
+    const resumed = carnet.agents.step(session, {
+      name: looper,
+      step: 'answered',
+      next: 'running',
+    });
+    return outcome(done, { effects: resumed.effects });
+  }
+  const result = carnet.agents.modify(session, looper, text);
+  return outcome(done, {
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, text)],
+  });
+}
+
 /** Carries out one of the options offered on an agent waiting on the user. */
 export function nextAction(
   carnet: Carnet,
@@ -293,15 +315,8 @@ export function nextAction(
       );
     case 'resume':
       return resumeOutcome(carnet, session, agent);
-    case 'back': {
-      const looper = option.target!;
-      const resumed = carnet.agents.step(session, {
-        name: looper,
-        step: 'answered',
-        next: 'running',
-      });
-      return outcome(`${looper} checks it again.`, { effects: resumed.effects });
-    }
+    case 'back':
+      return backOutcome(carnet, session, option.target!, text?.trim());
     case 'inject':
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');

@@ -2,7 +2,7 @@ import { SERVER_AGENT_RULES } from '@rucher/config';
 import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   agentCallContext,
@@ -185,6 +185,8 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
   const repoFile = join(carnet.workspace!.repos[0]!.path, 'cart.ts');
   expect(write(report)).toBe(true);
   expect(write(repoFile)).toBe(false);
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, '## Plan\n\n1. expire\n');
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.update(session, 'expiry', { status: 'review' });
   const promoted = carnet.agents.promoteWith(session, 'expiry', { kind: 'implement' });
@@ -192,11 +194,48 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
     {
       type: 'restart',
       agent: agent.id,
-      message: 'You are now an implement agent: read your contract with `agent_brief`.',
+      message: [
+        'You are now an implement agent: read your contract with `agent_brief`.',
+        `Your report: ${report}`,
+        `Your earlier report is kept in ${report.replace(/md$/, 'plan.md')}`,
+      ].join('\n'),
     },
   ]);
   expect(write(join(promoted.agent.worktree!, 'cart.ts'))).toBe(true);
   expect(write(repoFile)).toBe(false);
+});
+
+test('an agent promoted to a plan is told its report, in the message and in its brief', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'probe',
+    task: 't',
+    kind: 'research',
+    fork: true,
+  });
+  const report = reportPath(carnet.workspace!, 'probe', agent.id);
+  const kept = report.replace(/md$/, 'research.md');
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, '## For the main\n\n- found\n');
+  carnet.agents.finishWith(session, 'probe', { reportPath: report });
+  carnet.agents.update(session, 'probe', { status: 'review' });
+  const promoted = carnet.agents.promoteWith(session, 'probe', { kind: 'plan' });
+  expect(promoted.effects).toEqual([
+    {
+      type: 'wake',
+      agent: agent.id,
+      message: [
+        'You are now a plan agent: read your contract with `agent_brief`.',
+        `Your report: ${report}`,
+        `Your earlier report is kept in ${kept}`,
+      ].join('\n'),
+    },
+  ]);
+  const brief = renderBrief(carnet.brief(session, 'probe'));
+  expect(brief).toContain(
+    `## Report\n\nYour report: ${report}\nYour earlier report is kept in ${kept}`,
+  );
+  expect(brief).toContain('## Where you may write');
 });
 
 test('a promotion to a new agent closes the old runner and launches the new one', () => {

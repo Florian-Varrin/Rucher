@@ -20,7 +20,7 @@ import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
-import { agentNotes, writePlaces } from './notes.ts';
+import { agentNotes, writePlaces, promotedReport } from './notes.ts';
 import { agentResources } from './resources.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
@@ -180,7 +180,11 @@ export function agentCallContext(
 
 /** What its conversation has yet to read of a promotion. */
 export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
-  return carnet.agents.untold(agent.id) ? promotedMessage(agent.kind) : undefined;
+  return carnet.agents.untold(agent.id) ? promotionMessage(carnet, agent) : undefined;
+}
+
+export function promotionMessage(carnet: Carnet, agent: Agent): string {
+  return promotedMessage(agent.kind, promotedReport(requireWorkspace(carnet), agent));
 }
 
 /** What a harness adapter needs to run an agent of a server session. */

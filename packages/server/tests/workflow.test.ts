@@ -75,6 +75,10 @@ function next<E extends EventName>(
   });
 }
 
+function reportIn(roots: readonly string[], name: string, id: number): string {
+  return roots.find((root) => root.endsWith(`${name}-${id}.md`))!;
+}
+
 async function until(check: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 300; i++) {
     if (check()) return;
@@ -346,6 +350,11 @@ test('a cold reviewer promoted after its last round keeps its conversation', asy
   expect(fixing.opts.roots).toContain(fixing.opts.cwd);
   expect(fixing.opts.systemAppend).toContain('Your contract (implement)');
   expect(fixing.sent[0]?.text).toContain('You are now an implement agent');
+  const report = reportIn(fixing.opts.roots, 'ttl-check', reviewer);
+  expect(fixing.sent[0]?.text).toContain(`Your report: ${report}\n`);
+  expect(fixing.sent[0]?.text).toContain(
+    `Your earlier report is kept in ${report.replace(/md$/, 'review.md')}`,
+  );
 });
 
 test("a cold agent promoted in place resumes at its step's effort", async () => {
@@ -423,6 +432,11 @@ test('a promotion that failed to resume is told ahead of the next message', asyn
   const resumed = runnerOf(agent.id);
   expect(resumed.resumed).toBe(planning.id);
   expect(resumed.sent[0]?.text).toMatch(/^You are now an implement agent[\s\S]*go on$/);
+  const report = reportIn(resumed.opts.roots, 'ttl', agent.id);
+  expect(resumed.sent[0]?.text).toContain(`Your report: ${report}\n`);
+  expect(resumed.sent[0]?.text).toContain(
+    `Your earlier report is kept in ${report.replace(/md$/, 'plan.md')}`,
+  );
 
   await say('again');
   await until(() => resumed.sent.length === 2, 'the next message');
