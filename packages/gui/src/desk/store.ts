@@ -15,6 +15,7 @@ import {
   type ProtocolMismatchData,
   type SessionSummary,
 } from '@rucher/protocol';
+import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
 
 export type Snapshot = MethodResult<'state.snapshot'>;
@@ -49,6 +50,8 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
+  // By session: the suggested message typed over, until the server says another.
+  ignoredSuggestions: Record<string, string>;
   // The session in view. An agent is never the current chat.
   selected: (Target & { agent: null }) | null;
   // What the platform asked to open, until the app did.
@@ -134,6 +137,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     activities: {},
     contexts: {},
     compactions: {},
+    ignoredSuggestions: {},
     selected: null,
     opening: null,
     compact: false,
@@ -231,6 +235,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     });
     current.on('chat.compacting', ({ session, agent, active }) => {
       state.compactions[activityKey(session, agent ?? null)] = active;
+    });
+    // Applied at once so a withdrawn one leaves the field; the read covers a runner not listed yet.
+    current.on('prompt.suggestion', ({ session, text }) => {
+      delete state.ignoredSuggestions[session];
+      const runner = runnerOf(state, session, null);
+      if (text === null) delete runner?.suggestion;
+      else if (runner) runner.suggestion = text;
+      void refresh().catch(fail);
     });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;

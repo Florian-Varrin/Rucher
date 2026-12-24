@@ -275,6 +275,7 @@ defineExpose({
           :interactive="interactive"
           :served="served"
           :running="running"
+          :item-open="item !== null"
           :attach="attachToServer"
           @sent="threadPane?.followBottom()"
         />

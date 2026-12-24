@@ -35,6 +35,8 @@ export type ComposerAction =
   | 'open'
   | 'remove'
   | 'leave'
+  // The suggested message is written in the field.
+  | 'take'
   // The selection goes and the key is typed.
   | 'type';
 
@@ -46,6 +48,8 @@ export interface KeyState {
   // A row of a list is selected.
   picking: boolean;
   editing: boolean;
+  // A suggested message shows in the field.
+  suggested?: boolean;
 }
 
 type Key = Pick<
@@ -57,6 +61,7 @@ export function composerAction(event: Key, state: KeyState): ComposerAction | nu
   // Safari sends the Enter that ends an input method with isComposing already false.
   if (event.isComposing || event.keyCode === 229) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (event.key === 'Tab') return state.suggested && !event.shiftKey ? 'take' : null;
   if (event.key === 'Enter') {
     if (event.shiftKey) return 'newline';
     return state.picking ? 'open' : 'submit';

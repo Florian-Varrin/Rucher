@@ -44,7 +44,7 @@ The main gets the server rules of the [workflow](workflow.md#server-rules) and t
 
 ### Next message suggestion
 
-With [`sessions.promptSuggestions`](config.md) on and a harness that has `capabilities.promptSuggestions`, the server asks the harness to propose your next message, for the session's main only. `prompt.suggestion {session, text}` carries it, and `text: null` withdraws it as soon as a newer message or turn starts, a compaction runs or the runner stops; one that arrives after that is dropped. `state.snapshot` gives the current one in `RunnerInfo.suggestion`. It is kept in memory only.
+With [`sessions.promptSuggestions`](config.md) on and a harness that has `capabilities.promptSuggestions`, the server asks the harness to propose your next message, for the session's main only. `prompt.suggestion {session, text}` carries it, and `text: null` withdraws it as soon as a newer message or turn starts, a compaction runs or the runner stops; one that arrives after that is dropped. `state.snapshot` gives the current one in `RunnerInfo.suggestion`. It is kept in memory only. In the app it shows in grey in the empty composer while no item is open: Tab takes it, Enter then sends it, typing dismisses it. Nothing sends it while it is grey.
 
 It is off by default for its cost: with Claude Code, each suggestion is one more model call that reads the whole conversation from the cache. It comes a few seconds after the turn, never after the first one, and Claude Code also withholds it in plan mode, after an API error, near the plan limit, or with `promptSuggestionEnabled: false` in its settings.
 
