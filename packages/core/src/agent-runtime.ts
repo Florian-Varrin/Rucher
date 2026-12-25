@@ -18,6 +18,7 @@ import {
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
 import { agentNotes, writePlaces, promotedReport } from './notes.ts';
@@ -238,6 +239,7 @@ export function prepareAgentStart(
   options: { cold?: boolean } = {},
 ): AgentStart {
   const workspace = requireWorkspace(carnet);
+  refuseOutsideCopy(copyRefusal(carnet, agent));
   const fence = agentFence(carnet, agent);
   const temporary = temporaryFolder(carnet, agent);
   // Both spellings where a parent is a link, as /tmp is on macOS.

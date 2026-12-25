@@ -5,6 +5,7 @@ import { baseCommitOf } from '@rucher/render';
 import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
+import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
@@ -67,6 +68,7 @@ export function createAgentWorktree(
 ): AgentWorktree {
   const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   const { branch, path } = worktreePlaceFor(carnet, session, input.name);
+  refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${input.name}`, path));
   try {
     const base = git(repo, [
       'rev-parse',
@@ -110,6 +112,9 @@ export function worktreeUnchanged(agent: Agent): boolean {
 export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
   const workspace = carnet.workspace;
   if (!workspace || !agent.isolatedSpace || deliverOf(agent)?.target !== 'main') return undefined;
+  if (outsideCopy(carnet, 'the worktree', agent.isolatedSpace)) {
+    return 'worktree kept: outside this copy';
+  }
   const path = realPath(agent.isolatedSpace);
   if (!strictlyInside(path, realPath(worktreesDirectory(workspace)))) return undefined;
   const sharing = carnet.agents

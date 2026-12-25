@@ -93,7 +93,7 @@ home: <temporary directory>
 
 ## Real data
 
-`dev/clone-home.ts <empty dir>` copies the user's Rucher config, Carnet and run directories (not the worktrees) into a new `RUCHER_HOME`. `RUCHER_HOME=<that dir> pnpm run dev:real` then starts, on that clone, the server as `rucher server run` does (the user's Claude Code), the relay and Vite. It never runs on the real home: the server would migrate Carnet past the installed `rucher`.
+`dev/clone-home.ts <empty dir>` copies the user's Rucher config, Carnet and run directories (not the worktrees) into a new `RUCHER_HOME`. `RUCHER_HOME=<that dir> pnpm run dev:real` then starts, on that clone, the server as `rucher server run` does (the user's Claude Code), the relay and Vite. It never runs on the real home: the server would migrate Carnet past the installed `rucher`. `dev/clone-home.ts --refresh <dir>` replaces an earlier copy: it asks first, refuses while a server uses the folder, and swaps only once the new copy is complete, so a failure leaves the old one. Everything done in the copy is then lost. No link of the copy leads out of it: a link that stays in the copied folder is made again inside the copy, a linked file or settings folder is otherwise copied as its content, and a link in a run directory to a worktree, or to a folder outside your Rucher data, is left out. The client shows the server's notice in a band and the folder in the window's title whenever the folder is not the real one, and a copy [never touches what is outside it](../../docs/reference/files-and-env.md#copies-of-your-data); set `RUCHER_COPY_REFRESH` to the refresh command to show it too.
 
 ## Playwright MCP
 

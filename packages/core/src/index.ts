@@ -455,3 +455,12 @@ export {
   saveDefinition,
   type SavedDefinition,
 } from './definition-files.ts';
+export {
+  COPY_MARKER,
+  copyRefusal,
+  dataHome,
+  type DataHome,
+  dataStatus,
+  outsideCopy,
+  refuseOutsideCopy,
+} from './data-home.ts';

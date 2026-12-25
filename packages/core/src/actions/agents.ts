@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import {
   applicableThen,
@@ -559,6 +560,9 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
             ? 'running'
             : statusAfterAnswers(agent)
           : (DEFAULT_NEXT[input.step] as OpenAgentStatus));
+      if (next === 'running' && agent.status !== 'running') {
+        refuseOutsideCopy(copyRefusal(carnet, agent));
+      }
       carnet.events.log(session, { type: input.step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.
       const updated = carnet.agents.update(session, name, {

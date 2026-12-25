@@ -2,6 +2,7 @@ import { basename, join } from 'node:path';
 import type { IsolatedAgent } from '@rucher/carnet';
 import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
+import { outsideCopy } from '../data-home.ts';
 import { branchPrefix } from './worktree-name.ts';
 
 export interface GitCleanOptions {
@@ -85,6 +86,19 @@ function removeWorktree(repo: string, worktree: Worktree, force: boolean): void 
   git(repo, ['worktree', 'remove', ...forced, worktree.path]);
 }
 
+// In a repo outside a copy, only what the copy's own agents made is its to remove.
+function keptByCopy(
+  carnet: Carnet,
+  repo: string,
+  owners: readonly IsolatedAgent[],
+): string | undefined {
+  for (const owner of owners) {
+    const refusal = outsideCopy(carnet, `the worktree of ${owner.name}`, owner.isolatedSpace);
+    if (refusal) return refusal;
+  }
+  return owners.length ? undefined : outsideCopy(carnet, 'the repo', repo);
+}
+
 export function gitCleanup(
   carnet: Carnet,
   report: (line: string) => void,
@@ -113,6 +127,11 @@ export function gitCleanup(
       if (owners.some((agent) => agent.open)) continue;
       const what = worktree ? `${branch} and its worktree ${worktree.path}` : branch;
       try {
+        const foreign = keptByCopy(carnet, repo.path, owners);
+        if (foreign) {
+          report(`kept ${what}: ${foreign}`);
+          continue;
+        }
         const own = unshipped(owners);
         if (own) {
           report(`kept ${what}: ${own}`);

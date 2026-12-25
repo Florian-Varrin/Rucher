@@ -7,9 +7,11 @@ import {
   type AgentLiveResources,
   contextSettings,
   contextWarning,
+  copyRefusal,
   type Discussion,
   endedContext,
   prepareAgentStart,
+  refuseOutsideCopy,
   type Session,
   sessionFiles,
   type TranscriptUsage,
@@ -380,6 +382,7 @@ export class AgentRunners {
   // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
   private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
     this.refuseClosing(carnet, agent);
+    refuseOutsideCopy(copyRefusal(carnet, agent));
     const main = carnet.sessions.require(agent.session);
     const fork = agent.context !== 'cold' && this.canFork(main);
     if (fork && this.options.main(main).working) {
@@ -440,6 +443,8 @@ export class AgentRunners {
         `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
       );
     }
+    // Opening the main resumes its conversation.
+    refuseOutsideCopy(copyRefusal(carnet, agent));
     this.options.openMain(main);
     const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
     const prepared = prepareAgentStart(carnet, agent, main, { cold });

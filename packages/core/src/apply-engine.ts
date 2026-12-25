@@ -11,6 +11,7 @@ import {
 import type { Carnet } from './carnet.ts';
 import { resolvedConfig } from './config.ts';
 import { applyProvider } from './domains.ts';
+import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import type { CarnetStore } from './store.ts';
 
 export interface ApplyEngineOptions {
@@ -94,7 +95,10 @@ export class ApplyEngine {
           `${name} has nothing that goes into the main checkout`,
         );
       }
-      agents.push({ agentId: agent.id, repos: await this.reposOf(carnet, agent) });
+      refuseOutsideCopy(copyRefusal(carnet, agent));
+      const repos = await this.reposOf(carnet, agent);
+      refuseOutsideCopy(this.outside(carnet, agent, repos));
+      agents.push({ agentId: agent.id, repos });
     }
     const entries = carnet.applies.enqueue(agents);
     for (const entry of entries) this.tell(carnet, entry);
@@ -152,6 +156,10 @@ export class ApplyEngine {
     const written = this.kept(carnet, id).filter(({ data }) => data.written);
     if (!written.length) return { done: true };
     const repos = written.map(({ repo }) => repo);
+    const refused = this.refusedFor(carnet, id, repos);
+    if (refused) {
+      return { done: false, blocked: repos.map((repo) => block(repo, 'target', [refused])) };
+    }
     const stuck = carnet.applies
       .locks()
       .filter((lock) => lock.applyId === id && lock.operation === 'unapply');
@@ -254,6 +262,8 @@ export class ApplyEngine {
       const carnet = this.carnetOf(id);
       const entry = carnet.applies.get(id)!;
       const agentId = carnet.applies.agentId(id)!;
+      const targets = entry.repos.map(({ repo }) => repo);
+      refuseOutsideCopy(this.refusedFor(carnet, id, targets));
       const repos =
         entry.state === 'sent-back'
           ? await this.reposOf(carnet, carnet.agents.byId(agentId)!)
@@ -271,7 +281,10 @@ export class ApplyEngine {
     return this.track(async () => {
       const carnet = this.carnetOf(id);
       const agentId = carnet.applies.agentId(id)!;
-      for (const { repo, data } of this.kept(carnet, id)) {
+      const kept = this.kept(carnet, id);
+      const targets = kept.map(({ repo }) => repo);
+      refuseOutsideCopy(this.refusedFor(carnet, id, targets));
+      for (const { repo, data } of kept) {
         if (!data.conflict) continue;
         const agent = carnet.agents.byId(agentId)!;
         carnet.agents.setProviderData(agentId, await this.provider.handBack(agent, repo, data));
@@ -281,7 +294,13 @@ export class ApplyEngine {
 
   /** Drops what an apply keeps in its repos, once nothing will be done with it again. */
   release(id: number): Promise<void> {
-    return this.track(() => this.discard(this.kept(this.carnetOf(id), id)));
+    return this.track(async () => {
+      const carnet = this.carnetOf(id);
+      const kept = this.kept(carnet, id);
+      const targets = kept.map(({ repo }) => repo);
+      // What is kept in a repo outside a copy belongs to the real data.
+      if (!this.refusedFor(carnet, id, targets)) await this.discard(kept);
+    });
   }
 
   /** At start: takes back what a dead process was writing, then frees its locks. */
@@ -295,6 +314,12 @@ export class ApplyEngine {
       try {
         // A commit's locks are not this engine's.
         if (id === null || locks[0]!.operation === 'commit') continue;
+        const targets = locks.map(({ repo }) => repo);
+        const refused = this.refusedFor(this.carnetOf(id), id, targets);
+        if (refused) {
+          this.options.log?.(`apply ${id} not recovered: ${refused}`);
+          continue;
+        }
         await this.recoverOne(id, locks);
       } catch (error) {
         this.options.log?.(`apply ${id} not recovered: ${(error as Error).message}`);
@@ -313,6 +338,19 @@ export class ApplyEngine {
     this.running.add(done);
     void done.catch(() => undefined).finally(() => this.running.delete(done));
     return done;
+  }
+
+  // Why a copy must not apply this: the agent, or a checkout it writes to.
+  private outside(carnet: Carnet, agent: Agent, repos: readonly string[]): string | undefined {
+    let refusal = copyRefusal(carnet, agent);
+    for (const repo of repos) refusal ??= outsideCopy(carnet, 'the checkout', repo);
+    return refusal;
+  }
+
+  private refusedFor(carnet: Carnet, id: number, repos: readonly string[]): string | undefined {
+    const agentId = carnet.applies.agentId(id);
+    const agent = agentId === undefined ? undefined : carnet.agents.byId(agentId);
+    return agent && this.outside(carnet, agent, repos);
   }
 
   // The applies table is read across workspaces.
@@ -390,6 +428,7 @@ export class ApplyEngine {
       const check = resolvedConfig(this.options.env, carnet.workspace).values.get('apply.check') as
         | string
         | undefined;
+      refuseOutsideCopy(this.outside(carnet, agent, repos));
       const found = await this.provider.repos(carnet, agent);
       if (found.join('\0') !== repos.join('\0')) {
         throw new ApplyRefusal(['Its worktrees are not those it was queued with: apply it again']);

@@ -119,6 +119,26 @@ test('the desk shows the harness warning from server.status', async () => {
   expect(desk.state.warning).toBe('Claude Code is too old');
 });
 
+test('the desk keeps the notice of a data folder that is not the real one', async () => {
+  const platform = mockPlatform();
+  const data = { folder: '~/shop-try', real: false, notice: 'Test data · ~/shop-try' };
+  const desk = createDesk({
+    ...platform,
+    async connect() {
+      const transport = await platform.connect();
+      return {
+        ...transport,
+        onLine: (listener) =>
+          transport.onLine((line) =>
+            listener(line.replace('"mcp":', `"data":${JSON.stringify(data)},"mcp":`)),
+          ),
+      };
+    },
+  });
+  await desk.start();
+  expect(desk.state.testData).toEqual({ folder: data.folder, notice: data.notice });
+});
+
 interface Connection {
   server: Transport;
   sent: { method: string; params: Record<string, unknown> }[];

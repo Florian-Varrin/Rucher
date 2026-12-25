@@ -22,6 +22,7 @@ import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import VersionGate from './shell/VersionGate.vue';
+import DataBand from './shell/DataBand.vue';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
 import Modal from './modal/Modal.vue';
@@ -290,8 +291,9 @@ watch(paletteOpen, (open) => {
 });
 
 watch(
-  () => selectedSession.value?.name,
-  (name) => desk.platform.setTitle?.(name ?? 'Rucher'),
+  () => [selectedSession.value?.name, state.testData?.folder] as const,
+  ([name, folder]) =>
+    desk.platform.setTitle?.([name ?? 'Rucher', folder].filter(Boolean).join(' · ')),
 );
 
 watch(
@@ -347,6 +349,7 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
+    <DataBand :notice="state.testData?.notice" />
     <TopBar :connection="state.connection">
       <template #tabs>
         <WorkspaceTabs :workspaces="workspaces" />

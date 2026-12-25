@@ -1689,3 +1689,57 @@ test("a read-only agent's temporary folder is added for Claude Code, and nothing
   await client.request('agent.close', { session: session.id, agent: 'look' });
   await until(() => !existsSync(temporary), 'the empty folder to go');
 });
+
+test('a copy tells what it is, and resumes no agent whose worktree is outside it', async () => {
+  const { env, root, client, session, harness, report } = await boot();
+  const { data } = await client.request('server.status', {});
+  expect(data).toMatchObject({ real: false, notice: `Test data · ${root}` });
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the runner to close');
+
+  writeFileSync(join(root, 'copy.json'), JSON.stringify({ copiedAt: '2026-12-23T10:00:00.000Z' }));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'rucher-elsewhere-'));
+  cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const carnet = openCarnetStore({ env });
+  carnet
+    .workspace('shop')
+    .db.prepare('UPDATE agents SET isolated_space = ? WHERE id = ?')
+    .run(elsewhere, agent.id);
+  carnet.close();
+
+  expect((await client.request('server.status', {})).data?.notice).toBe(
+    `Test data · ${root} · copied on 23 Dec`,
+  );
+  const started = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(started);
+
+  await client.request('session.close', { session: session.id });
+  const closed = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(closed);
+});

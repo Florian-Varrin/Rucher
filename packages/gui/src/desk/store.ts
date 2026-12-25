@@ -62,6 +62,8 @@ export interface DeskState {
   compact: boolean;
   harnesses: string[];
   warning: string | null;
+  // The server's data folder, when it is not the real one.
+  testData: { folder: string; notice: string } | null;
   gate: VersionGate | null;
 }
 
@@ -147,6 +149,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     compact: false,
     harnesses: [],
     warning: null,
+    testData: null,
     gate: null,
   });
   const changeListeners = new Set<(changes: ChangeData[]) => void>();
@@ -270,6 +273,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       state.compact = status.compact === true;
       state.harnesses = status.harnesses.map((harness) => harness.id);
       state.warning = status.harness?.warning ?? null;
+      const { data } = status;
+      state.testData = data?.notice ? { folder: data.folder, notice: data.notice } : null;
     } catch {
       state.compact = false;
       state.harnesses = [];

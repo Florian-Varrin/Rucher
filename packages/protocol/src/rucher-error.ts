@@ -86,7 +86,8 @@ export type RucherErrorCode =
   | 'PLAN_CHANGED'
   | 'PLAN_FROZEN'
   | 'APPLY_PENDING'
-  | 'APPLY_STATE';
+  | 'APPLY_STATE'
+  | 'OUTSIDE_COPY';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;

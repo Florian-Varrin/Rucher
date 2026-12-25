@@ -52,7 +52,8 @@ export type DenyRule =
   | 'git-outside-sandbox'
   | 'plan-mode'
   | 'built-in-plan'
-  | 'launch-type';
+  | 'launch-type'
+  | 'outside-copy';
 
 export type Verdict = { allow: true } | { allow: false; rule: DenyRule; reason: string };
 

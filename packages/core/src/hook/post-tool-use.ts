@@ -1,5 +1,6 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
+import { copyRefusal } from '../data-home.ts';
 import {
   ALLOW,
   checkToolCall,
@@ -31,6 +32,8 @@ function recordLaunchRun(carnet: Carnet, payload: HarnessToolPayload, agent: Age
       : { model: payload.launch_model, effort: payload.launch_effort },
   );
 }
+
+const WRITING_TOOLS = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 export const WAITING_TOOL = 'AskUserQuestion';
 
@@ -77,6 +80,9 @@ export function subagentVerdict(
     }
     return ALLOW;
   }
+  const refusal =
+    agent && WRITING_TOOLS.has(payload.tool_name) ? copyRefusal(carnet, agent) : undefined;
+  if (refusal) return deny('outside-copy', refusal);
   const places =
     agent && writePlaces(carnet.workspace, agent, { temporaryRoots: scratchRoots, server: false });
   const notes = places?.notes;
@@ -132,6 +138,8 @@ export function mainLaunchVerdict(
     },
   );
   if (verdict.allow && named && !planMode) {
+    const refusal = copyRefusal(carnet, named);
+    if (refusal) return deny('outside-copy', refusal);
     carnet.agents.requestLaunch(payload.session_id, named.name);
     // Only shown: failing to record it must not open the guard.
     try {

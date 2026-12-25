@@ -219,16 +219,25 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
       const archived = carnet.sessions.drop(session.id, { purge: options.purge });
       io.stdout(`archived ${label(session)}\n${droppedLines(archived, options.purge)}`);
     } catch (error) {
-      if (!(error instanceof RucherError) || error.code !== 'SESSION_NOT_IDLE') throw error;
-      io.stdout(`skipped ${label(session)}: not idle\n`);
+      if (!(error instanceof RucherError)) throw error;
+      if (error.code === 'OUTSIDE_COPY') {
+        io.stdout(`kept ${label(session)}: ${error.message}\n`);
+      } else if (error.code === 'SESSION_NOT_IDLE') {
+        io.stdout(`skipped ${label(session)}: not idle\n`);
+      } else throw error;
     }
   }
   if (options.purge && !options.dryRun) {
     const archived = carnet.sessions.list({ includeTemp: true, includeArchived: true });
     for (const session of archived.filter((listed) => listed.archivedAt !== null)) {
-      const transcripts = carnet.sessions.purgeTranscripts(session.id);
-      if (transcripts.length === 0) continue;
-      io.stdout(`purged ${label(session)}\n${droppedLines({ transcripts }, true)}`);
+      try {
+        const transcripts = carnet.sessions.purgeTranscripts(session.id);
+        if (transcripts.length === 0) continue;
+        io.stdout(`purged ${label(session)}\n${droppedLines({ transcripts }, true)}`);
+      } catch (error) {
+        if (!(error instanceof RucherError) || error.code !== 'OUTSIDE_COPY') throw error;
+        io.stdout(`kept ${label(session)}: ${error.message}\n`);
+      }
     }
   }
   gitCleanup(carnet, (line) => io.stdout(`${line}\n`), {

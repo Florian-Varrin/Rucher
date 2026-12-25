@@ -1134,6 +1134,18 @@ export interface IsolatedAgent {
   pr: boolean;
 }
 
+// Whether any agent was recorded with a folder or report under `folder`.
+export function agentRecordedUnder(ctx: Ctx, folder: string): boolean {
+  const prefix = `${folder}/`;
+  const columns = ['isolated_space', 'sandbox', 'report_path'];
+  const row = ctx.db
+    .prepare(
+      `SELECT 1 FROM agents WHERE ${columns.map((column) => `substr(${column}, 1, ?) = ?`).join(' OR ')} LIMIT 1`,
+    )
+    .get(...columns.flatMap(() => [prefix.length, prefix]));
+  return row !== undefined;
+}
+
 export function isolatedAgents(ctx: Ctx): IsolatedAgent[] {
   const rows = ctx.db
     .prepare(

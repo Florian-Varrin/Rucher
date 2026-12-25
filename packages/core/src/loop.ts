@@ -2,6 +2,7 @@ import { RucherError } from '@rucher/protocol';
 import { type Agent, mayProduce } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { requireOpenAgent } from './actions/agents.ts';
 import { stepAgent } from './steps.ts';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
@@ -94,6 +95,7 @@ export function sendBackRound(
       `${looper.target ?? 'Its target'} can no longer take the work back`,
     );
   }
+  refuseOutsideCopy(copyRefusal(carnet, target));
   const round = openRound(carnet, session, looper, step);
   const message = loopBackMessage({
     looper: name,

@@ -19,6 +19,7 @@ import {
   getAgent,
   agentAccess,
   isolatedAgents,
+  agentRecordedUnder,
   listAgents,
   type ListAgentsOptions,
   checkPromotion,
@@ -209,6 +210,7 @@ import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
+import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import { purgeSessions } from '@rucher/carnet';
 import {
   addAgentLines,
@@ -622,11 +624,15 @@ export class Carnet {
     purgeTranscripts: (id: string): string[] =>
       this.write(() => {
         const session = requireSession(this.ctx, id);
-        forgetTranscript(this.ctx, id);
         const transcripts = [
           ...(sessionFiles(session)?.transcriptFiles(session, this.env) ?? []),
           ...this.agentTranscripts(session),
         ];
+        // They are the conversations of the real data.
+        for (const file of transcripts) {
+          refuseOutsideCopy(outsideCopy(this, 'a conversation to purge', file));
+        }
+        forgetTranscript(this.ctx, id);
         for (const file of transcripts) rm(file, { recursive: true, force: true });
         return transcripts;
       }),
@@ -769,7 +775,9 @@ export class Carnet {
   }
 
   private releaseSandbox(agent: Agent): ClosedAgent {
-    if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
+    if (!agent.sandbox || outsideCopy(this, 'the sandbox', agent.sandbox)) {
+      return { ...agent, sandboxRemoved: false };
+    }
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
     clearSandbox(this.ctx, agent.id);
     return { ...agent, sandbox: null, sandboxRemoved };
@@ -779,6 +787,7 @@ export class Carnet {
     return this.write(() => {
       let removed = 0;
       for (const row of closedSandboxes(this.ctx, session)) {
+        if (outsideCopy(this, 'the sandbox', row.sandbox)) continue;
         if (removeSandbox(this.workspace, row.sandbox)) removed += 1;
         clearSandbox(this.ctx, row.id);
       }
@@ -870,7 +879,10 @@ export class Carnet {
           linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
           consumeFixProposals(this, session, findings, agent.id);
         }
-        if (sandbox) createSandbox(sandbox);
+        if (sandbox) {
+          refuseOutsideCopy(outsideCopy(this, `the sandbox of ${agent.name}`, sandbox));
+          createSandbox(sandbox);
+        }
         return agent;
       }),
     update: (session: string, name: string, input: UpdateAgentInput) =>
@@ -882,9 +894,15 @@ export class Carnet {
     finishWith: (session: string, name: string, input: FinishWithInput): FinishResult =>
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
-      this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
+      this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
+        return answer(this, session, name, parseAction('questions.answer', answers));
+      }),
     modify: (session: string, name: string, text: string): ModifyResult =>
-      this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
+      this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
+        return modify(this, session, name, parseAction('agent.modify', { text }).text);
+      }),
     later: (session: string, name: string, after?: string) =>
       this.write(() => laterAgent(this, session, name, after)),
     step: (session: string, input: StepAgentInput): StepResult =>
@@ -905,6 +923,7 @@ export class Carnet {
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
       this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
         const kinds = this.kinds();
         const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
         const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
@@ -932,6 +951,7 @@ export class Carnet {
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     isolated: () => isolatedAgents(this.ctx),
+    recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>
       this.write(() => {
         const published = sweepOverdue(this.ctx, session);

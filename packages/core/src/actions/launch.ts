@@ -21,6 +21,7 @@ import {
   type PromoteAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
@@ -188,6 +189,14 @@ function withPreset(
   return { ...input, name, kind: input.kind ?? preset.kind };
 }
 
+function refuseSpaceOutsideCopy(
+  carnet: Carnet,
+  name: string,
+  space: string | null | undefined,
+): void {
+  if (space) refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${name}`, space));
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
   input = fromProposal(carnet, session, input);
   const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
@@ -253,6 +262,7 @@ function createAgent(
 ): CreateResult {
   const workspace = carnet.workspace;
   const { kind, definition, runStart, preset } = resolved;
+  refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
   const step = runStart?.workflow.steps[runStart.index];
   const kindDef = withDeliver(
     carnet,
@@ -502,6 +512,8 @@ export function promote(
     );
   }
   const reviewed = reviewedSpace(carnet, session, current, definition, given);
+  const space = reviewed?.isolatedSpace ?? (given.isolated || current.isolatedSpace);
+  refuseSpaceOutsideCopy(carnet, name, space);
   const input = reviewed
     ? { ...given, isolated: reviewed.isolatedSpace, providerData: reviewed.providerData }
     : given;

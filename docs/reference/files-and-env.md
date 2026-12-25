@@ -49,6 +49,7 @@ A new version may change the database's schema, on the first `rucher` call that 
 
 | Variable                                                                | Effect                                                                                                                                                                                                                                                                               |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RUCHER_COPY_REFRESH`                                                   | the command that refreshes a copy of your data, shown with the notice a copy gives                                                                                                                                                                                                   |
 | `RUCHER_HOME`                                                           | puts every Rucher location under one directory (`config`, `data`, `state`, `run`), for tests                                                                                                                                                                                         |
 | `RUCHER_MIGRATE_REAL`                                                   | `<version>`: lets an unpublished build migrate your real Carnet database to that schema version, and to no other; see [before a migration](#before-a-migration)                                                                                                                      |
 | `RUCHER_CLAUDE_PATH`                                                    | the Claude Code binary the [Rucher server](../server.md) runs instead of the one its Agent SDK bundles                                                                                                                                                                               |
@@ -64,3 +65,17 @@ A new version may change the database's schema, on the first `rucher` call that 
 | `CLAUDE_CONFIG_DIR`                                                     | Claude Code's configuration folder (default `~/.claude`): Rucher reads its transcripts there to resume, fork, purge and detect a continued conversation                                                                                                                              |
 | `CLAUDE_CODE_TMPDIR`                                                    | Claude Code's temporary folder: the guard lets read-only agents write under its per-user `claude-<uid>` folder, where scratchpads live, and under the `claude-<uid>` folders of `/tmp` and of the system temporary folder, since Claude Code's versions differ on which one they use |
 | `NO_COLOR`                                                              | turns colours off, like `--no-color`                                                                                                                                                                                                                                                 |
+
+## Copies of your data
+
+A `RUCHER_HOME` holding a copy of your data still records the absolute paths of your real worktrees, sandboxes and reports. It is a copy when it has a `copy.json` at its root (`{"copiedAt": "<ISO date>"}`), or when an agent in its database has a folder or a report under your real data directory.
+
+On a copy, an agent whose worktree, sandbox, report or run directory is outside the copy (links followed) is never started, resumed, sent back to work or applied, and nothing of it is cleaned (`OUTSIDE_COPY`). Also, on a copy:
+
+- nothing is applied or reverted in a checkout outside it, and what an apply kept there stays;
+- `rucher purge` removes no branch of a repository outside it unless an agent of the copy, working inside it, owns it;
+- no conversation is purged: `rucher purge` keeps such a session and says why.
+
+This does not make the copy a sandbox: a session's main works in the repositories of its workspace, which are your real ones, and resuming a copied session continues its real conversation.
+
+`server.status` says which folder a server uses (see [the server](../server.md)).
