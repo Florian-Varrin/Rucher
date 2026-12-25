@@ -142,3 +142,40 @@ export function runAsync(
     });
   });
 }
+
+export interface RunStreamingOptions {
+  cwd?: string | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+  // The terminal's own input, for a command that asks something.
+  input?: 'inherit' | 'ignore' | undefined;
+  onStdout(line: string): void;
+  onStderr(chunk: string): void;
+}
+
+/** Runs a command and hands its output over as it comes. Never rejects. */
+export function runStreaming(
+  command: string,
+  args: readonly string[],
+  options: RunStreamingOptions,
+): Promise<{ status: number | null; error?: Error | undefined }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: [options.input ?? 'ignore', 'pipe', 'pipe'],
+    });
+    let pending = '';
+    let failure: Error | undefined;
+    child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) options.onStdout(line);
+    });
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => options.onStderr(chunk));
+    child.on('error', (error) => (failure = error));
+    child.on('close', (status) => {
+      if (pending) options.onStdout(pending);
+      resolve({ status, error: failure });
+    });
+  });
+}

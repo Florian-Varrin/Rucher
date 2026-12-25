@@ -33,6 +33,9 @@ const CLIENT = { name: 'rucher-cli', version: packageJson.version };
 const serverPackage = () => import('@rucher/server');
 
 async function spawnServer(io: Io): Promise<void> {
+  if (runningServer(io.env)?.updating) {
+    throw new CliError('Rucher is being updated: the server starts again once it is done');
+  }
   const claude = (await serverPackage()).findClaudeCode(io.env);
   if (claude.warning) io.stderr(`warning: ${claude.warning}\n`);
   const self = rucherInjection();
@@ -55,7 +58,11 @@ async function spawnServer(io: Io): Promise<void> {
 const STOP_WAIT_MS = 15_000;
 
 // A server only answers its own protocol; `server.stop` is the same in all of them.
-async function stopSpeaking(io: Io, protocolVersion: number, force: boolean): Promise<StopResult> {
+export async function stopSpeaking(
+  io: Io,
+  protocolVersion: number,
+  force: boolean,
+): Promise<StopResult> {
   const socket = await connectSocket(serverSocketPath(io.env));
   const client = createClient(socketTransport(socket));
   try {
@@ -69,7 +76,7 @@ async function stopSpeaking(io: Io, protocolVersion: number, force: boolean): Pr
 async function serverGone(io: Io): Promise<void> {
   const deadline = Date.now() + STOP_WAIT_MS;
   while (runningServer(io.env)) {
-    if (Date.now() > deadline) throw new CliError('The older Rucher server did not stop in time');
+    if (Date.now() > deadline) throw new CliError('The Rucher server did not stop in time');
     await sleep(50);
   }
 }

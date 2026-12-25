@@ -70,6 +70,7 @@ import {
   serverStop,
   versionInfo,
 } from './commands/server.ts';
+import { update } from './commands/update.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -1673,6 +1674,28 @@ const versionCommand = defineCommand({
   },
 });
 
+const updateCommand = defineCommand({
+  meta: {
+    name: 'update',
+    description: 'Update the CLI and the desktop app together, with one password at most',
+  },
+  args: {
+    check: { type: 'boolean', description: 'Say what would change, and change nothing' },
+    json: {
+      type: 'boolean',
+      description: 'One JSON event per line; the password is asked by a window',
+    },
+    yes: { type: 'boolean', description: 'Do not ask before stopping agents at work' },
+  },
+  async run({ args }) {
+    process.exitCode = await update(processIo(), {
+      check: args.check === true,
+      json: args.json === true,
+      yes: args.yes === true,
+    });
+  },
+});
+
 const mcpCommand = defineCommand({
   meta: { name: 'mcp', description: 'Run the Rucher MCP server over stdio' },
   run() {
@@ -1708,6 +1731,7 @@ export const main = defineCommand({
     statusline: statusLineCommand,
     server: serverCommand,
     version: versionCommand,
+    update: updateCommand,
     mcp: mcpCommand,
   },
 });

@@ -41,3 +41,24 @@ export function processStart(
 export function processMatches(processId: number, start: string): boolean {
   return processAlive(processId) && processStart(processId) === start;
 }
+
+/** The parent of a process, null when it is gone. */
+export function processParent(
+  processId: number,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
+  let parent = '';
+  if (platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${processId}/stat`, 'utf8');
+      parent = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1] ?? '';
+    } catch {
+      return null;
+    }
+  } else {
+    const result = runCommand('ps', ['-o', 'ppid=', '-p', String(processId)]);
+    if (result.status === 0) parent = result.stdout.trim();
+  }
+  const id = Number(parent);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}

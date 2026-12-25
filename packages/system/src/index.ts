@@ -54,7 +54,7 @@ export {
   workspacesDirectory,
   worktreesDirectory,
 } from './paths.ts';
-export { processAlive, processMatches, processStart } from './process.ts';
+export { processAlive, processMatches, processParent, processStart } from './process.ts';
 export {
   git,
   runAsync,
@@ -63,6 +63,8 @@ export {
   runCommand,
   type RunOptions,
   type RunResult,
+  runStreaming,
+  type RunStreamingOptions,
 } from './run.ts';
 export { SystemError } from './system-error.ts';
 export {

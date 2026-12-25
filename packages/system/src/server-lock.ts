@@ -8,6 +8,8 @@ import { SystemError } from './system-error.ts';
 export interface ServerLock {
   pid: number;
   pidStart: string;
+  // Held by an update, so that no server starts while the files are replaced.
+  updating?: boolean;
 }
 
 export function serverLockPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -22,7 +24,7 @@ function readLock(path: string): ServerLock | undefined {
   try {
     const lock = JSON.parse(readFileSync(path, 'utf8')) as Partial<ServerLock>;
     return Number.isInteger(lock.pid) && typeof lock.pidStart === 'string'
-      ? { pid: lock.pid!, pidStart: lock.pidStart }
+      ? { pid: lock.pid!, pidStart: lock.pidStart, ...(lock.updating ? { updating: true } : {}) }
       : undefined;
   } catch {
     return undefined;
@@ -47,10 +49,17 @@ function errorCode(error: unknown): string | undefined {
 
 // A lock left by a dead process is taken over; a live holder keeps it. Creating by link() and
 // clearing by rename() keep every step atomic, so two takers of a stale lock never both win.
-export function takeServerLock(env: NodeJS.ProcessEnv = process.env): LockAttempt {
+export function takeServerLock(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { updating?: boolean } = {},
+): LockAttempt {
   const path = serverLockPath(env);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const own: ServerLock = { pid: process.pid, pidStart: processStart(process.pid) ?? '' };
+  const own: ServerLock = {
+    pid: process.pid,
+    pidStart: processStart(process.pid) ?? '',
+    ...(options.updating ? { updating: true } : {}),
+  };
   const unique = () => `${path}.${process.pid}.${randomBytes(6).toString('hex')}`;
   const draft = unique();
   writeFileSync(draft, JSON.stringify(own), { mode: 0o600 });

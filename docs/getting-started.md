@@ -13,7 +13,7 @@ Install the `rucher` CLI, create a workspace, and start a session.
 npm install -g @rucher/cli
 ```
 
-The CLI carries its Claude Code plugin and MCP server: every session `rucher` starts gets them, at the CLI's version, with nothing to install in Claude Code. To update, install the new version and restart your Claude Code sessions:
+The CLI carries its Claude Code plugin and MCP server: every session `rucher` starts gets them, at the CLI's version, with nothing to install in Claude Code. To update, run `rucher update` and restart your Claude Code sessions: it updates the CLI and, when installed, the [desktop app](#desktop-app-beta) with it (see [Update](reference/cli.md#update)). A CLI without that command is updated once by hand:
 
 ```bash
 npm install -g @rucher/cli@<version>
