@@ -15,9 +15,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
+import { rucherPaths, worktreesDirectory } from '@rucher/system';
 import {
   ApplyEngine,
+  createAgentWorktree,
   createWorkspace,
   openCarnetStore,
   type ApplyEngineOptions,
@@ -89,6 +90,9 @@ export const applyRefs = (repo: string) =>
 export function makeRepo(path: string): void {
   mkdirSync(path, { recursive: true });
   git(path, 'init', '-q', '-b', 'main');
+  // What the user's own commits are made with.
+  git(path, 'config', 'user.name', 'shop');
+  git(path, 'config', 'user.email', 'shop@localhost');
   put(path, 'mod.txt', numbered());
   put(path, 'other.txt', numbered());
   put(path, 'del.txt', numbered());
@@ -109,8 +113,16 @@ export interface Fixture {
   repo: string;
   engine: ApplyEngine;
   store: ReturnType<typeof openCarnetStore>;
-  /** An agent with a worktree of `repo` cut from `base`, HEAD by default. */
-  agent(name: string, options?: { repo?: string; base?: string; also?: string[] }): string;
+  /**
+   * An agent with a worktree of `repo` cut from `base`, HEAD by default; `released` puts it where
+   * Rucher removes worktrees.
+   */
+  agent(
+    name: string,
+    options?: { repo?: string; base?: string; also?: string[]; released?: boolean },
+  ): string;
+  /** An agent whose worktree the server made from what the checkout holds. */
+  integrated(name: string): string;
   /** Hands the agent in and applies it. */
   apply(name: string): ReturnType<ApplyEngine['run']>;
   handIn(name: string): void;
@@ -146,7 +158,14 @@ export function makeFixture(repoNames: readonly string[] = ['api'], at?: string)
   if (fresh) {
     carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
   }
-  const worktrees = join(root, 'worktrees');
+  const start = (name: string, path: string, providerData: Record<string, unknown>) =>
+    carnet.agents.start(SESSION, {
+      name,
+      kind: 'implement',
+      task: `${name} task`,
+      isolatedSpace: path,
+      providerData,
+    });
   const newEngine = (options: Partial<ApplyEngineOptions> = {}) =>
     new ApplyEngine(store, { env, ...options });
 
@@ -158,28 +177,34 @@ export function makeFixture(repoNames: readonly string[] = ['api'], at?: string)
     store,
     engine: newEngine(),
     newEngine,
-    agent(name, { repo = repos[0]!, base, also = [] } = {}) {
+    agent(name, { repo = repos[0]!, base, also = [], released = false } = {}) {
+      const worktrees = released ? worktreesDirectory(carnet.workspace!) : join(root, 'worktrees');
       const cut = (of: string, folder: string, from: string) => {
         git(of, 'worktree', 'add', '-q', '-b', `rucher/s/${folder}`, join(worktrees, folder), from);
         return join(worktrees, folder);
       };
-      const start = base ?? git(repo, 'rev-parse', 'HEAD').trim();
-      const path = cut(repo, name, start);
+      const from = base ?? git(repo, 'rev-parse', 'HEAD').trim();
+      const path = cut(repo, name, from);
       const spaces = also.map((other, at) => ({
         path: cut(other, `${name}-${at}`, 'HEAD'),
         baseCommit: git(other, 'rev-parse', 'HEAD').trim(),
       }));
-      carnet.agents.start(SESSION, {
-        name,
-        kind: 'implement',
-        task: `${name} task`,
-        isolatedSpace: path,
-        providerData: { baseCommit: start, ...(spaces.length ? { spaces } : {}) },
-      });
+      start(name, path, { baseCommit: from, ...(spaces.length ? { spaces } : {}) });
       return path;
     },
+    integrated(name) {
+      const made = createAgentWorktree(carnet, SESSION, {
+        name,
+        kind: 'implement',
+        integrated: true,
+      });
+      start(name, made.path, { baseCommit: made.base, branch: made.branch });
+      return made.path;
+    },
     handIn(name) {
-      carnet.agents.update(SESSION, name, { status: 'apply' });
+      const reportPath = join(root, 'reports', `${name}.md`);
+      put(root, `reports/${name}.md`, `## Done\n\n- x\n\n## Commit message\n\n${name} work\n`);
+      carnet.agents.update(SESSION, name, { status: 'apply', reportPath });
     },
     queue(...names) {
       for (const name of names) fixture.handIn(name);

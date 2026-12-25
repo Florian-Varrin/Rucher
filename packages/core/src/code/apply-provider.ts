@@ -1,7 +1,12 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import { realPath } from '@rucher/system';
+import { exists, processStart, realPath } from '@rucher/system';
 import * as z from 'zod/v4';
-import { type ApplyProvider, ApplyRefusal, type PreparedRepo } from '../apply-provider.ts';
+import {
+  type ApplyProvider,
+  ApplyRefusal,
+  type CommitStep,
+  type PreparedRepo,
+} from '../apply-provider.ts';
 import type { Carnet } from '../carnet.ts';
 import { type Change, type Entry, Git } from './apply-git.ts';
 
@@ -27,10 +32,24 @@ const dataSchema = z.looseObject({
   base: z.string().optional(),
   branch: z.string().optional(),
   space: z.string().optional(),
+  // The tree of the agent's work, which outlives its commit.
+  workTree: z.string().optional(),
   // The folder of refs that keeps those commits.
   refs: z.string(),
 });
 type Data = z.infer<typeof dataSchema>;
+
+// `ref` is the branch the commits are made on, `head` where it stood, `stashes` those there were.
+const planSchema = z.looseObject({
+  head: z.string(),
+  ref: z.string(),
+  tag: z.string(),
+  stashes: z.array(z.string()),
+});
+type Plan = z.infer<typeof planSchema>;
+
+// How the reflog names the commits of one plan.
+const actionOf = (tag: string) => `rucher-commit ${tag}`;
 
 const REF_NAMES = ['before', 'after', 'work'] as const;
 const GITLINK = '160000';
@@ -139,7 +158,198 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     return changes.filter((c) => !same(now.get(c.path), c.to)).map((c) => c.path);
   }
 
+  // Each apply's own change, put on top of `onto`.
+  async function onTop(git: Git, onto: string, step: CommitStep) {
+    let commit = onto;
+    for (const raw of step) {
+      const data = dataSchema.parse(raw);
+      const merged = await git.merge(data.before, commit, data.after);
+      if (merged.conflict) return { commit, conflict: merged.conflict };
+      commit = await git.commit(merged.tree, commit);
+    }
+    return { commit, conflict: undefined };
+  }
+
+  const exist = async (git: Git, ref: string) => {
+    const found = await git.run(['rev-parse', '--verify', '-q', `${ref}^{commit}`], {
+      accept: [1],
+    });
+    return found.status === 0;
+  };
+
+  // Newest first. Hooks inherit the reflog action, so their own moves of the branch bear it too:
+  // only what was built on the plan's commit counts.
+  async function madeBy(git: Git, { head, ref, tag }: Plan): Promise<string[]> {
+    const prefix = `${actionOf(tag)}:`;
+    const found = new Set<string>();
+    // A branch renamed or deleted since: HEAD's reflog named its commits too.
+    for (const { commit, subject } of await git.reflog((await exist(git, ref)) ? ref : 'HEAD')) {
+      if (subject.startsWith(prefix) && commit !== head) found.add(commit);
+    }
+    const made: string[] = [];
+    for (const commit of found) if (await git.isAncestor(head, commit)) made.push(commit);
+    return made;
+  }
+
+  const notAlone = (repo: string, files: string[], what: string) => ({
+    files,
+    lines: [
+      `Cannot commit in ${repo} without taking other changes: these files of the stack overlap ${what}`,
+      ...files,
+    ],
+  });
+
   return {
+    async planCommit(repo, steps) {
+      const git = open(repo);
+      await git.requireVersion();
+      await git.unmerged();
+      await git.unfinished();
+      await git.indexLocked();
+      const head = await git.text(['rev-parse', '--verify', 'HEAD^{commit}']);
+      const tag = Math.random().toString(36).slice(2, 10);
+      const data: Plan = { head, ref: await git.headRef(), tag, stashes: await git.stashes() };
+      let commit = head;
+      let staged = await git.commit(await git.indexTree(), head);
+      for (const step of steps) {
+        const next = await onTop(git, commit, step);
+        if (next.conflict) {
+          const what = 'what is not committed, or what was committed since';
+          return { data, conflict: notAlone(repo, next.conflict.files, what) };
+        }
+        const index = await onTop(git, staged, step);
+        if (index.conflict) {
+          return { data, conflict: notAlone(repo, index.conflict.files, 'what you staged') };
+        }
+        commit = next.commit;
+        staged = index.commit;
+      }
+      return { data };
+    },
+
+    async commit(repo, raw, step, message, started) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      const tip = () => git.text(['rev-parse', '--verify', `${plan.ref}^{commit}`]);
+      const at = await tip();
+      if (
+        (await git.headRef()) !== plan.ref ||
+        at !== ((await madeBy(git, plan))[0] ?? plan.head)
+      ) {
+        throw new ApplyRefusal([`${repo} moved to another commit or branch meanwhile: try again`]);
+      }
+      const next = await onTop(git, at, step);
+      if (next.conflict) {
+        throw new ApplyRefusal(
+          notAlone(repo, next.conflict.files, 'what a hook committed').lines,
+          next.conflict.files,
+        );
+      }
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      // Already there, committed by hand.
+      if ((await tree(next.commit)) === (await tree(at))) return at;
+      const before = await git.snapshot();
+      const paths = async (from: string, to: string) =>
+        (await git.changes(from, to)).map((c) => c.path);
+      try {
+        await git.commitAsUser(next.commit, message, actionOf(plan.tag), (processId) => {
+          const start = processStart(processId);
+          if (start) started({ processId, start });
+        });
+      } catch (error) {
+        const changed = await paths(before, await git.snapshot());
+        const lines = [...(error as ApplyRefusal).lines];
+        if (changed.length) {
+          lines.push('A hook changed these files, left as they are now', ...changed);
+        }
+        throw new ApplyRefusal(lines, changed);
+      }
+      const made = await tip();
+      if ((await git.headRef()) !== plan.ref || made === at || !(await git.isAncestor(at, made))) {
+        throw new ApplyRefusal([`A hook of ${repo} switched branches or moved ${plan.ref}`]);
+      }
+      // What a hook added on top of the plan, where the checkout held more than the plan.
+      const users = new Set(await paths(next.commit, before));
+      const taken = (await paths(next.commit, made)).filter((path) => users.has(path));
+      if (taken.length) {
+        throw new ApplyRefusal(
+          [
+            `A commit hook of ${repo} added changes that are not of this commit, from these files`,
+            ...taken,
+          ],
+          taken,
+        );
+      }
+      return made;
+    },
+
+    async uncommit(repo, raw) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      const stashed = (await git.stashes()).filter((line) => !plan.stashes.includes(line));
+      const left = stashed.length
+        ? [`New stashes in ${repo}, which may hold edits a hook set aside`, ...stashed]
+        : [];
+      if (!(await exist(git, plan.ref))) {
+        const branch = plan.ref.replace('refs/heads/', '');
+        return [
+          ...left,
+          `Branch ${branch} of ${repo} is gone: the commits made on it stay where they are, and the next commit finds them done`,
+        ];
+      }
+      const made = new Set(await madeBy(git, plan));
+      if (!made.size) return left;
+      const at = await git.text(['rev-parse', '--verify', `${plan.ref}^{commit}`]);
+      let back = at;
+      while (made.has(back)) {
+        if (await git.onRemote(back)) {
+          const named = await git.text(['log', '-1', '--format=%h %s', back]);
+          left.push(
+            `${named} is already on a remote of ${repo}, so it stays, with what is under it. Its entry stays in the stack: commit again to take it off`,
+          );
+          break;
+        }
+        back = await git.text(['rev-parse', `${back}^`]);
+      }
+      if (back !== at) {
+        await git.run(['update-ref', '-m', 'rucher: commit undone', plan.ref, back, at]);
+      }
+      return left;
+    },
+
+    async syncIndex(repo, raw) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      let last: string | undefined;
+      // The reflog also names commits that were undone.
+      for (const commit of await madeBy(git, plan)) {
+        if (!(await git.isAncestor(commit, 'HEAD'))) continue;
+        last = commit;
+        break;
+      }
+      if (!last) return;
+      const staged = await git.commit(await git.indexTree(), plan.head);
+      const merged = await git.merge(plan.head, staged, last);
+      // What is staged wins where the two do not combine.
+      const kept = new Set(merged.conflict?.files);
+      const changes = await git.changes(staged, await git.commit(merged.tree, staged));
+      await git.stage(
+        changes.filter((c) => !kept.has(c.path)).map((c) => ({ path: c.path, entry: c.to })),
+      );
+    },
+
+    head(repo) {
+      return open(repo).text(['rev-parse', '--verify', 'HEAD^{commit}']);
+    },
+
+    async holdsOnly(raw) {
+      const { space, work } = dataSchema.parse(raw);
+      if (!space || !work || !exists(space)) return true;
+      const git = open(space);
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      return (await tree(await git.snapshot())) === (await tree(work));
+    },
+
     async repos(carnet, agent) {
       return [...(await targets(carnet, agent)).keys()].sort();
     },
@@ -172,6 +382,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         before,
         after: await git.commit(merged.tree, before),
         work,
+        workTree: await worktree.text(['rev-parse', `${work}^{tree}`]),
         base,
         space: space.path,
         refs: `refs/rucher/apply/${tag}`,

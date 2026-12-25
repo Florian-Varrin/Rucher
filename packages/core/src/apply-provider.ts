@@ -24,6 +24,27 @@ export interface PreparedRepo {
   empty: boolean;
 }
 
+// A process still writing to a repo, with the stamp that tells it from a later one of its id.
+export interface RunningProcess {
+  processId: number;
+  start: string;
+}
+
+// A process still writing to a repo, with the stamp that tells it from a later one of its id.
+export interface RunningProcess {
+  processId: number;
+  start: string;
+}
+
+// The agent's applies that make one commit, oldest first: the provider data of each.
+export type CommitStep = readonly ProviderData[];
+
+export interface CommitPlan {
+  // Enough to undo the commits, or to finish what follows them, after a crash.
+  data: ProviderData;
+  conflict?: { files: string[]; lines: string[] } | undefined;
+}
+
 export interface Restored {
   // Files of the apply that hold neither what was there nor what was written, left as they are.
   left: string[];
@@ -49,6 +70,30 @@ export interface ApplyProvider {
   restore(repo: string, data: ProviderData): Promise<Restored>;
   /** Puts a conflict in the agent's space, to resolve there; gives its new provider data. */
   handBack(agent: Agent, repo: string, data: ProviderData): Promise<ProviderData>;
+  /** Whether these steps can be committed; nothing is written. */
+  planCommit(repo: string, steps: readonly CommitStep[]): Promise<CommitPlan>;
+  /**
+   * Commits one step on the repo's current commit; gives the commit that holds it. Refuses a commit
+   * that took something of the user's along; `uncommit` then takes it back.
+   */
+  commit(
+    repo: string,
+    plan: ProviderData,
+    step: CommitStep,
+    message: string,
+    started: (running: RunningProcess) => void,
+  ): Promise<string>;
+  /**
+   * Takes back the commits of a plan. Those with others on top stay, and so do those already sent
+   * elsewhere, which the lines name with the stashes made since the plan.
+   */
+  uncommit(repo: string, plan: ProviderData): Promise<string[]>;
+  /** Brings what is staged up to the plan's commits, keeping what else is staged. */
+  syncIndex(repo: string, plan: ProviderData): Promise<void>;
+  /** The repo's current commit. */
+  head(repo: string): Promise<string>;
+  /** Whether the agent's space of `data` holds nothing but what that apply took. */
+  holdsOnly(data: ProviderData): Promise<boolean>;
   /** Drops what was kept in the repo for `data`. */
   discard(repo: string, data: ProviderData): Promise<void>;
 }

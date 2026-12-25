@@ -5,8 +5,11 @@ import { baseCommitOf } from '@rucher/render';
 import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
+import { ApplyRefusal } from '../apply-provider.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
-import { mainBranch } from './git-branches.ts';
+import { integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
+import { resolveFor } from './deliver.ts';
+import { holdsSnapshot, mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
   branchPrefix,
@@ -55,26 +58,37 @@ export function worktreeRepo(
 }
 
 function failed(error: unknown): never {
+  if (error instanceof ApplyRefusal) {
+    throw new RucherError(
+      'COMMAND_FAILED',
+      `The worktree cannot start from the checkout as it is. ${error.lines.join(' ')}`,
+    );
+  }
   if (error instanceof SystemError) throw new RucherError('COMMAND_FAILED', error.message);
   throw error;
 }
 
 // The server has no main to run git for it: it makes the worktree the main would have made, with
-// the same branch and place, from the main checkout's HEAD unless a base is given.
+// the same branch and place, from the main checkout's HEAD unless a base is given. `integrated`
+// starts it from what the checkout holds instead, committed or not.
 export function createAgentWorktree(
   carnet: Carnet,
   session: string,
-  input: { name: string; kind: string; baseCommit?: string | undefined; repo?: string | undefined },
+  input: {
+    name: string;
+    kind: string;
+    baseCommit?: string | undefined;
+    repo?: string | undefined;
+    integrated?: boolean | undefined;
+  },
 ): AgentWorktree {
   const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   const { branch, path } = worktreePlaceFor(carnet, session, input.name);
   refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${input.name}`, path));
   try {
-    const base = git(repo, [
-      'rev-parse',
-      '--verify',
-      `${input.baseCommit ?? 'HEAD'}^{commit}`,
-    ]).trim();
+    const start =
+      input.baseCommit ?? (input.integrated ? integratedCommit(repo, carnet.env) : 'HEAD');
+    const base = git(repo, ['rev-parse', '--verify', `${start}^{commit}`]).trim();
     git(repo, ['worktree', 'add', '-b', branch, path, base]);
     return { path, branch, base, repo };
   } catch (error) {
@@ -107,21 +121,86 @@ export function worktreeUnchanged(agent: Agent): boolean {
   }
 }
 
-// Once its work is committed on the main checkout, its worktree holds nothing more: only a worktree
-// under the run directory, and a branch git sees as merged, go.
+// Once its work is committed on the main checkout, its worktrees hold nothing more: only a
+// worktree under the run directory goes, and a branch whose work is committed or that has none.
 export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
   const workspace = carnet.workspace;
   if (!workspace || !agent.isolatedSpace || deliverOf(agent)?.target !== 'main') return undefined;
-  if (outsideCopy(carnet, 'the worktree', agent.isolatedSpace)) {
+  const applies = carnet.applies.ofAgent(agent.id);
+  const data = agent.providerData as
+    | { baseCommit?: string; branch?: string; spaces?: Space[] }
+    | undefined;
+  const spaces: Space[] = [
+    { path: agent.isolatedSpace, baseCommit: data?.baseCommit, branch: data?.branch },
+    ...(data?.spaces ?? []),
+  ];
+  if (spaces.some((space) => outsideCopy(carnet, 'the worktree', space.path))) {
     return 'worktree kept: outside this copy';
   }
-  const path = realPath(agent.isolatedSpace);
+  const last = applies.at(-1);
+  const waiting = applies.some((entry) =>
+    ['applied', 'applying', 'queued', 'blocked', 'sent-back'].includes(entry.state),
+  );
+  if (waiting || (last && last.state !== 'committed')) {
+    return 'worktree kept: it holds work that is not committed';
+  }
+  // What the last commit of its work took from each space.
+  const trees = new Map<string, string>();
+  for (const { repo } of last?.repos ?? []) {
+    const kept = carnet.applies.providerData(last!.id, repo) as
+      | { space?: string; workTree?: string }
+      | undefined;
+    if (kept?.space && kept.workTree) trees.set(kept.space, kept.workTree);
+  }
+  const said = spaces.flatMap((space) => {
+    const committed = last ? { tree: trees.get(space.path) } : undefined;
+    return releaseSpace(carnet, space, committed) ?? [];
+  });
+  return said.join('; ') || undefined;
+}
+
+interface Space {
+  path: string;
+  baseCommit?: string | undefined;
+  branch?: string | undefined;
+}
+
+// Whether the worktree holds exactly this tree.
+function holds(carnet: Carnet, path: string, tree: string | undefined): boolean {
+  if (!tree) return false;
+  try {
+    const now = integratedCommit(path, carnet.env);
+    return git(path, ['rev-parse', `${now}^{tree}`]).trim() === tree;
+  } catch {
+    return false;
+  }
+}
+
+// `committed` is given for an agent the server applied: the tree its commit took.
+function releaseSpace(
+  carnet: Carnet,
+  space: Space,
+  committed: { tree: string | undefined } | undefined,
+): string | undefined {
+  const workspace = carnet.workspace!;
+  const path = realPath(space.path);
   if (!strictlyInside(path, realPath(worktreesDirectory(workspace)))) return undefined;
   const sharing = carnet.agents
     .isolated()
     .filter((other) => other.open && realPath(other.isolatedSpace) === path)
     .map((other) => other.name);
   if (sharing.length) return `worktree kept: ${sharing.join(', ')} still works in it`;
+  const ours = branchPrefix(carnet.env, workspace);
+  // With `-d`, git keeps a branch it does not see as merged.
+  const remove = (repo: string, branch: string) => {
+    const tip = git(repo, ['rev-parse', '--verify', `refs/heads/${branch}`]).trim();
+    // A branch still on the snapshot it started from holds no commit of the agent.
+    const bare =
+      tip === space.baseCommit &&
+      git(repo, ['log', '-1', '--format=%ae', tip]).trim() === SNAPSHOT_EMAIL;
+    const taken = git(repo, ['rev-parse', `${tip}^{tree}`]).trim() === committed?.tree;
+    git(repo, ['branch', taken || bare ? '-D' : '-d', branch]);
+  };
   for (const repo of workspace.repos) {
     let tree: Worktree | undefined;
     try {
@@ -131,18 +210,32 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
     }
     if (!tree) continue;
     if (tree.locked) return 'worktree kept: locked';
+    if (committed && !holds(carnet, tree.path, committed.tree)) {
+      return 'worktree kept: it holds more than what was committed';
+    }
     try {
       git(repo.path, ['worktree', 'remove', '--force', tree.path]);
     } catch (error) {
       return `worktree kept: ${(error as Error).message}`;
     }
     const branch = tree.branch;
-    if (!branch?.startsWith(branchPrefix(carnet.env, workspace))) return 'worktree removed';
+    if (!branch?.startsWith(ours)) return 'worktree removed';
     try {
-      git(repo.path, ['branch', '-d', branch]);
+      remove(repo.path, branch);
       return 'worktree and branch removed';
     } catch {
       return `worktree removed, branch ${branch} kept: not merged`;
+    }
+  }
+  // The worktree is gone already, and its branch may be left.
+  if (committed && space.branch?.startsWith(ours)) {
+    for (const repo of workspace.repos) {
+      try {
+        remove(repo.path, space.branch);
+        return 'branch removed';
+      } catch {
+        continue;
+      }
     }
   }
   return undefined;
@@ -150,13 +243,19 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
 
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   release: releaseAgentWorktree,
+  unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   unchanged: worktreeUnchanged,
   needed: (definition) => definition.access[0] === 'isolated',
   check: (carnet, session, input) => {
     worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   },
   provide: (carnet, session, input) => {
-    const worktree = createAgentWorktree(carnet, session, { ...input, baseCommit: input.base });
+    const target = resolveFor(carnet, carnet.kindDefinition(input.kind), input.deliver).target;
+    const worktree = createAgentWorktree(carnet, session, {
+      ...input,
+      baseCommit: input.base,
+      integrated: target === 'main',
+    });
     return {
       path: worktree.path,
       data: { baseCommit: worktree.base, branch: worktree.branch },

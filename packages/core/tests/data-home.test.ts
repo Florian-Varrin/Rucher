@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vite-plus/test';
 import { RucherError } from '@rucher/protocol';
@@ -336,5 +344,37 @@ describe('on real repos', () => {
     expect(
       releaseAgentWorktree(carnet, { ...closed, isolatedSpace: path, kindDef: delivered }),
     ).toBe('worktree kept: outside this copy');
+  });
+
+  test('a copy commits and unapplies nothing outside it, and undoes no commit there', async () => {
+    const f = fixture();
+    put(f.integrated('one'), 'added.txt', 'one\n');
+    await f.apply('one');
+    const refs = applyRefs(f.repo);
+    const carnet = f.store.workspace('shop');
+    const head = git(f.repo, 'rev-parse', 'HEAD');
+    asCopy(f);
+
+    await expect(f.engine.commit(APPLY_SESSION)).rejects.toEqual(refusal);
+    await expect(f.engine.commit(APPLY_SESSION, { byHand: true })).rejects.toEqual(refusal);
+    expect(await f.engine.unapply(APPLY_SESSION, 'one')).toMatchObject({ done: false });
+
+    // The lock of a commit under way when the data was copied.
+    carnet.applies.lock({ repos: [f.repo], operation: 'commit' });
+    const ids = [carnet.applies.repo(f.repo).stack[0]!.id];
+    const plan = { head: head.trim(), ref: 'refs/heads/main', tag: 'cut', stashes: [] };
+    carnet.applies.markWriting(f.repo, { ...plan, phase: 'committing', ids });
+    git(f.repo, 'commit', '-q', '--allow-empty', '-m', 'made');
+    const reflog = join(f.repo, '.git/logs/refs/heads/main');
+    writeFileSync(
+      reflog,
+      readFileSync(reflog, 'utf8').replace('commit: made', 'rucher-commit cut: made'),
+    );
+    const made = git(f.repo, 'rev-parse', 'HEAD');
+    await f.engine.recover();
+
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(made);
+    expect(applyRefs(f.repo)).toEqual(refs);
+    expect(carnet.applies.locks()).toHaveLength(1);
   });
 });

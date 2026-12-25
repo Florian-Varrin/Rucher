@@ -1,5 +1,5 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import type { KindDefinition } from '@rucher/protocol';
+import type { DeliverInput, KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 
 export interface WorkspaceInput {
@@ -7,6 +7,8 @@ export interface WorkspaceInput {
   kind: string;
   base?: string | undefined;
   repo?: string | undefined;
+  // What the launch says of how far the space goes.
+  deliver?: DeliverInput | undefined;
 }
 
 export interface ProvidedWorkspace {
@@ -27,6 +29,8 @@ export interface WorkspaceProvider {
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
   // Whether the agent leaves its isolated space as it found it; false when that cannot be told.
   unchanged(agent: Agent): boolean;
+  // Whether publishing the agent's space would publish work the user has not committed.
+  unpublishable(agent: Agent): boolean;
   // Takes back the isolated space of an agent closed on its committed work: what it did, if anything.
   release(carnet: Carnet, agent: Agent): string | undefined;
 }

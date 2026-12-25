@@ -11,8 +11,31 @@ import { type ConfigLevels, kindBases, resolveDeliver } from '@rucher/config';
 import type { Delivery } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { configLevels } from '../config.ts';
-import { currentBranch, mainBranch } from './git-branches.ts';
+import { currentBranch, holdsSnapshot, mainBranch } from './git-branches.ts';
 import { branchPrefix } from './worktree-name.ts';
+
+/** How far the worktree of an agent of this kind goes. */
+export function resolveFor(
+  carnet: Carnet,
+  kindDef: KindDefinition,
+  launch: DeliverInput | undefined,
+): Deliver {
+  const resolve = (config?: Omit<ConfigLevels, 'session'>) =>
+    resolveDeliver({
+      kind: kindDef.name,
+      bases: kindBases(carnet.kinds(), kindDef.name),
+      kindDefault: kindDef.deliver,
+      launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
+      config,
+    }).value;
+  try {
+    return resolve(configLevels(carnet.env, carnet.workspace));
+  } catch (error) {
+    // A broken config file never stops a fork from starting: the kind's deliver holds.
+    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+    return resolve();
+  }
+}
 
 /** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
 export function withDeliver(
@@ -22,7 +45,7 @@ export function withDeliver(
   worktree: string | undefined,
   launch: DeliverInput | undefined,
 ): KindDefinition {
-  const { deliver: kindDefault, ...rest } = kindDef;
+  const { deliver: _, ...rest } = kindDef;
   if (!worktree) {
     if (launch) {
       throw new RucherError(
@@ -32,26 +55,17 @@ export function withDeliver(
     }
     return rest;
   }
-  const resolve = (config?: Omit<ConfigLevels, 'session'>) =>
-    resolveDeliver({
-      kind: kindDef.name,
-      bases: kindBases(carnet.kinds(), kindDef.name),
-      kindDefault,
-      launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
-      config,
-    }).value;
-  let value: Deliver;
-  try {
-    value = resolve(configLevels(carnet.env, carnet.workspace));
-  } catch (error) {
-    // A broken config file never stops a fork from starting: the kind's deliver holds.
-    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
-    value = resolve();
-  }
+  const value = resolveFor(carnet, kindDef, launch);
   if (value.target === 'task') {
     throw new RucherError(
       'DELIVER_UNAVAILABLE',
       `deliver ${deliverText(value)} for ${name}: target task needs the Rucher server's integration worktree; pass deliver with target main or own`,
+    );
+  }
+  if (value.target === 'own' && holdsSnapshot(worktree)) {
+    throw new RucherError(
+      'DELIVER_UNAVAILABLE',
+      `deliver ${deliverText(value)} for ${name}: its worktree starts from your uncommitted work, which its branch would publish; deliver it to main, or launch a new agent`,
     );
   }
   const base = value.target === 'own' ? mainBranch(worktree) : undefined;
@@ -77,6 +91,8 @@ export function delivery(carnet: Carnet, agent: Agent): Delivery | undefined {
   if (!branch) problem = `no branch could be read in ${agent.isolatedSpace}`;
   else if (!branch.startsWith(prefix)) {
     problem = `its branch ${branch} is outside ${prefix}, where Rucher keeps its branches`;
+  } else if (holdsSnapshot(agent.isolatedSpace)) {
+    problem = `its branch ${branch} holds your uncommitted work: do not push it`;
   } else if (!base) problem = 'the main checkout is on no branch, so the PR has no base';
   else if (branch === base) problem = `its branch ${branch} is the main checkout's`;
   return { ...result, branch, base, problem };

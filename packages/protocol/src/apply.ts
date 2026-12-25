@@ -97,6 +97,8 @@ export const ApplyCommitParamsSchema = z.object({
   session,
   agents: z.array(agent).min(1).optional(),
   message: z.string().min(1).optional(),
+  // The user committed them already: they only leave the stack.
+  byHand: z.boolean().optional(),
 });
 export const ApplyCommitResultSchema = z.object({ entries: z.array(ApplyEntrySchema) });
 

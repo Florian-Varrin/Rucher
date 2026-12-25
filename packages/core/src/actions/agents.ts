@@ -402,6 +402,12 @@ function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr')
       `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no changes'}: ${step} is a step of a pr on its own branch`,
     );
   }
+  if (WORKSPACE_PROVIDER.unpublishable(agent)) {
+    throw new RucherError(
+      'DELIVER_INVALID',
+      `${agent.name}'s branch holds your uncommitted work: ${step} would publish it`,
+    );
+  }
   const before = PULL_REQUEST_BEFORE[step];
   if (!carnet.events.hasAgentEvent(agent.id, before)) {
     throw new RucherError(

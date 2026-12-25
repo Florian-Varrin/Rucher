@@ -6,6 +6,7 @@ import {
   readBytes,
   rm,
   runAsync,
+  runCommand,
   temporaryFolder,
 } from '@rucher/system';
 import { ApplyRefusal, ApplyUntouched } from '../apply-provider.ts';
@@ -66,20 +67,89 @@ const SETTINGS = [
   'merge.renormalize=false',
 ];
 
-function gitEnv(env: NodeJS.ProcessEnv, index?: string): NodeJS.ProcessEnv {
+const SAID_LINES = 40;
+
+export const SNAPSHOT_EMAIL = 'rucher@localhost';
+
+function withoutRedirects(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = { ...env };
   for (const name of REDIRECTS) delete clean[name];
+  return clean;
+}
+
+function gitEnv(env: NodeJS.ProcessEnv, index?: string): NodeJS.ProcessEnv {
   return {
-    ...clean,
+    ...withoutRedirects(env),
     LC_ALL: 'C',
     GIT_TERMINAL_PROMPT: '0',
     // These commits are never the user's, and must not depend on their identity.
     GIT_AUTHOR_NAME: 'Rucher',
-    GIT_AUTHOR_EMAIL: 'rucher@localhost',
+    GIT_AUTHOR_EMAIL: SNAPSHOT_EMAIL,
     GIT_COMMITTER_NAME: 'Rucher',
-    GIT_COMMITTER_EMAIL: 'rucher@localhost',
+    GIT_COMMITTER_EMAIL: SNAPSHOT_EMAIL,
     ...(index ? { GIT_INDEX_FILE: index } : {}),
   };
+}
+
+const settingArgs = (settings: readonly string[]) => settings.flatMap((setting) => ['-c', setting]);
+
+// `like` is any object name of the repo, which gives the length of the null one.
+function indexInfo(
+  entries: readonly { path: string; entry: Entry | undefined }[],
+  like: string,
+): string {
+  // Removals first, so a file can take the place of a folder.
+  return [...entries]
+    .sort((a, b) => Number(!!a.entry) - Number(!!b.entry))
+    .map(({ path, entry }) => {
+      const what = entry ? `${entry.mode} ${entry.oid}` : `0 ${'0'.repeat(like.length)}`;
+      return `${what}\t${path}\0`;
+    })
+    .join('');
+}
+
+/**
+ * `Git.snapshot` for a caller that cannot wait, and HEAD itself when nothing differs from it.
+ */
+export function integratedCommit(repo: string, env: NodeJS.ProcessEnv): string {
+  const folder = temporaryFolder('rucher-index-');
+  const index = join(folder, 'index');
+  const run = (args: readonly string[], input?: string, to = index) => {
+    const result = runCommand('git', [...settingArgs(SETTINGS), ...args], {
+      cwd: repo,
+      env: gitEnv(env, to || undefined),
+      input,
+    });
+    if (result.status === 0) return result.stdout;
+    const reason = result.stderr.trim() || result.error?.message || `exit ${result.status}`;
+    throw new ApplyRefusal([`git ${args[0]} failed in ${repo}`, ...linesOf(reason)]);
+  };
+  const names = (args: readonly string[]) => run(args).split('\0').filter(Boolean);
+  try {
+    const where = ['rev-parse', '--path-format=absolute', '--git-path', 'index'];
+    // Asked with the private index set, git would name that one.
+    const real = run(where, undefined, '').trim();
+    if (exists(real)) copyKeepingTime(real, index);
+    if (names(['ls-files', '-u', '-z']).length) {
+      throw new ApplyRefusal([`${repo} has unmerged files: resolve them first`]);
+    }
+    const marked = names(['ls-files', '-v', '-z'])
+      .filter((line) => !line.startsWith('H '))
+      .map((line) => `${line.slice(2)}\0`)
+      .join('');
+    if (marked) {
+      for (const flag of ['--no-assume-unchanged', '--no-skip-worktree']) {
+        run(['update-index', flag, '-z', '--stdin'], marked);
+      }
+    }
+    run(['add', '-A', '.']);
+    const tree = run(['write-tree']).trim();
+    const head = run(['rev-parse', '--verify', 'HEAD^{commit}']).trim();
+    if (run(['rev-parse', `${head}^{tree}`]).trim() === tree) return head;
+    return run(['commit-tree', tree, '-p', head, '-m', 'rucher snapshot']).trim();
+  } finally {
+    rm(folder, { recursive: true, force: true });
+  }
 }
 
 export const linesOf = (text: string) =>
@@ -116,11 +186,11 @@ export class Git {
 
   async run(args: readonly string[], options: RunInput = {}) {
     const overrides = args[0] === 'config' ? [] : await this.driverOverrides();
-    const result = await runAsync(
-      'git',
-      [...[...SETTINGS, ...overrides].flatMap((setting) => ['-c', setting]), ...args],
-      { cwd: this.path, env: gitEnv(this.env, options.index), input: options.input },
-    );
+    const result = await runAsync('git', [...settingArgs([...SETTINGS, ...overrides]), ...args], {
+      cwd: this.path,
+      env: gitEnv(this.env, options.index),
+      input: options.input,
+    });
     if (result.status === 0 || options.accept?.includes(result.status!)) return result;
     const said = linesOf(result.stderr.toString('utf8'));
     const reason = said.length ? said : [result.error?.message ?? `exit ${result.status}`];
@@ -173,13 +243,13 @@ export class Git {
   }
 
   // `use` gets a private copy of the index, which the user's own stays apart from.
-  private async withIndex<T>(use: (index: string) => Promise<T>): Promise<T> {
+  private async withIndex<T>(use: (index: string, folder: string) => Promise<T>): Promise<T> {
     const folder = temporaryFolder('rucher-index-');
     try {
       const index = join(folder, 'index');
       const real = await this.text(['rev-parse', '--path-format=absolute', '--git-path', 'index']);
       if (exists(real)) copyKeepingTime(real, index);
-      return await use(index);
+      return await use(index, folder);
     } finally {
       rm(folder, { recursive: true, force: true });
     }
@@ -219,15 +289,100 @@ export class Git {
   treeWith(commit: string, entries: readonly { path: string; entry: Entry | undefined }[]) {
     return this.withIndex(async (index) => {
       await this.run(['read-tree', commit], { index });
-      const line = ({ path, entry }: (typeof entries)[number]) =>
-        `${entry ? `${entry.mode} ${entry.oid}` : `0 ${'0'.repeat(commit.length)}`}\t${path}\0`;
-      // Removals first, so a file can take the place of a folder.
-      const input = [...entries]
-        .sort((a, b) => Number(!!a.entry) - Number(!!b.entry))
-        .map(line)
-        .join('');
+      const input = indexInfo(entries, commit);
       await this.run(['update-index', '-z', '--index-info'], { index, input });
       return this.text(['write-tree'], { index });
+    });
+  }
+
+  /** The tree of what is staged. */
+  indexTree(): Promise<string> {
+    return this.withIndex((index) => this.text(['write-tree'], { index }));
+  }
+
+  /** Sets these files in the user's own index. */
+  async stage(entries: readonly { path: string; entry: Entry | undefined }[]): Promise<void> {
+    if (!entries.length) return;
+    const zero = await this.text(['rev-parse', 'HEAD']);
+    await this.run(['update-index', '-z', '--index-info'], { input: indexInfo(entries, zero) });
+  }
+
+  async indexLocked(): Promise<void> {
+    const path = await this.text([
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'index.lock',
+    ]);
+    if (!exists(path)) return;
+    throw new ApplyRefusal([`${this.path} is being used by another git command (${path})`]);
+  }
+
+  /**
+   * Commits `commit`'s tree on HEAD as the user would: their identity, hooks and settings, with
+   * the reflog entry starting with `action`. Their index is not touched. Throws what git and the
+   * hooks said. It is never killed: hooks may hold the user's unstaged edits aside meanwhile.
+   */
+  commitAsUser(
+    commit: string,
+    message: string,
+    action: string,
+    started: (processId: number) => void,
+  ): Promise<void> {
+    return this.withIndex(async (index, folder) => {
+      await this.run(['read-tree', '--reset', commit], { index });
+      const result = await runAsync(
+        'git',
+        ['-c', 'core.logAllRefUpdates=true', 'commit', '-q', '-F', '-'],
+        {
+          cwd: this.path,
+          env: {
+            ...withoutRedirects(this.env),
+            GIT_INDEX_FILE: index,
+            GIT_REFLOG_ACTION: action,
+            GIT_TERMINAL_PROMPT: '0',
+          },
+          input: message,
+          detached: true,
+          started,
+          output: join(folder, 'said'),
+          keep: 16_000,
+        },
+      );
+      if (result.status === 0) return;
+      const said = linesOf(result.stdout.toString('utf8')).slice(-SAID_LINES);
+      const how = result.error?.message ?? `git commit failed with ${result.status ?? 'a signal'}`;
+      throw new ApplyRefusal([`${this.path} refused the commit: ${how}`, ...said]);
+    });
+  }
+
+  /** The branch HEAD is on, as a full ref name; `HEAD` itself when detached. */
+  async headRef(): Promise<string> {
+    const said = await this.text(['symbolic-ref', '-q', 'HEAD'], { accept: [1] });
+    return said || 'HEAD';
+  }
+
+  /** Whether `commit` is `of` or one of its ancestors. */
+  async isAncestor(commit: string, of: string): Promise<boolean> {
+    const result = await this.run(['merge-base', '--is-ancestor', commit, of], { accept: [1] });
+    return result.status === 0;
+  }
+
+  async onRemote(commit: string): Promise<boolean> {
+    const found = await this.text(['for-each-ref', '--contains', commit, 'refs/remotes']);
+    return found !== '';
+  }
+
+  async stashes(): Promise<string[]> {
+    return linesOf(await this.text(['stash', 'list', '--format=%H %gs']));
+  }
+
+  /** The reflog entries of a ref, newest first. */
+  async reflog(ref: string): Promise<{ commit: string; subject: string }[]> {
+    const said = await this.text(['log', '-g', '-n', '1000', '--format=%H%x09%gs', ref, '--']);
+    return linesOf(said).map((line) => {
+      const tab = line.indexOf('\t');
+      return { commit: line.slice(0, tab), subject: line.slice(tab + 1) };
     });
   }
 

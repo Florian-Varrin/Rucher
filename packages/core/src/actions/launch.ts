@@ -215,7 +215,13 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   const server = runsAgents(carnet, session);
   let made: ProvidedWorkspace | undefined;
   if (named.isolated === undefined && WORKSPACE_PROVIDER.needed(definition)) {
-    const place = { name: named.name, kind, base: named.baseCommit, repo: named.repo };
+    const place = {
+      name: named.name,
+      kind,
+      base: named.baseCommit,
+      repo: named.repo,
+      deliver: named.deliver,
+    };
     if (!server) {
       throw new RucherError(
         'ISOLATION_REQUIRED',
@@ -538,6 +544,7 @@ export function promote(
           kind: definition!.name,
           base: input.baseCommit,
           repo: input.repo,
+          deliver: input.deliver,
         })
       : undefined;
   return withWorkspace(made, () => {

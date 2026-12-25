@@ -55,6 +55,7 @@ import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
 import {
+  agentApplies,
   applyAgentId,
   applyLocks,
   applyProviderData,
@@ -556,6 +557,29 @@ export class Carnet {
     settleRevert: (...args: Rest<typeof settleRevert>) =>
       this.write(() => settleRevert(this.ctx, ...args)),
     move: (...args: Rest<typeof moveApply>) => this.write(() => moveApply(this.ctx, ...args)),
+    ofAgent: (agentId: number) => agentApplies(this.ctx, agentId),
+    /**
+     * Takes an applied entry off the stack once its revert is written, in one go: its agent has
+     * changes to apply again, and the repos stay locked until what is kept there is dropped.
+     */
+    unapplied: (
+      id: number,
+      repos: readonly { repo: string; providerData: ProviderData; revert: ProviderData }[],
+    ) =>
+      this.write(() => {
+        settleRevert(this.ctx, id, repos);
+        moveApply(this.ctx, id, 'unapplied');
+        const agent = getAgentById(this.ctx, applyAgentId(this.ctx, id)!);
+        if (agent?.status === 'test' && !agent.pendingStatus) {
+          this.agents.update(agent.session, agent.name, { status: 'apply', note: 'unapplied' });
+        }
+        const names = repos.map(({ repo }) => repo);
+        if (!names.length) return;
+        takeApplyLock(this.ctx, { repos: names, operation: 'unapply', applyId: id });
+        for (const { repo, revert } of repos) {
+          markApplyWriting(this.ctx, repo, { ...revert, phase: 'done' });
+        }
+      }),
   };
 
   readonly plans = {
