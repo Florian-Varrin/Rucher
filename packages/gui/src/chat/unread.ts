@@ -188,18 +188,15 @@ export function createUnread(options: UnreadOptions) {
 export interface UnreadView extends UnreadOptions {
   scroller: Ref<HTMLElement | null>;
   rows: () => HTMLElement[];
+  markerElement: () => HTMLElement | null;
   covered: () => boolean;
 }
 
 export function useUnread(options: UnreadView) {
   const unread = createUnread(options);
 
-  function markerElement(): HTMLElement | null {
-    return options.scroller.value?.querySelector<HTMLElement>('.new-marker') ?? null;
-  }
-
   function markerSight(view: DOMRect): Sight['marker'] {
-    const line = markerElement()?.getBoundingClientRect();
+    const line = options.markerElement()?.getBoundingClientRect();
     if (!line) return null;
     if (line.bottom < view.top) return 'above';
     return line.top > view.bottom ? 'below' : 'inside';
@@ -244,6 +241,5 @@ export function useUnread(options: UnreadView) {
     fading: unread.fading,
     above: unread.above,
     look,
-    markerElement,
   };
 }

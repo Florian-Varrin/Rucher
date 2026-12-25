@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vue';
+import {
+  type ComponentPublicInstance,
+  computed,
+  inject,
+  nextTick,
+  onUnmounted,
+  provide,
+  ref,
+  watch,
+} from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
@@ -21,6 +30,7 @@ import {
 import { type Chat, threadKey } from './store.ts';
 import {
   duration,
+  keepRows,
   openCalls,
   type Received,
   receivedOf,
@@ -55,11 +65,13 @@ const interactive = computed(() => props.interactive);
 const permissions = computed(() => props.permissions);
 const mode = computed(() => thread.value?.mode ?? 'messages');
 // A read-only transcript has no stream toggle: it shows every line it holds.
-const items = computed<ViewItem[]>(() => {
+const items = computed<ViewItem[]>((before) => {
   if (!thread.value) return [];
-  return interactive.value || thread.value.mode === 'full'
-    ? workItems(thread.value.items)
-    : visibleItems(thread.value);
+  const rows =
+    interactive.value || thread.value.mode === 'full'
+      ? workItems(thread.value.items)
+      : visibleItems(thread.value);
+  return keepRows(rows, before);
 });
 function waitingOn(tool: ToolCall): PendingPermission | undefined {
   return permissions.value.find((permission) => permission.toolCallId === tool.id);
@@ -92,9 +104,14 @@ const received = (line: { id: string; received?: Received | undefined }) =>
 const activity = computed(() =>
   activityLine(thread.value, props.running, permissions.value[0], props.compacting),
 );
-const workRow = computed(() =>
-  workingRow(props.running, permissions.value[0], props.compacting, thread.value),
-);
+const workRow = computed<ReturnType<typeof workingRow>>((before) => {
+  const next = workingRow(props.running, permissions.value[0], props.compacting, thread.value);
+  const same =
+    next?.text === before?.text &&
+    next?.since === before?.since &&
+    next?.waiting === before?.waiting;
+  return before && next && same ? before : next;
+});
 provide(
   SAID_BELOW,
   () => props.served && props.running && permissions.value.length === 0 && !props.compacting,
@@ -120,6 +137,12 @@ const elapsed = computed(() => {
   return seconds < TIMED_FROM ? null : duration(seconds);
 });
 const scroller = ref<HTMLElement | null>(null);
+let drawnMarker: HTMLElement | null = null;
+// A separator that moves may be drawn before the old one goes: its removal is not told apart.
+function keepMarker(drawn: unknown): void {
+  if (drawn) drawnMarker = (drawn as ComponentPublicInstance).$el;
+}
+const markerElement = () => (drawnMarker?.isConnected ? drawnMarker : null);
 const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
@@ -146,6 +169,7 @@ const unread = useUnread({
   thread: () => thread.value,
   items: () => items.value,
   scroller,
+  markerElement,
   rows,
   covered: () => !!windows && (windows.other() || (!props.agent && windows.modal())),
 });
@@ -174,7 +198,7 @@ function toMarker(): void {
   }
   seeking = false;
   const element = scroller.value;
-  const line = unread.markerElement();
+  const line = markerElement();
   if (!element || !line) return;
   const offset = line.getBoundingClientRect().top - element.getBoundingClientRect().top;
   element.scrollTop += offset - MARKER_MARGIN;
@@ -332,12 +356,16 @@ onUnmounted(() => {
   paging?.disconnect();
 });
 
+// Text that grows is followed by the size observer, once it is laid out.
 watch(
-  () => [
-    items.value.length,
-    items.value.at(-1),
-    activity.value,
-    JSON.stringify(items.value.at(-1)),
+  [
+    () => items.value.length,
+    () => items.value.at(-1),
+    () => {
+      const last = items.value.at(-1);
+      return last && 'at' in last ? last.at : undefined;
+    },
+    activity,
   ],
   async () => {
     const follows = follow.follows();
@@ -386,7 +414,7 @@ defineExpose({ followBottom: () => follow.reset() });
     </li>
     <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
     <template v-for="item in items" :key="item.id">
-      <NewMarker v-if="marker?.id === item.id" :fading="fading" />
+      <NewMarker v-if="marker?.id === item.id" :ref="keepMarker" :fading="fading" />
       <ThreadItem :item="item" :waiting="waitingOn" :cut="cut" :received-of="received" />
     </template>
     <li

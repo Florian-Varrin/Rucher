@@ -198,6 +198,23 @@ export function markdownBlocks(source: string): Block[] {
   return blocks;
 }
 
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => same(a[key as keyof typeof a], b[key as keyof typeof b]))
+  );
+}
+
+// A text that grows changes its last block or two: the others keep their object.
+export function keepBlocks(blocks: Block[], before: readonly Block[] | undefined): Block[] {
+  return before
+    ? blocks.map((block, index) => (same(block, before[index]) ? before[index]! : block))
+    : blocks;
+}
+
 type Stars = '*' | '**' | '***';
 
 interface Opener {

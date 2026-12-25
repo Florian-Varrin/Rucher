@@ -78,7 +78,7 @@ async function pane(agent: boolean) {
   };
   await wait(0);
   const shown = () => host.querySelector('[data-testid="new-marker"]') !== null;
-  return { modal, other, wait, shown };
+  return { modal, other, wait, shown, thread, host };
 }
 
 test('a window over the thread holds the delay, closing it starts it from zero', async () => {
@@ -103,6 +103,28 @@ test("an agent's thread is not covered by the window it is read in, only by anot
   await view.wait(FADE_AFTER_MS * 10);
   expect(view.shown()).toBe(true);
   view.other.value = false;
+  await view.wait(FADE_AFTER_MS + FADE_MS);
+  expect(view.shown()).toBe(false);
+});
+
+test('a separator that moves back to an earlier line is still seen, and fades', async () => {
+  const view = await pane(false);
+  const earlier = { kind: 'message' as const, id: 'e', role: 'assistant' as const };
+  view.thread.items.splice(1, 0, {
+    ...earlier,
+    text: 'earlier',
+    streaming: false,
+    reasoning: null,
+  });
+  await view.wait(1000);
+  const bars = () => [...view.host.querySelectorAll('[data-testid="new-marker"]')];
+  const below = () => bars()[0]!.nextElementSibling!.textContent;
+  expect(below()).toContain('reply 2');
+  // Its row is already there: the new separator is drawn before the old one goes.
+  Object.assign(view.thread.items[1]!, { at: new Date(Date.parse(at(1)) + 1000).toISOString() });
+  await view.wait(0);
+  expect(bars()).toHaveLength(1);
+  expect(below()).toContain('earlier');
   await view.wait(FADE_AFTER_MS + FADE_MS);
   expect(view.shown()).toBe(false);
 });

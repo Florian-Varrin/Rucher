@@ -14,7 +14,7 @@ import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { workItems } from '../chat/thread.ts';
+import { keepRows, type ViewItem, workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
@@ -90,7 +90,9 @@ const target = computed(() =>
     : null,
 );
 const thread = computed(() => (target.value ? props.chat.thread(target.value) : null));
-const messages = computed(() => (thread.value ? workItems(thread.value.items) : []));
+const messages = computed<ViewItem[]>((before) =>
+  keepRows(thread.value ? workItems(thread.value.items) : [], before),
+);
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => root.value);
 watch(

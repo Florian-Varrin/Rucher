@@ -53,6 +53,10 @@ export const CHECK_WAIT_MS = 60_000;
 // A runner that starts records its message some time after it took it.
 export const CHECK_READS = 4;
 export const CHECK_RETRY_MS = 1000;
+// Pieces wait for the next frame, or this long when none comes.
+export const HELD_MS = 100;
+
+type Delta = Extract<ChatEvent, { type: 'delta' }>;
 
 // A discussion thread is the chat of the agent about one item, apart from its own conversation.
 export interface ThreadTarget extends Target {
@@ -200,9 +204,53 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   // By message id: the line a thread keeps of a message sent to another.
   const pictureTraces = new Map<string, { from: ThreadTarget; id: string; to: string }>();
 
+  // By threadKey: the pieces received and not applied yet.
+  const held = new Map<string, Delta[]>();
+  let scheduled: { frame: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+  // Whatever else changes a thread applies its pieces first, so that nothing passes them.
+  function settle(key: string): void {
+    const events = held.get(key);
+    if (!events) return;
+    held.delete(key);
+    for (const event of events) applyEvent(threads[key]!, event);
+  }
+
+  function settleAll(): void {
+    if (scheduled) {
+      cancelAnimationFrame(scheduled.frame);
+      clearTimeout(scheduled.timer);
+      scheduled = undefined;
+    }
+    for (const key of held.keys()) settle(key);
+  }
+
+  function hold(key: string, event: Delta): void {
+    const events = held.get(key) ?? [];
+    held.set(key, events);
+    const last = events.at(-1);
+    if (last?.messageId === event.messageId) last.text += event.text;
+    else events.push({ ...event });
+    scheduled ??= {
+      frame: requestAnimationFrame(settleAll),
+      timer: setTimeout(settleAll, HELD_MS),
+    };
+  }
+
+  // A hidden window gets no frame.
+  const framed = () =>
+    typeof requestAnimationFrame === 'function' && document.visibilityState === 'visible';
+
+  // What the reader leaves behind, and finds again, is what had arrived.
+  globalThis.window?.addEventListener('blur', settleAll);
+  globalThis.window?.addEventListener('focus', settleAll);
+  globalThis.document?.addEventListener('visibilitychange', settleAll);
+
   function thread(target: ThreadTarget): Thread {
-    threads[threadKey(target)] ??= newThread('full');
-    return threads[threadKey(target)]!;
+    const key = threadKey(target);
+    threads[key] ??= newThread('full');
+    settle(key);
+    return threads[key]!;
   }
 
   function feed(
@@ -212,6 +260,12 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     discussion?: number,
   ): void {
     const target = { session, agent: agent ?? null, thread: discussion };
+    if (event.type === 'delta' && framed()) {
+      const key = threadKey(target);
+      threads[key] ??= newThread('full');
+      hold(key, event);
+      return;
+    }
     const shown = thread(target);
     const at = new Date().toISOString();
     // A message can go ahead of those already waiting, which its event does not say.
@@ -454,6 +508,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
               break;
             }
             if (current.newest !== after || current.history !== 'loaded') continue;
+            settle(key);
             if (page.restarted) restartThread(current, page);
             else if (follows) appendHistory(current, page);
             else appendHistoryEvents(current, page);
@@ -474,6 +529,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
 
   function resetThreads(): void {
     traces.length = 0;
+    settleAll();
     for (const each of Object.values(threads)) {
       endTurn(each);
       forgetLive(each);
@@ -489,7 +545,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     if (!used || current.history !== 'none') return;
     current.history = 'loading';
     try {
-      loadHistory(current, await load(used, target, { limit: HISTORY_CHUNK }));
+      const page = await load(used, target, { limit: HISTORY_CHUNK });
+      settle(threadKey(target));
+      loadHistory(current, page);
     } catch (error) {
       current.history = 'none';
       if (client !== used) {
@@ -630,6 +688,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const page = await load(used, target, { limit, before });
         if (current.history === 'loaded' && current.oldest === before) {
           beforeApply?.();
+          settle(key);
           if (page.restarted) restartThread(current, page);
           else prependHistory(current, page);
         }

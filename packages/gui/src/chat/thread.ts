@@ -921,6 +921,27 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
   return view;
 }
 
+const sameList = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((each, index) => each === b[index]);
+
+// Rows that did not change keep their object, and so does a list where none did: what draws them
+// is left alone.
+export function keepRows(rows: ViewItem[], before: ViewItem[] | undefined): ViewItem[] {
+  if (!before) return rows;
+  const works = new Map(before.flatMap((row) => (row.kind === 'work' ? [[row.id, row]] : [])));
+  const kept = rows.map((row) => {
+    if (row.kind !== 'work') return row;
+    const old = works.get(row.id);
+    return old &&
+      sameList(old.thoughts, row.thoughts) &&
+      sameList(old.refs, row.refs) &&
+      sameList(old.tools, row.tools)
+      ? old
+      : row;
+  });
+  return sameList(kept, before) ? before : kept;
+}
+
 export function runningCalls(thread: Thread): ToolCall[] {
   return latestCalls(thread).filter((call) => call.status === 'started' && !call.cut);
 }
