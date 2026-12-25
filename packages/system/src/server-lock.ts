@@ -10,6 +10,8 @@ export interface ServerLock {
   pidStart: string;
   // Held by an update, so that no server starts while the files are replaced.
   updating?: boolean;
+  // The Carnet schema the holder was built for.
+  schema?: number;
 }
 
 export function serverLockPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -24,7 +26,12 @@ function readLock(path: string): ServerLock | undefined {
   try {
     const lock = JSON.parse(readFileSync(path, 'utf8')) as Partial<ServerLock>;
     return Number.isInteger(lock.pid) && typeof lock.pidStart === 'string'
-      ? { pid: lock.pid!, pidStart: lock.pidStart, ...(lock.updating ? { updating: true } : {}) }
+      ? {
+          pid: lock.pid!,
+          pidStart: lock.pidStart,
+          ...(lock.updating ? { updating: true } : {}),
+          ...(Number.isInteger(lock.schema) ? { schema: lock.schema! } : {}),
+        }
       : undefined;
   } catch {
     return undefined;
@@ -51,7 +58,7 @@ function errorCode(error: unknown): string | undefined {
 // clearing by rename() keep every step atomic, so two takers of a stale lock never both win.
 export function takeServerLock(
   env: NodeJS.ProcessEnv = process.env,
-  options: { updating?: boolean } = {},
+  options: { updating?: boolean; schema?: number } = {},
 ): LockAttempt {
   const path = serverLockPath(env);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -59,6 +66,7 @@ export function takeServerLock(
     pid: process.pid,
     pidStart: processStart(process.pid) ?? '',
     ...(options.updating ? { updating: true } : {}),
+    ...(options.schema === undefined ? {} : { schema: options.schema }),
   };
   const unique = () => `${path}.${process.pid}.${randomBytes(6).toString('hex')}`;
   const draft = unique();

@@ -95,7 +95,16 @@ If an install fails halfway, it says what is installed and what is not, keeps th
 
 The desktop app runs the same command from its "Update" button, shown when the installed CLI is older than the app: it says what would change first, asks before stopping what is at work, and offers to restart once the app itself was replaced. Closing the app does not stop the update. It can be cancelled there until an install begins.
 
-A CLI older than this command has no `rucher update`: update it once with `npm install -g @rucher/cli@<version>`.
+A CLI older than this command has no `rucher update`: [update it once by hand](#updating-by-hand).
+
+### Updating by hand
+
+The server must be stopped while the files are replaced: a new version refuses to migrate the database under an older server still running (`CARNET_REFUSED`). Let the agents at work finish and answer the pending permission questions first: stopping the server cuts a turn and loses them.
+
+1. Close the desktop app, which would start the old server again, and quit your terminal Claude Code sessions, whose hooks call `rucher`.
+2. Run `rucher server stop --force`, then `rucher server status` until it says `not running`. If the server still does not answer after a minute, it is stuck: end it with `kill -9 <pid>`, the pid `rucher server status` gives (in `server.lock` with an older CLI, see [files and environment](files-and-env.md)).
+3. Install the CLI, `npm install -g @rucher/cli@<version>`, then the app's `.deb` if you use the [desktop app](../getting-started.md#desktop-app-beta).
+4. Open the app and reopen your sessions with `rucher resume`.
 
 ### `--json`
 

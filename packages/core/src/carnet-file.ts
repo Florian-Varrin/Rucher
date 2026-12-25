@@ -1,5 +1,11 @@
 import { RucherError } from '@rucher/protocol';
-import { MEMORY_DB, openDatabase, refuseOutsideTests, schemaVersion } from '@rucher/carnet';
+import {
+  MEMORY_DB,
+  migrations as schemaMigrations,
+  openDatabase,
+  refuseOutsideTests,
+  schemaVersion,
+} from '@rucher/carnet';
 import {
   backupFolder,
   backupsDirectory,
@@ -12,6 +18,7 @@ import {
   realPath,
   removeEmptyFolder,
   removeFile,
+  runningServer,
   writeFile,
 } from '@rucher/system';
 import { basename, dirname, join } from 'node:path';
@@ -26,6 +33,7 @@ const COPY = 'carnet.db';
 const MARKER = 'made-for-migration.json';
 const COPY_FOLDER = /^\d{8}T\d{6}Z-migration-v\d+-v\d+-\d+$/;
 const KEPT_MIGRATIONS = 5;
+export const CARNET_SCHEMA_VERSION = schemaMigrations.length;
 
 interface Mark {
   madeBy: 'rucher';
@@ -61,6 +69,18 @@ function refuseUnpublished(path: string, from: number, to: number, env: NodeJS.P
     'CARNET_REFUSED',
     `This rucher is an unpublished build: it refused to migrate your real Carnet database ${path} from v${from} to v${to}, which the installed rucher could no longer open.`,
     'Run it on a test home instead: RUCHER_HOME=$(mktemp -d) rucher ...',
+  );
+}
+
+// A server built for an older schema breaks once its database is migrated.
+function refuseUnderOlderServer(to: number, env: NodeJS.ProcessEnv): void {
+  const server = runningServer(env);
+  if (!server || server.updating || server.pid === process.pid) return;
+  if (server.schema !== undefined && server.schema >= to) return;
+  // In the message, not in a hint: hooks and MCP results only show the message.
+  throw new RucherError(
+    'CARNET_REFUSED',
+    `An older Rucher server is still running (pid ${server.pid}), so the Carnet database was left untouched. Run \`rucher server stop --force\` (it closes the open sessions, \`rucher resume\` reopens them), then try again once \`rucher server status\` says \`not running\`.`,
   );
 }
 
@@ -127,7 +147,6 @@ function ourMark(folder: string): Mark | undefined {
 }
 
 interface Migration {
-  from: number;
   to: number;
   at: string;
   done: string;
@@ -135,14 +154,14 @@ interface Migration {
 }
 
 // Processes migrating at once each copy before one of them migrates and are done after it, so
-// their spans overlap.
+// their spans overlap. One starting between two steps copies from a later version.
 function migrations(copies: { folder: string; mark: Mark }[]): Migration[] {
   const found: Migration[] = [];
   for (const { folder, mark } of copies.sort((a, b) => a.mark.at.localeCompare(b.mark.at))) {
-    const { from, to, at, done } = mark;
-    const same = found.find((m) => m.from === from && m.to === to && at <= m.done);
+    const { to, at, done } = mark;
+    const same = found.find((m) => m.to === to && at <= m.done);
     if (!same) {
-      found.push({ from, to, at, done, folders: [folder] });
+      found.push({ to, at, done, folders: [folder] });
       continue;
     }
     same.folders.push(folder);
@@ -209,7 +228,9 @@ export function openCarnetFile(
   const db = openDatabase(path, {
     beforeMigration: (db, from, to) => {
       if (!published && isReal(path)) refuseUnpublished(path, from, to, env);
-      if (from > 0) copy = copyBefore(db, path, from, to, env);
+      if (from === 0) return;
+      refuseUnderOlderServer(to, env);
+      copy = copyBefore(db, path, from, to, env);
     },
   });
   if (copy) afterMigration(copy, env);

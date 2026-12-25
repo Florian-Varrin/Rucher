@@ -6,7 +6,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 - **CHECK constraints need a rebuild.** `agents.status`, `agents.context` and `review_findings.severity` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value there needs a table-rebuild migration. Kinds, finding decisions and event types are checked in code only.
 - **Several sessions migrate at once** after an install, from their hooks: migrations run under `BEGIN IMMEDIATE` with the version re-read inside.
-- **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install.
+- **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install. With an older server still running they refuse instead (`decisions.md`): an install by hand stops the server first.
 - **A migration that must refuse some rows needs a check before the SQL**: a NOT NULL rebuild alone fails with an unhelpful constraint error.
 - **`sessions.parent_id` has no `ON DELETE`**: deleting a session that others point to fails (`FOREIGN KEY constraint failed`) unless their `parent_id` is cleared in the same transaction.
 - **WAL:** copying only `carnet.db` can miss recent data. Back up with `VACUUM INTO`.
@@ -111,7 +111,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **pnpm's release-age gate silently writes `minimumReleaseAgeExclude`** into `pnpm-workspace.yaml` for a dependency newer than the gate: pick an older version instead of keeping the entry.
 - **The Playwright MCP's file roots are the Claude Code session's roots**, the run directory in a Rucher session: a screenshot with no path lands in that root's `.playwright-mcp/`, and a path outside it (scratchpad, worktree) is refused. Give `.playwright-mcp/<name>.png` and move the file afterwards.
 
-- **A PID is recycled**: compare its start stamp (`processStart`) too, as `holderAlive` does; a bare `processAlive` takes a new process for the old holder.
+- **A PID is recycled**: compare its start stamp (`processStart`) too, as `holderAlive` does; a bare `processAlive` takes a new process for the old holder. On Linux the stamp holds the boot time, which moves when the clock is set: `processMatches` accepts 60 s of difference for the same ticks.
 - **A private package's build must not see its tests**: core's and mcp's tests import the harness sources by relative path, and a pack whose tsconfig includes `tests/` emits `.d.ts` files next to those sources. Their packs use `tsconfig.build.json` (`src` only).
 - **The harness registry starts empty but for `rucher`**: a process or test that never calls `registerInterface(claudeCode)` gets `UNKNOWN_INTERFACE`. The CLI does it in `cli.ts`, the tests in their `setup.ts`. A side-effect import does not do it in the bundle: the CLI package is `sideEffects: false`.
 - **The server main's MCP identity is its token, not its env**: a main started without the server's token answers `401`; a token outlives nothing, since the server keeps them in memory and revokes each at close.

@@ -38,8 +38,19 @@ export function processStart(
   return started || null;
 }
 
+const CLOCK_STEP_SECONDS = 60;
+
+// Setting the clock moves Linux's boot time, and so the stamp of a process that still runs.
+function sameStart(one: string, other: string): boolean {
+  if (one === other) return true;
+  const [a, b] = [one, other].map((stamp) => /^(\d+)\+(\d+)$/.exec(stamp));
+  if (!a || !b || a[2] !== b[2]) return false;
+  return Math.abs(Number(a[1]) - Number(b[1])) <= CLOCK_STEP_SECONDS;
+}
+
 export function processMatches(processId: number, start: string): boolean {
-  return processAlive(processId) && processStart(processId) === start;
+  const current = processAlive(processId) ? processStart(processId) : null;
+  return current !== null && sameStart(current, start);
 }
 
 /** The parent of a process, null when it is gone. */

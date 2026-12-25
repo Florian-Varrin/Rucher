@@ -49,6 +49,7 @@ export {
   type ErrorName,
   type ErrorObject,
   INVALID_RESULT,
+  isTimeout,
   invalidResultMethod,
   ProtocolError,
   type ProtocolMismatchData,

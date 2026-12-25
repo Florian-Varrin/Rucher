@@ -13,11 +13,7 @@ Install the `rucher` CLI, create a workspace, and start a session.
 npm install -g @rucher/cli
 ```
 
-The CLI carries its Claude Code plugin and MCP server: every session `rucher` starts gets them, at the CLI's version, with nothing to install in Claude Code. To update, run `rucher update` and restart your Claude Code sessions: it updates the CLI and, when installed, the [desktop app](#desktop-app-beta) with it (see [Update](reference/cli.md#update)); the app also offers it as a button when the CLI is older than the app. A CLI without that command is updated once by hand:
-
-```bash
-npm install -g @rucher/cli@<version>
-```
+The CLI carries its Claude Code plugin and MCP server: every session `rucher` starts gets them, at the CLI's version, with nothing to install in Claude Code. To update, run `rucher update` and restart your Claude Code sessions: it updates the CLI and, when installed, the [desktop app](#desktop-app-beta) with it (see [Update](reference/cli.md#update)); the app also offers it as a button when the CLI is older than the app. A CLI without that command is updated once [by hand](reference/cli.md#updating-by-hand), server stopped first.
 
 A plugin installed from the old `rucher` marketplace can stay: the run directory's settings turn it off. Uninstall it when you like (`claude plugin uninstall rucher@rucher`, then `claude plugin marketplace remove rucher`). Uninstall Rucher: `npm uninstall -g @rucher/cli`.
 
@@ -54,7 +50,7 @@ Commands and flags complete as you type; `--session`, `resume` and `sessions mer
 
 ## The beta channel
 
-Betas are published under the `beta` tag; the plugin comes with them:
+Betas are published under the `beta` tag; the plugin comes with them. With `rucher` already installed, switch in the order of [updating by hand](reference/cli.md#updating-by-hand):
 
 ```bash
 npm install -g @rucher/cli@beta     # back to stable: npm install -g @rucher/cli@latest

@@ -35,6 +35,7 @@ import {
   loadWorkspace,
   messagedContext,
   modifiedContext,
+  CARNET_SCHEMA_VERSION,
   openCarnetStore,
   planEditedContext,
   proposalContext,
@@ -217,7 +218,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // The launcher's session variables would bind the server's agents to the launcher's session.
   const env = withoutSessionEnv(options.env);
   const socketPath = options.socketPath ?? serverSocketPath(env);
-  const attempt = takeServerLock(env);
+  const attempt = takeServerLock(env, { schema: CARNET_SCHEMA_VERSION });
   if ('heldBy' in attempt) {
     throw new ProtocolError(
       ERROR_CODES.SERVER_UNAVAILABLE,

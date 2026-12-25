@@ -10,6 +10,7 @@ import {
   createClient,
   ERROR_CODES,
   type EventPayload,
+  isTimeout,
   type MethodResult,
   parseChatInput,
   type PermissionQuestion,
@@ -124,6 +125,17 @@ export async function connectServer(
   }
 }
 
+const ANSWER_WAIT_MS = 5_000;
+
+// Asks the running server, without waiting long for one that is stuck.
+function askServer(io: Io): Promise<Client> {
+  return connectOrSpawn({
+    socketPath: serverSocketPath(io.env),
+    clientInfo: CLIENT,
+    timeoutMs: ANSWER_WAIT_MS,
+  });
+}
+
 function isUnavailable(error: unknown): boolean {
   return error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE;
 }
@@ -185,8 +197,19 @@ export function versionInfo(io: Io, json: boolean): number {
 export async function serverStatus(io: Io, json: boolean): Promise<number> {
   let client: Client;
   try {
-    client = await connectServer(io, false);
+    client = await askServer(io);
   } catch (error) {
+    const mismatch = protocolMismatch(error);
+    if (mismatch) return otherProtocolStatus(io, mismatch, json);
+    const server = unanswering(io, error);
+    if (server) {
+      io.stdout(
+        json
+          ? `${JSON.stringify({ running: true, answering: false, pid: server.pid })}\n`
+          : `${unansweringText(server.pid)}\n`,
+      );
+      return 0;
+    }
     if (!isUnavailable(error)) throw error;
     io.stdout(json ? `${JSON.stringify({ running: false })}\n` : 'not running\n');
     return 1;
@@ -212,6 +235,34 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
   return 0;
 }
 
+// Holds the lock without listening, or listens without answering: starting, stopping or stuck.
+function unanswering(io: Io, error: unknown) {
+  if (!isUnavailable(error) && !isTimeout(error)) return undefined;
+  const lock = runningServer(io.env);
+  return lock?.updating ? undefined : lock;
+}
+
+function unansweringText(pid: number): string {
+  return `running: pid ${pid} does not answer. It may be starting or stopping: wait a minute. If it still does not answer, it is stuck: \`kill -9 ${pid}\` ends it, \`rucher resume\` reopens its sessions`;
+}
+
+// Only what the refusal of its handshake tells: it answers nothing else to this protocol.
+function otherProtocolStatus(io: Io, mismatch: ProtocolMismatchData, json: boolean): number {
+  const { server: protocolVersion, version, runners } = mismatch;
+  const pid = runningServer(io.env)?.pid;
+  const socketPath = serverSocketPath(io.env);
+  io.stdout(
+    json
+      ? `${JSON.stringify({ running: true, pid, version, protocolVersion, runners, socketPath })}\n`
+      : [
+          `running: ${pid ? `pid ${pid}, ` : ''}${version ? `version ${version}, ` : ''}protocol ${protocolVersion} (this CLI speaks ${PROTOCOL_VERSION})`,
+          `socket: ${socketPath}`,
+          ...(runners === undefined ? [] : [`sessions: ${runners}`]),
+        ].join('\n') + '\n',
+  );
+  return 0;
+}
+
 function harnessLine(harness: NonNullable<MethodResult<'server.status'>['harness']>): string {
   return `${harness.id}: ${harness.version ?? 'unknown version'} (${harness.source}, minimum ${harness.minimum ?? 'none'}), ${harness.path}`;
 }
@@ -219,16 +270,22 @@ function harnessLine(harness: NonNullable<MethodResult<'server.status'>['harness
 export async function serverStop(io: Io, force: boolean): Promise<number> {
   let result: StopResult;
   try {
-    const client = await connectServer(io, false);
+    const client = await askServer(io);
     result = await client.request('server.stop', { force });
     client.close();
   } catch (error) {
     const mismatch = protocolMismatch(error);
     if (mismatch) result = await stopSpeaking(io, mismatch.server, force);
-    else if (isUnavailable(error)) {
+    else {
+      const server = unanswering(io, error);
+      if (server) {
+        io.stderr(`nothing was stopped\n${unansweringText(server.pid)}\n`);
+        return 1;
+      }
+      if (!isUnavailable(error)) throw error;
       io.stdout('not running\n');
       return 0;
-    } else throw error;
+    }
   }
   if (result.stopping) {
     io.stdout(result.runners ? `stopping, closing ${result.runners} session(s)\n` : 'stopping\n');

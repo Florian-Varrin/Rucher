@@ -182,6 +182,27 @@ test('the copies of processes migrating at once count as one migration', () => {
   expect(readdirSync(root).sort()).toEqual([next, ...last].sort());
 });
 
+test('copies from a version reached part way count in the same migration', () => {
+  const env = testHome();
+  const root = backupsDirectory(env);
+  const earlier = [1, 2, 3, 4].map((day) => migrate(env, day));
+  const first = migrate(env, 5);
+  const whole = JSON.parse(readFileSync(join(root, first, MARKER), 'utf8')) as object;
+  writeFileSync(
+    join(root, first, MARKER),
+    JSON.stringify({ ...whole, done: '2026-01-05T02:00:00.000Z' }),
+  );
+  const late = first.replace(/v19-/, 'v30-');
+  clone(join(root, first), join(root, late), {
+    from: 30,
+    at: '2026-01-05T01:00:00.000Z',
+    done: '2026-01-05T03:00:00.000Z',
+  });
+
+  const next = migrate(env, 6);
+  expect(readdirSync(root).sort()).toEqual([...earlier.slice(1), first, late, next].sort());
+});
+
 test('the copy just made is kept, however old its date', () => {
   const env = testHome();
   const made = [10, 11, 12, 13, 14].map((day) => migrate(env, day));

@@ -11,6 +11,7 @@ export {
   openResolvedCarnet,
   type ResolvedCarnet,
 } from './carnet.ts';
+export { CARNET_SCHEMA_VERSION } from './carnet-file.ts';
 export { CarnetStore } from './store.ts';
 export { type SpecIndexRequest, specIndexRequestText } from './spec-request.ts';
 export {
