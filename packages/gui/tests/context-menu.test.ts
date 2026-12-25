@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { EditorView } from '@codemirror/view';
 import { getCM, Vim } from '@replit/codemirror-vim';
-import { memoryTransportPair, type SessionCan } from '@rucher/protocol';
+import { encodeLine, memoryTransportPair, notification, type SessionCan } from '@rucher/protocol';
 import { createApp, h, nextTick } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import Composer from '../src/chat/Composer.vue';
@@ -65,9 +65,9 @@ function mountMenu(): void {
   mount({ render: () => h(ContextMenu, { platform }) });
 }
 
-async function app() {
+async function app(on: Platform = platform) {
   mountMenu();
-  const desk = createDesk(platform);
+  const desk = createDesk(on);
   await desk.start();
   const element = mount({
     render: () => h(Tree, { desk, chat: createChat(), workspace: 'shop' }),
@@ -482,4 +482,83 @@ test('cut, copy and paste from the menu keep the images of the composer', async 
   }
   writeText.mockImplementation(() => Promise.resolve());
   clipboardText.mockImplementation(() => Promise.resolve('pasted'));
+});
+
+test('Done stays in the menu, greyed with the reason, and follows the session', async () => {
+  const { row, session } = await app();
+  const can = () => session('old-search').can;
+  Object.assign(can(), { done: false, doneBlocked: '2 agents are working' });
+  await nextTick();
+  await rightClick(row('old-search'));
+  const done = () => document.querySelector<HTMLButtonElement>('[data-testid="menu-done"]')!;
+  const text = () => done().textContent!.replace(/\s+/g, ' ').trim();
+  expect(done().disabled).toBe(true);
+  expect(text()).toBe('Done 2 agents are working');
+  expect(done().querySelector('.reason')!.getAttribute('title')).toBe('2 agents are working');
+  expect(menu.state.active).toBeGreaterThan(0);
+
+  Object.assign(can(), { done: true, doneBlocked: undefined });
+  await nextTick();
+  expect(done().disabled).toBe(false);
+  expect(text()).toBe('Done');
+  expect(done().children).toHaveLength(0);
+
+  Object.assign(can(), { done: false, doneBlocked: 'the session is working' });
+  await nextTick();
+  expect(done().disabled).toBe(true);
+  expect(text()).toBe('Done the session is working');
+});
+
+test('an older server, which gives no reason, leaves Done out', () => {
+  const can: SessionCan = {
+    resume: false,
+    takeOver: false,
+    close: true,
+    archive: false,
+    done: false,
+    message: true,
+    compact: false,
+  };
+  expect(sessionActions(can)).toEqual([]);
+  expect(sessionActions({ ...can, doneBlocked: 'the session is working' })).toEqual(['done']);
+});
+
+test('an agent status alone brings the new reason into an open menu', async () => {
+  let reason = '1 agent has not finished';
+  let tell = (): void => {};
+  const { row, session } = await app({
+    ...platform,
+    connect() {
+      const [client, server] = memoryTransportPair();
+      const send = server.send.bind(server);
+      server.send = (line) => {
+        const message = JSON.parse(line) as { result?: { sessions?: { can: SessionCan }[] } };
+        for (const { can } of message.result?.sessions ?? []) {
+          Object.assign(can, { done: false, doneBlocked: reason });
+        }
+        return send(encodeLine(message));
+      };
+      serveMock(server);
+      tell = () =>
+        send(
+          encodeLine(
+            notification('agent.status', {
+              session: session('old-search').id,
+              agent: 'look',
+              activity: 'working',
+              since: new Date().toISOString(),
+            }),
+          ),
+        );
+      return Promise.resolve(client);
+    },
+  });
+  await rightClick(row('old-search'));
+  const text = () =>
+    document.querySelector('[data-testid="menu-done"]')!.textContent!.replace(/\s+/g, ' ').trim();
+  expect(text()).toBe('Done 1 agent has not finished');
+
+  reason = '1 agent is working';
+  tell();
+  await until(() => text() === 'Done 1 agent is working');
 });

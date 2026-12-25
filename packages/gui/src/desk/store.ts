@@ -249,6 +249,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     current.on('agent.status', (event) => {
       // A runner gone is kept as idle: an older snapshot may still say it works.
       state.activities[activityKey(event.session, event.agent)] = event.activity ?? 'idle';
+      // What a session allows depends on which of its agents are in a turn.
+      void refreshSessions().catch(fail);
     });
     current.on('chat.compacting', ({ session, agent, active }) => {
       state.compactions[activityKey(session, agent ?? null)] = active;

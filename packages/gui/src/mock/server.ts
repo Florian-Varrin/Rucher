@@ -118,6 +118,10 @@ function withCan(session: Session): Session {
     close: served && session.attachedTo?.kind === 'server',
     archive: live && (session.activity === 'idle' || !held),
     done: session.activity === 'idle' && session.age === 'recent',
+    ...(session.activity !== 'idle' &&
+      live && {
+        doneBlocked: `the session is ${session.activity === 'running' ? 'working' : 'waiting on you'}`,
+      }),
     hide: session.activity === 'idle' && session.age === 'past',
     message: served && live,
     compact: false,

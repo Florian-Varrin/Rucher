@@ -137,9 +137,12 @@ export function sessionUnread(
 
 export type SessionAction = 'done' | 'hide' | 'rename' | 'archive';
 
-// What the server allows on a session, in menu order; an older one says nothing of Done and Hide.
+// What the server offers on a session, in menu order, Done also when it says why not; an older one
+// says nothing of Done and Hide.
 export function sessionActions(can: SessionCan): SessionAction[] {
-  return (['done', 'hide', 'rename', 'archive'] as const).filter((action) => can[action] === true);
+  return (['done', 'hide', 'rename', 'archive'] as const).filter(
+    (action) => can[action] === true || (action === 'done' && can.doneBlocked !== undefined),
+  );
 }
 
 export interface RowState {

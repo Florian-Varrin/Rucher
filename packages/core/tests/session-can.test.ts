@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { sessionCan, sessionHolder } from '../src/index.ts';
+import { doneBlockers, sessionCan, sessionHolder } from '../src/index.ts';
 
 const base = {
   mode: 'server',
@@ -75,4 +75,88 @@ test('a detached session archives even with an agent waiting in it, a held one o
   } as const;
   expect(sessionCan(heldWaiting, { compact: false }).archive).toBe(false);
   expect(sessionCan({ ...heldWaiting, activity: 'idle' }, { compact: false }).archive).toBe(true);
+});
+
+type View = Parameters<typeof doneBlockers>[0];
+let ids = 0;
+const agent = (name: string, status: 'running' | 'answer' = 'running') =>
+  ({ id: ++ids, name, status }) as View['agents'][number];
+const view = (patch: Partial<View> = {}): View => ({
+  mode: 'server',
+  turn: null,
+  waiting: [],
+  agents: [],
+  ...patch,
+});
+const blocked = (
+  activity: 'running' | 'waiting',
+  patch: Partial<View> = {},
+  asked: { agent: string | null }[] = [],
+  inTurn?: (id: number) => boolean,
+) => {
+  const blockers = doneBlockers(view(patch), asked, inTurn);
+  const can = sessionCan({ ...base, activity }, { compact: false }, blockers);
+  expect(can.done).toBe(false);
+  return can.doneBlocked;
+};
+
+test('a recent session that is not idle says why it cannot be done', () => {
+  expect(blocked('running')).toBe('the session is working');
+  const one = agent('look');
+  expect(blocked('running', { agents: [one] })).toBe('1 agent is working');
+  const two = [one, agent('fix')];
+  expect(blocked('running', { agents: two })).toBe('2 agents are working');
+  const asks = agent('ask', 'answer');
+  expect(blocked('waiting', { waiting: [asks], agents: [asks, one] })).toBe(
+    '1 agent is waiting on you',
+  );
+  // A permission of a running agent, listed once even when the agent also waits.
+  expect(
+    blocked('waiting', { waiting: [asks], agents: two }, [{ agent: 'look' }, { agent: 'ask' }]),
+  ).toBe('2 agents are waiting on you');
+  expect(blocked('waiting', {}, [{ agent: null }])).toBe('the session is waiting on you');
+});
+
+test('a server session counts only the agents in a turn as working', () => {
+  const [busy, held, other] = [agent('busy'), agent('held'), agent('other')];
+  const inTurn = (id: number) => id === busy.id;
+  expect(blocked('running', { agents: [busy, held] }, [], inTurn)).toBe('1 agent is working');
+  // A fork deferred until the main's turn ends.
+  expect(blocked('running', { turn: 'working', agents: [held] }, [], inTurn)).toBe(
+    'the session is working',
+  );
+  expect(blocked('running', { agents: [held] }, [], inTurn)).toBe('1 agent has not finished');
+  expect(blocked('running', { agents: [held, other] }, [], inTurn)).toBe(
+    '2 agents have not finished',
+  );
+  expect(blocked('running', { mode: 'interactive', agents: [held] }, [], inTurn)).toBe(
+    '1 agent is working',
+  );
+});
+
+test.each(['server', 'interactive'] as const)(
+  'a stopped agent is not said to work in a %s session',
+  (mode) => {
+    const gone = {
+      ...agent('gone'),
+      stopped: { cause: 'machine shut down', since: '2026-12-25T10:00:00.000Z' },
+    };
+    const inTurn = () => true;
+    expect(blocked('running', { mode, agents: [gone, agent('look')] }, [], inTurn)).toBe(
+      '1 agent is working',
+    );
+    expect(blocked('running', { mode, agents: [gone] }, [], inTurn)).toBe(
+      '1 agent has not finished',
+    );
+  },
+);
+
+test('an idle, past or archived session has no reason', () => {
+  for (const session of [
+    base,
+    { ...base, age: 'past' },
+    { ...base, activity: 'running', age: 'archived' },
+  ] as const) {
+    expect(sessionCan(session, { compact: false })).not.toHaveProperty('doneBlocked');
+  }
 });

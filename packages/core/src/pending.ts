@@ -1,4 +1,10 @@
-import { type Agent, deliverablesOf, DISCUSS, type Discussion } from '@rucher/carnet';
+import {
+  type Agent,
+  deliverablesOf,
+  DISCUSS,
+  type Discussion,
+  type SessionView,
+} from '@rucher/carnet';
 import {
   LATER,
   type NextOptionData,
@@ -471,6 +477,8 @@ export function pendingList(
   permissions: readonly AskedPermission[],
   host: LaunchHost = { forkUnavailable: null },
   acting: readonly string[] = [],
+  // The session's view, when the caller already built it.
+  view?: SessionView,
 ): PendingList {
   const row = carnet.sessions.require(session);
   const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
@@ -480,9 +488,9 @@ export function pendingList(
     ...permissions.filter((item) => item.question),
   ].map((item) => permissionItem(scope, item));
   const entries = [
-    ...carnet.status
-      .session(row)
-      .waiting.flatMap((view) => agentEntries(scope, carnet.agents.require(session, view.name))),
+    ...(view ?? carnet.status.session(row)).waiting.flatMap((view) =>
+      agentEntries(scope, carnet.agents.require(session, view.name)),
+    ),
     ...proposalEntries(scope),
   ];
   const items = [

@@ -21,6 +21,30 @@ export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interfa
   return session.interface === DEFAULT_INTERFACE ? name : `${name} [${session.interface}]`;
 }
 
+export interface DoneBlockers {
+  // Agents waiting on the user, in a turn, and left unfinished with none.
+  waiting: number;
+  working: number;
+  unfinished: number;
+  // Whether the main's turn runs.
+  main: boolean;
+}
+
+const counted = (count: number) => (count === 1 ? '1 agent is' : `${count} agents are`);
+
+// Why a session that is not idle cannot be marked done.
+export function doneBlockedText(
+  activity: 'running' | 'waiting',
+  { waiting, working, unfinished, main }: DoneBlockers,
+): string {
+  if (activity === 'waiting') {
+    return waiting > 0 ? `${counted(waiting)} waiting on you` : 'the session is waiting on you';
+  }
+  if (working > 0) return `${counted(working)} working`;
+  if (main || unfinished === 0) return 'the session is working';
+  return unfinished === 1 ? '1 agent has not finished' : `${unfinished} agents have not finished`;
+}
+
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
 export const NO_JOB_HEADER = 'No job';

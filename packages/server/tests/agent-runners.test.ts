@@ -185,12 +185,13 @@ test('done and hide are refused while an agent of a session whose main is gone r
     const { sessions } = await client.request('session.list', { workspace: 'shop' });
     return sessions.find((entry) => entry.id === session.id)!;
   };
-  const refused = async (activity: 'running' | 'waiting') => {
-    expect(await listed()).toMatchObject({ activity, can: { done: false, hide: false } });
+  const refused = async (activity: 'running' | 'waiting', doneBlocked: string) => {
+    const can = { done: false, hide: false, doneBlocked };
+    expect(await listed()).toMatchObject({ activity, can });
     const snapshot = await client.request('state.snapshot', { workspace: 'shop' });
     expect(snapshot.workspaces[0]!.sessions[0]).toMatchObject({
       activity,
-      can: { done: false, hide: false },
+      can,
     });
     for (const method of ['session.done', 'session.hide'] as const) {
       await expect(client.request(method, { session: session.id })).rejects.toMatchObject({
@@ -200,12 +201,31 @@ test('done and hide are refused while an agent of a session whose main is gone r
   };
   await until(() => main.closed, 'the main to close');
   expect((await listed()).attachedTo).toBeNull();
-  await refused('running');
+  await refused('running', '1 agent has not finished');
+  runner.report({ type: 'activity', activity: 'working' });
+  await refused('running', '1 agent is working');
 
   const asked = next(client, 'permission.requested');
   await runner.send({ text: 'ask ls' });
   await asked;
-  await refused('waiting');
+  await refused('waiting', '1 agent is waiting on you');
+});
+
+test('a fork waiting for the turn of the main to end is not told as working', async () => {
+  const { client, session, main } = await boot();
+  main.holding = true;
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'wait' });
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'fork',
+  });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions.find((entry) => entry.id === session.id)!.can.doneBlocked).toBe(
+    'the session is working',
+  );
 });
 
 test('an agent started in a held, hidden session makes it recent again', async () => {
@@ -667,7 +687,7 @@ test('agents a dead server left running wait with a note until Modify resumes th
     mission: 'Look.',
   });
   store.close();
-  await serve(root, env);
+  const { server } = await serve(root, env);
   const reopened = openCarnetStore({ env });
   try {
     expect(reopened.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
@@ -677,6 +697,14 @@ test('agents a dead server left running wait with a note until Modify resumes th
   } finally {
     reopened.close();
   }
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('session.resume', { session: session.id });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions[0]!.can.doneBlocked).toBe('1 agent has not finished');
 });
 
 test("a fork launched with no effort runs at the main's, which survives the main's resume", async () => {

@@ -18,6 +18,8 @@ import {
   agentDoing,
   compactionsText,
   contextHint,
+  doneBlockedText,
+  type DoneBlockers,
   runLongTag,
   runTag,
   sessionTitle,
@@ -73,7 +75,33 @@ export function sessionHolder(session: Pick<Session, 'attachedTo'>): SessionHold
   return session.attachedTo.kind === 'server' ? 'server' : 'terminal';
 }
 
-export function sessionCan(session: CanInput, capabilities: ViewCapabilities): SessionCan {
+// Only a server knows which agents of its sessions are in a turn; elsewhere a running one is at work.
+export function doneBlockers(
+  view: Pick<SessionView, 'waiting' | 'agents' | 'mode' | 'turn'>,
+  asked: readonly { agent: string | null }[],
+  inTurn?: (agent: number) => boolean,
+): DoneBlockers {
+  const waiting = new Set(view.waiting.map((agent) => agent.name));
+  // An agent that asks for a permission still has status running.
+  for (const { agent } of asked) if (agent) waiting.add(agent);
+  const open = view.agents.filter(
+    (agent) => agent.status === 'running' && !waiting.has(agent.name),
+  );
+  const served = view.mode === 'server' ? inTurn : undefined;
+  const working = open.filter((agent) => !agent.stopped && (served?.(agent.id) ?? true)).length;
+  return {
+    waiting: waiting.size,
+    working,
+    unfinished: open.length - working,
+    main: view.turn === 'working',
+  };
+}
+
+export function sessionCan(
+  session: CanInput,
+  capabilities: ViewCapabilities,
+  blockers: DoneBlockers = { waiting: 0, working: 0, unfinished: 0, main: false },
+): SessionCan {
   const live = session.age !== 'archived';
   const served = session.mode === 'server';
   const held = session.attachedTo !== null;
@@ -84,6 +112,8 @@ export function sessionCan(session: CanInput, capabilities: ViewCapabilities): S
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
     done: session.activity === 'idle' && session.age === 'recent',
+    ...(session.activity !== 'idle' &&
+      live && { doneBlocked: doneBlockedText(session.activity, blockers) }),
     // Only an idle session is ever past.
     hide: session.age === 'past',
     message: served && live,
@@ -97,6 +127,7 @@ export function sessionExtras(
   session: Session,
   state: Pick<SessionState, 'activity' | 'age'>,
   capabilities: ViewCapabilities,
+  blockers?: DoneBlockers,
 ): {
   title: string;
   runTag: string | null;
@@ -108,7 +139,7 @@ export function sessionExtras(
     title: sessionTitle(session),
     runTag: runTag(session),
     runLabel: runLongTag(session),
-    can: sessionCan({ ...session, ...state }, capabilities),
+    can: sessionCan({ ...session, ...state }, capabilities, blockers),
     holder: sessionHolder(session),
   };
 }
@@ -203,7 +234,14 @@ export function enrichStatusView(
         ]),
       );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
-      const can = sessionCan(session, capabilities);
+      const asked = pending?.filter(
+        (item) => item.type === 'permission' || item.type === 'session-question',
+      );
+      const can = sessionCan(
+        session,
+        capabilities,
+        doneBlockers(session, asked ?? [], capabilities.inTurn),
+      );
       const { inTurn } = capabilities;
       const jobs = inTurn
         ? session.jobs.map((job) => ({

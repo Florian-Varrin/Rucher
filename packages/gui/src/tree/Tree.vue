@@ -37,9 +37,10 @@ const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [dormant?: boolean, query?: string] }>();
 const state = props.desk.state;
 
-const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
+const tree = computed(() => treeOf(state));
+const workspaceName = computed(() => workspaceChoice(props.workspace, tree.value));
 const sessions = computed(
-  () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
+  () => tree.value.find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
 );
 const filter = ref('');
 const show = ref<SessionFilter>('all');
@@ -244,8 +245,21 @@ async function rename(session: TreeSession): Promise<void> {
 function menuItem(session: TreeSession, action: SessionAction): MenuItem {
   const { id } = session;
   switch (action) {
-    case 'done':
-      return { id: action, label: 'Done', run: () => act(() => props.desk.doneSession(id)) };
+    case 'done': {
+      // Read as the menu shows, so an open one follows the session.
+      const can = () => tree.value.flatMap((w) => w.sessions).find((s) => s.id === id)?.can;
+      return {
+        id: action,
+        label: 'Done',
+        get disabled() {
+          return can()?.done !== true;
+        },
+        get reason() {
+          return can()?.doneBlocked;
+        },
+        run: () => act(() => props.desk.doneSession(id)),
+      };
+    }
     case 'hide':
       return { id: action, label: 'Hide', run: () => act(() => props.desk.hideSession(id)) };
     case 'rename':

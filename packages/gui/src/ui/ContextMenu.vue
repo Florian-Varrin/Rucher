@@ -87,9 +87,13 @@ onUnmounted(() => {
   menu.close();
 });
 
-// Kept inside the window, once its size is known.
+// Kept inside the window, once its size is known and each time it changes.
 watch(
-  () => menu.state.items,
+  [
+    () => menu.state.items,
+    () => menu.state.armed,
+    () => menu.state.items.map((item) => item.disabled && item.reason).join('\n'),
+  ],
   async () => {
     const { x, y } = menu.state;
     position.value = { left: `${x}px`, top: `${y}px` };
@@ -127,6 +131,9 @@ watch(
         @click="$event.detail <= 1 && menu.pick(item)"
       >
         {{ menu.state.armed === item.id ? item.confirm : item.label }}
+        <span v-if="item.disabled && item.reason" class="reason" :title="item.reason">{{
+          item.reason
+        }}</span>
       </button>
     </div>
   </Teleport>
@@ -138,7 +145,11 @@ watch(
   z-index: 100;
   display: flex;
   flex-direction: column;
-  min-width: 140px;
+  /* Its width must not depend on where it stands. */
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 150px;
+  max-width: calc(100vw - 8px);
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -146,12 +157,29 @@ watch(
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
 }
 button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   padding: 6px 10px;
   border: 0;
   border-radius: 5px;
   background: none;
   font-size: var(--fs);
   text-align: left;
+}
+button:disabled {
+  opacity: 1;
+  color: var(--muted-2);
+}
+.reason {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  /* A smaller font on the same baseline must not make the entry taller. */
+  line-height: 1.2;
 }
 button.active:not(:disabled) {
   background: var(--selected);

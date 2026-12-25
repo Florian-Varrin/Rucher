@@ -186,6 +186,8 @@ export const SessionCanSchema = z.object({
   archive: z.boolean(),
   // An idle recent session becomes past. Absent on an older server.
   done: z.boolean().optional(),
+  // Why a recent session cannot be marked done now. Absent on an older server.
+  doneBlocked: z.string().optional(),
   // A past session becomes dormant. Absent on an older server.
   hide: z.boolean().optional(),
   // A message can be sent to its main; a detached server session is reopened by it.

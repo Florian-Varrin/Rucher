@@ -363,6 +363,7 @@ export {
   type EnrichedProposalView,
   type EnrichedSessionView,
   type EnrichedStatusView,
+  doneBlockers,
   sessionCan,
   sessionExtras,
   sessionHolder,

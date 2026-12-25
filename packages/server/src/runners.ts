@@ -31,8 +31,10 @@ import {
   prepareServerTakeOver,
   type ServerStart,
   type Session,
+  type SessionView,
   type SessionKind,
   type SessionState,
+  doneBlockers,
   sessionExtras,
   sessionFiles,
   takeMainContext,
@@ -461,13 +463,14 @@ export class Runners {
     return this.waiting(carnet, session).items;
   }
 
-  waiting(carnet: Carnet, session: Session): PendingList {
+  waiting(carnet: Carnet, session: Session, view?: SessionView): PendingList {
     return pendingList(
       carnet,
       session.id,
       this.asked(session.id),
       this.launchHost(session),
       this.acting(carnet, session.id),
+      view,
     );
   }
 
@@ -1593,9 +1596,11 @@ export class Runners {
     return sessions.map((row) => {
       const session = { ...row, effort: this.observedEfforts.session(row.id) ?? row.effort };
       const state = states.get(session.id)!;
+      const view = carnet.status.session(row);
+      const blockers = doneBlockers(view, this.asked(row.id), (id) => this.agents.inTurn(id));
       return sessionSummary(session, state, {
-        ...sessionExtras(session, state, capabilities),
-        waitingCount: this.waiting(carnet, session).entries.length,
+        ...sessionExtras(session, state, capabilities, blockers),
+        waitingCount: this.waiting(carnet, session, view).entries.length,
         contextTokens: state.age === 'archived' ? null : (this.sessionContextTokens(row) ?? null),
       });
     });
