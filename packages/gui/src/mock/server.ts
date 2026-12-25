@@ -117,6 +117,8 @@ function withCan(session: Session): Session {
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
     archive: live && (session.activity === 'idle' || !held),
+    done: session.activity === 'idle' && session.age === 'recent',
+    hide: session.activity === 'idle' && session.age === 'past',
     message: served && live,
     compact: false,
     rename: live && (served || !held),
@@ -822,6 +824,19 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         session.age = 'archived';
         session.archivedAt = new Date().toISOString();
         session.attachedTo = null;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.done':
+      case 'session.hide': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        const done = method === 'session.done';
+        if (withCan(session).can[done ? 'done' : 'hide'] !== true) {
+          throw new Error(`Session ${session.name} is not ${done ? 'recent' : 'past'} and idle`);
+        }
+        session.age = done ? 'past' : 'dormant';
         withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };

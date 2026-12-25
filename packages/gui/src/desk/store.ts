@@ -91,6 +91,11 @@ export interface Desk {
   closeSession(session: string): Promise<void>;
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
+  renameSession(session: string, name: string): Promise<void>;
+  // Makes a recent session past.
+  doneSession(session: string): Promise<void>;
+  // Makes a past session dormant; the one shown gives way to its neighbour.
+  hideSession(session: string): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
@@ -437,6 +442,16 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     await connect();
   }
 
+  // The row after this one in its workspace's list, else the one before.
+  function beside(session: string): SessionSummary | undefined {
+    const workspace = state.sessions.find((item) => item.id === session)?.workspace;
+    const rows = (['recent', 'past'] as const).flatMap((age) =>
+      state.sessions.filter((item) => item.workspace === workspace && item.age === age),
+    );
+    const at = rows.findIndex((item) => item.id === session);
+    return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
+  }
+
   function schedule(): void {
     if (stopped || retry) return;
     state.connection = state.snapshot ? 'reconnecting' : 'connecting';
@@ -547,6 +562,25 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('session.archive', { session });
       if (state.selected?.session === session) state.selected = null;
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async renameSession(session, name) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.rename', { session, name });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async doneSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.done', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async hideSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      const next = beside(session);
+      await client.request('session.hide', { session });
+      if (state.selected?.session === session) {
+        state.selected = next ? { session: next.id, agent: null } : null;
+      }
       await Promise.all([refresh(), refreshSessions()]);
     },
     async find(params) {

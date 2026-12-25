@@ -21,6 +21,7 @@ import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
+import ContextMenu from './ui/ContextMenu.vue';
 import VersionGate from './shell/VersionGate.vue';
 import DataBand from './shell/DataBand.vue';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
@@ -483,6 +484,7 @@ onUnmounted(() => {
         />
       </div>
     </div>
+    <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"

@@ -135,6 +135,13 @@ export function sessionUnread(
   return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
 }
 
+export type SessionAction = 'done' | 'hide' | 'rename' | 'archive';
+
+// What the server allows on a session, in menu order; an older one says nothing of Done and Hide.
+export function sessionActions(can: SessionCan): SessionAction[] {
+  return (['done', 'hide', 'rename', 'archive'] as const).filter((action) => can[action] === true);
+}
+
 export interface RowState {
   text: string;
   tone: 'waiting' | 'running' | 'idle';

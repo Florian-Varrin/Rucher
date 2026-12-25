@@ -15,6 +15,14 @@ const IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const ALLOWED_MAX: usize = 256;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const CLIPBOARD_TYPES_MAX_BYTES: u64 = 64 * 1024;
+const CLIPBOARD_TEXT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+const TEXT_TYPES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+    "STRING",
+    "TEXT",
+];
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -114,6 +122,13 @@ fn clipboard_type(offered: &str) -> Option<&'static str> {
         .find(|accepted| offered.lines().any(|line| line.trim() == *accepted))
 }
 
+// Asked for "text", wl-paste may give HTML, such as the markup sent along with an image.
+fn plain_text_type(offered: &str) -> Option<&'static str> {
+    TEXT_TYPES
+        .into_iter()
+        .find(|accepted| offered.lines().any(|line| line.trim() == *accepted))
+}
+
 #[derive(Debug, PartialEq)]
 enum Output {
     Done(Vec<u8>),
@@ -130,7 +145,7 @@ async fn run_bounded(program: &str, args: &[&str], max: u64) -> Result<Output, S
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("Pasting an image needs {program}"),
+            std::io::ErrorKind::NotFound => format!("Pasting needs {program}"),
             _ => format!("Cannot run {program}: {e}"),
         })?;
     let stdout = child.stdout.take().ok_or("No output to read")?;
@@ -183,12 +198,52 @@ pub async fn clipboard_image() -> Result<Option<ImageData>, String> {
     }
 }
 
+// The webview may refuse to read the clipboard. None where the page reads it itself.
+pub async fn clipboard_text() -> Result<Option<String>, String> {
+    if !cfg!(target_os = "linux") {
+        return Ok(None);
+    }
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let (program, args) = match wayland {
+        true => {
+            let list = ["--list-types"];
+            // wl-paste fails on an empty clipboard.
+            let Output::Done(offered) =
+                run_bounded("wl-paste", &list, CLIPBOARD_TYPES_MAX_BYTES).await?
+            else {
+                return Ok(Some(String::new()));
+            };
+            let Some(kind) = plain_text_type(&String::from_utf8_lossy(&offered)) else {
+                return Ok(Some(String::new()));
+            };
+            ("wl-paste", vec!["--no-newline", "--type", kind])
+        }
+        false => ("xclip", vec!["-selection", "clipboard", "-o"]),
+    };
+    match run_bounded(program, &args, CLIPBOARD_TEXT_MAX_BYTES).await? {
+        Output::Done(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        // Both tools fail on a clipboard with no text.
+        Output::Failed => Ok(Some(String::new())),
+        Output::TooBig => Err("The clipboard's text is too long to paste".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn plain_text_type_never_takes_markup() {
+        assert_eq!(
+            plain_text_type("text/html\nUTF8_STRING\ntext/plain;charset=utf-8\n"),
+            Some("text/plain;charset=utf-8")
+        );
+        assert_eq!(plain_text_type("text/html\nSTRING\n"), Some("STRING"));
+        assert_eq!(plain_text_type("text/html\nimage/png\n"), None);
     }
 
     #[test]
@@ -283,7 +338,7 @@ mod tests {
         );
         assert_eq!(
             run_bounded("rucher-no-such-tool", &[], 3).await,
-            Err("Pasting an image needs rucher-no-such-tool".to_string())
+            Err("Pasting needs rucher-no-such-tool".to_string())
         );
     }
 }

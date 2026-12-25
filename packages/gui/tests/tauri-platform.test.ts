@@ -235,3 +235,9 @@ test('the app and the CLI tell their versions', async () => {
   expect(await platform.version!()).toBe('0.1.0-beta.1');
   expect(await platform.cliVersion!()).toEqual({ version: '0.7.0', protocolVersion: 3 });
 });
+
+test('clipboardText asks the shell', async () => {
+  invoke.mockResolvedValue('copied');
+  expect(await tauriPlatform().clipboardText!()).toBe('copied');
+  expect(invoke).toHaveBeenCalledWith('clipboard_text');
+});

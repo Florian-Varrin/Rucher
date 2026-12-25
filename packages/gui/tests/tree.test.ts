@@ -187,7 +187,7 @@ function mockPlatform(): Platform {
   };
 }
 
-test('the tree lists sessions only, each with its state and no button', async () => {
+test('the tree lists sessions only, each with its state and no button but its actions', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const html = await renderToString(
@@ -197,7 +197,9 @@ test('the tree lists sessions only, each with its state and no button', async ()
   expect(html).not.toContain('tree-agent-');
   expect(html).toMatch(/data-testid="tree-waiting"[^>]*>\d+ waiting</);
   const list = html.slice(html.indexOf('role="tree"'));
-  expect(list).not.toContain('<button');
+  expect((list.match(/<button/g) ?? []).length).toBe(
+    (list.match(/data-testid="tree-more-/g) ?? []).length,
+  );
 });
 
 test('a row says what waits first, and the filters keep the waiting or the running ones', () => {

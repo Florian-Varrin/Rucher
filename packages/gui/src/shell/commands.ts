@@ -191,6 +191,8 @@ export interface CommandHost {
   readonly canCompact: boolean;
   readonly canResume: boolean;
   readonly canArchive: boolean;
+  readonly canDone: boolean;
+  readonly canHide: boolean;
   readonly canCreateSession: boolean;
   // The sessions panel is on screen, or can be shown.
   readonly canSearch: boolean;
@@ -246,6 +248,8 @@ export interface CommandHost {
   compact(focus?: string): void;
   resume(): void;
   archive(): void;
+  done(): void;
+  hide(): void;
   // Without a name, opens the field to write it.
   createSession(name: string): Ran;
   createTempSession(name: string): Ran;
@@ -459,6 +463,22 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     confirm: 'Confirm: close and stop its agents',
     when: (host) => host.canCloseSession,
     run: (host) => host.closeSession(),
+  },
+  {
+    id: 'session-done',
+    namespace: 'session',
+    name: 'done',
+    explain: 'move the session to the past ones',
+    when: (host) => host.canDone,
+    run: (host) => host.done(),
+  },
+  {
+    id: 'session-hide',
+    namespace: 'session',
+    name: 'hide',
+    explain: 'take the past session out of the list',
+    when: (host) => host.canHide,
+    run: (host) => host.hide(),
   },
   {
     id: 'session-archive',

@@ -15,6 +15,7 @@ const COMMANDS = [
   'pick_files',
   'read_image',
   'clipboard_image',
+  'clipboard_text',
   'notify',
 ];
 

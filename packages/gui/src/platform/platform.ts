@@ -44,4 +44,6 @@ export interface Platform {
   readImage?(path: string): Promise<NativeImage>;
   // The system clipboard's image, for a webview whose paste event leaves it out.
   clipboardImage?(): Promise<NativeImage | null>;
+  // The system clipboard's text, for a webview that may refuse to read it; null where the page can.
+  clipboardText?(): Promise<string | null>;
 }
