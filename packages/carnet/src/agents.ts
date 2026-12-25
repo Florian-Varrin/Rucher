@@ -24,6 +24,7 @@ import {
   kindDefOf,
   parseThen,
   RucherError,
+  type AgentStopKind,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
@@ -121,6 +122,12 @@ export function mainTargetRange(target: string): string | null | undefined {
 
 export type AgentContext = 'fork' | 'cold';
 
+export interface AgentStop {
+  kind: AgentStopKind;
+  cause: string;
+  since: string;
+}
+
 export interface Agent {
   id: number;
   session: string;
@@ -167,6 +174,8 @@ export interface Agent {
   stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
+  // Set only on a running agent that nothing runs.
+  stopped: AgentStop | null;
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
@@ -273,6 +282,9 @@ export interface AgentRow {
   workflow_run: number | null;
   step_index: number | null;
   blocked_cause: string | null;
+  stop_kind: AgentStopKind | null;
+  stop_cause: string | null;
+  stopped_at: string | null;
   effort: string | null;
   deferred: number;
   nothing_to_apply: number;
@@ -334,6 +346,10 @@ export function toAgent(row: AgentRow): Agent {
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
+    stopped:
+      row.stop_kind === null
+        ? null
+        : { kind: row.stop_kind, cause: row.stop_cause!, since: row.stopped_at! },
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
@@ -347,21 +363,26 @@ export function toAgent(row: AgentRow): Agent {
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
-// A pin, a Later and a waiting age belong to one status: all reset when it changes.
+const CLEAR_STOP_SET = 'stop_kind = NULL, stop_cause = NULL, stopped_at = NULL';
+
+// A pin, a Later, a waiting age and a stop belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
     queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
     later = CASE WHEN status = ${next} THEN later ELSE NULL END,
-    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END`;
+    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END,
+    stop_kind = CASE WHEN status = ${next} THEN stop_kind ELSE NULL END,
+    stop_cause = CASE WHEN status = ${next} THEN stop_cause ELSE NULL END,
+    stopped_at = CASE WHEN status = ${next} THEN stopped_at ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next, next, next];
+  return [next, at, next, next, next, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
 const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
-  later_after = NULL, blocked_on = NULL, status_since = ?, updated_at = ?`;
+  later_after = NULL, blocked_on = NULL, ${CLEAR_STOP_SET}, status_since = ?, updated_at = ?`;
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -392,6 +413,30 @@ export function moveAgentStatus(
        WHERE id = ?`,
     )
     .run(status, note, ...statusChangeArgs(status, at), at, id);
+}
+
+/**
+ * Records that nothing runs an agent whose work is not finished. No date of activity moves: noticing
+ * a stop is no work of the session. The first stop of a kind keeps its cause and date.
+ */
+export function markAgentStopped(
+  ctx: Ctx,
+  id: number,
+  { kind, cause }: { kind: AgentStopKind; cause: string },
+): Agent {
+  ctx.db
+    .prepare(
+      `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?
+       WHERE id = ? AND status = 'running' AND pending_status IS NULL AND stop_kind IS NOT ?`,
+    )
+    .run(kind, sanitizeNote(cause), nowIso(ctx), id, kind);
+  return agentById(ctx, id);
+}
+
+export function clearAgentStop(ctx: Ctx, id: number): void {
+  ctx.db
+    .prepare(`UPDATE agents SET ${CLEAR_STOP_SET} WHERE id = ? AND stop_kind IS NOT NULL`)
+    .run(id);
 }
 
 export function publishPending(ctx: Ctx, id: number, payload?: Record<string, unknown>): void {
@@ -870,6 +915,7 @@ export function finishAgent(
       nothingToApply ? 1 : 0,
       agent.id,
     );
+  clearAgentStop(ctx, agent.id);
   if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
@@ -1042,6 +1088,7 @@ export function promoteAgent(
       input.stepIndex ?? null,
       agent.id,
     );
+  clearAgentStop(ctx, agent.id);
   logEvent(ctx, session, {
     type: 'promoted',
     agent: agent.name,

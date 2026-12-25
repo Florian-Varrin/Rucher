@@ -1,4 +1,10 @@
-import { type AgentRunStep, type JobView, kindDefOf, type Mode } from '@rucher/protocol';
+import {
+  type AgentRunStep,
+  type AgentState,
+  type JobView,
+  kindDefOf,
+  type Mode,
+} from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
 import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
@@ -50,6 +56,9 @@ export interface AgentView {
   kind: string;
   abbr: string;
   status: AgentStatus;
+  // Absent once closed.
+  state?: AgentState;
+  stopped?: { cause: string; since: string };
   // The open review whose triage comes before this agent's own next action.
   awaiting: string | null;
   // The gesture the agent ends on, whatever its status.
@@ -252,6 +261,14 @@ function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
   };
 }
 
+function stateOf(agent: Agent): Pick<AgentView, 'state' | 'stopped'> {
+  if (agent.status === 'closed') return {};
+  if (isUserActionStatus(agent.status)) return { state: 'waiting' };
+  if (!agent.stopped) return { state: 'working' };
+  const { kind, cause, since } = agent.stopped;
+  return { state: kind, stopped: { cause, since } };
+}
+
 function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
   const laterWaiting = agent.later === 'after';
   const recalled = agent.later === 'recalled';
@@ -272,6 +289,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     kind: agent.kind,
     abbr: kindDefOf(agent).abbr,
     status: agent.status,
+    ...stateOf(agent),
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),

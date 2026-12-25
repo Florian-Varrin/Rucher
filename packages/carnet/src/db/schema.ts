@@ -1399,6 +1399,14 @@ DROP TABLE job_repair_new;
 ALTER TABLE sessions ADD COLUMN chosen_age TEXT;
 ALTER TABLE sessions ADD COLUMN chosen_age_at TEXT;
 `,
+  // Until now, an agent nothing ran any more only said so in its note, written with the row.
+  `
+ALTER TABLE agents ADD COLUMN stop_kind TEXT CHECK (stop_kind IN ('down', 'paused'));
+ALTER TABLE agents ADD COLUMN stop_cause TEXT;
+ALTER TABLE agents ADD COLUMN stopped_at TEXT;
+UPDATE agents SET stop_kind = 'down', stop_cause = substr(note, 10), stopped_at = updated_at
+WHERE status = 'running' AND pending_status IS NULL AND note IN ('stopped: server restarted', 'stopped: session closed');
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

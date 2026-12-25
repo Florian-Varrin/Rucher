@@ -17,6 +17,13 @@ const count = z.number().int().nonnegative();
 
 export { type PermissionQuestion, PermissionQuestionSchema } from './pending.ts';
 
+// Why an agent whose work is not finished has nothing running it.
+export const AGENT_STOP_KINDS = ['down', 'paused'] as const;
+export type AgentStopKind = (typeof AGENT_STOP_KINDS)[number];
+
+export const AGENT_STATES = ['working', 'waiting', ...AGENT_STOP_KINDS] as const;
+export type AgentState = (typeof AGENT_STATES)[number];
+
 export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
 
 export const TableItemSchema = z.object({
@@ -42,6 +49,10 @@ export const AgentViewSchema = z.object({
   kind: z.string(),
   abbr: z.string(),
   status: z.string(),
+  // What it is doing now, whatever its status; absent once closed.
+  state: z.enum(AGENT_STATES).optional(),
+  // Set while it is down or paused.
+  stopped: z.object({ cause: z.string(), since: z.string() }).optional(),
   gesture: z.string(),
   action: z.string(),
   detail: z.object({

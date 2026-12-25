@@ -6,6 +6,7 @@ import {
   type LaunchRequest,
   PresetSnapshotSchema,
   RucherError,
+  type AgentStopKind,
 } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -31,6 +32,8 @@ import {
   type PromoteAgentInput,
   reorderQueue,
   setAgentLater,
+  clearAgentStop,
+  markAgentStopped,
   moveAgentStatus,
   startAgent,
   type StartAgentInput,
@@ -887,6 +890,10 @@ export class Carnet {
       }),
     update: (session: string, name: string, input: UpdateAgentInput) =>
       this.write(() => updateAgent(this.ctx, session, name, input)),
+    markStopped: (id: number, stop: { kind: AgentStopKind; cause: string }) =>
+      this.write(() => markAgentStopped(this.ctx, id, stop)),
+    // It runs again.
+    clearStop: (id: number) => this.write(() => clearAgentStop(this.ctx, id)),
     moveStatus: (id: number, status: AgentStatus, note: string | null) =>
       this.write(() => moveAgentStatus(this.ctx, id, status, note)),
     finish: (session: string, name: string, input: FinishAgentInput) =>

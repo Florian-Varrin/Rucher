@@ -181,7 +181,7 @@ test('v48 rewrites the kept kind definitions, which stay readable', () => {
 test('v48 leaves a running loop usable', () => {
   const { db, run, cart, check } = populated();
 
-  migrate(db, 48);
+  migrate(db);
 
   const ctx = testContext(db);
   expect(getRun(ctx, run)).toMatchObject({ status: 'looping', workflow: LOOP });

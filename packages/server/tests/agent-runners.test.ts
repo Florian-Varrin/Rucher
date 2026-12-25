@@ -535,10 +535,24 @@ test('a harness that fails keeps the write and notes why; a closed session stops
   } finally {
     store.close();
   }
+  const marking = openCarnetStore({ env });
+  marking
+    .forSession(session.id)
+    .agents.markStopped(created.agent.id, { kind: 'down', cause: 'its process died' });
+  marking.close();
   delete harness.startError;
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Retry' });
   const runner = runnerOf(harness, created.agent.id)!;
   await until(() => runner.sent.length === 2, 'the brief and the retry');
+  const started = openCarnetStore({ env });
+  try {
+    await until(
+      () => started.forSession(session.id).agents.require(session.id, 'look').stopped === null,
+      'the stop to clear',
+    );
+  } finally {
+    started.close();
+  }
 
   await client.request('session.close', { session: session.id });
   expect(runner.closed).toBe(true);

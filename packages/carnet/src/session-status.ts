@@ -67,7 +67,9 @@ export function idleSince(ctx: Ctx, session: Session): string {
 
 function hasRunningAgent(ctx: Ctx, session: string): boolean {
   return !!ctx.db
-    .prepare("SELECT 1 FROM agents WHERE session = ? AND status = 'running' LIMIT 1")
+    .prepare(
+      "SELECT 1 FROM agents WHERE session = ? AND status = 'running' AND stop_kind IS NULL LIMIT 1",
+    )
     .get(session);
 }
 

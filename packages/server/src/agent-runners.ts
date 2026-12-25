@@ -534,6 +534,7 @@ export class AgentRunners {
         sent = true;
         live.unsent = false;
       }
+      if (sent) carnet.agents.clearStop(agent.id);
     } catch (error) {
       if (!sent && this.live.get(agent.id) === live) await this.stop(agent.id);
       throw error;

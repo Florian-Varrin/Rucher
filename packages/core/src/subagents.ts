@@ -1,5 +1,6 @@
 import {
   AGENT_BY_NAME_SQL,
+  clearAgentStop,
   type Agent,
   type AgentContext,
   type AgentRow,
@@ -110,7 +111,8 @@ function pairWith(
        WHERE id = ?`,
     )
     .run(harnessAgentId, contextOf(agentType), id);
-  return byHarnessAgentId(ctx, session, harnessAgentId);
+  const agent = byHarnessAgentId(ctx, session, harnessAgentId);
+  return agent && resumed(ctx, agent);
 }
 
 // A name from the subagent pairs exactly, taking the agent back from a fallback holder since two
@@ -245,9 +247,11 @@ function setNote(ctx: Ctx, id: number, note: string | null): void {
 }
 
 function resumed(ctx: Ctx, agent: Agent): Agent {
-  if (agent.status !== 'running' || agent.note !== STOPPED_NOTE) return agent;
+  if (agent.stopped) clearAgentStop(ctx, agent.id);
+  const running = { ...agent, stopped: null };
+  if (running.status !== 'running' || running.note !== STOPPED_NOTE) return running;
   setNote(ctx, agent.id, null);
-  return { ...agent, note: null };
+  return { ...running, note: null };
 }
 
 // The stop can arrive after the fallback published the agent: its finished event still gets the usage.
