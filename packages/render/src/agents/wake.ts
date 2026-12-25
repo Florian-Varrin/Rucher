@@ -200,11 +200,55 @@ export function passOnText(
   return `<rucher-wake from="${[...names].join(',')}">\n${body ? `${body}\n\n` : ''}${passed}\n</rucher-wake>`;
 }
 
-/** The line a client shows for such a message; undefined for any other text. */
-export function passOnLabel(text: string): string | undefined {
-  const names = PASS_ON.exec(text)?.[1]?.split(',');
-  if (!names) return undefined;
-  const listed =
-    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `Session woken up · ${listed} passed your message on`;
+const ENDS = /^<rucher-wake ends="([^"]*)">\n[\s\S]*\n<\/rucher-wake>$/;
+
+const listed = (names: readonly string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+
+const END_CASES = ['ended', 'blocked', 'failed'] as const;
+export type EndCase = (typeof END_CASES)[number];
+
+export interface AgentEnd {
+  name: string;
+  how: EndCase;
+}
+
+const told = (ends: readonly AgentEnd[]) =>
+  END_CASES.flatMap((how) => {
+    const names = ends.filter((end) => end.how === how).map((end) => end.name);
+    return names.length > 0 ? [`${listed(names)} ${how}`] : [];
+  }).join(', ');
+
+/** The message that wakes a session when agents of its own ended. */
+export function endsWakeText(ends: readonly AgentEnd[]): string {
+  return [
+    `<rucher-wake ends="${ends.map(({ name, how }) => `${name}:${how}`).join(',')}">`,
+    `From the server, not the human: ${told(ends)}. The rucher-context lines say more, and what is next.`,
+    'If the human told you to handle this yourself, go on. If not, say in one or two lines what is ready, then stop and decide nothing.',
+    '</rucher-wake>',
+  ].join('\n');
+}
+
+export function isPassOn(text: string): boolean {
+  return PASS_ON.test(text);
+}
+
+export function isEndsWake(text: string): boolean {
+  return ENDS.test(text);
+}
+
+/** The line a client shows for a message that woke the session; undefined for any other text. */
+export function wakeLabel(text: string): string | undefined {
+  const passed = PASS_ON.exec(text)?.[1];
+  if (passed !== undefined) {
+    return `Session woken up · ${listed(passed.split(','))} passed your message on`;
+  }
+  const ends = ENDS.exec(text)?.[1]?.split(',');
+  if (!ends) return undefined;
+  return `Session woken up · ${told(
+    ends.map((end) => {
+      const [name = '', how] = end.split(':');
+      return { name, how: how as EndCase };
+    }),
+  )}`;
 }

@@ -308,6 +308,7 @@ export {
   receivedLines,
   discussionContexts,
   endedContext,
+  failedContext,
   injectedContext,
   launchedContext,
   modifiedContext,

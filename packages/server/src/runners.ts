@@ -19,7 +19,10 @@ import {
   launchRequestLabel,
   journalPermission,
   listWorkspaces,
-  passOnLabel,
+  type AgentEnd,
+  endsWakeText,
+  isEndsWake,
+  isPassOn,
   passOnText,
   type PassOn,
   replyLineView,
@@ -38,6 +41,7 @@ import {
   sessionExtras,
   sessionFiles,
   takeMainContext,
+  wakeLabel,
   agentFence,
   type Agent,
 } from '@rucher/core';
@@ -86,6 +90,7 @@ import {
   setSuggestion,
   type SuggestionState,
 } from './runner-events.ts';
+import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
@@ -147,6 +152,8 @@ export interface RunnersOptions {
   log: (line: string) => void;
   history: HistoryReader;
   closeTimeoutMs?: number | undefined;
+  // How long an agent's end waits for others before it wakes its session.
+  wakeDelayMs?: number | undefined;
 }
 
 export function sessionSummary(
@@ -227,6 +234,7 @@ export class Runners {
   private readonly observed = new Map<string, string>();
   // Outlives the runner; `tokens` is null when the transcript had none.
   private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
+  private readonly wakes: SessionWakes;
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -249,8 +257,14 @@ export class Runners {
     this.queue = new SessionQueue(options.emit, (session, id) =>
       this.numbering.forget(conversationKey(session), id),
     );
+    this.wakes = new SessionWakes(
+      options.wakeDelayMs ?? WAKE_DELAY_MS,
+      (session) => void this.wakeForEnds(session),
+    );
     this.agents = new AgentRunners({
       ...options,
+      ended: (agent, line) => this.agentEnded(agent, line),
+      stopped: (session, agent) => this.wakes.stopped(session, agent),
       outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
@@ -269,6 +283,76 @@ export class Runners {
         }
       },
     });
+  }
+
+  // Who an agent's end wakes is chosen here: its session, when it is open.
+  private agentEnded(agent: Agent, line: number): void {
+    const live = this.live.get(agent.session);
+    if (!live || live.closing || this.closings.has(agent.session)) return;
+    this.wakes.add(agent.session, line);
+  }
+
+  private async wakeForEnds(session: string): Promise<void> {
+    const live = this.live.get(session);
+    if (!live) return;
+    try {
+      await live.reconciled;
+      const lines = this.wakes.due(session);
+      if (!lines) return;
+      const carnet = this.options.store.forSession(session);
+      // Busy, held or with something waiting: the end of a later turn asks again.
+      const busy =
+        this.live.get(session) !== live ||
+        live.closing !== undefined ||
+        this.closings.has(session) ||
+        live.activity !== 'idle' ||
+        live.queue.held ||
+        live.sending !== undefined ||
+        live.compacting === true ||
+        live.goesOn ||
+        this.outbox.unread({ session }) ||
+        carnet.queue.list(session).length > 0;
+      if (busy) return;
+      const ends = this.endsToTell(carnet, live, lines);
+      this.wakes.settle(session);
+      if (ends.length === 0) return;
+      this.queue.add(carnet, session, { id: randomUUID(), text: endsWakeText(ends) }, 'wake');
+      live.unstarted = false;
+      this.dispatch(carnet, live);
+    } catch (error) {
+      this.options.log(`session ${session} not woken: ${(error as Error).message}`);
+    }
+  }
+
+  // An end already read, or whose agent was closed or set back to work, wakes nobody.
+  private endsToTell(carnet: Carnet, live: Live, lines: ReadonlySet<number>): AgentEnd[] {
+    // What a compaction gave is read only once the model writes after it.
+    const unread = new Set(
+      live.hooked.flatMap((delivery) => (delivery.via === 'compaction' ? delivery.ids : [])),
+    );
+    const ends = new Map<string, AgentEnd>();
+    for (const item of carnet.mainContext.list(live.session).toReversed()) {
+      if (!lines.has(item.id) || item.agentId === null) continue;
+      if (item.deliveredAt !== null && !unread.has(item.id)) continue;
+      const agent = carnet.agents.byId(item.agentId);
+      if (!agent || agent.status === 'closed') continue;
+      const failed = item.kind === 'agent.failed';
+      const atWork = this.agents.atWork(agent.id);
+      // One that set itself blocked may still be finishing that turn.
+      const resumed = failed
+        ? atWork
+        : agent.status === 'running' || (atWork && !this.agents.toldBlock(agent.id));
+      if (resumed) {
+        // Set back to work without leaving its end: told once it stops, unless read by then.
+        if (!failed && agent.status !== 'running') {
+          this.wakes.defer(live.session, agent.id, item.id);
+        }
+        continue;
+      }
+      const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
+      ends.set(agent.name, { name: agent.name, how });
+    }
+    return [...ends.values()];
   }
 
   get size(): number {
@@ -309,6 +393,7 @@ export class Runners {
     interrupt: (agent) => this.agents.interrupt(agent),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
+    blocked: (agent, blocked) => this.agents.blocked(agent, blocked),
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
@@ -424,7 +509,7 @@ export class Runners {
   }
 
   private expect(live: Live, id: string, text: string, context?: MainContextDelivery): void {
-    const wake = passOnLabel(text) === undefined ? undefined : { id, text };
+    const wake = wakeLabel(text) === undefined ? undefined : { id, text };
     if (context || wake) {
       live.receipts.set(id, () => this.tellReceived(live.session, context, wake));
     }
@@ -934,6 +1019,8 @@ export class Runners {
         live.receipts.delete(row.id);
         this.options.log(`session ${live.session} message not sent: ${(error as Error).message}`);
         if (context) carnet.mainContext.restore(live.session, context.ids);
+        // Its lines ride on the next message: sent again, it would only repeat them.
+        if (isEndsWake(row.text)) this.queue.remove(carnet, row, 'failed');
         if (this.live.get(live.session) !== live) return;
         live.queue.held = true;
         this.endTurn(carnet, live, true);
@@ -1010,10 +1097,12 @@ export class Runners {
     else carnet.turn.end(live.session);
     this.options.changed();
     this.agents.mainIdle(live.session);
+    if (!failed) void this.wakeForEnds(live.session);
   }
 
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
+    this.wakes.forget(live.session);
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
     this.outdate(live);
@@ -1160,7 +1249,10 @@ export class Runners {
     const { carnet, session } = this.resolve(id);
     let row = carnet.queue
       .list(session.id)
-      .find((waiting) => waiting.kind === 'wake' && waiting.state === 'queued');
+      .find(
+        (waiting) =>
+          waiting.kind === 'wake' && waiting.state === 'queued' && isPassOn(waiting.text),
+      );
     if (row) carnet.queue.edit(row.id, passOnText(from, text, replies, row.text));
     else {
       const wake = { id: randomUUID(), text: passOnText(from, text, replies) };

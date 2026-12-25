@@ -2,7 +2,7 @@ import {
   type Carnet,
   launchRequestOf,
   type MainContextDelivery,
-  passOnLabel,
+  wakeLabel,
   type QueuedMessage as Row,
   type QueuedMessageKind,
 } from '@rucher/core';
@@ -33,7 +33,7 @@ const wakeLast = (rows: Row[]) =>
   rows.toSorted((a, b) => Number(a.kind === 'wake') - Number(b.kind === 'wake'));
 
 function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedMessage {
-  const shown = kind === 'wake' ? passOnLabel(text) : kind === 'server' ? label : null;
+  const shown = kind === 'wake' ? wakeLabel(text) : kind === 'server' ? label : null;
   return {
     messageId: id,
     text: shownText({ text, ...(images ? { images } : {}) }),
@@ -94,7 +94,7 @@ export class SessionQueue {
    */
   show(session: string, input: RunnerInput, label?: string): void {
     const launch = label !== undefined && launchRequestOf(input.text) !== undefined;
-    const wake = passOnLabel(input.text);
+    const wake = wakeLabel(input.text);
     const event =
       launch || wake !== undefined || (label !== undefined && slashName(input.text) !== null);
     this.emit('chat.message', {

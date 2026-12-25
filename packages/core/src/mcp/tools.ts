@@ -87,6 +87,8 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
     args: z.infer<Schema>,
     currentId?: () => string | undefined,
     runtime?: AgentRuntime,
+    // The agent making the call; absent for the main.
+    caller?: number,
   ) => ToolOutput;
 }
 
@@ -422,7 +424,7 @@ const agentUpdate = defineTool({
       .optional()
       .describe('Open agent waited on until it closes; null clears'),
   }),
-  run: (carnet, sessionId, args, _currentId, runtime) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     const agent = carnet.agents.update(sessionId, args.name, {
       status: args.status,
       note: args.note,
@@ -439,7 +441,16 @@ const agentUpdate = defineTool({
       agent.status === 'running'
         ? resourcesLine(agentResources(carnet, agent, runtime?.resources?.(agent.id)))
         : undefined;
-    return { text: resources ? `${line}\n${resources}` : line };
+    return {
+      text: resources ? `${line}\n${resources}` : line,
+      ...(caller === agent.id && runsAgents(carnet, sessionId)
+        ? {
+            effects: [
+              { type: 'blocked' as const, agent: agent.id, blocked: agent.status === 'blocked' },
+            ],
+          }
+        : {}),
+    };
   },
 });
 

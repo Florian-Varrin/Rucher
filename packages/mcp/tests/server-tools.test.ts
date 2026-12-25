@@ -66,6 +66,7 @@ function served(options: { failing?: string } = {}) {
     interrupt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
     passOn: () => Promise.resolve(),
+    blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
   };
   const tokens = new Map<string, CallerIdentity>([

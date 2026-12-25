@@ -26,6 +26,11 @@ export interface EndedLine {
   blockedCause?: string | undefined;
 }
 
+export interface FailedLine {
+  name: string;
+  cause: string;
+}
+
 export interface PlanEditedLine {
   name: string;
   version: number;
@@ -171,6 +176,10 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.preset ? ` · preset ${data.preset}` : ''}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
   }),
   'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: true }),
+  'agent.failed': (data: FailedLine) => ({
+    line: `failed: ${short(data.cause, TASK_LIMIT)}`,
+    waits: true,
+  }),
   'agent.injected': (data: InjectedLine, actor) => ({
     line: `report injected${by(actor)} (${data.part}), below`,
     body: data.text.trim(),

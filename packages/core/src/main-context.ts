@@ -13,6 +13,7 @@ import {
   type ClosedLine,
   type DiscussionLine,
   type EndedLine,
+  type FailedLine,
   type InjectedLine,
   type JobRenamedLine,
   type MessagedLine,
@@ -52,6 +53,12 @@ export function launchedContext(
 export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextInput {
   const questions = carnet.questions.list(agent.session, agent.name, true).length;
   const findings = carnet.findings.list(agent.session, agent.name, 'open');
+  // An agent that set itself blocked left its reason in its note.
+  const cause =
+    agent.blockedCause ??
+    (agent.status === 'blocked'
+      ? (agent.note ?? (agent.blockedOn && `waits on ${agent.blockedOn}`))
+      : null);
   const data: EndedLine = {
     name: agent.name,
     status: agent.status,
@@ -64,9 +71,14 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
         }
       : {}),
     ...(agent.recommendedThen ? { recommendedThen: agent.recommendedThen.then } : {}),
-    ...(agent.blockedCause ? { blockedCause: agent.blockedCause } : {}),
+    ...(cause ? { blockedCause: cause } : {}),
   };
   return { kind: 'agent.ended', agentId: agent.id, data };
+}
+
+export function failedContext(agent: Agent, cause: string): EnqueueMainContextInput {
+  const data: FailedLine = { name: agent.name, cause };
+  return { kind: 'agent.failed', agentId: agent.id, data };
 }
 
 export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {

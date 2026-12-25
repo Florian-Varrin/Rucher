@@ -1,4 +1,4 @@
-import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
+import { compactedLabel, type Compaction, launchRequestLabel, wakeLabel } from '@rucher/core';
 import type { ToolAct, ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK, unmarkedImages, withoutImageLabels } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
@@ -159,7 +159,7 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
     if (command !== undefined) return { text: command, context: [] };
   }
   const asked = typed.replace(RUCHER_CONTEXT, '');
-  const wake = !injected ? passOnLabel(asked) : undefined;
+  const wake = !injected ? wakeLabel(asked) : undefined;
   if (wake !== undefined) {
     const context = RUCHER_CONTEXT.exec(typed);
     return {

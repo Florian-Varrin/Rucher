@@ -467,6 +467,7 @@ test('the runtime carries effects out in order', async () => {
     interrupt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
     passOn: () => Promise.resolve(),
+    blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
   };
   const effects: AgentEffect[] = [

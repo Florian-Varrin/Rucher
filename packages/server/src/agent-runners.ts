@@ -10,6 +10,7 @@ import {
   copyRefusal,
   type Discussion,
   endedContext,
+  failedContext,
   prepareAgentStart,
   refuseOutsideCopy,
   type Session,
@@ -89,6 +90,9 @@ interface AgentLive extends CompactionState, ProgressState {
   how: How;
   failure?: string | undefined;
   turned?: boolean;
+  // Since the last message it was sent.
+  toldFailure?: boolean;
+  toldBlock?: boolean;
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
 }
@@ -122,6 +126,10 @@ export interface AgentRunnersOptions {
   history: HistoryReader;
   env: NodeJS.ProcessEnv;
   closeTimeoutMs?: number | undefined;
+  // An agent of the session stopped, its main context line queued.
+  ended: (agent: Agent, line: number) => void;
+  // Its runner is gone.
+  stopped: (session: string, agent: number) => void;
 }
 
 type How = 'fork' | 'cold' | 'resume';
@@ -355,6 +363,7 @@ export class AgentRunners {
         if (agent.status === 'running') {
           carnet.agents.moveStatus(id, 'running', shortNote(`${failure}: ${message}`));
           this.options.changed();
+          this.failed(agent, `${failure}: ${message}`);
         }
       } catch (note) {
         this.options.log(`agent ${id} note not set: ${(note as Error).message}`);
@@ -530,7 +539,7 @@ export class AgentRunners {
             `${agent.name} stopped before it read the message`,
           );
         }
-        await runner.send(input);
+        await this.sendTo(live, input);
         sent = true;
         live.unsent = false;
       }
@@ -680,6 +689,21 @@ export class AgentRunners {
     return live.effortChange;
   }
 
+  // At work from the send on, which the runner only reports later: a message that follows waits,
+  // and its runner is not closed with it unread.
+  private async sendTo(live: AgentLive, input: RunnerInput): Promise<void> {
+    const idle = live.activity === 'idle';
+    live.activity = 'working';
+    live.toldFailure = false;
+    live.toldBlock = false;
+    try {
+      await live.runner.send(input);
+    } catch (error) {
+      if (idle) live.activity = 'idle';
+      throw error;
+    }
+  }
+
   private async forward(id: number, input: RunnerInput): Promise<void> {
     // Looked up again after each wait: another message may have started the runner meanwhile. A
     // start lists its runner before it first yields, so none starts twice.
@@ -702,7 +726,7 @@ export class AgentRunners {
           await change;
           continue;
         }
-        await live.runner.send(input);
+        await this.sendTo(live, input);
         return;
       }
     }
@@ -1022,6 +1046,7 @@ export class AgentRunners {
     this.status(live, null);
     // A start that never comes back must not keep its waiting messages.
     live.briefing?.settle();
+    this.options.stopped(live.session, live.id);
   }
 
   private forgetConversation(live: AgentLive): void {
@@ -1043,8 +1068,27 @@ export class AgentRunners {
     });
   }
 
-  // Once per end: to clients now, to the main with what next reaches it.
-  private done(agent: Agent): void {
+  /** Whether it is still blocked as it set itself since the last message it was sent. */
+  toldBlock(id: number): boolean {
+    return this.live.get(id)?.toldBlock === true;
+  }
+
+  // Its own status update: blocked, or not any more.
+  async blocked(id: number, blocked: boolean): Promise<void> {
+    const live = this.live.get(id);
+    const told = live?.toldBlock === true;
+    if (live) live.toldBlock = blocked;
+    if (!blocked || told) return;
+    try {
+      this.queueEnd(this.locate(id).agent, true);
+    } catch (error) {
+      this.options.log(`agent ${id} block not queued: ${(error as Error).message}`);
+    }
+  }
+
+  // Once per end: to clients now, to the main with what next reaches it. `wakes` is false when the
+  // session already heard of this block.
+  private done(agent: Agent, wakes = true): void {
     this.options.emit('agent.done', {
       session: agent.session,
       agent: agent.name,
@@ -1055,12 +1099,41 @@ export class AgentRunners {
         ? { blocked: { cause: agent.blockedCause } }
         : {}),
     });
+    this.queueEnd(agent, wakes);
+  }
+
+  private queueEnd(agent: Agent, wakes: boolean): void {
     try {
       const carnet = this.options.store.forSession(agent.session);
-      carnet.mainContext.enqueue(agent.session, endedContext(carnet, agent));
+      const line = carnet.mainContext.enqueue(agent.session, endedContext(carnet, agent));
+      if (wakes) this.options.ended(agent, line.id);
     } catch (error) {
       this.options.log(`agent ${agent.name} end not queued: ${(error as Error).message}`);
     }
+  }
+
+  // It stopped working without handing in.
+  private failed(agent: Agent, cause: string): void {
+    if (this.options.closing(agent.session) || this.closingSessions.has(agent.session)) return;
+    try {
+      const carnet = this.options.store.forSession(agent.session);
+      // A line still unread stands for this failure too, which wakes anew.
+      const line =
+        carnet.mainContext
+          .pending(agent.session)
+          .find((item) => item.kind === 'agent.failed' && item.agentId === agent.id) ??
+        carnet.mainContext.enqueue(agent.session, failedContext(agent, cause));
+      this.options.ended(agent, line.id);
+    } catch (error) {
+      this.options.log(`agent ${agent.name} failure not queued: ${(error as Error).message}`);
+    }
+  }
+
+  // Once per runner: a failed turn is often followed by the death of its process.
+  private runnerFailed(live: AgentLive, agent: Agent | undefined, cause: string): void {
+    if (live.toldFailure || agent?.status !== 'running') return;
+    live.toldFailure = true;
+    this.failed(agent, live.failure ?? cause);
   }
 
   // agent_done left its end pending: the end of the turn publishes it, once.
@@ -1068,7 +1141,8 @@ export class AgentRunners {
     const before = carnet.agents.byId(live.id);
     const after = carnet.agents.turnEnded(live.id, live.usage) ?? carnet.agents.byId(live.id);
     this.options.changed();
-    if (before?.pendingStatus && after) this.done(after);
+    if (before?.pendingStatus && after)
+      this.done(after, !(after.status === 'blocked' && live.toldBlock));
     // Waiting on the human, it needs no process: a gesture resumes it.
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
@@ -1098,7 +1172,7 @@ export class AgentRunners {
     }
   }
 
-  private endTurn(carnet: Carnet, live: AgentLive): void {
+  private endTurn(carnet: Carnet, live: AgentLive, failed = false): void {
     live.goesOn = false;
     live.activity = 'idle';
     this.endThread(live.id);
@@ -1110,6 +1184,7 @@ export class AgentRunners {
     }
     try {
       this.turnEnded(carnet, live);
+      if (failed) this.runnerFailed(live, carnet.agents.byId(live.id), 'its turn failed');
     } catch (error) {
       this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
     }
@@ -1187,7 +1262,7 @@ export class AgentRunners {
             setCompacting(emit, live, live.session, live.name, false);
             this.options.outbox.turnEnded(conversation);
             if (this.options.outbox.waits(conversation)) live.goesOn = true;
-            else this.endTurn(carnet, live);
+            else this.endTurn(carnet, live, event.reason === 'failed');
             break;
           }
           case 'delivered':
@@ -1210,10 +1285,14 @@ export class AgentRunners {
     try {
       const before = carnet.agents.byId(live.id);
       const after = carnet.agents.turnEnded(live.id, live.usage);
-      if (before?.pendingStatus && after) this.done(after);
-      else if (after?.status === 'running' && !live.turned && live.failure) {
-        const failed = live.how === 'resume' ? 'did not resume' : 'did not start';
-        carnet.agents.moveStatus(live.id, 'running', shortNote(`${failed}: ${live.failure}`));
+      if (before?.pendingStatus && after)
+        this.done(after, !(after.status === 'blocked' && live.toldBlock));
+      else {
+        if (after?.status === 'running' && !live.turned && live.failure) {
+          const failed = live.how === 'resume' ? 'did not resume' : 'did not start';
+          carnet.agents.moveStatus(live.id, 'running', shortNote(`${failed}: ${live.failure}`));
+        }
+        this.runnerFailed(live, after ?? before, 'its process stopped');
       }
       this.options.changed();
     } catch (error) {

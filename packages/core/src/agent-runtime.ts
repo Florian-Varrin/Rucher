@@ -51,6 +51,8 @@ export type AgentEffect =
   | { type: 'close'; agent: number }
   | { type: 'interrupt'; agent: number }
   | { type: 'compact'; agent: number; focus?: string | undefined }
+  // An agent set its own status: its session hears of a block.
+  | { type: 'blocked'; agent: number; blocked: boolean }
   // An agent hands its session a reply of the supervisor; `line` is the reply it was.
   | ({ type: 'pass-on' } & PassOn);
 
@@ -63,6 +65,7 @@ export interface AgentRuntime {
   interrupt(agent: number): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  blocked(agent: number, blocked: boolean): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
   // Why the session's main cannot be forked now; null when it can.
@@ -114,6 +117,9 @@ export async function applyEffects(
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);
+        break;
+      case 'blocked':
+        await runtime.blocked(effect.agent, effect.blocked);
         break;
       case 'pass-on':
         await runtime.passOn(effect);

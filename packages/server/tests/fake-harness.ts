@@ -98,7 +98,11 @@ export class FakeRunner implements Runner {
     return this.take(input);
   }
 
+  // A first message opens a turn that reports nothing yet, its `activity` event included.
+  mute = false;
+
   private async take(input: RunnerInput): Promise<void> {
+    if (this.mute && input.id === undefined) return;
     this.output.push({ type: 'activity', activity: 'working' });
     if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
@@ -305,6 +309,7 @@ type FakeHarness = Harness & {
   startError?: Error | undefined;
   streamError?: Error | undefined;
   deathReported?: boolean;
+  mute?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
@@ -320,6 +325,7 @@ export function fakeHarness(): FakeHarness {
     runner.died = harness.streamError;
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
+    runner.mute = harness.mute ?? false;
     runner.usageGate = harness.usageGate;
     runners.push(runner);
     return runner;

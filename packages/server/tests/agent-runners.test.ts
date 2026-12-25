@@ -1806,3 +1806,68 @@ test.runIf(process.platform === 'linux')(
     });
   },
 );
+
+test('a message sent before the runner says it works is not lost when its turn ends', async () => {
+  const { client, session, harness, report } = await boot();
+  harness.mute = true;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  runner.holding = true;
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'one more thing',
+  });
+  const done = next(client, 'agent.done');
+  // The brief's turn hands in and ends, the message still unread.
+  await runner['run']([call('agent_done', { name: 'look', report_path: report('look') })]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(runner.closed).toBe(false);
+  // Its hand-in is told once the message's own turn ends.
+  await runner.read('prompt');
+  await done;
+});
+
+test('an agent whose message fails or whose process dies is not left at work', async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  const activity = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === 'look')
+      ?.activity;
+  await until(() => runner.sent.length === 1, 'the brief');
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  const send = runner.send.bind(runner);
+  runner.send = () => Promise.reject(new Error('pipe closed'));
+  const say = () =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'again',
+    });
+  await expect(say()).rejects.toThrow(/pipe closed/);
+  expect(await activity()).toBe('idle');
+  runner.send = send;
+  runner.mute = true;
+  runner.send = (input) => send({ text: input.text });
+  await say();
+  expect(await activity()).toBe('working');
+  await runner.close();
+  await vi.waitFor(async () => expect(await activity()).toBeUndefined());
+});
