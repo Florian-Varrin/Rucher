@@ -141,7 +141,7 @@ describe.each([
   test('the name of an open job wins over the job of the agent it follows', () => {
     const { launch, done, titles } = setup();
     const other = launch('search', { job: 'Search' }).job;
-    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    const { job } = launch('cart', { kind: 'implement', isolated: false, job: 'Cart' });
     done('cart');
     const review = { kind: 'review', target: 'cart', mission: 'go' };
     expect(launch('check', { ...review, job: 'search' }).job).toBe(other);
@@ -151,7 +151,7 @@ describe.each([
 
   test('the job it follows is kept when another bears the same name', () => {
     const { carnet, session, launch, done } = setup();
-    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    const { job } = launch('cart', { kind: 'implement', isolated: false, job: 'Cart' });
     carnet.jobs.open(session, 'Cart');
     done('cart');
     const review = { kind: 'review', target: 'cart', mission: 'go', job: 'cart' };
@@ -191,7 +191,7 @@ describe.each([
     const next = launch('login', {
       kind: undefined,
       workflowRun: first.workflowRun,
-      worktree: false,
+      isolated: false,
       job: 'Other',
       mission: 'go',
     });
@@ -202,7 +202,7 @@ describe.each([
 
   test('an agent follows the one it targets or takes a deliverable from, before a text', () => {
     const { launch, done, titles } = setup();
-    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    const { job } = launch('cart', { kind: 'implement', isolated: false, job: 'Cart' });
     done('cart');
     expect(
       launch('check', { kind: 'review', target: 'cart', job: 'Other', mission: 'go' }).job,
@@ -222,7 +222,7 @@ describe.each([
       kind: 'implement',
       cold: true,
       mission: 'build it',
-      worktree: false,
+      isolated: false,
     });
     expect(promoted.cold).toBe(true);
     expect(promoted.agent.job).toBe(job);
@@ -230,7 +230,7 @@ describe.each([
 
   test('a follow-up keeps the job of a closed agent', () => {
     const { carnet, session, launch } = setup();
-    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    const { job } = launch('cart', { kind: 'implement', isolated: false, job: 'Cart' });
     carnet.agents.drop(session, 'cart', 'obsolete');
     expect(carnet.jobs.require(session, job!).state).toBe('closed');
     expect(

@@ -5,7 +5,13 @@ import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
-import { type ActivityOverlay, sessionActivity } from './session-status.ts';
+import {
+  type ActivityOverlay,
+  type AgeThresholds,
+  type ChosenAge,
+  sessionActivity,
+  sessionState,
+} from './session-status.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
 import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
@@ -41,6 +47,8 @@ export interface Session {
   lastActiveAt: string;
   endedAt: string | null;
   archivedAt: string | null;
+  chosenAge: ChosenAge | null;
+  chosenAgeAt: string | null;
   // The main agent's harness, model and effort; harnessRef is its id there when it differs from id.
   harness: string | null;
   model: string | null;
@@ -72,6 +80,8 @@ interface SessionRow {
   last_active_at: string;
   ended_at: string | null;
   archived_at: string | null;
+  chosen_age: ChosenAge | null;
+  chosen_age_at: string | null;
   harness: string | null;
   model: string | null;
   effort: string | null;
@@ -126,7 +136,7 @@ export interface ListSessionsOptions {
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
   hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, archived_at, harness, model,
-  effort, harness_ref, profile, profile_def`;
+  effort, harness_ref, profile, profile_def, chosen_age, chosen_age_at`;
 
 // The claude-code interface is its own harness; the others set their harness themselves.
 function interfaceHarness(id: string): string | null {
@@ -155,6 +165,8 @@ function toSession(row: SessionRow): Session {
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
     archivedAt: row.archived_at,
+    chosenAge: row.chosen_age,
+    chosenAgeAt: row.chosen_age_at,
     harness: row.harness,
     model: row.model,
     effort: row.effort,
@@ -400,6 +412,64 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
   return rows.map(toSession);
 }
 
+// No activity and no event: the choice is no work of the session.
+function chooseAge(
+  ctx: Ctx,
+  id: string,
+  age: ChosenAge,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay,
+): Session {
+  const session = requireSession(ctx, id);
+  const label = session.name ?? shortId(session.id);
+  const [from, action, done] =
+    age === 'past' ? ['recent', 'mark it done', 'marked done'] : ['past', 'hide it', 'hidden'];
+  const state = sessionState(ctx, session, thresholds, overlay);
+  if (state.age === 'archived') {
+    throw new RucherError('SESSION_ARCHIVED', `Session ${label} is archived`);
+  }
+  if (state.activity !== 'idle') {
+    throw new RucherError('SESSION_NOT_IDLE', `Session ${label} is not idle: ${action} once it is`);
+  }
+  if (state.age !== from) {
+    throw new RucherError(
+      'SESSION_AGE_INVALID',
+      `Session ${label} is ${state.age}: only a ${from} session can be ${done}`,
+    );
+  }
+  ctx.db
+    .prepare('UPDATE sessions SET chosen_age = ?, chosen_age_at = ? WHERE id = ?')
+    .run(age, nowIso(ctx), id);
+  return requireSession(ctx, id);
+}
+
+export function doneSession(
+  ctx: Ctx,
+  id: string,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay = {},
+): Session {
+  return chooseAge(ctx, id, 'past', thresholds, overlay);
+}
+
+export function hideSession(
+  ctx: Ctx,
+  id: string,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay = {},
+): Session {
+  return chooseAge(ctx, id, 'dormant', thresholds, overlay);
+}
+
+export function clearChosenAge(ctx: Ctx, id: string): void {
+  ctx.db
+    .prepare(
+      `UPDATE sessions SET chosen_age = NULL, chosen_age_at = NULL
+       WHERE id = ? AND chosen_age IS NOT NULL`,
+    )
+    .run(id);
+}
+
 // Stamps the date and closes the agents, with no idle check.
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
@@ -592,7 +662,8 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   requireSession(ctx, id);
   ctx.db
     .prepare(
-      `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL
+      `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL,
+         chosen_age = NULL, chosen_age_at = NULL
        WHERE id = ?`,
     )
     .run(JSON.stringify(holder), nowIso(ctx), id);

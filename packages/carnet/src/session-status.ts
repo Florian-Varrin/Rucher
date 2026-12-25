@@ -4,6 +4,10 @@ import { hasWaitingAgent } from './status/view.ts';
 
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 export type SessionAge = 'recent' | 'past' | 'dormant' | 'archived';
+// An age set by hand: it only makes a session older.
+export type ChosenAge = 'past' | 'dormant';
+
+const AGES: readonly SessionAge[] = ['recent', 'past', 'dormant', 'archived'];
 
 export interface AgeThreshold {
   past: number;
@@ -21,6 +25,8 @@ export const DEFAULT_AGE_THRESHOLDS: AgeThresholds = {
 export interface ActivityOverlay {
   // A pending permission only the server knows.
   permissionPending?: boolean | undefined;
+  // The server runs an agent of the session, or is about to: its main may be gone.
+  agentRunner?: boolean | undefined;
   // Skips the agent query when set.
   agentWaiting?: boolean | undefined;
   // The session's own main asks: its running turn is not work.
@@ -65,20 +71,21 @@ function hasRunningAgent(ctx: Ctx, session: string): boolean {
     .get(session);
 }
 
-// Not live (no process, nothing attached) means idle, whatever stale rows say.
+// Not live (no process, nothing attached), stale rows say nothing: only the overlay does.
 export function sessionActivity(
   ctx: Ctx,
   session: Session,
   overlay: ActivityOverlay = {},
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
-  if (session.status !== 'running' && session.attachedTo === null) return 'idle';
+  if (overlay.permissionPending) return 'waiting';
+  if (session.status !== 'running' && session.attachedTo === null) {
+    return overlay.agentRunner ? 'running' : 'idle';
+  }
   const turn = ctx.db.prepare('SELECT turn FROM sessions WHERE id = ?').get(session.id) as {
     turn: string | null;
   };
-  if (overlay.permissionPending || turn.turn === 'waiting') {
-    return 'waiting';
-  }
+  if (turn.turn === 'waiting') return 'waiting';
   if ((turn.turn === 'working' && !overlay.ownTurn) || hasRunningAgent(ctx, session.id))
     return 'running';
   return 'idle';
@@ -97,6 +104,17 @@ export function sessionAge(
 ): SessionAge {
   if (session.archivedAt !== null) return 'archived';
   if (activity !== 'idle') return 'recent';
+  const reached = reachedAge(ctx, session, thresholds, days);
+  const chosen = session.chosenAge;
+  return chosen && AGES.indexOf(chosen) > AGES.indexOf(reached) ? chosen : reached;
+}
+
+function reachedAge(
+  ctx: Ctx,
+  session: Session,
+  thresholds: AgeThresholds,
+  days: readonly string[],
+): SessionAge {
   const since = new Date(idleSince(ctx, session));
   const count = days.filter((day) => day > localDay(since)).length;
   const limits = thresholdsOf(session.kind, thresholds);

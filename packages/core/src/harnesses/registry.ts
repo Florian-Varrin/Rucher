@@ -155,6 +155,12 @@ export interface HarnessLaunch {
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
 }
 
+/** Slash command names, each with what holds it: the harness's own, then those of files. */
+export interface CommandNames {
+  shipped: ReadonlyMap<string, string>;
+  files: ReadonlyMap<string, string>;
+}
+
 export interface Interface {
   id: string;
   displayName: string;
@@ -172,6 +178,8 @@ export interface Interface {
     mode?: 'move' | 'merge',
   ): ProjectRelocation | null;
   moveTrust?(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean;
+  // The slash commands a session in these directories has.
+  commandNames?(env: NodeJS.ProcessEnv, directories: readonly string[]): CommandNames;
   hooks?: HarnessHooks;
   launch?: HarnessLaunch;
 }

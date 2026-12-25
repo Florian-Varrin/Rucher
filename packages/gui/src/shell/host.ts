@@ -2,7 +2,13 @@ import type { JobView, PendingItem } from '@rucher/protocol';
 import { nextTick } from 'vue';
 import { agentWorks, isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
 import { agentDetail } from '../chat/complete.ts';
-import { composerFocused, focusComposer, submitComposer } from '../chat/focus.ts';
+import {
+  composerFocused,
+  focusComposer,
+  jumpInThread,
+  shownThread,
+  submitComposer,
+} from '../chat/focus.ts';
 import { hasFoldLines, selectLine } from '../chat/folds.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
@@ -49,7 +55,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
-  tree: () => { focus(): void; openNew(): void } | null;
+  tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
 
@@ -165,6 +171,10 @@ export function createHost(context: HostContext) {
     get modalOpen() {
       return modal.state.view !== null || context.chatView()?.referencesOpen === true;
     },
+    get hasThread() {
+      return shownThread() !== null;
+    },
+    jumpInThread,
     get canReference() {
       return context.session() !== undefined;
     },
@@ -233,11 +243,20 @@ export function createHost(context: HostContext) {
     get canArchive() {
       return context.session()?.can.archive === true;
     },
+    get canDone() {
+      return context.session()?.can.done === true && connected();
+    },
+    get canHide() {
+      return context.session()?.can.hide === true && connected();
+    },
     get canCloseSession() {
       return context.session()?.can.close === true;
     },
     get canCreateSession() {
       return Boolean(context.workspace()) && connected();
+    },
+    get canSearch() {
+      return Boolean(workspaces.active.value);
     },
     get canRenameSession() {
       return context.session()?.can.rename === true && connected();
@@ -269,6 +288,10 @@ export function createHost(context: HostContext) {
     focusTree() {
       layout.hidden.left = false;
       void nextTick(() => context.tree()?.focus());
+    },
+    focusSearch() {
+      layout.hidden.left = false;
+      void nextTick(() => context.tree()?.focusSearch());
     },
     focusDesk() {
       layout.hidden.right = false;
@@ -420,12 +443,23 @@ export function createHost(context: HostContext) {
     archive() {
       if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
     },
+    done() {
+      if (state.selected) desk.doneSession(state.selected.session).catch(fail);
+    },
+    hide() {
+      if (state.selected) desk.hideSession(state.selected.session).catch(fail);
+    },
     async createSession(name) {
       const workspace = context.workspace();
       if (!name) {
         layout.hidden.left = false;
         void nextTick(() => context.tree()?.openNew());
       } else if (workspace) await desk.createSession(workspace, name);
+      return null;
+    },
+    async createTempSession(name) {
+      const workspace = context.workspace();
+      if (workspace) await desk.createSession(workspace, name, true);
       return null;
     },
     async renameSession(name) {

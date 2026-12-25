@@ -4,6 +4,7 @@ import { RULES_UPDATED_NOTICE, rulesVersion } from '../prompt/prompt.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
+import { specMap } from '../spec-map.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import type { HookEnv, HookSessionPayload, Session } from '@rucher/carnet';
@@ -49,6 +50,9 @@ export function invalidConfigNotice(problem: string): string {
 
 const LISTED_REFERENCES = 10;
 
+// Past it Claude Code hands the model a preview and a file path instead of a hook's context.
+const HOOK_CONTEXT_MAX_CHARS = 10_000;
+
 // The documents are a hint; the resume line and notices must still reach the session.
 function listedReferences(carnet: Carnet, session: string): Reference[] {
   try {
@@ -69,7 +73,13 @@ function referencesContext(carnet: Carnet, session: string): string | undefined 
 }
 
 // The session state a conversation lacks after a start, a resume, a compaction or a clear.
-export function sessionContext(carnet: Carnet, session: Session, source: string): string[] {
+// `reserved` is the length of what the caller adds to these parts.
+export function sessionContext(
+  carnet: Carnet,
+  session: Session,
+  source: string,
+  reserved = 0,
+): string[] {
   const parts: string[] = [];
   if (source === 'resume') parts.push(resumeSummary(carnet, session));
   if (source === 'compact' || source === 'clear') {
@@ -78,6 +88,10 @@ export function sessionContext(carnet: Carnet, session: Session, source: string)
   }
   const references = referencesContext(carnet, session.id);
   if (references) parts.push(references);
+  // Each part, and what is added, takes a blank line.
+  const used = parts.reduce((sum, part) => sum + part.length + 2, reserved ? reserved + 2 : 0);
+  const specs = specMap(carnet, session.id, undefined, HOOK_CONTEXT_MAX_CHARS - used);
+  if (specs) parts.push(specs);
   return parts;
 }
 
@@ -99,6 +113,7 @@ export function handleSessionStart(
   }
   const event = SOURCE_EVENTS[source];
   if (event) carnet.events.log(session.id, { type: event });
+  if (source === 'resume') carnet.sessions.clearChosenAge(session.id);
   session = carnet.sessions.setStatus(session.id, 'running');
   // A start or a resume may switch the model (`--model`); a compaction or a clear keeps it.
   if (payload.model) {

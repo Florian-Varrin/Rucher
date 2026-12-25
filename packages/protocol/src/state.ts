@@ -3,7 +3,12 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
-import { JobViewSchema, PendingItemSchema, PermissionQuestionSchema } from './pending.ts';
+import {
+  PendingEntrySchema,
+  JobViewSchema,
+  PendingItemSchema,
+  PermissionQuestionSchema,
+} from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -96,6 +101,7 @@ export const LaunchProposalFieldsSchema = z.object({
   task: z.string().min(1),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
+  preset: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
@@ -167,6 +173,10 @@ export const SessionCanSchema = z.object({
   // The server holds it and its runners can close.
   close: z.boolean(),
   archive: z.boolean(),
+  // An idle recent session becomes past. Absent on an older server.
+  done: z.boolean().optional(),
+  // A past session becomes dormant. Absent on an older server.
+  hide: z.boolean().optional(),
   // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
@@ -195,10 +205,12 @@ export const SessionViewSchema = z.object({
   runLabel: z.string().nullable().optional(),
   // The context the main last held.
   contextTokens: count.nullable().optional(),
-  // The agents waiting on the user and the launch proposals ready for it.
+  // How many gestures wait on the user: from a server that lists them, one per entry.
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),
+  // Absent on an older server.
+  entries: z.array(PendingEntrySchema).optional(),
   jobs: z.array(JobViewSchema),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),
@@ -338,6 +350,8 @@ export const HarnessCapabilitiesSchema = z.object({
   delivery: z.boolean(),
   // Honours `StartOpts.compactAt`.
   setCompactAt: z.boolean(),
+  // Proposes the human's next message. Absent on an older server.
+  promptSuggestions: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 
@@ -364,6 +378,8 @@ export const RunnerInfoSchema = z.object({
   compacting: z.boolean().optional(),
   // The session's queue waits for the supervisor's next message, even once a turn ends.
   held: z.boolean().optional(),
+  // The next message the harness proposes, until a newer message or turn starts.
+  suggestion: z.string().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

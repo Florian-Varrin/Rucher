@@ -1,0 +1,46 @@
+{
+  "method": "apply.enqueue",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 111,
+    "method": "apply.enqueue",
+    "params": {
+      "session": "cache",
+      "agents": ["ttl", "cart"]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 111,
+    "result": {
+      "entries": [
+        {
+          "id": 2,
+          "request": 2,
+          "session": "cache",
+          "agent": "ttl",
+          "state": "queued",
+          "repos": [
+            {
+              "repo": "/home/me/shop/shop-api",
+              "files": []
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "request": 2,
+          "session": "cache",
+          "agent": "cart",
+          "state": "queued",
+          "repos": [
+            {
+              "repo": "/home/me/shop/shop-api",
+              "files": []
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

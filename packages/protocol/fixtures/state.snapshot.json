@@ -56,7 +56,143 @@
               },
               "attachable": [],
               "pending": [],
-              "jobs": []
+              "jobs": [
+                {
+                  "id": 1,
+                  "title": "Cache",
+                  "owner": "session",
+                  "state": "open",
+                  "deliver": {
+                    "level": "commit",
+                    "target": "main"
+                  },
+                  "agents": ["invalidation", "invalidation-review"],
+                  "finished": [
+                    {
+                      "name": "redis",
+                      "abbr": "im"
+                    },
+                    {
+                      "name": "headers",
+                      "abbr": "im"
+                    }
+                  ],
+                  "steps": [
+                    {
+                      "step": {
+                        "id": "s1",
+                        "title": "Redis client",
+                        "kind": "implement",
+                        "run": {
+                          "harness": "claude-code",
+                          "model": "sonnet",
+                          "effort": "medium"
+                        },
+                        "brief": {
+                          "goal": "One Redis client shared by the search routes",
+                          "why": "Each route opens its own connection and the limit is passed under load",
+                          "done": "The routes use this client and the tests pass",
+                          "budget": {
+                            "tokens": 600000
+                          }
+                        }
+                      },
+                      "wave": 1,
+                      "column": 0,
+                      "state": "applied",
+                      "waitsOn": [],
+                      "move": null,
+                      "agent": "redis",
+                      "round": 0
+                    },
+                    {
+                      "step": {
+                        "id": "s2",
+                        "title": "Cache headers",
+                        "kind": "implement",
+                        "repos": ["front"],
+                        "brief": {
+                          "goal": "The front sends and respects the cache headers",
+                          "why": "The browser asks again for results it already has",
+                          "done": "A repeated search is answered from the browser cache"
+                        }
+                      },
+                      "wave": 1,
+                      "column": 0,
+                      "state": "applied",
+                      "waitsOn": [],
+                      "move": null,
+                      "agent": "headers",
+                      "round": 0
+                    },
+                    {
+                      "step": {
+                        "id": "s3",
+                        "title": "Invalidation",
+                        "kind": "implement",
+                        "deps": ["s1", "s2"],
+                        "brief": {
+                          "goal": "Every write clears the cache entries it changes",
+                          "why": "A stale result is worse than a slow one",
+                          "done": "No stale result after a write"
+                        }
+                      },
+                      "wave": 2,
+                      "column": 1,
+                      "state": "held",
+                      "waitsOn": ["r3"],
+                      "move": null,
+                      "agent": "invalidation",
+                      "round": 0
+                    },
+                    {
+                      "step": {
+                        "id": "r3",
+                        "title": "Invalidation review",
+                        "kind": "review",
+                        "target": "s3",
+                        "loop": {
+                          "back": "s3",
+                          "rounds": 3,
+                          "exhausted": "promote implement"
+                        },
+                        "brief": {
+                          "goal": "Find the writes that leave stale entries",
+                          "why": "Writes are spread over three services",
+                          "done": "Every write path was read"
+                        }
+                      },
+                      "wave": 2,
+                      "column": 2,
+                      "state": "running",
+                      "waitsOn": [],
+                      "move": "agent",
+                      "agent": "invalidation-review",
+                      "round": 1
+                    },
+                    {
+                      "step": {
+                        "id": "r4",
+                        "title": "Final review",
+                        "kind": "review",
+                        "target": "job",
+                        "brief": {
+                          "goal": "Read everything the job merged",
+                          "why": "Each step was reviewed alone",
+                          "done": "The steps work together"
+                        }
+                      },
+                      "wave": 3,
+                      "column": 3,
+                      "state": "waiting",
+                      "waitsOn": ["s3", "r3"],
+                      "move": null,
+                      "agent": null,
+                      "round": 0
+                    }
+                  ]
+                }
+              ]
             }
           ],
           "kinds": []

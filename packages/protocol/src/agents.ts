@@ -1,3 +1,4 @@
+import { LaunchSourcesSchema, PresetSnapshotSchema, RunSourcesSchema } from './preset.ts';
 import * as z from 'zod/v4';
 import {
   AgentModeSchema,
@@ -229,7 +230,7 @@ export const ReportSummarySchema = z.object({
       notVerified: lines,
     })
     .optional(),
-  worktree: z
+  changes: z
     .object({
       done: lines,
       deviations: lines,
@@ -259,11 +260,11 @@ const launchFields = {
   mode: AgentModeSchema.optional(),
   target: z.string().optional(),
   baseCommit: z.string().optional(),
-  // false: no worktree, for a kind that would get one.
-  worktree: z.literal(false).optional(),
+  // false: no isolated space, for a kind that would get one.
+  isolated: z.literal(false).optional(),
   mission: z.string().optional(),
   deliver: DeliverInputSchema.optional(),
-  // The workspace repo the server makes a worktree from, by name; needed when it has several.
+  // The workspace repo the server makes the isolated space from, by name; needed when it has several.
   repo: z.string().min(1).optional(),
 };
 
@@ -273,6 +274,8 @@ export const AgentCreateParamsSchema = z.object({
   task: z.string().min(1).optional(),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
+  // Sets what the launch leaves out; with a mission, name and task may be left out.
+  preset: z.string().min(1).optional(),
   from: z.string().min(1).optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
@@ -294,8 +297,12 @@ export const AgentCreateResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
+  // Why harness, model and effort.
+  sources: RunSourcesSchema,
   reportPath: z.string().nullable(),
   step: RunStepSchema.optional(),
+  // For a preset launch: where each value came from.
+  preset: z.object({ name: z.string(), sources: LaunchSourcesSchema }).optional(),
 });
 
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });
@@ -308,6 +315,8 @@ export const AgentContextResultSchema = z.object({
   context: AgentModeSchema.nullable(),
   task: z.string().nullable(),
   mission: z.string().nullable(),
+  // The preset as the agent was launched with it.
+  preset: PresetSnapshotSchema.optional(),
   attachments: z.array(
     z.object({
       type: z.string(),
@@ -333,6 +342,7 @@ export const AgentPromoteParamsSchema = z.object({
 export const AgentPromoteResultSchema = z.object({
   agent: AgentViewSchema,
   mode: AgentModeSchema,
+  sources: RunSourcesSchema,
   // The agent a new one replaced, closed.
   replaced: agent.optional(),
 });
@@ -571,6 +581,7 @@ export const LaunchSuggestParamsSchema = z.object({
   session,
   // A kind or a workflow; a workflow suggests its first step.
   kind: z.string().min(1).optional(),
+  preset: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   mode: AgentModeSchema.optional(),
@@ -596,12 +607,14 @@ export const LaunchSuggestResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
-  // Where harness and model come from: the main's for a fork, else the config key and its level.
+  // Why the model, or the harness when none is named.
   runSource: z.string(),
   // The efforts the model takes, under any of its names; absent when the harness does not say.
   modelEfforts: z.array(EffortSchema).optional(),
   // Where the effort comes from; null without one.
   effortSource: z.string().nullable().optional(),
+  // Why each value, the mode for a preset only; absent when the run cannot be resolved.
+  sources: RunSourcesSchema.extend({ mode: z.string().optional() }).optional(),
   // What the human should know of the run, which refuses nothing.
   notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.
@@ -620,7 +633,7 @@ export const LaunchSuggestResultSchema = z.object({
   name: z.string().nullable(),
   // The one-line label of the agent, from the first sentence of the task, else of the mission.
   label: z.string().nullable(),
-  // What this kind can target: main, and the open worktree agents that are not running; empty when
+  // What this kind can target: main, and the open isolated agents that are not running; empty when
   // the kind takes no target.
   targets: z.array(z.string()),
   // What the harness the agent would run on offers; empty when it lists none.

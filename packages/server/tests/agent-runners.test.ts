@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -7,6 +7,8 @@ import {
   agentFence,
   type Carnet,
   createWorkspace,
+  eventUsage,
+  guardServerCall,
   openCarnetStore,
   prepareServerNew,
   globalConfigPath,
@@ -75,8 +77,9 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
   return { harness, server, channel };
 }
 
-async function boot() {
+async function boot(extra: (root: string) => NodeJS.ProcessEnv = () => ({})) {
   const { root, env } = home();
+  Object.assign(env, extra(root));
   const { harness, server, channel } = await serve(root, env);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
@@ -162,6 +165,73 @@ test('a cold agent from a client starts with its brief, ends with agent_done, an
   await until(() => runner.closed, 'the runner to close');
   const { runners: after } = await client.request('state.snapshot', { workspace: 'shop' });
   expect(after.some((info) => info.agent === 'look')).toBe(false);
+});
+
+test('done and hide are refused while an agent of a session whose main is gone runs or asks', async () => {
+  const { client, session, harness, main } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  await main.close();
+  const listed = async () => {
+    const { sessions } = await client.request('session.list', { workspace: 'shop' });
+    return sessions.find((entry) => entry.id === session.id)!;
+  };
+  const refused = async (activity: 'running' | 'waiting') => {
+    expect(await listed()).toMatchObject({ activity, can: { done: false, hide: false } });
+    const snapshot = await client.request('state.snapshot', { workspace: 'shop' });
+    expect(snapshot.workspaces[0]!.sessions[0]).toMatchObject({
+      activity,
+      can: { done: false, hide: false },
+    });
+    for (const method of ['session.done', 'session.hide'] as const) {
+      await expect(client.request(method, { session: session.id })).rejects.toMatchObject({
+        data: { code: 'SESSION_NOT_IDLE' },
+      });
+    }
+  };
+  await until(() => main.closed, 'the main to close');
+  expect((await listed()).attachedTo).toBeNull();
+  await refused('running');
+
+  const asked = next(client, 'permission.requested');
+  await runner.send({ text: 'ask ls' });
+  await asked;
+  await refused('waiting');
+});
+
+test('an agent started in a held, hidden session makes it recent again', async () => {
+  const { client, session, report } = await boot();
+  await client.request('session.done', { session: session.id });
+  await client.request('session.hide', { session: session.id });
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions.find((entry) => entry.id === session.id)).toMatchObject({
+    activity: 'idle',
+    age: 'recent',
+  });
 });
 
 const GAUGE = { tokens: 300_000, compactAt: 367_000, window: 400_000, autoCompact: true };
@@ -417,7 +487,7 @@ test('findings sent back wake their target with the list, and close the review',
     mode: 'cold',
     mission: 'Cache carts.',
   });
-  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('worktree');
+  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('isolated');
   await finish('cache');
   await until(() => runnerOf(harness, target.agent.id)!.closed, 'the target to stop');
   const review = await client.request('agent.create', {
@@ -1537,4 +1607,139 @@ test('a gauge read across a compaction is dropped', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(hook()).toBeUndefined();
   expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('the usage a finished agent is logged with starts at what its first call read', async () => {
+  const { env, client, session, harness, report } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  runnerOf(harness, agent.id)!.turnUsage = {
+    cacheReadTokens: 1_200_000,
+    firstContextTokens: 21_000,
+    lastContextTokens: 67_000,
+  };
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const logged = () => {
+    const events = store.workspace('shop').events.read(session.id);
+    const finished = events.find((event) => event.type === 'finished');
+    return finished && eventUsage(finished);
+  };
+  await until(() => logged() !== undefined, 'the usage in the journal');
+  expect(logged()).toMatchObject({ firstContext: 21_000, lastContext: 67_000 });
+});
+
+test("a read-only agent's temporary folder is added for Claude Code, and nothing else is opened", async () => {
+  const { env, root, client, session, harness } = await boot((root) => ({
+    CLAUDE_CODE_TMPDIR: join(root, 'claude-tmp'),
+  }));
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const { opts } = runnerOf(harness, agent.id)!;
+  const temporary = join(
+    env.CLAUDE_CODE_TMPDIR!,
+    `claude-${process.getuid?.() ?? 0}`,
+    `look-${agent.id}`,
+  );
+  expect(existsSync(temporary)).toBe(true);
+  expect(opts.dirs).toContain(temporary);
+  expect(opts.roots).toContain(temporary);
+
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const verdict = (path: string) =>
+    guardServerCall(store.workspace('shop'), {
+      session: session.id,
+      agent: agent.id,
+      tool: 'Write',
+      input: { file_path: path },
+      cwd: opts.cwd,
+      access: 'read-only',
+      fenced: false,
+    });
+  expect(verdict(join(temporary, 'script.sh'))).toBeUndefined();
+  for (const path of [
+    join(root, 'repos', 'shop-api', 'README.md'),
+    join(opts.cwd, 'script.sh'),
+    join(env.CLAUDE_CODE_TMPDIR!, 'script.sh'),
+    join(temporary, '..', '..', 'script.sh'),
+  ]) {
+    expect(verdict(path), path).toMatchObject({ decision: 'deny' });
+  }
+
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  await until(() => !existsSync(temporary), 'the empty folder to go');
+});
+
+test('a copy tells what it is, and resumes no agent whose worktree is outside it', async () => {
+  const { env, root, client, session, harness, report } = await boot();
+  const { data } = await client.request('server.status', {});
+  expect(data).toMatchObject({ real: false, notice: `Test data · ${root}` });
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the runner to close');
+
+  writeFileSync(join(root, 'copy.json'), JSON.stringify({ copiedAt: '2026-12-23T10:00:00.000Z' }));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'rucher-elsewhere-'));
+  cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const carnet = openCarnetStore({ env });
+  carnet
+    .workspace('shop')
+    .db.prepare('UPDATE agents SET isolated_space = ? WHERE id = ?')
+    .run(elsewhere, agent.id);
+  carnet.close();
+
+  expect((await client.request('server.status', {})).data?.notice).toBe(
+    `Test data · ${root} · copied on 23 Dec`,
+  );
+  const started = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(started);
+
+  await client.request('session.close', { session: session.id });
+  const closed = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(closed);
 });

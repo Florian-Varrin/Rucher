@@ -2,9 +2,22 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
-import { rucherPaths, serverSocketPath } from '@rucher/system';
+import {
+  databasePath,
+  processStart,
+  runningServer,
+  rucherPaths,
+  serverLockPath,
+  serverSocketPath,
+} from '@rucher/system';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
+import {
+  CARNET_SCHEMA_VERSION,
+  createWorkspace,
+  loadWorkspace,
+  openWorkspaceCarnet,
+} from '@rucher/core';
 import {
   encodeLine,
   ERROR_CODES,
@@ -25,10 +38,18 @@ import {
   versionInfo,
 } from '../src/commands/server.ts';
 import { newSessionInterface } from '../src/commands/launch.ts';
+import packageJson from '../package.json' with { type: 'json' };
 import { fakeHarness } from '../../server/tests/fake-harness.ts';
 import { makeIo, tempDirectory } from './helpers.ts';
 
 const running: RunningServer[] = [];
+
+test('version --json names the app that goes with this CLI', () => {
+  const io = makeIo();
+  versionInfo(io, true);
+  expect(packageJson.appVersion).toBeTruthy();
+  expect(JSON.parse(io.output.join(''))).toMatchObject({ appVersion: packageJson.appVersion });
+});
 
 afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
@@ -78,6 +99,7 @@ function typed(io: { output: string[] }, steps: [line: string, waitFor?: string]
 
 test('status, start and stop talk to a running server', async () => {
   const { io, server } = await boot();
+  expect(runningServer(io.env)?.schema).toBe(CARNET_SCHEMA_VERSION);
   expect(await serverStatus(io, false)).toBe(0);
   const text = io.output.join('');
   expect(text).toMatch(/running: pid \d+, version 0\.0\.0-test/);
@@ -442,6 +464,92 @@ test('stop speaks the protocol of an older server', async () => {
   expect(await serverStop(io, true)).toBe(0);
   expect(io.output.join('')).toBe('stopping, closing 2 session(s)\n');
   expect(older.stops).toEqual([{ force: false }, { force: true }]);
+});
+
+// An older server holds the lock, over a database only a newer version has to migrate.
+function underOlderServer(env: NodeJS.ProcessEnv): () => number {
+  const path = databasePath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(readFileSync(new URL('../../core/tests/fixtures/v19.sql', import.meta.url), 'utf8'));
+  db.close();
+  mkdirSync(dirname(serverLockPath(env)), { recursive: true });
+  const holder = { pid: process.ppid, pidStart: processStart(process.ppid) };
+  writeFileSync(serverLockPath(env), JSON.stringify(holder));
+  return () => {
+    const read = new DatabaseSync(path, { readOnly: true });
+    try {
+      return (read.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    } finally {
+      read.close();
+    }
+  };
+}
+
+test('status, stop and start reach an older server without migrating its database', async () => {
+  const io = makeIo();
+  const version = underOlderServer(io.env);
+  const older = await olderServer(io.env, 2);
+
+  expect(await serverStatus(io, false)).toBe(0);
+  expect(io.output.join('')).toContain(`running: pid ${process.ppid}, protocol 1`);
+  expect(await serverStart(io, true)).toBe(0);
+  expect(await serverStop(io, true)).toBe(0);
+  expect(older.stops).toEqual([{ force: false }, { force: true }]);
+  expect(version()).toBe(19);
+});
+
+test('a server that holds the lock without answering is not said to be stopped', async () => {
+  const io = makeIo();
+  underOlderServer(io.env);
+
+  expect(await serverStatus(io, false)).toBe(0);
+  expect(io.output.join('')).toContain(`pid ${process.ppid} does not answer`);
+  expect(io.output.join('')).toContain(`kill -9 ${process.ppid}`);
+  expect(await serverStop(io, true)).toBe(1);
+  expect(io.errors.join('')).toContain('nothing was stopped');
+  expect(io.errors.join('')).toContain(`kill -9 ${process.ppid}`);
+});
+
+test('a server that accepts and never answers is soon said to be stuck, with the way out', async () => {
+  const io = makeIo();
+  underOlderServer(io.env);
+  let asked = 0;
+  const dropped: Promise<unknown>[] = [];
+  const stuck = createServer({ allowHalfOpen: true }, (socket) => {
+    socket.on('data', () => (asked += 1));
+    // Writing only fails once the other side is fully closed, not just ended.
+    dropped.push(
+      new Promise((resolve) => {
+        socket.on('error', resolve);
+        socket.on('end', () => setImmediate(() => socket.write('late\n')));
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => stuck.listen(serverSocketPath(io.env), resolve));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const answer = async (run: Promise<number>, count: number) => {
+      await until(() => asked === count);
+      await vi.advanceTimersByTimeAsync(5_000);
+      return run;
+    };
+    expect(await answer(serverStatus(io, false), 1)).toBe(0);
+    expect(io.output.join('')).toContain(`kill -9 ${process.ppid}`);
+    expect(await answer(serverStatus(io, true), 2)).toBe(0);
+    expect(JSON.parse(io.output.at(-1)!)).toEqual({
+      running: true,
+      answering: false,
+      pid: process.ppid,
+    });
+    expect(await answer(serverStop(io, true), 3)).toBe(1);
+    expect(io.errors.join('')).toContain(`kill -9 ${process.ppid}`);
+    await Promise.all(dropped);
+    expect(dropped).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+    stuck.close();
+  }
 });
 
 test('a command that needs the server replaces an older one with no session open', async () => {

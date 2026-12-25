@@ -1,0 +1,46 @@
+{
+  "method": "session.done",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 85,
+    "method": "session.done",
+    "params": {
+      "session": "cache"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 85,
+    "result": {
+      "session": {
+        "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+        "name": "cache",
+        "workspace": "shop",
+        "kind": "active",
+        "activity": "idle",
+        "age": "past",
+        "archivedAt": null,
+        "interface": "rucher",
+        "mode": "server",
+        "harness": "claude-code",
+        "model": "opus",
+        "attachedTo": null,
+        "holder": "none",
+        "title": "cache [rucher]",
+        "runTag": "cc\u00b7opus",
+        "waitingCount": 0,
+        "can": {
+          "resume": true,
+          "takeOver": false,
+          "close": false,
+          "archive": true,
+          "message": true,
+          "compact": false,
+          "done": false,
+          "hide": true,
+          "rename": true
+        }
+      }
+    }
+  }
+}

@@ -467,6 +467,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
         return {
           agent: moved(agent, 'running', 'running'),
           mode: params.mode ?? (params.mission ? 'cold' : 'fork'),
+          sources: { harness: "the agent's", model: "the agent's", effort: null },
         };
       }
       case 'agent.modify':

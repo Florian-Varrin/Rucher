@@ -1,6 +1,6 @@
 # deliver
 
-An agent whose `deliver` sends its worktree elsewhere than applied in the main repo ([agents](../agents.md#how-far-the-code-goes-deliver)): kept as is at level `worktree`, or committed on its own branch, then pushed and opened as a PR, on target `own`. The main runs each step after the human's gesture; the agent never commits or pushes. In the parts, `{{agent}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` come single-quoted, one shell word each.
+An agent whose `deliver` sends its worktree elsewhere than applied in the main repo ([agents](../agents.md#how-far-the-code-goes-deliver)): kept as is at level `isolated`, or committed on its own branch, then pushed and opened as a PR, on target `own`. The main runs each step after the human's gesture; the agent never commits or pushes. In the parts, `{{agent}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` come single-quoted, one shell word each.
 
 <!-- next:keep -->
 

@@ -58,7 +58,7 @@ export interface GuardVerdict {
   reason: string;
 }
 
-// A file-tool write into the worktree, sandbox or report of another open agent.
+// A file-tool write into the isolated space, sandbox or report of another open agent.
 function otherAgentZone(carnet: Carnet, call: ServerToolCall): string | undefined {
   const toolCall = toolCallOf(call.tool, call.input, call.cwd);
   if (!FILE_TOOLS.has(call.tool) || !toolCall.filePath) return undefined;

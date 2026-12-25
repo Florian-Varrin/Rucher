@@ -142,6 +142,8 @@ export interface Thread {
   // A compaction was asked of an idle runner, which has not started it yet.
   compactAsked: boolean;
   progress?: Progress | undefined;
+  // The calls whose permission is asked, with the request's id.
+  asked?: Record<string, string>;
   history: 'none' | 'loading' | 'loaded';
   // Entries before the oldest one loaded, and in the whole conversation: null from a server that
   // does not page.
@@ -270,6 +272,7 @@ export function mergeTool(thread: Thread, call: ToolCall): void {
     }
     return;
   }
+  if (thread.asked?.[call.id]) delete call.since;
   const last = thread.items.at(-1);
   if (last?.kind === 'tools') last.tools.push(call);
   else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
@@ -420,6 +423,21 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
   }
 }
 
+// A call runs once its permission is given: the wait before is not its time.
+export function askedPermission(thread: Thread, toolCallId: string, id: string): void {
+  (thread.asked ??= {})[toolCallId] = id;
+  const call = findTool(thread, toolCallId);
+  if (call) delete call.since;
+}
+
+export function answeredPermission(thread: Thread, id: string): void {
+  const toolCallId = Object.keys(thread.asked ?? {}).find((key) => thread.asked![key] === id);
+  if (toolCallId === undefined) return;
+  delete thread.asked![toolCallId];
+  const call = findTool(thread, toolCallId);
+  if (call?.status === 'started') call.since = Date.now();
+}
+
 // The turn ended: what was still streaming is final, and calls never answered stay as they were.
 export function endTurn(thread: Thread): void {
   thread.compactAsked = false;
@@ -431,6 +449,7 @@ export function endTurn(thread: Thread): void {
 // What streamed live may have ended unheard.
 export function forgetLive(thread: Thread): void {
   delete thread.progress;
+  delete thread.asked;
   for (const call of thread.items.flatMap(callsOf)) {
     delete call.live;
     delete call.since;
@@ -900,6 +919,27 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
     }
   }
   return view;
+}
+
+const sameList = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((each, index) => each === b[index]);
+
+// Rows that did not change keep their object, and so does a list where none did: what draws them
+// is left alone.
+export function keepRows(rows: ViewItem[], before: ViewItem[] | undefined): ViewItem[] {
+  if (!before) return rows;
+  const works = new Map(before.flatMap((row) => (row.kind === 'work' ? [[row.id, row]] : [])));
+  const kept = rows.map((row) => {
+    if (row.kind !== 'work') return row;
+    const old = works.get(row.id);
+    return old &&
+      sameList(old.thoughts, row.thoughts) &&
+      sameList(old.refs, row.refs) &&
+      sameList(old.tools, row.tools)
+      ? old
+      : row;
+  });
+  return sameList(kept, before) ? before : kept;
 }
 
 export function runningCalls(thread: Thread): ToolCall[] {

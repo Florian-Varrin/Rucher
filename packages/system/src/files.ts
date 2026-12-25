@@ -1,5 +1,30 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  appendFileSync,
+  closeSync,
+  copyFileSync,
+  type CopySyncOptions,
+  cpSync,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  type MakeDirectoryOptions,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmdirSync,
+  type RmOptions,
+  rmSync,
+  type Stats,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export function readFile(path: string): string {
   return readFileSync(path, 'utf8');
@@ -15,4 +40,87 @@ export function writeFileAtomic(path: string, text: string): void {
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, text);
   renameSync(temporary, path);
+}
+
+export function exists(path: string): boolean {
+  return existsSync(path);
+}
+
+export function lstat(path: string): Stats {
+  return lstatSync(path);
+}
+
+// Undefined for a missing path. A link is followed.
+export function stat(path: string): Stats | undefined {
+  return statSync(path, { throwIfNoEntry: false });
+}
+
+export function mkdir(path: string, options?: MakeDirectoryOptions): void {
+  mkdirSync(path, options);
+}
+
+export function removeEmptyFolder(path: string): void {
+  try {
+    rmdirSync(path);
+  } catch {
+    // Absent, not empty or not a folder: it stays.
+  }
+}
+
+export function readdir(path: string): string[] {
+  return readdirSync(path);
+}
+
+export function readdirEntries(path: string): Dirent[] {
+  return readdirSync(path, { withFileTypes: true });
+}
+
+export function writeFile(path: string, text: string): void {
+  writeFileSync(path, text);
+}
+
+export function rename(from: string, to: string): void {
+  renameSync(from, to);
+}
+
+export function cp(from: string, to: string, options?: CopySyncOptions): void {
+  cpSync(from, to, options);
+}
+
+export function rm(path: string, options?: RmOptions): void {
+  rmSync(path, options);
+}
+
+export function readStart(path: string, bytes: number): string {
+  const fd = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const read = readSync(fd, buffer, 0, bytes, 0);
+    return buffer.subarray(0, read).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function appendFile(path: string, text: string): void {
+  appendFileSync(path, text);
+}
+
+export function copyFile(source: string, destination: string): void {
+  copyFileSync(source, destination);
+}
+
+export function readBytes(path: string): Buffer {
+  return readFileSync(path);
+}
+
+export function temporaryFolder(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+// The copy is never dated after the original: the time is cut to the second.
+export function copyKeepingTime(source: string, destination: string): void {
+  const { atime, mtimeMs } = statSync(source);
+  copyFileSync(source, destination);
+  utimesSync(destination, atime, Math.floor(mtimeMs / 1000));
 }

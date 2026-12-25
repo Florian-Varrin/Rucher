@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -198,7 +199,7 @@ function startOpts(over: Partial<StartOpts>): StartOpts {
     dirs: [],
     systemAppend: '',
     mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
-    access: 'worktree',
+    access: 'isolated',
     roots: ['/wt/fix', '/reports/fix.md'],
     permissionMode: 'default',
     ...over,
@@ -227,6 +228,23 @@ test('thinking is asked as a summary through the flag settings', () => {
     showThinkingSummaries: true,
   });
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
+});
+
+test('prompt suggestions are asked only on request, and come as their event', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('promptSuggestions');
+  expect(sessionOptions(harness, startOpts({ suggest: true }), runner)).toMatchObject({
+    promptSuggestions: true,
+  });
+  const translate = createTranslator();
+  expect(
+    translate({
+      type: 'prompt_suggestion',
+      suggestion: 'Run the tests',
+      uuid: randomUUID(),
+      session_id: 's1',
+    }),
+  ).toEqual([{ type: 'suggestion', text: 'Run the tests' }]);
 });
 
 test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
@@ -325,7 +343,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       dirs: [],
       systemAppend: 'contract',
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
-      access: 'worktree',
+      access: 'isolated',
       roots: ['/wt/fix'],
       permissionMode: 'default',
       agent: { session: 's1', id: 7 },
@@ -365,7 +383,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     },
   );
   expect(seen).toEqual([
-    ['pre', 's1', 7, 'worktree', false],
+    ['pre', 's1', 7, 'isolated', false],
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);
@@ -783,4 +801,31 @@ test("the hooks report the conversation's effort, not a subagent's", async () =>
   await fire('Stop', { stop_hook_active: true, effort: { level: 'medium' } });
   await fire('Stop', {});
   expect(efforts).toEqual(['high', 'medium']);
+});
+
+test("a turn's usage says what its first and last calls read, not their sum", () => {
+  const translate = createTranslator();
+  const call = (id: string, read: number) =>
+    translate({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      uuid: id,
+      message: {
+        id,
+        content: [],
+        usage: { input_tokens: 1, cache_read_input_tokens: read, output_tokens: 1 },
+      },
+    } as never);
+  const result = () =>
+    translate({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      total_cost_usd: 0,
+      usage: { input_tokens: 2, output_tokens: 2, cache_read_input_tokens: 87_000 },
+    } as never)[0];
+  call('a', 20_000);
+  call('b', 67_000);
+  expect(result()).toMatchObject({ firstContextTokens: 20_001, lastContextTokens: 67_001 });
+  expect(result()).not.toHaveProperty('firstContextTokens');
 });

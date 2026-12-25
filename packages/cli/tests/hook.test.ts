@@ -1,6 +1,12 @@
 import { loadKinds, requireKind } from '@rucher/config';
-import { databasePath, rucherPaths } from '@rucher/system';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+  backupsDirectory,
+  databasePath,
+  processStart,
+  rucherPaths,
+  serverLockPath,
+} from '@rucher/system';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -831,4 +837,25 @@ test("the window saved for the transcript's model moves the estimate", () => {
   expect(call('a-plan')).toBeUndefined();
   write('a-plan', [used(54_000, 'claude-opus-5-5')]);
   expect(call('a-plan')).toContain(WARNING);
+});
+
+test('under an older server a hook says what to run, lets the turn go on and writes nothing', () => {
+  const { root, env } = workspace();
+  const path = databasePath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(readFileSync(new URL('../../core/tests/fixtures/v19.sql', import.meta.url), 'utf8'));
+  db.close();
+  mkdirSync(dirname(serverLockPath(env)), { recursive: true });
+  const holder = { pid: process.ppid, pidStart: processStart(process.ppid) };
+  writeFileSync(serverLockPath(env), JSON.stringify(holder));
+  const before = readFileSync(path);
+  const io = makeIo({ env: { ...env, RUCHER_WS: 'shop' } });
+
+  const payload = JSON.stringify({ session_id: SESSION, cwd: root, prompt: 'hello' });
+  expect(userPromptSubmit(payload, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors.join('')).toContain('rucher server stop --force');
+  expect(readFileSync(path).equals(before)).toBe(true);
+  expect(existsSync(backupsDirectory(env))).toBe(false);
 });

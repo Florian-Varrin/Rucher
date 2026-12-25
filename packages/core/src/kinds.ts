@@ -59,6 +59,11 @@ export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
   return value === 'auto' ? 'auto' : 'default';
 }
 
+export function promptSuggestionsSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): boolean {
+  const config = rucherPaths(carnet.env).config;
+  return lenientSetting(config, carnet.workspace, 'sessions.promptSuggestions') === true;
+}
+
 export function coldAboveSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): number | undefined {
   return numberSetting(carnet, 'context.coldAbove');
 }
@@ -98,7 +103,7 @@ export function createAgentText(carnet: Carnet, session: string, result: CreateR
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
     server,
-    worksIn: server ? (result.agent.worktree ?? undefined) : undefined,
+    worksIn: server ? (result.agent.isolatedSpace ?? undefined) : undefined,
   });
 }
 
@@ -285,8 +290,8 @@ export function summarizeReport(
       notVerified: firstLines(section('not verified'), 3),
     };
   }
-  if (handed.includes('worktree')) {
-    summary.worktree = {
+  if (handed.includes('changes')) {
+    summary.changes = {
       done: topLevelItems(section('done'), 8),
       deviations: firstLines(section('deviations'), 6),
       risks: firstLines(section('risks'), 6),

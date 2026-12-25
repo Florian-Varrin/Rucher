@@ -44,7 +44,12 @@
         "job": null,
         "contextTokens": null
       },
-      "mode": "fork"
+      "mode": "fork",
+      "sources": {
+        "harness": "the agent's",
+        "model": "the agent's",
+        "effort": "the agent's"
+      }
     }
   }
 }

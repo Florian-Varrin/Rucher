@@ -10,12 +10,21 @@ export type DefinitionLayer = z.infer<typeof DefinitionLayerSchema>;
 export const DEFINITION_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const definitionName = z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes');
 
-export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'worktree'] as const;
-export const DeliverableSchema = z.enum(DELIVERABLES);
+/** The word `isolated` and `changes` replaced: what to say to whoever still writes it. */
+export function renamedWord(input: unknown, now: 'isolated' | 'changes'): string | undefined {
+  return input === 'worktree' ? `"worktree" is now "${now}"` : undefined;
+}
+
+export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'changes'] as const;
+export const DeliverableSchema = z.enum(DELIVERABLES, {
+  error: (issue) => renamedWord(issue.input, 'changes'),
+});
 export type Deliverable = z.infer<typeof DeliverableSchema>;
 
-export const ACCESSES = ['read-only', 'worktree'] as const;
-export const AccessSchema = z.enum(ACCESSES);
+export const ACCESSES = ['read-only', 'isolated'] as const;
+export const AccessSchema = z.enum(ACCESSES, {
+  error: (issue) => renamedWord(issue.input, 'isolated'),
+});
 export type KindAccess = z.infer<typeof AccessSchema>;
 
 export const AGENT_MODES = ['fork', 'cold'] as const;
@@ -41,34 +50,45 @@ export const GESTURE_DELIVERABLE: Readonly<Record<SupervisorGesture, Deliverable
   read: 'report',
   question: 'questions',
   plan: 'plan',
-  apply: 'worktree',
+  apply: 'changes',
   triage: 'findings',
 };
 
-export const DELIVER_LEVELS = ['worktree', 'apply', 'commit', 'pr'] as const;
+export const DELIVER_LEVELS = ['isolated', 'apply', 'commit', 'pr'] as const;
 export type DeliverLevel = (typeof DELIVER_LEVELS)[number];
 export const DELIVER_TARGETS = ['main', 'task', 'own'] as const;
 export type DeliverTarget = (typeof DELIVER_TARGETS)[number];
 
-/** How far an agent's worktree goes, and where it lands. */
+/** How far an agent's changes go, and where they land. */
 export interface Deliver {
   level: DeliverLevel;
   target: DeliverTarget;
-  // On target own: the branch its worktree was cut from, the base of its PR.
+  // On target own: the branch its work was cut from, the base of its PR.
   base?: string | undefined;
 }
 
+export const DeliverLevelSchema = z.enum(DELIVER_LEVELS, {
+  error: (issue) => renamedWord(issue.input, 'isolated'),
+});
+
 export const ResolvedDeliverSchema = z.strictObject({
-  level: z.enum(DELIVER_LEVELS),
+  level: DeliverLevelSchema,
   target: z.enum(DELIVER_TARGETS),
   base: z.string().optional(),
 });
 
 /** A level alone, or `{ level, target }`, as written. */
-export const DeliverInputSchema = z.union([
-  z.enum(DELIVER_LEVELS),
-  z.strictObject({ level: z.enum(DELIVER_LEVELS), target: z.enum(DELIVER_TARGETS).optional() }),
-]);
+export const DeliverInputSchema = z.union(
+  [
+    DeliverLevelSchema,
+    z.strictObject({ level: DeliverLevelSchema, target: z.enum(DELIVER_TARGETS).optional() }),
+  ],
+  {
+    error: (issue) =>
+      renamedWord((issue.input as { level?: unknown } | null)?.level ?? issue.input, 'isolated') ??
+      'isolated, apply, commit or pr, alone or as { level, target: main, task or own }',
+  },
+);
 
 /** The written form normalized; the target defaults to main. */
 export const DeliverSchema = DeliverInputSchema.transform((value): Deliver =>
@@ -186,7 +206,7 @@ export const KindDefinitionSchema = z.object({
   produces: ProducesSchema,
   supervisor: z.array(SupervisorGestureSchema).optional(),
   then: z.array(ThenSchema).optional(),
-  // Resolved at launch for an agent working in a worktree; absent otherwise.
+  // Resolved at launch for an agent with an isolated space; absent otherwise.
   deliver: ResolvedDeliverSchema.optional(),
   contract: z.string(),
 });

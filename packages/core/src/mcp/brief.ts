@@ -41,6 +41,9 @@ function missionLines(brief: Brief): string[] {
 export function renderBrief(brief: Brief, resources?: string): string {
   const lines = [`# Brief of ${brief.name} (${brief.kind})`, ''];
   lines.push('## Mission', '', ...missionLines(brief), '');
+  if (brief.preset) {
+    lines.push(`## Way of working (preset ${brief.preset.name})`, '', brief.preset.text, '');
+  }
   if (brief.contract) {
     const replaced = brief.replacesEarlier
       ? 'the contract you started with'
@@ -54,6 +57,7 @@ export function renderBrief(brief: Brief, resources?: string): string {
   if (brief.notesPath) lines.push('## Notes', '', notesRule(brief.notesPath), '');
   if (brief.loop) lines.push('## Loop', '', loopRule(brief.loop.target), '');
   if (resources) lines.push('## Resources', '', resources, '');
+  if (brief.specs) lines.push('## Specs', '', brief.specs, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
     lines.push('## Documents to read', '', ...references.flatMap(partLines), '');

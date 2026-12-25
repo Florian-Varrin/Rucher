@@ -8,11 +8,11 @@ Alternatives, off the workflow, behind More options (e) in a second `AskUserQues
 
 <!-- next:worktree -->
 
-, in a worktree when the human allows one (without it, `WORKTREE_REQUIRED` gives the `git worktree add` command), or `worktree: false`
+, in a worktree when the human allows one (without it, `ISOLATION_REQUIRED` gives the `git worktree add` command), or `isolated: false`
 
 <!-- next:worktree_server -->
 
-, in a worktree the server makes (`repo` names it when the workspace has several repos), or `worktree: false` when the human wants none
+, in a worktree the server makes (`repo` names it when the workspace has several repos), or `isolated: false` when the human wants none
 
 <!-- next:ask -->
 

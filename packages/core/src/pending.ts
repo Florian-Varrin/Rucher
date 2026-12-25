@@ -2,6 +2,7 @@ import { type Agent, deliverablesOf, DISCUSS, type Discussion } from '@rucher/ca
 import {
   LATER,
   type NextOptionData,
+  type PendingEntry,
   type PendingItem,
   type PendingOption,
   type PendingPermission,
@@ -14,6 +15,8 @@ import {
   askTitle,
   commitMessage,
   COMMIT_TEXT,
+  countsItems,
+  entryWhat,
   findingNote,
   findingTitle,
   permissionTitle,
@@ -53,6 +56,13 @@ export type AskedPermission = PendingPermission & { agent: string | null; at: st
 interface Entry {
   item: PendingItem;
   later: boolean;
+  blocking?: boolean;
+  deferred?: boolean;
+}
+
+export interface PendingList {
+  items: PendingItem[];
+  entries: PendingEntry[];
 }
 
 interface Scope {
@@ -220,6 +230,8 @@ function findingEntries(scope: Scope, agent: Agent): Entry[] {
       const thread = threadOf(discussion);
       return {
         later: finding.decision === 'deferred' && !discussion,
+        blocking: finding.severity === 'blocking',
+        deferred: finding.decision === 'deferred',
         item: {
           id: `finding:${agent.id}:${finding.n}`,
           type: 'finding',
@@ -420,14 +432,46 @@ function actedOn(item: PendingItem, acting: readonly string[]): boolean {
   return false;
 }
 
+function entriesOf(items: readonly PendingItem[], found: readonly Entry[]): PendingEntry[] {
+  const idsOf = (flag: 'blocking' | 'deferred') =>
+    new Set(found.filter((entry) => entry[flag]).map((entry) => entry.item.id));
+  const blocking = idsOf('blocking');
+  const deferred = idsOf('deferred');
+  const groups = new Map<string, PendingItem[]>();
+  for (const item of items) {
+    const key =
+      countsItems(item.type) && item.agent ? item.id.slice(0, item.id.lastIndexOf(':')) : item.id;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups].map(([id, group]) => {
+    const { type, what } = group[0]!;
+    const blockers = group.filter((item) => blocking.has(item.id)).length;
+    return {
+      id,
+      items: group.map((item) => item.id),
+      count: group.length,
+      blocking: blockers,
+      what:
+        entryWhat(
+          type,
+          group.length,
+          blockers,
+          group.filter((item) => deferred.has(item.id)).length,
+        ) ?? what,
+    };
+  });
+}
+
 /** What waits on the supervisor in a session, as one ordered list. It writes nothing. */
-export function pendingItems(
+export function pendingList(
   carnet: Carnet,
   session: string,
   permissions: readonly AskedPermission[],
   host: LaunchHost = { forkUnavailable: null },
   acting: readonly string[] = [],
-): PendingItem[] {
+): PendingList {
   const row = carnet.sessions.require(session);
   const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
   const scope: Scope = { carnet, session, host, jobs };
@@ -446,5 +490,10 @@ export function pendingItems(
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
   ].filter((item) => !actedOn(item, acting));
-  return runsAgents(carnet, session) ? items : items.map(recordOnly);
+  const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
+  return { items: listed, entries: entriesOf(listed, entries) };
+}
+
+export function pendingItems(...args: Parameters<typeof pendingList>): PendingItem[] {
+  return pendingList(...args).items;
 }

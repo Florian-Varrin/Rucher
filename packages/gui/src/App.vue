@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { focusComposer } from './chat/focus.ts';
 import { isLineToggle } from './chat/folds.ts';
 import Chat from './chat/Chat.vue';
@@ -21,14 +21,18 @@ import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
+import ContextMenu from './ui/ContextMenu.vue';
 import VersionGate from './shell/VersionGate.vue';
+import DataBand from './shell/DataBand.vue';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
+import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
+import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
@@ -36,22 +40,26 @@ import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
+const presets = createPresets();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
+    presets.attach(client);
   },
 });
 const modal = createModal();
 const notice = createNotice();
+const sessionOf = (session: string) =>
+  treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session);
 const series = createSeries({
   desk,
   chat,
-  items: (session) =>
-    treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === session)?.pending ?? [],
+  items: (session) => sessionOf(session)?.pending ?? [],
+  entries: (session) => sessionOf(session)?.entries ?? [],
 });
 const layout = createLayout();
 const state = desk.state;
@@ -59,6 +67,10 @@ const paletteOpen = ref(false);
 const dormantOnly = ref(false);
 const paletteQuery = ref('');
 const paletteRecents = ref<string[]>([]);
+provide(
+  OPEN_WINDOWS,
+  openWindows(modal, paletteOpen, launcher, () => chatView.value?.referencesOpen === true),
+);
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {
@@ -75,6 +87,10 @@ async function findSessions(question: string, all: boolean) {
     ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
   });
   return foundSessions(result);
+}
+
+function unlaunched(session: string, line: string, why: string): void {
+  void chat.unlaunched({ session, agent: null }, line, why);
 }
 
 function openPalette(dormant = false, query = ''): void {
@@ -170,7 +186,21 @@ const { host, open } = createHost({
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
-const registry = { commands: recording(COMMANDS, recents), host };
+const offeredPresets = computed(() =>
+  presetsOf(presets.state.listed, COMMANDS, served.value !== null),
+);
+const registry = {
+  commands: recording(COMMANDS, recents),
+  host,
+  presets: {
+    get list() {
+      return offeredPresets.value;
+    },
+    ready: () => presets.ready(),
+    launch: (name: string, mission: string) =>
+      launchPreset(desk, notice, served.value!.session, name, mission),
+  },
+};
 
 function goToJob(key: string): void {
   layout.hidden.right = false;
@@ -267,14 +297,17 @@ watch(paletteOpen, (open) => {
 });
 
 watch(
-  () => selectedSession.value?.name,
-  (name) => desk.platform.setTitle?.(name ?? 'Rucher'),
+  () => [selectedSession.value?.name, state.testData?.folder] as const,
+  ([name, folder]) =>
+    desk.platform.setTitle?.([name ?? 'Rucher', folder].filter(Boolean).join(' · ')),
 );
 
 watch(
   () => [state.connection, workspace.value] as const,
   ([connection, name]) => {
-    if (connection === 'open') void launcher.load(name || null);
+    if (connection !== 'open') return;
+    void launcher.load(name || null);
+    void presets.load(name || null);
   },
   { immediate: true },
 );
@@ -322,6 +355,7 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
+    <DataBand :notice="state.testData?.notice" />
     <TopBar :connection="state.connection">
       <template #tabs>
         <WorkspaceTabs :workspaces="workspaces" />
@@ -330,7 +364,7 @@ onUnmounted(() => {
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
-    <VersionGate :desk="desk" />
+    <VersionGate :desk="desk" :save-unsent="chat.saveUnsent" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
@@ -450,6 +484,7 @@ onUnmounted(() => {
         />
       </div>
     </div>
+    <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"
@@ -464,6 +499,7 @@ onUnmounted(() => {
       @open="openFound"
       @resume="resumeFound"
       @refused="notice.show"
+      @unlaunched="unlaunched"
     />
   </div>
 </template>

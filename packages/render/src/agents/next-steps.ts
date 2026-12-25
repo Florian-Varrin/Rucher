@@ -52,11 +52,11 @@ export function fill(text: string, values: FillValues): string {
 
 // A kind that works in a worktree by default gets one before it starts.
 function worktreeHint(
-  worktreeKinds: readonly string[],
+  isolatedKinds: readonly string[],
   kind: string | undefined,
   server: boolean,
 ): string {
-  return kind && worktreeKinds.includes(kind) ? (part('workflow', 'worktree', server) ?? '') : '';
+  return kind && isolatedKinds.includes(kind) ? (part('workflow', 'worktree', server) ?? '') : '';
 }
 
 function stepText(
@@ -76,12 +76,12 @@ export function workflowStepText(
   text: string,
   agent: Agent,
   run: number,
-  worktreeKinds: readonly string[],
+  isolatedKinds: readonly string[],
   server = false,
   extra: FillValues = {},
 ): string | undefined {
   const kind = parseThen(text)?.kind;
-  const values = { run, worktree: worktreeHint(worktreeKinds, kind, server), ...extra };
+  const values = { run, worktree: worktreeHint(isolatedKinds, kind, server), ...extra };
   return (
     stepText(text, 'workflow', agent, server, values) ??
     stepText(text, 'option', agent, server, values)
@@ -165,7 +165,7 @@ function optionsBlock(
     const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
     let option =
       text === workflowStep || sendsBack
-        ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds, server, loopValues)
+        ? workflowStepText(text, agent, step!.run.id, input.isolatedKinds, server, loopValues)
         : stepText(text, 'option', agent, server);
     if (!option) continue;
     if (input.wholePlan && text === 'promote implement') {
@@ -257,7 +257,7 @@ export interface NextStepsInput {
   nextLoopRounds?: number | undefined;
   // It kept findings to fix once promoted to this kind.
   promoteTo?: string | undefined;
-  worktreeKinds: readonly string[];
+  isolatedKinds: readonly string[];
   // The other agents at work: a Later can wait on each.
   running?: readonly string[] | undefined;
   delivery?: Delivery | undefined;
@@ -265,7 +265,7 @@ export interface NextStepsInput {
   server?: boolean | undefined;
 }
 
-/** Where a worktree agent's deliver stands, for its apply gesture. */
+/** Where an isolated agent's deliver stands, for its apply gesture. */
 export interface Delivery {
   deliver: Deliver;
   committed: boolean;
@@ -323,7 +323,7 @@ export function promotingText(agent: Agent, kind: string, server = false): strin
 }
 
 function commitsOnOwnBranch(delivery: Delivery): boolean {
-  return delivery.deliver.target === 'own' && delivery.deliver.level !== 'worktree';
+  return delivery.deliver.target === 'own' && delivery.deliver.level !== 'isolated';
 }
 
 function askText(
@@ -338,7 +338,7 @@ function askText(
       ? `${refused} Then ask with \`AskUserQuestion\`:`
       : deliveryPart('commit', agent, delivery);
   }
-  if (gesture === 'apply' && delivery?.deliver.level === 'worktree') {
+  if (gesture === 'apply' && delivery?.deliver.level === 'isolated') {
     return deliveryPart('keep', agent, delivery);
   }
   return part(gesture, 'ask', server) ?? '';
@@ -437,11 +437,11 @@ export function runAfterCloseText(
   run: WorkflowRun,
   transition: string | undefined,
   agent: Agent,
-  worktreeKinds: readonly string[],
+  isolatedKinds: readonly string[],
   server = false,
 ): string | undefined {
   if (run.status === 'done') return `Workflow ${run.name} (run ${run.id}) done`;
   if (run.status !== 'running' || !transition?.startsWith('spawn ')) return undefined;
-  const option = workflowStepText(transition, agent, run.id, worktreeKinds, server);
+  const option = workflowStepText(transition, agent, run.id, isolatedKinds, server);
   return option && `${fill(part('workflow', 'next', server) ?? '', { run: run.id })}\n${option}`;
 }

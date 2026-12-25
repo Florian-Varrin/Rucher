@@ -9,13 +9,16 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PendingEntry,
   type PendingItem,
   PROTOCOL_VERSION,
   protocolMismatch,
   type ProtocolMismatchData,
   type SessionSummary,
 } from '@rucher/protocol';
+import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import { createUpdates, type Updates, type UpdateView } from './update.ts';
 
 export type Snapshot = MethodResult<'state.snapshot'>;
 
@@ -32,8 +35,6 @@ export type VersionGate =
   | { kind: 'cli'; cli: string; app: string }
   | { kind: 'app'; server: string; app: string };
 
-export const CLI_UPDATE_COMMAND = 'npm i -g @rucher/cli@beta';
-
 export interface DeskState {
   // reconnecting: the connection was lost and is retried; closed: stopped by the client.
   connection: 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -42,6 +43,8 @@ export interface DeskState {
   sessions: SessionSummary[];
   // What waits in the sessions the snapshot leaves out, those with no agent, by session.
   unviewed: Record<string, PendingItem[]>;
+  // Their entries, from a server that lists them.
+  unviewedEntries: Record<string, PendingEntry[]>;
   // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
   activities: Record<string, string>;
   // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
@@ -49,6 +52,8 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
+  // By session: the suggested message typed over, until the server says another.
+  ignoredSuggestions: Record<string, string>;
   // The session in view. An agent is never the current chat.
   selected: (Target & { agent: null }) | null;
   // What the platform asked to open, until the app did.
@@ -56,7 +61,12 @@ export interface DeskState {
   compact: boolean;
   harnesses: string[];
   warning: string | null;
+  // The server's data folder, when it is not the real one.
+  testData: { folder: string; notice: string } | null;
   gate: VersionGate | null;
+  update: UpdateView | null;
+  // An update this app does not follow keeps the server down.
+  beingUpdated: boolean;
 }
 
 const SELECTED_KEY = 'rucher.gui.session';
@@ -75,14 +85,19 @@ export interface Desk {
   stop(): void;
   // Only shows the target: resuming a detached session is its own gesture.
   select(target: DeskState['selected']): void;
-  // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
-  // the view that asked to show the error.
-  createSession(workspace: string, name: string): Promise<SessionSummary>;
+  // A server session, like `rucher new` or `rucher tmp` with `--interface rucher`, then selected; it
+  // throws, for the view that asked to show the error.
+  createSession(workspace: string, name: string, temp?: boolean): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server for good.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
+  renameSession(session: string, name: string): Promise<void>;
+  // Makes a recent session past.
+  doneSession(session: string): Promise<void>;
+  // Makes a past session dormant; the one shown gives way to its neighbour.
+  hideSession(session: string): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
@@ -94,6 +109,7 @@ export interface Desk {
   // Stops the older server and starts the installed one again, once the human agreed.
   restartServer(): Promise<void>;
   declineRestart(): void;
+  readonly updates: Updates;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
 }
@@ -131,15 +147,20 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     snapshot: null,
     sessions: [],
     unviewed: {},
+    unviewedEntries: {},
     activities: {},
     contexts: {},
     compactions: {},
+    ignoredSuggestions: {},
     selected: null,
     opening: null,
     compact: false,
     harnesses: [],
     warning: null,
+    testData: null,
     gate: null,
+    update: null,
+    beingUpdated: false,
   });
   const changeListeners = new Set<(changes: ChangeData[]) => void>();
   let client: Client | undefined;
@@ -185,12 +206,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     );
     const waiting = sessions.filter((item) => item.waitingCount > 0 && !viewed.has(item.id));
     const lists = await Promise.all(
-      waiting.map(async ({ id }) => [
+      waiting.map(async ({ id }) => ({
         id,
-        (await connected().request('pending.list', { session: id })).items,
-      ]),
+        ...(await connected().request('pending.list', { session: id })),
+      })),
     );
-    state.unviewed = Object.fromEntries(lists);
+    state.unviewed = Object.fromEntries(lists.map(({ id, items }) => [id, items]));
+    state.unviewedEntries = Object.fromEntries(lists.map(({ id, entries }) => [id, entries ?? []]));
   }
 
   const refreshSessions = coalesced(async () => {
@@ -232,6 +254,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     current.on('chat.compacting', ({ session, agent, active }) => {
       state.compactions[activityKey(session, agent ?? null)] = active;
     });
+    // Applied at once so a withdrawn one leaves the field; the read covers a runner not listed yet.
+    current.on('prompt.suggestion', ({ session, text }) => {
+      delete state.ignoredSuggestions[session];
+      const runner = runnerOf(state, session, null);
+      if (text === null) delete runner?.suggestion;
+      else if (runner) runner.suggestion = text;
+      void refresh().catch(fail);
+    });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;
     });
@@ -253,6 +283,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       state.compact = status.compact === true;
       state.harnesses = status.harnesses.map((harness) => harness.id);
       state.warning = status.harness?.warning ?? null;
+      const { data } = status;
+      state.testData = data?.notice ? { folder: data.folder, notice: data.notice } : null;
     } catch {
       state.compact = false;
       state.harnesses = [];
@@ -260,8 +292,21 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  const updates = createUpdates(platform, state, () => {
+    if (stopped || client || !retry) return;
+    clearTimeout(retry);
+    delay = RECONNECT_MIN_MS;
+    void connect();
+  });
+
   async function connect(): Promise<void> {
     retry = undefined;
+    // Connecting would start a server in the middle of the install.
+    if (platform.update && (await updates.waiting())) {
+      schedule();
+      return;
+    }
+    if (stopped) return;
     const since = state.snapshot?.seq;
     state.connection = since === undefined ? 'connecting' : 'reconnecting';
     let current: Client | undefined;
@@ -293,6 +338,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       state.connection = 'open';
       state.error = null;
       state.gate = null;
+      state.beingUpdated = false;
+      updates.forgetOffer();
       restarted = false;
       delay = RECONNECT_MIN_MS;
       heartbeat ??= setInterval(() => void beat(), HEARTBEAT_MS);
@@ -300,6 +347,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (current && client === current) client = undefined;
       current?.close();
       const mismatch = protocolMismatch(error);
+      // The CLI's words when it refuses to start a server during an update.
+      state.beingUpdated =
+        !mismatch && (error as Error).message.includes('Rucher is being updated');
+      if (state.beingUpdated) {
+        state.error = null;
+        schedule();
+        return;
+      }
       if (mismatch) {
         await gateMismatch(mismatch);
         return;
@@ -346,8 +401,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   // The app can stay open for days, so it must notice an updated CLI by itself.
   function gateCli(cli: string, app: string, seen: string | undefined): void {
     state.gate = { kind: 'cli', cli, app };
+    void updates.look();
     if (!platform.cliVersion) return;
     const recheck = async (): Promise<void> => {
+      retry = undefined;
       const installed = await platform.cliVersion!().catch(() => null);
       if (stopped) return;
       if (!installed || installed.version === seen) {
@@ -415,6 +472,16 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     await connect();
   }
 
+  // The row after this one in its workspace's list, else the one before.
+  function beside(session: string): SessionSummary | undefined {
+    const workspace = state.sessions.find((item) => item.id === session)?.workspace;
+    const rows = (['recent', 'past'] as const).flatMap((age) =>
+      state.sessions.filter((item) => item.workspace === workspace && item.age === age),
+    );
+    const at = rows.findIndex((item) => item.id === session);
+    return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
+  }
+
   function schedule(): void {
     if (stopped || retry) return;
     state.connection = state.snapshot ? 'reconnecting' : 'connecting';
@@ -479,9 +546,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         state.opening = target;
         this.select({ session: target.session, agent: null });
       });
+      await updates.resume();
       await connect();
     },
     stop() {
+      updates.stop();
       stopped = true;
       unsubscribeOpen?.();
       unsubscribeOpen = undefined;
@@ -497,12 +566,12 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     select(target) {
       state.selected = target;
     },
-    async createSession(workspace, name) {
+    async createSession(workspace, name, temp = false) {
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
-        name,
-        kind: 'active',
+        ...(name ? { name } : {}),
+        kind: temp ? 'temp' : 'active',
       });
       await refreshSessions();
       state.selected = { session: session.id, agent: null };
@@ -527,6 +596,25 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (state.selected?.session === session) state.selected = null;
       await Promise.all([refresh(), refreshSessions()]);
     },
+    async renameSession(session, name) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.rename', { session, name });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async doneSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.done', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async hideSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      const next = beside(session);
+      await client.request('session.hide', { session });
+      if (state.selected?.session === session) {
+        state.selected = next ? { session: next.id, agent: null } : null;
+      }
+      await Promise.all([refresh(), refreshSessions()]);
+    },
     async find(params) {
       return connected().request('find', params);
     },
@@ -547,6 +635,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await refresh();
     },
     restartServer,
+    updates,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },

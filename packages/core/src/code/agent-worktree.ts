@@ -1,9 +1,11 @@
 import { RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
 import { type Agent, deliverOf } from '@rucher/carnet';
+import { baseCommitOf } from '@rucher/render';
 import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
+import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
@@ -45,7 +47,7 @@ export function worktreeRepo(
   }
   if (repos.length === 1) return repos[0]!.path;
   throw new RucherError(
-    'WORKTREE_REQUIRED',
+    'ISOLATION_REQUIRED',
     repos.length
       ? `${kind} works in a worktree and the workspace has ${repos.length} repos (${repos.map((candidate) => candidate.name).join(', ')}): name the repo`
       : worktreeRequired(kind, worktreeCommandFor(carnet, session, name)),
@@ -66,6 +68,7 @@ export function createAgentWorktree(
 ): AgentWorktree {
   const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   const { branch, path } = worktreePlaceFor(carnet, session, input.name);
+  refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${input.name}`, path));
   try {
     const base = git(repo, [
       'rev-parse',
@@ -91,14 +94,14 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
 
 // No uncommitted change, no untracked file, no commit past its base.
 export function worktreeUnchanged(agent: Agent): boolean {
-  if (!agent.worktree) return false;
+  if (!agent.isolatedSpace) return false;
   try {
-    if (git(agent.worktree, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
+    if (git(agent.isolatedSpace, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
       return false;
     }
-    const base = agent.baseCommit ?? mainBranch(agent.worktree);
+    const base = baseCommitOf(agent) ?? mainBranch(agent.isolatedSpace);
     if (!base) return false;
-    return git(agent.worktree, ['rev-list', '--count', `${base}..HEAD`]).trim() === '0';
+    return git(agent.isolatedSpace, ['rev-list', '--count', `${base}..HEAD`]).trim() === '0';
   } catch {
     return false;
   }
@@ -108,12 +111,15 @@ export function worktreeUnchanged(agent: Agent): boolean {
 // under the run directory, and a branch git sees as merged, go.
 export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
   const workspace = carnet.workspace;
-  if (!workspace || !agent.worktree || deliverOf(agent)?.target !== 'main') return undefined;
-  const path = realPath(agent.worktree);
+  if (!workspace || !agent.isolatedSpace || deliverOf(agent)?.target !== 'main') return undefined;
+  if (outsideCopy(carnet, 'the worktree', agent.isolatedSpace)) {
+    return 'worktree kept: outside this copy';
+  }
+  const path = realPath(agent.isolatedSpace);
   if (!strictlyInside(path, realPath(worktreesDirectory(workspace)))) return undefined;
   const sharing = carnet.agents
-    .worktrees()
-    .filter((other) => other.open && realPath(other.worktree) === path)
+    .isolated()
+    .filter((other) => other.open && realPath(other.isolatedSpace) === path)
     .map((other) => other.name);
   if (sharing.length) return `worktree kept: ${sharing.join(', ')} still works in it`;
   for (const repo of workspace.repos) {
@@ -145,7 +151,7 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   release: releaseAgentWorktree,
   unchanged: worktreeUnchanged,
-  needed: (definition) => definition.access[0] === 'worktree',
+  needed: (definition) => definition.access[0] === 'isolated',
   check: (carnet, session, input) => {
     worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   },
@@ -153,7 +159,7 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
     const worktree = createAgentWorktree(carnet, session, { ...input, baseCommit: input.base });
     return {
       path: worktree.path,
-      base: worktree.base,
+      data: { baseCommit: worktree.base, branch: worktree.branch },
       discard: () => removeAgentWorktree(worktree),
     };
   },

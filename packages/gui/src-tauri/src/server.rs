@@ -1,3 +1,5 @@
+use crate::update::{self, Report};
+use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
 
@@ -80,41 +82,84 @@ async fn find_in_login_shell() -> Option<(String, String)> {
 
 // The shell prints its PATH, then the rucher path; rc files may print more before them.
 fn parse_shell_lookup(stdout: &str) -> Option<(String, String)> {
-    let mut lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty()).rev();
+    let mut lines = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev();
     let rucher = lines.next().filter(|l| l.starts_with('/'))?;
     let path = lines.next().filter(|l| l.contains('/'))?;
     Some((rucher.to_string(), path.to_string()))
 }
 
-async fn run_cli(
-    program: &str,
-    args: &[String],
-    path: Option<&str>,
-    subcommand: &[&str],
-) -> std::io::Result<std::process::Output> {
-    let mut command = Command::new(program);
-    if let Some(path) = path {
-        command.env("PATH", path);
+// The CLI, and the PATH of the login shell when only that one finds it.
+struct Cli {
+    program: String,
+    args: Vec<String>,
+    path: Option<String>,
+}
+
+impl Cli {
+    fn command(&self, subcommand: &[&str]) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.program);
+        if let Some(path) = &self.path {
+            command.env("PATH", path);
+        }
+        command.args(&self.args).args(subcommand);
+        command
     }
+}
+
+fn configured_cli() -> (Cli, bool) {
+    let raw = std::env::var("RUCHER_CLI").ok();
+    let (program, args) = parse_cli(raw.as_deref());
+    let cli = Cli {
+        program,
+        args,
+        path: None,
+    };
+    (cli, raw.is_none())
+}
+
+async fn login_shell_cli(args: Vec<String>) -> Option<Cli> {
+    let (program, path) = find_in_login_shell().await?;
+    Some(Cli {
+        program,
+        args,
+        path: Some(path),
+    })
+}
+
+fn not_found<T>(result: &std::io::Result<T>) -> bool {
+    matches!(result, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn cannot_run(program: &str, error: std::io::Error) -> String {
+    format!("Cannot run {program}: {error}. Set RUCHER_CLI or put rucher on PATH")
+}
+
+async fn run_cli(cli: &Cli, subcommand: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut command = Command::from(cli.command(subcommand));
     command
-        .args(args)
-        .args(subcommand)
         .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
         .output()
         .await
 }
 
-async fn cli_stdout(subcommand: &[&str]) -> Result<String, String> {
-    let raw = std::env::var("RUCHER_CLI").ok();
-    let (program, args) = parse_cli(raw.as_deref());
-    let mut result = run_cli(&program, &args, None, subcommand).await;
-    if raw.is_none() && matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-        if let Some((rucher, path)) = find_in_login_shell().await {
-            result = run_cli(&rucher, &args, Some(&path), subcommand).await;
+async fn cli_output(subcommand: &[&str]) -> Result<std::process::Output, String> {
+    let (cli, lookup) = configured_cli();
+    let mut result = run_cli(&cli, subcommand).await;
+    if lookup && not_found(&result) {
+        if let Some(found) = login_shell_cli(cli.args.clone()).await {
+            result = run_cli(&found, subcommand).await;
         }
     }
-    let output = result
-        .map_err(|e| format!("Cannot run {program}: {e}. Set RUCHER_CLI or put rucher on PATH"))?;
+    result.map_err(|e| cannot_run(&cli.program, e))
+}
+
+async fn cli_stdout(subcommand: &[&str]) -> Result<String, String> {
+    let output = cli_output(subcommand).await?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
         if !stderr.is_empty() {
@@ -129,6 +174,31 @@ async fn cli_stdout(subcommand: &[&str]) -> Result<String, String> {
         eprintln!("{stderr}");
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+const CHECK_TIMEOUT: Duration = Duration::from_secs(150);
+
+pub async fn check_update() -> Result<Report, String> {
+    let output = tokio::time::timeout(CHECK_TIMEOUT, cli_output(&update::check_args()))
+        .await
+        .map_err(|_| "`rucher update --check` did not answer".to_string())??;
+    Ok(Report {
+        output: String::from_utf8_lossy(&output.stdout).into_owned(),
+        errors: String::from_utf8_lossy(&output.stderr).into_owned(),
+        ..Report::default()
+    })
+}
+
+pub async fn start_update(folder: &Path, yes: bool) -> Result<(), String> {
+    let args = update::run_args(yes);
+    let (cli, lookup) = configured_cli();
+    let mut result = update::start(folder, &mut cli.command(args));
+    if lookup && not_found(&result) {
+        if let Some(found) = login_shell_cli(cli.args.clone()).await {
+            result = update::start(folder, &mut found.command(args));
+        }
+    }
+    result.map_err(|e| cannot_run(&cli.program, e))
 }
 
 pub async fn start_server() -> Result<String, String> {

@@ -67,12 +67,12 @@ test('an invalid kind is refused with its problems, and nothing is written', () 
   const draft = {
     layer: 'workspace' as const,
     name: 'broken',
-    fields: { ...CHECKER, produces: ['worktree'], supervisor: ['triage'] },
+    fields: { ...CHECKER, produces: ['changes'], supervisor: ['triage'] },
     body: '',
   };
   const problems = checkDraft(env, workspace, 'kinds', draft).problems;
   expect(problems.map((problem) => problem.message).join('\n')).toMatch(
-    /produces worktree needs access worktree only/,
+    /produces changes needs access isolated only/,
   );
   expect(problems[0]).toMatchObject({ name: 'broken', layer: 'workspace' });
   expect(() => saveDefinition(env, workspace, 'kinds', draft)).toThrow(

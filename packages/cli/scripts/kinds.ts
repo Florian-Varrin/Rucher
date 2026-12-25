@@ -8,13 +8,16 @@ import {
   KindFieldsSchema,
   WorkflowFieldsSchema,
 } from '../../protocol/src/kinds.ts';
+import { type PresetFields, PresetFieldsSchema } from '../../protocol/src/preset.ts';
 import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
 export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
+export const PRESETS_DIRECTORY = `${repositoryRoot}docs/presets`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
+export const SPEC_SKILL_SOURCE = `${repositoryRoot}docs/spec-skill/SKILL.md`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
 export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
@@ -237,6 +240,52 @@ export function renderBuiltInWorkflows(docs: WorkflowDoc[]): string {
   return `${GENERATED_TS('docs/workflows/*.md')}\nimport type { BuiltInWorkflow } from '../workflow-registry.ts';\n\nexport const BUILT_IN_WORKFLOWS: readonly BuiltInWorkflow[] = [\n${workflows.join('\n')}\n];\n`;
 }
 
+export interface PresetDoc {
+  name: string;
+  fields: PresetFields;
+  text: string;
+}
+
+export function parsePreset(file: string, text: string): PresetDoc {
+  const { meta, body } = parseFrontmatter(text);
+  const { name, ...rest } = meta;
+  if (name !== file) throw new Error(`docs/presets/${file}.md declares name ${String(name)}`);
+  const parsed = PresetFieldsSchema.safeParse(rest);
+  if (!parsed.success || !parsed.data.kind) {
+    const issues = parsed.success
+      ? ['kind: required']
+      : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`docs/presets/${file}.md: ${issues.join('; ')}`);
+  }
+  return { name, fields: parsed.data, text: body.trim() };
+}
+
+export function readPresets(): PresetDoc[] {
+  return readdirSync(PRESETS_DIRECTORY)
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+    .map((file) =>
+      parsePreset(
+        file.slice(0, -'.md'.length),
+        readFileSync(`${PRESETS_DIRECTORY}/${file}`, 'utf8'),
+      ),
+    );
+}
+
+export function renderBuiltInPresets(docs: PresetDoc[]): string {
+  const presets = docs.map((doc) => {
+    const fields = Object.entries(doc.fields).map(([key, value]) =>
+      fieldLine(key, value, '      '),
+    );
+    return `  {\n    name: '${doc.name}',\n    fields: {\n${fields.join('\n')}\n    },\n    text: ${templateLiteral(doc.text)},\n  },`;
+  });
+  return `${GENERATED_TS('docs/presets/*.md')}\nimport type { BuiltInPreset } from '../preset-registry.ts';\n\nexport const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [\n${presets.join('\n')}\n];\n`;
+}
+
+export function renderSpecSkill(text: string): string {
+  return `${GENERATED_TS('docs/spec-skill/SKILL.md')}\nexport const SPEC_SKILL = ${templateLiteral(text)};\n`;
+}
+
 export function generatedFiles(
   docs: KindDoc[],
   actions: ActionDoc[],
@@ -246,6 +295,8 @@ export function generatedFiles(
     ['next-actions.ts', renderNextSteps(actions)],
     ['kinds.ts', renderBuiltInKinds(docs)],
     ['workflows.ts', renderBuiltInWorkflows(workflows)],
+    ['presets.ts', renderBuiltInPresets(readPresets())],
+    ['spec-skill.ts', renderSpecSkill(readFileSync(SPEC_SKILL_SOURCE, 'utf8'))],
   ]);
 }
 
@@ -276,9 +327,9 @@ export function renderColdAgent(doc: KindDoc): string {
   // worktree agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };
   const access = [doc.fields.access ?? []].flat();
-  if (!access.includes('worktree')) fields.disallowedTools = 'Edit, NotebookEdit';
-  const worktree = access[0] === 'worktree' ? COLD_WORKTREE : COLD_MAYBE_WORKTREE;
-  const brief = access.includes('worktree') ? `${COLD_BRIEF} ${worktree}` : COLD_BRIEF;
+  if (!access.includes('isolated')) fields.disallowedTools = 'Edit, NotebookEdit';
+  const worktree = access[0] === 'isolated' ? COLD_WORKTREE : COLD_MAYBE_WORKTREE;
+  const brief = access.includes('isolated') ? `${COLD_BRIEF} ${worktree}` : COLD_BRIEF;
   return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 

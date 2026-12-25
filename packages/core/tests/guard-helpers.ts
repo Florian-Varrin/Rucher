@@ -8,7 +8,7 @@ export interface GuardInput {
   filePath?: string | undefined;
   command?: string | undefined;
   cwd?: string | undefined;
-  worktree?: string | null | undefined;
+  isolatedSpace?: string | null | undefined;
   sandbox?: string | null | undefined;
   scratchRoots: string[];
   unpaired?: boolean | undefined;

@@ -1,19 +1,20 @@
 import { RucherError } from '@rucher/protocol';
 import { sessionLive } from '../attach.ts';
 import { realPathOf } from '../documents.ts';
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { backupFolder, findGitTrees } from '@rucher/system';
+import {
+  backupFolder,
+  cp,
+  exists,
+  findGitTrees,
+  lstat,
+  mkdir,
+  readdir,
+  readFile as readTextFile,
+  rename,
+  rm,
+  writeFile,
+} from '@rucher/system';
 import { basename, dirname, join, relative } from 'node:path';
 import { isLeaf } from '@rucher/config';
 import { renderRunDirectory } from '../render.ts';
@@ -83,13 +84,11 @@ const HARNESS_NOTES = join('harnesses', 'claude-code.md');
 const REPORT_FAMILY = /(\.[a-z][a-z0-9-]*)?\.md$/;
 
 function readFile(workspace: Workspace): WorkspaceFile {
-  return JSON.parse(
-    readFileSync(join(workspace.definition, WORKSPACE_FILE), 'utf8'),
-  ) as WorkspaceFile;
+  return JSON.parse(readTextFile(join(workspace.definition, WORKSPACE_FILE))) as WorkspaceFile;
 }
 
 function entries(folder: string): string[] {
-  return existsSync(folder) ? readdirSync(folder).sort() : [];
+  return exists(folder) ? readdir(folder).sort() : [];
 }
 
 function busy(db: DatabaseSync, names: string[], isAlive: MergeWorkspacesOptions['isAlive']) {
@@ -157,7 +156,7 @@ function reportMoves(from: Workspace, into: Workspace): FileMove[] {
     families.set(family, [...(families.get(family) ?? []), file]);
   }
   return [...families].flatMap(([family, files]) => {
-    const taken = files.some((file) => existsSync(join(target, file)));
+    const taken = files.some((file) => exists(join(target, file)));
     return files.map((file) => ({
       from: join(source, file),
       to: join(target, taken ? `${from.name}-${family}${file.slice(family.length)}` : file),
@@ -170,13 +169,13 @@ function folderMoves(folder: string, from: Workspace, into: Workspace): FileMove
   const target = join(into.runDirectory, folder);
   return entries(source).map((name) => ({
     from: join(source, name),
-    to: join(target, existsSync(join(target, name)) ? `${from.name}-${name}` : name),
+    to: join(target, exists(join(target, name)) ? `${from.name}-${name}` : name),
   }));
 }
 
 function generated(path: string): boolean {
-  if (!lstatSync(path).isFile()) return false;
-  return readFileSync(path, 'utf8').includes(GENERATED_MARKER);
+  if (!lstat(path).isFile()) return false;
+  return readTextFile(path).includes(GENERATED_MARKER);
 }
 
 const OWN_FOLDERS = ['reports', 'notes', 'sandboxes'];
@@ -188,7 +187,7 @@ function treeMoves(db: DatabaseSync, from: Workspace, into: Workspace): TreeMove
     const target = join(into.runDirectory, rest);
     return {
       ...tree,
-      to: existsSync(target) ? join(dirname(target), `${from.name}-${basename(target)}`) : target,
+      to: exists(target) ? join(dirname(target), `${from.name}-${basename(target)}`) : target,
       holders: treeHolders(db, tree.path),
     };
   });
@@ -203,7 +202,7 @@ function fileMoves(from: Workspace, into: Workspace, trees: readonly TreeMove[])
       const path = join(folder, name);
       const rest = relative(from.runDirectory, path);
       if (OWN_FOLDERS.includes(rest) || treePaths.has(path)) continue;
-      if (lstatSync(path).isDirectory()) {
+      if (lstat(path).isDirectory()) {
         visit(path);
         continue;
       }
@@ -211,7 +210,7 @@ function fileMoves(from: Workspace, into: Workspace, trees: readonly TreeMove[])
       const target = join(into.runDirectory, rest);
       moves.push({
         from: path,
-        to: existsSync(target) ? join(into.runDirectory, `merged-${from.name}`, rest) : target,
+        to: exists(target) ? join(into.runDirectory, `merged-${from.name}`, rest) : target,
       });
     }
   };
@@ -275,12 +274,12 @@ function repoInstructionMoves(
 }
 
 function appendUnder(target: string, source: string, heading: string): void {
-  if (!existsSync(source)) return;
-  const added = readFileSync(source, 'utf8').trim();
+  if (!exists(source)) return;
+  const added = readTextFile(source).trim();
   if (!added) return;
-  mkdirSync(dirname(target), { recursive: true });
-  const current = existsSync(target) ? readFileSync(target, 'utf8').trimEnd() : '';
-  writeFileSync(target, `${current ? `${current}\n\n` : ''}${heading}\n\n${added}\n`);
+  mkdir(dirname(target), { recursive: true });
+  const current = exists(target) ? readTextFile(target).trimEnd() : '';
+  writeFile(target, `${current ? `${current}\n\n` : ''}${heading}\n\n${added}\n`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -301,6 +300,14 @@ function normalizeRun(settings: Record<string, unknown>): Record<string, unknown
   return { ...settings, run: next };
 }
 
+// Both workspaces' folders; a list that is none is left for its reader to refuse.
+function mergedSpecs(from: unknown, into: unknown): { specs?: unknown } {
+  if (!Array.isArray(from)) return {};
+  if (into !== undefined && !Array.isArray(into)) return {};
+  const all = [...((into as unknown[] | undefined) ?? []), ...from];
+  return { specs: [...new Map(all.map((item) => [JSON.stringify(item), item])).values()] };
+}
+
 function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): void {
   const fromFile = readFile(from);
   const intoFile = readFile(into);
@@ -311,6 +318,7 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
       isLeaf,
     ),
     name: into.name,
+    ...mergedSpecs(fromFile.specs, intoFile.specs),
     repos: [
       ...(intoFile.repos ?? []),
       // loadWorkspace resolves the repos in file order.
@@ -319,7 +327,7 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
       ),
     ],
   };
-  writeFileSync(join(into.definition, WORKSPACE_FILE), serializeWorkspaceFile(merged));
+  writeFile(join(into.definition, WORKSPACE_FILE), serializeWorkspaceFile(merged));
   const heading = `## Ex-workspace ${from.name}`;
   migrateInstructions(into);
   appendUnder(
@@ -332,14 +340,14 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
 }
 
 function moveAway(from: string, to: string): void {
-  if (!existsSync(from)) return;
-  mkdirSync(dirname(to), { recursive: true });
+  if (!exists(from)) return;
+  mkdir(dirname(to), { recursive: true });
   try {
-    renameSync(from, to);
+    rename(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    cpSync(from, to, { recursive: true });
-    rmSync(from, { recursive: true, force: true });
+    cp(from, to, { recursive: true });
+    rm(from, { recursive: true, force: true });
   }
 }
 
@@ -380,11 +388,11 @@ export function mergeWorkspaces(
       for (const step of relocation.undo) undo.push(step);
     }
     for (const tree of plan.trees) {
-      mkdirSync(dirname(tree.to), { recursive: true });
+      mkdir(dirname(tree.to), { recursive: true });
       moveWithTrees(undo, { from: tree.path, to: tree.to }, [tree]);
     }
     for (const move of [...plan.reports, ...plan.notes, ...plan.sandboxes, ...plan.files]) {
-      mkdirSync(dirname(move.to), { recursive: true });
+      mkdir(dirname(move.to), { recursive: true });
       moveTracked(undo, move);
     }
     const renamed = new Map(

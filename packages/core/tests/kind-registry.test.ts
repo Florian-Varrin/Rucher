@@ -82,36 +82,32 @@ test('an invalid kind replacing a built-in falls back to the built-in, with the 
 test('single-kind constraints are problems', () => {
   const { write, load } = setup();
   write('user', 'bare', kind('abbr: br'));
-  write(
-    'user',
-    'writer',
-    kind(FULL.replace('[report]', '[worktree]').replace('[read]', '[apply]')),
-  );
+  write('user', 'writer', kind(FULL.replace('[report]', '[changes]').replace('[read]', '[apply]')));
   write('user', 'applier', kind(FULL.replace('[inject]', '[apply]')));
   write('user', 'waver', kind(FULL.replace('[inject]', '[waves]')));
   write('user', 'asker', kind(FULL.replace('[read]', '[question]')));
   write('user', 'resumer', kind(FULL.replace('[inject]', '[resume source]')));
   write('user', 'looper', kind(FULL.replace('[inject]', '[promote looper]')));
-  write('user', 'wide-review', kind('extends: review\nabbr: wr\naccess: [read-only, worktree]'));
+  write('user', 'wide-review', kind('extends: review\nabbr: wr\naccess: [read-only, isolated]'));
   write(
     'user',
     'chooser',
-    kind('abbr: ch\nmode: fork\naccess: read-only\nproduces: { declared: [report, worktree] }'),
+    kind('abbr: ch\nmode: fork\naccess: read-only\nproduces: { declared: [report, changes] }'),
   );
   write('user', 'typo', kind(`${FULL}\nthen: [jump]`));
   write('user', 'loner', kind(FULL.replace('fork', 'cold')));
   const problems = problemsOf(load());
   expect(problems.bare).toBe('mode is required; access is required; produces is required');
-  expect(problems.writer).toBe('produces worktree needs access worktree only');
-  expect(problems.applier).toBe('then apply needs produces worktree');
+  expect(problems.writer).toBe('produces changes needs access isolated only');
+  expect(problems.applier).toBe('then apply needs produces changes');
   expect(problems.waver).toBe('then waves needs produces plan');
   expect(problems.asker).toBe('supervisor question needs produces questions');
   expect(problems.resumer).toBe('then resume source needs target: required');
   expect(problems.looper).toBe('then promote looper: a kind never promotes to itself');
   expect(problems['wide-review']).toBe(
-    "access worktree is wider than review's (read-only), whose cold agent runs it",
+    "access isolated is wider than review's (read-only), whose cold agent runs it",
   );
-  expect(problems.chooser).toBe('declares a worktree its read-only access never allows');
+  expect(problems.chooser).toBe('declares changes its read-only access never allows');
   expect(problems.typo).toBeTruthy();
   expect(problems.loner).toBe(
     'mode cold needs a built-in kind in its extends chain, whose cold agent runs it',
@@ -129,7 +125,7 @@ test('deliver needs a worktree deliverable and a target that takes its level', (
   );
   const kinds = load();
   const problems = problemsOf(kinds);
-  expect(problems.reader).toBe('deliver needs produces worktree');
+  expect(problems.reader).toBe('deliver needs produces changes');
   expect(problems.pusher).toBe(
     'deliver: level pr needs target task or own: nothing pushes the main branch',
   );

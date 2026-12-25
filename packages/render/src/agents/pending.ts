@@ -1,4 +1,5 @@
 // The wording of what waits on the supervisor.
+import { findingsCount } from '../status/render.ts';
 
 export type HandedType = 'plan' | 'report' | 'apply' | 'commit' | 'blocked';
 
@@ -56,6 +57,24 @@ export function permissionTitle(who: string): string {
 
 export function findingTitle(who: string, n: number, total: number): string {
   return `${who} · finding ${n} of ${total}`;
+}
+
+const COUNTED: Partial<Record<string, string>> = { finding: 'finding', question: 'question' };
+
+export function countsItems(type: string): boolean {
+  return COUNTED[type] !== undefined;
+}
+
+export function entryWhat(
+  type: string,
+  count: number,
+  blocking: number,
+  deferred: number,
+): string | undefined {
+  const word = COUNTED[type];
+  if (!word) return undefined;
+  if (type === 'finding') return findingsCount(count, deferred, blocking)!;
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
 export function findingNote(location: string | null, fix: string | null): string | null {

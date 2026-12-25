@@ -6,9 +6,12 @@ import {
   actionsOf,
   available,
   fullName,
+  listedPresets,
   matchActionsLoosely,
+  needsMission,
   nothingToOffer,
   parseAction,
+  type Preset,
   type Registry,
   runAction,
   unavailable,
@@ -35,6 +38,7 @@ export type Effect =
   | { type: 'text'; text: string }
   // `line`: an action and its arguments, as written after `/`.
   | { type: 'run'; line: string }
+  | { type: 'preset'; name: string; mission: string }
   | { type: 'goto'; row: GotoRow }
   | { type: 'found'; session: FoundSession }
   | { type: 'everywhere' };
@@ -172,6 +176,47 @@ function actionGroup<Host>(
   return group;
 }
 
+function presetGroup(presets: readonly Preset[], query: string): Group {
+  const [, word = '', rest = ''] = /^(\S*)(?:\s+([\s\S]*))?$/.exec(query) ?? [];
+  const named = /\s/.test(query);
+  const mission = rest.trim();
+  return {
+    name: 'Presets',
+    rows: listedPresets(presets, word, named).map(({ name, detail, refusal }): Row => ({
+      key: `preset:${name}`,
+      label: mission ? `${name} ${mission}` : name,
+      detail,
+      tab: refusal || mission ? undefined : `/${name} `,
+      effect:
+        named || refusal ? { type: 'preset', name, mission } : { type: 'text', text: `/${name} ` },
+    })),
+  };
+}
+
+// The actions and the presets of what is typed. A preset comes first when named whole, or when no
+// action goes by that name.
+function commandGroups<Host>(
+  registry: Registry<Host>,
+  matched: Matched<Host>,
+  query: string,
+  prefix: string,
+): [Group, Group] {
+  const actions = actionGroup(registry, matched, query, prefix);
+  const list = registry.presets?.list ?? [];
+  const presets = presetGroup(list, query);
+  const [word = ''] = query.split(/\s/);
+  // One that cannot be launched never takes Enter from an action.
+  const usable = new Set(list.flatMap((each) => (each.refusal ? [] : [`preset:${each.name}`])));
+  const exact = `preset:${word}`;
+  const first =
+    word !== '' &&
+    presets.rows.some((row) => usable.has(row.key)) &&
+    (presets.rows[0]!.key === exact
+      ? usable.has(exact)
+      : matched.rows.every((row) => row.kind === 'value'));
+  return first ? [presets, actions] : [actions, presets];
+}
+
 // A narrowed category says when nothing matches.
 function noted(group: Group, note: string): Group {
   return group.rows.length > 0 || group.note ? group : { ...group, note };
@@ -231,11 +276,11 @@ function searchGroup<Host>(from: PaletteSources<Host>, search: SearchState, quer
   return group;
 }
 
-function limited(group: Group, prefix: string, query: string): Group {
+function limited(group: Group, prefix: string, query: string, key = prefix): Group {
   const more = group.rows.length - PER_GROUP;
   if (more <= 0) return group;
   const row: Row = {
-    key: `more:${prefix}`,
+    key: `more:${key}`,
     label: `${more} more`,
     effect: { type: 'text', text: `${prefix}${query}` },
   };
@@ -282,14 +327,19 @@ export function groupsFor<Host>(
   const prefix = PREFIXES[text[0] ?? ''] ? text[0]! : '';
   let groups: Group[];
   if (category === 'actions') {
-    const group = actionGroup(from.registry, matched, query, prefix);
-    groups = [noted(group, noAction(from.registry, query))];
+    const found = commandGroups(from.registry, matched, query, prefix);
+    const alone = found.every((group) => group.rows.length === 0);
+    groups = found.map((group) =>
+      group.name === 'Actions' && alone ? noted(group, noAction(from.registry, query)) : group,
+    );
   } else if (category === 'goto') {
     groups = [noted(gotoGroup(from, query, from.dormantOnly === true), 'Nothing to go to.')];
   } else if (category === 'search') groups = [searchGroup(from, search, query)];
   else {
     groups = [
-      limited(actionGroup(from.registry, matched, query, ''), '/', query),
+      ...commandGroups(from.registry, matched, query, '').map((group) =>
+        limited(group, '/', query, group.name === 'Presets' ? 'presets' : '/'),
+      ),
       limited(gotoGroup(from, query, false), '@', query),
       limited(
         query.length < MIN_QUERY ? { name: 'Search', rows: [] } : searchGroup(from, search, query),
@@ -314,6 +364,8 @@ export interface PaletteOutput {
   open(session: string, report?: string): void;
   resume(session: string): void;
   refused(why: string): void;
+  // A launch refused after its palette was closed.
+  unlaunched(session: string, line: string, why: string): void;
 }
 
 export interface PaletteKey {
@@ -449,11 +501,39 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
     void runAction(call.action, host, call.args).then((why) => why && out.refused(why));
   }
 
+  // Bumped on each opening: a launch may answer after its palette was closed.
+  let opening = 0;
+  let launching = false;
+
+  // Stays open until the server answers, so a refusal keeps what was typed.
+  async function launch(name: string, mission: string): Promise<void> {
+    const { presets } = from().registry;
+    const preset = presets?.list.find((each) => each.name === name);
+    if (!presets || !preset || launching) return;
+    const why = preset.refusal ?? (mission ? null : needsMission(name));
+    if (why) {
+      state.notice = why;
+      return;
+    }
+    const mine = opening;
+    const sent = state.text;
+    const session = from().current;
+    launching = true;
+    const refused = await presets.launch(name, mission).finally(() => (launching = false));
+    if (mine !== opening) {
+      if (!refused) return;
+      if (session) out.unlaunched(session, `/${name} ${mission}`, refused);
+      else out.refused(refused);
+    } else if (refused) state.notice = refused;
+    else if (state.text === sent) out.close();
+  }
+
   function pick(row: Row, resume = false): void {
     const { effect } = row;
     if (resume && !row.resume) return;
     if (effect.type === 'text') return go(effect.text);
     if (effect.type === 'run') return run(effect.line, row.key);
+    if (effect.type === 'preset') return void launch(effect.name, effect.mission);
     if (effect.type === 'everywhere') {
       state.search.everywhere = !state.search.everywhere;
       return;
@@ -504,6 +584,7 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
     key,
     escape,
     reset(text: string): void {
+      opening++;
       state.back = [];
       state.selected = null;
       state.armed = null;

@@ -100,10 +100,12 @@ function setup(linked = false) {
   const file = JSON.parse(readFileSync(intoFile, 'utf8'));
   file.repos[0].name = 'api';
   file.harnesses = { 'claude-code': { settings: { model: 'opus' } } };
+  file.specs = ['/shop/specs', '/store/specs'];
   writeFileSync(intoFile, JSON.stringify(file));
   const fromFile = join(shop.definition, 'workspace.json');
   const from = JSON.parse(readFileSync(fromFile, 'utf8'));
   from.harnesses = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
+  from.specs = ['/shop/specs', '/shop/api-specs'];
   writeFileSync(fromFile, JSON.stringify(from));
   const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
   writeFileSync(
@@ -161,6 +163,7 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
   expect(definition.repos.map((repo: { name?: string }) => repo.name)).toEqual(['api', 'shop-web']);
   expect(definition.harnesses['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
   expect(result.settingsConflicts).toEqual(['harnesses.claude-code.settings.model']);
+  expect(definition.specs).toEqual(['/shop/specs', '/store/specs', '/shop/api-specs']);
   const instructions = readFileSync(join(store.definition, 'AGENTS.md'), 'utf8');
   expect(instructions).toBe('store instructions\n\n## Ex-workspace shop\n\nshop instructions\n');
   expect(result.instructionsPath).toBe(join(store.definition, 'AGENTS.md'));

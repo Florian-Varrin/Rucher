@@ -65,6 +65,12 @@ function world(ids: string[]) {
     },
     chat: { keepUnsent: async (_, content) => void kept.push(content.text) },
     items: () => listed,
+    // As the server lists them: the questions of an agent are one.
+    entries: () =>
+      [...new Set(listed.map((one) => one.agent))].map((agent) => {
+        const own = listed.filter((one) => one.agent === agent).map((one) => one.id);
+        return { id: `question:${agent}`, items: own, count: own.length, blocking: 0 };
+      }),
     now: () => clock,
   });
   return {
@@ -287,7 +293,7 @@ test('the dock shows what the server says of the item', async () => {
     }),
   );
   expect(html).toContain('a asks');
-  expect(html).toContain('1 of 2');
+  expect(html).toContain('1 of 1');
   expect(html).toMatch(/<code[^>]*>a<\/code>/);
   expect(html).toContain('data-testid="item-raw"');
   expect(html).toContain('aria-describedby="item-text item-note"');
@@ -399,7 +405,7 @@ test('a plan item with an unsaved edit says its approval waits', async () => {
     createSSRApp(ItemDock, {
       desk: { state: { runners: [], snapshot: null } },
       chat: {},
-      series: { state: { ids: ['a'], typed: {} }, textOf: () => '' },
+      series: { state: { typed: {} }, textOf: () => '', position: () => ({ at: 1, of: 1 }) },
       session: 's1',
       item: item('a', { type: 'plan' }),
       unsaved: 'here',
@@ -447,4 +453,44 @@ test('a held call shows what would not be drawn, and never counts it as quoted',
 test('the rows a list cuts are counted, to say how many are below', () => {
   expect(cutBelow([20, 40, 60, 80], 40.5)).toBe(2);
   expect(cutBelow([20, 40], 40)).toBe(0);
+});
+
+test('the items of one entry count as one, and are still read one by one', async () => {
+  const { series, listed, later } = world(['a', 'b', 'c']);
+  listed[2] = item('c', { agent: 'banner' });
+  series.open('s1');
+  expect(series.position()).toEqual({ at: 1, of: 2 });
+  series.skip();
+  expect(series.state.item?.id).toBe('b');
+  expect(series.position()).toEqual({ at: 1, of: 2 });
+  series.skip();
+  expect(series.state.item?.id).toBe('c');
+  expect(series.position()).toEqual({ at: 2, of: 2 });
+  series.skip();
+  expect(series.state.item?.id).toBe('a');
+  later();
+  await series.reply({ option: 'yes' });
+  // The answered one stays counted in the series.
+  expect(series.position()).toEqual({ at: 1, of: 2 });
+});
+
+test('skipping from a row goes through its items before the next row', () => {
+  const { series, listed } = world(['a', 'b', 'c']);
+  listed[0] = item('a', { agent: 'banner' });
+  series.open('s1', 'b');
+  series.skip();
+  expect(series.state.item?.id).toBe('c');
+});
+
+test('a row opened again is still gone through before the next one', () => {
+  const { series, listed } = world(['a', 'b', 'c', 'd']);
+  listed[3] = item('d', { agent: 'banner' });
+  series.open('s1');
+  series.open('s1', 'd');
+  series.open('s1', 'a');
+  const seen = [1, 2, 3].map(() => {
+    series.skip();
+    return series.state.item!.id;
+  });
+  expect(seen).toEqual(['b', 'c', 'd']);
 });

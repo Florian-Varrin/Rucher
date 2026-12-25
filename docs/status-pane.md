@@ -22,12 +22,12 @@ Main cc·opus·high
 Waiting on you
   1. ❓ [pl] cache cc·opus·high     validate · 2 questions
   2. 👀 [pl] login cc·opus·high     validate · plan
-  3. 👀 [rv] webhook-check cc·sonnet  triage · 2 findings (1 blocking) → webhook
+  3. 👀 [rv] webhook-check cc·sonnet  triage · 2 findings, 1 blocking → webhook
   4. 👀 [rs] auth cc·haiku          inject
   5. 📥 [im] webhook cc·opus·high   apply
 
 Job 1 · Checkout webhooks
-  👀 [rv] webhook-check cc·sonnet  triage · 2 findings (1 blocking) → webhook
+  👀 [rv] webhook-check cc·sonnet  triage · 2 findings, 1 blocking → webhook
   📥 [im] webhook cc·opus·high     apply
   💬 [pl] theme-pass cc·opus·high   → webhook
   ⏳ [im] billing cc·opus·high — bricks moved to sidebar

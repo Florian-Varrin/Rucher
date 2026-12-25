@@ -77,6 +77,7 @@ function row(
     lastActiveAt: null,
     waiting: 0,
     pending: [],
+    entries: [],
     view: null,
   };
 }
@@ -186,7 +187,7 @@ function mockPlatform(): Platform {
   };
 }
 
-test('the tree lists sessions only, each with its state and no button', async () => {
+test('the tree lists sessions only, each with its state and no button but its actions', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const html = await renderToString(
@@ -196,7 +197,9 @@ test('the tree lists sessions only, each with its state and no button', async ()
   expect(html).not.toContain('tree-agent-');
   expect(html).toMatch(/data-testid="tree-waiting"[^>]*>\d+ waiting</);
   const list = html.slice(html.indexOf('role="tree"'));
-  expect(list).not.toContain('<button');
+  expect((list.match(/<button/g) ?? []).length).toBe(
+    (list.match(/data-testid="tree-more-/g) ?? []).length,
+  );
 });
 
 test('a row says what waits first, and the filters keep the waiting or the running ones', () => {
@@ -257,6 +260,27 @@ test('the dot carries the activity', async () => {
   desk.stop();
   expect(html).toMatch(/class="waiting dot"[^>]*title="waiting · server"/);
   expect(created.name).toBe('fresh');
+});
+
+test('a temporary session, named or not, is selected and marked tmp', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  for (const name of ['', 'spike']) {
+    const created = await desk.createSession('shop', name, true);
+    expect(created).toMatchObject({ name: name || null, kind: 'temp' });
+    expect(desk.state.selected).toEqual({ session: created.id, agent: null });
+    const html = await renderToString(
+      createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+    );
+    const label = name || created.id.slice(0, 8);
+    expect(html).toMatch(
+      new RegExp(
+        `aria-selected="true"[^>]*data-testid="tree-session-${label}"(?:(?!</li>)[\\s\\S])*data-testid="tree-tmp"`,
+      ),
+    );
+  }
+  await expect(desk.createSession('shop', '')).rejects.toThrow('An active session needs a name');
+  desk.stop();
 });
 
 test('the session row is unread for its main and for its agents', async () => {

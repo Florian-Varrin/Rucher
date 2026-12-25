@@ -22,6 +22,7 @@ const emit = defineEmits<{
   open: [session: string, report?: string];
   resume: [session: string];
   refused: [why: string];
+  unlaunched: [session: string, line: string, why: string];
 }>();
 
 const palette = createPalette<Host>(() => props, {
@@ -29,6 +30,7 @@ const palette = createPalette<Host>(() => props, {
   open: (session, report) => emit('open', session, report),
   resume: (session) => emit('resume', session),
   refused: (why) => emit('refused', why),
+  unlaunched: (session, line, why) => emit('unlaunched', session, line, why),
 });
 const field = ref<HTMLInputElement | null>(null);
 const list = ref<HTMLElement | null>(null);

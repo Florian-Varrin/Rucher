@@ -22,6 +22,7 @@ import { vimStore } from '../ui/vim.ts';
 import { capabilitiesOf, harnessIdOf, runnerOf } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
+import { createPresetSend } from './preset-send.ts';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
 import {
   type Draft,
@@ -59,6 +60,8 @@ const props = defineProps<{
   interactive: boolean;
   served: boolean;
   running: boolean;
+  // An item holds the composer's place.
+  itemOpen?: boolean;
   // Moves a terminal's session to the server; it throws when it cannot.
   attach: (written: Target) => Promise<void>;
 }>();
@@ -396,6 +399,7 @@ const suggestFor = (text: string) =>
     },
     commands: props.actions?.commands ?? [],
     host: props.actions?.host as CommandHost,
+    presets: props.actions?.presets?.list ?? [],
     agents: served.value ? (session.value?.view?.agents ?? []) : [],
   });
 
@@ -437,6 +441,35 @@ const empty = computed(() => draft.value === '' && images.value.length === 0);
 watch(empty, (now) => {
   if (!now) pickedId.value = undefined;
 });
+
+// Shown in grey, never part of the field until taken. Only the session's own thread has one.
+const suggested = computed(() => {
+  const shown = target.value;
+  if (!shown || shown.agent !== null || state.connection !== 'open') return null;
+  if (!canWrite.value || props.itemOpen || !empty.value) return null;
+  if (editing.value || picked.value || draftsOpen.value) return null;
+  const text = runnerOf(state, shown.session, null)?.suggestion;
+  return !text || state.ignoredSuggestions[shown.session] === text ? null : text;
+});
+watch([empty, () => target.value?.session], ([now, session], [, before]) => {
+  if (!now && session !== undefined && session === before) ignoreSuggestion(session);
+});
+
+function ignoreSuggestion(session: string): void {
+  const text = runnerOf(state, session, null)?.suggestion;
+  if (text) state.ignoredSuggestions[session] = text;
+}
+
+function takeSuggestion(): void {
+  if (suggested.value === null) return;
+  draft.value = suggested.value;
+}
+
+async function clickSuggestion(): Promise<void> {
+  takeSuggestion();
+  await nextTick();
+  composer.value?.focus();
+}
 
 function editable(row: QueuedMessage): boolean {
   return ownQueue.value && row.label === undefined && row.state === 'queued';
@@ -500,6 +533,10 @@ async function save(): Promise<string | undefined> {
       routeNotice.value = 'An action does not go in the queue: send it as a new message.';
       return;
     }
+  }
+  if (!parsed && presetSend.launches(text)) {
+    routeNotice.value = 'A preset does not go in the queue: send it as a new message.';
+    return;
   }
   const replaced = current.hadImages || images.value.length > 0;
   const sent = {
@@ -592,11 +629,14 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     queued: queued.value.length,
     picking: drafting || picked.value !== undefined,
     editing: editing.value !== null,
+    suggested: suggested.value !== null,
   });
   if (!action || action === 'newline') return action;
   // A letter that left the list would be followed by ones typed into the field.
   const letter = event.key.length === 1;
-  if (action === 'type') {
+  if (action === 'take') {
+    takeSuggestion();
+  } else if (action === 'type') {
     pickedId.value = undefined;
     draftsOpen.value = false;
   } else if (action === 'submit') {
@@ -682,12 +722,22 @@ async function harnessHas(name: string): Promise<boolean> {
   return listed.some((command) => command.name === name || command.aliases?.includes(name));
 }
 
+const presetSend = createPresetSend({
+  presets: () => props.actions?.presets,
+  field: props.chat.field,
+  key: () => (target.value ? threadKey(target.value) : null),
+  launched: (key, text) => props.chat.unsent.drop(key, text),
+  say: (why) => (routeNotice.value = why),
+});
+
 // Runs what the line calls, or says why not; false: it is a message.
 async function act(call: ActionCall<CommandHost>, key: string): Promise<boolean> {
   const { host } = props.actions!;
   const typed = draft.value;
   const here = () => target.value !== null && threadKey(target.value) === key;
-  if (call.type === 'replaced') {
+  if (call.type === 'preset') {
+    await presetSend.launch(call, key);
+  } else if (call.type === 'replaced') {
     if (await harnessHas(call.name)) return false;
     if (here()) routeNotice.value = call.text;
   } else if (call.type === 'notice') {
@@ -728,13 +778,15 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   if (editing.value) return void save();
   const key = threadKey(shown);
   const here = () => target.value !== null && threadKey(target.value) === key;
+  const line = stripMarks(draft.value, images.value.length, first.value);
+  if (served.value && line.startsWith('/') && !parseAction(line, props.actions?.commands ?? [])) {
+    sending = true;
+    const goes = await presetSend.ready(line, key, harnessHas).finally(() => (sending = false));
+    if (!goes) return;
+  }
   const call =
     props.actions &&
-    actionCall(
-      stripMarks(draft.value, images.value.length, first.value),
-      props.actions.commands,
-      props.actions.host,
-    );
+    actionCall(line, props.actions.commands, props.actions.host, props.actions.presets?.list ?? []);
   if (call) {
     sending = true;
     if (await act(call, key).finally(() => (sending = false))) return;
@@ -760,6 +812,8 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       beforeSend() {
         left = true;
         sending = false;
+        // One that came while typing is outdated before the server withdraws it.
+        if (from.agent === null) ignoreSuggestion(from.session);
         props.chat.unsent.drop(key, text, sent, numbered);
         if (!here()) return;
         emit('sent');
@@ -937,9 +991,13 @@ const addressee = computed(() => {
   <p v-if="canWrite && addressee" class="addressee" role="status" data-testid="addressee">
     → <strong>{{ addressee }}</strong>
   </p>
+  <p class="sr" aria-live="polite" data-testid="suggestion-announced">
+    {{ suggested === null ? '' : `Suggested message: ${suggested} Tab takes it.` }}
+  </p>
   <form
     v-if="canWrite"
     class="composer"
+    :class="{ suggested: suggested !== null }"
     data-testid="composer-form"
     @submit.prevent
     @steer="steer"
@@ -956,11 +1014,21 @@ const addressee = computed(() => {
       :vim="vimStore.on"
       :conversation="target ? threadKey(target) : undefined"
       :label="`Message to ${recipient}`"
-      :placeholder="placeholder"
+      :placeholder="suggested ?? placeholder"
       :suggest="suggestFor"
       :claim="claim"
       @keydown="key"
     />
+    <button
+      v-if="suggested !== null"
+      type="button"
+      class="take"
+      aria-label="Take the suggested message (Tab)"
+      data-testid="take-suggestion"
+      @click="clickSuggestion"
+    >
+      Tab to take
+    </button>
   </form>
 </template>
 
@@ -999,9 +1067,32 @@ p {
   white-space: nowrap;
 }
 .composer {
+  position: relative;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   background: var(--panel-2);
+}
+.composer.suggested :deep(.cm-content) {
+  padding-right: 120px;
+}
+/* A solid block cursor would hide the first letter. */
+.composer.suggested :deep(.cm-fat-cursor) {
+  background: none !important;
+  outline: 1px solid var(--focus);
+}
+.take {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: none;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.take:hover {
+  color: var(--fg-strong);
 }
 .draft-line {
   display: flex;

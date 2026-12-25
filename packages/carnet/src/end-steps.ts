@@ -16,7 +16,7 @@ import {
 import { type Agent, agentAccess } from './agents.ts';
 import type { AgentStatus } from './status/model.ts';
 
-// Several deliverables are handled in this order: questions → plan → report → findings → worktree.
+// Several deliverables are handled in this order: questions → plan → report → findings → changes.
 const GESTURE_ORDER: readonly SupervisorGesture[] = ['question', 'plan', 'read', 'triage', 'apply'];
 
 // The word Waiting on the user shows; its rank lives with the status view.
@@ -30,23 +30,23 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
   Partial<Pick<Agent, 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>>;
-type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
+type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>;
 
-/** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
+/** How far the agent's changes go; snapshots older than deliver read as apply on main. */
 export function deliverOf(agent: DeliverAgent): Deliver | undefined {
-  if (agent.worktree === null) return undefined;
+  if (agent.isolatedSpace === null) return undefined;
   return kindDefOf(agent).deliver ?? DEFAULT_DELIVER;
 }
 
-/** Its worktree is never applied: kept as is, or delivered on its own branch. */
+/** Its changes are never applied: kept as is, or delivered on its own branch. */
 export function skipsApply(agent: DeliverAgent): boolean {
   const deliver = deliverOf(agent);
-  return deliver !== undefined && (deliver.level === 'worktree' || deliver.target === 'own');
+  return deliver !== undefined && (deliver.level === 'isolated' || deliver.target === 'own');
 }
 
 function deliverWord(agent: DeliverAgent, committed: boolean): string | undefined {
   const deliver = deliverOf(agent);
-  if (deliver?.level === 'worktree') return 'keep';
+  if (deliver?.level === 'isolated') return 'keep';
   if (deliver?.target !== 'own') return undefined;
   return committed && deliver.level === 'pr' ? 'pr' : 'commit';
 }
@@ -80,7 +80,7 @@ export function onlyCloses(agent: EndAgent): boolean {
   return agent.nothingToApply === true && mainGesture(agent) === undefined;
 }
 
-/** Its worktree does not follow the answers: it changed, and one is not what was recommended. */
+/** Its changes do not follow the answers: it changed, and one is not what was recommended. */
 export function outdatedByAnswers(agent: EndAgent): boolean {
   const kindDef = kindDefOf(agent);
   return (
@@ -100,14 +100,16 @@ export function resumesWithAnswers(agent: EndAgent): boolean {
   return (agent.nothingToApply === true && agent.answered === true) || outdatedByAnswers(agent);
 }
 
-/** A worktree kept as is is read, not applied: the agent waits under review. */
-export function statusAfterAnswers(agent: EndAgent & Pick<Agent, 'worktree'>): 'apply' | 'review' {
+/** Work kept isolated is read, not applied: the agent waits under review. */
+export function statusAfterAnswers(
+  agent: EndAgent & Pick<Agent, 'isolatedSpace'>,
+): 'apply' | 'review' {
   if (mainGesture(agent) !== 'apply') return 'review';
-  return deliverOf(agent)?.level === 'worktree' ? 'review' : 'apply';
+  return deliverOf(agent)?.level === 'isolated' ? 'review' : 'apply';
 }
 
 export function statusWhenDone(
-  agent: EndAgent & Pick<Agent, 'worktree'>,
+  agent: EndAgent & Pick<Agent, 'isolatedSpace'>,
   hasQuestions: boolean,
 ): AgentStatus {
   return hasQuestions ? 'answer' : statusAfterAnswers(agent);
@@ -115,7 +117,7 @@ export function statusWhenDone(
 
 /** `committed`: a committed event exists, so an agent delivering a PR waits for its push. */
 export function actionWord(
-  agent: EndAgent & Pick<Agent, 'status' | 'worktree'>,
+  agent: EndAgent & Pick<Agent, 'status' | 'isolatedSpace'>,
   committed = false,
 ): string {
   const { status } = agent;
@@ -134,7 +136,7 @@ export function actionWord(
 }
 
 /** The word of the gesture the agent ends on, whatever its status. */
-export function gestureWord(agent: EndAgent & Pick<Agent, 'worktree'>): string {
+export function gestureWord(agent: EndAgent & Pick<Agent, 'isolatedSpace'>): string {
   if (resumesWithAnswers(agent)) return 'resume';
   if (onlyCloses(agent)) return 'close';
   const gesture = mainGesture(agent) ?? gesturesOf(agent)[0];
@@ -154,7 +156,7 @@ export function mayProduce(agent: EndAgent, deliverable: Deliverable): boolean {
  * A fixed kind keeps nothing: its deliverable is its kind's.
  */
 export function checkProduced(
-  agent: EndAgent & Pick<Agent, 'worktree'>,
+  agent: EndAgent & Pick<Agent, 'isolatedSpace'>,
   produced: readonly Deliverable[] | undefined,
   items: { questions: boolean; findings: boolean },
 ): Deliverable[] | undefined {
@@ -178,10 +180,10 @@ export function checkProduced(
     );
   }
   if (fixed) return undefined;
-  if (wanted.includes('worktree') && agentAccess(agent) !== 'worktree') {
+  if (wanted.includes('changes') && agentAccess(agent) !== 'isolated') {
     throw new RucherError(
       'INVALID_DELIVERABLE',
-      `${agent.name} has no worktree to hand in: it runs read-only`,
+      `${agent.name} has no changes to hand in: it runs read-only`,
     );
   }
   return DELIVERABLES.filter((deliverable) => wanted.includes(deliverable));
@@ -197,8 +199,8 @@ function fixedProduces(fields: KindFields): readonly Deliverable[] | undefined {
 
 /**
  * The follow-ups of a kind with no then of its own: a report or findings is injected, each kind
- * that takes the deliverable further is promoted to, a kind that works on a target is spawned on a
- * worktree, and findings go to any kind that starts on its own.
+ * that takes the deliverable further is promoted to, a kind that works on a target is spawned on
+ * changes, and findings go to any kind that starts on its own.
  */
 function compatibleThen(
   self: string,
@@ -213,7 +215,7 @@ function compatibleThen(
   const then: string[] = [];
   // A plan is read at its validation, not injected.
   if (produced.includes('report') || produced.includes('findings')) then.push('inject');
-  if (produced.includes('worktree')) then.push('apply');
+  if (produced.includes('changes')) then.push('apply');
   for (const kind of others) {
     if (kind.value.target !== 'required' && rank(fixedProduces(kind.value)!) > ownRank) {
       then.push(`promote ${kind.name}`);
@@ -221,7 +223,7 @@ function compatibleThen(
   }
   for (const kind of others) {
     const onTarget = kind.value.target === 'required';
-    if (onTarget ? produced.includes('worktree') : produced.includes('findings')) {
+    if (onTarget ? produced.includes('changes') : produced.includes('findings')) {
       then.push(`spawn ${kind.name}`);
     }
   }
@@ -249,7 +251,7 @@ export interface ThenContext {
 
 /** The then steps that still apply, in the kind's order; none first when it only closes. */
 export function applicableThen(
-  agent: EndAgent & Pick<Agent, 'worktree' | 'status'>,
+  agent: EndAgent & Pick<Agent, 'isolatedSpace' | 'status'>,
   context: ThenContext,
 ): string[] {
   const first = context.first ?? [];
@@ -264,7 +266,7 @@ export function applicableThen(
     switch (step.primitive) {
       case 'apply':
         return (
-          agent.worktree !== null &&
+          agent.isolatedSpace !== null &&
           !agent.nothingToApply &&
           !skipsApply(agent) &&
           agent.status !== 'test' &&

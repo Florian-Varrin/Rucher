@@ -15,6 +15,7 @@ import {
   SEARCH_TRIGGERS,
   SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
+import { V51_JOB_STEPS } from './v51-job-steps.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -40,6 +41,45 @@ const V35_LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
 };
 
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+// An agent's rows name it; NULL is the session's own. Snapshots are of a folder on disk, whoever
+// reads it, and a read keeps the hash of what was read.
+const V50_SPECS = `
+CREATE TABLE spec_folders (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX spec_folders_owner
+  ON spec_folders(session, COALESCE(agent_id, 0), path, index_file);
+
+CREATE TABLE spec_snapshots (
+  id INTEGER PRIMARY KEY,
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  revision TEXT,
+  entries TEXT NOT NULL,
+  taken_at TEXT NOT NULL
+);
+CREATE INDEX spec_snapshots_folder ON spec_snapshots(folder, index_file, id);
+
+CREATE TABLE spec_reads (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  entry TEXT NOT NULL,
+  section TEXT,
+  revision TEXT,
+  hash TEXT NOT NULL,
+  read_at TEXT NOT NULL
+);
+CREATE INDEX spec_reads_reader ON spec_reads(session, agent_id);
+`;
 
 const AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_commit, worktree,
   queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
@@ -92,6 +132,81 @@ AND (
       )
     ), 0)
   )
+);
+`;
+
+// Rewrites one word of a stored JSON list, keeping its order.
+const renameInList = (column: string, path: string, to: string) =>
+  `json_set(${column}, '${path}', json((SELECT json_group_array(
+  CASE value WHEN 'worktree' THEN '${to}' ELSE value END) FROM json_each(${column}, '${path}'))))`;
+
+// Access, deliver level and deliverable lose the code domain's word: the columns that keep them,
+// and what a kind, a launch proposal or a pending line stored as JSON.
+const V48_ISOLATED = `
+ALTER TABLE agents RENAME COLUMN worktree TO isolated_space;
+ALTER TABLE agents ADD COLUMN provider_data TEXT;
+UPDATE agents SET provider_data = json_object('baseCommit', base_commit)
+WHERE base_commit IS NOT NULL;
+ALTER TABLE agents DROP COLUMN base_commit;
+
+UPDATE agents SET kind_def = ${renameInList('kind_def', '$.access', 'isolated')}
+WHERE json_type(kind_def, '$.access') = 'array';
+UPDATE agents SET kind_def = ${renameInList('kind_def', '$.produces', 'changes')}
+WHERE json_type(kind_def, '$.produces') = 'array';
+UPDATE agents SET kind_def = ${renameInList('kind_def', '$.produces.declared', 'changes')}
+WHERE json_type(kind_def, '$.produces.declared') = 'array';
+UPDATE agents SET kind_def = json_set(kind_def, '$.deliver.level', 'isolated')
+WHERE json_extract(kind_def, '$.deliver.level') = 'worktree';
+-- The free contract names the deliverables an agent may declare.
+UPDATE agents SET kind_def = json_set(kind_def, '$.contract',
+  replace(json_extract(kind_def, '$.contract'), '\`findings\`, \`worktree\`', '\`findings\`, \`changes\`'))
+WHERE instr(json_extract(kind_def, '$.contract'), '\`findings\`, \`worktree\`') > 0;
+UPDATE agents SET produced = (SELECT json_group_array(
+  CASE value WHEN 'worktree' THEN 'changes' ELSE value END) FROM json_each(agents.produced))
+WHERE instr(produced, '"worktree"') > 0;
+
+UPDATE launch_proposals SET fields = json_set(fields, '$.deliver', 'isolated')
+WHERE json_extract(fields, '$.deliver') = 'worktree';
+UPDATE launch_proposals SET fields = json_set(fields, '$.deliver.level', 'isolated')
+WHERE json_type(fields, '$.deliver') = 'object'
+  AND json_extract(fields, '$.deliver.level') = 'worktree';
+
+UPDATE main_context SET data = ${renameInList('data', '$.produced', 'changes')}
+WHERE kind = 'agent.ended' AND json_type(data, '$.produced') = 'array';
+`;
+
+// The applies of the server: queue and stack are `applies` rows by state, a lock row per repo.
+const V49_APPLIES = `
+CREATE TABLE applies (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  request INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN (
+    'queued', 'applying', 'blocked', 'sent-back', 'applied', 'committed', 'unapplied', 'cancelled')),
+  flags TEXT,
+  blocked TEXT,
+  stack_order INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX applies_agent ON applies(agent_id);
+CREATE UNIQUE INDEX applies_waiting ON applies(agent_id)
+  WHERE state IN ('queued', 'applying', 'blocked', 'sent-back');
+CREATE TABLE apply_repos (
+  apply_id INTEGER NOT NULL REFERENCES applies(id) ON DELETE CASCADE,
+  repo TEXT NOT NULL,
+  files TEXT,
+  provider_data TEXT,
+  PRIMARY KEY (apply_id, repo)
+);
+CREATE INDEX apply_repos_repo ON apply_repos(repo);
+CREATE TABLE apply_locks (
+  repo TEXT PRIMARY KEY,
+  operation TEXT NOT NULL CHECK (operation IN ('apply', 'unapply', 'commit')),
+  apply_id INTEGER REFERENCES applies(id) ON DELETE CASCADE,
+  taken_at TEXT NOT NULL,
+  writing_at TEXT,
+  provider_data TEXT
 );
 `;
 
@@ -1275,6 +1390,14 @@ WHERE job IS NULL AND workflow_run IN (
 DROP TABLE job_repair;
 DROP TABLE job_repair_max;
 DROP TABLE job_repair_new;
+`,
+  V48_ISOLATED,
+  V49_APPLIES,
+  V50_SPECS,
+  V51_JOB_STEPS,
+  `
+ALTER TABLE sessions ADD COLUMN chosen_age TEXT;
+ALTER TABLE sessions ADD COLUMN chosen_age_at TEXT;
 `,
 ];
 

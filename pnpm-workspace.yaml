@@ -37,6 +37,7 @@ catalog:
   '@fontsource-variable/inter': ^5.2.8
   '@fontsource-variable/jetbrains-mono': ^5.2.8
   happy-dom: ^21.0.4
+  markdown-it: ^15.2.1
 # The server runs the user's own Claude Code, never the SDK's bundled binary (a few hundred MB each).
 ignoredOptionalDependencies:
   - '@anthropic-ai/claude-agent-sdk-darwin-arm64'

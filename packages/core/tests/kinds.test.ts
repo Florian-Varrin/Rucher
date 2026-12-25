@@ -153,11 +153,11 @@ test('a revised plan replaces open questions and keeps numbering after the answe
 });
 
 test('an implement agent without questions waits on apply; answered moves it to apply', async () => {
-  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', isolated: false });
   expect(
     (await call('agent_done', { name: 'coder', report_path: report('coder', '# i') })).text,
   ).toBe('📥 coder ready to apply');
-  await call('agent_start', { name: 'impl2', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'impl2', task: 't', kind: 'implement', isolated: false });
   await call('agent_done', {
     name: 'impl2',
     report_path: report('impl2', '# i'),
@@ -264,12 +264,16 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
   await call('agent_start', { name: 'sso', task: 't', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   const worktree = join(root, 'wt');
-  expect((await call('agent_promote', { name: 'sso', kind: 'implement', worktree })).text).toBe(
+  expect(
+    (await call('agent_promote', { name: 'sso', kind: 'implement', isolated: worktree })).text,
+  ).toBe(
     [
       '⏳ sso promoted to implement',
       `plan kept: ${kept('sso', 'plan')}`,
       `worktree: ${worktree}`,
       'base: abc',
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now an implement agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -277,7 +281,7 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
     kind: 'implement',
     promotedFrom: 'plan',
     status: 'running',
-    worktree,
+    isolatedSpace: worktree,
   });
   expect(existsSync(kept('sso', 'plan'))).toBe(true);
   expect(carnet.events.read(SESSION).some((event) => event.type === 'promoted')).toBe(true);
@@ -290,7 +294,7 @@ test('promote requires a kind and refuses moves outside the chain', async () => 
   await call('agent_start', { name: 'look', task: 't', kind: 'research' });
   expect((await call('agent_promote', { name: 'look' })).text).toContain('kind is required');
   expect(
-    (await call('agent_promote', { name: 'look', kind: 'plan', worktree: '/wt' })).text,
+    (await call('agent_promote', { name: 'look', kind: 'plan', isolated: '/wt' })).text,
   ).toContain('INVALID_KIND');
   await call('agent_start', {
     name: 'audit',
@@ -303,7 +307,7 @@ test('promote requires a kind and refuses moves outside the chain', async () => 
     'INVALID_KIND',
   );
   expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
-    'WORKTREE_REQUIRED',
+    'ISOLATION_REQUIRED',
   );
 });
 
@@ -324,8 +328,8 @@ test('a review promoted to implement takes the worktree of the agent it reviewed
     kind: 'implement',
     promotedFrom: null,
     context: 'cold',
-    worktree: '/wt/hook',
-    baseCommit: 'b1',
+    isolatedSpace: '/wt/hook',
+    providerData: { baseCommit: 'b1' },
   });
   expect(carnet.agents.require(SESSION, 'hook-check-2').attachments).toContainEqual({
     type: 'findings',
@@ -340,7 +344,7 @@ test('a reviewer is promoted into the worktree only once the reviewed agent stop
   await implementWithReview();
   await call('agent_step', { name: 'hook', step: 'answered', next: 'running' });
   expect((await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text).toContain(
-    'hook still works in the worktree',
+    'hook still works in the isolated space',
   );
 });
 
@@ -354,6 +358,8 @@ test('promote turns a research into plan, keeps its report, then into implement'
     [
       '⏳ cache promoted to plan',
       `research kept: ${kept('cache', 'research')}`,
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now a plan agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -366,7 +372,7 @@ test('promote turns a research into plan, keeps its report, then into implement'
   expect((await call('agent_inject', { name: 'cache' })).text).toBe(
     'cache injected (1 lines)\n1. a',
   );
-  await call('agent_promote', { name: 'cache', kind: 'implement', worktree: '/wt/cache' });
+  await call('agent_promote', { name: 'cache', kind: 'implement', isolated: '/wt/cache' });
   expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
     kind: 'implement',
     promotedFrom: 'plan',
@@ -383,11 +389,13 @@ test('promote turns a research into plan, keeps its report, then into implement'
 test('promote turns a research straight into implement', async () => {
   await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
   expect(
-    (await call('agent_promote', { name: 'fix', kind: 'implement', worktree: '/wt/fix' })).text,
+    (await call('agent_promote', { name: 'fix', kind: 'implement', isolated: '/wt/fix' })).text,
   ).toBe(
     [
       '⏳ fix promoted to implement',
       'worktree: /wt/fix',
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now an implement agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -409,7 +417,7 @@ test('an interactive promotion going cold starts a new agent, and the old one cl
       await call('agent_promote', {
         name: 'sso',
         kind: 'implement',
-        worktree: '/wt/sso',
+        isolated: '/wt/sso',
         cold: true,
         mission: 'm',
         new_name: 'sso-plan',
@@ -421,7 +429,7 @@ test('an interactive promotion going cold starts a new agent, and the old one cl
     await call('agent_promote', {
       name: 'sso',
       kind: 'implement',
-      worktree: '/wt/sso',
+      isolated: '/wt/sso',
       cold: true,
       mission: 'Implement the validated plan',
     })
@@ -454,6 +462,7 @@ test('an interactive promotion going cold starts a new agent, and the old one cl
   ).toEqual(['plan to implement, as sso-2']);
   expect(carnet.events.read(SESSION).find((event) => event.agent === 'sso-2')?.payload).toEqual({
     origin: { kind: 'plan', agent: 'sso' },
+    sources: { harness: 'run.default (default)', model: null, effort: null },
   });
   expect(existsSync(report('sso', '## Plan\n\nsteps'))).toBe(true);
   const brief = (await call('agent_brief', { name: 'sso-2' })).text;
@@ -486,7 +495,7 @@ test('a new agent is numbered past the taken names, and keeps a given one', asyn
   await call('agent_promote', {
     name: 'sso-3',
     kind: 'implement',
-    worktree: '/wt/sso',
+    isolated: '/wt/sso',
     new_name: 'login',
   });
   expect(carnet.agents.get(SESSION, 'login')).toMatchObject({ kind: 'implement' });
@@ -529,7 +538,7 @@ async function implementWithReview(): Promise<void> {
     questions: [{ text: 'Retry?', recommendation: '3 times' }],
   });
   await call('agent_answer', { name: 'hook', answers: [{ n: 1, answer: '5 times' }] });
-  await call('agent_promote', { name: 'hook', kind: 'implement', worktree: '/wt/hook' });
+  await call('agent_promote', { name: 'hook', kind: 'implement', isolated: '/wt/hook' });
   await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\nroute.ts') });
   await call('agent_start', {
     name: 'hook-check',
@@ -608,7 +617,7 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
 });
 
 test('a review target must be a finished implement agent or main', async () => {
-  await call('agent_start', { name: 'busy', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'busy', task: 't', kind: 'implement', isolated: false });
   expect(
     (
       await call('agent_start', {
@@ -740,7 +749,7 @@ test('review findings: blocking first, triage closes the review and lists what t
 });
 
 test('findings belong to review agents, and a review of main cannot send findings', async () => {
-  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', isolated: false });
   expect(
     (
       await call('agent_done', {
@@ -912,7 +921,7 @@ test('agent_report shows a plan without a plan its whole understanding', async (
 });
 
 test('agent_report keeps an implement short and counts a review by severity', async () => {
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', isolated: false });
   const done = Array.from({ length: 10 }, (_, i) => `- file${i}.ts: change\n  - detail`).join('\n');
   await call('agent_done', {
     name: 'hook',
@@ -972,7 +981,7 @@ test('agent_report without a name takes the first of Waiting on the user, a pin 
     report_path: report('cache', '# c\n\n## Plan\n\n1. x'),
     questions: QUESTIONS,
   });
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', isolated: false });
   await call('agent_done', { name: 'hook', report_path: report('hook', '# h') });
   carnet.agents.update(SESSION, 'hook', { status: 'test' });
   expect((await call('agent_report')).text).toMatch(/^hook \[im\] cc 🧪/);
@@ -1296,7 +1305,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
         name: 'guard-dir',
         task: 'fix',
         kind: 'implement',
-        worktree: false,
+        isolated: false,
         attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
       })
     ).text,
@@ -1306,7 +1315,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
     name: 'guard-git',
     task: 'fix',
     kind: 'implement',
-    worktree: false,
+    isolated: false,
     attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
   });
   const agent = carnet.agents.require(SESSION, 'guard-git');
@@ -1358,7 +1367,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
         name: 'other',
         task: 'fix',
         kind: 'implement',
-        worktree: false,
+        isolated: false,
         attachments: [{ type: 'findings', review: 'guard-git', n: [1] }],
       })
     ).text,
@@ -1368,7 +1377,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
     name: 'guard-git',
     task: 'again',
     kind: 'implement',
-    worktree: false,
+    isolated: false,
     attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
   });
   expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
@@ -1414,7 +1423,7 @@ test('a spawn name with a kind word is refused, and a different kind does not li
         name: 'guard-git',
         task: 'fix',
         kind: 'implement',
-        worktree: false,
+        isolated: false,
         attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
       })
     ).text,
@@ -1497,7 +1506,7 @@ test('agent_report ends with the gesture of the agent state, then its then optio
     ].join('\n\n'),
   );
 
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: '/wt/hook' });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', isolated: '/wt/hook' });
   await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\n- x') });
   const spawn = action('spawn', 'option').replaceAll('{{kind}}', 'review');
   expect(await nextOf('hook')).toBe(
@@ -1598,7 +1607,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   const refused = await call('agent_done', {
     name: 'cache',
     report_path: report('cache', '## Plan\n\n1. a'),
-    produced: ['worktree'],
+    produced: ['changes'],
   });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain('INVALID_DELIVERABLE');
@@ -1624,7 +1633,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
     'cache free [review] → validate',
   );
   expect(
-    (await call('agent_promote', { name: 'cache', kind: 'implement', worktree: '/wt/cache' })).text,
+    (await call('agent_promote', { name: 'cache', kind: 'implement', isolated: '/wt/cache' })).text,
   ).toContain('promoted to implement');
   expect(carnet.agents.get(SESSION, 'cache')?.kind).toBe('implement');
 });
@@ -1651,11 +1660,11 @@ test('a questions list outside produces is refused; has_questions is not', async
 });
 
 test('a free agent with a worktree hands it in to apply; findings need a kind that hands them in', async () => {
-  await call('agent_start', { name: 'tidy', task: 't', kind: 'free', worktree: '/wt/tidy' });
+  await call('agent_start', { name: 'tidy', task: 't', kind: 'free', isolated: '/wt/tidy' });
   await call('agent_done', {
     name: 'tidy',
     report_path: report('tidy', '## Done\n\n- x'),
-    produced: ['worktree'],
+    produced: ['changes'],
   });
   expect(carnet.agents.get(SESSION, 'tidy')?.status).toBe('apply');
   const next = (await nextOf('tidy')) ?? '';
@@ -1714,7 +1723,7 @@ test('a question answered later stays open, and the agent waits on it', async ()
 });
 
 test('a fork reads its contract in its brief and at start; a cold agent has it in its definition', async () => {
-  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', isolated: false });
   await call('agent_start', {
     name: 'look',
     task: 't',
@@ -1798,6 +1807,6 @@ test('a blocked end comes alone, with a one-line cause, and writes a report when
 });
 
 test('every agent is told once to stop on a broken environment', async () => {
-  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', worktree: false });
+  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', isolated: false });
   expect(forkStartContext(carnet.agents.require(SESSION, 'fix'))).toContain(ENVIRONMENT_RULE);
 });

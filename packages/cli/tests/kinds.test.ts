@@ -139,7 +139,7 @@ test('the start skill names agents without a kind word, a review <target>-check,
   expect(fields['argument-hint']).toMatch(
     /^<kind\|workflow> <task> \[--from <kind>\] \[--fork\|--cold\]/,
   );
-  expect(start).toContain('`WORKTREE_REQUIRED`');
+  expect(start).toContain('`ISOLATION_REQUIRED`');
   expect(start).toContain('Arguments: $ARGUMENTS');
 });
 

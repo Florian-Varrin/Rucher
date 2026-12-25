@@ -78,32 +78,6 @@ const OWN_IMPORTS: Record<string, { paths?: RestrictedNames[]; patterns: Restric
   },
 };
 
-// Core files that still reach the OS directly: move them behind @rucher/system, then drop them here.
-const CORE_OS_DEBT = [
-  'actions/agents.ts',
-  'actions/launch.ts',
-  'brief.ts',
-  'carnet.ts',
-  'code/git-trees.ts',
-  'context-files.ts',
-  'documents.ts',
-  'guard.ts',
-  'launch-plan.ts',
-  'prompt/prompt.ts',
-  'render.ts',
-  'report.ts',
-  'run-directory-files.ts',
-  'sandbox.ts',
-  'search.ts',
-  'shell.ts',
-  'status/line.ts',
-  'workspace/backup.ts',
-  'workspace/merge.ts',
-  'workspace/rename.ts',
-  'workspace/undo.ts',
-  'workspace/workspace.ts',
-];
-
 const CODE_ACCESS: Restriction = {
   regex: '^\\.{1,2}/(\\.\\./)*code/',
   message:
@@ -127,9 +101,6 @@ const CODE_DEBT = [
 // The code module itself, the package's public face and the composition point of the domains.
 const CODE_ALLOWED = ['code/**', 'index.ts', 'domains.ts'];
 
-const knowsCode = (file: string) =>
-  file.startsWith('code/') || CODE_ALLOWED.includes(file) || CODE_DEBT.includes(file);
-
 const restricted = (paths: RestrictedNames[], patterns: Restriction[]) => ({
   'no-restricted-imports': ['error', { paths, patterns }] as ['error', object],
 });
@@ -143,19 +114,11 @@ const overrides = [
       ...TOOLS[name]!,
     ]),
   })),
-  // A later override replaces the rule's options, so each debt file gets the limits it still keeps.
-  // A glob comes first so the files it covers can still override it.
-  ...[...new Set([...CODE_ALLOWED, ...CORE_OS_DEBT, ...CODE_DEBT])].map((file) => ({
-    files: [`packages/core/src/${file}`],
-    rules: restricted(
-      [],
-      [
-        ...(CORE_OS_DEBT.includes(file) ? [] : [OS_ACCESS]),
-        ...(knowsCode(file) ? [] : [CODE_ACCESS]),
-        ...TOOLS.core!,
-      ],
-    ),
-  })),
+  // A later override replaces the rule's options, so these files are given the limits they still keep.
+  {
+    files: [...CODE_ALLOWED, ...CODE_DEBT].map((file) => `packages/core/src/${file}`),
+    rules: restricted([], [OS_ACCESS, ...TOOLS.core!]),
+  },
   {
     files: ['packages/cli/scripts/**'],
     rules: restricted(
@@ -174,7 +137,11 @@ export default defineConfig({
   staged: {
     '*': 'vp check --fix',
   },
-  fmt: { singleQuote: true },
+  fmt: {
+    singleQuote: true,
+    // The skill shows the quoting it recommends, which an apostrophe does not break.
+    overrides: [{ files: ['docs/spec-skill/**'], options: { singleQuote: false } }],
+  },
   lint: {
     jsPlugins: [
       { name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' },

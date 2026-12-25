@@ -1405,6 +1405,14 @@ test('what a runner writes and runs is gone once its turn ends, or after a recon
   emit('chat.progress', { doing: 'thinking' });
   chat.attach(client);
   expect(currentStep(main)).toBeNull();
+
+  const asked = chat.thread({ session: 's2', agent: null });
+  const call = { session: 's2', id: 'c9', name: 'Bash', line: 'runs `ls`', category: 'run' };
+  emit('chat.tool', { ...call, raw: {}, status: 'started' });
+  emit('permission.requested', { session: 's2', id: 'p1', toolCallId: 'c9' });
+  expect(currentStep(asked)?.since).toBeUndefined();
+  emit('permission.resolved', { session: 's2', id: 'p1', decision: 'allow' });
+  expect(currentStep(asked)?.since).toEqual(expect.any(Number));
 });
 
 test('the group line keeps its running call while the row says something else', async () => {

@@ -1,6 +1,6 @@
 import { RucherError } from '@rucher/protocol';
 import type { DocumentFiles } from '@rucher/carnet';
-import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { exists, readStart, realPathStrict, stat } from '@rucher/system';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 
 // The heading sits near the top; documents can be large and are read at every session start.
@@ -8,15 +8,8 @@ const HEADING_BYTES = 8192;
 
 function firstHeading(path: string): string | null {
   try {
-    const fd = openSync(path, 'r');
-    try {
-      const buffer = Buffer.alloc(HEADING_BYTES);
-      const read = readSync(fd, buffer, 0, HEADING_BYTES, 0);
-      const heading = /^#\s+(.+)$/m.exec(buffer.subarray(0, read).toString('utf8'));
-      return heading?.[1]?.trim() || null;
-    } finally {
-      closeSync(fd);
-    }
+    const heading = /^#\s+(.+)$/m.exec(readStart(path, HEADING_BYTES));
+    return heading?.[1]?.trim() || null;
   } catch {
     return null;
   }
@@ -24,7 +17,7 @@ function firstHeading(path: string): string | null {
 
 function documentPath(path: string, cwd = process.cwd(), runDirectory?: string): string {
   const absolute = resolve(cwd, path);
-  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
+  if (!exists(absolute) || !stat(absolute)?.isFile()) {
     throw new RucherError('INVALID_REFERENCE', `No file ${absolute}`);
   }
   if (extname(absolute).toLowerCase() !== '.md') {
@@ -32,14 +25,14 @@ function documentPath(path: string, cwd = process.cwd(), runDirectory?: string):
   }
   // One spelling per file, so adding it again finds its row. Under the run directory it is that
   // directory's spelling, the string a rename or merge rewrites.
-  return runDirectory ? underRunDirectory(absolute, runDirectory) : realpathSync(absolute);
+  return runDirectory ? underRunDirectory(absolute, runDirectory) : realPathStrict(absolute);
 }
 
 function pathKeys(idOrPath: string, runDirectory?: string): string[] {
   const absolute = resolve(idOrPath);
   const keys = [absolute];
   try {
-    const real = realpathSync(absolute);
+    const real = realPathStrict(absolute);
     if (real !== absolute) keys.push(real);
     if (runDirectory) keys.push(underRunDirectory(absolute, runDirectory));
   } catch {
@@ -48,10 +41,10 @@ function pathKeys(idOrPath: string, runDirectory?: string): string[] {
   return [...new Set(keys)];
 }
 
-function underRunDirectory(absolute: string, runDirectory: string): string {
+export function underRunDirectory(absolute: string, runDirectory: string): string {
   try {
-    const real = realpathSync(absolute);
-    const rest = relative(realpathSync(runDirectory), real);
+    const real = realPathStrict(absolute);
+    const rest = relative(realPathStrict(runDirectory), real);
     if (rest.startsWith('..') || isAbsolute(rest)) return real;
     return rest === '' ? runDirectory : join(runDirectory, rest);
   } catch {
@@ -61,7 +54,7 @@ function underRunDirectory(absolute: string, runDirectory: string): string {
 
 export function realPathOf(path: string): string | undefined {
   try {
-    return realpathSync(path);
+    return realPathStrict(path);
   } catch {
     return undefined;
   }
@@ -70,6 +63,6 @@ export function realPathOf(path: string): string | undefined {
 export const DISK_DOCUMENTS: DocumentFiles = {
   documentPath,
   pathKeys,
-  size: (path) => statSync(path, { throwIfNoEntry: false })?.size,
+  size: (path) => stat(path)?.size,
   heading: firstHeading,
 };

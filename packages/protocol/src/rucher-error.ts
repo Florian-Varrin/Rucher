@@ -20,6 +20,7 @@ export type RucherErrorCode =
   | 'SESSION_RUNNING'
   | 'SESSION_NOT_IDLE'
   | 'SESSION_ARCHIVED'
+  | 'SESSION_AGE_INVALID'
   | 'SESSION_KIND_INVALID'
   | 'SESSION_MERGE_INVALID'
   | 'SESSION_EXISTS'
@@ -37,7 +38,7 @@ export type RucherErrorCode =
   | 'INVALID_KIND'
   | 'INVALID_WORKFLOW'
   | 'TARGET_HELD'
-  | 'WORKTREE_REQUIRED'
+  | 'ISOLATION_REQUIRED'
   | 'INVALID_SANDBOX'
   | 'INVALID_QUESTIONS'
   | 'QUESTION_NOT_FOUND'
@@ -57,6 +58,7 @@ export type RucherErrorCode =
   | 'DELIVER_UNAVAILABLE'
   | 'INVALID_JSON'
   | 'INVALID_INPUT'
+  | 'INVALID_PRESET'
   | 'INVALID_DECISION'
   | 'INVALID_ROUTE'
   | 'INVALID_DELIVERABLE'
@@ -64,10 +66,13 @@ export type RucherErrorCode =
   | 'INVALID_ATTACHMENT'
   | 'INVALID_REFERENCE'
   | 'REFERENCE_NOT_FOUND'
+  | 'INVALID_SPEC'
+  | 'SPEC_NOT_FOUND'
   | 'LAUNCH_PROPOSAL_NOT_FOUND'
   | 'LAUNCH_PROPOSAL_NOT_READY'
   | 'MISSION_REQUIRED'
   | 'SCHEMA_TOO_NEW'
+  | 'CARNET_REFUSED'
   | 'CONFIG_INVALID'
   | 'RUN_FIXED'
   | 'HARNESS_UNAVAILABLE'
@@ -79,7 +84,10 @@ export type RucherErrorCode =
   | 'JOB_NOT_FOUND'
   | 'JOB_TITLE_TAKEN'
   | 'PLAN_CHANGED'
-  | 'PLAN_FROZEN';
+  | 'PLAN_FROZEN'
+  | 'APPLY_PENDING'
+  | 'APPLY_STATE'
+  | 'OUTSIDE_COPY';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;

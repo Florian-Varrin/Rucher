@@ -25,7 +25,7 @@ export function loadGlobalConfig(userFolder: string): Source {
   return existsSync(path) ? parseConfig(readJson(path), path) : new Map();
 }
 
-const WORKSPACE_KEYS = ['name', 'repos', 'harnesses'];
+const WORKSPACE_KEYS = ['name', 'repos', 'harnesses', 'specs'];
 
 /** The config keys of a workspace.json; any other key besides the workspace's own is refused. */
 export function workspaceConfig(file: Record<string, unknown>, origin: string): Source {

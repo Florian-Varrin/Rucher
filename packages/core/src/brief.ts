@@ -1,5 +1,5 @@
-import { kindDefOf, RucherError } from '@rucher/protocol';
-import { existsSync, statSync } from 'node:fs';
+import { kindDefOf, PresetSnapshotSchema, RucherError } from '@rucher/protocol';
+import { exists, stat } from '@rucher/system';
 import type { Attachment } from '@rucher/carnet';
 import {
   type Agent,
@@ -9,6 +9,7 @@ import {
   getAgentById,
   mainTargetRange,
   promotionOf,
+  presetOf,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -17,7 +18,7 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag, type PromotedReport, type WritePlaces } from '@rucher/render';
+import { agentTag, baseCommitOf, type PromotedReport, type WritePlaces } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
 import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
@@ -51,7 +52,11 @@ export interface Brief {
   context: AgentContext | null;
   task: string | null;
   mission: string | null;
+  // The way of working of the preset it was launched with, as it was then.
+  preset?: { name: string; text: string } | undefined;
   contract?: string | undefined;
+  // The map of the specs attached for it.
+  specs?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
   // A promoted agent of a server session is told it in a message only.
@@ -107,7 +112,7 @@ export function answeredPlan(
 }
 
 function fileBytes(path: string): number | null {
-  return existsSync(path) ? statSync(path).size : null;
+  return exists(path) ? (stat(path)?.size ?? null) : null;
 }
 
 function missingPart(type: BriefPartType, title: string): BriefPart {
@@ -122,7 +127,7 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
       : 'target main, the uncommitted changes of the main repo';
   }
   const agent = getAgent(ctx, session, target);
-  if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'worktree')) return undefined;
+  if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'isolated')) return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
   const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
@@ -131,8 +136,9 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
   if (agent.reportPath && !(versioned && deliverablesOf(agent).includes('plan'))) {
     lines.push(`report: ${agent.reportPath}`);
   }
-  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
-  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  if (agent.isolatedSpace) lines.push(`worktree: ${agent.isolatedSpace}`);
+  const base = baseCommitOf(agent);
+  if (base) lines.push(`base: ${base}`);
   for (const kept of agent.reportPath ? keptReports(agent.reportPath) : []) {
     if (versioned && kept.kind === 'plan') continue;
     lines.push(`${kept.kind}: ${kept.path}`);
@@ -169,7 +175,7 @@ function planPart(ctx: Ctx, reader: Agent, source: Agent): BriefPart {
     source.reportPath && source.promotedFrom && !deliverablesOf(source).includes('plan')
       ? keptReportPath(source.reportPath, source.promotedFrom)
       : null;
-  const path = kept && existsSync(kept) ? kept : source.reportPath;
+  const path = kept && exists(kept) ? kept : source.reportPath;
   const report = readReport(path);
   const text = report && planAsAnswered(heading, report, questionsOf(ctx, source.id));
   return text && path
@@ -285,8 +291,8 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
   const workplace = [
-    agent.worktree && `worktree: ${agent.worktree}`,
-    agent.baseCommit && `base: ${agent.baseCommit}`,
+    agent.isolatedSpace && `worktree: ${agent.isolatedSpace}`,
+    baseCommitOf(agent) && `base: ${baseCommitOf(agent)}`,
     agent.sandbox && `sandbox: ${agent.sandbox}`,
   ].filter(Boolean);
   if (workplace.length) {
@@ -315,12 +321,18 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     task: agent.task,
     mission: agent.mission,
     ...formerMissionOf(ctx, agent),
+    ...presetPart(ctx, agent.id),
     ...contractOf(agent),
     ...loopOf(ctx, agent),
     ...placesOf(agent, host),
     ...reportOf(agent, host),
     parts,
   };
+}
+
+function presetPart(ctx: Ctx, agentId: number): Pick<Brief, 'preset'> {
+  const preset = PresetSnapshotSchema.safeParse(presetOf(ctx, agentId)).data;
+  return preset?.text ? { preset: { name: preset.name, text: preset.text } } : {};
 }
 
 function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {

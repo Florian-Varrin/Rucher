@@ -74,6 +74,17 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+/** An agent's open findings in a word or two. */
+export function findingsCount(pending: number, deferred: number, blocking = 0): string | null {
+  const allDeferred = deferred > 0 && deferred === pending;
+  const counted = allDeferred
+    ? `${deferred} deferred`
+    : pending > 0
+      ? plural(pending, 'finding')
+      : null;
+  return counted && blocking > 0 ? `${counted}, ${blocking} blocking` : counted;
+}
+
 function actionDetail(agent: AgentView): string | null {
   const { questions = 0, findings } = agent.detail;
   if (agent.action === 'validate' || agent.action === 'answer') {
@@ -86,11 +97,8 @@ function actionDetail(agent: AgentView): string | null {
   const pending = findings?.pending ?? 0;
   const deferred = findings?.deferred ?? 0;
   const blocking = findings?.blocking ?? 0;
-  const onlyDeferred = deferred > 0 && deferred === pending;
   const parts = [
-    onlyDeferred ? `${deferred} deferred` : null,
-    !onlyDeferred && pending > 0 ? plural(pending, 'finding') : null,
-    blocking > 0 ? `(${blocking} blocking)` : null,
+    findingsCount(pending, deferred, blocking),
     agent.target ? `→ ${agent.target}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(' ') : null;
@@ -126,9 +134,7 @@ export function agentDoing(agent: AgentView): string {
   }
   if (agent.action === 'unblock') return 'blocked';
   if (agent.action === 'triage' && findings && findings.pending > 0) {
-    return findings.deferred === findings.pending
-      ? `${findings.deferred} deferred`
-      : plural(findings.pending, 'finding');
+    return findingsCount(findings.pending, findings.deferred)!;
   }
   return agent.action;
 }

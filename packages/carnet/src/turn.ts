@@ -1,5 +1,6 @@
 import { type Ctx, nowIso } from './context.ts';
 import { markActive } from './events.ts';
+import { clearChosenAge } from './sessions.ts';
 
 export const TURNS = ['working', 'waiting', 'failed'] as const;
 export type Turn = (typeof TURNS)[number];
@@ -30,6 +31,7 @@ function setTurn(ctx: Ctx, session: string, turn: Turn | null): void {
 export function startTurn(ctx: Ctx, session: string): void {
   setTurn(ctx, session, 'working');
   markActive(ctx, session);
+  clearChosenAge(ctx, session);
 }
 
 export function waitTurn(ctx: Ctx, session: string): void {

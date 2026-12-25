@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { renameSync } from 'node:fs';
+import { rename } from '@rucher/system';
 import { join } from 'node:path';
 
 export interface UndoStep {
@@ -45,10 +45,10 @@ export function shellQuote(path: string): string {
 }
 
 export function moveTracked(undo: UndoList, move: { from: string; to: string }): void {
-  renameSync(move.from, move.to);
+  rename(move.from, move.to);
   undo.push({
     command: `mv ${shellQuote(move.to)} ${shellQuote(move.from)}`,
-    run: () => renameSync(move.to, move.from),
+    run: () => rename(move.to, move.from),
   });
 }
 

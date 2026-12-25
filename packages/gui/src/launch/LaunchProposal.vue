@@ -21,6 +21,7 @@ import {
   modelChoices,
   moveActive,
   sameChain,
+  sourcesLine,
   summaryLine,
   targetLabel,
   targetOptions,
@@ -51,6 +52,7 @@ const thenIndex = computed(() =>
   chains.value.findIndex((chain) => sameChain(chain.then, form.then)),
 );
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
+const sources = computed(() => (suggestion.value ? sourcesLine(suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
 const canBack = computed(
@@ -373,6 +375,7 @@ function key(event: KeyboardEvent): void {
         <p v-if="summary" class="summary" data-testid="launch-summary">
           <code>{{ summary }}</code>
         </p>
+        <p v-if="sources" class="muted" data-testid="launch-sources">From {{ sources }}</p>
         <p class="label-line" data-testid="launch-label">{{ form.label }}</p>
         <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
           The session's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is

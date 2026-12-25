@@ -1,6 +1,7 @@
 import {
   type CarnetStore,
   compactionReminder,
+  hasSpecs,
   guardServerCall,
   sessionContext,
 } from '@rucher/core';
@@ -36,10 +37,11 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
       const carnet = store.forSession(id);
       if (agent !== undefined) {
         const row = carnet.agents.byId(agent);
-        return row && compactionReminder(carnet.workspace, row);
+        const specs = row && hasSpecs(carnet, row.session, row.name);
+        return row && compactionReminder(carnet.workspace, row, specs);
       }
-      const parts = sessionContext(carnet, carnet.sessions.require(id), source);
       const queued = source === 'compact' ? main.context(id, 'compaction') : undefined;
+      const parts = sessionContext(carnet, carnet.sessions.require(id), source, queued?.length);
       if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },

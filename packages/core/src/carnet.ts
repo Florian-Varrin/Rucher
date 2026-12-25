@@ -4,10 +4,9 @@ import {
   type InterfaceId,
   type LaunchProposalFields,
   type LaunchRequest,
+  PresetSnapshotSchema,
   RucherError,
 } from '@rucher/protocol';
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   type Agent,
@@ -19,13 +18,15 @@ import {
   type FinishAgentInput,
   getAgent,
   agentAccess,
-  agentWorktrees,
+  isolatedAgents,
+  agentRecordedUnder,
   listAgents,
   type ListAgentsOptions,
   checkPromotion,
   moveSandbox,
   promoteAgent,
   promotionOf,
+  presetOf,
   successorName,
   type PromoteAgentInput,
   reorderQueue,
@@ -50,15 +51,48 @@ import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
+import {
+  applyAgentId,
+  applyLocks,
+  applyProviderData,
+  applyRepo,
+  applyStatus,
+  enqueueApplies,
+  getApply,
+  markApplyWriting,
+  moveApply,
+  nextApply,
+  recordApplyRepo,
+  releaseApplyLocks,
+  setAgentProviderData,
+  settleRevert,
+  type ProviderData,
+  takeApplyLock,
+} from '@rucher/carnet';
 import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
+import {
+  attachSpecFolder,
+  detachSpecFolder,
+  readSpecPiece,
+  readSpecs,
+  specChanges,
+  specFolders,
+  type SpecFolderInput,
+  type SpecSince,
+  type SpecOwner,
+  type SpecPieceOptions,
+  staleSpecDescriptions,
+  staleSpecReads,
+} from './specs.ts';
+import { specMap } from './spec-map.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
-import { MEMORY_DB, openDatabase } from '@rucher/carnet';
-import { databasePath, processAlive, rucherPaths } from '@rucher/system';
+import { databasePath, processAlive, rm, rucherPaths } from '@rucher/system';
+import { openCarnetFile } from './carnet-file.ts';
 import {
   type EventType,
   compactionCount,
@@ -176,6 +210,7 @@ import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
+import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import { purgeSessions } from '@rucher/carnet';
 import {
   addAgentLines,
@@ -239,6 +274,9 @@ import {
   demoteSession,
   promoteSession,
   renameSession,
+  doneSession,
+  hideSession,
+  clearChosenAge,
   resetDeadSessions,
   agedSessions,
   archiveSessionRow,
@@ -343,6 +381,9 @@ import {
   proposeLaunch,
   requestLaunchProposal,
 } from './actions/launch-proposals.ts';
+
+// A data-access function's arguments after its context.
+type Rest<F> = F extends (ctx: Ctx, ...args: infer A) => unknown ? A : never;
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -491,6 +532,29 @@ export class Carnet {
     passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
   };
 
+  readonly applies = {
+    status: () => applyStatus(this.ctx),
+    repo: (repo: string) => applyRepo(this.ctx, repo),
+    get: (id: number) => getApply(this.ctx, id),
+    agentId: (id: number) => applyAgentId(this.ctx, id),
+    next: () => nextApply(this.ctx),
+    locks: () => applyLocks(this.ctx),
+    providerData: (id: number, repo: string) => applyProviderData(this.ctx, id, repo),
+    enqueue: (...args: Rest<typeof enqueueApplies>) =>
+      this.write(() => enqueueApplies(this.ctx, ...args)),
+    lock: (...args: Rest<typeof takeApplyLock>) =>
+      this.write(() => takeApplyLock(this.ctx, ...args)),
+    markWriting: (...args: Rest<typeof markApplyWriting>) =>
+      this.write(() => markApplyWriting(this.ctx, ...args)),
+    release: (...args: Rest<typeof releaseApplyLocks>) =>
+      this.write(() => releaseApplyLocks(this.ctx, ...args)),
+    record: (...args: Rest<typeof recordApplyRepo>) =>
+      this.write(() => recordApplyRepo(this.ctx, ...args)),
+    settleRevert: (...args: Rest<typeof settleRevert>) =>
+      this.write(() => settleRevert(this.ctx, ...args)),
+    move: (...args: Rest<typeof moveApply>) => this.write(() => moveApply(this.ctx, ...args)),
+  };
+
   readonly plans = {
     latest: (agentId: number) => latestPlan(this.ctx, agentId),
     versions: (agentId: number) => listPlanVersions(this.ctx, agentId),
@@ -560,12 +624,16 @@ export class Carnet {
     purgeTranscripts: (id: string): string[] =>
       this.write(() => {
         const session = requireSession(this.ctx, id);
-        forgetTranscript(this.ctx, id);
         const transcripts = [
           ...(sessionFiles(session)?.transcriptFiles(session, this.env) ?? []),
           ...this.agentTranscripts(session),
         ];
-        for (const file of transcripts) rmSync(file, { recursive: true, force: true });
+        // They are the conversations of the real data.
+        for (const file of transcripts) {
+          refuseOutsideCopy(outsideCopy(this, 'a conversation to purge', file));
+        }
+        forgetTranscript(this.ctx, id);
+        for (const file of transcripts) rm(file, { recursive: true, force: true });
         return transcripts;
       }),
     // Deletes the row, so its name is free again.
@@ -621,6 +689,12 @@ export class Carnet {
         ),
       ),
     rename: (id: string, name: string) => this.write(() => renameSession(this.ctx, id, name)),
+    done: (id: string, overlay?: ActivityOverlay) =>
+      this.write(() => doneSession(this.ctx, id, this.ageThresholds(), overlay)),
+    hide: (id: string, overlay?: ActivityOverlay) =>
+      this.write(() => hideSession(this.ctx, id, this.ageThresholds(), overlay)),
+    // A resume gives the session its own age back.
+    clearChosenAge: (id: string) => this.write(() => clearChosenAge(this.ctx, id)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),
     demote: (id: string) => this.write(() => demoteSession(this.ctx, id)),
     // Activity and age of each session; thresholds come from `sessions.age`.
@@ -692,8 +766,8 @@ export class Carnet {
       const ref = agent.harnessRef;
       // Anything but a plain id could resolve to a folder shared with other conversations.
       if (!ref || !/^[\w-]+$/.test(ref)) return [];
-      // A promoted agent may have talked in the run directory before it had a worktree.
-      return [agent.worktree, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
+      // A promoted agent may have talked in the run directory before it had an isolated space.
+      return [agent.isolatedSpace, agent.sandbox, this.workspace?.runDirectory].flatMap((cwd) =>
         cwd ? files.transcriptFiles({ ...session, id: ref, cwd }, this.env) : [],
       );
     });
@@ -701,7 +775,9 @@ export class Carnet {
   }
 
   private releaseSandbox(agent: Agent): ClosedAgent {
-    if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
+    if (!agent.sandbox || outsideCopy(this, 'the sandbox', agent.sandbox)) {
+      return { ...agent, sandboxRemoved: false };
+    }
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
     clearSandbox(this.ctx, agent.id);
     return { ...agent, sandbox: null, sandboxRemoved };
@@ -711,6 +787,7 @@ export class Carnet {
     return this.write(() => {
       let removed = 0;
       for (const row of closedSandboxes(this.ctx, session)) {
+        if (outsideCopy(this, 'the sandbox', row.sandbox)) continue;
         if (removeSandbox(this.workspace, row.sandbox)) removed += 1;
         clearSandbox(this.ctx, row.id);
       }
@@ -759,11 +836,13 @@ export class Carnet {
         }
         return agent;
       }),
-    // A kind or a workflow step, checked (run settings, worktree, mission) then started.
+    // A kind or a workflow step, checked (run settings, isolated space, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
     setHarnessRef: (id: number, harnessRef: string | null) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
+    setProviderData: (id: number, data: ProviderData) =>
+      this.write(() => setAgentProviderData(this.ctx, id, data)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
     // Whether its conversation has yet to read what it was promoted to.
@@ -800,7 +879,10 @@ export class Carnet {
           linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
           consumeFixProposals(this, session, findings, agent.id);
         }
-        if (sandbox) createSandbox(sandbox);
+        if (sandbox) {
+          refuseOutsideCopy(outsideCopy(this, `the sandbox of ${agent.name}`, sandbox));
+          createSandbox(sandbox);
+        }
         return agent;
       }),
     update: (session: string, name: string, input: UpdateAgentInput) =>
@@ -812,9 +894,15 @@ export class Carnet {
     finishWith: (session: string, name: string, input: FinishWithInput): FinishResult =>
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
-      this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
+      this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
+        return answer(this, session, name, parseAction('questions.answer', answers));
+      }),
     modify: (session: string, name: string, text: string): ModifyResult =>
-      this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
+      this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
+        return modify(this, session, name, parseAction('agent.modify', { text }).text);
+      }),
     later: (session: string, name: string, after?: string) =>
       this.write(() => laterAgent(this, session, name, after)),
     step: (session: string, input: StepAgentInput): StepResult =>
@@ -830,17 +918,19 @@ export class Carnet {
       return checkPromotion(this.ctx, session, name, { ...input, kinds, kindDef });
     },
     moveSandbox: (from: number, to: number) => this.write(() => moveSandbox(this.ctx, from, to)),
+    preset: (id: number) => PresetSnapshotSchema.safeParse(presetOf(this.ctx, id)).data,
     successorName: (session: string, name: string) =>
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
       this.write(() => {
+        refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
         const kinds = this.kinds();
         const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
         const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
-        if (input.worktreeRequired && agentAccess(agent) === 'worktree' && !agent.worktree) {
-          throw new RucherError('WORKTREE_REQUIRED', input.worktreeRequired);
+        if (input.isolationRequired && agentAccess(agent) === 'isolated' && !agent.isolatedSpace) {
+          throw new RucherError('ISOLATION_REQUIRED', input.isolationRequired);
         }
-        return agentAccess(agent) === 'worktree'
+        return agentAccess(agent) === 'isolated'
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };
       }),
@@ -860,7 +950,8 @@ export class Carnet {
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
-    worktrees: () => agentWorktrees(this.ctx),
+    isolated: () => isolatedAgents(this.ctx),
+    recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>
       this.write(() => {
         const published = sweepOverdue(this.ctx, session);
@@ -1056,6 +1147,42 @@ export class Carnet {
       this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
   };
 
+  private specOwner(session: string, agent?: string): SpecOwner {
+    return {
+      ctx: this.ctx,
+      workspace: this.workspace,
+      env: this.env,
+      session,
+      agent,
+      write: (run) => this.write(run),
+    };
+  }
+
+  // Reading a spec notes the hashes seen. Each call writes in its own transaction, once the files
+  // are read, so that no other writer waits on the disk.
+  readonly specs = {
+    // With an agent, the folder is that open agent's own.
+    add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
+      attachSpecFolder(this.specOwner(session, input.agent), input),
+    remove: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
+      this.write(() => detachSpecFolder(this.specOwner(session, input.agent), input)),
+    folders: (session: string, options: { agent?: string | undefined } = {}) =>
+      specFolders(this.specOwner(session, options.agent)),
+    read: (session: string, options: { agent?: string | undefined } = {}) =>
+      readSpecs(this.specOwner(session, options.agent)),
+    piece: (
+      session: string,
+      ref: string,
+      options: SpecPieceOptions & { agent?: string | undefined } = {},
+    ) => readSpecPiece(this.specOwner(session, options.agent), ref, options),
+    changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
+      specChanges(this.specOwner(session, options.agent), since),
+    stale: (session: string, options: { agent?: string | undefined } = {}) =>
+      staleSpecReads(this.specOwner(session, options.agent)),
+    staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
+      staleSpecDescriptions(this.specOwner(session, options.agent)),
+  };
+
   readonly references = {
     // With an agent, the document goes into that open agent's brief only.
     add: (
@@ -1097,7 +1224,9 @@ export class Carnet {
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
-    return this.write(() => receiveBrief(this, this.ctx, session, name));
+    const specs = specMap(this, session, name);
+    const brief = this.write(() => receiveBrief(this, this.ctx, session, name));
+    return specs ? { ...brief, specs } : brief;
   }
 
   // What the agent was given, without marking the brief received.
@@ -1183,22 +1312,23 @@ export interface OpenCarnetOptions extends CarnetOptions {
   workspace?: string | undefined;
   sessionId?: string | undefined;
   cwd?: string | undefined;
-  env?: NodeJS.ProcessEnv | undefined;
-  dbPath?: string | undefined;
+  // Required: a forgotten or misplaced env must never mean the user's own database.
+  env: NodeJS.ProcessEnv;
   tolerant?: boolean | undefined;
 }
 
-function openDb(options: OpenCarnetOptions): DatabaseSync {
-  const path = options.dbPath ?? databasePath(options.env);
-  if (path !== MEMORY_DB) mkdirSync(dirname(path), { recursive: true });
-  return openDatabase(path);
+export function openCarnetStore(options: OpenCarnetOptions): CarnetStore {
+  const env: unknown = options?.env;
+  if (typeof env !== 'object' || env === null) {
+    throw new RucherError(
+      'CARNET_REFUSED',
+      'Opening Carnet needs its environment: openCarnetStore({ env }), not openCarnetStore(env).',
+    );
+  }
+  return new CarnetStore(openCarnetFile(databasePath(options.env), options.env), options);
 }
 
-export function openCarnetStore(options: OpenCarnetOptions = {}): CarnetStore {
-  return new CarnetStore(openDb(options), options);
-}
-
-export function openCarnet(options: OpenCarnetOptions = {}): Carnet {
+export function openCarnet(options: OpenCarnetOptions): Carnet {
   return openResolvedCarnet(options).carnet;
 }
 
@@ -1207,7 +1337,7 @@ export interface ResolvedCarnet {
   resolution: WorkspaceResolution;
 }
 
-export function openResolvedCarnet(options: OpenCarnetOptions = {}): ResolvedCarnet {
+export function openResolvedCarnet(options: OpenCarnetOptions): ResolvedCarnet {
   const store = openCarnetStore(options);
   try {
     const resolution = resolveWorkspace({ ...options, db: store.db });
@@ -1220,7 +1350,7 @@ export function openResolvedCarnet(options: OpenCarnetOptions = {}): ResolvedCar
 
 export function openWorkspaceCarnet(
   workspace: Workspace | null,
-  options: OpenCarnetOptions = {},
+  options: OpenCarnetOptions,
 ): Carnet {
   return openCarnetStore(options).workspace(workspace);
 }

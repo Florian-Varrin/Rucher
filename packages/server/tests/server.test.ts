@@ -399,7 +399,7 @@ test('agents, reports, questions and findings read through the socket, and answe
     reportPath: report('cache', '## Plan\n\n1. x\n'),
     questions: [{ text: 'Where?', recommendation: 'Redis' }],
   });
-  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', isolated: '/wt/cart' });
   carnet.agents.finishWith(id, 'cart', { reportPath: report('cart', '## Done\n\n- cart\n') });
   carnet.agents.start(id, { name: 'cart-check', task: 't', kind: 'review', target: 'cart' });
   carnet.agents.finishWith(id, 'cart-check', {
@@ -1468,4 +1468,47 @@ test('/clear is refused for every target, unless it names a command of the user'
   await send('/new cart');
   await send('/clearance');
   expect(main.sent.map((input) => input.text)).toEqual(['/new cart', '/clearance']);
+});
+
+test('done and hide age a session by hand, kept over a restart until a resume or a message', async () => {
+  const { server, env, harness } = await boot();
+  const client = await connect(server);
+  const listed = async (from: Client) => {
+    const { sessions } = await from.request('session.list', { workspace: 'shop' });
+    return sessions.find((entry) => entry.name === 'cache')!;
+  };
+  const created = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cache',
+    kind: 'active',
+  });
+  expect(created.session.can).toMatchObject({ done: true, hide: false });
+  await expect(client.request('session.hide', { session: 'cache' })).rejects.toMatchObject({
+    data: { code: 'SESSION_AGE_INVALID' },
+  });
+
+  const done = await client.request('session.done', { session: 'cache' });
+  expect(done.session).toMatchObject({ age: 'past', can: { done: false, hide: true } });
+  const hidden = await client.request('session.hide', { session: 'cache' });
+  expect(hidden.session).toMatchObject({ age: 'dormant', can: { done: false, hide: false } });
+  const found = await client.request('find', { question: 'cache', workspace: 'shop' });
+  expect(found.sessions.map((match) => match.session.id)).toContain(created.session.id);
+
+  await server.stop();
+  const again = await startServer(options(env, harness));
+  stops.push(() => again.stop());
+  const other = await connect(again);
+  expect((await listed(other)).age).toBe('dormant');
+  const resumed = await other.request('session.resume', { session: 'cache' });
+  expect(resumed.session.age).toBe('recent');
+
+  for (const hide of [false, true]) {
+    await other.request('session.done', { session: 'cache' });
+    if (hide) await other.request('session.hide', { session: 'cache' });
+    const reply = next(other, 'chat.message', (payload) => payload.role === 'assistant');
+    await other.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' });
+    await reply;
+    await vi.waitFor(async () => expect((await listed(other)).activity).toBe('idle'));
+    expect((await listed(other)).age).toBe('recent');
+  }
 });

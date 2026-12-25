@@ -1,9 +1,9 @@
-import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Ctx } from '@rucher/carnet';
 import { SEARCH_BACKFILL } from '@rucher/carnet';
 import { transaction } from '@rucher/carnet';
 import { sessionFiles } from './harnesses/registry.ts';
 import { getSession, type Session } from '@rucher/carnet';
+import { readStart, stat } from '@rucher/system';
 
 export const SEARCH_LIMITS = {
   // Read per session at each end of turn; the rest waits for the next one.
@@ -99,9 +99,7 @@ function saveDoc(ctx: Ctx, doc: Doc): void {
 function transcriptFile(session: Session, options: IndexOptions): string | undefined {
   if (options.transcriptPath) return options.transcriptPath;
   const launch = sessionFiles(session);
-  return launch
-    ?.transcriptFiles(session, options.env)
-    .find((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
+  return launch?.transcriptFiles(session, options.env).find((path) => stat(path)?.isFile());
 }
 
 function forgetTranscriptRows(ctx: Ctx, sessionId: string): void {
@@ -122,7 +120,7 @@ function indexTranscript(
   const launch = sessionFiles(session);
   const path = launch?.readTranscript && transcriptFile(session, options);
   if (!launch?.readTranscript || !path) return idle;
-  const size = statSync(path, { throwIfNoEntry: false })?.size;
+  const size = stat(path)?.size;
   if (size === undefined) return idle;
   const key = `transcript:${session.id}`;
   let source = sourceRow(ctx, key);
@@ -167,18 +165,6 @@ function indexTranscript(
   return { read: slice.nextOffset - from, pending: slice.nextOffset < slice.size };
 }
 
-function readHead(path: string, bytes: number): string {
-  const descriptor = openSync(path, 'r');
-  try {
-    const length = Math.min(bytes, fstatSync(descriptor).size);
-    const buffer = Buffer.alloc(length);
-    readSync(descriptor, buffer, 0, length, 0);
-    return buffer.toString('utf8');
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
 function indexReports(ctx: Ctx, sessionId: string): void {
   const agents = ctx.db
     .prepare(
@@ -186,8 +172,8 @@ function indexReports(ctx: Ctx, sessionId: string): void {
     )
     .all(sessionId) as { id: number; name: string; report_path: string }[];
   for (const agent of agents) {
-    const stat = statSync(agent.report_path, { throwIfNoEntry: false });
-    if (!stat?.isFile()) {
+    const report = stat(agent.report_path);
+    if (!report?.isFile()) {
       ctx.db
         .prepare("DELETE FROM search_docs WHERE source = 'report' AND key = ?")
         .run(String(agent.id));
@@ -199,8 +185,8 @@ function indexReports(ctx: Ctx, sessionId: string): void {
     if (
       source &&
       source.path === agent.report_path &&
-      source.size === stat.size &&
-      source.mtime === stat.mtimeMs
+      source.size === report.size &&
+      source.mtime === report.mtimeMs
     ) {
       continue;
     }
@@ -210,14 +196,14 @@ function indexReports(ctx: Ctx, sessionId: string): void {
       session: sessionId,
       agentId: Number(agent.id),
       title: agent.name,
-      body: readHead(agent.report_path, SEARCH_LIMITS.reportBytes),
-      at: stat.mtime.toISOString(),
+      body: readStart(agent.report_path, SEARCH_LIMITS.reportBytes),
+      at: report.mtime.toISOString(),
     });
     saveSource(ctx, key, sessionId, {
       path: agent.report_path,
-      offset: stat.size,
-      size: stat.size,
-      mtime: stat.mtimeMs,
+      offset: report.size,
+      size: report.size,
+      mtime: report.mtimeMs,
       indexed: 0,
       partial: 0,
     });

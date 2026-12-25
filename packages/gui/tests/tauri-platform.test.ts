@@ -235,3 +235,29 @@ test('the app and the CLI tell their versions', async () => {
   expect(await platform.version!()).toBe('0.1.0-beta.1');
   expect(await platform.cliVersion!()).toEqual({ version: '0.7.0', protocolVersion: 3 });
 });
+
+test('clipboardText asks the shell', async () => {
+  invoke.mockResolvedValue('copied');
+  expect(await tauriPlatform().clipboardText!()).toBe('copied');
+  expect(invoke).toHaveBeenCalledWith('clipboard_text');
+});
+
+test('the update goes to the shell with nothing but the agreement', async () => {
+  const update = tauriPlatform().update!;
+  await update.check();
+  await update.start(true);
+  await update.status();
+  await update.cancel();
+  await update.release();
+  await update.dismiss();
+  await update.restartApp();
+  expect(invoke.mock.calls).toEqual([
+    ['rucher_update_check'],
+    ['rucher_update_start', { yes: true }],
+    ['rucher_update_status'],
+    ['rucher_update_cancel'],
+    ['rucher_update_release'],
+    ['rucher_update_dismiss'],
+    ['rucher_restart_app'],
+  ]);
+});

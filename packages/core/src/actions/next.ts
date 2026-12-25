@@ -24,7 +24,7 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
-import { promotionStartsNew, reviewedWorktree } from './launch.ts';
+import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
@@ -83,7 +83,7 @@ function spawnProposal(
 ): NextOutcome {
   const task = `${option.kind![0]!.toUpperCase()}${option.kind!.slice(1)} the work of ${agent.name}`;
   const targeted =
-    agentAccess(agent) === 'worktree' && carnet.kindDefinition(option.kind!).target !== 'none';
+    agentAccess(agent) === 'isolated' && carnet.kindDefinition(option.kind!).target !== 'none';
   const target = targeted ? { target: agent.name } : {};
   const suggestion = carnet.suggestLaunch(
     session,
@@ -139,8 +139,8 @@ export function promotionNeeds(
   const pickRepo =
     suggestion.repos.length > 1 &&
     !pick.repo &&
-    !agent.worktree &&
-    !reviewedWorktree(carnet, session, agent, carnet.kindDefinition(kind), { kind });
+    !agent.isolatedSpace &&
+    !reviewedSpace(carnet, session, agent, carnet.kindDefinition(kind), { kind });
   const startsNew = () =>
     promotionStartsNew(carnet, session, agent, { kind }, carnet.kindDefinition(kind));
   // A cold agent that continues needs no fork of the main, and keeps its mission.
@@ -175,6 +175,7 @@ function promoteOutcome(
   const result = carnet.agents.promoteWith(session, agent.name, {
     kind,
     efforts: host.efforts,
+    models: host.models,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),
@@ -191,12 +192,25 @@ function promoteOutcome(
   );
 }
 
-function resumeOutcome(carnet: Carnet, session: string, agent: Agent): NextOutcome {
+function resumeOutcome(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  added: string | undefined,
+): NextOutcome {
   if (agent.status === 'blocked') {
-    const resumed = carnet.agents.step(session, { name: agent.name, step: 'answered' });
-    return outcome(`${agent.name} resumes.`, { effects: resumed.effects });
+    const resumed = carnet.agents.step(session, {
+      name: agent.name,
+      step: 'answered',
+      note: added,
+    });
+    return outcome(`${agent.name} resumes.`, {
+      effects: resumed.effects,
+      contexts: added ? [modifiedContext(agent, added)] : [],
+    });
   }
-  const text = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const answers = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const text = [answers, added].filter(Boolean).join('\n\n');
   const result = carnet.agents.modify(session, agent.name, text);
   return outcome(`${agent.name} resumes.`, {
     effects: result.effects,
@@ -314,7 +328,7 @@ export function nextAction(
         agent.status === 'blocked' ? (agent.blockedCause ?? undefined) : undefined,
       );
     case 'resume':
-      return resumeOutcome(carnet, session, agent);
+      return resumeOutcome(carnet, session, agent, text?.trim() || undefined);
     case 'back':
       return backOutcome(carnet, session, option.target!, text?.trim());
     case 'inject':

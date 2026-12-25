@@ -1,0 +1,159 @@
+import {
+  DEFAULT_HARNESS,
+  type PresetFields,
+  PresetFieldsSchema,
+  PresetRunObjectSchema,
+  type RunPair,
+} from '@rucher/protocol';
+import type * as z from 'zod/v4';
+import { BUILT_IN_PRESETS } from './generated/presets.ts';
+import { type KindRegistry, kindRoot } from './kind-registry.ts';
+import {
+  type Definition,
+  type DefinitionOwner,
+  definitionDirectories,
+  type Layered,
+  type LayerProblem,
+  loadLayered,
+  type Resolved,
+} from './layers.ts';
+
+export const PRESETS_DIRECTORY = 'presets';
+
+export interface BuiltInPreset {
+  name: string;
+  fields: PresetFields;
+  text: string;
+}
+
+/** The body of a preset's definition is its text, replaced whole by a child that has one. */
+export type PresetRegistry = Layered<PresetFields> & {
+  /** Presets that resolve, under a name a command or skill file has too. */
+  warnings: LayerProblem[];
+};
+
+/** Slash command names, each with what holds it. */
+export interface PresetCommandNames {
+  /** No preset resolves under one of these. */
+  shipped: ReadonlyMap<string, string>;
+  /** A file anyone may add, so it only warns. */
+  files: ReadonlyMap<string, string>;
+}
+
+function issueTexts(issues: readonly z.core.$ZodIssue[], prefix: string[] = []): string[] {
+  return issues.flatMap((issue) => {
+    const path = [...prefix, ...issue.path.map(String)];
+    if (issue.code === 'unrecognized_keys') {
+      return issue.keys.map((key) => `unknown key ${[...path, key].join('.')}`);
+    }
+    return [path.length ? `${path.join('.')}: ${issue.message}` : issue.message];
+  });
+}
+
+function presetFields(meta: Record<string, unknown>): PresetFields {
+  const { run, ...rest } = meta;
+  const problems: string[] = [];
+  if (run !== null && typeof run === 'object' && !Array.isArray(run)) {
+    const object = PresetRunObjectSchema.safeParse(run);
+    if (!object.success) problems.push(...issueTexts(object.error.issues, ['run']));
+  } else if (run !== undefined && (typeof run !== 'string' || !run)) {
+    problems.push('run: harness/model, or { harness, model, effort }');
+  }
+  const parsed = PresetFieldsSchema.safeParse(problems.length ? rest : meta);
+  if (!parsed.success) problems.push(...issueTexts(parsed.error.issues));
+  if (problems.length) throw new Error(problems.join('; '));
+  return parsed.data!;
+}
+
+// Another harness has its own models and efforts, so none of the base's is kept.
+export function mergeRun(base: RunPair | undefined, child: RunPair): RunPair {
+  const moved = child.harness && child.harness !== (base?.harness ?? DEFAULT_HARNESS);
+  return moved ? child : { ...base, ...child };
+}
+
+function presetProblems(fields: PresetFields, kinds: KindRegistry): string[] {
+  const { kind, mode } = fields;
+  if (!kind) return ['kind is required'];
+  const resolved = kinds.resolved.get(kind);
+  if (!resolved) {
+    return [
+      kinds.top.has(kind)
+        ? `kind: ${kind} is invalid, see rucher kinds check`
+        : `kind: no kind named ${kind}`,
+    ];
+  }
+  if (mode === 'cold' && !kindRoot(resolved)) {
+    return [`mode: cold needs a built-in kind in the extends chain of ${kind}`];
+  }
+  return [];
+}
+
+/** Built-in, user then workspace presets. */
+export function loadPresets(
+  kinds: KindRegistry,
+  userFolder: string,
+  workspace?: DefinitionOwner | null,
+  commands: PresetCommandNames = { shipped: new Map(), files: new Map() },
+): PresetRegistry {
+  const { shipped, files } = commands;
+  const layered = loadLayered<PresetFields>({
+    builtIns: BUILT_IN_PRESETS.map((preset) => ({
+      name: preset.name,
+      value: preset.fields,
+      body: preset.text,
+    })),
+    directories: definitionDirectories(PRESETS_DIRECTORY, userFolder, workspace),
+    parse: presetFields,
+    merge: (base, child) => ({
+      ...base,
+      ...child,
+      ...(child.run ? { run: mergeRun(base.run, child.run) } : {}),
+    }),
+    check: (fields) => presetProblems(fields, kinds),
+    checkAll: (resolved) =>
+      [...resolved.keys()]
+        .filter((name) => shipped.has(name))
+        .map((name) => ({ name, message: `name: /${name} is already ${shipped.get(name)}` })),
+    fallback: true,
+    // What it checks against, kinds and commands, is not in its own folders.
+    uncached: true,
+  });
+  const warnings = [...layered.resolved.values()].flatMap(({ name, layer, path }) =>
+    files.has(name)
+      ? [{ name, layer, path, message: `name: /${name} is also ${files.get(name)}` }]
+      : [],
+  );
+  return { ...layered, warnings };
+}
+
+export function presetText(resolved: Resolved<PresetFields>): string {
+  return resolved.chain.find((definition) => definition.body)?.body ?? '';
+}
+
+export const PRESET_VALUES = [
+  'kind',
+  'run.harness',
+  'run.model',
+  'run.effort',
+  'mode',
+  'text',
+] as const;
+export type PresetValue = (typeof PRESET_VALUES)[number];
+
+function valueOf(fields: PresetFields | undefined, key: Exclude<PresetValue, 'text'>) {
+  if (key === 'kind' || key === 'mode') return fields?.[key];
+  return fields?.run?.[key.slice('run.'.length) as keyof RunPair];
+}
+
+/** Each value a preset resolves to, with the definition of its chain that sets it. */
+export function presetValues(
+  resolved: Resolved<PresetFields>,
+): { key: PresetValue; value: string; source: Definition<PresetFields> }[] {
+  return PRESET_VALUES.flatMap((key) => {
+    const value = key === 'text' ? presetText(resolved) : valueOf(resolved.value, key);
+    const source = resolved.chain.find((definition) =>
+      key === 'text' ? definition.body : valueOf(definition.value, key) !== undefined,
+    );
+    return value && source ? [{ key, value, source }] : [];
+  });
+}

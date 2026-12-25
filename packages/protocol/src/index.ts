@@ -49,6 +49,7 @@ export {
   type ErrorName,
   type ErrorObject,
   INVALID_RESULT,
+  isTimeout,
   invalidResultMethod,
   ProtocolError,
   type ProtocolMismatchData,
@@ -100,6 +101,7 @@ export {
   KindFieldsSchema,
   KindTargetSchema,
   parseThen,
+  renamedWord,
   type Produces,
   ProducesSchema,
   SUPERVISOR_GESTURES,
@@ -193,11 +195,26 @@ export {
 export { PARITY, type ParityEntry, TOOLS_WITHOUT_METHOD } from './parity.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
+export { CountSchema, DurationSchema } from './budget.ts';
+export * from './step.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
+export * from './apply.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
+export {
+  type LaunchSources,
+  LaunchSourcesSchema,
+  type RunSources,
+  RunSourcesSchema,
+  type PresetFields,
+  PresetFieldsSchema,
+  PresetRunObjectSchema,
+  type PresetSnapshot,
+  PresetSnapshotSchema,
+} from './preset.ts';
 export * from './pending.ts';
 export * from './server.ts';
+export * from './spec-index.ts';
 export * from './state.ts';

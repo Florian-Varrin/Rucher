@@ -41,6 +41,9 @@ jobs:
       - name: Pack guard tests
         run: bash .github/scripts/pack-guard.test.sh
 
+      - name: App guard tests
+        run: bash .github/scripts/app-guard.test.sh
+
       - name: Branch contains the last stable release
         run: bash .github/scripts/release-guard.sh synced
 
@@ -70,9 +73,16 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Mark the CLI as published
+        working-directory: packages/cli
+        run: jq '{version}' package.json > published.json
+
       - name: Packed CLI carries its plugin
         working-directory: packages/cli
-        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+        run: |
+          pnpm pack --out "$RUNNER_TEMP/rucher-cli.tgz"
+          bash ../../.github/scripts/pack-guard.sh "$RUNNER_TEMP/rucher-cli.tgz"
+          rm published.json
 
       - name: Check
         run: pnpm run check

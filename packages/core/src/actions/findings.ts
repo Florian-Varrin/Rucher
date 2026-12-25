@@ -1,6 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import { type Agent, mainTargetRange } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
@@ -96,6 +97,13 @@ export function decideAndClose(
       `${name} is ${agent.kind}, which is never promoted: it cannot keep findings to fix`,
     );
   }
+  const sends =
+    decisions.some((item) => item.decision === 'sent') ||
+    carnet.findings
+      .list(session, name)
+      .some((finding) => finding.decision === 'sent' && finding.deliveredAt === null);
+  const target = sends && agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  if (target && target.status !== 'closed') refuseOutsideCopy(copyRefusal(carnet, target));
   const findings = decisions.length
     ? carnet.findings.decide(session, name, decisions, override)
     : carnet.findings.list(session, name);

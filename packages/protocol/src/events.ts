@@ -1,5 +1,6 @@
 import type * as z from 'zod/v4';
 import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
+import { ApplyBlockedEventSchema, ApplyChangedEventSchema } from './apply.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
   AttentionEventSchema,
@@ -19,11 +20,13 @@ import {
   PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
+  PromptSuggestionEventSchema,
   ReplyChangedEventSchema,
   SessionChangedEventSchema,
   TurnChangedEventSchema,
   UsageEventSchema,
 } from './server.ts';
+import { PresetsChangedEventSchema } from './catalog.ts';
 
 // Payloads of events caused by a command carry the command's `actor`. Carnet state (agents, questions,
 // findings, discussions, the Main line) reaches clients only through `changes`: an event names only
@@ -46,6 +49,7 @@ export const EVENTS = {
   'chat.compacting': finalEvent(ChatCompactingEventSchema),
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
+  'prompt.suggestion': finalEvent(PromptSuggestionEventSchema),
   usage: finalEvent(UsageEventSchema),
   context: finalEvent(ContextEventSchema),
 
@@ -56,6 +60,9 @@ export const EVENTS = {
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
   'job.changed': finalEvent(JobChangedEventSchema),
+  'apply.changed': finalEvent(ApplyChangedEventSchema),
+  'apply.blocked': finalEvent(ApplyBlockedEventSchema),
+  'presets.changed': finalEvent(PresetsChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

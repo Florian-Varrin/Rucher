@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
-import { PendingItemSchema, ReplyLineSchema } from './pending.ts';
+import { JobStepViewSchema, StepProblemSchema } from './step.ts';
+import { PendingEntrySchema, PendingItemSchema, ReplyLineSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
@@ -374,7 +375,11 @@ export const PermissionResolveParamsSchema = z.object({
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
 
 export const PendingListParamsSchema = z.object({ session });
-export const PendingListResultSchema = z.object({ items: z.array(PendingItemSchema) });
+export const PendingListResultSchema = z.object({
+  items: z.array(PendingItemSchema),
+  // Absent on an older server.
+  entries: z.array(PendingEntrySchema).optional(),
+});
 
 export const PendingReplyParamsSchema = z.object({
   session,
@@ -409,6 +414,9 @@ export const PlanShowResultSchema = z.object({
   content: z.string(),
   frozen: z.boolean(),
   versions: z.array(z.object({ n: planVersion, author: planAuthor, at: z.string() })),
+  // The `steps` block of this content, none started; `problems` instead when one is refused.
+  steps: z.array(JobStepViewSchema).optional(),
+  problems: z.array(StepProblemSchema).optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({
@@ -474,6 +482,8 @@ export const ChatWithdrawnEventSchema = z.object({
 // A compaction starts or ends, whether or not a turn runs. A finished one is told by a
 // `chat.message` of kind `event`, under the id its entry has in `chat.history`.
 export const ChatCompactingEventSchema = z.object({ ...fromRunner, active: z.boolean() });
+// The next message the harness proposes to the session; `null` withdraws it.
+export const PromptSuggestionEventSchema = z.object({ session, text: z.string().nullable() });
 export const ChatMessageEventSchema = ChatTextMessageEventSchema;
 export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
 export const ChatReasoningEventSchema = z.object({
@@ -499,6 +509,8 @@ export const UsageEventSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative().optional(),
+  firstContextTokens: z.number().int().nonnegative().optional(),
+  lastContextTokens: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
 });
 export const ContextEventSchema = z.object({ ...fromRunner, ...ContextGaugeSchema.shape });
@@ -531,6 +543,7 @@ export const PermissionResolvedEventSchema = z.object({
 export const PendingChangedEventSchema = z.object({
   ...fromSession,
   items: z.array(PendingItemSchema),
+  entries: z.array(PendingEntrySchema).optional(),
 });
 // A new or updated line, under the same `id`.
 export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });

@@ -78,3 +78,17 @@ test('a selection starts at the last row and ends past it', () => {
   expect(neighbour(rows, 'c', 1)).toBeNull();
   expect(neighbour([], undefined, -1)).toBeNull();
 });
+
+test('Tab takes a suggestion, with vim in any mode or without', () => {
+  for (const vim of MODES) {
+    expect(composerAction(key('Tab'), state({ vim, suggested: true }))).toBe('take');
+    expect(
+      composerAction(key('Tab', { shiftKey: true }), state({ vim, suggested: true })),
+    ).toBeNull();
+    expect(
+      composerAction(key('Tab', { ctrlKey: true }), state({ vim, suggested: true })),
+    ).toBeNull();
+    expect(composerAction(key('Tab'), state({ vim }))).toBeNull();
+    expect(composerAction(key('Enter'), state({ vim, suggested: true }))).toBe('submit');
+  }
+});

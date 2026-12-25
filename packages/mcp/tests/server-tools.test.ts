@@ -148,7 +148,7 @@ test('agent_create makes a worktree in the repo it names', async () => {
   const { carnet, session, fetch } = served();
   const { client, call } = await connect(fetch, 'main-token');
   expect(await call('agent_create', { name: 'cache', task: 't', kind: 'implement' })).toMatch(
-    /^WORKTREE_REQUIRED: .*2 repos \(shop-api, shop-web\): name the repo/,
+    /^ISOLATION_REQUIRED: .*2 repos \(shop-api, shop-web\): name the repo/,
   );
   const created = await call('agent_create', {
     name: 'cache',
@@ -156,7 +156,7 @@ test('agent_create makes a worktree in the repo it names', async () => {
     kind: 'implement',
     repo: 'shop-web',
   });
-  const worktree = carnet.agents.require(session, 'cache').worktree!;
+  const worktree = carnet.agents.require(session, 'cache').isolatedSpace!;
   expect(created).toContain(`Works in: ${worktree}`);
   expect(git(worktree, 'show', 'HEAD:README.md')).toBe('shop-web');
   await client.close();
@@ -319,4 +319,16 @@ test("a runtime failure after the write is told in the tool's text, not as an er
     carnet.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a server main still passing worktree is refused and nothing is made', async () => {
+  const { carnet, session, effects, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const args = { name: 'cache', task: 't', kind: 'implement', repo: 'shop-web', worktree: false };
+  for (const tool of ['agent_create', 'agent_promote']) {
+    expect(await call(tool, args)).toBe('INVALID_INPUT: worktree is now isolated');
+  }
+  expect(carnet.agents.get(session, 'cache')).toBeUndefined();
+  expect(effects).toEqual([]);
+  await client.close();
 });

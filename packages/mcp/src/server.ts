@@ -62,6 +62,11 @@ function sessionRefused(name: string): RucherError {
   return new RucherError('INVALID_INPUT', `${name} takes no session argument`);
 }
 
+// Stripped silently too, the former key would leave the agent placed somewhere else than asked.
+function formerKeys(schema: z.ZodObject): string[] {
+  return 'isolated' in schema.shape ? ['worktree'] : [];
+}
+
 function leanInputSchema(advertised: z.ZodObject, validating: z.ZodObject): z.ZodObject {
   const standard = advertised['~standard'];
   const lean =
@@ -96,9 +101,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     { instructions: mode === 'server' ? SERVER_INSTRUCTIONS : INSTRUCTIONS },
   );
   for (const tool of toolsFor(mode)) {
-    const validating = takesSession(tool.schema)
-      ? tool.schema
-      : tool.schema.extend({ session: z.unknown().optional() });
+    const former = formerKeys(tool.schema);
+    const unadvertised = [...(takesSession(tool.schema) ? [] : ['session']), ...former];
+    const validating = tool.schema.extend(
+      Object.fromEntries(unadvertised.map((key) => [key, z.unknown().optional()])),
+    );
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
@@ -106,6 +113,9 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
         try {
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
+          }
+          if (former.some((key) => args[key] !== undefined)) {
+            throw new RucherError('INVALID_INPUT', 'worktree is now isolated');
           }
           const { carnet, resolver } = open();
           resolver.bind(tool, args);
@@ -158,7 +168,7 @@ export interface ServeCarnetOptions extends OpenCarnetOptions {
   afterTool?: CarnetServerOptions['afterTool'];
 }
 
-export function serveCarnet(options: ServeCarnetOptions = {}): StdioServerHandle {
+export function serveCarnet(options: ServeCarnetOptions): StdioServerHandle {
   const carnet = options.carnet ?? (() => openCarnet(options));
   return serveStdio(
     () =>

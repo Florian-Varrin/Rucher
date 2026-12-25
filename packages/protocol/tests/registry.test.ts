@@ -39,6 +39,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.close',
     'session.archive',
     'session.rename',
+    'session.done',
+    'session.hide',
     'job.rename',
     'job.stop',
     'launch.suggest',
@@ -80,6 +82,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'kinds.save',
     'kinds.customize',
     'kinds.delete',
+    'presets.list',
     'workflows.list',
     'workflows.show',
     'workflows.check',
@@ -93,6 +96,11 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'find',
     'plan.show',
     'plan.save',
+    'apply.enqueue',
+    'apply.status',
+    'apply.unapply',
+    'apply.commit',
+    'apply.resolve',
   ]);
 });
 

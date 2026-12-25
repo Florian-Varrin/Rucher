@@ -90,8 +90,8 @@ test('shell redirects are checked only for an unfenced agent', () => {
       agent: agent.id,
       tool: 'Bash',
       input: { command: 'echo x > /etc/rucher-x' },
-      cwd: agent.worktree!,
-      access: 'worktree',
+      cwd: agent.isolatedSpace!,
+      access: 'isolated',
       fenced,
     });
   expect(redirect(true)).toBeUndefined();
@@ -108,7 +108,7 @@ test("the main is never asked or fenced, but cannot write in an open agent's zon
       tool,
       input,
       cwd: repo,
-      access: agent === undefined ? 'main' : 'worktree',
+      access: agent === undefined ? 'main' : 'isolated',
       fenced: true,
     });
   expect(guard('Write', { file_path: '/etc/rucher-x' })).toBeUndefined();
@@ -127,7 +127,7 @@ test("the main is never asked or fenced, but cannot write in an open agent's zon
     cold: true,
     mission: 'm',
   }).agent;
-  const inZone = join(agent.worktree!, 'cart.ts');
+  const inZone = join(agent.isolatedSpace!, 'cart.ts');
   expect(guard('Write', { file_path: inZone })).toMatchObject({
     decision: 'deny',
     reason: expect.stringContaining('expiry'),
@@ -155,9 +155,9 @@ test("a closed agent's zone is writable again, a symlink into an open one is den
       access: 'main',
       fenced: true,
     });
-  const link = join(dirname(agent.worktree!), 'link-to-expiry');
-  symlinkSync(agent.worktree!, link);
-  const inside = join(agent.worktree!, 'cart.ts');
+  const link = join(dirname(agent.isolatedSpace!), 'link-to-expiry');
+  symlinkSync(agent.isolatedSpace!, link);
+  const inside = join(agent.isolatedSpace!, 'cart.ts');
   expect(guard(inside)?.decision).toBe('deny');
   expect(guard(join(link, 'cart.ts'))?.decision).toBe('deny');
   carnet.agents.drop(session, 'expiry');

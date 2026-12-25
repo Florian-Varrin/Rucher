@@ -533,11 +533,16 @@ function proposalReply(call: Call): Done {
     name,
     cold: cold || undefined,
     fork: !cold && fields!.mode === 'fork' ? true : undefined,
+    models: host.models,
+    noFork:
+      host.forkUnavailable !== null && fields!.mode !== 'cold'
+        ? { reason: host.forkUnavailable, asked: fields!.mode }
+        : undefined,
   });
   return {
     line: { ...line(chosen.label), agent: result.agent, to: toAgent(name), open: true },
     effects: result.effects,
-    contexts: [launchedContext(result.agent, result.cold)],
+    contexts: [launchedContext(result.agent, result.cold, result.preset?.name)],
   };
 }
 

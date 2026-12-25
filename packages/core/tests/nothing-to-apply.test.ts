@@ -40,7 +40,7 @@ function start(
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     baseCommit: base,
     ...input,
   });
@@ -62,13 +62,13 @@ function expectCloses(): void {
   expect(carnet.status.agent(agent()).action).toBe('close');
   expect(options()[0]).toMatchObject({ type: 'close', recommended: true });
   expect(types()).not.toContain('apply');
-  expect(summary().worktree?.nothingToApply).toBe(NOTHING_TO_APPLY);
+  expect(summary().changes?.nothingToApply).toBe(NOTHING_TO_APPLY);
 }
 
 function expectApplies(): void {
   expect(agent().status).toBe('apply');
   expect(options()[0]).toMatchObject({ type: 'apply', recommended: true });
-  expect(summary().worktree?.nothingToApply).toBeUndefined();
+  expect(summary().changes?.nothingToApply).toBeUndefined();
 }
 
 test('an agent ending with an untouched worktree recommends Close, without Apply', () => {
@@ -173,7 +173,7 @@ test('Close leads in a workflow run too', () => {
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree,
+    isolated: worktree,
     baseCommit: base,
     then: [{ kind: 'review', via: 'spawn' }],
   });
@@ -197,15 +197,15 @@ test('its own branch with nothing on it is not offered for a commit', () => {
 
 test('a free agent with a report to read still injects it, without Apply', () => {
   start({ kind: 'free' });
-  done({ produced: ['report', 'worktree'] });
+  done({ produced: ['report', 'changes'] });
   expect(agent().status).toBe('review');
   expect(options()[0]).toMatchObject({ type: 'inject', recommended: true });
   expect(types()).not.toContain('apply');
-  expect(summary().worktree?.nothingToApply).toBe(NOTHING_TO_APPLY);
+  expect(summary().changes?.nothingToApply).toBe(NOTHING_TO_APPLY);
 });
 
 test('a worktree kept as is, an unreadable one or none ends as before', () => {
-  start({ deliver: 'worktree' });
+  start({ deliver: 'isolated' });
   done();
   expect(carnet.status.agent(agent()).action).toBe('keep');
   expect(agent().nothingToApply).toBe(false);

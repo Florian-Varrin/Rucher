@@ -6,7 +6,13 @@ import {
   type StatusView,
   type SessionState,
 } from '@rucher/carnet';
-import type { Attachable, PendingItem, SessionCan, SessionHolder } from '@rucher/protocol';
+import type {
+  Attachable,
+  PendingEntry,
+  PendingItem,
+  SessionCan,
+  SessionHolder,
+} from '@rucher/protocol';
 import {
   agentAction,
   agentDoing,
@@ -50,6 +56,7 @@ export type EnrichedSessionView = Omit<
   can: SessionCan;
   holder: SessionHolder;
   pending: PendingItem[];
+  entries: PendingEntry[];
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
   blocked: EnrichedAgentView[];
@@ -76,6 +83,9 @@ export function sessionCan(session: CanInput, capabilities: ViewCapabilities): S
     close: served && session.attachedTo?.kind === 'server',
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
+    done: session.activity === 'idle' && session.age === 'recent',
+    // Only an idle session is ever past.
+    hide: session.age === 'past',
     message: served && live,
     compact: served && held && live && capabilities.compact,
     // A terminal keeps its own title, and its main cannot be told: only once it has ended.
@@ -175,7 +185,7 @@ export function enrichAgent(
 export function enrichStatusView(
   view: StatusView,
   capabilities: ViewCapabilities,
-  pendingOf?: (session: string) => PendingItem[],
+  pendingOf?: (session: string) => { items: PendingItem[]; entries: PendingEntry[] },
   contextTokens?: ContextTokens,
   efforts?: ObservedEfforts,
   sessionTokens?: SessionContextTokens,
@@ -184,7 +194,8 @@ export function enrichStatusView(
     ...view,
     sessions: view.sessions.map(({ reported, ...row }): EnrichedSessionView => {
       const session = { ...row, effort: efforts?.session(row.id) ?? row.effort };
-      const pending = pendingOf?.(session.id);
+      const list = pendingOf?.(session.id);
+      const pending = list?.items;
       const byId = new Map(
         session.agents.map((agent) => [
           agent.id,
@@ -213,7 +224,8 @@ export function enrichStatusView(
         holder: sessionHolder(session),
         contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
         pending: pending ?? [],
-        waitingCount: pending?.length ?? session.waitingCount,
+        entries: list?.entries ?? [],
+        waitingCount: list?.entries.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),

@@ -33,6 +33,8 @@ export const attachmentsInput = z.array(AttachmentInputSchema);
 // Snapshots are shaped by their owners (kinds, profiles); Carnet only keeps them as JSON objects.
 export const snapshot = z.record(z.string(), z.unknown());
 export type Snapshot = z.infer<typeof snapshot>;
+export const providerData = z.record(z.string(), z.unknown());
+export type ProviderData = z.infer<typeof providerData>;
 
 export function toJsonColumn<T>(
   schema: z.ZodType<T>,

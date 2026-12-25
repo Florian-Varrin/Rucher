@@ -37,7 +37,7 @@ Research gathers information (how something works, why, what exists), even when 
 
 <!-- skill:skip start -->
 
-- **Guard:** a `PreToolUse` hook denies what a kind forbids, where an exact check exists: Edit, Write and NotebookEdit outside the scratchpad (and a read-only agent's sandbox) or outside a worktree agent's worktree (a cold implement with no row: only the scratchpad), and a `git commit`, `push` or `stash` call from any fork (a real call, not text that mentions one), except commit and stash run inside a sandbox. Other shell writes are the contract's job, since no pattern catches them all. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied those tools; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids, where an exact check exists: Edit, Write and NotebookEdit outside the scratchpad (and a read-only agent's sandbox) or outside an isolated agent's worktree (a cold implement with no row: only the scratchpad), and a `git commit`, `push` or `stash` call from any fork (a real call, not text that mentions one), except commit and stash run inside a sandbox. Other shell writes are the contract's job, since no pattern catches them all. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied those tools; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
 
 <!-- skill:skip end -->
 
@@ -58,6 +58,7 @@ Research gathers information (how something works, why, what exists), even when 
 | Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
 | Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
 | Agent      | `agent_brief`                          | first, when its prompt says so (every cold agent): its mission, the documents to read and what the main attached                  |
+| Agent      | `spec_read`                            | to read one entry or section of an attached spec, from the map in its brief                                                       |
 | Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
 
 <!-- skill:skip end -->
@@ -71,14 +72,14 @@ Update statuses before and after each piece of work, not at the end of the turn,
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
 - A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
-- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
+- Only an isolated kind gets a worktree, when the human allows worktrees; `ISOLATION_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 
 An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept). As a fork it is the same agent, keeping its name, its context and its history, its previous report beside the new one. In a [server session](server.md) a cold agent is too, unless cold is asked. Otherwise a new agent starts and the old one closes: the new one has its own name (the old one numbered, `sso` then `sso-2`, or `new_name`), its own run and its own journal, and starts from the old one's report, plan or kept findings, attached as the main would; the old one's report stays readable. In an interactive session, a cold agent is always replaced by a new one.
 
-1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
-2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true`, a `mission` and optionally `new_name` to start a new cold agent. Its result says how to continue.
+1. For implement, `ISOLATION_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `isolated: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
+2. `agent_promote(name, kind, isolated, base_commit)`, plus `cold: true`, a `mission` and optionally `new_name` to start a new cold agent. Its result says how to continue.
 3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
 4. Cold: launch the new agent as the result's `Launch:` line says, `rucher:<root>` with ``You are agent `<new name>`.`` and the report path; the brief gives the rest.
 

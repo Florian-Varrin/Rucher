@@ -115,7 +115,7 @@ test('archive --purge deletes the conversations of its own agents only', () => {
   };
   session('a1', 'active', 'shop-auth');
   session('b1', 'active', 'shop-cart');
-  agent('a1', 'cart', 'ref-worktree', { worktree: removed });
+  agent('a1', 'cart', 'ref-worktree', { isolated_space: removed });
   agent('a1', 'trial', 'ref-sandbox', { sandbox });
   agent('a1', 'notes', 'ref-run');
   agent('a1', 'subagent', null);
@@ -148,6 +148,31 @@ test('archive --purge deletes the conversations of its own agents only', () => {
     expect(existsSync(file)).toBe(true);
     expect(existsSync(file.replace(/\.jsonl$/, ''))).toBe(true);
   }
+});
+
+test('on a copy, clean --purge keeps the conversations of the real data and goes on', () => {
+  const home = tempDirectory('rucher-copy-');
+  const config = tempDirectory('claude-config-');
+  writeFileSync(join(home, 'copy.json'), '{}');
+  const { root, carnet, session } = shop();
+  const project = join(config, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(project, { recursive: true });
+  const owner = new Carnet(carnet.db, carnet.workspace, {
+    env: { RUCHER_HOME: home, CLAUDE_CONFIG_DIR: config },
+  });
+  for (const [id, name] of [
+    ['a1', 'shop-auth'],
+    ['b1', 'shop-cart'],
+  ] as const) {
+    writeFileSync(join(project, `${id}.jsonl`), '{}\n');
+    session(id, 'active', name);
+    carnet.sessions.end(id);
+    sessionsArchive(owner, name, makeIo());
+  }
+  const io = makeIo();
+  sessionsClean(owner, io, { purge: true });
+  expect(io.output.join('').match(/^kept shop-\w+: Outside this copy/gm)).toHaveLength(2);
+  expect(existsSync(join(project, 'a1.jsonl'))).toBe(true);
 });
 
 // Each call is one more active day of the workspace.

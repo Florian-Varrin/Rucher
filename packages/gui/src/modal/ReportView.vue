@@ -15,7 +15,7 @@ const reading = ref<HTMLElement | null>(null);
 const sections = computed(() => {
   const data = summary.value;
   if (!data || data.document) return [];
-  const { worktree, plan } = data;
+  const { changes, plan } = data;
   return [
     ['Blocked', data.blocked],
     ['Summary', data.report?.forMain],
@@ -23,9 +23,9 @@ const sections = computed(() => {
     ['Understanding', plan?.document ? undefined : plan?.understanding],
     ['Plan', plan?.document ? undefined : plan?.steps],
     ['Verdict', data.findings?.verdict],
-    ['Done', worktree?.done],
-    ['Deviations', worktree?.deviations],
-    ['Risks', worktree?.risks],
+    ['Done', changes?.done],
+    ['Deviations', changes?.deviations],
+    ['Risks', changes?.risks],
     ['Excerpt', data.excerpt],
   ].flatMap(([title, lines]) =>
     Array.isArray(lines) && lines.length > 0
@@ -93,9 +93,9 @@ defineExpose({ keydown, focus: () => reading.value?.focus(), head });
           {{ summary.findings.pending.to_fix }} to fix ·
           {{ summary.findings.pending.suggestion }} suggestions
         </p>
-        <p v-if="summary.worktree?.nothingToApply">{{ summary.worktree.nothingToApply }}</p>
-        <p v-if="summary.worktree?.commitMessage.length">
-          Commit message: <code>{{ summary.worktree.commitMessage[0] }}</code>
+        <p v-if="summary.changes?.nothingToApply">{{ summary.changes.nothingToApply }}</p>
+        <p v-if="summary.changes?.commitMessage.length">
+          Commit message: <code>{{ summary.changes.commitMessage[0] }}</code>
         </p>
         <p v-if="summary.recommendedThen">
           Recommended next: {{ summary.recommendedThen.then }} ({{

@@ -326,12 +326,13 @@ export function createLauncher(): Launcher {
       if (!client || !session || state.busy) return null;
       clearTimeout(timer);
       const sending = opening;
+      state.error = null;
       await suggest();
       if (sending !== opening) return null;
       const suggestion = state.suggestion;
       const problem = problemOf(false);
       if (problem || !suggestion) {
-        state.error = problem;
+        state.error ??= problem;
         return null;
       }
       state.busy = true;

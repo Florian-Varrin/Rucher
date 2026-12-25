@@ -87,5 +87,5 @@ export function worktreePlaceFor(carnet: Carnet, session: string, name: string):
 }
 
 export function worktreeRequired(kind: string, command: string): string {
-  return `${kind} works in a worktree. When the human allows one, create it from the repo (${command}) and call again with worktree: its path; otherwise worktree: false`;
+  return `${kind} works in a worktree. When the human allows one, create it from the repo (${command}) and call again with isolated: its path; otherwise isolated: false`;
 }

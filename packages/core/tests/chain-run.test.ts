@@ -62,7 +62,7 @@ function report(name: string, body: string): string {
 
 const agent = (name: string) => carnet.agents.require(SESSION, name);
 const run = () => carnet.runs.get(1)!;
-const TARGET = { name: 'ring', task: 't', kind: 'implement', worktree: '/wt/ring' };
+const TARGET = { name: 'ring', task: 't', kind: 'implement', isolated: '/wt/ring' };
 
 test('a chain with a findings loop runs to its end: one gesture per step, the target held, rounds counted', async () => {
   const started = await call('agent_start', {

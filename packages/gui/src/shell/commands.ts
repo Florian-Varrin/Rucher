@@ -6,6 +6,8 @@ export interface Chord {
   mod?: boolean;
   alt?: boolean;
   shift?: boolean | 'any';
+  // Two presses in a row.
+  twice?: boolean;
 }
 
 // An entry with a namespace is an action, named `namespace:name` in the palette and after `/`; the
@@ -30,6 +32,8 @@ export interface Command<Host> {
   unlisted?: boolean;
   // Stays live while a dialog or the palette is open.
   modal?: boolean;
+  // Left to any field that holds the focus, modifier or not.
+  outsideFields?: boolean;
   when?: (host: Host) => boolean;
   // Why it could not, or nothing. `args` is the text after the name.
   run: (host: Host, args: string, event?: KeyboardEvent) => Ran;
@@ -78,7 +82,7 @@ export function formatChord(chord: Chord): string {
   const key = chord.code.startsWith('Key')
     ? chord.code.slice(3)
     : (SYMBOLS[chord.code] ?? chord.code);
-  return [
+  const pressed = [
     chord.mod ? 'Ctrl' : null,
     chord.alt ? 'Alt' : null,
     chord.shift === true ? 'Shift' : null,
@@ -86,6 +90,7 @@ export function formatChord(chord: Chord): string {
   ]
     .filter(Boolean)
     .join('+');
+  return chord.twice ? `${pressed} ${pressed}` : pressed;
 }
 
 export function keysOf(command: Pick<Command<unknown>, 'keys'>): string | undefined {
@@ -127,7 +132,12 @@ export function direction(
 
 export const stepOf = (way: Direction): -1 | 1 => (way === 'up' || way === 'left' ? -1 : 1);
 
-const plain = (chord: Chord): boolean => !chord.mod && !chord.alt && chord.shift !== true;
+// Shift alone still types text.
+const plain = (chord: Chord): boolean => !chord.mod && !chord.alt;
+
+const TWICE_MS = 500;
+// The first press of a two-press chord, until another key.
+let first: { chord: Chord; at: number } | null = null;
 
 // Ctrl+S, O and R would save, open and reload the page wherever no field takes them. It must run
 // after the fields: CodeMirror skips a key already prevented.
@@ -144,14 +154,26 @@ export function dispatch<Host>(
   host: Host,
   context: KeyContext,
 ): Command<Host> | null {
+  const before = first;
+  first = null;
   if (event.defaultPrevented || event.isComposing) return null;
   for (const command of commands) {
     const chord = command.keys?.find((candidate) => matchKey(candidate, event));
     if (!chord) continue;
     if (context.typing && plain(chord)) continue;
+    if (command.outsideFields && isTyping(event.target)) continue;
     if (context.modal && !command.modal) continue;
     if (command.when && !command.when(host)) continue;
     event.preventDefault();
+    if (chord.twice) {
+      // A held key is one press.
+      if (event.repeat) return command;
+      const at = Date.now();
+      if (before?.chord !== chord || at - before.at > TWICE_MS) {
+        first = { chord, at };
+        return command;
+      }
+    }
     void command.run(host, '', event);
     return command;
   }
@@ -182,13 +204,19 @@ export interface CommandHost {
   readonly canOpenDetail: boolean;
   readonly modalOpen: boolean;
   readonly canSelectLine: boolean;
+  readonly hasThread: boolean;
+  jumpInThread(to: 'start' | 'end'): void;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
   readonly canCompact: boolean;
   readonly canResume: boolean;
   readonly canArchive: boolean;
+  readonly canDone: boolean;
+  readonly canHide: boolean;
   readonly canCreateSession: boolean;
+  // The sessions panel is on screen, or can be shown.
+  readonly canSearch: boolean;
   readonly canRenameSession: boolean;
   readonly canReference: boolean;
   // Without a path, opens the list; why the path was not attached, or null.
@@ -207,6 +235,7 @@ export interface CommandHost {
   focusComposer(): void;
   sendMessage(): void;
   focusTree(): void;
+  focusSearch(): void;
   focusDesk(): void;
   toggleSessions(): void;
   toggleJobs(): void;
@@ -240,8 +269,11 @@ export interface CommandHost {
   compact(focus?: string): void;
   resume(): void;
   archive(): void;
+  done(): void;
+  hide(): void;
   // Without a name, opens the field to write it.
   createSession(name: string): Ran;
+  createTempSession(name: string): Ran;
   renameSession(name: string): Ran;
 }
 
@@ -293,9 +325,34 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host) => host.focusTree(),
   },
   {
+    id: 'search',
+    label: 'Search sessions',
+    keys: [{ code: 'KeyF', mod: true }],
+    // vim pages down on Ctrl+F.
+    outsideFields: true,
+    when: (host) => host.canSearch,
+    run: (host) => host.focusSearch(),
+  },
+  {
     id: 'desk',
     label: 'Focus the jobs panel',
     run: (host) => host.focusDesk(),
+  },
+  {
+    id: 'thread-start',
+    label: 'Go to the start of the conversation',
+    keys: [{ code: 'KeyG', twice: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('start'),
+  },
+  {
+    id: 'thread-end',
+    label: 'Go to the end of the conversation',
+    keys: [{ code: 'KeyG', shift: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('end'),
   },
   {
     id: 'detail',
@@ -380,6 +437,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host, args) => host.createSession(args),
   },
   {
+    id: 'session-tmp',
+    namespace: 'session',
+    name: 'tmp',
+    explain: 'create a temporary session',
+    params: [{ name: 'name' }],
+    when: (host) => host.canCreateSession,
+    run: (host, args) => host.createTempSession(args),
+  },
+  {
     id: 'session-rename',
     namespace: 'session',
     name: 'rename',
@@ -434,6 +500,22 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     confirm: 'Confirm: close and stop its agents',
     when: (host) => host.canCloseSession,
     run: (host) => host.closeSession(),
+  },
+  {
+    id: 'session-done',
+    namespace: 'session',
+    name: 'done',
+    explain: 'move the session to the past ones',
+    when: (host) => host.canDone,
+    run: (host) => host.done(),
+  },
+  {
+    id: 'session-hide',
+    namespace: 'session',
+    name: 'hide',
+    explain: 'take the past session out of the list',
+    when: (host) => host.canHide,
+    run: (host) => host.hide(),
   },
   {
     id: 'session-archive',

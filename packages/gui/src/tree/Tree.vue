@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
-import { direction } from '../shell/commands.ts';
+import {
+  computed,
+  nextTick,
+  onBeforeUpdate,
+  onMounted,
+  onUnmounted,
+  onUpdated,
+  reactive,
+  ref,
+} from 'vue';
+import { direction, matchKey } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
@@ -11,6 +20,8 @@ import {
   isOpen,
   readGroups,
   rowState,
+  type SessionAction,
+  sessionActions,
   SESSION_FILTERS,
   type SessionFilter,
   sessionUnread,
@@ -20,6 +31,7 @@ import {
   workspaceChoice,
   writeGroups,
 } from './tree.ts';
+import { menu, type MenuItem } from '../ui/menu.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [dormant?: boolean, query?: string] }>();
@@ -35,6 +47,7 @@ const grouped = computed(() =>
   groupSessions(sessions.value, filter.value, state.selected?.session ?? null, show.value),
 );
 const root = ref<HTMLElement | null>(null);
+const search = ref<HTMLInputElement | null>(null);
 
 const groups = reactive(readGroups(globalThis.localStorage));
 
@@ -74,12 +87,17 @@ function togglePast(open?: boolean): void {
 const creating = reactive({
   open: false,
   name: '',
+  temp: false,
   busy: false,
   error: null as string | null,
 });
 
 function openNew(): void {
-  Object.assign(creating, { open: true, name: '', busy: false, error: null });
+  Object.assign(creating, { open: true, name: '', temp: false, busy: false, error: null });
+  focusName();
+}
+
+function focusName(): void {
   void nextTick(() =>
     root.value
       ?.closest('nav')
@@ -94,7 +112,18 @@ function focus(): void {
   (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
 }
 
-defineExpose({ focus, openNew });
+// What was searched before is selected, so typing replaces it.
+function focusSearch(): void {
+  search.value?.focus();
+  search.value?.select();
+}
+
+// A held Ctrl+F repeats into the field it has just focused, where it would open the browser's find.
+function swallowRepeat(event: KeyboardEvent): void {
+  if (event.repeat && matchKey({ code: 'KeyF', mod: true }, event)) event.preventDefault();
+}
+
+defineExpose({ focus, focusSearch, openNew });
 
 function closeNew(): void {
   creating.open = false;
@@ -103,15 +132,17 @@ function closeNew(): void {
 
 async function createSession(): Promise<void> {
   const name = creating.name.trim();
-  if (creating.busy || !workspaceName.value || !name) return;
+  if (creating.busy || !workspaceName.value || !(name || creating.temp)) return;
   creating.busy = true;
   creating.error = null;
   try {
-    await props.desk.createSession(workspaceName.value, name);
+    await props.desk.createSession(workspaceName.value, name, creating.temp);
     creating.open = false;
     void focusComposer();
   } catch (error) {
     creating.error = (error as Error).message;
+    // The field was disabled meanwhile, which lost its focus.
+    focusName();
   } finally {
     creating.busy = false;
   }
@@ -139,6 +170,122 @@ function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
   }
   confirm.value = null;
   void act(run);
+}
+
+const renaming = ref<{ session: string; name: string; busy: boolean } | null>(null);
+
+const rowOf = (session: string) =>
+  root.value?.querySelector<HTMLElement>(`[data-session="${session}"]`);
+
+function startRename(session: TreeSession): void {
+  renaming.value = { session: session.id, name: session.name, busy: false };
+  void nextTick(() => {
+    const input = rowOf(session.id)?.querySelector('input');
+    input?.focus();
+    input?.select();
+  });
+}
+
+function endRename(refocus: boolean): void {
+  const session = renaming.value?.session;
+  renaming.value = null;
+  if (refocus && session) void nextTick(() => rowOf(session)?.focus());
+}
+
+// A refresh may move the row being renamed, which takes the focus from its field.
+let patching = false;
+let typing: { start: number | null; end: number | null } | null = null;
+const renameField = () => root.value?.querySelector<HTMLInputElement>('input.rename');
+
+onBeforeUpdate(() => {
+  patching = true;
+  const field = renameField();
+  typing =
+    field && field === document.activeElement
+      ? { start: field.selectionStart, end: field.selectionEnd }
+      : null;
+});
+
+onUpdated(() => {
+  patching = false;
+  if (!renaming.value) return;
+  const field = renameField();
+  // The row is gone: folded or filtered away.
+  if (!field) renaming.value = null;
+  else if (typing && field !== document.activeElement) {
+    field.focus();
+    field.setSelectionRange(typing.start, typing.end);
+  }
+});
+
+// Only a focus the user takes elsewhere in the app gives the edit up, not another window.
+function renameBlur(): void {
+  if (patching || renaming.value?.busy || !document.hasFocus()) return;
+  endRename(false);
+}
+
+async function rename(session: TreeSession): Promise<void> {
+  const current = renaming.value;
+  if (!current || current.busy) return;
+  const name = current.name.trim();
+  if (!name || name === session.name) return endRename(true);
+  current.busy = true;
+  try {
+    await props.desk.renameSession(session.id, name);
+    if (renaming.value?.session !== session.id) return;
+    const field = renameField();
+    endRename(document.activeElement === field || document.activeElement === document.body);
+  } catch (error) {
+    state.error = (error as Error).message;
+    current.busy = false;
+  }
+}
+
+function menuItem(session: TreeSession, action: SessionAction): MenuItem {
+  const { id } = session;
+  switch (action) {
+    case 'done':
+      return { id: action, label: 'Done', run: () => act(() => props.desk.doneSession(id)) };
+    case 'hide':
+      return { id: action, label: 'Hide', run: () => act(() => props.desk.hideSession(id)) };
+    case 'rename':
+      return { id: action, label: 'Rename', run: () => startRename(session) };
+    case 'archive':
+      return {
+        id: action,
+        label: 'Archive',
+        confirm: 'Confirm: archive and clean its worktrees',
+        run: () => act(() => props.desk.archiveSession(id)),
+      };
+  }
+}
+
+function openMenu(session: TreeSession, target: Element, x: number, y: number): void {
+  const items = sessionActions(session.can).map((action) => menuItem(session, action));
+  menu.open({ items, x, y, target });
+}
+
+function contextMenu(event: MouseEvent, session: TreeSession): void {
+  const target = event.target as Element;
+  // The name being edited keeps the menu of a field.
+  if (target.closest('input')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  // A menu asked for by a key may come with no point.
+  const box = (event.currentTarget as Element).getBoundingClientRect();
+  const pointed = event.clientX !== 0 || event.clientY !== 0;
+  openMenu(
+    session,
+    target,
+    pointed ? event.clientX : box.left,
+    pointed ? event.clientY : box.bottom,
+  );
+}
+
+function moreMenu(event: MouseEvent, session: TreeSession): void {
+  const button = event.currentTarget as Element;
+  const box = button.getBoundingClientRect();
+  openMenu(session, button, box.left, box.bottom);
 }
 
 function isUnread(session: string, agent: string | null): boolean {
@@ -269,12 +416,14 @@ function key(
           </svg>
         </button>
         <input
+          ref="search"
           v-model="filter"
           type="search"
           placeholder="Search sessions"
           aria-label="Filter sessions by name"
-          aria-keyshortcuts="Enter"
+          aria-keyshortcuts="Control+F Meta+F"
           data-testid="tree-filter"
+          @keydown="swallowRepeat"
           @keydown.enter.exact.prevent="emit('palette', false, `?${filter}`)"
         />
       </div>
@@ -301,15 +450,24 @@ function key(
         <input
           v-model="creating.name"
           type="text"
-          placeholder="Name"
+          :placeholder="creating.temp ? 'Name (optional)' : 'Name'"
           aria-label="Session name"
           data-testid="new-session-name"
           :disabled="creating.busy"
         />
+        <label class="temp">
+          <input
+            v-model="creating.temp"
+            type="checkbox"
+            data-testid="new-session-temp"
+            :disabled="creating.busy"
+          />
+          Temporary
+        </label>
         <button
           type="submit"
           data-testid="new-session-create"
-          :disabled="creating.busy || !creating.name.trim()"
+          :disabled="creating.busy || !(creating.name.trim() || creating.temp)"
         >
           Create
         </button>
@@ -365,7 +523,9 @@ function key(
             :aria-label="`Session ${session.name}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
             :tabindex="tabIndex(session.id, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
-            aria-keyshortcuts="r c a"
+            :data-session="session.id"
+            aria-keyshortcuts="r c a Shift+F10"
+            @contextmenu="contextMenu($event, session)"
             @keydown.self="key($event, null, () => selectSession(session), session)"
             @blur="confirm = null"
           >
@@ -378,7 +538,20 @@ function key(
               @click="selectSession(session)"
             >
               <div class="line">
-                <span class="name" :title="session.title">{{ session.name }}</span>
+                <input
+                  v-if="renaming?.session === session.id"
+                  v-model="renaming.name"
+                  type="text"
+                  class="rename"
+                  aria-label="Session name"
+                  data-testid="tree-rename"
+                  :readonly="renaming.busy"
+                  @click.stop
+                  @keydown.enter.exact.prevent="rename(session)"
+                  @keydown.esc.stop.prevent="endRename(true)"
+                  @blur="renameBlur"
+                />
+                <span v-else class="name" :title="session.title">{{ session.name }}</span>
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
@@ -401,6 +574,18 @@ function key(
                 <span v-if="isShort(session, entry.level)" class="time" data-testid="tree-time">{{
                   timeLabel(session.lastActiveAt, now)
                 }}</span>
+                <button
+                  v-if="sessionActions(session.can).length > 0"
+                  type="button"
+                  class="more"
+                  tabindex="-1"
+                  aria-haspopup="menu"
+                  :aria-label="`Actions on ${session.name}`"
+                  :data-testid="`tree-more-${session.name}`"
+                  @click.stop="moreMenu($event, session)"
+                >
+                  …
+                </button>
               </div>
               <div
                 v-if="!isShort(session, entry.level)"
@@ -539,7 +724,7 @@ button:hover:not(:disabled) {
   margin-bottom: 12px;
   font-size: var(--fs);
 }
-.new-session input {
+.new-session input[type='text'] {
   flex: 1 0 100%;
   min-width: 0;
   height: 40px;
@@ -549,10 +734,22 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   font-size: var(--fs-l);
 }
+.new-session .temp {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--muted);
+}
+.new-session .temp input {
+  margin: 0;
+}
 .new-session input::placeholder {
   color: var(--muted);
 }
-.new-session input:focus {
+.new-session input[type='text']:focus {
   border-color: var(--focus);
   outline: none;
 }
@@ -653,6 +850,22 @@ ul {
   font-family: var(--mono);
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+button.more {
+  flex: none;
+  padding: 0 4px;
+  line-height: 1;
+  opacity: 0;
+}
+.row:hover .more,
+.row.selected .more,
+[role='treeitem']:focus-visible .more {
+  opacity: 1;
+}
+.rename {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
 }
 .confirm {
   font-size: var(--fs);

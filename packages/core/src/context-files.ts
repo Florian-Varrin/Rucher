@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { exists, readFile } from '@rucher/system';
 import { join } from 'node:path';
 import {
   definitionInstructions,
@@ -54,8 +54,8 @@ export interface ContextAppendOptions {
 }
 
 function readText(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  return readFileSync(path, 'utf8').trim() || undefined;
+  if (!exists(path)) return undefined;
+  return readFile(path).trim() || undefined;
 }
 
 // One level of @ imports of definition files, for a harness that gets the text without the files.
@@ -71,7 +71,7 @@ function inlineImports(text: string, definition: string): string {
 }
 
 function repoOwnFiles(repoPath: string, nativeFiles: readonly string[]): RepoOwnFile[] {
-  const present = REPO_INSTRUCTION_FILES.filter((file) => existsSync(join(repoPath, file)));
+  const present = REPO_INSTRUCTION_FILES.filter((file) => exists(join(repoPath, file)));
   const covered = present.some((file) => nativeFiles.includes(file));
   return present.map((file) => ({
     file,

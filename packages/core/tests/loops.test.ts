@@ -90,7 +90,7 @@ const agent = (name: string) => carnet.agents.require(SESSION, name);
 const run = () => carnet.runs.get(1)!;
 
 async function startPair(): Promise<void> {
-  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', worktree: '/wt/ring' });
+  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', isolated: '/wt/ring' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
   const checker = await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
   expect(checker.isError).toBe(false);
@@ -255,7 +255,7 @@ test('closing the target releases it, and the looper waits on the supervisor', a
 });
 
 test('a target waiting on a question is awaiting the looper too', async () => {
-  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', worktree: '/wt/ring' });
+  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', isolated: '/wt/ring' });
   await call('agent_done', {
     name: 'ring',
     report_path: report('ring', '## Done\n\n- x'),
@@ -272,7 +272,7 @@ test('a target waiting on a question is awaiting the looper too', async () => {
 
 test('spent rounds lead with exhausted, and applying it releases the target', async () => {
   workflow(carnet.env, 'once', '{ back: resume source, rounds: 1, exhausted: inject }');
-  await call('agent_start', { name: 'ring', task: 't', kind: 'once', worktree: '/wt/ring' });
+  await call('agent_start', { name: 'ring', task: 't', kind: 'once', isolated: '/wt/ring' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
   await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
   await checkerDone('One round.');
@@ -298,12 +298,12 @@ test('picking the next step of the run ends the loop and releases the target', a
     'three.md',
     '---\nname: three\nsteps:\n  - kind: implement\n  - kind: verify\n    via: spawn\n    loop: { back: resume source }\n  - kind: implement\n    via: spawn\n---\n',
   );
-  await call('agent_start', { name: 'ring', task: 't', kind: 'three', worktree: '/wt/ring' });
+  await call('agent_start', { name: 'ring', task: 't', kind: 'three', isolated: '/wt/ring' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
   await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
   await checkerDone('Fine.');
   expect(carnet.status.held(SESSION).has('ring')).toBe(true);
-  await call('agent_start', { name: 'ring-next', task: 't', workflow_run: 1, worktree: false });
+  await call('agent_start', { name: 'ring-next', task: 't', workflow_run: 1, isolated: false });
   expect(run()).toMatchObject({ stepIndex: 2 });
   expect(carnet.status.held(SESSION).size).toBe(0);
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
@@ -326,7 +326,7 @@ test('findings loops keep their per-item send back, and refuse the step for the 
     task: 't',
     kind: 'feature',
     from: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
   await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
@@ -359,7 +359,7 @@ test('a findings loop that ends clean releases its target', async () => {
     task: 't',
     kind: 'feature',
     from: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
   await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
@@ -469,12 +469,12 @@ test('a loop step refuses a read-only target that is not the step before', async
     target: 'other',
   });
   expect(started.isError).toBe(true);
-  expect(started.text).toContain('worktree');
+  expect(started.text).toContain('isolated space');
 });
 
 test('a held loop target put off until an agent keeps the loop hold in blockedOn', async () => {
   await startPair();
-  await call('agent_start', { name: 'other', task: 't', kind: 'implement', worktree: '/wt/other' });
+  await call('agent_start', { name: 'other', task: 't', kind: 'implement', isolated: '/wt/other' });
   carnet.agents.update(SESSION, 'ring', { status: 'apply' });
   carnet.agents.later(SESSION, 'ring', 'other');
   expect(carnet.status.agent(agent('ring'))).toMatchObject({

@@ -117,6 +117,7 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   reasoning: true,
   delivery: true,
   setCompactAt: true,
+  promptSuggestions: true,
 };
 
 const READ_TIMEOUT_MS = 2000;
@@ -390,6 +391,7 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    ...(opts.suggest ? { promptSuggestions: true } : {}),
     // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
     extraArgs: { 'replay-user-messages': null },
     env: {
@@ -432,6 +434,7 @@ export function createTranslator(
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
   let writing = false;
+  let context: { first: number; last: number } | undefined;
   const written = (): RunnerEvent[] => {
     if (!writing) return [];
     writing = false;
@@ -469,6 +472,13 @@ export function createTranslator(
       case 'assistant': {
         if (message.parent_tool_use_id) return [];
         const messageId = message.message.id ?? message.uuid;
+        const { usage } = message.message;
+        const read =
+          (usage?.input_tokens ?? 0) +
+          (usage?.cache_read_input_tokens ?? 0) +
+          (usage?.cache_creation_input_tokens ?? 0);
+        // A message Claude Code writes itself reads nothing.
+        if (read > 0) context = { first: context?.first ?? read, last: read };
         const events: RunnerEvent[] = [];
         for (const block of message.message.content) {
           if (block.type === 'thinking') {
@@ -518,6 +528,8 @@ export function createTranslator(
         }
         return events;
       }
+      case 'prompt_suggestion':
+        return [{ type: 'suggestion', text: message.suggestion }];
       case 'system':
         if (message.subtype === 'api_retry') return written();
         if (message.subtype === 'init') {
@@ -555,17 +567,20 @@ export function createTranslator(
           ];
         }
         return [];
-      case 'result':
+      case 'result': {
         streaming = undefined;
         writing = false;
         thinkingSince = undefined;
         thoughts.length = 0;
+        const turn = context;
+        context = undefined;
         return [
           {
             type: 'usage',
             inputTokens: message.usage.input_tokens,
             outputTokens: message.usage.output_tokens,
             cacheReadTokens: message.usage.cache_read_input_tokens,
+            ...(turn ? { firstContextTokens: turn.first, lastContextTokens: turn.last } : {}),
             costUsd: message.total_cost_usd,
           },
           {
@@ -573,6 +588,7 @@ export function createTranslator(
             reason: message.subtype === 'success' && !message.is_error ? 'done' : 'failed',
           },
         ];
+      }
       default:
         return [];
     }

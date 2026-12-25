@@ -61,20 +61,20 @@ export function withDeliver(
 /** Where the agent's deliver stands; on its own branch, read from git. */
 export function delivery(carnet: Carnet, agent: Agent): Delivery | undefined {
   const deliver = deliverOf(agent);
-  if (!deliver || !agent.worktree) return undefined;
+  if (!deliver || !agent.isolatedSpace) return undefined;
   const result: Delivery = {
     deliver,
     committed: carnet.events.hasAgentEvent(agent.id, 'committed'),
     pushed: carnet.events.hasAgentEvent(agent.id, 'pushed'),
-    worktree: agent.worktree,
+    worktree: agent.isolatedSpace,
   };
   if (deliver.target !== 'own') return result;
-  const branch = currentBranch(agent.worktree);
+  const branch = currentBranch(agent.isolatedSpace);
   // The branch the worktree was cut from, recorded at launch, else the main checkout's today.
-  const base = deliver.base ?? mainBranch(agent.worktree);
+  const base = deliver.base ?? mainBranch(agent.isolatedSpace);
   const prefix = branchPrefix(carnet.env, carnet.workspace);
   let problem: string | undefined;
-  if (!branch) problem = `no branch could be read in ${agent.worktree}`;
+  if (!branch) problem = `no branch could be read in ${agent.isolatedSpace}`;
   else if (!branch.startsWith(prefix)) {
     problem = `its branch ${branch} is outside ${prefix}, where Rucher keeps its branches`;
   } else if (!base) problem = 'the main checkout is on no branch, so the PR has no base';

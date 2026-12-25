@@ -33,7 +33,7 @@ test('built-in kinds map onto access', () => {
     'read-only',
     'read-only',
     'read-only',
-    'worktree',
+    'isolated',
     undefined,
   ]);
 });
@@ -55,16 +55,16 @@ test('read-only access with a sandbox writes and commits there, never pushes', (
   expect(ruleOf('read-only', bash('git push', '/sandboxes/spike'), ctx)).toBe('git-push');
 });
 
-test('worktree access writes its worktree and never commits, even with a sandbox', () => {
-  const ctx = { worktree: '/wt/a', sandbox: '/sandboxes/a' };
-  expect(ruleOf('worktree', write('/wt/a/src/x.ts'), ctx)).toBe('allow');
-  expect(ruleOf('worktree', write(report), ctx)).toBe('allow');
-  expect(ruleOf('worktree', write('/repo/x.ts'), ctx)).toBe('write-outside-worktree');
-  expect(ruleOf('worktree', write(report))).toBe('allow');
-  expect(ruleOf('worktree', write('/repo/x.ts'))).toBe('allow');
-  expect(ruleOf('worktree', write(report), { unpaired: true })).toBe('allow');
-  expect(ruleOf('worktree', write('/repo/x.ts'), { unpaired: true })).toBe('write-read-only');
-  expect(ruleOf('worktree', bash('git stash', '/sandboxes/a'), ctx)).toBe('git-publish');
+test('isolated access writes its isolated space and never commits, even with a sandbox', () => {
+  const ctx = { isolatedSpace: '/wt/a', sandbox: '/sandboxes/a' };
+  expect(ruleOf('isolated', write('/wt/a/src/x.ts'), ctx)).toBe('allow');
+  expect(ruleOf('isolated', write(report), ctx)).toBe('allow');
+  expect(ruleOf('isolated', write('/repo/x.ts'), ctx)).toBe('write-outside-isolated-space');
+  expect(ruleOf('isolated', write(report))).toBe('allow');
+  expect(ruleOf('isolated', write('/repo/x.ts'))).toBe('allow');
+  expect(ruleOf('isolated', write(report), { unpaired: true })).toBe('allow');
+  expect(ruleOf('isolated', write('/repo/x.ts'), { unpaired: true })).toBe('write-read-only');
+  expect(ruleOf('isolated', bash('git stash', '/sandboxes/a'), ctx)).toBe('git-publish');
 });
 
 test('main access leaves writes alone and checks launches', () => {
@@ -136,8 +136,8 @@ test('roots, when given, fence file and shell writes for every access, main incl
   expect(ruleOf('main', bash('cat < /etc/passwd'), ctx)).toBe('allow');
   expect(ruleOf('main', bash("echo '> /etc/x'"), ctx)).toBe('allow');
   expect(ruleOf('main', bash('bash -c "echo x > /etc/x"'), ctx)).toBe('write-outside-roots');
-  expect(ruleOf('worktree', write('/elsewhere/a.ts'), { ...ctx, worktree: '/elsewhere' })).toBe(
-    'write-outside-roots',
-  );
+  expect(
+    ruleOf('isolated', write('/elsewhere/a.ts'), { ...ctx, isolatedSpace: '/elsewhere' }),
+  ).toBe('write-outside-roots');
   expect(ruleOf('main', write('/etc/passwd'))).toBe('allow');
 });

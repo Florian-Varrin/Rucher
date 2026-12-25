@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import type { Drafts } from './drafts.ts';
 import type { PendingImage } from './images.ts';
 import { moved, withoutImages } from './marks.ts';
 
@@ -18,6 +19,12 @@ export function createUnsent() {
   return {
     field,
     of,
+    // The conversations that hold something.
+    written(): [string, Field][] {
+      const all: [string, Field][] = [...kept];
+      if (shown !== null) all.push([shown, field]);
+      return all.filter(([, held]) => held.text.trim() !== '' || held.images.length > 0);
+    },
     show(key: string): void {
       if (key === shown) return;
       if (shown !== null) kept.set(shown, { ...field });
@@ -41,3 +48,20 @@ export function createUnsent() {
 }
 
 export type Unsent = ReturnType<typeof createUnsent>;
+
+// Moves every unsent message to the drafts on disk; false when one could not be.
+export async function keepAsDrafts(unsent: Unsent, drafts: Drafts): Promise<boolean> {
+  let all = true;
+  for (const [key, held] of unsent.written()) {
+    const { text, first } = held;
+    const images = [...held.images];
+    const content = { text, images, ...(first === undefined ? {} : { first }) };
+    const saved = (await drafts.putBack(key, content)) === 'saved';
+    // A negative id is a draft held in memory only.
+    if (saved && (drafts.stacks[key]?.at(-1)?.id ?? -1) > 0) {
+      const ids = images.map((image) => image.id);
+      unsent.drop(key, text, ids, first);
+    } else all = false;
+  }
+  return all;
+}

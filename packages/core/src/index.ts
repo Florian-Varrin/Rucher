@@ -11,7 +11,26 @@ export {
   openResolvedCarnet,
   type ResolvedCarnet,
 } from './carnet.ts';
+export { CARNET_SCHEMA_VERSION } from './carnet-file.ts';
 export { CarnetStore } from './store.ts';
+export { type SpecIndexRequest, specIndexRequestText } from './spec-request.ts';
+export {
+  checkSpecFolder,
+  type SpecCheck,
+  type SpecProblem,
+  type SpecSince,
+  type ReadSpecFolder,
+  type SpecEntryChange,
+  type SpecFolder,
+  type SpecFolderChanges,
+  type SpecFolderInput,
+  type SpecLevel,
+  type SpecPiece,
+  type SpecPieceOptions,
+  type SpecSectionChange,
+  type StaleSpecRead,
+} from './specs.ts';
+export { ApplyEngine, type ApplyEngineOptions, type RevertResult } from './apply-engine.ts';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
@@ -33,10 +52,12 @@ export {
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export { compactionReminder, contextWarning } from './notes.ts';
+export { hasSpecs } from './spec-map.ts';
 export {
   contextSettings,
   pastCompactAbove,
   permissionModeSetting,
+  promptSuggestionsSetting,
   locateAgent,
   nextAgent,
   type ReportDocument,
@@ -54,6 +75,7 @@ export {
 } from './agent-data.ts';
 export {
   kindsListData,
+  presetsListData,
   kindsShowData,
   workflowsListData,
   workflowsShowData,
@@ -65,6 +87,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
+export { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -194,6 +217,7 @@ export {
   type TranscriptChunk,
   type TranscriptSlice,
   type TranscriptUsage,
+  type CommandNames,
 } from './harnesses/registry.ts';
 export { rucherServer } from './harnesses/rucher.ts';
 export {
@@ -364,7 +388,13 @@ export {
   type ReplyOutcome,
   type SessionText,
 } from './actions/reply.ts';
-export { type AskedPermission, nextOptionId, pendingItems } from './pending.ts';
+export {
+  type AskedPermission,
+  nextOptionId,
+  pendingItems,
+  pendingList,
+  type PendingList,
+} from './pending.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {
@@ -375,7 +405,7 @@ export {
   removeStaleCopies,
   writeGenerated,
 } from './run-directory-files.ts';
-export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
+export { eventUsage, formatTokens, formatUsage, launchReason } from '@rucher/render';
 export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
@@ -399,12 +429,18 @@ export {
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
   type KindRegistry,
+  type LayerProblem,
+  type PresetRegistry,
+  presetText,
+  presetValues,
   kindSnapshot,
   type Layered,
   type ResolvedConfig,
   type Source,
   sourceLabel,
   type WorkflowRegistry,
+  SPEC_INDEX_FILE,
+  SPEC_SKILL,
   workflowSnapshot,
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
@@ -420,3 +456,12 @@ export {
   saveDefinition,
   type SavedDefinition,
 } from './definition-files.ts';
+export {
+  COPY_MARKER,
+  copyRefusal,
+  dataHome,
+  type DataHome,
+  dataStatus,
+  outsideCopy,
+  refuseOutsideCopy,
+} from './data-home.ts';

@@ -1,7 +1,7 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
 import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -46,6 +46,7 @@ function serverSession(repos = 1): { carnet: Carnet; session: string; repos: str
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: join(root, 'rucher'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    CLAUDE_CODE_TMPDIR: join(root, 'claude-tmp'),
   };
   const paths = Array.from({ length: repos }, (_, index) => repo(root, `shop-${index}`));
   const workspace = createWorkspace('shop', { env, repos: paths });
@@ -71,11 +72,11 @@ test('a server launch of a worktree kind makes the worktree the main would have 
     cold: true,
     mission: MISSION,
   });
-  const worktree = created.agent.worktree!;
+  const worktree = created.agent.isolatedSpace!;
   expect(worktree.startsWith(join(carnet.workspace!.runDirectory, 'worktrees', 'cart'))).toBe(true);
   expect(existsSync(join(worktree, 'README.md'))).toBe(true);
   expect(git(worktree, 'branch', '--show-current')).toMatch(/^rucher\/cart\/expiry-[a-z0-9]{4}$/);
-  expect(created.agent.baseCommit).toBe(head);
+  expect(created.agent.providerData).toMatchObject({ baseCommit: head });
   expect(created.effects).toEqual([{ type: 'launch', agent: created.agent.id }]);
 });
 
@@ -101,7 +102,7 @@ test('a server worktree needs the repo named when the workspace has several', ()
     repo: 'shop-1',
   });
   expect(git(repos[1]!, 'worktree', 'list').split('\n')).toHaveLength(2);
-  expect(created.agent.worktree).toBeTruthy();
+  expect(created.agent.isolatedSpace).toBeTruthy();
 });
 
 test('an interactive session still asks the main for the worktree, and gets no effects', () => {
@@ -136,16 +137,36 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start.firstMessage()).toContain(MISSION);
   expect(start.firstMessage()).toContain(`Your report: ${report}`);
   expect(start.firstMessage()).not.toContain('## Contract');
+  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
   expect(start).toMatchObject({
     cwd: carnet.workspace!.runDirectory,
     access: 'read-only',
-    roots: [report, notesPath(carnet.workspace!, 'expiry', agent.id)],
+    roots: [report, notesPath(carnet.workspace!, 'expiry', agent.id), temporary],
     reportPath: report,
   });
   expect(start.firstMessage()).toContain('## Notes');
   expect(start.forkOf).toBeUndefined();
-  expect(start.dirs).toEqual(carnet.workspace!.repos.map((entry) => entry.path));
+  expect(start.dirs).toEqual([...carnet.workspace!.repos.map((entry) => entry.path), temporary]);
   expect(carnet.events.read(session).at(-1)).toMatchObject({ type: 'briefed', agent: 'expiry' });
+});
+
+test('a link standing where the temporary folder goes is given to no one', () => {
+  const { carnet, session, repos } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: MISSION,
+  });
+  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
+  mkdirSync(dirname(temporary), { recursive: true });
+  symlinkSync(repos[0]!, temporary);
+  const start = prepareAgentStart(carnet, agent, carnet.sessions.require(session));
+  expect(start.temporary).toBeUndefined();
+  expect(start.dirs).toEqual(repos);
+  expect(start.roots).not.toContain(temporary);
+  expect(start.roots).not.toContain(repos[0]);
 });
 
 test('a fork starts from the main conversation with its launch line', () => {
@@ -160,8 +181,8 @@ test('a fork starts from the main conversation with its launch line', () => {
   const start = prepareAgentStart(carnet, agent, main);
   expect(start.mode).toBe('fork');
   expect(start.forkOf).toBe(main.id);
-  expect(start.cwd).toBe(agent.worktree);
-  expect(start.access).toBe('worktree');
+  expect(start.cwd).toBe(agent.isolatedSpace);
+  expect(start.access).toBe('isolated');
   expect(start.dirs).toContain(carnet.workspace!.runDirectory);
   expect(start.firstMessage()).toContain('`agent_brief` with your name');
   expect(start.firstMessage()).toContain(SERVER_AGENT_RULES);
@@ -201,7 +222,7 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
       ].join('\n'),
     },
   ]);
-  expect(write(join(promoted.agent.worktree!, 'cart.ts'))).toBe(true);
+  expect(write(join(promoted.agent.isolatedSpace!, 'cart.ts'))).toBe(true);
   expect(write(repoFile)).toBe(false);
 });
 
@@ -500,7 +521,9 @@ test("a reviewer that takes over its target's worktree is asked no repo", () => 
     forkUnavailable: null,
   });
   expect(outcome.open).toBeUndefined();
-  expect(carnet.agents.list(session).map((agent) => agent.worktree)).toContain(target.worktree);
+  expect(carnet.agents.list(session).map((agent) => agent.isolatedSpace)).toContain(
+    target.isolatedSpace,
+  );
 });
 
 test('a read-only agent is told the same places by its brief and both refusals', () => {

@@ -10,6 +10,8 @@ export interface ParityEntry {
 }
 
 const CLIENT = 'Client plumbing: a main has no use for it';
+const NOT_SERVED =
+  'The server does not apply yet: a main applies with its own git, then agent_step';
 const HUMAN = "The human's gesture on a session, never a main's";
 const KINDS =
   'For the launch proposal; a main names a kind or a workflow and agent_create resolves it';
@@ -33,6 +35,8 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
   'session.archive': { action: 'runners.archive', tool: 'session_archive' },
   'session.rename': { action: 'runners.rename', tool: 'session_new' },
+  'session.done': { action: 'runners.done', tool: null, reason: HUMAN },
+  'session.hide': { action: 'runners.hide', tool: null, reason: HUMAN },
   'job.rename': { action: 'jobs.rename', tool: 'job_rename' },
   'job.stop': { action: 'runners.stopJob', tool: 'agent_interrupt' },
   find: { action: 'search.find', tool: 'session_find' },
@@ -118,6 +122,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'kinds.save': { action: null, tool: null, reason: EDITORS },
   'kinds.customize': { action: null, tool: null, reason: EDITORS },
   'kinds.delete': { action: null, tool: null, reason: EDITORS },
+  'presets.list': {
+    action: null,
+    tool: null,
+    reason: 'For a client that offers them; a main names a preset and agent_create resolves it',
+  },
   'workflows.list': { action: 'workflows', tool: null, reason: KINDS },
   'workflows.show': { action: 'workflows', tool: null, reason: KINDS },
   'workflows.check': { action: null, tool: null, reason: EDITORS },
@@ -125,6 +134,19 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'workflows.customize': { action: null, tool: null, reason: EDITORS },
   'workflows.delete': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
+  'apply.enqueue': { action: null, tool: null, reason: NOT_SERVED },
+  'apply.status': {
+    action: 'applies.status',
+    tool: null,
+    reason: NOT_SERVED,
+  },
+  'apply.unapply': { action: null, tool: null, reason: HUMAN },
+  'apply.commit': { action: null, tool: null, reason: HUMAN },
+  'apply.resolve': {
+    action: null,
+    tool: null,
+    reason: "The choice on a blocked apply is the supervisor's, never a main's",
+  },
   'ref.add': { action: 'references.add', tool: 'ref_add' },
   'ref.list': { action: 'references.list', tool: 'ref_list' },
   'ref.remove': { action: 'references.remove', tool: 'ref_remove' },

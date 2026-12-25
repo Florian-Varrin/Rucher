@@ -14,7 +14,7 @@ import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { workItems } from '../chat/thread.ts';
+import { keepRows, type ViewItem, workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
@@ -67,7 +67,7 @@ const writing = ref(false);
 const freeKey = ref<HTMLButtonElement | null>(null);
 const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
-const position = computed(() => state.ids.indexOf(props.item.id) + 1);
+const position = computed(() => props.series.position());
 const locked = computed(() => state.busy || state.frozen !== null);
 const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
 const written = computed({
@@ -90,7 +90,9 @@ const target = computed(() =>
     : null,
 );
 const thread = computed(() => (target.value ? props.chat.thread(target.value) : null));
-const messages = computed(() => (thread.value ? workItems(thread.value.items) : []));
+const messages = computed<ViewItem[]>((before) =>
+  keepRows(thread.value ? workItems(thread.value.items) : [], before),
+);
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => root.value);
 watch(
@@ -332,7 +334,7 @@ defineExpose({ focus });
         ><span v-if="item.job" class="job">{{ item.job.title }} · </span>{{ item.title }}</span
       >
       <span class="position" data-testid="item-position"
-        >{{ position }} of {{ state.ids.length }}</span
+        >{{ position.at }} of {{ position.of }}</span
       >
     </header>
     <div ref="about" class="about" @scroll="measure">

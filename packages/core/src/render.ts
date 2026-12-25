@@ -1,4 +1,3 @@
-import { mkdirSync } from 'node:fs';
 import {
   AGENTS_FILE,
   INSTRUCTIONS_FILE,
@@ -7,7 +6,7 @@ import {
   workspaceInterfaces,
 } from './workspace/workspace.ts';
 import { interfaceById } from './harnesses/registry.ts';
-import { notesDirectory, reportsDirectory } from '@rucher/system';
+import { mkdir, notesDirectory, reportsDirectory } from '@rucher/system';
 
 export interface RenderResult {
   runDirectory: string;
@@ -26,9 +25,9 @@ export function renderRunDirectory(
   workspace: Workspace,
   options: RunDirectoryRenderOptions = {},
 ): RenderResult {
-  mkdirSync(workspace.runDirectory, { recursive: true });
-  mkdirSync(reportsDirectory(workspace), { recursive: true });
-  mkdirSync(notesDirectory(workspace), { recursive: true });
+  mkdir(workspace.runDirectory, { recursive: true });
+  mkdir(reportsDirectory(workspace), { recursive: true });
+  mkdir(notesDirectory(workspace), { recursive: true });
   const result: RenderResult = {
     runDirectory: workspace.runDirectory,
     written: [],

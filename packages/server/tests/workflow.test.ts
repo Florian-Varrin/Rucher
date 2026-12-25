@@ -197,7 +197,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
   expect(promoted.agent).toMatchObject({ id: ttl, name: 'ttl', kind: 'implement' });
   const impl = ttl;
   await until(
-    () => runnerOf(impl).opts.access === 'worktree',
+    () => runnerOf(impl).opts.access === 'isolated',
     'the implement agent in the worktree',
   );
   expect(planning.closed).toBe(true);
@@ -344,7 +344,7 @@ test('a cold reviewer promoted after its last round keeps its conversation', asy
   expect(fixing.resumed).toBe(reviewing.id);
   expect(fixing.opts).toMatchObject({
     cwd: runnerOf(ttl).opts.cwd,
-    access: 'worktree',
+    access: 'isolated',
     model: 'opus',
   });
   expect(fixing.opts.roots).toContain(fixing.opts.cwd);

@@ -1,5 +1,13 @@
-import { DEFAULT_DELIVER, deliverText, kindDefOf, type ReportSummaryData } from '@rucher/protocol';
-import { sourceLabel, type ResolvedRun } from '@rucher/config';
+import { baseCommitOf } from './provider-data.ts';
+import {
+  DEFAULT_DELIVER,
+  deliverText,
+  kindDefOf,
+  type LaunchSources,
+  type RunSources,
+  type ReportSummaryData,
+} from '@rucher/protocol';
+import type { RunChoice } from '@rucher/config';
 import {
   type Agent,
   type AgentStatus,
@@ -72,8 +80,11 @@ export function compactionText(agent: {
   written: boolean;
   keepsNotes: boolean;
   promoted: boolean;
+  // Their map is in the brief.
+  specs?: boolean;
 }): string {
-  const { path, written, keepsNotes, promoted } = agent;
+  const { path, written, keepsNotes, promoted, specs } = agent;
+  const both = promoted || specs;
   const lost = 'Your context was just compacted, so details may be missing.';
   const recheck = 'recheck in the code any reference you can no longer vouch for.';
   const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
@@ -83,8 +94,8 @@ export function compactionText(agent: {
     return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);
   }
   if (!notes) return reread(brief);
-  if (written) return reread(promoted ? `${brief} and ${notes}` : notes);
-  const first = promoted ? ` Before going on, reread ${brief}.` : '';
+  if (written) return reread(both ? `${brief} and ${notes}` : notes);
+  const first = both ? ` Before going on, reread ${brief}.` : '';
   return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
 }
 
@@ -109,8 +120,8 @@ export function launchText(agent: Agent): string {
     return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
   }
   const given = [
-    agent.baseCommit && `the base commit ${agent.baseCommit}`,
-    agent.worktree && `the worktree ${agent.worktree}`,
+    baseCommitOf(agent) && `the base commit ${baseCommitOf(agent)}`,
+    agent.isolatedSpace && `the worktree ${agent.isolatedSpace}`,
     agent.sandbox && `the sandbox ${agent.sandbox}`,
   ].filter(Boolean);
   return `Launch: Agent, subagent_type fork, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
@@ -120,10 +131,12 @@ export interface CreateTextInput {
   agent: Agent;
   job?: { id: number; title: string } | undefined;
   cold: boolean;
-  run: Pick<ResolvedRun, 'model' | 'source' | 'effort' | 'effortSource'>;
+  run: Pick<RunChoice, 'harness' | 'model' | 'effort' | 'sources'>;
+  sources: RunSources;
   ignoredEffort?: string | undefined;
   unappliedEffort?: Pick<EffortReport, 'effort' | 'source'> | undefined;
   step?: RunStep | undefined;
+  preset?: { name: string; sources: LaunchSources } | undefined;
   reportPath?: string | undefined;
   workspace?: string | undefined;
   // A fork inherits the main's context, so its size is the reason to suggest cold.
@@ -156,11 +169,6 @@ function deliverLine(agent: Agent): string {
   return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
 }
 
-export function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
-  const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
-  return `${model} does not take effort ${effort}: it takes ${list}`;
-}
-
 export interface EffortReport {
   effort: string;
   source: string;
@@ -178,21 +186,39 @@ function effortText({ effort, source, untakenBy, unapplied }: EffortReport): str
   return untakenBy ? `${said} not passed, ${untakenBy} does not take it` : said;
 }
 
-function effortLine({ cold, run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
+// Only an effort that was not passed: the others are on the Run line.
+function effortLine({ run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
   if (unappliedEffort) return `\n${effortText({ ...unappliedEffort, unapplied: true })}`;
-  const source = run.effortSource;
-  if (!run.effort || !source) return '';
-  if (ignoredEffort) {
-    return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
-  }
-  // A fork's effort goes without saying unless this launch chose it.
-  if (!cold && source !== 'launch' && source !== 'step') return '';
-  return `\n${effortText({ effort: run.effort, source })}`;
+  if (!ignoredEffort) return '';
+  const source = run.sources.effort!;
+  return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
+}
+
+/** Why each value of a run, in the words every client shows. */
+export function sourcesText(sources: Partial<Record<keyof LaunchSources, string | null>>): string {
+  return (['mode', 'harness', 'model', 'effort'] as const)
+    .flatMap((key) => (sources[key] ? [`${key}: ${sources[key]}`] : []))
+    .join(' · ');
+}
+
+/** The line the journal adds to an agent's start. */
+export function launchReason({ payload }: { payload?: unknown }): string {
+  const sources = (payload as { sources?: Parameters<typeof sourcesText>[0] } | null)?.sources;
+  return sources ? `From ${sourcesText(sources)}` : '';
+}
+
+function runLines(
+  { harness, model, effort }: Agent,
+  sources: Parameters<typeof sourcesText>[0],
+): string {
+  const run = [harness, model].filter(Boolean).join('/');
+  return `Run: ${run}${effort ? `, effort ${effort}` : ''}\nFrom ${sourcesText(sources)}`;
 }
 
 export function createText(input: CreateTextInput): string {
-  const { agent, cold, run, step } = input;
-  const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
+  const { agent, cold, step } = input;
+  const choice = `\n${runLines(agent, input.preset?.sources ?? input.sources)}`;
+  const presetLine = input.preset ? `\nPreset ${input.preset.name}` : '';
   const workflowLine = step ? `\n${runLabel(step)}` : '';
   const briefLine =
     agent.mission || agent.attachments?.length
@@ -201,7 +227,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -359,7 +385,7 @@ export function renderReportSummary(summary: ReportSummary): string {
       ...block('Gaps', summary.report.gaps),
     );
   }
-  const { plan, findings, worktree } = summary;
+  const { plan, findings, changes } = summary;
   if (plan) {
     lines.push(
       ...block('Understanding', plan.understanding),
@@ -380,13 +406,13 @@ export function renderReportSummary(summary: ReportSummary): string {
       ...block('Not verified', findings.notVerified),
     );
   }
-  if (worktree) {
-    if (worktree.nothingToApply) lines.push(worktree.nothingToApply);
+  if (changes) {
+    if (changes.nothingToApply) lines.push(changes.nothingToApply);
     lines.push(
-      ...block('Done', worktree.done),
-      ...block('Deviations', worktree.deviations),
-      ...block('Risks', worktree.risks),
-      ...block('Commit message', worktree.commitMessage),
+      ...block('Done', changes.done),
+      ...block('Deviations', changes.deviations),
+      ...block('Risks', changes.risks),
+      ...block('Commit message', changes.commitMessage),
     );
   }
   if (summary.recommendedThen) {
@@ -411,6 +437,7 @@ export interface PromoteTextInput {
   replaced?: string | undefined;
   server?: boolean | undefined;
   effort?: EffortReport | undefined;
+  sources: RunSources;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
@@ -430,14 +457,16 @@ export function promoteResultText(result: PromoteTextInput): string {
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
-  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  if (agent.isolatedSpace) lines.push(`worktree: ${agent.isolatedSpace}`);
   if (result.handedOver) lines.push(`${result.handedOver} dropped: its worktree goes on here`);
   const deliver = deliverLine(agent).trim();
   if (deliver) lines.push(deliver);
-  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  const base = baseCommitOf(agent);
+  if (base) lines.push(`base: ${base}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
-  if (result.effort) lines.push(effortText(result.effort));
+  lines.push(runLines(agent, result.sources));
+  if (result.effort?.untakenBy || result.effort?.unapplied) lines.push(effortText(result.effort));
   if (result.server) {
     lines.push(
       result.replaced

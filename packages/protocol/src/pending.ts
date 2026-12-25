@@ -1,4 +1,6 @@
 import * as z from 'zod/v4';
+import { ResolvedDeliverSchema } from './kinds.ts';
+import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
 // data. An item's id is `permission:<id>`, `question:<agentId>:<n>`, `finding:<agentId>:<n>`,
@@ -80,6 +82,21 @@ export const PendingItemSchema = z.object({
 });
 export type PendingItem = z.infer<typeof PendingItemSchema>;
 
+// One gesture of the supervisor: an agent's findings share one, as do its questions; any other item
+// has its own. What a client lists and counts.
+export const PendingEntrySchema = z.object({
+  // Stable while items of it are settled.
+  id: z.string().min(1),
+  // Its items, in the list's order, each still answered by its own id.
+  items: z.array(z.string().min(1)).min(1),
+  count: z.number().int().positive(),
+  // Its blocking findings.
+  blocking: z.number().int().min(0),
+  // What it holds, in a few words.
+  what: z.string().optional(),
+});
+export type PendingEntry = z.infer<typeof PendingEntrySchema>;
+
 export const ReplyLineSchema = z.object({
   id: z.string().min(1),
   item: z.string().nullable(),
@@ -103,5 +120,11 @@ export const JobViewSchema = z.object({
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
   // Absent on an older server. stop: one of its agents is in a turn.
   can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
+  // What it gave back once finished.
+  summary: z.string().optional(),
+  // How far its changes go, and where they land.
+  deliver: z.object(ResolvedDeliverSchema.shape).optional(),
+  // In the order written; absent for a job without steps.
+  steps: z.array(JobStepViewSchema).optional(),
 });
 export type JobView = z.infer<typeof JobViewSchema>;

@@ -5,6 +5,7 @@ import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
+import { planSteps } from './plan-steps.ts';
 import { extractSection, readReport, replaceSections } from './report.ts';
 
 const reportPlan = (agent: Agent) => {
@@ -122,6 +123,7 @@ export function showPlan(
     content,
     frozen: !!shown?.frozenAt,
     versions: versions.map(({ n, author, createdAt }) => ({ n, author, at: createdAt })),
+    ...planSteps(content),
   };
 }
 

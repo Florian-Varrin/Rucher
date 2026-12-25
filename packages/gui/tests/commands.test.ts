@@ -82,6 +82,8 @@ test('every key of the scheme runs its command', () => {
     ['Enter', { metaKey: true }, 'send'],
     ['NumpadEnter', { ctrlKey: true }, 'send'],
     ['KeyT', { altKey: true }, 'tree'],
+    ['KeyF', { ctrlKey: true }, 'search'],
+    ['KeyF', { metaKey: true }, 'search'],
     ['KeyD', { altKey: true }, 'jobs-panel'],
     ['ArrowUp', { altKey: true, shiftKey: true }, 'session-1'],
     ['ArrowDown', { altKey: true, shiftKey: true }, 'session1'],
@@ -295,6 +297,7 @@ function paletteOf(text: string, target: CommandHost, commands = COMMANDS) {
       open: () => {},
       resume: () => {},
       refused: () => {},
+      unlaunched: () => {},
     },
   );
   palette.reset(text);
@@ -520,4 +523,16 @@ test('the spaced form, sent, only gives the new one, and typed still finds the r
     type: 'notice',
     text: '/session:stop is not available now.',
   });
+});
+
+test('/session:tmp runs with or without a name', async () => {
+  const target = everything();
+  const call = async (text: string) => {
+    const found = actionCall(text, COMMANDS, target);
+    if (found?.type !== 'run') throw new Error(`${text} does not run`);
+    await found.action.run(target, found.args);
+  };
+  await call('/session:tmp');
+  await call('/session:tmp spike');
+  expect(target.calls).toEqual(['tmp', 'tmpspike']);
 });

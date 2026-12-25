@@ -68,7 +68,14 @@ function reader(entries: Entry[], page: Partial<Page> = {}) {
     now: () => Date.parse(at(clock)),
   });
   const look = (sight: Partial<Sight> = {}) =>
-    unread.look({ present: true, atBottom: true, lastRow: -1, marker: null, ...sight });
+    unread.look({
+      present: true,
+      covered: false,
+      atBottom: true,
+      lastRow: -1,
+      marker: null,
+      ...sight,
+    });
   const live = (id: string, minute: number) => {
     clock = minute;
     applyEvent(
@@ -196,23 +203,138 @@ test('live replies neither create a separator nor move it, a reconnect keeps it'
   expect(seen.last('s1')?.at).toBe(at(31));
 });
 
-test('the separator fades a few seconds after it was in view and the bottom reached', () => {
-  const { unread, look, seen } = reader([reply(1), reply(2), reply(3)]);
+test('back after being away, the separator goes above the first reply that arrived meanwhile', () => {
+  const { unread, look, live } = reader([reply(1)]);
+  unread.begin();
+  look();
+  look({ present: false });
+  for (const minute of [31, 32, 33, 34]) live(`away${minute}`, minute);
+  look({ present: false });
+  look();
+  expect(unread.marker.value).toEqual({ id: 'away31' });
+});
+
+test('replies read live stay above the separator placed on coming back', () => {
+  const { unread, look, live, seen } = reader([reply(1), reply(2)]);
   seen.mark('s1', { id: null, at: at(1) });
   unread.begin();
+  look({ marker: 'inside' });
+  live('read', 31);
   look({ marker: 'above' });
-  vi.advanceTimersByTime(FADE_AFTER_MS * 10);
+  look({ present: false, marker: 'above' });
+  live('first', 32);
+  live('second', 33);
+  look({ present: false, marker: 'above' });
+  look({ marker: 'above' });
+  expect(unread.marker.value).toEqual({ id: 'first' });
+  // The separator sighted was the old one.
+  expect(unread.above.value).toBe(false);
+});
+
+test('a thread loaded while the window is away keeps its separator above all that is unseen', () => {
+  const { unread, look, live, seen } = reader([reply(1), reply(2)]);
+  seen.mark('s1', { id: null, at: at(1) });
+  unread.begin();
+  look({ present: false });
   expect(unread.marker.value).toEqual({ id: 'h2' });
-  look({ atBottom: false, lastRow: 1, marker: 'inside' });
-  vi.advanceTimersByTime(FADE_AFTER_MS * 10);
-  expect(unread.fading.value).toBe(false);
+  live('later', 31);
   look({ marker: 'above' });
-  vi.advanceTimersByTime(FADE_AFTER_MS);
+  expect(unread.marker.value).toEqual({ id: 'h2' });
+  expect(unread.above.value).toBe(true);
+});
+
+test('a reply that started during the absence and still streams gets the separator', () => {
+  for (const older of [false, true]) {
+    const { unread, look, thread, seen, setClock } = reader([reply(1), reply(2)]);
+    seen.mark('s1', { id: null, at: at(older ? 1 : 2) });
+    unread.begin();
+    look({ marker: 'above' });
+    look({ present: false });
+    applyEvent(thread, { type: 'delta', session: 's1', messageId: 'm', text: 'on' });
+    look({ present: false });
+    setClock(31);
+    look({ marker: 'above' });
+    expect(unread.marker.value).toEqual({ id: 'm' });
+    const done = { type: 'message', session: 's1', messageId: 'm', role: 'assistant' } as const;
+    applyEvent(thread, { ...done, text: 'on it' }, at(32));
+    look();
+    expect(unread.marker.value).toEqual({ id: 'm' });
+  }
+});
+
+test('a reply already streaming when the reader left is not new on the return', () => {
+  const { unread, look, thread } = reader([reply(1)]);
+  unread.begin();
+  look();
+  applyEvent(thread, { type: 'delta', session: 's1', messageId: 'm', text: 'on' });
+  look();
+  look({ present: false });
+  look();
+  expect(unread.marker.value).toBeNull();
+});
+
+function shown() {
+  const setup = reader([reply(1), reply(2), reply(3)]);
+  setup.seen.mark('s1', { id: null, at: at(1) });
+  setup.unread.begin();
+  return setup;
+}
+
+test('the separator leaves once it was in front of the reader long enough, anywhere in the thread', () => {
+  const { unread, look } = shown();
+  look({ atBottom: false, lastRow: 1, marker: 'inside' });
+  vi.advanceTimersByTime(FADE_AFTER_MS - 1);
+  look({ atBottom: false, lastRow: 1, marker: 'inside' });
+  expect(unread.fading.value).toBe(false);
+  vi.advanceTimersByTime(1);
   expect(unread.fading.value).toBe(true);
   expect(unread.marker.value).toEqual({ id: 'h2' });
+  look({ present: false, marker: 'inside' });
   vi.advanceTimersByTime(FADE_MS);
   expect(unread.marker.value).toBeNull();
   expect(unread.above.value).toBe(false);
+});
+
+test('losing the focus or the separator starts the delay again from zero', () => {
+  const losses = [
+    { present: false },
+    { covered: true },
+    { marker: 'above' },
+    { marker: 'below' },
+  ] as const;
+  for (const lost of losses) {
+    const { unread, look } = shown();
+    look({ marker: 'inside' });
+    vi.advanceTimersByTime(2000);
+    look({ marker: 'inside', ...lost });
+    vi.advanceTimersByTime(FADE_AFTER_MS * 10);
+    expect(unread.marker.value).toEqual({ id: 'h2' });
+    expect(unread.fading.value).toBe(false);
+    look({ marker: 'inside' });
+    vi.advanceTimersByTime(FADE_AFTER_MS - 1);
+    expect(unread.fading.value).toBe(false);
+    vi.advanceTimersByTime(1 + FADE_MS);
+    expect(unread.marker.value).toBeNull();
+  }
+});
+
+test('a separator never on screen, or in a window never in front, stays', () => {
+  for (const sight of [{ marker: 'above' }, { present: false, marker: 'inside' }] as const) {
+    const { unread, look } = shown();
+    look(sight);
+    vi.advanceTimersByTime(FADE_AFTER_MS * 10);
+    expect(unread.marker.value).toEqual({ id: 'h2' });
+  }
+});
+
+test('a history being read again stops the delay', () => {
+  const { unread, look, thread, read } = shown();
+  look({ marker: 'inside' });
+  resetThread(thread);
+  look();
+  vi.advanceTimersByTime(FADE_AFTER_MS + FADE_MS);
+  read([reply(1), reply(2), reply(3)]);
+  expect(unread.marker.value).toEqual({ id: 'h2' });
 });
 
 test("another thread's visit is not cleared by the fade of the one left", () => {

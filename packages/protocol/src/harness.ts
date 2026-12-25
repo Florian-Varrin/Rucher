@@ -31,7 +31,7 @@ export interface Capabilities extends HarnessCapabilities {
   effort(model: string): Effort[];
 }
 
-export type Access = 'read-only' | 'worktree' | 'main';
+export type Access = 'read-only' | 'isolated' | 'main';
 
 export interface StartOpts {
   cwd: string;
@@ -56,6 +56,8 @@ export interface StartOpts {
   permissionMode: string;
   // A request: the harness's own config may override it, the effective value comes back in `context`.
   compactAt?: number;
+  // Ask for `suggestion` events; only set when the harness has `capabilities.promptSuggestions`.
+  suggest?: boolean;
 }
 
 // The conversation's context against its compaction threshold; compactAt is absent when
@@ -179,6 +181,9 @@ export type RunnerEvent =
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens?: number;
+      // What the turn's first and last model calls read; the counts above add up every call.
+      firstContextTokens?: number;
+      lastContextTokens?: number;
       costUsd?: number;
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
@@ -194,6 +199,8 @@ export type RunnerEvent =
       postTokens?: number;
     }
   | ({ type: 'context' } & ContextGauge)
+  // The next message the human might send, after the turn it follows ended.
+  | { type: 'suggestion'; text: string }
   // What the harness runs, once it says.
   | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.

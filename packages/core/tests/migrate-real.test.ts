@@ -15,6 +15,8 @@ import {
 } from '../src/index.ts';
 import { makeClock, tempDirectory, testHome, testWorkspace } from './helpers.ts';
 
+const UNGUARDED = { beforeMigration: () => {} };
+
 const FIXTURE = readFileSync(new URL('fixtures/v19.sql', import.meta.url), 'utf8');
 const SHOP = '0360889d-99c7-4c8f-8447-50ce30696e5a';
 
@@ -73,7 +75,7 @@ test('a populated v19 database migrates to the current schema whole', () => {
   counts.search_docs = (counts.search_docs ?? 0) - noteDocs;
   expect(counts.agents).toBe(12);
 
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   const after = tableCounts(db);
   const dropped = ['notes', 'note_repos', 'note_citations', 'active_days', 'session_repos'];
@@ -96,7 +98,7 @@ test('a populated v19 database migrates to the current schema whole', () => {
   for (const agent of agents) {
     const definition = JSON.parse(agent.kind_def!) as { name: string; produces?: string[] };
     expect(definition.name, `agent ${agent.id}`).toBe(agent.kind);
-    if (agent.kind === 'implement') expect(definition.produces).toEqual(['questions', 'worktree']);
+    if (agent.kind === 'implement') expect(definition.produces).toEqual(['questions', 'changes']);
   }
   expect(JSON.parse(agents.find((agent) => agent.kind === 'security')!.kind_def!)).toMatchObject({
     layer: 'workspace',
@@ -126,7 +128,7 @@ test('a populated v19 database migrates to the current schema whole', () => {
 test('Carnet reads and writes a database migrated from v19', () => {
   const root = tempDirectory();
   const path = v19File();
-  const carnet = new Carnet(openDatabase(path), testWorkspace(root, 'shop'), {
+  const carnet = new Carnet(openDatabase(path, UNGUARDED), testWorkspace(root, 'shop'), {
     now: makeClock('2026-11-05T08:00:00.000Z'),
     env: testHome(),
   });

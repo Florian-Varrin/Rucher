@@ -1,5 +1,6 @@
 import { RucherError } from '@rucher/protocol';
 import { mergeReferences } from './references.ts';
+import { mergeSpecRows } from './specs.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
@@ -102,6 +103,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     }
     ctx.db.prepare('UPDATE launch_proposals SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
+    mergeSpecRows(ctx, fromId, intoId);
     const movedEvents = Number(
       ctx.db
         .prepare("UPDATE events SET session = ? WHERE session = ? AND type != 'session.archived'")
@@ -126,6 +128,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       .prepare(
         `UPDATE sessions
          SET name = COALESCE(?, name), purpose = COALESCE(purpose, ?), last_active_at = ?,
+             chosen_age = NULL, chosen_age_at = NULL,
              kind = CASE WHEN ? THEN ? ELSE kind END
          WHERE id = ?`,
       )

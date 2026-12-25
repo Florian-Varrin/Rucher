@@ -5,6 +5,7 @@ import {
   eventUsage,
   formatClock,
   formatUsage,
+  launchReason,
   workspaceLabel,
   type Session,
 } from '@rucher/core';
@@ -48,6 +49,7 @@ export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = 
         event.agent ?? '',
         event.link ?? event.note ?? '',
         event.commit ? colors.cyan(event.commit.slice(0, 7)) : '',
+        colors.dim(launchReason(event)),
         usageText(event, (text) => colors.dim(text)),
       ];
       return parts.filter(Boolean).join('  ');
@@ -75,6 +77,7 @@ function markdownEvent(event: CarnetEvent, kinds: AgentKinds): string {
     event.note,
     event.link ? `[${event.type === 'pr' ? 'PR' : 'report'}](${event.link})` : null,
     event.commit ? `\`${event.commit.slice(0, 7)}\`` : null,
+    launchReason(event) || null,
     usageText(event) || null,
   ]
     .filter(Boolean)

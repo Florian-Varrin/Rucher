@@ -45,6 +45,24 @@ export function databasePath(env?: NodeJS.ProcessEnv): string {
   return join(rucherPaths(env).data, 'carnet.db');
 }
 
+function accountHome(): string | undefined {
+  try {
+    return userInfo().homedir;
+  } catch {
+    // A container's user may have no account entry.
+    return undefined;
+  }
+}
+
+/** Where the user's own database lives: RUCHER_HOME, a test's folder, never counts. */
+export function realDatabasePaths(env: NodeJS.ProcessEnv = process.env): string[] {
+  const home = accountHome();
+  return [
+    databasePath({ ...env, RUCHER_HOME: undefined }),
+    ...(home ? [databasePath({ HOME: home })] : []),
+  ];
+}
+
 // Windows has no Unix sockets: a per-user named pipe stands in.
 export function serverSocketPath(
   env: NodeJS.ProcessEnv = process.env,

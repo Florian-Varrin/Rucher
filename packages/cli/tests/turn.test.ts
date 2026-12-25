@@ -103,7 +103,7 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
     name: 'hook',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/hook',
+    isolatedSpace: '/wt/hook',
   });
   carnet.agents.pairSubagent(SESSION, 'f1');
   carnet.close();
@@ -160,7 +160,7 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
     'forbids git commit',
   );
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
-  expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
+  expect(outside?.permissionDecisionReason).toContain('its isolated space /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
   expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
 });
@@ -352,8 +352,18 @@ test("the main agent's launches are guarded: built-in Plan, plan mode, wrong sub
 test('a fork paired with a sibling by start order is judged as itself from its first call', () => {
   const { send, env, root } = started();
   const carnet = openCarnet({ cwd: root, env });
-  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement', worktree: '/wt/a' });
-  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement', worktree: '/wt/b' });
+  carnet.agents.start(SESSION, {
+    name: 'alpha',
+    task: 't',
+    kind: 'implement',
+    isolatedSpace: '/wt/a',
+  });
+  carnet.agents.start(SESSION, {
+    name: 'bravo',
+    task: 't',
+    kind: 'implement',
+    isolatedSpace: '/wt/b',
+  });
   expect(carnet.agents.pairSubagent(SESSION, 'f-b')?.name).toBe('alpha');
   carnet.close();
   const transcripts = tempDirectory('transcripts-');
@@ -371,7 +381,7 @@ test('a fork paired with a sibling by start order is judged as itself from its f
     return io.output.join('');
   };
   expect(write('/wt/b/report.md')).toBe('');
-  expect(write('/wt/a/src.ts')).toContain('its worktree /wt/b');
+  expect(write('/wt/a/src.ts')).toContain('its isolated space /wt/b');
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'alpha')?.harnessAgentId).toBeNull();
   after.close();

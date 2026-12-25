@@ -142,8 +142,9 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
 // first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
-// AskUserQuestion; an agent told "hand in", "hand in questions" or "hand in findings" calls
-// agent_done. The server's `<rucher-context>` lines are information: never echoed.
+// AskUserQuestion; a session told "suggest <text>" then proposes that next message; an agent told
+// "hand in", "hand in questions" or "hand in findings" calls agent_done. The server's
+// `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -228,6 +229,14 @@ class ScriptedRunner implements Runner {
     const scripted = this.script?.(said, this.stage());
     if (scripted) {
       this.play(scripted);
+      return Promise.resolve();
+    }
+    const proposed = /^suggest (.+)$/s.exec(said)?.[1];
+    if (proposed && this.opts.suggest) {
+      this.play([
+        ...this.reply(messageId, 'Noted.'),
+        { wait: this.stepMs, event: { type: 'suggestion', text: proposed } },
+      ]);
       return Promise.resolve();
     }
     const question = /^question (.+)$/s.exec(said)?.[1];
@@ -640,6 +649,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       writeFence: true,
       subagents: false,
       images: true,
+      promptSuggestions: true,
       cost: false,
       compact: true,
       reasoning: true,

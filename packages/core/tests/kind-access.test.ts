@@ -15,6 +15,7 @@ const KINDS: Record<string, string> = {
   notes:
     'abbr: nt\nmode: fork\naccess: read-only\nproduces: [report]\nsupervisor: [read]\nthen: [inject]',
   refactor: 'extends: implement\nabbr: rf',
+  draft: 'extends: implement\nabbr: dt\nthen: [promote refactor]',
   'security-review': 'extends: review\nabbr: sr',
   design: 'extends: plan\nabbr: ds',
   scout: 'extends: research\nabbr: sc\nthen: [inject, promote plan]',
@@ -24,7 +25,7 @@ const KINDS: Record<string, string> = {
   sketch:
     'abbr: sk\nmode: fork\naccess: read-only\nproduces: { declared: [plan] }\nsupervisor: [plan]\nthen: [inject]',
   handoff:
-    'abbr: ho\nmode: fork\naccess: worktree\nproduces: [worktree]\nsupervisor: [apply]\nthen: [promote review]',
+    'abbr: ho\nmode: fork\naccess: isolated\nproduces: [changes]\nsupervisor: [apply]\nthen: [promote review]',
   trace:
     'abbr: tc\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [promote notes]',
 };
@@ -72,13 +73,18 @@ const writeBy =
 test('the guard fences a custom kind by the access in its snapshot', () => {
   const { carnet } = withKinds();
   carnet.agents.start(SESSION, { name: 'digest', task: 't', kind: 'notes' });
-  carnet.agents.start(SESSION, { name: 'tidy', task: 't', kind: 'refactor', worktree: '/wt/tidy' });
+  carnet.agents.start(SESSION, {
+    name: 'tidy',
+    task: 't',
+    kind: 'refactor',
+    isolatedSpace: '/wt/tidy',
+  });
   const digest = writeBy(carnet, 'digest');
   expect(digest(`${scratch}/s/r.md`)).toBeUndefined();
   expect(digest('/repo/a.ts')).toContain('the notes contract is read-only');
   const tidy = writeBy(carnet, 'tidy');
   expect(tidy('/wt/tidy/a.ts')).toBeUndefined();
-  expect(tidy('/repo/a.ts')).toContain('limits writes to its worktree /wt/tidy');
+  expect(tidy('/repo/a.ts')).toContain('limits writes to its isolated space /wt/tidy');
 });
 
 test('a worktree needs worktree access, a sandbox read-only access, review included', () => {
@@ -86,7 +92,12 @@ test('a worktree needs worktree access, a sandbox read-only access, review inclu
   const sandboxes = sandboxesDirectory(carnet.requireWorkspace());
   expect(
     codeOf(() =>
-      carnet.agents.start(SESSION, { name: 'digest', task: 't', kind: 'notes', worktree: '/wt' }),
+      carnet.agents.start(SESSION, {
+        name: 'digest',
+        task: 't',
+        kind: 'notes',
+        isolatedSpace: '/wt',
+      }),
     ),
   ).toBe('INVALID_KIND');
   expect(
@@ -117,7 +128,12 @@ test('a kind with target required needs a target that works in a worktree', () =
   carnet.agents.start(SESSION, { name: 'why', task: 't', kind: 'research' });
   carnet.agents.update(SESSION, 'why', { status: 'review' });
   expect(codeOf(start('b', 'why'))).toBe('INVALID_TARGET');
-  carnet.agents.start(SESSION, { name: 'tidy', task: 't', kind: 'refactor', worktree: '/wt/tidy' });
+  carnet.agents.start(SESSION, {
+    name: 'tidy',
+    task: 't',
+    kind: 'refactor',
+    isolatedSpace: '/wt/tidy',
+  });
   carnet.agents.update(SESSION, 'tidy', { status: 'apply' });
   expect(start('tidy-check', 'tidy')().target).toBe('tidy');
   expect(
@@ -176,8 +192,8 @@ test('an agent is promoted only to a kind its then lists', () => {
     'A refactor agent is never promoted: its then has no promote',
   );
   expect(() =>
-    carnet.agents.promote(SESSION, 'map', { kind: 'plan', worktree: '/wt/map' }),
-  ).toThrow('A plan agent is read-only and takes no worktree');
+    carnet.agents.promote(SESSION, 'map', { kind: 'plan', isolatedSpace: '/wt/map' }),
+  ).toThrow('A plan agent is read-only and takes no isolated space');
   expect(carnet.agents.promote(SESSION, 'map', { kind: 'plan' }).kind).toBe('plan');
 });
 
@@ -226,7 +242,12 @@ test('a questions list is refused unless the kind hands questions in', () => {
 test('a promotion that needs a target takes one, never itself, and keeps its step', () => {
   const { carnet } = withKinds();
   const now = '2026-12-06T00:00:00.000Z';
-  carnet.agents.start(SESSION, { name: 'pass', task: 't', kind: 'handoff', worktree: '/wt/pass' });
+  carnet.agents.start(SESSION, {
+    name: 'pass',
+    task: 't',
+    kind: 'handoff',
+    isolatedSpace: '/wt/pass',
+  });
   carnet.agents.update(SESSION, 'pass', { status: 'apply' });
   expect(() => carnet.agents.promote(SESSION, 'pass', { kind: 'review' })).toThrow(
     /needs a target/,
@@ -271,5 +292,31 @@ test('a promotion resets the target the same way a start does', () => {
   expect(carnet.agents.promote(SESSION, 'probe', { kind: 'notes' })).toMatchObject({
     kind: 'notes',
     target: null,
+  });
+});
+
+test('a promotion to another isolated space drops what was kept about the former one', () => {
+  const { carnet } = withKinds();
+  const former = { baseCommit: 'abc', branch: 'rucher/cart/old' };
+  const promote = (name: string, extra: { fork?: true; mission?: string; isolated?: string }) => {
+    carnet.agents.start(SESSION, {
+      name,
+      task: 't',
+      kind: 'draft',
+      isolatedSpace: `/wt/${name}`,
+      providerData: former,
+    });
+    return carnet.agents.promoteWith(SESSION, name, { kind: 'refactor', ...extra }).agent;
+  };
+  const moved = { providerData: { baseCommit: 'abc' } };
+
+  expect(promote('stays', { fork: true }).providerData).toEqual(former);
+  expect(promote('moves', { fork: true, isolated: '/wt/new' })).toMatchObject({
+    ...moved,
+    isolatedSpace: '/wt/new',
+  });
+  expect(promote('replaced', { mission: 'm', isolated: '/wt/other' })).toMatchObject({
+    ...moved,
+    isolatedSpace: '/wt/other',
   });
 });

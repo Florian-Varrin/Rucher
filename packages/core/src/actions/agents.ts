@@ -1,9 +1,9 @@
 import { deliverText, LATER, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import {
   applicableThen,
@@ -19,7 +19,7 @@ import { renderFindings } from '@rucher/render';
 import { thenContext } from '../next-steps.ts';
 import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
-import { reportPath, reportsDirectory } from '@rucher/system';
+import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
@@ -68,9 +68,9 @@ export interface FinishResult {
 function keepReport(carnet: Carnet, agent: Agent, reportFile: string): string {
   if (!carnet.workspace) return reportFile;
   const destination = reportPath(carnet.workspace, agent.name, agent.id);
-  if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
-  mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
-  copyFileSync(reportFile, destination);
+  if (resolve(reportFile) === destination || !exists(reportFile)) return reportFile;
+  mkdir(reportsDirectory(carnet.workspace), { recursive: true });
+  copyFile(reportFile, destination);
   return destination;
 }
 
@@ -106,7 +106,7 @@ function finishBlocked(
   checkBlocked(agent.name, input);
   const blocked = { ...input.blocked, cause: input.blocked.cause.trim() };
   // A report is still the record of what was tried, even when the agent wrote none.
-  if (!existsSync(input.reportPath)) writeFileSync(input.reportPath, `# ${agent.name}\n`);
+  if (!exists(input.reportPath)) writeFile(input.reportPath, `# ${agent.name}\n`);
   const kept = keepReport(carnet, agent, input.reportPath);
   carnet.discussions.settle(agent.id, null, null);
   const report = readReport(kept);
@@ -124,7 +124,7 @@ function finishBlocked(
 function hasNothingToApply(agent: Agent): boolean {
   return (
     gesturesOf({ ...agent, nothingToApply: false }).includes('apply') &&
-    deliverOf(agent)?.level !== 'worktree' &&
+    deliverOf(agent)?.level !== 'isolated' &&
     WORKSPACE_PROVIDER.unchanged(agent)
   );
 }
@@ -311,6 +311,7 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     note: null,
     blockedOn: null,
   });
+  clearTableOf(carnet, session, name);
   // A loop's reviewer modified is the loop's Back: the round goes on from its side.
   const runStep = runStepOf(carnet, agent);
   const looping = runStep?.current === true && runStep.run.status === 'looping';
@@ -398,7 +399,7 @@ function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr')
   if (deliver?.level !== 'pr' || deliver.target !== 'own') {
     throw new RucherError(
       'DELIVER_INVALID',
-      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no worktree'}: ${step} is a step of a pr on its own branch`,
+      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no changes'}: ${step} is a step of a pr on its own branch`,
     );
   }
   const before = PULL_REQUEST_BEFORE[step];
@@ -485,17 +486,17 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { laterAfter: after });
     }
     case 'applying': {
-      if (agentAccess(agent) !== 'worktree') {
+      if (agentAccess(agent) !== 'isolated') {
         throw new RucherError(
           'INVALID_KIND',
-          `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
+          `${name} is ${agent.kind}: only an agent working in an isolated space is applied`,
         );
       }
       if (skipsApply(agent)) {
         const deliver = deliverOf(agent)!;
         throw new RucherError(
           'DELIVER_INVALID',
-          `${name} delivers ${deliverText(deliver)}: its worktree is never applied in the main repo`,
+          `${name} delivers ${deliverText(deliver)}: its changes are never applied in the main repo`,
         );
       }
       carnet.table.set(session, { text: `${name} applying` });
@@ -559,6 +560,9 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
             ? 'running'
             : statusAfterAnswers(agent)
           : (DEFAULT_NEXT[input.step] as OpenAgentStatus));
+      if (next === 'running' && agent.status !== 'running') {
+        refuseOutsideCopy(copyRefusal(carnet, agent));
+      }
       carnet.events.log(session, { type: input.step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.
       const updated = carnet.agents.update(session, name, {

@@ -38,6 +38,38 @@ export function processStart(
   return started || null;
 }
 
+const CLOCK_STEP_SECONDS = 60;
+
+// Setting the clock moves Linux's boot time, and so the stamp of a process that still runs.
+function sameStart(one: string, other: string): boolean {
+  if (one === other) return true;
+  const [a, b] = [one, other].map((stamp) => /^(\d+)\+(\d+)$/.exec(stamp));
+  if (!a || !b || a[2] !== b[2]) return false;
+  return Math.abs(Number(a[1]) - Number(b[1])) <= CLOCK_STEP_SECONDS;
+}
+
 export function processMatches(processId: number, start: string): boolean {
-  return processAlive(processId) && processStart(processId) === start;
+  const current = processAlive(processId) ? processStart(processId) : null;
+  return current !== null && sameStart(current, start);
+}
+
+/** The parent of a process, null when it is gone. */
+export function processParent(
+  processId: number,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
+  let parent = '';
+  if (platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${processId}/stat`, 'utf8');
+      parent = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1] ?? '';
+    } catch {
+      return null;
+    }
+  } else {
+    const result = runCommand('ps', ['-o', 'ppid=', '-p', String(processId)]);
+    if (result.status === 0) parent = result.stdout.trim();
+  }
+  const id = Number(parent);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }

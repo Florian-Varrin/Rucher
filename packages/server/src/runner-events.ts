@@ -275,6 +275,24 @@ export interface CompactionState {
   compacting?: boolean;
 }
 
+export interface SuggestionState {
+  // The next message the harness proposes, while no newer message or turn started.
+  suggestion?: string;
+}
+
+/** Records the proposed next message, or withdraws it, and tells clients when that changes. */
+export function setSuggestion(
+  emit: Emit,
+  live: SuggestionState,
+  session: string,
+  text: string | null,
+): void {
+  if ((live.suggestion ?? null) === text) return;
+  if (text === null) delete live.suggestion;
+  else live.suggestion = text;
+  emit('prompt.suggestion', { session, text });
+}
+
 export interface ProgressState {
   // Whose progress clients still show.
   writing?: { session: string; agent?: string; thread?: number };

@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Workspace } from '../workspace/workspace.ts';
-import { corePromptPath, promptsDirectory } from '@rucher/system';
+import {
+  corePromptPath,
+  exists,
+  mkdir,
+  promptsDirectory,
+  readFile,
+  writeFile,
+} from '@rucher/system';
 import { shortId, type SessionKind } from '@rucher/carnet';
 import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
@@ -29,8 +35,8 @@ export interface AppendPromptFile {
 }
 
 function readIfPresent(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const content = readFileSync(path, 'utf8').trim();
+  if (!exists(path)) return undefined;
+  const content = readFile(path).trim();
   return content || undefined;
 }
 
@@ -118,9 +124,9 @@ export function appendPromptFile(
 ): AppendPromptFile {
   const { text, version } = assemblePrompt(workspace, session, env);
   const directory = promptsDirectory(env);
-  mkdirSync(directory, { recursive: true });
+  mkdir(directory, { recursive: true });
   const path = join(directory, `${session.id}.md`);
-  writeFileSync(path, text);
+  writeFile(path, text);
   return { path, version };
 }
 

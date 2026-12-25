@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { pendingItems } from '../src/pending.ts';
+import { pendingItems, pendingList } from '../src/pending.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 const host = {
@@ -87,4 +87,53 @@ test('a waiting plan asks one line and notes its excerpt, code kept as written',
   const [item] = pendingItems(carnet, SESSION, []);
   expect(item!.text).toBe('Approve the plan?');
   expect(item!.note).toBe('Cache\n```sh\n# install\n```\n\none step');
+});
+
+test("an agent's findings make one entry, as its questions do, each item kept", () => {
+  const { carnet, root } = withSession();
+  const handIn = (name: string, kind: 'review' | 'plan', extra: object) => {
+    carnet.agents.create(SESSION, {
+      name,
+      task: 't',
+      kind,
+      mission: 'm',
+      ...(kind === 'review' ? { target: 'main' } : {}),
+    });
+    const reportPath = join(root, `${name}.md`);
+    writeFileSync(reportPath, '## Verdict\n\nDone.\n');
+    carnet.agents.finishWith(SESSION, name, { reportPath, ...extra });
+  };
+  handIn('check', 'review', {
+    findings: [
+      { severity: 'suggestion', text: 'name it' },
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'blocking', text: 'key never removed' },
+    ],
+  });
+  const question = { text: 'Which?', recommendation: 'ioredis' };
+  handIn('ttl', 'plan', { questions: [question, question] });
+
+  const { items, entries } = pendingList(carnet, SESSION, []);
+  const idsOf = (name: string) =>
+    items.filter((item) => item.agent === name).map((item) => item.id);
+  expect(entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        items: idsOf('check'),
+        count: 3,
+        blocking: 2,
+        what: '3 findings, 2 blocking',
+      }),
+      expect.objectContaining({ items: idsOf('ttl'), count: 2, blocking: 0, what: '2 questions' }),
+    ]),
+  );
+  expect(entries).toHaveLength(2);
+  expect(items).toHaveLength(5);
+
+  for (const id of idsOf('check')) {
+    carnet.supervisor.reply(SESSION, { item: id, option: 'later' }, host);
+  }
+  expect(pendingList(carnet, SESSION, []).entries).toContainEqual(
+    expect.objectContaining({ what: '3 deferred, 2 blocking' }),
+  );
 });

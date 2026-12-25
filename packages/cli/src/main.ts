@@ -21,6 +21,7 @@ import {
 import { configCheck, configPath, configShow } from './commands/config.ts';
 import { findOnce } from './commands/find.ts';
 import { kindsCheck, kindsList, kindsShow } from './commands/kinds.ts';
+import { presetsCheck, presetsList, presetsShow } from './commands/presets.ts';
 import { workflowsCheck, workflowsList, workflowsShow } from './commands/workflows.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
@@ -51,6 +52,15 @@ import { openInterface } from './commands/desktop.ts';
 import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
+import {
+  specDiff,
+  specImport,
+  specIndex,
+  specRegen,
+  specRemove,
+  specSkill,
+  type WithCarnet,
+} from './commands/spec.ts';
 import { runMcp } from './commands/mcp.ts';
 import {
   serverChat,
@@ -60,6 +70,7 @@ import {
   serverStop,
   versionInfo,
 } from './commands/server.ts';
+import { update } from './commands/update.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -579,6 +590,166 @@ const refCommand = defineCommand({
   setup: forwardWorkspace,
   default: 'list',
   subCommands: { list: refListCommand, add: refAddCommand, remove: refRemoveCommand },
+});
+
+function runSpec(io: Io, run: () => number | void): void {
+  try {
+    process.exitCode = run() ?? 0;
+  } catch (error) {
+    fail(io, error);
+  }
+}
+
+const specWorkspace =
+  (io: Io, workspace: string | undefined): WithCarnet =>
+  (run) => {
+    const carnet = openCliCarnet(io, workspace);
+    try {
+      run(carnet);
+    } finally {
+      carnet.close();
+    }
+  };
+
+const specIndexOption = {
+  index: { type: 'string', description: 'Index file name, when not rucher-index.yaml' },
+} as const;
+
+const specAgentOption = {
+  agent: { type: 'string', description: 'An open agent: the folder is its own' },
+} as const;
+
+const specImportCommand = defineCommand({
+  meta: {
+    name: 'import',
+    description: 'Attach a spec folder; without an index, print the request that writes one',
+  },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: true },
+    ...specIndexOption,
+    ...specAgentOption,
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specImport(io, specWorkspace(io, args.ws), args.folder, args));
+  },
+});
+
+const specRemoveCommand = defineCommand({
+  meta: { name: 'remove', description: 'Detach a spec folder' },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: true },
+    ...specIndexOption,
+    ...specAgentOption,
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => specRemove(carnet, io, args.folder, args));
+  },
+});
+
+const specIndexCommand = defineCommand({
+  meta: {
+    name: 'index',
+    description: 'Check the index of a folder, or of each attached one, against its files',
+  },
+  args: {
+    folder: { type: 'positional', description: 'Spec folder', required: false },
+    ...specIndexOption,
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  async setup({ args }) {
+    // A folder given by path needs no workspace.
+    if (!args.folder) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    runSpec(io, () => specIndex(io, specWorkspace(io, args.ws), args.folder, args));
+  },
+});
+
+const specDiffCommand = defineCommand({
+  meta: { name: 'diff', description: 'What changed in the attached spec folders' },
+  args: {
+    since: {
+      type: 'string',
+      description: 'A revision of the index, or a date (default: the last change seen)',
+    },
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    withCarnet(io, args.ws, (carnet) => {
+      process.exitCode = specDiff(carnet, io, args);
+    });
+  },
+});
+
+const specRegenCommand = defineCommand({
+  meta: {
+    name: 'regen',
+    description: 'Print the request that redoes entries of an index, by default those that need it',
+  },
+  args: {
+    ids: { type: 'positional', description: 'Entry ids', required: false },
+    folder: { type: 'string', description: 'Spec folder, when not the only one attached' },
+    ...specIndexOption,
+    agent: { type: 'string', description: 'Also the folders of this agent' },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  async setup({ args }) {
+    if (!args.folder) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specRegen(io, specWorkspace(io, args.ws), args._, args));
+  },
+});
+
+const specSkillCommand = defineCommand({
+  meta: {
+    name: 'skill',
+    description: 'The skill that writes a spec and its index, for Claude web or Desktop',
+  },
+  args: {
+    folder: {
+      type: 'positional',
+      description: 'Where to write rucher-spec/SKILL.md (default: printed)',
+      required: false,
+    },
+  },
+  run({ args }) {
+    const io = processIo();
+    runSpec(io, () => specSkill(io, args.folder));
+  },
+});
+
+const specCommand = defineCommand({
+  meta: { name: 'spec', description: 'Indexed specs: attach, check, compare, and write them' },
+  args: { ...workspaceArgument },
+  setup: forwardWorkspace,
+  subCommands: {
+    import: specImportCommand,
+    remove: specRemoveCommand,
+    index: specIndexCommand,
+    diff: specDiffCommand,
+    regen: specRegenCommand,
+    skill: specSkillCommand,
+  },
 });
 
 async function launch(
@@ -1133,6 +1304,58 @@ const kindsCommand = defineCommand({
   },
 });
 
+const presetsCommand = defineCommand({
+  meta: {
+    name: 'presets',
+    description: "Presets: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Presets of the workspace, with their layer and kind' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = presetsList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved values of a preset, the definition that set each one, and its text',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Preset name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = presetsShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your presets and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = presetsCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const workflowsCommand = defineCommand({
   meta: {
     name: 'workflows',
@@ -1441,10 +1664,35 @@ const serverCommand = defineCommand({
 });
 
 const versionCommand = defineCommand({
-  meta: { name: 'version', description: 'The CLI version and the protocol version it speaks' },
+  meta: {
+    name: 'version',
+    description: 'The CLI version, its protocol and the app version that goes with it',
+  },
   args: { json: { type: 'boolean', description: 'Print JSON' } },
   run({ args }) {
     process.exitCode = versionInfo(processIo(), args.json === true);
+  },
+});
+
+const updateCommand = defineCommand({
+  meta: {
+    name: 'update',
+    description: 'Update the CLI and the desktop app together, with one password at most',
+  },
+  args: {
+    check: { type: 'boolean', description: 'Say what would change, and change nothing' },
+    json: {
+      type: 'boolean',
+      description: 'One JSON event per line; the password is asked by a window',
+    },
+    yes: { type: 'boolean', description: 'Do not ask before stopping agents at work' },
+  },
+  async run({ args }) {
+    process.exitCode = await update(processIo(), {
+      check: args.check === true,
+      json: args.json === true,
+      yes: args.yes === true,
+    });
   },
 });
 
@@ -1472,15 +1720,18 @@ export const main = defineCommand({
     fork: forkCommand,
     sessions: sessionsCommand,
     ref: refCommand,
+    spec: specCommand,
     ws: wsCommand,
     config: configCommand,
     profiles: profilesCommand,
     kinds: kindsCommand,
+    presets: presetsCommand,
     workflows: workflowsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     server: serverCommand,
     version: versionCommand,
+    update: updateCommand,
     mcp: mcpCommand,
   },
 });

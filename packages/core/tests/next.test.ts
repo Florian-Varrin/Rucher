@@ -138,7 +138,7 @@ test("the main's options text and the supervisor's options offer the same loop a
     kind: 'gen',
     cold: true,
     mission: 'm',
-    worktree: false,
+    isolated: false,
   });
   carnet.agents.finishWith(SESSION, 'ring', { reportPath: report });
   carnet.agents.create(SESSION, { name: 'ring-two', task: 't', workflowRun: 1 });
@@ -159,7 +159,7 @@ test('a review spawned outside a run targets the finished agent', () => {
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree: '/run/shop/wt/cart',
+    isolatedSpace: '/run/shop/wt/cart',
   });
   carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
   expect(options('cart')).toContainEqual(

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -46,6 +46,11 @@ try {
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
   };
   if (!values.mockup) seed(env, root);
+  mkdirSync(join(root, 'config'), { recursive: true });
+  writeFileSync(
+    join(root, 'config', 'config.json'),
+    JSON.stringify({ sessions: { promptSuggestions: true } }),
+  );
   const transcripts: Transcripts = new Map();
   const start = () =>
     startServer({

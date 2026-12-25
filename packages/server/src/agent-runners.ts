@@ -7,9 +7,11 @@ import {
   type AgentLiveResources,
   contextSettings,
   contextWarning,
+  copyRefusal,
   type Discussion,
   endedContext,
   prepareAgentStart,
+  refuseOutsideCopy,
   type Session,
   sessionFiles,
   type TranscriptUsage,
@@ -30,6 +32,7 @@ import {
   type RunnerInput,
   type StartOpts,
 } from '@rucher/protocol';
+import { removeEmptyFolder } from '@rucher/system';
 import {
   type CompactionState,
   type Emit,
@@ -63,6 +66,7 @@ interface AgentLive extends CompactionState, ProgressState {
   effort?: Effort | undefined;
   effortChange?: Promise<void> | undefined;
   token: string;
+  temporary?: string | undefined;
   activity: RunnerInfo['activity'];
   since: string;
   usage: TranscriptUsage | undefined;
@@ -126,15 +130,15 @@ function addUsage(
   total: TranscriptUsage | undefined,
   event: Extract<RunnerEvent, { type: 'usage' }>,
 ): TranscriptUsage {
-  const context = event.inputTokens + (event.cacheReadTokens ?? 0);
   return {
     turns: (total?.turns ?? 0) + 1,
     input: (total?.input ?? 0) + event.inputTokens,
     cacheRead: (total?.cacheRead ?? 0) + (event.cacheReadTokens ?? 0),
     cacheCreation: total?.cacheCreation ?? 0,
     output: (total?.output ?? 0) + event.outputTokens,
-    firstContext: total?.firstContext ?? context,
-    lastContext: context,
+    // Zero until a turn says what a call read: the turn's totals would overstate it.
+    firstContext: total?.firstContext || (event.firstContextTokens ?? 0),
+    lastContext: event.lastContextTokens ?? total?.lastContext ?? 0,
   };
 }
 
@@ -186,6 +190,13 @@ export class AgentRunners {
 
   get busy(): number {
     return [...this.live.values()].filter((live) => live.activity === 'working').length;
+  }
+
+  // The sessions with an agent running, or waiting for its main's turn to end.
+  sessions(): Set<string> {
+    return new Set(
+      [...this.live.values(), ...this.deferred.values()].map((runner) => runner.session),
+    );
   }
 
   info(): RunnerInfo[] {
@@ -371,6 +382,7 @@ export class AgentRunners {
   // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
   private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
     this.refuseClosing(carnet, agent);
+    refuseOutsideCopy(copyRefusal(carnet, agent));
     const main = carnet.sessions.require(agent.session);
     const fork = agent.context !== 'cold' && this.canFork(main);
     if (fork && this.options.main(main).working) {
@@ -431,6 +443,8 @@ export class AgentRunners {
         `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
       );
     }
+    // Opening the main resumes its conversation.
+    refuseOutsideCopy(copyRefusal(carnet, agent));
     this.options.openMain(main);
     const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
     const prepared = prepareAgentStart(carnet, agent, main, { cold });
@@ -476,6 +490,7 @@ export class AgentRunners {
       runner,
       effort,
       token,
+      temporary: prepared.temporary,
       activity: 'idle',
       since: new Date().toISOString(),
       usage: undefined,
@@ -1000,6 +1015,7 @@ export class AgentRunners {
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
+    if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);
     live.activity = 'idle';
     this.status(live, null);

@@ -33,7 +33,7 @@
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md`, `docs/workflows/*.md` and `docs/presets/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows and presets), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests
@@ -44,7 +44,7 @@
 
 ## Local data
 
-- A development build must run with a temporary `RUCHER_HOME`: it would otherwise migrate the user's real database ahead of the installed CLI.
+- A development build must run with a temporary `RUCHER_HOME`. It refuses to migrate the user's real database (`CARNET_REFUSED`); only the human sets `RUCHER_MIGRATE_REAL`, never an agent.
 - The user's real Carnet database, Rucher config, state and Claude Code config are shared by sessions running in parallel. Never change them without telling the human first and waiting for their go. Read-only copies (`VACUUM INTO` a temporary file) are fine.
 
 ## Scope

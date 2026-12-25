@@ -58,7 +58,7 @@
           "valid": true,
           "abbr": "im",
           "mode": "fork",
-          "access": ["worktree"],
+          "access": ["isolated"],
           "target": "none",
           "problems": false
         },
@@ -82,7 +82,7 @@
           "valid": true,
           "abbr": "fr",
           "mode": "fork",
-          "access": ["read-only", "worktree"],
+          "access": ["read-only", "isolated"],
           "target": "none",
           "problems": false
         },
@@ -94,7 +94,7 @@
           "valid": true,
           "abbr": "mg",
           "mode": "cold",
-          "access": ["worktree"],
+          "access": ["isolated"],
           "target": "none",
           "problems": false
         },

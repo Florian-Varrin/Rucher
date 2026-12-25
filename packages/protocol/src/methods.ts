@@ -50,6 +50,18 @@ import {
   RefRemoveParamsSchema,
 } from './agents.ts';
 import {
+  ApplyCommitParamsSchema,
+  ApplyCommitResultSchema,
+  ApplyEnqueueParamsSchema,
+  ApplyEnqueueResultSchema,
+  ApplyResolveParamsSchema,
+  ApplyResolveResultSchema,
+  ApplyStatusParamsSchema,
+  ApplyStatusResultSchema,
+  ApplyUnapplyParamsSchema,
+  ApplyUnapplyResultSchema,
+} from './apply.ts';
+import {
   DefinitionCheckParamsSchema,
   DefinitionCustomizeParamsSchema,
   DefinitionParamsSchema,
@@ -58,6 +70,7 @@ import {
   DefinitionSaveResultSchema,
   DefinitionsParamsSchema,
   KindsListResultSchema,
+  PresetsListResultSchema,
   KindsCheckResultSchema,
   KindsShowResultSchema,
   WorkflowsListResultSchema,
@@ -144,6 +157,16 @@ export const ServerStatusResultSchema = z.object({
   // The sessions the server holds.
   sessions: z.array(z.object({ id: z.string().min(1), name: z.string().nullable() })),
   logPath: z.string().min(1),
+  // The data folder the server uses. Absent on an older server.
+  data: z
+    .object({
+      folder: z.string().min(1),
+      real: z.boolean(),
+      copiedAt: z.iso.datetime().optional(),
+      // A line saying the folder is not the real one; absent when it is.
+      notice: z.string().min(1).optional(),
+    })
+    .optional(),
   // Never the tokens: each agent gets its own.
   mcp: z.object({ url: z.string().min(1) }).nullable(),
   // The binary the server's harness runs, and why it may not fit.
@@ -189,6 +212,8 @@ export const METHODS = {
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
   'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
+  'session.done': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.hide': finalMethod(SessionRefParamsSchema, sessionResult),
   'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
   'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
 
@@ -239,6 +264,7 @@ export const METHODS = {
   'kinds.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
+  'presets.list': finalMethod(DefinitionsParamsSchema, PresetsListResultSchema),
   'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
   'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
   'workflows.check': finalMethod(DefinitionCheckParamsSchema, WorkflowsCheckResultSchema),
@@ -263,8 +289,11 @@ export const METHODS = {
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 
-  'apply.enqueue': draft('server step 5'),
-  'apply.status': draft('server step 5'),
+  'apply.enqueue': finalMethod(ApplyEnqueueParamsSchema, ApplyEnqueueResultSchema),
+  'apply.status': finalMethod(ApplyStatusParamsSchema, ApplyStatusResultSchema),
+  'apply.unapply': finalMethod(ApplyUnapplyParamsSchema, ApplyUnapplyResultSchema),
+  'apply.commit': finalMethod(ApplyCommitParamsSchema, ApplyCommitResultSchema),
+  'apply.resolve': finalMethod(ApplyResolveParamsSchema, ApplyResolveResultSchema),
 
   'decisions.list': draft('decisions (B3)'),
   'decide.stats': draft('decisions (B3)'),

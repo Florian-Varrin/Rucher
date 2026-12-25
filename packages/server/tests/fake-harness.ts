@@ -224,7 +224,7 @@ export class FakeRunner implements Runner {
     this.output.push({ type: 'delta', messageId, text });
     this.output.push({ type: 'message', messageId, role: 'assistant', text });
     if (this.gauge) this.output.push({ type: 'context', ...this.gauge });
-    this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1 });
+    this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1, ...this.turnUsage });
     this.output.push({ type: 'turn-end', reason: 'done' });
   }
 
@@ -276,6 +276,12 @@ export class FakeRunner implements Runner {
 
   // Holds readUsage() open.
   usageGate: Promise<void> | undefined;
+  // What the turns' usage says beyond their counts.
+  turnUsage: {
+    cacheReadTokens?: number;
+    firstContextTokens?: number;
+    lastContextTokens?: number;
+  } = {};
 
   async readUsage(): Promise<LiveUsage> {
     await this.usageGate;
@@ -338,6 +344,7 @@ export function fakeHarness(): FakeHarness {
       reasoning: true,
       delivery: true,
       setCompactAt: false,
+      promptSuggestions: true,
       effort: () => ['low', 'medium', 'high'],
     },
     clearCommands: ['clear', 'new'],

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActivityOverlay,
   archiveSession,
   COMPACT_LABEL,
   confirmMainContext,
@@ -7,7 +8,9 @@ import {
   type AgentRuntime,
   type AskedPermission,
   type LaunchHost,
-  pendingItems,
+  type PendingList,
+  pendingList,
+  promptSuggestionsSetting,
   type Carnet,
   type CarnetStore,
   type EnqueueMainContextInput,
@@ -62,6 +65,7 @@ import {
   type SessionSummary,
   slashName,
   type MethodResult,
+  type ModelInfo,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
 import { harnessInfo } from './harness-info.ts';
@@ -77,6 +81,8 @@ import {
   harnessPermissionMode,
   Permissions,
   setCompacting,
+  setSuggestion,
+  type SuggestionState,
 } from './runner-events.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
@@ -94,7 +100,9 @@ interface SendOptions {
   server?: { label: string } | undefined;
 }
 
-interface Live extends CompactionState, ProgressState {
+interface Live extends CompactionState, ProgressState, SuggestionState {
+  // The harness was asked for suggestions when the runner started.
+  suggests: boolean;
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -246,7 +254,12 @@ export class Runners {
       main: (session) => this.mainState(session),
       closing: (session) => this.closings.has(session),
       openMain: (session) => {
-        if (session.mode !== 'server' || this.live.has(session.id)) return;
+        if (session.mode !== 'server') return;
+        // Work given to an agent is work of the session, held or not.
+        if (this.live.has(session.id)) {
+          this.resolve(session.id).carnet.sessions.clearChosenAge(session.id);
+          return;
+        }
         try {
           this.resume(session.id);
         } catch (error) {
@@ -278,6 +291,13 @@ export class Runners {
     };
   }
 
+  private modelList: readonly ModelInfo[] = [];
+
+  async readModels(): Promise<readonly ModelInfo[]> {
+    this.modelList = await this.options.harness.models().catch(() => this.modelList);
+    return this.modelList;
+  }
+
   // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
   readonly runtime: AgentRuntime = {
     launch: (agent) => this.agents.launch(agent),
@@ -292,6 +312,7 @@ export class Runners {
     },
     forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
     efforts: (model) => this.options.harness.capabilities.effort(model),
+    models: () => this.modelList,
     atWork: (agent) => this.agents.atWork(agent),
     inTurn: (agent) => this.agents.inTurn(agent),
     goesOn: (agent) => this.agents.goesOn(agent),
@@ -437,7 +458,11 @@ export class Runners {
 
   /** What waits on the supervisor in a session, as one ordered list. */
   pending(carnet: Carnet, session: Session): PendingItem[] {
-    return pendingItems(
+    return this.waiting(carnet, session).items;
+  }
+
+  waiting(carnet: Carnet, session: Session): PendingList {
+    return pendingList(
       carnet,
       session.id,
       this.asked(session.id),
@@ -467,6 +492,7 @@ export class Runners {
     return {
       forkUnavailable: this.forkUnavailable(session),
       efforts: (model) => this.options.harness.capabilities.effort(model),
+      models: this.modelList,
     };
   }
 
@@ -509,6 +535,7 @@ export class Runners {
         images: this.options.harness.capabilities.images,
         ...(live.compacting ? { compacting: true } : {}),
         ...(live.queue.held ? { held: true } : {}),
+        ...(live.suggestion === undefined ? {} : { suggestion: live.suggestion }),
       })),
       ...this.agents.info(),
     ];
@@ -558,7 +585,9 @@ export class Runners {
     const live = this.live.get(session.id);
     if (live) {
       refuseClosing(live, session);
-      return this.summarize(carnet, session);
+      carnet.sessions.clearChosenAge(session.id);
+      this.options.changed();
+      return this.summarize(carnet, carnet.sessions.require(session.id));
     }
     if (!options.takeOver || interfaceById(session.interface).mode === 'server') {
       return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
@@ -592,6 +621,8 @@ export class Runners {
     const token = tokens.mint({ session: session.id, agent: null });
     this.observed.delete(session.id);
     const { compactAt } = contextSettings(carnet);
+    const suggests =
+      harness.capabilities.promptSuggestions === true && promptSuggestionsSetting(carnet);
     const opts = {
       cwd: start.cwd,
       dirs: start.dirs,
@@ -608,6 +639,7 @@ export class Runners {
       roots: start.roots,
       permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
+      ...(suggests ? { suggest: true } : {}),
     };
     let runner: Runner;
     try {
@@ -634,6 +666,7 @@ export class Runners {
     }
     const live: Live = {
       permissionMode: opts.permissionMode,
+      suggests,
       session: session.id,
       runner,
       token,
@@ -700,6 +733,8 @@ export class Runners {
       for await (const event of live.runner.events()) {
         if (!isStartupOrDeath(event)) live.unstarted = false;
         if (live.closing) continue;
+        // A turn the harness opens on its own may only show through its output.
+        if (isModelOutput(event) || event.type === 'progress') this.outdate(live);
         if (isModelOutput(event)) {
           for (const delivery of live.hooked.splice(0)) this.tellReceived(session, delivery);
         }
@@ -713,6 +748,7 @@ export class Runners {
             break;
           case 'activity':
             live.activity = event.activity;
+            this.outdate(live);
             if (event.activity === 'working') carnet.turn.start(session);
             else carnet.turn.wait(session);
             this.options.changed();
@@ -722,15 +758,21 @@ export class Runners {
             break;
           case 'compacting':
           case 'compacted':
+            this.outdate(live);
             if (event.type === 'compacted') {
               this.options.log(`session ${session} compacted (${event.trigger})`);
             }
             forwardCompaction(emit, live, session, undefined, event);
             break;
+          case 'suggestion':
+            if (this.suggestable(carnet, live)) setSuggestion(emit, live, session, event.text);
+            break;
           case 'progress':
             forwardProgress(emit, live, session, undefined, event);
             break;
           case 'run':
+            // A model is named as a turn begins; an effort alone may come as one ends.
+            if (event.model) this.outdate(live);
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
               this.options.log(
                 `session ${session}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
@@ -793,6 +835,21 @@ export class Runners {
     }
   }
 
+  // A suggestion follows the last turn: none is told once something newer has started or waits.
+  private suggestable(carnet: Carnet, live: Live): boolean {
+    return (
+      live.suggests &&
+      live.activity === 'idle' &&
+      !live.compacting &&
+      !this.outbox.unread({ session: live.session }) &&
+      carnet.queue.list(live.session).length === 0
+    );
+  }
+
+  private outdate(live: Live): void {
+    setSuggestion(this.options.emit, live, live.session, null);
+  }
+
   private readRow(carnet: Carnet, live: Live, id: string): void {
     const row = this.queue.waiting(carnet, live.session, id);
     if (row?.kind === 'server') live.acting.add(row.text);
@@ -838,6 +895,7 @@ export class Runners {
   }
 
   private working(carnet: Carnet, live: Live): void {
+    this.outdate(live);
     live.activity = 'working';
     live.conversed = true;
     carnet.turn.start(live.session);
@@ -955,6 +1013,7 @@ export class Runners {
     this.live.delete(live.session);
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
+    this.outdate(live);
     this.outbox.stopped({ session: live.session });
     for (const id of live.queue.contexts.keys()) {
       this.queue.restoreContext(carnet, live.session, live.queue, id);
@@ -1104,6 +1163,8 @@ export class Runners {
       const wake = { id: randomUUID(), text: passOnText(from, text, replies) };
       row = this.queue.add(carnet, session.id, wake, 'wake');
     }
+    const running = this.live.get(session.id);
+    if (running) this.outdate(running);
     const marked = carnet.replies.update(line, { state: 'passed-on' });
     if (marked) {
       this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
@@ -1176,12 +1237,15 @@ export class Runners {
     input: RunnerInput,
     { mode, server }: SendOptions = {},
   ): Promise<SendState> {
+    // Read ahead of the turn, whose launches compare model names.
+    void this.readModels();
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
     refuseClosing(live, session);
     // What was written to it is never discarded.
     live.unstarted = false;
+    this.outdate(live);
     const conversation = { session: session.id };
     const released = !server && live.queue.held;
     if (!server) live.queue.held = false;
@@ -1423,6 +1487,7 @@ export class Runners {
       this.queue.announce(carnet, row.id);
       return true;
     }
+    this.outdate(live);
     await live.runner.compact(focus);
     return true;
   }
@@ -1482,6 +1547,7 @@ export class Runners {
       await this.agents.closeSession(carnet, session.id);
       return this.summarize(carnet, carnet.sessions.require(session.id));
     }
+    this.outdate(live);
     live.closing ??= (async () => {
       await this.agents.closeSession(carnet, session.id);
       const limit = this.options.closeTimeoutMs ?? 10_000;
@@ -1512,11 +1578,12 @@ export class Runners {
     const waiting = new Map(
       sessions.map((session) => [session.id, carnet.status.waitingCount(session)]),
     );
+    const agentSessions = this.agents.sessions();
     const overlays = new Map(
       sessions.map((session) => [
         session.id,
         {
-          permissionPending: this.permissions.pending(session.id),
+          ...this.overlayOf(session.id, agentSessions),
           agentWaiting: waiting.get(session.id)! > 0,
         },
       ]),
@@ -1528,14 +1595,24 @@ export class Runners {
       const state = states.get(session.id)!;
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities),
-        waitingCount: this.pending(carnet, session).length,
+        waitingCount: this.waiting(carnet, session).entries.length,
         contextTokens: state.age === 'archived' ? null : (this.sessionContextTokens(row) ?? null),
       });
     });
   }
 
-  overlays(): Map<string, { permissionPending: boolean }> {
-    return new Map([...this.permissions.sessions()].map((id) => [id, { permissionPending: true }]));
+  // What only this server knows of a session's activity.
+  overlays(): Map<string, ActivityOverlay> {
+    const agentSessions = this.agents.sessions();
+    const known = new Set([...this.permissions.sessions(), ...agentSessions]);
+    return new Map([...known].map((id) => [id, this.overlayOf(id, agentSessions)]));
+  }
+
+  private overlayOf(session: string, agentSessions = this.agents.sessions()): ActivityOverlay {
+    return {
+      permissionPending: this.permissions.pending(session),
+      agentRunner: agentSessions.has(session),
+    };
   }
 
   summarize(carnet: Carnet, session: Session): SessionSummary {
@@ -1560,6 +1637,20 @@ export class Runners {
     const renamed = carnet.sessions.name(session.id, name);
     this.options.changed();
     return this.summarize(carnet, renamed);
+  }
+
+  done(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const done = carnet.sessions.done(session.id, this.overlayOf(session.id));
+    this.options.changed();
+    return this.summarize(carnet, done);
+  }
+
+  hide(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const hidden = carnet.sessions.hide(session.id, this.overlayOf(session.id));
+    this.options.changed();
+    return this.summarize(carnet, hidden);
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */

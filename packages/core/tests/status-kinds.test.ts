@@ -40,7 +40,7 @@ test('each line shows the kind and, while it waits, the next action with its det
       'Waiting on you',
       '  1. ❓ [pl] cache       validate · 2 questions',
       '  2. 👀 [pl] login       validate · plan',
-      '  3. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main',
+      '  3. 👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main',
       '  4. 📥 [im] webhook     apply',
       '  5. 👀 [rs] auth        inject',
       '',
@@ -51,7 +51,7 @@ test('each line shows the kind and, while it waits, the next action with its det
       '  ❓ [pl] cache       validate · 2 questions',
       '  ⏳ [im] billing',
       '  ⏳ [im] sso         promoted from plan',
-      '  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main',
+      '  👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main',
     ].join('\n'),
   );
 });

@@ -47,6 +47,11 @@
       "harness": "claude-code",
       "model": "opus",
       "effort": "high",
+      "sources": {
+        "harness": "the session's",
+        "model": "the session's",
+        "effort": "the session's"
+      },
       "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md"
     }
   }

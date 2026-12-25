@@ -12,6 +12,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },
   sessions: {
+    promptSuggestions: false,
     age: {
       named: { past: 3, dormant: 10, archived: 60 },
       tmp: { past: 1, dormant: 3, archived: 10 },
