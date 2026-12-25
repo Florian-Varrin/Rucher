@@ -41,6 +41,9 @@ jobs:
       - name: Pack guard tests
         run: bash .github/scripts/pack-guard.test.sh
 
+      - name: App guard tests
+        run: bash .github/scripts/app-guard.test.sh
+
       - name: Branch contains the last stable release
         run: bash .github/scripts/release-guard.sh synced
 

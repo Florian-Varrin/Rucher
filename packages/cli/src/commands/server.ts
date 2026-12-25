@@ -165,7 +165,11 @@ export async function serverStart(io: Io, json: boolean): Promise<number> {
 export function versionInfo(io: Io, json: boolean): number {
   io.stdout(
     json
-      ? `${JSON.stringify({ version: packageJson.version, protocolVersion: PROTOCOL_VERSION })}\n`
+      ? `${JSON.stringify({
+          version: packageJson.version,
+          protocolVersion: PROTOCOL_VERSION,
+          appVersion: packageJson.appVersion,
+        })}\n`
       : `${packageJson.version}\n`,
   );
   return 0;

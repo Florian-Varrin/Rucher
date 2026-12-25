@@ -67,5 +67,6 @@
   },
   "engines": {
     "node": ">=24"
-  }
+  },
+  "appVersion": "0.1.0"
 }

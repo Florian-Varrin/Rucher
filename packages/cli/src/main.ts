@@ -1663,7 +1663,10 @@ const serverCommand = defineCommand({
 });
 
 const versionCommand = defineCommand({
-  meta: { name: 'version', description: 'The CLI version and the protocol version it speaks' },
+  meta: {
+    name: 'version',
+    description: 'The CLI version, its protocol and the app version that goes with it',
+  },
   args: { json: { type: 'boolean', description: 'Print JSON' } },
   run({ args }) {
     process.exitCode = versionInfo(processIo(), args.json === true);

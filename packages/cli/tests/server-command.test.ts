@@ -25,10 +25,18 @@ import {
   versionInfo,
 } from '../src/commands/server.ts';
 import { newSessionInterface } from '../src/commands/launch.ts';
+import packageJson from '../package.json' with { type: 'json' };
 import { fakeHarness } from '../../server/tests/fake-harness.ts';
 import { makeIo, tempDirectory } from './helpers.ts';
 
 const running: RunningServer[] = [];
+
+test('version --json names the app that goes with this CLI', () => {
+  const io = makeIo();
+  versionInfo(io, true);
+  expect(packageJson.appVersion).toBeTruthy();
+  expect(JSON.parse(io.output.join(''))).toMatchObject({ appVersion: packageJson.appVersion });
+});
 
 afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
