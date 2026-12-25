@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
-import { direction } from '../shell/commands.ts';
+import { direction, matchKey } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
@@ -35,6 +35,7 @@ const grouped = computed(() =>
   groupSessions(sessions.value, filter.value, state.selected?.session ?? null, show.value),
 );
 const root = ref<HTMLElement | null>(null);
+const search = ref<HTMLInputElement | null>(null);
 
 const groups = reactive(readGroups(globalThis.localStorage));
 
@@ -99,7 +100,18 @@ function focus(): void {
   (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
 }
 
-defineExpose({ focus, openNew });
+// What was searched before is selected, so typing replaces it.
+function focusSearch(): void {
+  search.value?.focus();
+  search.value?.select();
+}
+
+// A held Ctrl+F repeats into the field it has just focused, where it would open the browser's find.
+function swallowRepeat(event: KeyboardEvent): void {
+  if (event.repeat && matchKey({ code: 'KeyF', mod: true }, event)) event.preventDefault();
+}
+
+defineExpose({ focus, focusSearch, openNew });
 
 function closeNew(): void {
   creating.open = false;
@@ -276,12 +288,14 @@ function key(
           </svg>
         </button>
         <input
+          ref="search"
           v-model="filter"
           type="search"
           placeholder="Search sessions"
           aria-label="Filter sessions by name"
-          aria-keyshortcuts="Enter"
+          aria-keyshortcuts="Control+F Meta+F"
           data-testid="tree-filter"
+          @keydown="swallowRepeat"
           @keydown.enter.exact.prevent="emit('palette', false, `?${filter}`)"
         />
       </div>

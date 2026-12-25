@@ -44,6 +44,8 @@ After `/`: the namespaces (`gui:`), then, typing, the actions of one, found by t
 
 Wherever arrows move a selection and no text is being typed, `h` `j` `k` `l` do what ← ↓ ↑ → do, vim on or off: the sessions tree (`h` folds, `l` unfolds), the jobs panel, the workspace tabs, the item card and the form of several questions, the launch proposal's pick list, pills and context radios, and a selected thread line (`h` or ← closes it, `l` or → opens it). In the reading windows `j` and `k` scroll as ↓ and ↑ do. In the drafts list and on a selected queued message the focus stays in the composer: `j` `k` move while nothing is written there, or in vim normal mode, and stay on the last row where ↓ leaves the list. The key counts by the character it types, with no modifier (`direction`, `src/shell/commands.ts`). Text fields, the composer and its popup, the palette and the plan being edited keep these letters as text.
 
+Ctrl+F (Cmd+F on macOS) with the focus outside a field goes to "Search sessions", showing the sessions panel first and selecting what was searched; the palette lists it with its key. A field keeps the key (vim pages down in the composer). Under a window or the palette the app leaves it alone.
+
 ## Platforms
 
 Everything the host provides goes through `Platform` (`src/platform/platform.ts`): the connection to the server, starting it, notifications, file dialogs. Two implementations:

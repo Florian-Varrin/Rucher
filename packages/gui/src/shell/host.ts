@@ -49,7 +49,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
-  tree: () => { focus(): void; openNew(): void } | null;
+  tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
 
@@ -239,6 +239,9 @@ export function createHost(context: HostContext) {
     get canCreateSession() {
       return Boolean(context.workspace()) && connected();
     },
+    get canSearch() {
+      return Boolean(workspaces.active.value);
+    },
     get canRenameSession() {
       return context.session()?.can.rename === true && connected();
     },
@@ -269,6 +272,10 @@ export function createHost(context: HostContext) {
     focusTree() {
       layout.hidden.left = false;
       void nextTick(() => context.tree()?.focus());
+    },
+    focusSearch() {
+      layout.hidden.left = false;
+      void nextTick(() => context.tree()?.focusSearch());
     },
     focusDesk() {
       layout.hidden.right = false;

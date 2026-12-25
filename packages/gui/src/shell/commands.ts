@@ -30,6 +30,8 @@ export interface Command<Host> {
   unlisted?: boolean;
   // Stays live while a dialog or the palette is open.
   modal?: boolean;
+  // Left to any field that holds the focus, modifier or not.
+  outsideFields?: boolean;
   when?: (host: Host) => boolean;
   // Why it could not, or nothing. `args` is the text after the name.
   run: (host: Host, args: string, event?: KeyboardEvent) => Ran;
@@ -149,6 +151,7 @@ export function dispatch<Host>(
     const chord = command.keys?.find((candidate) => matchKey(candidate, event));
     if (!chord) continue;
     if (context.typing && plain(chord)) continue;
+    if (command.outsideFields && isTyping(event.target)) continue;
     if (context.modal && !command.modal) continue;
     if (command.when && !command.when(host)) continue;
     event.preventDefault();
@@ -189,6 +192,8 @@ export interface CommandHost {
   readonly canResume: boolean;
   readonly canArchive: boolean;
   readonly canCreateSession: boolean;
+  // The sessions panel is on screen, or can be shown.
+  readonly canSearch: boolean;
   readonly canRenameSession: boolean;
   readonly canReference: boolean;
   // Without a path, opens the list; why the path was not attached, or null.
@@ -207,6 +212,7 @@ export interface CommandHost {
   focusComposer(): void;
   sendMessage(): void;
   focusTree(): void;
+  focusSearch(): void;
   focusDesk(): void;
   toggleSessions(): void;
   toggleJobs(): void;
@@ -292,6 +298,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     label: 'Focus the sessions',
     keys: [alt('KeyT')],
     run: (host) => host.focusTree(),
+  },
+  {
+    id: 'search',
+    label: 'Search sessions',
+    keys: [{ code: 'KeyF', mod: true }],
+    // vim pages down on Ctrl+F.
+    outsideFields: true,
+    when: (host) => host.canSearch,
+    run: (host) => host.focusSearch(),
   },
   {
     id: 'desk',

@@ -82,6 +82,8 @@ test('every key of the scheme runs its command', () => {
     ['Enter', { metaKey: true }, 'send'],
     ['NumpadEnter', { ctrlKey: true }, 'send'],
     ['KeyT', { altKey: true }, 'tree'],
+    ['KeyF', { ctrlKey: true }, 'search'],
+    ['KeyF', { metaKey: true }, 'search'],
     ['KeyD', { altKey: true }, 'jobs-panel'],
     ['ArrowUp', { altKey: true, shiftKey: true }, 'session-1'],
     ['ArrowDown', { altKey: true, shiftKey: true }, 'session1'],
