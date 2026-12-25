@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, provide, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { activityLine, canRun, workingRow } from './activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from './folds.ts';
 import { createFollow } from './follow.ts';
@@ -138,6 +139,7 @@ const MARKER_MARGIN = 40;
 let paging: IntersectionObserver | undefined;
 let observer: ResizeObserver | undefined;
 let mutations: MutationObserver | undefined;
+const windows = inject(OPEN_WINDOWS, null);
 const unread = useUnread({
   seen: props.chat.seen,
   key: () => (target.value ? threadKey(target.value) : null),
@@ -145,6 +147,7 @@ const unread = useUnread({
   items: () => items.value,
   scroller,
   rows,
+  covered: () => !!windows && (windows.other() || (!props.agent && windows.modal())),
 });
 const { marker, fading, above } = unread;
 

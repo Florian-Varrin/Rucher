@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { focusComposer } from './chat/focus.ts';
 import { isLineToggle } from './chat/folds.ts';
 import Chat from './chat/Chat.vue';
@@ -31,6 +31,7 @@ import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
 import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
+import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
@@ -65,6 +66,10 @@ const paletteOpen = ref(false);
 const dormantOnly = ref(false);
 const paletteQuery = ref('');
 const paletteRecents = ref<string[]>([]);
+provide(
+  OPEN_WINDOWS,
+  openWindows(modal, paletteOpen, launcher, () => chatView.value?.referencesOpen === true),
+);
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {

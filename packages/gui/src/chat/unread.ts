@@ -4,13 +4,15 @@ import type { Box } from './paging.ts';
 import { later, type Seen, type SeenEntry } from './seen.ts';
 import type { Thread, ViewItem } from './thread.ts';
 
-export const FADE_AFTER_MS = 4000;
+export const FADE_AFTER_MS = 3000;
 export const FADE_MS = 600;
 
-// What was seen when the reader came, and when that was: what lands later is read live.
+// What is new lies between these two times: what lands after `until` is read live.
 export interface Visit {
   from: string | null;
   until: string;
+  // A reply still streaming, new though it has no time.
+  started?: string | undefined;
 }
 
 // The item the separator goes above; null: it is before the entries loaded.
@@ -33,11 +35,11 @@ export function markerOf(
   visit: Visit,
   loaded: Pick<Thread, 'start' | 'oldestAt'>,
 ): Marker | null {
-  const { from, until } = visit;
+  const { from, until, started } = visit;
   if (from === null) return null;
   const isNew = (at: string | null) => later(at, from) && !later(at, until);
   if (loaded.start && isNew(loaded.oldestAt)) return { id: null };
-  const first = items.find((item) => raises(item) && isNew(atOf(item)));
+  const first = items.find((item) => raises(item) && (item.id === started || isNew(atOf(item))));
   return first ? { id: first.id } : null;
 }
 
@@ -45,6 +47,12 @@ export function markerOf(
 export function lastRowSeen(view: Box, rows: readonly Box[]): number {
   const { bottom } = view.getBoundingClientRect();
   return rows.findLastIndex((row) => row.getBoundingClientRect().bottom <= bottom);
+}
+
+function streamingReplies(items: readonly ViewItem[]): string[] {
+  return items
+    .filter((item) => item.kind === 'message' && item.streaming && raises(item))
+    .map((item) => item.id);
 }
 
 function newestOf(items: readonly ViewItem[]): SeenEntry | null {
@@ -60,6 +68,8 @@ function newestOf(items: readonly ViewItem[]): SeenEntry | null {
 export interface Sight {
   // The thread is displayed, in a visible window that has the focus.
   present: boolean;
+  // A window is open over the thread.
+  covered: boolean;
   atBottom: boolean;
   lastRow: number;
   marker: 'above' | 'inside' | 'below' | null;
@@ -73,16 +83,18 @@ export interface UnreadOptions {
   now?: () => number;
 }
 
-// The separator stays where the visit put it. It fades once the reader has had it in view and is
-// at the bottom: landing there with the separator far above does not count.
+// The separator stays where the visit put it, until the reader comes back to something newer. It
+// fades after a while in front of them.
 export function createUnread(options: UnreadOptions) {
   const now = () => new Date(options.now?.() ?? Date.now()).toISOString();
   const visit = ref<Visit>({ from: null, until: now() });
   const cleared = ref(false);
   const fading = ref(false);
   const above = ref(false);
-  let present = false;
-  let met = false;
+  // Whether the reader has been in front of this visit.
+  let attended = false;
+  // Where the reader was when they went away, and the replies then streaming.
+  let left: { at: string; streaming: string[] } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const marker = computed(() => {
@@ -96,17 +108,42 @@ export function createUnread(options: UnreadOptions) {
     timer = undefined;
   }
 
-  function begin(): void {
+  function cancel(): void {
+    if (!fading.value) dispose();
+  }
+
+  function begin(from?: string, started?: string): void {
     dispose();
     const key = options.key();
-    visit.value = { from: (key && options.seen.last(key)?.at) || null, until: now() };
+    visit.value = {
+      from: from ?? ((key && options.seen.last(key)?.at) || null),
+      until: now(),
+      started,
+    };
     cleared.value = false;
     fading.value = false;
     above.value = false;
-    met = false;
+    attended = false;
+    left = null;
   }
 
-  function seenAtBottom(key: string, thread: Thread): SeenEntry {
+  // Never in front of this visit, the reader still is where it starts from.
+  function leaving(key: string, thread: Thread): NonNullable<typeof left> {
+    const newest = newestKnown(key, thread).at;
+    return attended
+      ? { at: newest, streaming: streamingReplies(options.items()) }
+      : { at: visit.value.from ?? newest, streaming: [] };
+  }
+
+  function comeBack({ at, streaming }: NonNullable<typeof left>, thread: Thread): boolean {
+    const started = streamingReplies(options.items()).find((id) => !streaming.includes(id));
+    const before = marker.value?.id;
+    if (!markerOf(options.items(), { from: at, until: now(), started }, thread)) return false;
+    begin(at, started);
+    return marker.value?.id !== before;
+  }
+
+  function newestKnown(key: string, thread: Thread): SeenEntry {
     const known = options.seen.last(key);
     const candidates = [
       newestOf(options.items()),
@@ -117,29 +154,32 @@ export function createUnread(options: UnreadOptions) {
   }
 
   function look(sight: Sight): void {
-    const returned = sight.present && !present;
-    present = sight.present;
     const key = options.key();
     const thread = options.thread();
-    if (!key || thread?.history !== 'loaded') return;
-    if (returned && !marker.value) begin();
-    above.value = marker.value !== null && (marker.value.id === null || sight.marker === 'above');
-    if (!present) return;
+    if (!key || thread?.history !== 'loaded') return cancel();
+    let line = sight.marker;
+    if (!sight.present) left ??= leaving(key, thread);
+    else {
+      // What was sighted is the separator that just moved.
+      if (left && comeBack(left, thread)) line = null;
+      left = null;
+      attended = true;
+    }
+    above.value = marker.value !== null && (marker.value.id === null || line === 'above');
+    if (!sight.present) return cancel();
     const entry = sight.atBottom
-      ? seenAtBottom(key, thread)
+      ? newestKnown(key, thread)
       : newestOf(options.items().slice(0, sight.lastRow + 1));
     if (entry) options.seen.mark(key, entry);
-    if (sight.marker === 'inside') met = true;
-    if (met && sight.atBottom && marker.value && !timer) {
+    if (sight.covered || line !== 'inside' || !marker.value) return cancel();
+    timer ??= setTimeout(() => {
+      fading.value = true;
       timer = setTimeout(() => {
-        fading.value = true;
-        timer = setTimeout(() => {
-          cleared.value = true;
-          above.value = false;
-          timer = undefined;
-        }, FADE_MS);
-      }, FADE_AFTER_MS);
-    }
+        cleared.value = true;
+        above.value = false;
+        timer = undefined;
+      }, FADE_MS);
+    }, FADE_AFTER_MS);
   }
 
   return { marker, fading, above, begin, look, dispose };
@@ -148,6 +188,7 @@ export function createUnread(options: UnreadOptions) {
 export interface UnreadView extends UnreadOptions {
   scroller: Ref<HTMLElement | null>;
   rows: () => HTMLElement[];
+  covered: () => boolean;
 }
 
 export function useUnread(options: UnreadView) {
@@ -171,6 +212,7 @@ export function useUnread(options: UnreadView) {
     unread.look({
       present:
         element.clientHeight > 0 && document.visibilityState === 'visible' && document.hasFocus(),
+      covered: options.covered(),
       atBottom,
       lastRow: atBottom ? -1 : lastRowSeen(element, options.rows()),
       marker: markerSight(element.getBoundingClientRect()),
@@ -178,6 +220,7 @@ export function useUnread(options: UnreadView) {
   }
 
   watch(options.key, () => unread.begin(), { immediate: true });
+  watch(options.covered, () => look(), { flush: 'post' });
   // The separator just drawn, or the entries a turn's end read again.
   watch(
     () => [unread.marker.value?.id, options.thread()?.history, options.thread()?.newestAt],
