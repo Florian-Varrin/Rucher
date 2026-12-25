@@ -35,9 +35,11 @@ import type {
 } from '@rucher/protocol';
 import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+import { PROCESS_MARK } from '@rucher/system';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
 import { ModelCatalogue } from './models.ts';
+import { spawnReporting } from './spawn.ts';
 import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
 import {
   type HistoryMessage,
@@ -89,6 +91,8 @@ export interface ClaudeCodeHooks {
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
   // A reason keeps the agent going instead of stopping; its main is never held.
   stop(session: string, agent: number | undefined): string | undefined;
+  // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
+  processStarted?(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -711,6 +715,7 @@ export class ClaudeCodeRunner implements Runner {
   private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
+  private explain: ((message: string) => Promise<string>) | undefined;
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
   private effort: string | undefined;
@@ -743,10 +748,24 @@ export class ClaudeCodeRunner implements Runner {
     });
     this.query = query({
       prompt: this.input,
-      options: { ...options, ...conversationOptions(start, opts) },
+      options: {
+        ...options,
+        ...this.reported(harness.hooks, opts, options.env),
+        ...conversationOptions(start, opts),
+      },
     });
     void this.pump();
     if (!catalogue.known) void this.readModels(catalogue);
+  }
+
+  private reported(hooks: ClaudeCodeHooks, opts: StartOpts, env: Options['env']): Partial<Options> {
+    if (!hooks.processStarted) return {};
+    const mark = randomUUID();
+    const spawner = spawnReporting((pid) =>
+      hooks.processStarted?.(opts.agent?.session ?? this.id, opts.agent?.id, pid, mark),
+    );
+    this.explain = spawner.explain;
+    return { env: { ...env, [PROCESS_MARK]: mark }, spawnClaudeCodeProcess: spawner.spawn };
   }
 
   private async readModels(catalogue: ModelCatalogue): Promise<void> {
@@ -852,7 +871,8 @@ export class ClaudeCodeRunner implements Runner {
         }
       }
     } catch (error) {
-      this.output.push({ type: 'error', message: (error as Error).message });
+      const { message } = error as Error;
+      this.output.push({ type: 'error', message: (await this.explain?.(message)) ?? message });
       this.output.push({ type: 'turn-end', reason: 'failed' });
     } finally {
       this.output.close();

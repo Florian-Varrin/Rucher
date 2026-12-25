@@ -54,6 +54,23 @@ export {
   workspacesDirectory,
   worktreesDirectory,
 } from './paths.ts';
+export {
+  availableFromVmStat,
+  type MemoryReading,
+  readSensors,
+  type SensorReading,
+} from './machine.ts';
+export {
+  createMachineMonitor,
+  MACHINE_INTERVAL_MS,
+  type MachineMonitor,
+  type MachineMonitorOptions,
+  type MachineReading,
+  type OwnerUsage,
+  type ProcessOwner,
+} from './machine-monitor.ts';
+export { parsePs, PROCESS_MARK } from './process-table.ts';
+export type { ProcessRef, TreeUsage } from './process-usage.ts';
 export { processAlive, processMatches, processParent, processStart } from './process.ts';
 export {
   git,

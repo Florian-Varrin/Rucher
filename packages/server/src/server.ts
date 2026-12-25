@@ -95,7 +95,13 @@ import {
   LATER,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
-import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import {
+  createMachineMonitor,
+  type MachineMonitor,
+  serverLogPath,
+  serverSocketPath,
+  takeServerLock,
+} from '@rucher/system';
 import { definitionHandlers } from './definitions.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
@@ -124,6 +130,8 @@ export interface ServerOptions {
   closeTimeoutMs?: number;
   log?: Log;
   harnessStatus?: HarnessStatus;
+  // The machine and the agents' processes, read while the server runs.
+  machine?: MachineMonitor;
 }
 
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
@@ -132,6 +140,7 @@ export interface MainChannel {
   inThread(agent: number): boolean;
   // Context for an agent to read with the result of a tool call.
   agentToolDone(agent: number): string | undefined;
+  processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
 
 export interface HarnessStatus {
@@ -149,6 +158,7 @@ export interface RunningServer {
   socketPath: string;
   mcpUrl: string;
   stop(): Promise<void>;
+  readonly machine: MachineMonitor;
   // Resolves once the server has stopped, by a client or when idle.
   readonly stopped: Promise<void>;
 }
@@ -231,6 +241,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const startedAt = new Date().toISOString();
   const connections = new Set<Connection>();
   const tokens = new Tokens();
+  const machine =
+    options.machine ?? createMachineMonitor({ log: (line: string) => log.write(line) });
   let store: CarnetStore | undefined;
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
@@ -1383,6 +1395,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
+      processStarted: (session, agent, pid, mark) =>
+        machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
     });
     runners = new Runners({
       store,
@@ -1435,6 +1449,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }, options.pollMs ?? 250);
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
+  machine.start();
 
   const idleLimit = (options.idleMinutes ?? configuredIdleMinutes(env)) * 60_000;
   const idle = setInterval(
@@ -1460,6 +1475,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(poll);
       clearInterval(presetPoll);
       clearInterval(idle);
+      machine.stop();
       await applies?.stop();
       await runners.closeAll();
       for (const connection of connections) connection.transport.close();
@@ -1470,5 +1486,5 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return stopping;
   }
 
-  return { socketPath, mcpUrl: mcp.url, stop, stopped };
+  return { socketPath, mcpUrl: mcp.url, machine, stop, stopped };
 }

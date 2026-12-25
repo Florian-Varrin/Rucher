@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,7 +16,7 @@ import {
 import { claudeProjectFolder } from '@rucher/harness-claude-code';
 import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { rucherPaths } from '@rucher/system';
+import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
@@ -70,6 +70,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     pollMs: 20,
     idleMinutes: 0,
     closeTimeoutMs: 1_000,
+    machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     // In memory: a line logged as a client leaves must not land in a removed folder.
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -1743,3 +1744,23 @@ test('a copy tells what it is, and resumes no agent whose worktree is outside it
   ).rejects.toThrow('Outside this copy: the worktree of look');
   expect(harness.runners).toHaveLength(closed);
 });
+
+test.runIf(process.platform === 'linux')(
+  'a process the harness reports is measured for its owner',
+  async () => {
+    const { root, env } = home();
+    const { server, channel } = await serve(root, env);
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      env: { ...process.env, [PROCESS_MARK]: 'server-test' },
+      stdio: 'ignore',
+    });
+    cleanups.push(() => void child.kill());
+    channel.processStarted('s1', 4, child.pid!, 'server-test');
+    await vi.waitFor(async () => {
+      await server.machine.sample();
+      expect(server.machine.usage()).toMatchObject([
+        { owner: { session: 's1', agent: 4 }, processes: [{ pid: child.pid }] },
+      ]);
+    });
+  },
+);
