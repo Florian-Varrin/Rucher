@@ -5,6 +5,7 @@ import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
   activityLine,
+  agentActivity,
   agentWorks,
   COMPACTING,
   contextOf,
@@ -71,8 +72,15 @@ function row(agent: AgentView) {
   const gauge = contextOf(state, session, agent.name);
   const tokens = agent.contextTokens ?? gauge?.tokens;
   const warning = gauge && contextGauge(gauge, !agentWorks(state, session, agent.name)).warning;
+  const mark =
+    item?.type === 'permission' ? '⏸' : statusEmoji(agent.blocked ? 'blocked' : agent.status);
   return {
-    mark: item?.type === 'permission' ? '⏸' : statusEmoji(agent.blocked ? 'blocked' : agent.status),
+    mark,
+    // A running status outlives its runner; only the runner says a turn is on.
+    spins:
+      state.connection === 'open' &&
+      mark === statusEmoji('running') &&
+      agentActivity(state, session, agent.name) === 'working',
     what: compacting ? COMPACTING : (agent.doing ?? agent.status),
     running: agent.status === 'running' && !agent.blocked,
     waits: item !== undefined,

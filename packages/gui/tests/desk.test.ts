@@ -17,6 +17,7 @@ import type { Platform } from '../src/platform/index.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
 import { entriesOf, jobGroups, waitingLines, waitingRows } from '../src/desk/jobs.ts';
+import { agentWorks } from '../src/chat/activity.ts';
 import { createChat } from '../src/chat/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
@@ -145,7 +146,9 @@ interface Connection {
 }
 
 // Every connection reaches the same mock state, as a restarted server reads the same Carnet.
-function recordingPlatform(options: { failures?: number } = {}) {
+function recordingPlatform(
+  options: { failures?: number; onSend?: (method: string, server: Transport) => void } = {},
+) {
   const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
   const connections: Connection[] = [];
   const drop = { changes: false };
@@ -166,6 +169,7 @@ function recordingPlatform(options: { failures?: number } = {}) {
         send(line) {
           const { method, params } = JSON.parse(line) as Connection['sent'][number];
           connection.sent.push({ method, params });
+          options.onSend?.(method, server);
           return client.send(line);
         },
         onLine(listener) {
@@ -220,6 +224,53 @@ test('a lost connection is opened again, subscribed from the last seq and read a
     'session.list',
   ]);
   expect(connections[1]!.sent[1]!.params).toEqual({ since: seq });
+  desk.stop();
+});
+
+function agentStatus(server: Transport, agent: string, activity: string | null): void {
+  const since = '2026-01-01T00:00:00Z';
+  server.send(
+    encodeLine(notification('agent.status', { session: 'cache', agent, activity, since })),
+  );
+}
+
+test('an activity told while a reconnect reads the state is kept', async () => {
+  useTimers();
+  let reconnecting = false;
+  const { platform, connections } = recordingPlatform({
+    onSend(method, server) {
+      if (reconnecting && method === 'state.snapshot') agentStatus(server, 'late', 'working');
+    },
+  });
+  const desk = createDesk(platform);
+  await desk.start();
+  reconnecting = true;
+  connections[0]!.server.close();
+  await flush();
+  await vi.advanceTimersByTimeAsync(500);
+  await flush();
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.activities).toEqual({ 'cache/late': 'working' });
+  desk.stop();
+});
+
+test('a runner gone does not work, whatever the last snapshot says', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const desk = createDesk({ ...mockPlatform(), connect: () => Promise.resolve(client) });
+  await desk.start();
+  desk.state.snapshot!.runners = [
+    {
+      session: 'cache',
+      agent: 'gone',
+      harness: 'claude-code',
+      activity: 'working',
+      permissions: [],
+    },
+  ];
+  expect(agentWorks(desk.state, 'cache', 'gone')).toBe(true);
+  agentStatus(server, 'gone', null);
+  await vi.waitFor(() => expect(agentWorks(desk.state, 'cache', 'gone')).toBe(false));
   desk.stop();
 });
 
@@ -363,6 +414,42 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
   expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
   expect(html).toContain('data-testid="finished-old-plan"');
+});
+
+test('only the hourglass of an agent whose turn runs turns into a spinner', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = view.agents[0]!;
+  desk.state.snapshot!.runners = [];
+  const key = `${view.id}/${agent.name}`;
+  async function mark(
+    status: typeof agent.status,
+    activity: string | undefined,
+    blocked = false,
+  ): Promise<string> {
+    Object.assign(agent, { status, blocked });
+    if (activity) desk.state.activities[key] = activity;
+    else delete desk.state.activities[key];
+    const html = await renderPanel(desk);
+    const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+    return /<span class="([^"]*mark)"[^>]*><span class="glyph"[^>]*>([^<]*)</
+      .exec(row)!
+      .slice(1)
+      .join(' ');
+  }
+  expect(await mark('running', 'working')).toBe('spins mark ⏳');
+  expect(await mark('running', undefined)).toBe('mark ⏳');
+  expect(await mark('running', 'idle')).toBe('mark ⏳');
+  expect(await mark('running', 'waiting')).toBe('mark ⏳');
+  expect(await mark('review', 'working')).toBe('mark 👀');
+  expect(await mark('review', undefined)).toBe('mark 👀');
+  expect(await mark('running', 'working', true)).toBe('mark 🚧');
+  desk.state.connection = 'reconnecting';
+  expect(await mark('running', 'working')).toBe('mark ⏳');
+  desk.state.connection = 'open';
+  expect(await mark('running', 'working')).toBe('spins mark ⏳');
+  desk.stop();
 });
 
 test("an agent row says how often it was compacted, and nothing when it wasn't", async () => {

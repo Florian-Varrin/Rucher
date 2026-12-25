@@ -247,9 +247,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       platform.notify({ title, body, target: { session, agent: agent ?? null } });
     });
     current.on('agent.status', (event) => {
-      const key = activityKey(event.session, event.agent);
-      if (event.activity) state.activities[key] = event.activity;
-      else delete state.activities[key];
+      // A runner gone is kept as idle: an older snapshot may still say it works.
+      state.activities[activityKey(event.session, event.agent)] = event.activity ?? 'idle';
     });
     current.on('chat.compacting', ({ session, agent, active }) => {
       state.compactions[activityKey(session, agent ?? null)] = active;
@@ -267,11 +266,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     });
   }
 
-  // Activities and gauges come only as events: the new snapshot's runners say them again, and a
-  // gauge of a runner gone keeps its last value.
-  function forgetLive(): void {
+  // What runners do comes only as events, which a lost connection leaves stale.
+  function forgetActivities(): void {
     for (const key of Object.keys(state.activities)) delete state.activities[key];
     for (const key of Object.keys(state.compactions)) delete state.compactions[key];
+  }
+
+  // The new snapshot's runners give their gauges again; one of a runner gone keeps its last value.
+  function forgetGauges(): void {
     for (const runner of state.snapshot?.runners ?? []) {
       delete state.contexts[activityKey(runner.session, runner.agent ?? null)];
     }
@@ -329,9 +331,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       } else {
         // The backlog replays the changes missed to every store; the runners are not in the feed,
         // so the snapshot is read again either way.
+        forgetActivities();
         await opened.request('state.subscribe', { since });
         await Promise.all([refresh(), refreshSessions()]);
-        forgetLive();
+        forgetGauges();
       }
       await readStatus(opened);
       if (client !== opened) return;

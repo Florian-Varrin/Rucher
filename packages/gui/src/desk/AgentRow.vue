@@ -5,6 +5,7 @@ import type { AgentView } from './status.ts';
 const props = defineProps<{
   agent: AgentView;
   mark: string;
+  spins: boolean;
   // What it does or waits for.
   what: string;
   waits: boolean;
@@ -38,7 +39,9 @@ const tag = computed(() => {
       @click="emit('open')"
     >
       <span class="line">
-        <span class="mark" aria-hidden="true">{{ mark }}</span>
+        <span class="mark" :class="{ spins }" aria-hidden="true"
+          ><span class="glyph">{{ mark }}</span></span
+        >
         <span class="kind">[{{ agent.abbr }}]</span>
         <span class="name">{{ agent.name }}</span>
         <span
@@ -113,6 +116,36 @@ const tag = computed(() => {
 }
 .held .mark {
   opacity: 0.6;
+}
+/* The hidden glyph keeps the mark's box and baseline, so the row does not move. */
+.spins {
+  position: relative;
+}
+.spins .glyph {
+  visibility: hidden;
+}
+.spins::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: auto;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--fg-2);
+  border-radius: 50%;
+  animation: spin 1s steps(12) infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spins::after {
+    animation: none;
+  }
 }
 .kind {
   flex: none;
