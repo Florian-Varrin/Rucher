@@ -242,6 +242,7 @@ export interface CommandHost {
   archive(): void;
   // Without a name, opens the field to write it.
   createSession(name: string): Ran;
+  createTempSession(name: string): Ran;
   renameSession(name: string): Ran;
 }
 
@@ -378,6 +379,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     params: [{ name: 'name' }],
     when: (host) => host.canCreateSession,
     run: (host, args) => host.createSession(args),
+  },
+  {
+    id: 'session-tmp',
+    namespace: 'session',
+    name: 'tmp',
+    explain: 'create a temporary session',
+    params: [{ name: 'name' }],
+    when: (host) => host.canCreateSession,
+    run: (host, args) => host.createTempSession(args),
   },
   {
     id: 'session-rename',

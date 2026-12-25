@@ -428,6 +428,11 @@ export function createHost(context: HostContext) {
       } else if (workspace) await desk.createSession(workspace, name);
       return null;
     },
+    async createTempSession(name) {
+      const workspace = context.workspace();
+      if (workspace) await desk.createSession(workspace, name, true);
+      return null;
+    },
     async renameSession(name) {
       const session = context.session();
       if (session) await desk.request('session.rename', { session: session.id, name });

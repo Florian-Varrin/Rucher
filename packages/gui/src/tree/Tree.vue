@@ -74,12 +74,17 @@ function togglePast(open?: boolean): void {
 const creating = reactive({
   open: false,
   name: '',
+  temp: false,
   busy: false,
   error: null as string | null,
 });
 
 function openNew(): void {
-  Object.assign(creating, { open: true, name: '', busy: false, error: null });
+  Object.assign(creating, { open: true, name: '', temp: false, busy: false, error: null });
+  focusName();
+}
+
+function focusName(): void {
   void nextTick(() =>
     root.value
       ?.closest('nav')
@@ -103,15 +108,17 @@ function closeNew(): void {
 
 async function createSession(): Promise<void> {
   const name = creating.name.trim();
-  if (creating.busy || !workspaceName.value || !name) return;
+  if (creating.busy || !workspaceName.value || !(name || creating.temp)) return;
   creating.busy = true;
   creating.error = null;
   try {
-    await props.desk.createSession(workspaceName.value, name);
+    await props.desk.createSession(workspaceName.value, name, creating.temp);
     creating.open = false;
     void focusComposer();
   } catch (error) {
     creating.error = (error as Error).message;
+    // The field was disabled meanwhile, which lost its focus.
+    focusName();
   } finally {
     creating.busy = false;
   }
@@ -301,15 +308,24 @@ function key(
         <input
           v-model="creating.name"
           type="text"
-          placeholder="Name"
+          :placeholder="creating.temp ? 'Name (optional)' : 'Name'"
           aria-label="Session name"
           data-testid="new-session-name"
           :disabled="creating.busy"
         />
+        <label class="temp">
+          <input
+            v-model="creating.temp"
+            type="checkbox"
+            data-testid="new-session-temp"
+            :disabled="creating.busy"
+          />
+          Temporary
+        </label>
         <button
           type="submit"
           data-testid="new-session-create"
-          :disabled="creating.busy || !creating.name.trim()"
+          :disabled="creating.busy || !(creating.name.trim() || creating.temp)"
         >
           Create
         </button>
@@ -539,7 +555,7 @@ button:hover:not(:disabled) {
   margin-bottom: 12px;
   font-size: var(--fs);
 }
-.new-session input {
+.new-session input[type='text'] {
   flex: 1 0 100%;
   min-width: 0;
   height: 40px;
@@ -549,10 +565,22 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   font-size: var(--fs-l);
 }
+.new-session .temp {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--muted);
+}
+.new-session .temp input {
+  margin: 0;
+}
 .new-session input::placeholder {
   color: var(--muted);
 }
-.new-session input:focus {
+.new-session input[type='text']:focus {
   border-color: var(--focus);
   outline: none;
 }

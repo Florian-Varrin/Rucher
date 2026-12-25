@@ -522,3 +522,15 @@ test('the spaced form, sent, only gives the new one, and typed still finds the r
     text: '/session:stop is not available now.',
   });
 });
+
+test('/session:tmp runs with or without a name', async () => {
+  const target = everything();
+  const call = async (text: string) => {
+    const found = actionCall(text, COMMANDS, target);
+    if (found?.type !== 'run') throw new Error(`${text} does not run`);
+    await found.action.run(target, found.args);
+  };
+  await call('/session:tmp');
+  await call('/session:tmp spike');
+  expect(target.calls).toEqual(['tmp', 'tmpspike']);
+});

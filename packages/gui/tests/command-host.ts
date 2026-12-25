@@ -69,6 +69,7 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     resume: record('resume'),
     archive: record('archive'),
     createSession: record('new'),
+    createTempSession: record('tmp'),
     ...over,
   };
 }

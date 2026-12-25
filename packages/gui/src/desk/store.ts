@@ -81,9 +81,9 @@ export interface Desk {
   stop(): void;
   // Only shows the target: resuming a detached session is its own gesture.
   select(target: DeskState['selected']): void;
-  // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
-  // the view that asked to show the error.
-  createSession(workspace: string, name: string): Promise<SessionSummary>;
+  // A server session, like `rucher new` or `rucher tmp` with `--interface rucher`, then selected; it
+  // throws, for the view that asked to show the error.
+  createSession(workspace: string, name: string, temp?: boolean): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server for good.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
@@ -514,12 +514,12 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     select(target) {
       state.selected = target;
     },
-    async createSession(workspace, name) {
+    async createSession(workspace, name, temp = false) {
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
-        name,
-        kind: 'active',
+        ...(name ? { name } : {}),
+        kind: temp ? 'temp' : 'active',
       });
       await refreshSessions();
       state.selected = { session: session.id, agent: null };
