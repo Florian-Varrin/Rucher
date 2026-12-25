@@ -15,6 +15,8 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     canOpenDetail: false,
     canSelectLine: true,
     selectLine: record('line'),
+    hasThread: true,
+    jumpInThread: record('jump-'),
     canModify: true,
     canStream: true,
     running: false,

@@ -2,7 +2,13 @@ import type { JobView, PendingItem } from '@rucher/protocol';
 import { nextTick } from 'vue';
 import { agentWorks, isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
 import { agentDetail } from '../chat/complete.ts';
-import { composerFocused, focusComposer, submitComposer } from '../chat/focus.ts';
+import {
+  composerFocused,
+  focusComposer,
+  jumpInThread,
+  shownThread,
+  submitComposer,
+} from '../chat/focus.ts';
 import { hasFoldLines, selectLine } from '../chat/folds.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
@@ -165,6 +171,10 @@ export function createHost(context: HostContext) {
     get modalOpen() {
       return modal.state.view !== null || context.chatView()?.referencesOpen === true;
     },
+    get hasThread() {
+      return shownThread() !== null;
+    },
+    jumpInThread,
     get canReference() {
       return context.session() !== undefined;
     },

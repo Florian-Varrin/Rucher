@@ -46,6 +46,8 @@ Wherever arrows move a selection and no text is being typed, `h` `j` `k` `l` do 
 
 Ctrl+F (Cmd+F on macOS) with the focus outside a field goes to "Search sessions", showing the sessions panel first and selecting what was searched; the palette lists it with its key. A field keeps the key (vim pages down in the composer). Under a window or the palette the app leaves it alone.
 
+With the focus outside a field and off the item card, `g g` (two presses within half a second) goes to the start of the conversation and `Shift+G` to its end, which follows again; in an agent's window they act on its thread. Both are listed by the palette. The start is the first entry of the conversation, not of those loaded: older pages load one after the other, the view held where it is and "Going to the start…" shown, then the thread moves. A second `g g`, `Shift+G`, a wheel, touch or click in the thread, a scrolling key, a message sent or another thread ends it, as do a failed page (with its notice) and a lost connection. The "New" separator follows its usual rules.
+
 ## Platforms
 
 Everything the host provides goes through `Platform` (`src/platform/platform.ts`): the connection to the server, starting it, notifications, file dialogs. Two implementations:

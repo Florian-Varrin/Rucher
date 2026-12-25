@@ -6,6 +6,8 @@ export interface Chord {
   mod?: boolean;
   alt?: boolean;
   shift?: boolean | 'any';
+  // Two presses in a row.
+  twice?: boolean;
 }
 
 // An entry with a namespace is an action, named `namespace:name` in the palette and after `/`; the
@@ -80,7 +82,7 @@ export function formatChord(chord: Chord): string {
   const key = chord.code.startsWith('Key')
     ? chord.code.slice(3)
     : (SYMBOLS[chord.code] ?? chord.code);
-  return [
+  const pressed = [
     chord.mod ? 'Ctrl' : null,
     chord.alt ? 'Alt' : null,
     chord.shift === true ? 'Shift' : null,
@@ -88,6 +90,7 @@ export function formatChord(chord: Chord): string {
   ]
     .filter(Boolean)
     .join('+');
+  return chord.twice ? `${pressed} ${pressed}` : pressed;
 }
 
 export function keysOf(command: Pick<Command<unknown>, 'keys'>): string | undefined {
@@ -129,7 +132,12 @@ export function direction(
 
 export const stepOf = (way: Direction): -1 | 1 => (way === 'up' || way === 'left' ? -1 : 1);
 
-const plain = (chord: Chord): boolean => !chord.mod && !chord.alt && chord.shift !== true;
+// Shift alone still types text.
+const plain = (chord: Chord): boolean => !chord.mod && !chord.alt;
+
+const TWICE_MS = 500;
+// The first press of a two-press chord, until another key.
+let first: { chord: Chord; at: number } | null = null;
 
 // Ctrl+S, O and R would save, open and reload the page wherever no field takes them. It must run
 // after the fields: CodeMirror skips a key already prevented.
@@ -146,6 +154,8 @@ export function dispatch<Host>(
   host: Host,
   context: KeyContext,
 ): Command<Host> | null {
+  const before = first;
+  first = null;
   if (event.defaultPrevented || event.isComposing) return null;
   for (const command of commands) {
     const chord = command.keys?.find((candidate) => matchKey(candidate, event));
@@ -155,6 +165,15 @@ export function dispatch<Host>(
     if (context.modal && !command.modal) continue;
     if (command.when && !command.when(host)) continue;
     event.preventDefault();
+    if (chord.twice) {
+      // A held key is one press.
+      if (event.repeat) return command;
+      const at = Date.now();
+      if (before?.chord !== chord || at - before.at > TWICE_MS) {
+        first = { chord, at };
+        return command;
+      }
+    }
     void command.run(host, '', event);
     return command;
   }
@@ -185,6 +204,8 @@ export interface CommandHost {
   readonly canOpenDetail: boolean;
   readonly modalOpen: boolean;
   readonly canSelectLine: boolean;
+  readonly hasThread: boolean;
+  jumpInThread(to: 'start' | 'end'): void;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
@@ -316,6 +337,22 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'desk',
     label: 'Focus the jobs panel',
     run: (host) => host.focusDesk(),
+  },
+  {
+    id: 'thread-start',
+    label: 'Go to the start of the conversation',
+    keys: [{ code: 'KeyG', twice: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('start'),
+  },
+  {
+    id: 'thread-end',
+    label: 'Go to the end of the conversation',
+    keys: [{ code: 'KeyG', shift: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('end'),
   },
   {
     id: 'detail',

@@ -4,6 +4,7 @@ import {
   computed,
   inject,
   nextTick,
+  onMounted,
   onUnmounted,
   provide,
   ref,
@@ -11,6 +12,7 @@ import {
 } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
+import { isTyping } from '../shell/commands.ts';
 import { treeOf } from '../tree/tree.ts';
 import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { activityLine, canRun, workingRow } from './activity.ts';
@@ -189,8 +191,11 @@ function onScroll(event?: Event): void {
 let kept: { key: string; fromEnd: number } | null = null;
 // Set while older chunks load to find where the separator goes.
 let seeking = false;
+// Set while older chunks load to go to the start.
+const rewinding = ref(false);
 
 function toMarker(): void {
+  rewinding.value = false;
   if (marker.value?.id === null) {
     seeking = true;
     void older();
@@ -212,12 +217,51 @@ function toBottom(): void {
   follow.placed(element);
 }
 
+function toStart(): void {
+  if (rewinding.value) {
+    rewinding.value = false;
+    return;
+  }
+  if (thread.value?.history !== 'loaded') return;
+  seeking = false;
+  if (thread.value.start) {
+    rewinding.value = true;
+    void older();
+  } else atStart();
+}
+
+function atStart(): void {
+  rewinding.value = false;
+  const element = scroller.value;
+  if (!element) return;
+  element.scrollTop = 0;
+  follow.toggled(element);
+  unread.look();
+}
+
+function toEnd(): void {
+  rewinding.value = false;
+  seeking = false;
+  follow.reset();
+  toBottom();
+}
+
+const MOVE_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
+function moved(event?: Event): void {
+  if (event instanceof KeyboardEvent && (!MOVE_KEYS.includes(event.key) || isTyping(event.target)))
+    return;
+  rewinding.value = false;
+}
+onMounted(() => window.addEventListener('keydown', moved, true));
+onUnmounted(() => window.removeEventListener('keydown', moved, true));
+
 watch(
   () => (target.value ? threadKey(target.value) : null),
   async () => {
     follow.reset();
     kept = null;
     seeking = false;
+    rewinding.value = false;
     measuredFor = null;
     row.value = DEFAULT_ROW_PX;
     await nextTick();
@@ -258,6 +302,12 @@ function spacerNear(): boolean {
   return box.bottom > view.top - SPACER_MARGIN && box.top < view.bottom + SPACER_MARGIN;
 }
 
+// Two frames: with one, a wheel waits behind the next page and stops the loading late.
+const painted = (): Promise<unknown> =>
+  new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve))),
+  );
+
 // The previous chunk, sized to how far the reader dragged into the spacer; while the spacer is
 // still near, the next one.
 async function older(): Promise<void> {
@@ -268,7 +318,7 @@ async function older(): Promise<void> {
   if (!element || !current || !before || thread.value?.older === 'loading') return;
   const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
   let anchor: Anchor | null = null;
-  const limit = seeking ? MAX_CHUNK : chunkSize(depth, row.value);
+  const limit = seeking || rewinding.value ? MAX_CHUNK : chunkSize(depth, row.value);
   await props.chat.loadOlder(current, limit, () => {
     anchor = takeAnchor(element, rows());
   });
@@ -280,12 +330,18 @@ async function older(): Promise<void> {
   const start = thread.value?.start ?? 0;
   if (seeking && marker.value?.id !== null) toMarker();
   else if (start >= before) seeking = false;
-  if (start > 0 && start < before && (seeking || spacerNear())) void older();
+  if (rewinding.value && start === 0) atStart();
+  // A page that brought nothing ends it.
+  else if (start >= before) rewinding.value = false;
+  // A frame between two pages: pages answered at once would hold back what stops them.
+  else if (rewinding.value) await painted();
+  if (start > 0 && start < before && (seeking || rewinding.value || spacerNear())) void older();
 }
 
 watch(
   () => thread.value?.history,
   async (history, before) => {
+    if (history !== 'loaded') rewinding.value = false;
     const element = scroller.value;
     const key = target.value ? threadKey(target.value) : null;
     if (before === 'loaded' && element && key && !follow.follows()) {
@@ -375,11 +431,19 @@ watch(
   },
 );
 
-defineExpose({ followBottom: () => follow.reset() });
+defineExpose({
+  followBottom: () => {
+    rewinding.value = false;
+    follow.reset();
+  },
+});
 </script>
 
 <template>
-  <div v-if="above" class="jump">
+  <div v-if="rewinding" class="jump">
+    <span role="status" data-testid="thread-rewinding">Going to the start…</span>
+  </div>
+  <div v-else-if="above" class="jump">
     <button
       type="button"
       data-testid="new-jump"
@@ -399,6 +463,11 @@ defineExpose({ followBottom: () => follow.reset() });
     :aria-label="`Thread of ${targetName}`"
     data-testid="thread"
     @scroll="onScroll"
+    @wheel.passive="moved()"
+    @touchstart.passive="moved()"
+    @pointerdown="moved()"
+    @jump-start="toStart"
+    @jump-end="toEnd"
   >
     <li
       v-if="(thread?.start ?? 0) > 0"
@@ -474,7 +543,9 @@ ol.thread:not(.column) {
   height: 0;
   text-align: center;
 }
-.jump button {
+.jump button,
+.jump span {
+  display: inline-block;
   margin-top: 8px;
   padding: 2px 10px;
   border: 1px solid var(--unread, #60a5fa);
@@ -483,6 +554,8 @@ ol.thread:not(.column) {
   color: var(--unread, #60a5fa);
   font: inherit;
   font-size: var(--fs-s, 11px);
+}
+.jump button {
   cursor: pointer;
 }
 .loading {
