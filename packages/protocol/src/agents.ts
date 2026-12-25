@@ -8,6 +8,7 @@ import {
   ThenSchema,
   WORKFLOW_VIAS,
 } from './kinds.ts';
+import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
 import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
@@ -280,6 +281,7 @@ export const AgentCreateParamsSchema = z.object({
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
   // The workflow run whose next step this agent takes; its kind and mode come from the step.
   workflowRun: z.number().int().positive().optional(),
@@ -588,6 +590,7 @@ export const LaunchSuggestParamsSchema = z.object({
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   repo: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   // What the cold mission is pre-filled from.
@@ -613,6 +616,9 @@ export const LaunchSuggestResultSchema = z.object({
   modelEfforts: z.array(EffortSchema).optional(),
   // Where the effort comes from; null without one.
   effortSource: z.string().nullable().optional(),
+  level: LevelSchema.optional(),
+  // The levels to choose from, as this computer's config words them.
+  levels: z.array(LevelDescriptionSchema).optional(),
   // Why each value, the mode for a preset only; absent when the run cannot be resolved.
   sources: RunSourcesSchema.extend({ mode: z.string().optional() }).optional(),
   // What the human should know of the run, which refuses nothing.

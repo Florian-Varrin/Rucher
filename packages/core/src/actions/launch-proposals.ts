@@ -73,6 +73,7 @@ function checkProposal(
       harness: fields.harness,
       model: fields.model,
       effort: fields.effort,
+      level: fields.level,
       repo: fields.repo,
       target: fields.target,
       task: fields.task,

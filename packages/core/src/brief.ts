@@ -23,6 +23,7 @@ import { deliverablesOf } from '@rucher/carnet';
 import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
 import { scratchRoots } from './guard.ts';
+import { levelsRule } from './levels.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -57,6 +58,8 @@ export interface Brief {
   contract?: string | undefined;
   // The map of the specs attached for it.
   specs?: string | undefined;
+  // For an agent that writes a plan: what each step's level may be.
+  levels?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
   // A promoted agent of a server session is told it in a message only.
@@ -326,6 +329,7 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     ...loopOf(ctx, agent),
     ...placesOf(agent, host),
     ...reportOf(agent, host),
+    ...(host && deliverablesOf(agent).includes('plan') ? { levels: levelsRule(host.env) } : {}),
     parts,
   };
 }

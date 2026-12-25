@@ -15,6 +15,8 @@ import {
   toJsonColumn,
 } from './agent-json.ts';
 import {
+  defaultLevel,
+  type Level,
   type AgentMode,
   DEFAULT_HARNESS,
   KIND_ALIASES,
@@ -176,6 +178,10 @@ export interface Agent {
   blockedCause: string | null;
   // Set only on a running agent that nothing runs.
   stopped: AgentStop | null;
+  // Its own level, else the one of its kind.
+  level: Level;
+  ownLevel: Level | null;
+  waitingForRoomSince: string | null;
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
@@ -214,6 +220,8 @@ export interface StartAgentInput {
   origin?: AgentOrigin | undefined;
   // The preset as it was at launch, so editing or removing its file changes nothing.
   preset?: Snapshot | undefined;
+  // Only when the launch names one: else the kind's.
+  level?: Level | undefined;
   // Why the agent runs on what it does, kept in its first journal entry.
   sources?: Snapshot | undefined;
 }
@@ -286,6 +294,8 @@ export interface AgentRow {
   stop_cause: string | null;
   stopped_at: string | null;
   effort: string | null;
+  level: Level | null;
+  waiting_for_room_since: string | null;
   deferred: number;
   nothing_to_apply: number;
   answered?: number;
@@ -309,7 +319,15 @@ function differs(answers: string | undefined): boolean {
   );
 }
 
+/** The level a promoted agent keeps of its own: only one above its new kind's. */
+export function keptLevel(agent: Agent, access: readonly KindAccess[]): Level | undefined {
+  const own = agent.ownLevel;
+  return own !== null && own > defaultLevel(access) ? own : undefined;
+}
+
 export function toAgent(row: AgentRow): Agent {
+  const kindDef = fromJsonColumn(snapshot, row.kind_def);
+  const access = (kindDef?.['access'] ?? []) as KindAccess[];
   return {
     id: Number(row.id),
     session: row.session,
@@ -337,7 +355,7 @@ export function toAgent(row: AgentRow): Agent {
     harness: row.harness,
     model: row.model,
     harnessRef: row.harness_ref,
-    kindDef: fromJsonColumn(snapshot, row.kind_def),
+    kindDef,
     context: row.context,
     mission: row.mission,
     attachments: fromJsonColumn(attachmentsSchema, row.attachments),
@@ -350,6 +368,9 @@ export function toAgent(row: AgentRow): Agent {
       row.stop_kind === null
         ? null
         : { kind: row.stop_kind, cause: row.stop_cause!, since: row.stopped_at! },
+    level: row.level ?? defaultLevel(access),
+    ownLevel: row.level,
+    waitingForRoomSince: row.waiting_for_room_since,
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
@@ -364,8 +385,9 @@ export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
 const CLEAR_STOP_SET = 'stop_kind = NULL, stop_cause = NULL, stopped_at = NULL';
+const CLEAR_WAIT_SET = 'waiting_for_room_since = NULL';
 
-// A pin, a Later, a waiting age and a stop belong to one status: all reset when it changes.
+// A pin, a Later, a waiting age, a stop and a wait for room belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
     queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
@@ -373,16 +395,17 @@ function statusChangeSql(next: string): string {
     later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END,
     stop_kind = CASE WHEN status = ${next} THEN stop_kind ELSE NULL END,
     stop_cause = CASE WHEN status = ${next} THEN stop_cause ELSE NULL END,
-    stopped_at = CASE WHEN status = ${next} THEN stopped_at ELSE NULL END`;
+    stopped_at = CASE WHEN status = ${next} THEN stopped_at ELSE NULL END,
+    waiting_for_room_since = CASE WHEN status = ${next} THEN waiting_for_room_since ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next, next, next, next, next, next];
+  return [next, at, next, next, next, next, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
 const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
-  later_after = NULL, blocked_on = NULL, ${CLEAR_STOP_SET}, status_since = ?, updated_at = ?`;
+  later_after = NULL, blocked_on = NULL, ${CLEAR_STOP_SET}, ${CLEAR_WAIT_SET}, status_since = ?, updated_at = ?`;
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -437,6 +460,22 @@ export function clearAgentStop(ctx: Ctx, id: number): void {
   ctx.db
     .prepare(`UPDATE agents SET ${CLEAR_STOP_SET} WHERE id = ? AND stop_kind IS NOT NULL`)
     .run(id);
+}
+
+/** Records that an agent waits for the machine to have room; the first date is kept. */
+export function markAgentWaitingForRoom(ctx: Ctx, id: number): Agent {
+  ctx.db
+    .prepare(
+      `UPDATE agents SET waiting_for_room_since = ?
+       WHERE id = ? AND status = 'running' AND pending_status IS NULL
+         AND waiting_for_room_since IS NULL`,
+    )
+    .run(nowIso(ctx), id);
+  return agentById(ctx, id);
+}
+
+export function clearAgentWaitingForRoom(ctx: Ctx, id: number): void {
+  ctx.db.prepare(`UPDATE agents SET ${CLEAR_WAIT_SET} WHERE id = ?`).run(id);
 }
 
 export function publishPending(ctx: Ctx, id: number, payload?: Record<string, unknown>): void {
@@ -606,8 +645,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, isolated_space, provider_data,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
-         attachments, kind_def, workflow_run, step_index, job)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, workflow_run, step_index, job, level)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -631,6 +670,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.workflowRun ?? null,
       input.stepIndex ?? null,
       input.job ?? null,
+      input.level ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, {
@@ -950,6 +990,7 @@ export function promotionsOf(agent: Agent, kinds: KindCatalog): string[] {
 }
 
 export interface PromoteAgentInput {
+  level?: Level | undefined;
   kind: string | undefined;
   isolatedSpace?: string | undefined;
   // Merged into what the agent keeps, or replacing it when its isolated space changes.
@@ -1068,7 +1109,7 @@ export function promoteAgent(
          provider_data = CASE WHEN ? != isolated_space THEN ?
            ELSE COALESCE(json_patch(COALESCE(provider_data, '{}'), ?), provider_data) END, mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
+         kind_def = ?, level = ?, ${CLEAR_WAIT_SET}, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )
@@ -1084,6 +1125,7 @@ export function promoteAgent(
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      input.level ?? keptLevel(agent, targetDef.access) ?? null,
       input.stepIndex ?? null,
       input.stepIndex ?? null,
       agent.id,

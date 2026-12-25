@@ -61,6 +61,31 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 
 Every other key is checked, resolved and shown by `rucher config show`, and waits for the Rucher server.
 
+## The machine
+
+`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room agents share and when the machine is too loaded.
+
+```json
+{
+  "machine": {
+    "points": 8,
+    "levels": { "3": "Heavy: keeps a game engine running." },
+    "close": { "margin": 8, "seconds": 60, "availableMemory": 15, "cpu": 85 },
+    "brake": { "margin": 4, "seconds": 20, "availableMemory": 6 },
+    "ignoredSensors": []
+  }
+}
+```
+
+| Key                      | Meaning                                                                                                                                                                                            |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine.points`         | the room for agents, in [level](server.md#levels) points. Unset: 8 from 16 processor threads and 32 GB of memory, 4 from 8 threads and 16 GB, 2 below                                              |
+| `machine.levels.<1-4>`   | what each level means, given to whoever chooses one                                                                                                                                                |
+| `machine.close`          | a limit is close: a sensor within `margin` °C of its own critical point for `seconds`, less than `availableMemory` percent of memory, or processors over `cpu` percent for `seconds`               |
+| `machine.brake`          | the emergency: a sensor within `margin` °C for `seconds`, or less than `availableMemory` percent of memory. Processor use alone never counts                                                       |
+| bounds                   | `margin` 0 to 30 °C; `seconds` 0 to 300; `cpu` 10 to 100; `availableMemory` 1 to 50, or 0 for no limit. The brake's `margin` and `availableMemory` must be under the close ones, defaults included |
+| `machine.ignoredSensors` | sensors the limits leave out, by name (`acpitz`, or a chip's name and label such as `coretemp Package id 0`) or id (`thermal_zone0`); ids may change at a reboot                                   |
+
 ## Resolution
 
 Levels stack from the most general to the most precise:

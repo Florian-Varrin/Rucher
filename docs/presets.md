@@ -26,6 +26,7 @@ How to work from the plan on:
 | `kind`    | an [agent kind](agents.md#kind-definitions); the only key a preset must end up with                                     |
 | `run`     | `harness`, `harness/model`, or `{ harness, model, effort }`; what is left out follows the [usual resolution](config.md) |
 | `mode`    | `fork` or `cold`, else the kind's; `cold` needs a kind with a built-in one in its `extends` chain                       |
+| `level`   | `1` to `4`, the [load](server.md#levels) its agent puts on the machine, else the kind's                                 |
 
 The body is the preset's text. Rucher does not read it.
 
@@ -66,7 +67,7 @@ A command or skill file of the same name changes nothing here: `preset` only nam
 
 `check` reports:
 
-- an unknown key, or a `run`, `effort` or `mode` outside its values;
+- an unknown key, or a `run`, `effort`, `mode` or `level` outside its values;
 - no `kind`, or one that does not exist or does not resolve;
 - `extends` of an unknown preset, or a cycle;
 - the name of a command Claude Code ships and offers without a terminal: the preset does not resolve.

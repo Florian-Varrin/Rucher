@@ -1,6 +1,7 @@
 import {
   type AgentMode,
   AgentModeSchema,
+  type Level,
   type LaunchSources,
   type PresetSnapshot,
   PresetSnapshotSchema,
@@ -18,6 +19,7 @@ export interface LaunchPreset {
   kind: string;
   run?: RunPair | undefined;
   mode?: AgentMode | undefined;
+  level?: Level | undefined;
   text: string;
   // Each value's definition, as the launch names it.
   source: (key: PresetValue) => string;
@@ -50,6 +52,7 @@ export function launchPreset(carnet: Carnet, name: string): LaunchPreset {
     kind: resolved.value.kind!,
     run: resolved.value.run,
     mode: resolved.value.mode,
+    level: resolved.value.level,
     text: presetText(resolved),
     source: (key) => `preset ${name} (${sources.get(key)?.layer ?? resolved.layer})`,
   };

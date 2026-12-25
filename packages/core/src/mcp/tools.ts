@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import {
   EFFORTS,
   ChainStepSchema,
+  LevelSchema,
   type Deliver,
   type DeliverLevel,
   type DeliverTarget,
@@ -99,7 +100,7 @@ function defineTool<Schema extends z.ZodObject>(
   return definition;
 }
 
-const session = z.string().optional().describe('Other session to read: name or id prefix');
+const session = z.string().optional().describe('Other session: name or id prefix');
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
 
@@ -140,6 +141,7 @@ const launchFields = {
   model: z.string().min(1).optional().describe('Cold agents only'),
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
   effort: z.enum(EFFORTS).optional(),
+  level: LevelSchema.optional().describe('1 light to 4 heaviest'),
   mission: z
     .string()
     .optional()
@@ -150,7 +152,7 @@ const launchFields = {
     .array(attachmentInput)
     .optional()
     .describe(
-      'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
+      'Read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
     ),
   deliver,
 };
@@ -173,6 +175,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     model: args.model,
     harness: args.harness,
     effort: args.effort,
+    level: args.level,
     mission: args.mission,
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
@@ -258,6 +261,7 @@ const proposalSchema = z.object({
   model: z.string().min(1).optional(),
   harness: z.enum(HARNESSES).optional(),
   effort: z.enum(EFFORTS).optional(),
+  level: LevelSchema.optional(),
   repo,
   then: launchFields.then,
   target: launchFields.target,
@@ -287,6 +291,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     model: args.model,
     harness: args.harness,
     effort: args.effort,
+    level: args.level,
     repo: args.repo,
     mission: args.mission,
     attachments: args.attachments,
@@ -316,7 +321,7 @@ const launchPrepare = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, for a launch request or to revise an open proposal. The supervisor launches or dismisses it: never launch it yourself.',
+    'Main only, for a launch request or to revise an open proposal. The supervisor launches or dismisses it, never you.',
   schema: proposalSchema.extend({
     proposal: z.number().int().min(1).describe('The launch request number'),
   }),
@@ -553,7 +558,7 @@ const discussionPropose = defineTool({
   caller: 'agent',
   modes: SERVER_ONLY,
   description:
-    'In a discussion thread only: propose the outcome agreed with the supervisor, who confirms it. A question takes an answer, a finding a decision (ignored needs a reason). Then end your turn.',
+    'In a discussion thread only: propose the outcome agreed with the supervisor, who confirms it. A question takes an answer, a finding a decision (ignored needs a reason).',
   schema: z.object({
     name: agentName,
     item: z.enum(DISCUSSION_ITEMS),
@@ -761,7 +766,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server resumes it, a cold one too. With cold, a new agent starts from its report and the old one closes. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server resumes it, a cold one too. With cold, a new agent starts from its report and the old one closes. A review promoted to implement takes over the reviewed worktree.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });

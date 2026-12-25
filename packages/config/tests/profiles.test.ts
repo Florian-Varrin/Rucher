@@ -161,3 +161,14 @@ test('the resolver applies a custom profile chosen at a level', () => {
     }),
   ).toMatchObject({ harness: 'grok-build', model: 'grok-4.7' });
 });
+
+test('a profile cannot set the machine', () => {
+  const { env, workspace, write } = setup();
+  write('user', 'quiet', '---\nname: quiet\nmachine: { points: 2 }\n---\n');
+  expect(loadProfiles(env, workspace).problems).toMatchObject([
+    {
+      name: 'quiet',
+      message: 'machine is a setting of this computer: set it in the global config',
+    },
+  ]);
+});

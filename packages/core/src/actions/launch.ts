@@ -4,6 +4,7 @@ import {
   type DeliverInput,
   type Effort,
   type LaunchSources,
+  type Level,
   type ModelInfo,
   type PresetSnapshot,
   type RunSources,
@@ -16,6 +17,7 @@ import {
   type AgentOrigin,
   agentAccess,
   agentMode,
+  keptLevel,
   KIND_REQUIRED,
   mayProduce,
   type PromoteAgentInput,
@@ -95,6 +97,7 @@ export interface CreateAgentInput {
   model?: string | undefined;
   harness?: Harness | undefined;
   effort?: string | undefined;
+  level?: Level | undefined;
   // The efforts a model takes, when the harness lists them.
   efforts?: ((model: string) => readonly string[]) | undefined;
   mission?: string | undefined;
@@ -158,6 +161,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     mission: input.mission ?? stored.mission,
     attachments: input.attachments ?? stored.attachments,
     deliver: input.deliver ?? stored.deliver,
+    level: input.level ?? stored.level,
     repo: input.repo ?? stored.repo,
     cold: input.cold ?? (mode === 'cold' ? true : undefined),
     fork: input.fork ?? (mode === 'fork' ? true : undefined),
@@ -383,6 +387,7 @@ function createAgent(
       origin: input.origin,
       preset: presetSources ? presetSnapshot(preset, presetSources) : resolved.carried,
       sources: presetSources || sources,
+      level: input.level ?? preset?.level,
     },
     input.attachments,
     runStart,
@@ -795,6 +800,7 @@ function promoteAsNew(
       efforts: input.efforts,
       models: input.models,
       forkUnavailable: input.forkUnavailable,
+      level: input.level ?? keptLevel(current, definition.access),
       attachments,
       origin: { kind: current.kind, agent: current.name },
     },

@@ -897,6 +897,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         model: params.model,
         harness: params.harness,
         effort: params.effort,
+        level: params.level,
         efforts,
         mission: params.mission,
         attachments: params.attachments,

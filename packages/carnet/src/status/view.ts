@@ -3,6 +3,7 @@ import {
   type AgentState,
   type JobView,
   kindDefOf,
+  type Level,
   type Mode,
 } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
@@ -59,6 +60,8 @@ export interface AgentView {
   // Absent once closed.
   state?: AgentState;
   stopped?: { cause: string; since: string };
+  level?: Level;
+  waitingForRoom?: { since: string };
   // The open review whose triage comes before this agent's own next action.
   awaiting: string | null;
   // The gesture the agent ends on, whatever its status.
@@ -290,6 +293,8 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     abbr: kindDefOf(agent).abbr,
     status: agent.status,
     ...stateOf(agent),
+    level: agent.level,
+    ...(agent.waitingForRoomSince ? { waitingForRoom: { since: agent.waitingForRoomSince } } : {}),
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),

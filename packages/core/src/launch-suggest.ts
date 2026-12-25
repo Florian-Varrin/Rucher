@@ -2,6 +2,7 @@ import { extname, isAbsolute, relative } from 'node:path';
 import {
   type AgentMode,
   DEFAULT_HARNESS,
+  defaultLevel,
   type Effort,
   type HarnessId,
   type KindCatalog,
@@ -24,6 +25,7 @@ import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/rend
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
+import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
@@ -286,6 +288,8 @@ export function suggestLaunch(
     harness,
     model,
     effort,
+    level: input.level ?? preset?.level ?? defaultLevel(kindDef.access),
+    levels: configuredLevels(carnet.env),
     ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
     runSource: sources ? (sources.model ?? sources.harness) : 'unresolved',
     effortSource: sources?.effort ?? null,

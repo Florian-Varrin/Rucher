@@ -74,6 +74,7 @@ const WRONG: [string, string, string | null, string][] = [
     's2',
     'mode',
   ],
+  ['unknown level', plan(here(step('id: s1, kind: implement, level: 5'))), 's1', 'level'],
   ['waits for itself', plan(here(step('id: s1, kind: implement, deps: [s1]'))), 's1', 'deps'],
   ['unknown dep', plan(here(step('id: s1, kind: implement, deps: [s9]'))), 's1', 'deps.0'],
   ['unknown target', plan(here(step('id: r1, kind: review, target: s9'))), 'r1', 'target'],

@@ -136,12 +136,14 @@ export const PRESET_VALUES = [
   'run.model',
   'run.effort',
   'mode',
+  'level',
   'text',
 ] as const;
 export type PresetValue = (typeof PRESET_VALUES)[number];
 
 function valueOf(fields: PresetFields | undefined, key: Exclude<PresetValue, 'text'>) {
   if (key === 'kind' || key === 'mode') return fields?.[key];
+  if (key === 'level') return fields?.level?.toString();
   return fields?.run?.[key.slice('run.'.length) as keyof RunPair];
 }
 

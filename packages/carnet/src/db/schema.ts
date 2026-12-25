@@ -1407,6 +1407,11 @@ ALTER TABLE agents ADD COLUMN stopped_at TEXT;
 UPDATE agents SET stop_kind = 'down', stop_cause = substr(note, 10), stopped_at = updated_at
 WHERE status = 'running' AND pending_status IS NULL AND note IN ('stopped: server restarted', 'stopped: session closed');
 `,
+  // No level of its own stands for the one of the kind.
+  `
+ALTER TABLE agents ADD COLUMN level INTEGER CHECK (level BETWEEN 1 AND 4);
+ALTER TABLE agents ADD COLUMN waiting_for_room_since TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

@@ -33,6 +33,8 @@ import {
   reorderQueue,
   setAgentLater,
   clearAgentStop,
+  clearAgentWaitingForRoom,
+  markAgentWaitingForRoom,
   markAgentStopped,
   moveAgentStatus,
   startAgent,
@@ -924,6 +926,8 @@ export class Carnet {
       this.write(() => markAgentStopped(this.ctx, id, stop)),
     // It runs again.
     clearStop: (id: number) => this.write(() => clearAgentStop(this.ctx, id)),
+    waitForRoom: (id: number) => this.write(() => markAgentWaitingForRoom(this.ctx, id)),
+    leaveRoom: (id: number) => this.write(() => clearAgentWaitingForRoom(this.ctx, id)),
     moveStatus: (id: number, status: AgentStatus, note: string | null) =>
       this.write(() => moveAgentStatus(this.ctx, id, status, note)),
     finish: (session: string, name: string, input: FinishAgentInput) =>

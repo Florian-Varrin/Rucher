@@ -8,6 +8,7 @@ import {
   DeliverLevelSchema,
   parseThen,
 } from './kinds.ts';
+import { LevelSchema } from './level.ts';
 import { PresetRunObjectSchema } from './preset.ts';
 import { type RunPair, RunPairSchema } from './run.ts';
 
@@ -78,6 +79,7 @@ const stepShape = {
   preset: definitionName.optional(),
   run: StepRunSchema.optional(),
   mode: AgentModeSchema.optional(),
+  level: LevelSchema.optional(),
   repos: unique(text).optional(),
   deps: unique(stepId).optional(),
   target: StepTargetSchema.optional(),

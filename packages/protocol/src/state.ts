@@ -9,6 +9,7 @@ import {
   PendingItemSchema,
   PermissionQuestionSchema,
 } from './pending.ts';
+import { LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -53,6 +54,9 @@ export const AgentViewSchema = z.object({
   state: z.enum(AGENT_STATES).optional(),
   // Set while it is down or paused.
   stopped: z.object({ cause: z.string(), since: z.string() }).optional(),
+  level: LevelSchema.optional(),
+  // Set while it waits for the machine to have room for it.
+  waitingForRoom: z.object({ since: z.string() }).optional(),
   gesture: z.string(),
   action: z.string(),
   detail: z.object({
@@ -120,6 +124,7 @@ export const LaunchProposalFieldsSchema = z.object({
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   repo: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   // Required when cold.

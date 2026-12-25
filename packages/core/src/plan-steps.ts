@@ -64,7 +64,7 @@ function offsetOf(document: Document, path: StepPath): number {
 }
 
 const STEP_FIELDS =
-  'id, title, kind, preset, run, mode, repos, deps, target, continue, loop, deliver, brief';
+  'id, title, kind, preset, run, mode, level, repos, deps, target, continue, loop, deliver, brief';
 const FIELDS_OF: Record<string, string> = {
   '': STEP_FIELDS,
   brief: 'goal, why, done, budget, refs',
@@ -86,6 +86,7 @@ const FORMS: Record<string, string> = {
   'run.model': 'model: <a model name>',
   'run.effort': 'effort: low, medium, high, xhigh or max',
   mode: 'mode: fork or mode: cold',
+  level: 'level: 1 (light), 2, 3 or 4 (very heavy)',
   repos: 'repos: [<repo>], each once',
   deps: 'deps: [<step id>], each once',
   target: 'target: <step id>, job or main:<range>',

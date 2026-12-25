@@ -1,7 +1,9 @@
 import { chooseRun, type Harness, kindBases, type RunChoice, type RunIssue } from '@rucher/config';
 import {
   type AgentMode,
+  defaultLevel,
   type Effort,
+  type Level,
   type KindDefinition,
   type ModelInfo,
   RucherError,
@@ -22,6 +24,7 @@ export interface StepRunHost {
 export interface StepRun extends Partial<RunChoice> {
   kind?: string | undefined;
   mode?: AgentMode | undefined;
+  level?: Level | undefined;
   issues: RunIssue[];
 }
 
@@ -60,6 +63,7 @@ export function chooseStepRun(
     const source = field === 'preset' || step.kind === undefined ? `preset ${step.preset}` : 'step';
     return { issues: [failed('definition', field, source, error)] };
   }
+  const level = step.level ?? preset?.level ?? defaultLevel(kindDef.access);
   try {
     // A step starts cold on its brief, when its kind has an agent for that.
     const wanted = step.mode ?? preset?.mode ?? (kindDef.root ? 'cold' : kindDef.mode);
@@ -82,8 +86,8 @@ export function chooseStepRun(
       config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
       catalogue: { models: host.models, efforts: host.efforts },
     });
-    return { kind, ...(context === 'promote' ? {} : { mode }), ...choice };
+    return { kind, level, ...(context === 'promote' ? {} : { mode }), ...choice };
   } catch (error) {
-    return { kind, issues: [failed('config', 'config', 'config', error)] };
+    return { kind, level, issues: [failed('config', 'config', 'config', error)] };
   }
 }
