@@ -1,5 +1,18 @@
 # @rucher/carnet
 
+## 0.8.0-beta.1
+
+### Minor Changes
+
+- 3009dbe: Mark a session as done or hide it, until its next message or resume.
+- 3009dbe: Text typed before a Resume is no longer lost, a long thread keeps its end, and commands show how long they took.
+- 3009dbe: Rucher copies the Carnet database before upgrading it and keeps the copies of the last 5 upgrades. An unpublished build never upgrades your real data.
+- 3009dbe: Kinds, workflows and launches say `isolated` and `changes` where they said `worktree`. In your own kind, workflow or profile files, replace `worktree` in `access` and `deliver` with `isolated`, and in `produces` with `changes`; Carnet's own data is converted.
+- 3009dbe: Presets: a launch saved as a Markdown file (kind, harness, model, effort, attached specs) starts from its name and a mission, with `rucher presets`, `/` or Ctrl+K. The launch window shows where each value came from.
+- 3009dbe: This raises the protocol to version 7: update the CLI and the desktop app together. The Carnet database is upgraded: to go back to an earlier version, put back the copy Rucher made first, in its `backups` folder.
+- 3009dbe: Spec folders can be attached to a workspace, a session or an agent, which then gets a short map and reads one entry or section with `spec_read`. `rucher spec` attaches, checks and compares them, and can ask an agent to write a missing index.
+- 3009dbe: An agent waiting on you shows once in "Waiting on you", with how many findings it has and how many are blocking.
+
 ## 0.8.0-beta.0
 
 ### Minor Changes

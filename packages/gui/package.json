@@ -1,6 +1,6 @@
 {
   "name": "@rucher/gui",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "description": "Rucher's graphical client: a Vue app over the server protocol",
   "license": "MIT",
