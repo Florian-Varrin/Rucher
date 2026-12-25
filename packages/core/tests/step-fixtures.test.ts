@@ -9,7 +9,7 @@ import {
   updateJobStep,
 } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
-import { planSteps } from '../src/plan-steps.ts';
+import { planResult, readPlanSteps } from '../src/plan-steps.ts';
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../protocol/fixtures/${name}`, import.meta.url), 'utf8'))
@@ -29,7 +29,7 @@ const KIND = {
 };
 
 test('the plan fixture is what its content reads as, none started', () => {
-  expect(planSteps(planned.content)).toEqual({ steps: planned.steps });
+  expect(planResult(readPlanSteps(planned.content)!, [])).toEqual({ steps: planned.steps });
   expect(planned.steps.map((s: { wave: number }) => s.wave)).toEqual([1, 1, 2, 2, 3]);
 });
 

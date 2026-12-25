@@ -210,7 +210,9 @@ import {
   settleReplies,
 } from './actions/reply.ts';
 import type { AskedPermission } from './pending.ts';
-import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
+import { checkPlan } from './plan-check.ts';
+import { checkHandIn, editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
+import type { StepRunHost } from './step-run.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -588,8 +590,12 @@ export class Carnet {
     save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
       this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
     freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
-    show: (session: string, agent: string, version?: number) =>
-      showPlan(this, session, agent, version),
+    show: (session: string, agent: string, version?: number, host?: StepRunHost) =>
+      showPlan(this, session, agent, version, host),
+    check: (session: string, content: string, host?: StepRunHost) =>
+      checkPlan(this, session, content, host),
+    checkHandIn: (agent: Agent, reportPath: string, host: StepRunHost) =>
+      checkHandIn(this, agent, reportPath, host),
     edit: (session: string, agent: string, edit: PlanEdit) =>
       this.write(() => editPlan(this, session, agent, edit)),
     update: (agent: Agent) => planUpdate(this, agent),

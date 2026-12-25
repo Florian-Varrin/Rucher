@@ -17,6 +17,7 @@ export * from './agents/mission.ts';
 export * from './references.ts';
 export * from './spec-map.ts';
 export * from './status/symbols.ts';
+export * from './agents/plan-steps.ts';
 export * from './agents/wake.ts';
 export * from './agents/pending.ts';
 export * from './agents/reply.ts';

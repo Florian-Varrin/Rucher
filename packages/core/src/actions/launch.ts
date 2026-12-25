@@ -25,6 +25,7 @@ import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
+import type { StepRunHost } from '../step-run.ts';
 import {
   type LaunchPreset,
   launchPreset,
@@ -75,6 +76,8 @@ export interface CreateAgentInput {
   noFork?: { reason: string; asked?: AgentMode | undefined } | undefined;
   // The models the harness offers, to tell an alias from another model.
   models?: readonly ModelInfo[] | undefined;
+  // Why the session cannot fork, whatever the mode asked here: a plan approved by this launch.
+  forkUnavailable?: string | null | undefined;
   from?: string | undefined;
   workflowRun?: number | undefined;
   // The steps after `kind`, an inline workflow.
@@ -384,7 +387,7 @@ function createAgent(
     input.attachments,
     runStart,
   );
-  approveSources(carnet, session, agent);
+  approveSources(carnet, session, agent, stepHost(input));
   if (workspace) {
     for (const folder of [reportsDirectory(workspace), notesDirectory(workspace)]) {
       mkdir(folder, { recursive: true });
@@ -404,8 +407,16 @@ function createAgent(
   };
 }
 
+function stepHost({
+  models,
+  efforts,
+  forkUnavailable,
+}: Pick<CreateAgentInput, 'models' | 'efforts' | 'forkUnavailable'>): StepRunHost {
+  return { models, efforts: efforts as StepRunHost['efforts'], forkUnavailable };
+}
+
 // Work on a plan approves it; reading it does not.
-function approveSources(carnet: Carnet, session: string, agent: Agent): void {
+function approveSources(carnet: Carnet, session: string, agent: Agent, host: StepRunHost): void {
   if (agentAccess(agent) !== 'isolated') return;
   const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
   const sources = (agent.attachments ?? []).flatMap((attachment) =>
@@ -413,7 +424,7 @@ function approveSources(carnet: Carnet, session: string, agent: Agent): void {
       ? (carnet.agents.byId(attachment.agent) ?? [])
       : [],
   );
-  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source);
+  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source, host);
 }
 
 export type PromoteInput = Omit<
@@ -430,6 +441,7 @@ export type PromoteInput = Omit<
   // The efforts a model takes, when the harness lists them.
   efforts?: CreateAgentInput['efforts'];
   models?: CreateAgentInput['models'];
+  forkUnavailable?: CreateAgentInput['forkUnavailable'];
 };
 
 export interface PromoteResult {
@@ -674,7 +686,7 @@ function promoteAgent(
     ...choice.sources,
     effort: passed ? choice.sources.effort : current.effort ? "the agent's" : null,
   };
-  if (agentAccess(agent) === 'isolated') approvePlan(carnet, current);
+  if (agentAccess(agent) === 'isolated') approvePlan(carnet, current, stepHost(input));
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
   const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
@@ -782,6 +794,7 @@ function promoteAsNew(
       deliver: input.deliver,
       efforts: input.efforts,
       models: input.models,
+      forkUnavailable: input.forkUnavailable,
       attachments,
       origin: { kind: current.kind, agent: current.name },
     },

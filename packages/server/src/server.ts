@@ -880,6 +880,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         kind: params.kind,
         preset: params.preset,
         models,
+        forkUnavailable,
         noFork:
           forkUnavailable !== null && mode !== 'cold'
             ? { reason: forkUnavailable, asked: mode }
@@ -925,6 +926,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
+        forkUnavailable: runners.forkUnavailable(session),
         kind: params.kind,
         isolated: params.isolated,
         baseCommit: params.baseCommit,
@@ -1174,11 +1176,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'apply.status': (params: MethodParams<'apply.status'>) => ({
       repos: runners.resolve(params.session).carnet.applies.status(),
     }),
-    'plan.show': (params: MethodParams<'plan.show'>) => {
+    'plan.show': async (params: MethodParams<'plan.show'>) => {
+      await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
-      return carnet.plans.show(session.id, params.agent, params.version);
+      return carnet.plans.show(
+        session.id,
+        params.agent,
+        params.version,
+        runners.launchHost(session),
+      );
     },
-    'plan.save': (params: MethodParams<'plan.save'>, connection) => {
+    'plan.save': async (params: MethodParams<'plan.save'>, connection) => {
+      await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
       const before = carnet.plans.latest(carnet.agents.require(session.id, params.agent).id)?.n;
       const { version } = carnet.plans.edit(session.id, params.agent, {
@@ -1193,7 +1202,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
       }
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { version };
+      const { problems, warnings } = carnet.plans.check(
+        session.id,
+        params.content,
+        runners.launchHost(session),
+      );
+      return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
     },
     'pending.list': (params: { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);

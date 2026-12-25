@@ -28,6 +28,7 @@ import {
 } from '../kinds.ts';
 import {
   injectText,
+  planStepsText,
   planUnreadMessage,
   promoteResultText,
   renderReportSummary,
@@ -196,7 +197,7 @@ const agentStart = defineTool({
       .optional()
       .describe('Read-only kinds: writable folder under sandboxes/, removed at close'),
   }),
-  run: (carnet, sessionId, args) => ({
+  run: (carnet, sessionId, args, _currentId, runtime) => ({
     text: createAgentText(
       carnet,
       sessionId,
@@ -204,6 +205,7 @@ const agentStart = defineTool({
         ...launchInput(args),
         isolated: args.isolated,
         sandbox: args.sandbox,
+        forkUnavailable: runtime?.forkUnavailable?.(sessionId),
       }),
     ),
   }),
@@ -238,6 +240,7 @@ const agentCreate = defineTool({
       repo: args.repo,
       sandbox: args.sandbox,
       preset: args.preset,
+      forkUnavailable: runtime?.forkUnavailable?.(sessionId),
       models: runtime?.models?.(),
       ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
     });
@@ -396,7 +399,10 @@ const planSave = defineTool({
         author: 'session',
         atWork: (agent) => runtime?.atWork?.(agent) ?? false,
       });
-      return { text: `${args.name}: plan saved as version ${version}` };
+      const checked = carnet.plans.check(sessionId, args.content, launchHost(sessionId, runtime));
+      const saved = `${args.name}: plan saved as version ${version}`;
+      const notes = planStepsText(checked);
+      return { text: notes ? `${saved}\n${notes}` : saved };
     } catch (error) {
       if (!(error instanceof RucherError) || error.code !== 'PLAN_CHANGED') throw error;
       const content = String(error.data?.['content']);
@@ -514,7 +520,7 @@ const agentDone = defineTool({
         'Your environment stops you (service down, missing dependency, tool failing): end here instead of working around it',
       ),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const { agent, ignored, unread } = carnet.agents.finishWith(sessionId, args.name, {
       reportPath: args.report_path,
       questions: args.questions,
@@ -530,7 +536,13 @@ const agentDone = defineTool({
       agent.status === 'running'
         ? `${outcome} once you stop; reply now with one line that carries no results`
         : outcome;
-    return { text: ignored ? `${text}\n${ignored}` : text };
+    const checked = carnet.plans.checkHandIn(
+      agent,
+      args.report_path,
+      launchHost(sessionId, runtime),
+    );
+    const notes = checked && planStepsText(checked);
+    return { text: [text, ignored, notes].filter(Boolean).join('\n') };
   },
 });
 
@@ -720,6 +732,7 @@ function promoteOutput(
     target: args.target,
     deliver: deliverInput(args.deliver),
     repo: args.repo,
+    forkUnavailable: runtime?.forkUnavailable?.(sessionId),
     models: runtime?.models?.(),
     ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
   });

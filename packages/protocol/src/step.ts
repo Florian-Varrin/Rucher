@@ -50,8 +50,12 @@ const StepRunSchema = z.unknown().transform((value, context): RunPair => {
     value,
   );
   if (parsed.success) return parsed.data;
-  for (const { message, path } of parsed.error.issues) {
-    context.addIssue({ code: 'custom', message, path });
+  for (const issue of parsed.error.issues) {
+    if (issue.code === 'unrecognized_keys') {
+      for (const key of issue.keys) {
+        context.addIssue({ code: 'custom', message: 'is not a field', path: [...issue.path, key] });
+      }
+    } else context.addIssue({ code: 'custom', message: issue.message, path: issue.path });
   }
   return z.NEVER;
 });
@@ -106,8 +110,43 @@ export const StepProblemSchema = z.object({
   step: z.string().nullable(),
   field: z.string(),
   message: z.string(),
+  // In the plan's text, from 1.
+  line: z.number().int().positive().optional(),
+  // What to write instead.
+  fix: z.string().optional(),
 });
 export type StepProblem = z.infer<typeof StepProblemSchema>;
+
+function readFields(shape: z.ZodRawShape, value: unknown): Record<string, unknown> {
+  const read: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(shape)) {
+    const parsed = z.safeParse(schema, (value as Record<string, unknown> | null)?.[key]);
+    if (parsed.success && parsed.data !== undefined) read[key] = parsed.data;
+  }
+  return read;
+}
+
+/** What is right of a refused step: `loop` and `run` field by field, `deps` item by item. */
+export function readableStepFields(value: unknown): Partial<Step> {
+  const read = readFields(stepShape, value);
+  if (read['loop'] === undefined) {
+    const loop = readFields(loopShape, (value as { loop?: unknown } | null)?.loop);
+    if (Object.keys(loop).length > 0) read['loop'] = loop;
+  }
+  const { run, deps } = (value ?? {}) as { run?: unknown; deps?: unknown };
+  if (read['run'] === undefined && typeof run === 'object' && run !== null) {
+    const fields = Object.entries(run).map(
+      ([key, one]) => StepRunSchema.safeParse({ [key]: one }).data ?? {},
+    );
+    const right = Object.assign({}, ...fields) as RunPair;
+    if (Object.keys(right).length > 0) read['run'] = right;
+  }
+  if (read['deps'] === undefined && Array.isArray(deps)) {
+    const right = deps.filter((id): id is string => stepId.safeParse(id).success);
+    if (right.length > 0) read['deps'] = [...new Set(right)];
+  }
+  return read as Partial<Step>;
+}
 
 /** Each step on its own, plus unique ids; how steps refer to each other is not checked. */
 export function readSteps(values: readonly unknown[]): {

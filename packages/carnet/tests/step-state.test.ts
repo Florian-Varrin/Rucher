@@ -173,7 +173,7 @@ test('a refused step says which field and why', () => {
     );
   expect(problems({ brief: { goal: 'g', done: 'd' } })).toEqual(['brief.why: is required']);
   expect(problems({ agents: 2 })).toEqual(['agents: is not a field']);
-  expect(problems({ run: { modl: 'opus' } })).toEqual(['run: Unrecognized key: "modl"']);
+  expect(problems({ run: { modl: 'opus' } })).toEqual(['run.modl: is not a field']);
   expect(problems({ run: 'codex/x' })).toEqual([
     'run: run uses a harness: claude-code or grok-build, not codex',
   ]);

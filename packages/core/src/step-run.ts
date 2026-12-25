@@ -61,7 +61,8 @@ export function chooseStepRun(
     return { issues: [failed('definition', field, source, error)] };
   }
   try {
-    const wanted = step.mode ?? preset?.mode ?? kindDef.mode;
+    // A step starts cold on its brief, when its kind has an agent for that.
+    const wanted = step.mode ?? preset?.mode ?? (kindDef.root ? 'cold' : kindDef.mode);
     const mode = wanted === 'fork' && host.forkUnavailable ? 'cold' : wanted;
     const context = step.continue === undefined ? mode : 'promote';
     const main = carnet.sessions.require(session);

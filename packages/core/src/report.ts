@@ -68,6 +68,20 @@ export function extractSection(markdown: string, names: readonly string[]): stri
     .trim();
 }
 
+/** The report with every line outside these sections left empty, so its lines keep their number. */
+export function onlySections(markdown: string, sections: readonly (readonly string[])[]): string {
+  const lines = markdown.split('\n');
+  const ranges = sections.flatMap((names) => {
+    const range = sectionRange(lines, names);
+    return range ? [range] : [];
+  });
+  return lines
+    .map((line, index) =>
+      ranges.some(([start, end]) => index >= start && index < end) ? line : '',
+    )
+    .join('\n');
+}
+
 /** The report without these sections, with `replacement` where the first of them was. */
 export function replaceSections(
   markdown: string,

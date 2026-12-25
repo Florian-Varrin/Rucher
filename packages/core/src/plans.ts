@@ -1,12 +1,14 @@
 import { type Agent, deliverablesOf, type PlanAuthor, type PlanVersion } from '@rucher/carnet';
 import { type MethodResult, RucherError } from '@rucher/protocol';
-import { planEditedMessage } from '@rucher/render';
+import { planEditedMessage, planRefusedMessage } from '@rucher/render';
 import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
-import { planSteps } from './plan-steps.ts';
-import { extractSection, readReport, replaceSections } from './report.ts';
+import { checkPlan } from './plan-check.ts';
+import type { PlanSteps } from './plan-steps.ts';
+import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
+import type { StepRunHost } from './step-run.ts';
 
 const reportPlan = (agent: Agent) => {
   if (!deliverablesOf(agent).includes('plan')) return undefined;
@@ -35,6 +37,28 @@ export function handInPlan(carnet: Carnet, agent: Agent): void {
   const versions = carnet.plans.versions(agent.id);
   if (!changed(content, versions)) return;
   carnet.plans.save(agent.id, 'agent', content, versions.at(-1)?.n ?? 0);
+}
+
+/**
+ * The check of the steps just handed in, by the lines of the report its agent edits; by those of the
+ * saved plan, named, when the report no longer holds it.
+ */
+export function checkHandIn(
+  carnet: Carnet,
+  agent: Agent,
+  reportPath: string,
+  host: StepRunHost,
+): (PlanSteps & { savedVersion?: number }) | undefined {
+  if (!deliverablesOf(agent).includes('plan')) return undefined;
+  const latest = carnet.plans.latest(agent.id);
+  if (!latest) return undefined;
+  const report = readReport(reportPath);
+  const written = report === undefined ? undefined : planContent(report);
+  if (written !== undefined && same(written, latest)) {
+    const sections = onlySections(report!, [['understanding'], PLAN_SECTIONS]);
+    return checkPlan(carnet, agent.session, sections, host);
+  }
+  return { ...checkPlan(carnet, agent.session, latest.content, host), savedVersion: latest.n };
 }
 
 /** The edit a hand-in would cover without its agent having read it. */
@@ -74,8 +98,19 @@ function firstVersion(carnet: Carnet, agent: Agent): PlanVersion | undefined {
   return content === undefined ? undefined : carnet.plans.save(agent.id, 'agent', content, 0);
 }
 
-export function approvePlan(carnet: Carnet, agent: Agent): void {
-  if (firstVersion(carnet, agent)) carnet.plans.freeze(agent.id);
+/** Freezes a plan, refused while its steps have an error; one already approved stays so. */
+export function approvePlan(carnet: Carnet, agent: Agent, host: StepRunHost): void {
+  const latest = carnet.plans.latest(agent.id);
+  const content = latest?.content ?? reportPlan(agent);
+  if (content === undefined) return;
+  if (!latest?.frozenAt) {
+    const { problems } = checkPlan(carnet, agent.session, content, host);
+    if (problems) {
+      throw new RucherError('INVALID_INPUT', planRefusedMessage(agent.name, problems));
+    }
+  }
+  firstVersion(carnet, agent);
+  carnet.plans.freeze(agent.id);
 }
 
 /** An agent's report with its plan read from the latest version, which may have been edited. */
@@ -107,6 +142,7 @@ export function showPlan(
   session: string,
   name: string,
   wanted?: number,
+  host?: StepRunHost,
 ): MethodResult<'plan.show'> {
   const agent = carnet.agents.require(session, name);
   const versions = carnet.plans.versions(agent.id);
@@ -123,7 +159,7 @@ export function showPlan(
     content,
     frozen: !!shown?.frozenAt,
     versions: versions.map(({ n, author, createdAt }) => ({ n, author, at: createdAt })),
-    ...planSteps(content),
+    ...checkPlan(carnet, session, content, host),
   };
 }
 

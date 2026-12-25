@@ -417,6 +417,8 @@ export const PlanShowResultSchema = z.object({
   // The `steps` block of this content, none started; `problems` instead when one is refused.
   steps: z.array(JobStepViewSchema).optional(),
   problems: z.array(StepProblemSchema).optional(),
+  // What could not be checked or will be set aside: blocks nothing.
+  warnings: z.array(StepProblemSchema).optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({
@@ -426,7 +428,12 @@ export const PlanSaveParamsSchema = z.object({
   // The version the content was edited from.
   base: planVersion,
 });
-export const PlanSaveResultSchema = z.object({ version: planVersion });
+export const PlanSaveResultSchema = z.object({
+  version: planVersion,
+  // Of the saved content, as in `plan.show`.
+  problems: z.array(StepProblemSchema).optional(),
+  warnings: z.array(StepProblemSchema).optional(),
+});
 
 export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });
 

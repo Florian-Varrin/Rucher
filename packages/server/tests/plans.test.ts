@@ -464,3 +464,20 @@ test('a saved version reaches clients, from a client or from the session', async
   const { summary } = await client.request('agent.report', { session: id, agent: 'ttl' });
   expect(summary?.document).toContain('1. add a ttl');
 });
+
+test('plan.save and plan.show give the errors of a steps block with their line', async () => {
+  const { planned, saveWhenIdle, show, save } = await boot();
+  await planned();
+  await saveWhenIdle(EDITED, 1);
+  const content = [
+    '## Plan',
+    '',
+    '```yaml',
+    'steps:',
+    '  - { id: s1, title: t, kind: implement, deps: [s9], brief: { goal: g, why: w, done: d } }',
+    '```',
+  ].join('\n');
+  const problem = { step: 's1', field: 'deps.0', line: 5 };
+  expect(await save(content, 2)).toMatchObject({ version: 3, problems: [problem] });
+  expect(await show()).toMatchObject({ content, problems: [problem] });
+});

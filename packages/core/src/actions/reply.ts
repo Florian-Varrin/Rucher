@@ -534,6 +534,7 @@ function proposalReply(call: Call): Done {
     cold: cold || undefined,
     fork: !cold && fields!.mode === 'fork' ? true : undefined,
     models: host.models,
+    forkUnavailable: host.forkUnavailable,
     noFork:
       host.forkUnavailable !== null && fields!.mode !== 'cold'
         ? { reason: host.forkUnavailable, asked: fields!.mode }

@@ -176,6 +176,7 @@ function promoteOutcome(
     kind,
     efforts: host.efforts,
     models: host.models,
+    forkUnavailable: host.forkUnavailable,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),

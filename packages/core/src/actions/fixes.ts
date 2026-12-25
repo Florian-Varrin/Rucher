@@ -91,6 +91,8 @@ function launchOne(
       cold: cold || undefined,
       fork: !cold || undefined,
       mission,
+      models: host.models,
+      forkUnavailable: host.forkUnavailable,
     });
     return {
       launched: created.agent.name,
