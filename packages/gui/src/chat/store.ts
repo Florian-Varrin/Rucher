@@ -43,7 +43,7 @@ import {
   answeredPermission,
   askedPermission,
 } from './thread.ts';
-import { createUnsent, type Field, type Unsent } from './unsent.ts';
+import { createUnsent, type Field, keepAsDrafts, type Unsent } from './unsent.ts';
 
 // The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
 export const HISTORY_CHUNK = 100;
@@ -100,6 +100,8 @@ export interface Chat {
   // What is being written, one per conversation: `field` is the shown one.
   field: Field;
   unsent: Unsent;
+  // Saves what is written and not sent, before the app restarts.
+  saveUnsent(): Promise<boolean>;
   // By message id; one not found stays until the next send from its conversation.
   checks: Record<string, Check>;
   // One still being checked stays.
@@ -502,6 +504,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     drafts,
     field: unsent.field,
     unsent,
+    saveUnsent: () => keepAsDrafts(unsent, drafts),
     checks,
     keepUnsent,
     unlaunched,

@@ -8,7 +8,14 @@ import {
   sendNotification,
 } from '@tauri-apps/plugin-notification';
 import type { Transport } from '@rucher/protocol';
-import type { CliVersion, NativeImage, Notification, OpenTarget, Platform } from './platform.ts';
+import type {
+  CliVersion,
+  NativeImage,
+  Notification,
+  OpenTarget,
+  Platform,
+  UpdateOutput,
+} from './platform.ts';
 
 type RelayEvent = { kind: 'line'; line: string } | { kind: 'close'; error?: string | null };
 
@@ -131,6 +138,15 @@ export function tauriPlatform(): Platform {
     version: () => getVersion(),
     async cliVersion() {
       return JSON.parse(await invoke<string>('rucher_cli_version')) as CliVersion;
+    },
+    update: {
+      check: () => invoke<UpdateOutput>('rucher_update_check'),
+      start: (yes) => invoke<void>('rucher_update_start', { yes }),
+      status: () => invoke<UpdateOutput | null>('rucher_update_status'),
+      cancel: () => invoke<void>('rucher_update_cancel'),
+      release: () => invoke<void>('rucher_update_release'),
+      dismiss: () => invoke<void>('rucher_update_dismiss'),
+      restartApp: () => invoke<void>('rucher_restart_app'),
     },
     notify(notification) {
       void notify(notification);

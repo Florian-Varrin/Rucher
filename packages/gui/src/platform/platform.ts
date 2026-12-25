@@ -24,6 +24,35 @@ export interface NativeImage {
   bytes: number;
 }
 
+export interface UpdateOutput {
+  running: boolean;
+  // The JSON lines `rucher update` printed so far, and its stderr.
+  output: string;
+  errors: string;
+  cancelled?: boolean;
+  // The app was told to no longer wait for it.
+  released?: boolean;
+  // Seconds since it last said something.
+  silent?: number;
+  // The process of a running one.
+  pid?: number | null;
+}
+
+// `rucher update` run by the host, apart from the app: it goes on when the app closes.
+export interface Updater {
+  check(): Promise<UpdateOutput>;
+  // `yes`: the human agreed to stop what is at work.
+  start(yes: boolean): Promise<void>;
+  // Null when no update was started, or its end was dismissed.
+  status(): Promise<UpdateOutput | null>;
+  // Interrupts it; does nothing once an install or the server start has begun.
+  cancel(): Promise<void>;
+  // Lets the app connect and start a server while it goes on.
+  release(): Promise<void>;
+  dismiss(): Promise<void>;
+  restartApp(): Promise<void>;
+}
+
 // What the GUI asks of its host. `tauri` runs in the desktop shell; `web` in a plain browser,
 // where native gestures do nothing or fall back to what the browser offers.
 export interface Platform {
@@ -33,6 +62,7 @@ export interface Platform {
   // The app's own version, and what the installed CLI says of itself; the web host has neither.
   version?(): Promise<string | null>;
   cliVersion?(): Promise<CliVersion>;
+  readonly update?: Updater;
   notify(notification: Notification): void;
   setTitle?(title: string): void;
   // The app is opened on a session or an agent: a notification click, or a second launch.

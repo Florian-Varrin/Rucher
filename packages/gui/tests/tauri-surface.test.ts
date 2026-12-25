@@ -8,6 +8,13 @@ const read = (path: string) => readFileSync(new URL(path, shell), 'utf8');
 const COMMANDS = [
   'rucher_start_server',
   'rucher_cli_version',
+  'rucher_update_check',
+  'rucher_update_start',
+  'rucher_update_status',
+  'rucher_update_cancel',
+  'rucher_update_release',
+  'rucher_update_dismiss',
+  'rucher_restart_app',
   'rucher_connect',
   'rucher_send',
   'rucher_close',

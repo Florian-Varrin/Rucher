@@ -364,7 +364,7 @@ onUnmounted(() => {
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
-    <VersionGate :desk="desk" />
+    <VersionGate :desk="desk" :save-unsent="chat.saveUnsent" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}

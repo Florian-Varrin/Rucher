@@ -18,6 +18,7 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import { createUpdates, type Updates, type UpdateView } from './update.ts';
 
 export type Snapshot = MethodResult<'state.snapshot'>;
 
@@ -33,8 +34,6 @@ export type VersionGate =
   | { kind: 'restart'; server: string; agents: number | null; declined: boolean }
   | { kind: 'cli'; cli: string; app: string }
   | { kind: 'app'; server: string; app: string };
-
-export const CLI_UPDATE_COMMAND = 'npm i -g @rucher/cli@beta';
 
 export interface DeskState {
   // reconnecting: the connection was lost and is retried; closed: stopped by the client.
@@ -65,6 +64,9 @@ export interface DeskState {
   // The server's data folder, when it is not the real one.
   testData: { folder: string; notice: string } | null;
   gate: VersionGate | null;
+  update: UpdateView | null;
+  // An update this app does not follow keeps the server down.
+  beingUpdated: boolean;
 }
 
 const SELECTED_KEY = 'rucher.gui.session';
@@ -107,6 +109,7 @@ export interface Desk {
   // Stops the older server and starts the installed one again, once the human agreed.
   restartServer(): Promise<void>;
   declineRestart(): void;
+  readonly updates: Updates;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
 }
@@ -156,6 +159,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     warning: null,
     testData: null,
     gate: null,
+    update: null,
+    beingUpdated: false,
   });
   const changeListeners = new Set<(changes: ChangeData[]) => void>();
   let client: Client | undefined;
@@ -287,8 +292,21 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  const updates = createUpdates(platform, state, () => {
+    if (stopped || client || !retry) return;
+    clearTimeout(retry);
+    delay = RECONNECT_MIN_MS;
+    void connect();
+  });
+
   async function connect(): Promise<void> {
     retry = undefined;
+    // Connecting would start a server in the middle of the install.
+    if (platform.update && (await updates.waiting())) {
+      schedule();
+      return;
+    }
+    if (stopped) return;
     const since = state.snapshot?.seq;
     state.connection = since === undefined ? 'connecting' : 'reconnecting';
     let current: Client | undefined;
@@ -320,6 +338,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       state.connection = 'open';
       state.error = null;
       state.gate = null;
+      state.beingUpdated = false;
+      updates.forgetOffer();
       restarted = false;
       delay = RECONNECT_MIN_MS;
       heartbeat ??= setInterval(() => void beat(), HEARTBEAT_MS);
@@ -327,6 +347,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (current && client === current) client = undefined;
       current?.close();
       const mismatch = protocolMismatch(error);
+      // The CLI's words when it refuses to start a server during an update.
+      state.beingUpdated =
+        !mismatch && (error as Error).message.includes('Rucher is being updated');
+      if (state.beingUpdated) {
+        state.error = null;
+        schedule();
+        return;
+      }
       if (mismatch) {
         await gateMismatch(mismatch);
         return;
@@ -373,8 +401,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   // The app can stay open for days, so it must notice an updated CLI by itself.
   function gateCli(cli: string, app: string, seen: string | undefined): void {
     state.gate = { kind: 'cli', cli, app };
+    void updates.look();
     if (!platform.cliVersion) return;
     const recheck = async (): Promise<void> => {
+      retry = undefined;
       const installed = await platform.cliVersion!().catch(() => null);
       if (stopped) return;
       if (!installed || installed.version === seen) {
@@ -516,9 +546,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         state.opening = target;
         this.select({ session: target.session, agent: null });
       });
+      await updates.resume();
       await connect();
     },
     stop() {
+      updates.stop();
       stopped = true;
       unsubscribeOpen?.();
       unsubscribeOpen = undefined;
@@ -603,6 +635,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await refresh();
     },
     restartServer,
+    updates,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },
