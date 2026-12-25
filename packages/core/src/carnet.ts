@@ -84,6 +84,7 @@ import {
   staleSpecDescriptions,
   staleSpecReads,
 } from './specs.ts';
+import { specMap } from './spec-map.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
@@ -1194,7 +1195,9 @@ export class Carnet {
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
-    return this.write(() => receiveBrief(this, this.ctx, session, name));
+    const specs = specMap(this, session, name);
+    const brief = this.write(() => receiveBrief(this, this.ctx, session, name));
+    return specs ? { ...brief, specs } : brief;
   }
 
   // What the agent was given, without marking the brief received.

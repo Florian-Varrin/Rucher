@@ -57,6 +57,7 @@ export function renderBrief(brief: Brief, resources?: string): string {
   if (brief.notesPath) lines.push('## Notes', '', notesRule(brief.notesPath), '');
   if (brief.loop) lines.push('## Loop', '', loopRule(brief.loop.target), '');
   if (resources) lines.push('## Resources', '', resources, '');
+  if (brief.specs) lines.push('## Specs', '', brief.specs, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
     lines.push('## Documents to read', '', ...references.flatMap(partLines), '');

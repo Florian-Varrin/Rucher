@@ -58,6 +58,7 @@ Research gathers information (how something works, why, what exists), even when 
 | Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
 | Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
 | Agent      | `agent_brief`                          | first, when its prompt says so (every cold agent): its mission, the documents to read and what the main attached                  |
+| Agent      | `spec_read`                            | to read one entry or section of an attached spec, from the map in its brief                                                       |
 | Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
 
 <!-- skill:skip end -->

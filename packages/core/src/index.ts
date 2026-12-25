@@ -51,6 +51,7 @@ export {
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export { compactionReminder, contextWarning } from './notes.ts';
+export { hasSpecs } from './spec-map.ts';
 export {
   contextSettings,
   pastCompactAbove,

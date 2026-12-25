@@ -96,10 +96,7 @@ function defineTool<Schema extends z.ZodObject>(
   return definition;
 }
 
-const session = z
-  .string()
-  .optional()
-  .describe('Another session to read (name or id prefix); omit for this one');
+const session = z.string().optional().describe('Other session to read: name or id prefix');
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
 
@@ -124,7 +121,7 @@ const launchFields = {
     .min(1)
     .optional()
     .describe('A kind (research, plan, implement, review, free…) or a workflow'),
-  from: z.string().min(1).optional().describe('--from: workflow step to start at'),
+  from: z.string().min(1).optional().describe('Workflow step to start at'),
   workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
   then: z.array(ChainStepSchema).optional().describe('With a kind: the next steps, fixed now'),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
@@ -132,7 +129,7 @@ const launchFields = {
     .union([z.number().int(), z.string().min(1)])
     .optional()
     .describe(
-      "An open job's number or name, or a new 2-4 word name; default: the followed agent's job, else its own",
+      "Open job's number or name, or new 2-4 word name; default: the followed agent's, else its own",
     ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe("--cold; default: the kind's"),
@@ -144,7 +141,7 @@ const launchFields = {
     .string()
     .optional()
     .describe(
-      'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+      'Few lines: goal, what was settled, what to return. Required when cold; sources in attachments',
     ),
   attachments: z
     .array(attachmentInput)
@@ -265,7 +262,7 @@ const proposalSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+      'Few lines: goal, what was settled, what to return. Required when cold; sources in attachments',
     ),
   attachments: launchFields.attachments,
   deliver,
@@ -418,12 +415,12 @@ const agentUpdate = defineTool({
     name: agentName,
     status: z.enum(OPEN_AGENT_STATUSES).describe('Next action; running while the fork works'),
     note: z.string().optional().describe('Under 60 characters, no paths, no backticks'),
-    report_path: z.string().optional().describe('New absolute path of the report, when it moved'),
+    report_path: z.string().optional().describe('New absolute path of a moved report'),
     blocked_on: z
       .string()
       .nullable()
       .optional()
-      .describe('Open agent it waits on until that one closes; null clears'),
+      .describe('Open agent waited on until it closes; null clears'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const agent = carnet.agents.update(sessionId, args.name, {
@@ -633,8 +630,8 @@ const agentInject = defineTool({
     "Main only, when asked. A report section for your context ('For the main', a plan's outline); the agent stays open.",
   schema: z.object({
     name: agentName,
-    section: z.string().optional().describe('Heading to extract instead of the default'),
-    full: z.boolean().optional().describe('The whole report, only when the human asks'),
+    section: z.string().optional().describe('Another heading to extract'),
+    full: z.boolean().optional().describe('Whole report, only when asked'),
     echo: z.boolean().optional().describe('false: confirm only, agent_report showed it'),
     session,
   }),
@@ -755,7 +752,7 @@ const reviewFindings = defineTool({
     "Main only. A review's open findings with routes (the reviewer's when given): to decide (deferred last), then to route; the last line names the next pass.",
   schema: z.object({
     name: agentName,
-    all: z.boolean().optional().describe('Also the findings already decided'),
+    all: z.boolean().optional().describe('Also decided ones'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
@@ -783,11 +780,7 @@ const reviewDecide = defineTool({
           n: z.number().int().min(1),
           decision: z.enum([...FINDING_DECISIONS, DISCUSS]),
           reason: z.string().optional(),
-          agent: z
-            .string()
-            .min(1)
-            .optional()
-            .describe('Spawned only: the name of the agent planned for it'),
+          agent: z.string().min(1).optional().describe('Spawned only: name of its planned agent'),
           kind: z.string().min(1).optional().describe('Spawned only: its kind'),
         }),
       )
@@ -795,7 +788,7 @@ const reviewDecide = defineTool({
     override: z
       .boolean()
       .optional()
-      .describe('Only to correct a mistake: re-decide findings already decided'),
+      .describe('Only to correct a mistake: re-decide decided findings'),
   }),
   run: (carnet, sessionId, args) => {
     const result = carnet.findings.decideAndClose(
@@ -847,6 +840,32 @@ const refList = defineTool({
   },
 });
 
+const specRead = defineTool({
+  name: 'spec_read',
+  act: said('read a spec', 'reading a spec', 'read {n} spec pieces'),
+  // It notes what was read.
+  access: 'write',
+  caller: 'any',
+  description: 'Read one entry of an attached spec, or one section.',
+  schema: z.object({
+    ref: z.string().min(1).describe('id, or id#start of a section title'),
+    agent: agentName.optional().describe('Your agent name'),
+    folder: z.string().optional().describe('When several hold the id'),
+    index: z.string().optional(),
+  }),
+  run: (carnet, sessionId, args) => {
+    const piece = carnet.specs.piece(sessionId, args.ref, args);
+    const { entry, section, revision, lines, file, text } = piece;
+    const head = [
+      args.ref,
+      revision !== null && `revision ${revision}`,
+      entry.status,
+      section === null ? file : `${file} lines ${lines!.from}-${lines!.to}`,
+    ];
+    return { text: `${head.filter(Boolean).join(' · ')}\n\n${text}` };
+  },
+});
+
 const queueReorder = defineTool({
   name: 'queue_reorder',
   act: said('reordered the queue', 'reordering the queue'),
@@ -891,15 +910,15 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (workflow loop round: hands its deliverable back to the agent before it; note = your additions), later (waiting agent to the end of the queue), later_after (off until `after` hands in or closes, then first).",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (loop round: hands its deliverable back to the agent before; note = additions), later (to the end of the queue), later_after (off until `after` hands in or closes, then first).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
     commit: z.string().optional().describe('Commit sha'),
     link: z.string().optional(),
     note: z.string().optional().describe('Journal note; the reason for dropped'),
-    next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Next status override, e.g. running'),
-    after: agentName.optional().describe('The running or blocked agent a later_after waits on'),
+    next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Override the next status'),
+    after: agentName.optional().describe('Running or blocked agent later_after waits on'),
   }),
   run: (carnet, sessionId, args) => {
     const result = carnet.agents.step(sessionId, args);
@@ -946,15 +965,14 @@ const logEvent = defineTool({
   },
 });
 
-const sessionName = z.string().trim().min(1).describe('Short session name, used by rucher resume');
+const sessionName = z.string().trim().min(1).describe('Short session name');
 
 const sessionNew = defineTool({
   name: 'session_new',
   act: on('named the session', 'naming the session', '', 'named the session {n} times'),
   access: 'write',
   caller: 'main',
-  description:
-    'When the human names the session: makes it active and resumable with rucher resume <name>.',
+  description: 'When the human names the session: makes it active, resumable by name.',
   schema: z.object({
     name: sessionName,
     purpose: z.string().optional().describe('One line: what this session is for'),
@@ -1004,7 +1022,7 @@ const sessionDrop = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only, when asked. Archive an idle session (this one included), close its open agents and clean the worktrees of shipped agents. Refused while the session is not idle.',
+    'Main only, when asked. Archive an idle session (this one included), close its open agents and clean the worktrees of shipped agents.',
   schema: z.object({
     name: z.string().trim().min(1).describe('Session name, id or id prefix'),
   }),
@@ -1045,7 +1063,7 @@ const logRead = defineTool({
   caller: 'any',
   description: 'Last journal events, oldest first.',
   schema: z.object({
-    limit: z.number().int().min(1).max(200).optional().describe('Number of events, default 20'),
+    limit: z.number().int().min(1).max(200).optional().describe('Default 20'),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -1269,6 +1287,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   reviewDecide,
   agentBrief,
   refList,
+  specRead,
   queueReorder,
   tableSet,
   tableClear,

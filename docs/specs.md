@@ -2,7 +2,7 @@
 
 A spec is a folder of files in any format. An index next to them, `rucher-index.yaml`, lists what each one holds, so that a reader can open one file or one section instead of all of them. Rucher reads the index and never writes into a spec file.
 
-Folders are attached, checked and compared with [`rucher spec`](#commands). No agent is given them yet: there is no tool to read an entry.
+Folders are attached, checked and compared with [`rucher spec`](#commands). Agents and the session are given a map of them and read them with `spec_read`.
 
 ```yaml
 # specs/rucher-index.yaml
@@ -77,6 +77,21 @@ A path is absolute or starts with `~`. The index is a file at the root of the fo
 - A file is read only when it really is in its folder: a link or `..` leading out is refused.
 
 Rucher never writes in a spec folder.
+
+## The map
+
+Instead of the files, a reader is given one line per entry (id, type, status, description, path, `depends`) and per listed section, folder by folder:
+
+- the session's own, when its conversation starts, resumes or is compacted: the workspace's and the session's folders;
+- an agent, in its brief: those, then its own.
+
+A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out, then entries, from the first folders on; each folder says what it lost and which index to read. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
+
+A folder attached or detached later shows in the next map. After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
+
+## `spec_read`
+
+The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id). The answer is headed by the revision, the status, the file and, for a section, its lines.
 
 ## What changed
 

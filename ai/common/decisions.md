@@ -182,6 +182,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **An id held by two spec folders is refused, not resolved by level** (`readSpecPiece`, `core/src/specs.ts`): folders add up, none overrides another, and a silent choice would give an agent the wrong spec.
 - **A missing index is written by an ordinary agent the user asks for** (`core/src/spec-request.ts`): `rucher spec import` only prints the request, a cold `implement` without a worktree, so there is no new kind, no server method and no automatic run. No worktree because a spec folder may be outside every repo or untracked; a `free` agent without one is read-only.
 - **A description is outdated once its file changed after it was written** (`staleSpecDescriptions`, `core/src/specs.ts`): `rucher spec regen` picks such entries by default. It is measured over the states kept, not against the last one, so a later edit of another file does not forget it; an entry whose description is still right stays listed until the description changes.
+- **The spec map goes in the brief and the session context, not the system prompt** (`core/src/spec-map.ts`): specs say what to do, not how to work, and an agent is told to read its brief again after a compaction, also one that otherwise rereads only its notes. It is capped, and what the cap leaves out is named with the index to read, so no map passes for the whole spec.
 - **An entry without an id takes its path without extension**, not its file name: two folders may hold the same file name, and an id is what briefs keep.
 
 ## GUI

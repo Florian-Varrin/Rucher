@@ -55,6 +55,8 @@ export interface Brief {
   // The way of working of the preset it was launched with, as it was then.
   preset?: { name: string; text: string } | undefined;
   contract?: string | undefined;
+  // The map of the specs attached for it.
+  specs?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
   // A promoted agent of a server session is told it in a message only.

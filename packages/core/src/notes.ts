@@ -62,13 +62,18 @@ export function promotedReport(
 }
 
 /** What an agent whose context was compacted rereads before going on. */
-export function compactionReminder(workspace: RunDirectoryOwner | null, agent: Agent): string {
+export function compactionReminder(
+  workspace: RunDirectoryOwner | null,
+  agent: Agent,
+  specs = false,
+): string {
   const path = workspace ? agentNotes(workspace, agent) : undefined;
   return compactionText({
     path,
     written: path !== undefined && isPlainFile(path),
     keepsNotes: agentAccess(agent) === 'read-only',
     promoted: agent.promotedFrom !== null,
+    specs,
   });
 }
 

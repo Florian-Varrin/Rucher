@@ -79,8 +79,11 @@ export function compactionText(agent: {
   written: boolean;
   keepsNotes: boolean;
   promoted: boolean;
+  // Their map is in the brief.
+  specs?: boolean;
 }): string {
-  const { path, written, keepsNotes, promoted } = agent;
+  const { path, written, keepsNotes, promoted, specs } = agent;
+  const both = promoted || specs;
   const lost = 'Your context was just compacted, so details may be missing.';
   const recheck = 'recheck in the code any reference you can no longer vouch for.';
   const reread = (what: string) => `${lost} Before going on, reread ${what}, then ${recheck}`;
@@ -90,8 +93,8 @@ export function compactionText(agent: {
     return reread(notes && written ? `${brief}, ${notes} and your diff` : `${brief} and your diff`);
   }
   if (!notes) return reread(brief);
-  if (written) return reread(promoted ? `${brief} and ${notes}` : notes);
-  const first = promoted ? ` Before going on, reread ${brief}.` : '';
+  if (written) return reread(both ? `${brief} and ${notes}` : notes);
+  const first = both ? ` Before going on, reread ${brief}.` : '';
   return `${lost}${first} You have no notes: start \`${path}\` now with what you still know, and ${recheck}`;
 }
 

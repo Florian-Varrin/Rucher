@@ -2,6 +2,7 @@ import { RucherError } from '@rucher/protocol';
 import {
   AGENT_BRIEF_HINT,
   compactionReminder,
+  hasSpecs,
   contextSettings,
   contextWarning,
   forkStartContext,
@@ -113,7 +114,8 @@ function remindSubagent(
     const names = subagentToolNames({ ...payload, agent_id: agentId });
     const agent = carnet.agents.confirmSubagent(payload.session_id, agentId, names);
     if (!agent || agent.status === 'closed') return;
-    sessionStartContext(io, compactionReminder(carnet.workspace, agent));
+    const specs = hasSpecs(carnet, agent.session, agent.name);
+    sessionStartContext(io, compactionReminder(carnet.workspace, agent, specs));
   });
 }
 
