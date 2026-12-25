@@ -7,13 +7,7 @@ import {
   RucherError,
 } from '@rucher/protocol';
 import { builtInProfileSource, RUCHER_DEFAULTS } from './defaults.ts';
-import {
-  type Harness,
-  DECIDER_PROVIDERS,
-  parseConfig,
-  type RunPair,
-  type Source,
-} from './schema.ts';
+import { DECIDER_PROVIDERS, parseConfig, type RunPair, type Source } from './schema.ts';
 
 export const CONFIG_LEVELS = ['default', 'global', 'workspace', 'session'] as const;
 export type ConfigLevel = (typeof CONFIG_LEVELS)[number];
@@ -174,43 +168,6 @@ export function resolveConfig(levels: ConfigLevels = {}): ResolvedConfig {
   return resolved;
 }
 
-export type RunContext = 'fork' | 'cold' | 'promote';
-
-export interface ResolveRunInput {
-  kind: string;
-  /** The kinds it extends, nearest first: their run.kinds keys come before run.default. */
-  bases?: readonly string[] | undefined;
-  context: RunContext;
-  /** Harness and model said at launch; its effort is not read. */
-  override?: RunPair | undefined;
-  /** The effort said at launch, then the one of the step: either wins over the rest. */
-  effort?: Effort | undefined;
-  stepEffort?: Effort | undefined;
-  /** The main's run for a fork, the agent's for a promotion; unknown fields stay undefined. */
-  parent?: RunPair | undefined;
-  interface: string;
-  config?: Omit<ConfigLevels, 'session'> | undefined;
-}
-
-export interface ResolvedRun {
-  harness?: Harness | undefined;
-  model?: string | undefined;
-  source: KeySource | 'parent';
-  key?: string | undefined;
-  effort?: Effort | undefined;
-  /** Where the effort comes from, in words; absent without one. */
-  effortSource?: string | undefined;
-}
-
-const FIXED_BY: Record<'fork' | 'promote', string> = {
-  fork: "A fork keeps the session's harness and model",
-  promote: "A promotion keeps the agent's harness and model",
-};
-
-function pairText(pair: RunPair): string {
-  return [pair.harness, pair.model].filter(Boolean).join('/');
-}
-
 export interface EffectiveRun {
   pair: RunPair;
   key: string;
@@ -249,55 +206,6 @@ export function effectiveRun(
     source: resolved.sources.get(key)!,
     ...(effort ? { effort } : {}),
   };
-}
-
-function saidEffort(input: ResolveRunInput): Pick<ResolvedRun, 'effort' | 'effortSource'> {
-  if (input.effort) return { effort: input.effort, effortSource: 'launch' };
-  if (input.stepEffort) return { effort: input.stepEffort, effortSource: 'step' };
-  return {};
-}
-
-export function resolveRun(input: ResolveRunInput): ResolvedRun {
-  const override = Object.fromEntries(
-    Object.entries(input.override ?? {}).filter(
-      ([field, value]) => field !== 'effort' && value !== undefined,
-    ),
-  ) as RunPair;
-  const said = saidEffort(input);
-  if (input.context !== 'cold') {
-    const parent = input.parent ?? {};
-    const changed = (Object.keys(override) as ('harness' | 'model')[]).some(
-      (field) => override[field] !== parent[field],
-    );
-    if (changed) {
-      throw new RucherError(
-        'RUN_FIXED',
-        `${FIXED_BY[input.context]}: no harness or model for ${input.kind} here`,
-      );
-    }
-    const kept = parent.effort
-      ? { effortSource: input.context === 'fork' ? "the session's" : "the agent's" }
-      : {};
-    return { ...parent, ...kept, ...said, source: 'parent' };
-  }
-  const configured = resolveConfig(input.config);
-  const session = Object.keys(override).length
-    ? parseConfig({ run: { kinds: { [input.kind]: override } } }, 'launch')
-    : undefined;
-  const resolved = session ? resolveConfig({ ...input.config, session }) : configured;
-  const { pair, key, source } = effectiveRun(resolved, input.kind, input.bases);
-  if (input.interface === 'claude-code' && pair.harness !== 'claude-code') {
-    throw new RucherError(
-      'HARNESS_UNAVAILABLE',
-      `${source.level} ${key} asks ${pairText(pair)} for ${input.kind}: the claude-code interface runs the claude-code harness only; launch with --harness claude-code or change ${key}`,
-    );
-  }
-  // Read without the launch's pair, so a model said there does not sign the config's effort.
-  const { effort } = effectiveRun(configured, input.kind, input.bases);
-  const own = effort
-    ? { effort: effort.value, effortSource: `${effort.key} (${sourceLabel(effort.source)})` }
-    : {};
-  return { ...pair, ...own, ...said, source, key };
 }
 
 export interface ResolveDeliverInput {

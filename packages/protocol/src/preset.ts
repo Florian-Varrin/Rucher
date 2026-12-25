@@ -18,13 +18,16 @@ export const PresetFieldsSchema = z.strictObject({
 });
 export type PresetFields = z.infer<typeof PresetFieldsSchema>;
 
-// Where each value of a preset launch comes from, in words.
-export const LaunchSourcesSchema = z.object({
-  mode: z.string(),
+// Why an agent runs on each value, in words.
+export const RunSourcesSchema = z.object({
   harness: z.string(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
 });
+export type RunSources = z.infer<typeof RunSourcesSchema>;
+
+// A preset also says where the mode comes from.
+export const LaunchSourcesSchema = RunSourcesSchema.extend({ mode: z.string() });
 export type LaunchSources = z.infer<typeof LaunchSourcesSchema>;
 
 // The preset as an agent was launched with it.

@@ -709,6 +709,7 @@ function promoteOutput(
     target: args.target,
     deliver: deliverInput(args.deliver),
     repo: args.repo,
+    models: runtime?.models?.(),
     ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
   });
   return {

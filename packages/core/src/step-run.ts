@@ -1,0 +1,88 @@
+import { chooseRun, type Harness, kindBases, type RunChoice, type RunIssue } from '@rucher/config';
+import {
+  type AgentMode,
+  type Effort,
+  type KindDefinition,
+  type ModelInfo,
+  RucherError,
+  type RunPair,
+  type Step,
+} from '@rucher/protocol';
+import type { Carnet } from './carnet.ts';
+import { configLevels } from './config.ts';
+import { type LaunchPreset, launchPreset, runPreset } from './launch-preset.ts';
+
+export interface StepRunHost {
+  models?: readonly ModelInfo[] | undefined;
+  efforts?: ((model: string) => readonly Effort[]) | undefined;
+  // Why the session cannot fork.
+  forkUnavailable?: string | null | undefined;
+}
+
+export interface StepRun extends Partial<RunChoice> {
+  kind?: string | undefined;
+  mode?: AgentMode | undefined;
+  issues: RunIssue[];
+}
+
+// Reported as an issue, unless it is a fault of this code.
+function failed(
+  type: 'definition' | 'config',
+  field: RunIssue['field'],
+  source: string,
+  error: unknown,
+): RunIssue {
+  if (!(error instanceof RucherError)) throw error;
+  return { type, field, source, message: error.message, code: error.code };
+}
+
+/**
+ * What a step would run on, launching nothing. `continued` is the run of the agent a `continue` step
+ * takes over.
+ */
+export function chooseStepRun(
+  carnet: Carnet,
+  session: string,
+  step: Step,
+  host: StepRunHost = {},
+  continued?: RunPair,
+): StepRun {
+  let field: 'preset' | 'kind' = 'preset';
+  let preset: LaunchPreset | undefined;
+  let kind: string;
+  let kindDef: KindDefinition;
+  try {
+    preset = step.preset === undefined ? undefined : launchPreset(carnet, step.preset);
+    field = 'kind';
+    kind = step.kind ?? preset!.kind;
+    kindDef = carnet.kindDefinition(kind);
+  } catch (error) {
+    const source = field === 'preset' || step.kind === undefined ? `preset ${step.preset}` : 'step';
+    return { issues: [failed('definition', field, source, error)] };
+  }
+  try {
+    const wanted = step.mode ?? preset?.mode ?? kindDef.mode;
+    const mode = wanted === 'fork' && host.forkUnavailable ? 'cold' : wanted;
+    const context = step.continue === undefined ? mode : 'promote';
+    const main = carnet.sessions.require(session);
+    const parent = continued ?? {
+      harness: (main.harness ?? undefined) as Harness | undefined,
+      model: main.model ?? undefined,
+      effort: (main.effort ?? undefined) as Effort | undefined,
+    };
+    const choice = chooseRun({
+      kind,
+      bases: kindBases(carnet.kinds(), kind),
+      context,
+      step: step.run,
+      preset: preset && runPreset(preset),
+      parent: context === 'cold' ? undefined : parent,
+      interface: 'claude-code',
+      config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
+      catalogue: { models: host.models, efforts: host.efforts },
+    });
+    return { kind, ...(context === 'promote' ? {} : { mode }), ...choice };
+  } catch (error) {
+    return { kind, issues: [failed('config', 'config', 'config', error)] };
+  }
+}

@@ -1,4 +1,4 @@
-import { LaunchSourcesSchema, PresetSnapshotSchema } from './preset.ts';
+import { LaunchSourcesSchema, PresetSnapshotSchema, RunSourcesSchema } from './preset.ts';
 import * as z from 'zod/v4';
 import {
   AgentModeSchema,
@@ -297,6 +297,8 @@ export const AgentCreateResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
+  // Why harness, model and effort.
+  sources: RunSourcesSchema,
   reportPath: z.string().nullable(),
   step: RunStepSchema.optional(),
   // For a preset launch: where each value came from.
@@ -340,6 +342,7 @@ export const AgentPromoteParamsSchema = z.object({
 export const AgentPromoteResultSchema = z.object({
   agent: AgentViewSchema,
   mode: AgentModeSchema,
+  sources: RunSourcesSchema,
   // The agent a new one replaced, closed.
   replaced: agent.optional(),
 });
@@ -604,14 +607,14 @@ export const LaunchSuggestResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
-  // Where harness and model come from: the main's for a fork, else the config key and its level.
+  // Why the model, or the harness when none is named.
   runSource: z.string(),
   // The efforts the model takes, under any of its names; absent when the harness does not say.
   modelEfforts: z.array(EffortSchema).optional(),
   // Where the effort comes from; null without one.
   effortSource: z.string().nullable().optional(),
-  // For a preset: where each value came from.
-  sources: LaunchSourcesSchema.optional(),
+  // Why each value, the mode for a preset only; absent when the run cannot be resolved.
+  sources: RunSourcesSchema.extend({ mode: z.string().optional() }).optional(),
   // What the human should know of the run, which refuses nothing.
   notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.

@@ -205,6 +205,8 @@ export * from './catalog.ts';
 export {
   type LaunchSources,
   LaunchSourcesSchema,
+  type RunSources,
+  RunSourcesSchema,
   type PresetFields,
   PresetFieldsSchema,
   PresetRunObjectSchema,

@@ -36,6 +36,12 @@
       "model": "opus",
       "effort": "high",
       "runSource": "run.kinds.implement (workspace · key)",
+      "effortSource": "run.effort (workspace · key)",
+      "sources": {
+        "harness": "run.default (default)",
+        "model": "run.kinds.implement (workspace · key)",
+        "effort": "run.effort (workspace · key)"
+      },
       "repos": ["shop-api", "shop-web"],
       "mainContext": {
         "tokens": 212000,

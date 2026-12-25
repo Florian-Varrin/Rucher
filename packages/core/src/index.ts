@@ -86,6 +86,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
+export { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -403,7 +404,7 @@ export {
   removeStaleCopies,
   writeGenerated,
 } from './run-directory-files.ts';
-export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
+export { eventUsage, formatTokens, formatUsage, launchReason } from '@rucher/render';
 export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';

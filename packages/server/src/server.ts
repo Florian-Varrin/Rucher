@@ -71,7 +71,6 @@ import {
   type EventName,
   type EventPayload,
   failure,
-  type Effort,
   type Harness,
   type HarnessId,
   type Id,
@@ -183,12 +182,6 @@ function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
 function presetData(carnet: Carnet, agent: number) {
   const preset = carnet.agents.preset(agent);
   return preset ? { preset } : {};
-}
-
-// Read before a launch, so an effort is checked against the account's catalogue.
-async function knownEfforts(harness: Harness): Promise<(model: string) => Effort[]> {
-  await harness.models().catch(() => []);
-  return (model) => harness.capabilities.effort(model);
 }
 
 function absolutePath(path: string): void {
@@ -902,13 +895,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         harness: (result.run.harness ?? harness.id) as HarnessId,
         model: result.run.model ?? null,
         effort: isEffort(result.agent.effort) ? result.agent.effort : null,
+        sources: result.sources,
         reportPath: result.reportPath ?? null,
         ...(result.step ? { step: runStepData(result.step) } : {}),
         ...(result.preset ? { preset: result.preset } : {}),
       };
     },
     'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
-      const efforts = await knownEfforts(harness);
+      const models = await runners.readModels();
+      const efforts = (model: string) => harness.capabilities.effort(model);
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
@@ -923,6 +918,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         deliver: params.deliver,
         repo: params.repo,
         efforts,
+        models,
       });
       tellMain(connection, carnet, session.id, [
         promotedContext(result.agent, result.cold, result.replaced),
@@ -931,6 +927,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return {
         agent: carnet.status.agent(result.agent),
         mode: result.cold ? 'cold' : 'fork',
+        sources: result.sources,
         ...(result.replaced ? { replaced: result.replaced } : {}),
       };
     },

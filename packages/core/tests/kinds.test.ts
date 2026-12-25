@@ -272,6 +272,8 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
       `plan kept: ${kept('sso', 'plan')}`,
       `worktree: ${worktree}`,
       'base: abc',
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now an implement agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -356,6 +358,8 @@ test('promote turns a research into plan, keeps its report, then into implement'
     [
       '⏳ cache promoted to plan',
       `research kept: ${kept('cache', 'research')}`,
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now a plan agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -390,6 +394,8 @@ test('promote turns a research straight into implement', async () => {
     [
       '⏳ fix promoted to implement',
       'worktree: /wt/fix',
+      'Run: claude-code',
+      "From harness: the agent's",
       'message: You are now an implement agent: read your contract with agent_brief.',
     ].join('\n'),
   );
@@ -456,6 +462,7 @@ test('an interactive promotion going cold starts a new agent, and the old one cl
   ).toEqual(['plan to implement, as sso-2']);
   expect(carnet.events.read(SESSION).find((event) => event.agent === 'sso-2')?.payload).toEqual({
     origin: { kind: 'plan', agent: 'sso' },
+    sources: { harness: 'run.default (default)', model: null, effort: null },
   });
   expect(existsSync(report('sso', '## Plan\n\nsteps'))).toBe(true);
   const brief = (await call('agent_brief', { name: 'sso-2' })).text;

@@ -65,7 +65,7 @@ test('main and fork lifecycle through the protocol', async () => {
   const id = carnet.agents.require(SESSION, 'banner').id;
   const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
-    `⏳ banner started in workspace ${carnet.workspace?.name}\nJob 1: Banner\nagent_done copies the report to ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
+    `⏳ banner started in workspace ${carnet.workspace?.name}\nJob 1: Banner\nagent_done copies the report to ${destination}\nRun: claude-code\nFrom harness: the session's\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
   );
   expect(started.structured).toBeUndefined();
   expect(existsSync(dirname(destination))).toBe(true);
@@ -223,14 +223,14 @@ test('agent_start records the kind, refused when omitted, and a review target', 
 });
 
 test('agent_start gives a cold agent its model from the config, a fork none, and refuses what cannot run', async () => {
-  // The line before the launch, which always comes last.
+  // The line before the launch, which always comes last: why the agent runs on what it does.
   const lastLine = async (args: Record<string, unknown>) =>
     (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-2);
   expect(
     await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
-  ).not.toMatch(/^Model:/);
-  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain(
-    'agent_done copies the report to',
+  ).toBe('From harness: run.default (default)');
+  expect(await lastLine({ name: 'web-look', kind: 'research' })).toBe(
+    "From harness: the session's",
   );
   const path = globalConfigPath(rucherPaths(carnet.env).config);
   mkdirSync(dirname(path), { recursive: true });
@@ -239,7 +239,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   carnet.agents.update(SESSION, 'made', { status: 'apply' });
   expect(
     await lastLine({ name: 'made-check', kind: 'review', mission: 'Check it', target: 'made' }),
-  ).toBe('Model: opus (global · key)');
+  ).toBe('From harness: run.kinds.review (global · key) · model: run.kinds.review (global · key)');
   expect(
     await lastLine({
       name: 'web-api',
@@ -248,7 +248,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
       mission: 'Check it',
       model: 'haiku',
     }),
-  ).toBe('Model: haiku (session · key)');
+  ).toBe('From harness: run.default (default) · model: launch');
   const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
   expect(fork.text).toContain("A fork keeps the session's harness and model");
   expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();

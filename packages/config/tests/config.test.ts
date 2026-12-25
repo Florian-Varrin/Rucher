@@ -5,7 +5,9 @@ import {
   parseConfig,
   resolveConfig,
   resolveDeliver,
-  resolveRun,
+  chooseRun,
+  type ChooseRunInput,
+  requireRun,
   sourceLabel,
 } from '../src/index.ts';
 import { type RucherError } from '@rucher/protocol';
@@ -13,6 +15,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { userFolder } from './helpers.ts';
+
+// What a launch gets: the choice, unless something stops it.
+const launchRun = (input: ChooseRunInput) => requireRun(chooseRun(input));
 
 function codeOf(fn: () => unknown): string | undefined {
   try {
@@ -114,10 +119,10 @@ test('no config resolves to profile off: confirm, everything human, every kind o
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
   expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
   expect(problems).toEqual([]);
-  const research = resolveRun({ kind: 'research', context: 'cold', interface: 'claude-code' });
+  const research = launchRun({ kind: 'research', context: 'cold', interface: 'claude-code' });
   expect(research.harness).toBe('claude-code');
   expect(research.model).toBeUndefined();
-  const review = resolveRun({ kind: 'review', context: 'cold', interface: 'claude-code' });
+  const review = launchRun({ kind: 'review', context: 'cold', interface: 'claude-code' });
   expect(review.harness).toBe('claude-code');
   expect(review.model).toBeUndefined();
 });
@@ -218,7 +223,10 @@ test('deliver resolves kind default, then config per kind or nearest base, then 
   expect(resolveDeliver({ kind: 'implement', kindDefault }).value).toEqual(kindDefault);
   expect(resolveDeliver({ kind: 'implement', kindDefault, config })).toEqual({
     value: { level: 'isolated', target: 'main' },
-    source: { key: 'deliver.kinds.implement', source: { level: 'global', origin: 'key' } },
+    source: {
+      key: 'deliver.kinds.implement',
+      source: { level: 'global', origin: 'key' },
+    },
   });
   expect(
     resolveDeliver({ kind: 'secure-implement', bases: ['implement'], kindDefault, config }).value,
@@ -241,32 +249,36 @@ test('run pairs: per kind beats default at any level, a model alone keeps the ha
   const global = parse({ run: { review: 'claude-code/opus' } });
   const workspace = parse({ run: { default: 'claude-code/haiku' } });
   expect(
-    resolveRun({
+    launchRun({
       kind: 'review',
       context: 'cold',
       interface: 'claude-code',
       config: { global, workspace },
     }),
-  ).toMatchObject({ model: 'opus', source: { level: 'global', origin: 'key' } });
+  ).toMatchObject({ model: 'opus', entry: { source: { level: 'global', origin: 'key' } } });
   expect(
-    resolveRun({
+    launchRun({
       kind: 'plan',
       context: 'cold',
       interface: 'claude-code',
       config: { global, workspace },
     }),
-  ).toMatchObject({ model: 'haiku', key: 'run.default' });
+  ).toMatchObject({ model: 'haiku', entry: { key: 'run.default' } });
   expect(
-    resolveRun({
+    launchRun({
       kind: 'review',
       context: 'cold',
       interface: 'claude-code',
-      override: { model: 'sonnet' },
+      said: { model: 'sonnet' },
       config: { global },
     }),
-  ).toMatchObject({ harness: 'claude-code', model: 'sonnet', source: { level: 'session' } });
+  ).toMatchObject({
+    harness: 'claude-code',
+    model: 'sonnet',
+    sources: { model: 'launch' },
+  });
   expect(
-    resolveRun({ kind: 'review', context: 'cold', interface: 'rucher', override: { model: 'x' } }),
+    launchRun({ kind: 'review', context: 'cold', interface: 'rucher', said: { model: 'x' } }),
   ).toMatchObject({ harness: 'claude-code', model: 'x' });
 });
 
@@ -277,25 +289,25 @@ test('a kind without its own run pair takes the nearest one it extends, then run
     kind: string,
     bases: string[],
     config: { global: typeof global; workspace?: typeof workspace },
-  ) => resolveRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
+  ) => launchRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
   expect(run('deep-review', ['security-review', 'review'], { global })).toMatchObject({
     model: 'opus',
-    key: 'run.kinds.review',
+    entry: { key: 'run.kinds.review' },
   });
   expect(run('deep-review', ['security-review', 'review'], { global, workspace })).toMatchObject({
     model: 'sonnet',
-    key: 'run.kinds.security-review',
+    entry: { key: 'run.kinds.security-review' },
   });
   expect(run('notes', ['research'], { global })).toMatchObject({
     model: 'haiku',
-    key: 'run.default',
+    entry: { key: 'run.default' },
   });
 });
 
 test('the claude-code interface refuses another harness', () => {
   const workspace = parse({ run: { review: 'grok-build/grok-4.7' } });
   expect(() =>
-    resolveRun({
+    launchRun({
       kind: 'review',
       context: 'cold',
       interface: 'claude-code',
@@ -303,15 +315,15 @@ test('the claude-code interface refuses another harness', () => {
     }),
   ).toThrow('workspace run.kinds.review asks grok-build/grok-4.7 for review');
   expect(
-    resolveRun({ kind: 'review', context: 'cold', interface: 'rucher', config: { workspace } }),
+    launchRun({ kind: 'review', context: 'cold', interface: 'rucher', config: { workspace } }),
   ).toMatchObject({ harness: 'grok-build', model: 'grok-4.7' });
   expect(
     codeOf(() =>
-      resolveRun({
+      launchRun({
         kind: 'research',
         context: 'cold',
         interface: 'claude-code',
-        override: { harness: 'grok-build' },
+        said: { harness: 'grok-build' },
       }),
     ),
   ).toBe('HARNESS_UNAVAILABLE');
@@ -319,35 +331,36 @@ test('the claude-code interface refuses another harness', () => {
 
 test('a fork and a promotion keep their pair and refuse an override', () => {
   const parent = { harness: 'claude-code' as const, model: 'opus' };
-  expect(resolveRun({ kind: 'plan', context: 'fork', interface: 'claude-code', parent })).toEqual({
+  expect(launchRun({ kind: 'plan', context: 'fork', interface: 'claude-code', parent })).toEqual({
     ...parent,
-    source: 'parent',
+    sources: { harness: "the session's", model: "the session's", effort: null },
+    issues: [],
   });
   expect(
-    resolveRun({
+    launchRun({
       kind: 'plan',
       context: 'fork',
       interface: 'claude-code',
       parent,
-      override: parent,
+      said: parent,
     }),
   ).toMatchObject(parent);
   expect(() =>
-    resolveRun({
+    launchRun({
       kind: 'plan',
       context: 'fork',
       interface: 'claude-code',
-      override: { model: 'haiku' },
+      said: { model: 'haiku' },
     }),
   ).toThrow("A fork keeps the session's harness and model");
   expect(
     codeOf(() =>
-      resolveRun({
+      launchRun({
         kind: 'implement',
         context: 'promote',
         interface: 'claude-code',
         parent,
-        override: { model: 'haiku' },
+        said: { model: 'haiku' },
       }),
     ),
   ).toBe('RUN_FIXED');
@@ -376,7 +389,7 @@ test('sessions.age thresholds must grow, whichever level overrides one of them',
 
 test('effort comes from the pair a kind runs on, else run.effort, else nowhere', () => {
   const run = (kind: string, config: object, bases?: string[]) =>
-    resolveRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
+    launchRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
   expect(run('review', {}).effort).toBeUndefined();
 
   const global = parse({
@@ -389,12 +402,12 @@ test('effort comes from the pair a kind runs on, else run.effort, else nowhere',
   expect(run('review', { global })).toMatchObject({
     model: 'opus',
     effort: 'low',
-    effortSource: 'run.kinds.review (global · key)',
+    sources: { effort: 'run.kinds.review (global · key)' },
   });
   expect(run('security-review', { global }, ['review'])).toMatchObject({ effort: 'low' });
   expect(run('plan', { global })).toMatchObject({
     effort: 'high',
-    effortSource: 'run.effort (global · key)',
+    sources: { effort: 'run.effort (global · key)' },
   });
   // An entry replaces run.default whole, so it takes the general effort, not the default's.
   const detailed = parse({ run: { default: { model: 'opus', effort: 'max' } } });
@@ -410,7 +423,7 @@ test('effort comes from the pair a kind runs on, else run.effort, else nowhere',
   ).toMatchObject({
     model: 'sonnet',
     effort: 'low',
-    effortSource: 'run.kinds.review (global · key)',
+    sources: { effort: 'run.kinds.review (global · key)' },
   });
   // A level naming only an effort keeps where the kind runs.
   const only = parse({ run: { default: 'claude-code/opus', review: { effort: 'medium' } } });
@@ -426,10 +439,10 @@ test('a profile sets an effort, and another profile drops it', () => {
     parse(name === 'deep' ? { run: { default: { model: 'opus', effort: 'xhigh' } } } : {});
   const deep = parse({ autonomy: 'deep' });
   const run = (config: object) =>
-    resolveRun({ kind: 'plan', context: 'cold', interface: 'claude-code', config });
+    launchRun({ kind: 'plan', context: 'cold', interface: 'claude-code', config });
   expect(run({ workspace: deep, profiles })).toMatchObject({
     effort: 'xhigh',
-    effortSource: 'run.default (workspace · profile deep)',
+    sources: { effort: 'run.default (workspace · profile deep)' },
   });
   expect(run({ global: deep, workspace: parse({ autonomy: 'other' }), profiles }).effort).toBe(
     undefined,
@@ -444,19 +457,19 @@ test('the effort said at launch wins over the step, and both over the config', (
     interface: 'claude-code',
     config: { global },
   };
-  expect(resolveRun({ ...base, stepEffort: 'high' })).toMatchObject({
+  expect(launchRun({ ...base, step: { effort: 'high' } })).toMatchObject({
     effort: 'high',
-    effortSource: 'step',
+    sources: { effort: 'step' },
   });
-  expect(resolveRun({ ...base, stepEffort: 'high', effort: 'max' })).toMatchObject({
+  expect(launchRun({ ...base, step: { effort: 'high' }, said: { effort: 'max' } })).toMatchObject({
     effort: 'max',
-    effortSource: 'launch',
+    sources: { effort: 'launch' },
   });
   // A fork and a promotion refuse a model, never an effort.
   const parent = { harness: 'claude-code' as const, model: 'opus', effort: 'high' as const };
   for (const context of ['fork', 'promote'] as const) {
-    expect(resolveRun({ ...base, context, parent })).toMatchObject({ effort: 'high' });
-    expect(resolveRun({ ...base, context, parent, effort: 'low' })).toMatchObject({
+    expect(launchRun({ ...base, context, parent })).toMatchObject({ effort: 'high' });
+    expect(launchRun({ ...base, context, parent, said: { effort: 'low' } })).toMatchObject({
       model: 'opus',
       effort: 'low',
     });

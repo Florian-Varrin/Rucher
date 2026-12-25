@@ -1,0 +1,364 @@
+import {
+  DEFAULT_HARNESS,
+  type Effort,
+  type ModelInfo,
+  modelNamed,
+  RucherError,
+  type RucherErrorCode,
+  type RunPair,
+  type RunSources,
+} from '@rucher/protocol';
+import type { PresetValue } from './preset-registry.ts';
+import {
+  type ConfigLevels,
+  effectiveRun,
+  type KeySource,
+  resolveConfig,
+  sourceLabel,
+} from './resolve.ts';
+import type { Harness } from './schema.ts';
+
+export type RunContext = 'fork' | 'cold' | 'promote';
+
+export interface ChooseRunInput {
+  kind: string;
+  /** The kinds it extends, nearest first: their run.kinds keys come before run.default. */
+  bases?: readonly string[] | undefined;
+  context: RunContext;
+  /** Harness, model and effort said at this launch. */
+  said?: RunPair | undefined;
+  step?: RunPair | undefined;
+  preset?:
+    | {
+        name: string;
+        where: string;
+        run?: RunPair | undefined;
+        /** The definition that sets a value, in words. */
+        source: (value: PresetValue) => string;
+      }
+    | undefined;
+  /** The main's run for a fork, the agent's for a promotion; unknown fields stay undefined. */
+  parent?: RunPair | undefined;
+  interface: string;
+  config?: Omit<ConfigLevels, 'session'> | undefined;
+  /** What the account offers; what is left out is not checked. */
+  catalogue?:
+    | {
+        models?: readonly ModelInfo[] | undefined;
+        efforts?: ((model: string) => readonly string[]) | undefined;
+      }
+    | undefined;
+}
+
+export type RunIssueType =
+  // A fork or a promotion asked to run on something else.
+  | 'fixed'
+  | 'unavailable-harness'
+  | 'unknown-model'
+  | 'unread-models'
+  | 'untaken-effort'
+  // No kind or preset to choose for.
+  | 'definition'
+  // The config cannot be read.
+  | 'config';
+
+export interface RunIssue {
+  type: RunIssueType;
+  field: 'harness' | 'model' | 'effort' | 'kind' | 'preset' | 'config';
+  /** Where the value at fault comes from, in words. */
+  source: string;
+  message: string;
+  code: RucherErrorCode;
+}
+
+export interface RunChoice {
+  harness?: Harness | undefined;
+  model?: string | undefined;
+  effort?: Effort | undefined;
+  /** Why each value, in words; null for a value left to the harness. */
+  sources: RunSources;
+  /** The config entry that places a cold agent. */
+  entry?: { key: string; source: KeySource } | undefined;
+  issues: RunIssue[];
+}
+
+const FIXED_BY: Record<'fork' | 'promote', string> = {
+  fork: "A fork keeps the session's harness and model",
+  promote: "A promotion keeps the agent's harness and model",
+};
+
+function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
+  const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
+  return `${model} does not take effort ${effort}: it takes ${list}`;
+}
+
+function defined(pair: RunPair | undefined): RunPair {
+  return Object.fromEntries(
+    Object.entries(pair ?? {}).filter(([, value]) => value !== undefined),
+  ) as RunPair;
+}
+
+// An alias and the id it stands for name one model.
+function sameModel(models: readonly ModelInfo[], left: string, right: string): boolean {
+  const id = (name: string) =>
+    (modelNamed(models, name)?.resolved ?? name).replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '');
+  return id(left) === id(right);
+}
+
+// An id has a version in it; an alias only means what the model list says.
+function unresolved(models: readonly ModelInfo[], name: string): boolean {
+  return !/\d/.test(name) && !modelNamed(models, name)?.resolved;
+}
+
+function pairText(harness: string | undefined, model: string | undefined): string {
+  return [harness, model].filter(Boolean).join('/');
+}
+
+interface Value<Field extends keyof RunPair> {
+  value: NonNullable<RunPair[Field]>;
+  why: string;
+}
+
+type Values = { [Field in keyof RunPair]?: Value<Field> | undefined };
+
+// Another harness has its own models and efforts, so it keeps neither from below.
+function over(
+  below: Values,
+  run: RunPair | undefined,
+  why: (field: keyof RunPair) => string,
+  { main = DEFAULT_HARNESS, kept }: { main?: string; kept?: Values } = {},
+): Values {
+  const moved = run?.harness && run.harness !== (below.harness?.value ?? main);
+  const values: Values = moved ? { ...kept } : { ...below };
+  for (const [field, value] of Object.entries(defined(run))) {
+    Object.assign(values, { [field]: { value, why: why(field as keyof RunPair) } });
+  }
+  return values;
+}
+
+// What the preset, the step and the launch name, each over the ones before it.
+function named(input: ChooseRunInput, base: Values, main?: string, kept?: Values) {
+  const rule = { ...(main ? { main } : {}), ...(kept ? { kept } : {}) };
+  const { preset } = input;
+  const source = (field: keyof RunPair) => preset!.source(`run.${field}`);
+  const under = over(over(base, preset?.run, source, rule), input.step, () => 'step', rule);
+  return { under, top: over(under, input.said, () => 'launch', rule) };
+}
+
+type Levels = ReturnType<typeof named>;
+
+// "The step asks claude-code/opus", naming only what that level wrote.
+function asks(input: ChooseRunInput, from: 'launch' | 'step' | 'preset'): string {
+  const run = { launch: input.said, step: input.step, preset: input.preset?.run }[from]!;
+  const asked = pairText(run.harness, run.model);
+  if (from !== 'preset') return `The ${from} asks ${asked}`;
+  const { name, where } = input.preset!;
+  return `Preset ${name} (${where}, run.harness) asks ${asked}`;
+}
+
+function levelOf(input: ChooseRunInput, field: 'harness' | 'model'): 'launch' | 'step' | 'preset' {
+  if (input.said?.[field] !== undefined) return 'launch';
+  return input.step?.[field] !== undefined ? 'step' : 'preset';
+}
+
+function wayOut(from: 'launch' | 'step' | 'preset'): string {
+  const launch = 'launch with --harness claude-code';
+  return from === 'launch' ? launch : `${launch} or change the ${from}`;
+}
+
+// Why a fork or a promotion cannot run as asked.
+function fixedIssue(input: ChooseRunInput, { under, top }: Levels): RunIssue | undefined {
+  const context = input.context as 'fork' | 'promote';
+  const parent = input.parent ?? {};
+  const said = defined(input.said);
+  const issue = (field: 'harness' | 'model', message: string): RunIssue => ({
+    type: 'fixed',
+    field,
+    source: top[field]!.why,
+    message,
+    code: 'RUN_FIXED',
+  });
+  const changed = (['harness', 'model'] as const).find(
+    (field) => said[field] !== undefined && said[field] !== parent[field],
+  );
+  if (changed) {
+    return issue(changed, `${FIXED_BY[context]}: no harness or model for ${input.kind} here`);
+  }
+  const models = input.catalogue?.models ?? [];
+  const main = parent.harness ?? DEFAULT_HARNESS;
+  const harness = under.harness?.value;
+  const model = top.model?.value;
+  const otherHarness = !said.harness && !!harness && harness !== main;
+  const otherModel =
+    !said.model && !!model && (!parent.model || !sameModel(models, model, parent.model));
+  if (!otherHarness && !otherModel) return undefined;
+  const field = otherHarness ? 'harness' : 'model';
+  const asked = pairText(harness ?? main, under.model?.value);
+  const { preset } = input;
+  const fromStep = input.step?.[field] !== undefined || !preset;
+  const asking = fromStep
+    ? `The step asks ${asked}`
+    : `Preset ${preset.name} asks ${asked} (${preset.where}, run.${field})`;
+  const way =
+    context === 'fork'
+      ? 'launch it with mode: cold'
+      : `change the ${fromStep ? 'step' : 'preset'}, or start a new agent`;
+  const alias =
+    !otherHarness && model && parent.model
+      ? [model, parent.model].find((name) => unresolved(models, name))
+      : undefined;
+  if (alias) {
+    const other = alias === model ? parent.model : model;
+    const why = models.length ? `does not say what ${alias} stands for` : 'was not read';
+    return issue(
+      field,
+      `${asking}, but the account's model list ${why}, so ${alias} cannot be compared with ${other}: write the full id in the ${fromStep ? 'step' : 'preset'}, or ${way}`,
+    );
+  }
+  if (context === 'promote') {
+    const lead = `${FIXED_BY.promote}: no harness or model for ${input.kind} here`;
+    return issue(field, `${lead} (${asking.replace(/^The/, 'the')}): ${way}`);
+  }
+  return issue(
+    field,
+    `${asking}, but a fork keeps the session's ${pairText(main, parent.model)}: ${way}`,
+  );
+}
+
+function unavailable(input: ChooseRunInput, source: string, asking: string, way: string): RunIssue {
+  return {
+    type: 'unavailable-harness',
+    field: 'harness',
+    source,
+    message: `${asking} for ${input.kind}: the claude-code interface runs the claude-code harness only; ${way}`,
+    code: 'HARNESS_UNAVAILABLE',
+  };
+}
+
+const runsHere = (input: ChooseRunInput, harness: string | undefined) =>
+  input.interface !== 'claude-code' || harness === 'claude-code';
+
+function inheritedRun(input: ChooseRunInput): RunChoice {
+  const parent = input.parent ?? {};
+  const level = named(input, {}, parent.harness);
+  const { top } = level;
+  const kept = input.context === 'fork' ? "the session's" : "the agent's";
+  const effort = top.effort?.value ?? parent.effort;
+  const fixed = fixedIssue(input, level);
+  const issues = fixed ? [fixed] : [];
+  if (top.harness && !runsHere(input, top.harness.value)) {
+    const from = levelOf(input, 'harness');
+    issues.push(unavailable(input, top.harness.why, asks(input, from), wayOut(from)));
+  }
+  return {
+    ...defined(parent),
+    ...(effort ? { effort } : {}),
+    sources: {
+      harness: top.harness?.why ?? kept,
+      model: parent.model ? (top.model?.why ?? kept) : null,
+      effort: effort ? (top.effort?.why ?? kept) : null,
+    },
+    issues,
+  };
+}
+
+function configuredRun(input: ChooseRunInput): RunChoice {
+  const configured = resolveConfig(input.config);
+  const { pair, key, source, effort } = effectiveRun(configured, input.kind, input.bases);
+  const at = (name: string) => `${name} (${sourceLabel(configured.sources.get(name)!)})`;
+  // An entry that places the model may leave the harness to run.default.
+  const holds = (configured.values.get(key) as RunPair).harness ? key : 'run.default';
+  const signed = effort && `${effort.key} (${sourceLabel(effort.source)})`;
+  const base: Values = {
+    harness: pair.harness && { value: pair.harness, why: at(holds) },
+    model: pair.model ? { value: pair.model, why: at(key) } : undefined,
+    effort: effort && { value: effort.value, why: signed! },
+  };
+  // run.effort is written for no harness, so another one keeps it.
+  const general = configured.values.get('run.effort') as Effort | undefined;
+  const kept: Values = general ? { effort: { value: general, why: at('run.effort') } } : {};
+  const { top } = named(input, base, undefined, kept);
+  const harness = top.harness?.value;
+  const model = top.model?.value;
+  const sources: RunSources = {
+    harness: top.harness!.why,
+    model: top.model?.why ?? null,
+    effort: top.effort?.why ?? null,
+  };
+  const issues: RunIssue[] = [];
+  if (!runsHere(input, harness)) {
+    const from = levelOf(input, 'harness');
+    const set = input.said?.harness ?? input.step?.harness ?? input.preset?.run?.harness;
+    issues.push(
+      set
+        ? unavailable(input, sources.harness, asks(input, from), wayOut(from))
+        : unavailable(
+            input,
+            sources.harness,
+            `${source.level} ${key} asks ${pairText(pair.harness, pair.model)}`,
+            `launch with --harness claude-code or change ${key}`,
+          ),
+    );
+  }
+  return {
+    ...(harness ? { harness } : {}),
+    ...(model ? { model } : {}),
+    ...(top.effort ? { effort: top.effort.value } : {}),
+    sources,
+    entry: { key, source },
+    issues,
+  };
+}
+
+function catalogueIssues(input: ChooseRunInput, choice: RunChoice): RunIssue[] {
+  const { catalogue } = input;
+  const { effort, sources } = choice;
+  // A refused fork is still checked against the model it was asked for.
+  const refused = choice.issues.some(({ type }) => type === 'fixed');
+  const model = (refused && input.said?.model) || choice.model;
+  if (!model || !catalogue) return [];
+  const issues: RunIssue[] = [];
+  const takes = effort ? catalogue.efforts?.(model) : undefined;
+  if (takes && !takes.includes(effort!)) {
+    issues.push({
+      type: 'untaken-effort',
+      field: 'effort',
+      source: sources.effort!,
+      message: untakenEffortText(model, effort!, takes),
+      code: 'INVALID_INPUT',
+    });
+  }
+  const { models } = catalogue;
+  if (models && !modelNamed(models, model)) {
+    issues.push({
+      type: models.length ? 'unknown-model' : 'unread-models',
+      field: 'model',
+      source: sources.model ?? 'launch',
+      message: models.length
+        ? `${model} is not in the account's model list`
+        : `The model list could not be read: ${model} and its effort are not checked`,
+      code: 'INVALID_INPUT',
+    });
+  }
+  return issues;
+}
+
+/**
+ * Harness, model and effort, each with why: what was said, else the step, else the preset, else the
+ * config, or the parent's for a fork and a promotion. A value that cannot run is an issue, not a
+ * throw.
+ */
+export function chooseRun(input: ChooseRunInput): RunChoice {
+  const choice = input.context === 'cold' ? configuredRun(input) : inheritedRun(input);
+  choice.issues.push(...catalogueIssues(input, choice));
+  return choice;
+}
+
+/** Throws what stops a launch; an effort or a model the account lacks does not. */
+export function requireRun(choice: RunChoice): RunChoice {
+  const issue = choice.issues.find(
+    ({ type }) => type === 'fixed' || type === 'unavailable-harness',
+  );
+  if (issue) throw new RucherError(issue.code, issue.message);
+  return choice;
+}

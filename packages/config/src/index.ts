@@ -111,12 +111,17 @@ export {
   type ProfileLookup,
   type ResolvedConfig,
   type ResolvedDeliver,
-  type ResolvedRun,
   resolveConfig,
   resolveDeliver,
   type ResolveDeliverInput,
-  resolveRun,
-  type ResolveRunInput,
-  type RunContext,
   sourceLabel,
 } from './resolve.ts';
+export {
+  chooseRun,
+  type ChooseRunInput,
+  requireRun,
+  type RunChoice,
+  type RunContext,
+  type RunIssue,
+  type RunIssueType,
+} from './run-choice.ts';

@@ -205,6 +205,8 @@ export interface StartAgentInput {
   origin?: AgentOrigin | undefined;
   // The preset as it was at launch, so editing or removing its file changes nothing.
   preset?: Snapshot | undefined;
+  // Why the agent runs on what it does, kept in its first journal entry.
+  sources?: Snapshot | undefined;
 }
 
 export interface AgentOrigin {
@@ -591,8 +593,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     agent: name,
     agentId: id,
     note: input.task,
-    ...(input.origin || input.preset
-      ? { payload: { origin: input.origin, preset: input.preset } }
+    ...(input.origin || input.preset || input.sources
+      ? { payload: { origin: input.origin, preset: input.preset, sources: input.sources } }
       : {}),
   });
   return agentById(ctx, id);

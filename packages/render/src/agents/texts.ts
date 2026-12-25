@@ -4,9 +4,10 @@ import {
   deliverText,
   kindDefOf,
   type LaunchSources,
+  type RunSources,
   type ReportSummaryData,
 } from '@rucher/protocol';
-import { sourceLabel, type ResolvedRun } from '@rucher/config';
+import type { RunChoice } from '@rucher/config';
 import {
   type Agent,
   type AgentStatus,
@@ -130,7 +131,8 @@ export interface CreateTextInput {
   agent: Agent;
   job?: { id: number; title: string } | undefined;
   cold: boolean;
-  run: Pick<ResolvedRun, 'model' | 'source' | 'effort' | 'effortSource'>;
+  run: Pick<RunChoice, 'harness' | 'model' | 'effort' | 'sources'>;
+  sources: RunSources;
   ignoredEffort?: string | undefined;
   unappliedEffort?: Pick<EffortReport, 'effort' | 'source'> | undefined;
   step?: RunStep | undefined;
@@ -167,11 +169,6 @@ function deliverLine(agent: Agent): string {
   return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
 }
 
-export function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
-  const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
-  return `${model} does not take effort ${effort}: it takes ${list}`;
-}
-
 export interface EffortReport {
   effort: string;
   source: string;
@@ -189,31 +186,39 @@ function effortText({ effort, source, untakenBy, unapplied }: EffortReport): str
   return untakenBy ? `${said} not passed, ${untakenBy} does not take it` : said;
 }
 
-function effortLine({ cold, run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
+// Only an effort that was not passed: the others are on the Run line.
+function effortLine({ run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
   if (unappliedEffort) return `\n${effortText({ ...unappliedEffort, unapplied: true })}`;
-  const source = run.effortSource;
-  if (!run.effort || !source) return '';
-  if (ignoredEffort) {
-    return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
-  }
-  // A fork's effort goes without saying unless this launch chose it.
-  if (!cold && source !== 'launch' && source !== 'step') return '';
-  return `\n${effortText({ effort: run.effort, source })}`;
+  if (!ignoredEffort) return '';
+  const source = run.sources.effort!;
+  return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
 }
 
-function presetSources({ sources }: NonNullable<CreateTextInput['preset']>): string {
-  return Object.entries(sources)
-    .filter(([, source]) => source)
-    .map(([value, source]) => `${value} from ${source}`)
-    .join(', ');
+/** Why each value of a run, in the words every client shows. */
+export function sourcesText(sources: Partial<Record<keyof LaunchSources, string | null>>): string {
+  return (['mode', 'harness', 'model', 'effort'] as const)
+    .flatMap((key) => (sources[key] ? [`${key}: ${sources[key]}`] : []))
+    .join(' · ');
+}
+
+/** The line the journal adds to an agent's start. */
+export function launchReason({ payload }: { payload?: unknown }): string {
+  const sources = (payload as { sources?: Parameters<typeof sourcesText>[0] } | null)?.sources;
+  return sources ? `From ${sourcesText(sources)}` : '';
+}
+
+function runLines(
+  { harness, model, effort }: Agent,
+  sources: Parameters<typeof sourcesText>[0],
+): string {
+  const run = [harness, model].filter(Boolean).join('/');
+  return `Run: ${run}${effort ? `, effort ${effort}` : ''}\nFrom ${sourcesText(sources)}`;
 }
 
 export function createText(input: CreateTextInput): string {
-  const { agent, cold, run, step } = input;
-  const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
-  const presetLine = input.preset
-    ? `\nPreset ${input.preset.name}: ${presetSources(input.preset)}`
-    : '';
+  const { agent, cold, step } = input;
+  const choice = `\n${runLines(agent, input.preset?.sources ?? input.sources)}`;
+  const presetLine = input.preset ? `\nPreset ${input.preset.name}` : '';
   const workflowLine = step ? `\n${runLabel(step)}` : '';
   const briefLine =
     agent.mission || agent.attachments?.length
@@ -222,7 +227,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -432,6 +437,7 @@ export interface PromoteTextInput {
   replaced?: string | undefined;
   server?: boolean | undefined;
   effort?: EffortReport | undefined;
+  sources: RunSources;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
@@ -459,7 +465,8 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (base) lines.push(`base: ${base}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
-  if (result.effort) lines.push(effortText(result.effort));
+  lines.push(runLines(agent, result.sources));
+  if (result.effort?.untakenBy || result.effort?.unapplied) lines.push(effortText(result.effort));
   if (result.server) {
     lines.push(
       result.replaced

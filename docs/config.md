@@ -82,15 +82,26 @@ For each key, the last value written wins:
 - a `security-review` that extends `review` runs on `run.review` until `run.security-review` is set;
 - a `run.<kind>` that names only a model keeps the harness and effort below it.
 
+### Choosing harness, model and effort
+
+Every way an agent is launched settles the three values the same way, each on its own. The first of these that sets one wins:
+
+1. what you say for this launch (a flag, `agent_create`, a launch proposal);
+2. the step (of a workflow or a plan);
+3. the [preset](presets.md);
+4. the config, for a cold agent; for a fork the main's run, for a promotion the agent's.
+
+A level that names another harness keeps neither the model nor the effort written below it; `run.effort`, written for no harness, still applies. Naming the same harness keeps both.
+
+Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
+
 ### Effort
 
-`low`, `medium`, `high`, `xhigh` or `max`. For a cold agent, the first of these that sets one wins:
+`low`, `medium`, `high`, `xhigh` or `max`. Where the config is what sets it, the first of these wins:
 
-1. the launch (`--effort`, `agent_create`, a launch proposal);
-2. the workflow step's `run`;
-3. the `run` entry the kind runs on (`run.<kind>`, else `run.default`);
-4. `run.effort`;
-5. none: the harness's own default.
+1. the `run` entry the kind runs on (`run.<kind>`, else `run.default`);
+2. `run.effort`;
+3. none: the harness's own default.
 
 An entry replaces the ones after it whole: a `run.review` with no effort does not take `run.default`'s. An entry that names only an effort keeps the harness and model of the next one.
 
@@ -106,8 +117,8 @@ Rucher's defaults give every kind `claude-code` with the harness's own model.
 
 - a fork runs on the main's harness and model;
 - a promotion keeps the agent's;
-- a model given for either is refused with `RUN_FIXED`;
-- the effort may differ: a launch or a step sets it, else a fork takes the main's and a promotion the agent's. `run` in the config does not apply to them. In the claude-code interface, a fork always runs at the main's, and the result says the asked effort is not applied.
+- a harness or model given for either, by the launch, a step or a preset, is refused with `RUN_FIXED` unless it is the one they keep;
+- the effort may differ: a launch, a step or a preset sets it, else a fork takes the main's and a promotion the agent's. `run` in the config does not apply to them. In the claude-code interface, a fork always runs at the main's, and the result says the asked effort is not applied.
 
 The claude-code interface runs the `claude-code` harness only. A cold agent resolved to another harness is refused with `HARNESS_UNAVAILABLE`.
 

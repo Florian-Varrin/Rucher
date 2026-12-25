@@ -141,7 +141,7 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
     .join(' · ');
 }
 
-// For a preset: where each value of the run came from.
+// Why each value of the run.
 export function sourcesLine(suggestion: Suggestion): string | null {
   const { sources } = suggestion;
   if (!sources) return null;

@@ -6,7 +6,7 @@ import {
   profileLookup,
   profileSource,
   resolveConfig,
-  resolveRun,
+  chooseRun,
 } from '../src/index.ts';
 import { type RucherError } from '@rucher/protocol';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -153,7 +153,7 @@ test('the resolver applies a custom profile chosen at a level', () => {
     origin: 'profile bot-prudent',
   });
   expect(
-    resolveRun({
+    chooseRun({
       kind: 'review',
       context: 'cold',
       interface: 'rucher',

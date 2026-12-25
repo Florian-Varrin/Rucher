@@ -5,8 +5,10 @@ import {
   WorkflowsListResultSchema,
   WorkflowsShowResultSchema,
 } from '@rucher/protocol';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import * as z from 'zod/v4';
 import {
@@ -263,4 +265,15 @@ test('name and label come from the task, else from the mission', () => {
     suggest(carnet, { kind: 'plan', mission: 'Index the orders table. Then report.' }),
   ).toMatchObject({ name: 'index-orders-table', label: 'Index the orders table.' });
   expect(suggest(carnet, { kind: 'plan' })).toMatchObject({ name: null, label: null });
+});
+
+test('a broken config is a problem of the suggestion, not its failure', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: { modle: 'opus' } } }));
+  expect(suggest(carnet, { kind: 'research', mode: 'cold' })).toMatchObject({
+    runSource: 'unresolved',
+    problems: [expect.stringContaining('modle')],
+  });
 });

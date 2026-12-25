@@ -2,7 +2,7 @@ import { globalConfigPath } from '@rucher/config';
 import { type Effort, LaunchSuggestResultSchema } from '@rucher/protocol';
 import { rucherPaths } from '@rucher/system';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { Carnet } from '../src/index.ts';
 import { createAgentText } from '../src/kinds.ts';
@@ -32,7 +32,7 @@ test("a cold agent runs at the config's effort, shown with its source", () => {
   const result = carnet.agents.create(SESSION, cold('look'));
   expect(result.agent).toMatchObject({ model: 'opus', effort: 'low' });
   expect(createAgentText(carnet, SESSION, result)).toContain(
-    'Effort: low (run.kinds.research (global · key))',
+    'Run: claude-code/opus, effort low\nFrom harness: run.default (default) · model: run.kinds.research (global · key) · effort: run.kinds.research (global · key)',
   );
 });
 
@@ -139,7 +139,9 @@ test('a promote step effort that applies is said with its source', () => {
   const carnet = promoting(true);
   const result = carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan', efforts: takes });
   expect(result.agent.effort).toBe('high');
-  expect(promoteResultText(result)).toContain('Effort: high (step)');
+  expect(promoteResultText(result)).toContain(
+    "Run: claude-code, effort high\nFrom harness: the agent's · effort: step",
+  );
 });
 
 test('the claude-code interface keeps the effort of a fork and says the asked one is not applied', () => {
@@ -170,4 +172,31 @@ test('the proposal carries the efforts of the model under any of its names', () 
     },
   );
   expect(result.modelEfforts).toEqual([]);
+});
+
+test("a promotion matches a step's alias with the agent's model, and says the way out", () => {
+  const models = [{ id: 'opus', resolved: 'claude-opus-4-5-20251101' }];
+  const made = () => {
+    const { carnet, root } = withSession();
+    carnet.sessions.setInterface(SESSION, 'rucher', 'claude-code');
+    const report = `${root}/report.md`;
+    writeFileSync(report, '## Plan\n\n1. Add the table\n');
+    const folder = join(rucherPaths(carnet.env).config, 'workflows');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'pinned.md'),
+      '---\nname: pinned\nsteps:\n  - kind: research\n    run: claude-code/opus\n  - kind: plan\n    via: promote\n    run: claude-code/opus\n---\n',
+    );
+    carnet.sessions.recordRun(SESSION, { model: 'claude-opus-4-5' });
+    carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'pinned', models });
+    carnet.agents.finishWith(SESSION, 'cart', { reportPath: report });
+    return carnet;
+  };
+  expect(made().agents.promoteWith(SESSION, 'cart', { kind: 'plan', models }).agent).toMatchObject({
+    kind: 'plan',
+    model: 'claude-opus-4-5',
+  });
+  expect(() => made().agents.promoteWith(SESSION, 'cart', { kind: 'plan' })).toThrow(
+    "the account's model list was not read, so opus cannot be compared with claude-opus-4-5: write the full id in the step, or change the step, or start a new agent",
+  );
 });
