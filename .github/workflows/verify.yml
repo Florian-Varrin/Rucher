@@ -80,7 +80,8 @@ jobs:
       - name: Packed CLI carries its plugin
         working-directory: packages/cli
         run: |
-          pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+          pnpm pack --out "$RUNNER_TEMP/rucher-cli.tgz"
+          bash ../../.github/scripts/pack-guard.sh "$RUNNER_TEMP/rucher-cli.tgz"
           rm published.json
 
       - name: Check

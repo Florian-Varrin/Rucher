@@ -433,7 +433,9 @@ jobs:
 
       - name: Packed CLI carries its plugin and its mark
         working-directory: packages/cli
-        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+        run: |
+          pnpm pack --out "$RUNNER_TEMP/rucher-cli.tgz"
+          bash ../../.github/scripts/pack-guard.sh "$RUNNER_TEMP/rucher-cli.tgz"
 
       - name: The app the CLI names can be downloaded
         working-directory: packages/cli
@@ -441,7 +443,7 @@ jobs:
 
       - name: Publish
         working-directory: packages/cli
-        run: pnpm publish --tag latest --no-git-checks --access public
+        run: pnpm publish "$RUNNER_TEMP/rucher-cli.tgz" --tag latest --no-git-checks --access public
 
   github-release:
     name: GitHub release for the desktop app
