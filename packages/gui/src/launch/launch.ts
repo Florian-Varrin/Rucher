@@ -130,6 +130,7 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
   const run = suggestion.model ? `${suggestion.harness}/${suggestion.model}` : suggestion.harness;
   return [
     form.name.trim() || '…',
+    form.preset && `preset ${form.preset}`,
     kind,
     suggestion.mode,
     run,
@@ -137,6 +138,15 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
     suggestion.mainContext && `session ctx ${formatTokens(suggestion.mainContext.tokens)}`,
   ]
     .filter(Boolean)
+    .join(' · ');
+}
+
+// For a preset: where each value of the run came from.
+export function sourcesLine(suggestion: Suggestion): string | null {
+  const { sources } = suggestion;
+  if (!sources) return null;
+  return (['mode', 'harness', 'model', 'effort'] as const)
+    .flatMap((key) => (sources[key] ? [`${key}: ${sources[key]}`] : []))
     .join(' · ');
 }
 

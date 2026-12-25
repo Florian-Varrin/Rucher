@@ -60,6 +60,7 @@ function open(sources: Partial<PaletteSources<Host>> = {}, text = '', commands =
     open: (session, report) => out.push(`open ${session} ${report ?? ''}`.trim()),
     resume: (session) => out.push(`resume ${session}`),
     refused: (why) => out.push(why),
+    unlaunched: () => {},
   });
   palette.reset(text);
   const press = (key: string, ctrlKey = false) =>

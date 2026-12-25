@@ -3,9 +3,11 @@ import {
   type ActionRow,
   actionsOf,
   fullName,
+  listedPresets,
   matchActions,
   namespacesOf,
   parseAction,
+  type Preset,
   ranked,
 } from '../shell/actions.ts';
 import type { Command } from '../shell/commands.ts';
@@ -40,6 +42,7 @@ export type AgentChoice = Pick<AgentView, 'name' | 'kind' | 'status' | 'actionTe
 export interface CompletionData<Host = unknown> {
   commands: readonly Command<Host>[];
   host: Host;
+  presets?: readonly Preset[];
   // Empty where a message only reaches the main.
   agents: readonly AgentChoice[];
   // The harness's own commands, under its name; null where none can be sent.
@@ -133,20 +136,43 @@ async function actionSuggestions<Host>(
     detail: [row.detail, row.keys].filter(Boolean).join(' · '),
   }));
   const groups: Group[] = [{ name: 'Rucher', rows: own }];
+  let typedWhole = false;
   const word = line.toLowerCase();
-  if (!/\s/.test(line) && data.harness) {
-    const hidden = new Set(
-      actionsOf(data.commands).flatMap((action) => [fullName(action), ...(action.replaces ?? [])]),
-    );
+  const oneWord = !/\s/.test(line);
+  const presets = oneWord ? listedPresets(data.presets ?? [], word) : [];
+  const usable = presets.filter((preset) => !preset.refusal).map((preset) => preset.name);
+  const presetGroup: Group = {
+    name: 'Presets',
+    rows: presets.map(({ name, detail, refusal }) => ({
+      insert: `/${name}${refusal ? '' : ' '}`,
+      label: `/${name}`,
+      detail,
+    })),
+  };
+  groups.push(presetGroup);
+  if (oneWord && data.harness) {
+    const hidden = new Set([
+      ...actionsOf(data.commands).flatMap((action) => [
+        fullName(action),
+        ...(action.replaces ?? []),
+      ]),
+      ...usable,
+    ]);
     const listed = (await data.harness.commands()).filter((command) => !hidden.has(command.name));
     const harness = { name: data.harness.name, rows: harnessRows(listed, word) };
     // Enter takes the first row: a harness command typed whole keeps it.
-    const exact =
+    typedWhole =
       !first?.action?.replaces?.includes(word) &&
       first?.label !== word &&
       listed.some((command) => harnessNames(command).includes(word));
-    if (exact) groups.unshift(harness);
+    if (typedWhole) groups.unshift(harness);
     else groups.push(harness);
+  }
+  // Enter takes a preset typed whole, or else one no action nor harness command goes by the name of.
+  const unclaimed = !typedWhole && found.every((row) => row.kind === 'value');
+  if (usable.includes(word) || (word && usable.length && unclaimed)) {
+    groups.splice(groups.indexOf(presetGroup), 1);
+    groups.unshift(presetGroup);
   }
   const filled = groups.filter((group) => group.rows.length > 0);
   const headed = filled.some((group) => group.name !== 'Rucher');

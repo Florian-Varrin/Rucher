@@ -20,11 +20,38 @@ export interface Param<Host> {
 
 export type Action<Host> = Command<Host> & { namespace: string; name: string; explain: string };
 
+export interface Preset {
+  name: string;
+  detail: string;
+  // Why it cannot be launched.
+  refusal?: string;
+  // Listed nowhere, only refused when typed.
+  off?: boolean;
+}
+
 // What both ways in need to offer and run the actions.
 export interface Registry<Host> {
   commands: readonly Command<Host>[];
   host: Host;
+  presets?: {
+    list: readonly Preset[];
+    // Once the read in flight is over, trying once more when it failed: whether the list is known.
+    ready?: () => Promise<boolean>;
+    // Why it was not launched, or null.
+    launch: (name: string, mission: string) => Promise<string | null>;
+  };
 }
+
+// The presets a list shows for what is typed: by their start, or by the whole name once written.
+export function listedPresets(presets: readonly Preset[], word: string, whole = false): Preset[] {
+  const needle = word.toLowerCase();
+  return presets.filter(
+    ({ name, off }) => !off && (whole ? name === needle : name.startsWith(needle)),
+  );
+}
+
+export const needsMission = (name: string): string =>
+  `/${name} needs a mission: /${name} <mission>.`;
 
 export function actionsOf<Host>(commands: readonly Command<Host>[]): Action<Host>[] {
   return commands.filter((command): command is Action<Host> => command.namespace !== undefined);
@@ -109,6 +136,7 @@ export type ActionCall<Host> =
   | { type: 'run'; action: Action<Host>; args: string }
   | { type: 'missing'; action: Action<Host>; args: string; param: Param<Host> }
   | { type: 'notice'; text: string }
+  | { type: 'preset'; name: string; mission: string }
   // Not one of ours as written: the harness may have a command called `name`.
   | { type: 'replaced'; name: string; text: string };
 
@@ -117,12 +145,21 @@ export function actionCall<Host>(
   input: string,
   commands: readonly Command<Host>[],
   host: Host,
+  presets: readonly Preset[] = [],
 ): ActionCall<Host> | null {
   const line = input.trim();
   if (!line.startsWith('/')) return null;
   const parsed = parseAction(line, commands);
   if (!parsed) {
-    const name = /^\/(\S+)/.exec(line)?.[1];
+    const [, name, rest = ''] = FIRST_WORD.exec(line.slice(1)) ?? [];
+    const preset = presets.find((each) => each.name === name);
+    if (preset) {
+      if (preset.refusal) return { type: 'replaced', name: preset.name, text: preset.refusal };
+      const mission = rest.trim();
+      return mission
+        ? { type: 'preset', name: preset.name, mission }
+        : { type: 'notice', text: needsMission(preset.name) };
+    }
     const now = actionsOf(commands).find((action) => name && action.was?.includes(name));
     return now
       ? { type: 'replaced', name: name!, text: `/${name} is now /${fullName(now)}.` }

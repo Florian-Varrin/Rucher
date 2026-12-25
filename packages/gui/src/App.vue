@@ -28,6 +28,7 @@ import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
+import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
@@ -36,11 +37,13 @@ import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
+const presets = createPresets();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
+    presets.attach(client);
   },
 });
 const modal = createModal();
@@ -75,6 +78,10 @@ async function findSessions(question: string, all: boolean) {
     ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
   });
   return foundSessions(result);
+}
+
+function unlaunched(session: string, line: string, why: string): void {
+  void chat.unlaunched({ session, agent: null }, line, why);
 }
 
 function openPalette(dormant = false, query = ''): void {
@@ -170,7 +177,21 @@ const { host, open } = createHost({
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
-const registry = { commands: recording(COMMANDS, recents), host };
+const offeredPresets = computed(() =>
+  presetsOf(presets.state.listed, COMMANDS, served.value !== null),
+);
+const registry = {
+  commands: recording(COMMANDS, recents),
+  host,
+  presets: {
+    get list() {
+      return offeredPresets.value;
+    },
+    ready: () => presets.ready(),
+    launch: (name: string, mission: string) =>
+      launchPreset(desk, notice, served.value!.session, name, mission),
+  },
+};
 
 function goToJob(key: string): void {
   layout.hidden.right = false;
@@ -274,7 +295,9 @@ watch(
 watch(
   () => [state.connection, workspace.value] as const,
   ([connection, name]) => {
-    if (connection === 'open') void launcher.load(name || null);
+    if (connection !== 'open') return;
+    void launcher.load(name || null);
+    void presets.load(name || null);
   },
   { immediate: true },
 );
@@ -464,6 +487,7 @@ onUnmounted(() => {
       @open="openFound"
       @resume="resumeFound"
       @refused="notice.show"
+      @unlaunched="unlaunched"
     />
   </div>
 </template>

@@ -22,6 +22,7 @@ import { vimStore } from '../ui/vim.ts';
 import { capabilitiesOf, harnessIdOf, runnerOf } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
+import { createPresetSend } from './preset-send.ts';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
 import {
   type Draft,
@@ -398,6 +399,7 @@ const suggestFor = (text: string) =>
     },
     commands: props.actions?.commands ?? [],
     host: props.actions?.host as CommandHost,
+    presets: props.actions?.presets?.list ?? [],
     agents: served.value ? (session.value?.view?.agents ?? []) : [],
   });
 
@@ -531,6 +533,10 @@ async function save(): Promise<string | undefined> {
       routeNotice.value = 'An action does not go in the queue: send it as a new message.';
       return;
     }
+  }
+  if (!parsed && presetSend.launches(text)) {
+    routeNotice.value = 'A preset does not go in the queue: send it as a new message.';
+    return;
   }
   const replaced = current.hadImages || images.value.length > 0;
   const sent = {
@@ -716,12 +722,22 @@ async function harnessHas(name: string): Promise<boolean> {
   return listed.some((command) => command.name === name || command.aliases?.includes(name));
 }
 
+const presetSend = createPresetSend({
+  presets: () => props.actions?.presets,
+  field: props.chat.field,
+  key: () => (target.value ? threadKey(target.value) : null),
+  launched: (key, text) => props.chat.unsent.drop(key, text),
+  say: (why) => (routeNotice.value = why),
+});
+
 // Runs what the line calls, or says why not; false: it is a message.
 async function act(call: ActionCall<CommandHost>, key: string): Promise<boolean> {
   const { host } = props.actions!;
   const typed = draft.value;
   const here = () => target.value !== null && threadKey(target.value) === key;
-  if (call.type === 'replaced') {
+  if (call.type === 'preset') {
+    await presetSend.launch(call, key);
+  } else if (call.type === 'replaced') {
     if (await harnessHas(call.name)) return false;
     if (here()) routeNotice.value = call.text;
   } else if (call.type === 'notice') {
@@ -762,13 +778,15 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   if (editing.value) return void save();
   const key = threadKey(shown);
   const here = () => target.value !== null && threadKey(target.value) === key;
+  const line = stripMarks(draft.value, images.value.length, first.value);
+  if (served.value && line.startsWith('/') && !parseAction(line, props.actions?.commands ?? [])) {
+    sending = true;
+    const goes = await presetSend.ready(line, key, harnessHas).finally(() => (sending = false));
+    if (!goes) return;
+  }
   const call =
     props.actions &&
-    actionCall(
-      stripMarks(draft.value, images.value.length, first.value),
-      props.actions.commands,
-      props.actions.host,
-    );
+    actionCall(line, props.actions.commands, props.actions.host, props.actions.presets?.list ?? []);
   if (call) {
     sending = true;
     if (await act(call, key).finally(() => (sending = false))) return;

@@ -295,6 +295,7 @@ function paletteOf(text: string, target: CommandHost, commands = COMMANDS) {
       open: () => {},
       resume: () => {},
       refused: () => {},
+      unlaunched: () => {},
     },
   );
   palette.reset(text);

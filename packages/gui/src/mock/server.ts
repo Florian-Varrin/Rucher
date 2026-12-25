@@ -23,6 +23,7 @@ import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { typ
 import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
+import presetsList from '@rucher/protocol/fixtures/presets.list.json' with { type: 'json' };
 import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
 import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
 import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
@@ -178,12 +179,36 @@ const AGENT_HISTORY = longConversation(20, 'a');
 
 const CANNED: Partial<Record<MethodName, unknown>> = {
   'kinds.list': kindsList.response.result,
+  'presets.list': presetsList.response.result,
   'server.status': serverStatus.response.result,
   'workflows.list': workflowsList.response.result,
   'workspace.list': {
     workspaces: [...workspaceList.response.result.workspaces, DOCS_WORKSPACE],
   },
 };
+
+// A preset sets the kind and mode a launch leaves out, and says where each value came from.
+function presetLaunch(params: Record<string, unknown>): Record<string, unknown> {
+  if (typeof params.preset !== 'string') return params;
+  const name = params.preset;
+  const preset = presetsList.response.result.presets.find((row) => row.name === name);
+  if (!preset?.valid) throw new Error(`No preset named ${name}: see rucher presets list`);
+  const mission = typeof params.mission === 'string' ? params.mission.trim() : '';
+  if (!mission && !params.task) throw new Error(`Preset ${name} needs a mission`);
+  const slug = mission
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join('-');
+  return {
+    ...params,
+    name: params.name ?? (slug || name),
+    task: params.task ?? mission,
+    kind: params.kind ?? preset.kind,
+    mode: params.mode ?? preset.mode,
+  };
+}
 
 // The fixture's proposal, resolved again for the kind or workflow and the mode asked.
 function suggest(params: Record<string, unknown>): Suggestion {
@@ -892,8 +917,13 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(session.id));
         return { session };
       }
-      case 'launch.suggest':
-        return suggest(params);
+      case 'launch.suggest': {
+        const suggestion = suggest(presetLaunch(params));
+        if (typeof params.preset !== 'string') return suggestion;
+        const source = `preset ${params.preset} (built-in)`;
+        const sources = { mode: source, harness: "the session's", model: null, effort: null };
+        return { ...suggestion, sources };
+      }
       case 'launch.request': {
         const view = sessionView(params.session);
         const id =
@@ -978,22 +1008,18 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
           throw new Error(`Launch proposal ${Number(params.proposal)} is not ready`);
         }
         const fields = held?.fields;
-        const suggestion = suggest({
+        const launched = presetLaunch({
           ...params,
           name: params.name ?? fields?.name,
           task: params.task ?? fields?.task,
           kind: params.kind ?? fields?.kind,
           mode: params.mode ?? fields?.mode,
         });
+        const suggestion = suggest(launched);
         const agent: AgentView = {
           ...structuredClone(agentCreate.response.result.agent),
           id: 100 + view.agents.length,
-          name:
-            typeof params.name === 'string'
-              ? params.name
-              : typeof fields?.name === 'string'
-                ? fields.name
-                : '',
+          name: typeof launched.name === 'string' ? launched.name : '',
           kind: suggestion.kind,
         };
         view.agents.push(agent);

@@ -104,6 +104,8 @@ export interface Chat {
   dismissCheck(id: string): void;
   // Sets a message that did not go among the drafts of its conversation, and says so there.
   keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void>;
+  // A preset line refused away from the field: back in it when empty, else among the drafts.
+  unlaunched(target: ThreadTarget, line: string, why: string): Promise<void>;
   // What the human has seen of each thread, by thread key.
   seen: Seen;
   attach: (client: Client) => void;
@@ -261,6 +263,17 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     );
     const what = doubtful ? 'Maybe not sent' : 'Not sent';
     addNotice(thread(target), `unsent-${++counter}`, `${what}, ${where}: ${content.text}`);
+  }
+
+  async function unlaunched(target: ThreadTarget, line: string, why: string): Promise<void> {
+    const held = unsent.of(threadKey(target));
+    let where = '';
+    if (held && !held.text && held.images.length === 0) held.text = line;
+    else {
+      const result = await drafts.putBack(threadKey(target), { text: line, images: [], first: 1 });
+      where = result === 'saved' ? ` Kept in the drafts: ${line}` : ` Not kept: ${line}`;
+    }
+    addNotice(thread(target), `unsent-${++counter}`, `${why}${where}`);
   }
 
   // A refused message has no request left to fail. Its sender keeps it; another client only tells,
@@ -489,6 +502,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     unsent,
     checks,
     keepUnsent,
+    unlaunched,
     seen,
     attach: (connected) => {
       const reconnected = client !== undefined;
