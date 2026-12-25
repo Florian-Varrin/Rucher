@@ -83,6 +83,9 @@ export function sessionCan(session: CanInput, capabilities: ViewCapabilities): S
     close: served && session.attachedTo?.kind === 'server',
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
+    done: session.activity === 'idle' && session.age === 'recent',
+    // Only an idle session is ever past.
+    hide: session.age === 'past',
     message: served && live,
     compact: served && held && live && capabilities.compact,
     // A terminal keeps its own title, and its main cannot be told: only once it has ended.

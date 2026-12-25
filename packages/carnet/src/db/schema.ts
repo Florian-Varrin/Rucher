@@ -1395,6 +1395,10 @@ DROP TABLE job_repair_new;
   V49_APPLIES,
   V50_SPECS,
   V51_JOB_STEPS,
+  `
+ALTER TABLE sessions ADD COLUMN chosen_age TEXT;
+ALTER TABLE sessions ADD COLUMN chosen_age_at TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

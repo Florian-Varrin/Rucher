@@ -190,6 +190,13 @@ export class AgentRunners {
     return [...this.live.values()].filter((live) => live.activity === 'working').length;
   }
 
+  // The sessions with an agent running, or waiting for its main's turn to end.
+  sessions(): Set<string> {
+    return new Set(
+      [...this.live.values(), ...this.deferred.values()].map((runner) => runner.session),
+    );
+  }
+
   info(): RunnerInfo[] {
     return [...this.live.values()].map((live) => ({
       session: live.session,

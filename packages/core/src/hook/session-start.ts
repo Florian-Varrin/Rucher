@@ -113,6 +113,7 @@ export function handleSessionStart(
   }
   const event = SOURCE_EVENTS[source];
   if (event) carnet.events.log(session.id, { type: event });
+  if (source === 'resume') carnet.sessions.clearChosenAge(session.id);
   session = carnet.sessions.setStatus(session.id, 'running');
   // A start or a resume may switch the model (`--model`); a compaction or a clear keeps it.
   if (payload.model) {

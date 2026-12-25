@@ -173,6 +173,10 @@ export const SessionCanSchema = z.object({
   // The server holds it and its runners can close.
   close: z.boolean(),
   archive: z.boolean(),
+  // An idle recent session becomes past. Absent on an older server.
+  done: z.boolean().optional(),
+  // A past session becomes dormant. Absent on an older server.
+  hide: z.boolean().optional(),
   // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),

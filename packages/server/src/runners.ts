@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ActivityOverlay,
   archiveSession,
   COMPACT_LABEL,
   confirmMainContext,
@@ -253,7 +254,12 @@ export class Runners {
       main: (session) => this.mainState(session),
       closing: (session) => this.closings.has(session),
       openMain: (session) => {
-        if (session.mode !== 'server' || this.live.has(session.id)) return;
+        if (session.mode !== 'server') return;
+        // Work given to an agent is work of the session, held or not.
+        if (this.live.has(session.id)) {
+          this.resolve(session.id).carnet.sessions.clearChosenAge(session.id);
+          return;
+        }
         try {
           this.resume(session.id);
         } catch (error) {
@@ -579,7 +585,9 @@ export class Runners {
     const live = this.live.get(session.id);
     if (live) {
       refuseClosing(live, session);
-      return this.summarize(carnet, session);
+      carnet.sessions.clearChosenAge(session.id);
+      this.options.changed();
+      return this.summarize(carnet, carnet.sessions.require(session.id));
     }
     if (!options.takeOver || interfaceById(session.interface).mode === 'server') {
       return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
@@ -1570,11 +1578,12 @@ export class Runners {
     const waiting = new Map(
       sessions.map((session) => [session.id, carnet.status.waitingCount(session)]),
     );
+    const agentSessions = this.agents.sessions();
     const overlays = new Map(
       sessions.map((session) => [
         session.id,
         {
-          permissionPending: this.permissions.pending(session.id),
+          ...this.overlayOf(session.id, agentSessions),
           agentWaiting: waiting.get(session.id)! > 0,
         },
       ]),
@@ -1592,8 +1601,18 @@ export class Runners {
     });
   }
 
-  overlays(): Map<string, { permissionPending: boolean }> {
-    return new Map([...this.permissions.sessions()].map((id) => [id, { permissionPending: true }]));
+  // What only this server knows of a session's activity.
+  overlays(): Map<string, ActivityOverlay> {
+    const agentSessions = this.agents.sessions();
+    const known = new Set([...this.permissions.sessions(), ...agentSessions]);
+    return new Map([...known].map((id) => [id, this.overlayOf(id, agentSessions)]));
+  }
+
+  private overlayOf(session: string, agentSessions = this.agents.sessions()): ActivityOverlay {
+    return {
+      permissionPending: this.permissions.pending(session),
+      agentRunner: agentSessions.has(session),
+    };
   }
 
   summarize(carnet: Carnet, session: Session): SessionSummary {
@@ -1618,6 +1637,20 @@ export class Runners {
     const renamed = carnet.sessions.name(session.id, name);
     this.options.changed();
     return this.summarize(carnet, renamed);
+  }
+
+  done(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const done = carnet.sessions.done(session.id, this.overlayOf(session.id));
+    this.options.changed();
+    return this.summarize(carnet, done);
+  }
+
+  hide(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const hidden = carnet.sessions.hide(session.id, this.overlayOf(session.id));
+    this.options.changed();
+    return this.summarize(carnet, hidden);
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */

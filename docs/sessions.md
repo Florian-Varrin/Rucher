@@ -36,6 +36,8 @@ The age counts only while the session is idle, in active days of the workspace (
 
 The thresholds are `sessions.age.named` and `sessions.age.tmp` in the [config](config.md). Archiving never deletes the journal.
 
+A client of the [server](server.md) can also age a session by hand. **Done** takes an idle `recent` session to `past`, and **Hide** takes a `past` one to `dormant`; search still finds it. A running or waiting session is refused. The choice holds until a message, a resume, an agent the server starts for it or a merge into it, which make the session `recent` again. It only makes a session older: it still ages from its last activity, so it is archived when it would have been.
+
 The journal also records the life of each session: `session.started`, `session.resumed` and `session.forked`, written by the `SessionStart` hook, and `session.archived` when it is archived by hand.
 
 The **default session** of a workspace is the most recently active one that is not archived. Every `rucher` command without `--session` uses it. Wherever a session is expected, you can give its name, its full id, or the start of its id as shown by `rucher sessions --all` (at least 4 characters, and unique).

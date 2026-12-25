@@ -128,6 +128,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       .prepare(
         `UPDATE sessions
          SET name = COALESCE(?, name), purpose = COALESCE(purpose, ?), last_active_at = ?,
+             chosen_age = NULL, chosen_age_at = NULL,
              kind = CASE WHEN ? THEN ? ELSE kind END
          WHERE id = ?`,
       )

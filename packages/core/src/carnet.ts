@@ -272,6 +272,9 @@ import {
   demoteSession,
   promoteSession,
   renameSession,
+  doneSession,
+  hideSession,
+  clearChosenAge,
   resetDeadSessions,
   agedSessions,
   archiveSessionRow,
@@ -680,6 +683,12 @@ export class Carnet {
         ),
       ),
     rename: (id: string, name: string) => this.write(() => renameSession(this.ctx, id, name)),
+    done: (id: string, overlay?: ActivityOverlay) =>
+      this.write(() => doneSession(this.ctx, id, this.ageThresholds(), overlay)),
+    hide: (id: string, overlay?: ActivityOverlay) =>
+      this.write(() => hideSession(this.ctx, id, this.ageThresholds(), overlay)),
+    // A resume gives the session its own age back.
+    clearChosenAge: (id: string) => this.write(() => clearChosenAge(this.ctx, id)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),
     demote: (id: string) => this.write(() => demoteSession(this.ctx, id)),
     // Activity and age of each session; thresholds come from `sessions.age`.

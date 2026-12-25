@@ -17,6 +17,8 @@ test('a server session no process holds can resume, and a message reopens it', (
     takeOver: false,
     close: false,
     archive: true,
+    done: true,
+    hide: false,
     message: true,
     compact: false,
     rename: true,

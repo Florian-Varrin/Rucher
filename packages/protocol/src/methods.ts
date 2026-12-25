@@ -202,6 +202,8 @@ export const METHODS = {
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
   'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
+  'session.done': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.hide': finalMethod(SessionRefParamsSchema, sessionResult),
   'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
   'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
 

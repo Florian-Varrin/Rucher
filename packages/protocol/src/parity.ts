@@ -35,6 +35,8 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
   'session.archive': { action: 'runners.archive', tool: 'session_archive' },
   'session.rename': { action: 'runners.rename', tool: 'session_new' },
+  'session.done': { action: 'runners.done', tool: null, reason: HUMAN },
+  'session.hide': { action: 'runners.hide', tool: null, reason: HUMAN },
   'job.rename': { action: 'jobs.rename', tool: 'job_rename' },
   'job.stop': { action: 'runners.stopJob', tool: 'agent_interrupt' },
   find: { action: 'search.find', tool: 'session_find' },

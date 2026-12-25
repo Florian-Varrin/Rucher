@@ -32,9 +32,9 @@ test('v49 adds empty apply tables and changes no row', () => {
   const tables = ['sessions', 'agents', 'events', 'changes'];
   const before = tables.map((table) => rows(db, table));
 
-  migrate(db);
+  migrate(db, 49);
 
-  expect(schemaVersion(db)).toBeGreaterThanOrEqual(49);
+  expect(schemaVersion(db)).toBe(49);
   expect(tables.map((table) => rows(db, table))).toEqual(before);
   for (const table of ['applies', 'apply_repos', 'apply_locks']) {
     expect(rows(db, table)).toEqual([]);
