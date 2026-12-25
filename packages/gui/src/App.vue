@@ -48,13 +48,15 @@ const desk = createDesk(currentPlatform(), {
 });
 const modal = createModal();
 const notice = createNotice();
+const sessionOf = (session: string) =>
+  treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session);
 const series = createSeries({
   desk,
   chat,
-  items: (session) =>
-    treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === session)?.pending ?? [],
+  items: (session) => sessionOf(session)?.pending ?? [],
+  entries: (session) => sessionOf(session)?.entries ?? [],
 });
 const layout = createLayout();
 const state = desk.state;

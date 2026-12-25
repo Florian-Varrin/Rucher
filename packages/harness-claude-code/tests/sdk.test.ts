@@ -802,3 +802,30 @@ test("the hooks report the conversation's effort, not a subagent's", async () =>
   await fire('Stop', {});
   expect(efforts).toEqual(['high', 'medium']);
 });
+
+test("a turn's usage says what its first and last calls read, not their sum", () => {
+  const translate = createTranslator();
+  const call = (id: string, read: number) =>
+    translate({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      uuid: id,
+      message: {
+        id,
+        content: [],
+        usage: { input_tokens: 1, cache_read_input_tokens: read, output_tokens: 1 },
+      },
+    } as never);
+  const result = () =>
+    translate({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      total_cost_usd: 0,
+      usage: { input_tokens: 2, output_tokens: 2, cache_read_input_tokens: 87_000 },
+    } as never)[0];
+  call('a', 20_000);
+  call('b', 67_000);
+  expect(result()).toMatchObject({ firstContextTokens: 20_001, lastContextTokens: 67_001 });
+  expect(result()).not.toHaveProperty('firstContextTokens');
+});

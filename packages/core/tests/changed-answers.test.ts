@@ -326,3 +326,31 @@ test.each(MODES)('%s: a plan of one step keeps its usual promotion', (mode) => {
   expect(pending).toBe(mode === 'server' ? 'Approve and launch' : undefined);
   expect(text).toContain('**Implement next (Recommended):**');
 });
+
+test.each(MODES)('%s: a text given with Resume follows the answers', (mode) => {
+  const { carnet, session, done, answer } = setup(mode);
+  done({ questions: [QUESTION] });
+  answer('memory');
+  const result = carnet.agents.next(session, 'cart', { type: 'resume' }, ' and log it ', HOST);
+  expect(JSON.stringify([result.effects, result.contexts])).toMatch(/1\. memory.*and log it/);
+});
+
+test.each(MODES)('%s: a text given with Resume reaches a blocked agent', (mode) => {
+  const { carnet, session, agent } = setup(mode);
+  carnet.agents.finishWith(session, 'cart', {
+    reportPath: join(tempDirectory('blocked-'), 'cart.md'),
+    blocked: { on: 'environment', cause: 'port taken', tried: 'another port' },
+  });
+  expect(agent().status).toBe('blocked');
+  const result = carnet.agents.next(session, 'cart', { type: 'resume' }, 'use 5180', HOST);
+  expect(agent().status).toBe('running');
+  expect(JSON.stringify([result.effects, result.contexts])).toContain('use 5180');
+});
+
+test.each(MODES)('%s: an agent sent back with a text leaves the Main line', (mode) => {
+  const { carnet, session, done } = setup(mode);
+  done();
+  carnet.table.set(session, { text: 'cart to discuss' });
+  carnet.agents.modify(session, 'cart', 'one more case');
+  expect(carnet.table.get(session)).toBeFalsy();
+});

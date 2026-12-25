@@ -58,7 +58,7 @@ const item = computed(() => {
   const current = props.series?.state;
   return current && current.session === session.value?.id ? current.item : null;
 });
-const waiting = computed(() => session.value?.pending.length ?? 0);
+const waiting = computed(() => session.value?.entries.length ?? 0);
 const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);

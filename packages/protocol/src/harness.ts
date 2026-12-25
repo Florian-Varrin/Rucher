@@ -181,6 +181,9 @@ export type RunnerEvent =
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens?: number;
+      // What the turn's first and last model calls read; the counts above add up every call.
+      firstContextTokens?: number;
+      lastContextTokens?: number;
       costUsd?: number;
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }

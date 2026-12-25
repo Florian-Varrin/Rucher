@@ -186,7 +186,7 @@ The guard checks only what it can check exactly: file paths and git publishing. 
 
 A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a read-only agent (research, plan, review) starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by drop, commit, a promotion to an isolated kind, or a session drop, so the report lists only what the agent left outside it. On the [Rucher server](server.md), `agent_create` takes `sandbox: true` and Carnet names the folder after the agent, `sandboxes/<name>`, with a number added when that one exists. It is never given unasked: it becomes the agent's working directory, and closing the agent erases the path that leads to its conversation.
 
-A read-only agent's brief says where it may write, under `## Where you may write`, and the guard's refusal names the same places: its report, its notes and its sandbox, or without a sandbox a folder of its own in the temporary folder, `<per-user temporary folder>/<name>-<id>`, which it creates if needed and deletes before it finishes.
+A read-only agent's brief says where it may write, under `## Where you may write`, and the guard's refusal names the same places: its report, its notes and its sandbox, or without a sandbox a folder of its own in the temporary folder, `<per-user temporary folder>/<name>-<id>`, which it creates if needed and deletes before it finishes. For a session of the server that folder is made at the agent's start and added to Claude Code's directories, so file writes there ask for no permission; it is removed when the agent's runner closes, if empty.
 
 **Launches by the main agent** go through the same hook:
 

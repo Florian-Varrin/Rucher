@@ -40,6 +40,8 @@ import {
   type StreamMode,
   type Thread,
   unmarked,
+  answeredPermission,
+  askedPermission,
 } from './thread.ts';
 import { createUnsent, type Field, type Unsent } from './unsent.ts';
 
@@ -535,6 +537,16 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       client.on('chat.tool', (event) =>
         feed(event.session, event.agent, { type: 'tool', ...event }, event.thread),
       );
+      client.on('permission.requested', (event) => {
+        const target = { session: event.session, agent: event.agent ?? null };
+        askedPermission(thread(target), event.toolCallId, event.id);
+      });
+      client.on('permission.resolved', (event) => {
+        answeredPermission(
+          thread({ session: event.session, agent: event.agent ?? null }),
+          event.id,
+        );
+      });
       client.on('turn.changed', (event) => {
         if (event.turn !== 'working') {
           const target = { session: event.session, agent: event.agent ?? null };

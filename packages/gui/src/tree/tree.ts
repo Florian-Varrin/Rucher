@@ -1,5 +1,6 @@
 import type {
   Mode,
+  PendingEntry,
   PendingItem,
   SessionActivity,
   SessionAge,
@@ -8,6 +9,7 @@ import type {
 } from '@rucher/protocol';
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
+import { entriesOf } from '../desk/jobs.ts';
 
 export interface TreeSession {
   id: string;
@@ -27,6 +29,8 @@ export interface TreeSession {
   waiting: number;
   // What waits, in the server's order.
   pending: PendingItem[];
+  // What the list counts, one per gesture.
+  entries: PendingEntry[];
   view: SessionView | null;
 }
 
@@ -35,10 +39,15 @@ export interface TreeWorkspace {
   sessions: TreeSession[];
 }
 
+function waitingList({ pending, entries }: Pick<SessionView, 'pending' | 'entries'>) {
+  return { pending, entries: entriesOf(pending, entries) };
+}
+
 // The session list gives every open session, the status view their agents: the view leaves out a
 // session with no agent and no Main line.
 export function treeOf(
-  state: Pick<DeskState, 'snapshot' | 'sessions'> & Partial<Pick<DeskState, 'unviewed'>>,
+  state: Pick<DeskState, 'snapshot' | 'sessions'> &
+    Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>,
 ): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
@@ -71,7 +80,12 @@ export function treeOf(
       temp: summary.kind === 'temp',
       lastActiveAt: summary.lastActiveAt ?? null,
       waiting: views.get(summary.id)?.view.waitingCount ?? summary.waitingCount,
-      pending: views.get(summary.id)?.view.pending ?? state.unviewed?.[summary.id] ?? [],
+      ...waitingList(
+        views.get(summary.id)?.view ?? {
+          pending: state.unviewed?.[summary.id] ?? [],
+          entries: state.unviewedEntries?.[summary.id],
+        },
+      ),
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -91,7 +105,7 @@ export function treeOf(
       temp: view.kind === 'temp',
       lastActiveAt: null,
       waiting: view.waitingCount,
-      pending: view.pending,
+      ...waitingList(view),
       view,
     });
   }

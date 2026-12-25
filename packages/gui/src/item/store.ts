@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { MethodParams, PendingItem } from '@rucher/protocol';
+import type { MethodParams, PendingEntry, PendingItem } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { ARM_MS, recommendedRow, sameChoice, skipped } from './series.ts';
@@ -46,6 +46,8 @@ export interface SeriesOptions {
   chat: Pick<Chat, 'keepUnsent'>;
   // What waits in a session, as the server lists it.
   items: (session: string) => readonly PendingItem[];
+  // Which of them are one gesture; without it, each is its own.
+  entries?: (session: string) => readonly PendingEntry[];
   now?: () => number;
 }
 
@@ -54,7 +56,13 @@ const goneError = (error: unknown): boolean =>
 
 // The items answered one after the other in place of the composer. Only the person changes the one
 // on screen: a key meant for an item never lands on another.
-export function createSeries({ desk, chat, items, now = Date.now }: SeriesOptions) {
+export function createSeries({
+  desk,
+  chat,
+  items,
+  entries = () => [],
+  now = Date.now,
+}: SeriesOptions) {
   const state = reactive<SeriesState>({
     session: null,
     item: null,
@@ -68,6 +76,14 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     typed: {},
   });
   const answered = new Set<string>();
+  // The entry of each item of the series, kept past its answer.
+  const rows = new Map<string, string>();
+  const remember = (): void => {
+    for (const entry of entries(state.session!)) {
+      for (const id of entry.items) rows.set(id, entry.id);
+    }
+  };
+  const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
   // The plan versions the person saved, by session and agent.
   const saves = new Map<string, number>();
@@ -107,12 +123,23 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
 
   function show(item: PendingItem): void {
     put(item);
-    if (visited.has(item.id)) return;
-    // Numbered in the order they are shown, whichever one the server names next.
-    const shown = state.ids.filter((id) => visited.has(id)).length;
-    state.ids.splice(state.ids.indexOf(item.id), 1);
-    state.ids.splice(shown, 0, item.id);
-    visited.add(item.id);
+    if (!visited.has(item.id)) {
+      // Numbered in the order they are shown, whichever one the server names next.
+      const shown = state.ids.findIndex((id) => !visited.has(id));
+      state.ids.splice(state.ids.indexOf(item.id), 1);
+      state.ids.splice(shown, 0, item.id);
+      visited.add(item.id);
+    }
+    // The rest of its row comes next, so that skipping goes through the row first.
+    const next = state.ids.indexOf(item.id) + 1;
+    const rest = state.ids.slice(next);
+    const sameRow = (id: string) => rowOf(id) === rowOf(item.id);
+    state.ids.splice(
+      next,
+      rest.length,
+      ...rest.filter(sameRow),
+      ...rest.filter((id) => !sameRow(id)),
+    );
   }
 
   function leave(): void {
@@ -125,6 +152,7 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
   }
 
   function collect(waiting: ReadonlyMap<string, PendingItem>): void {
+    remember();
     state.ids.push(...[...waiting.keys()].filter((id) => !state.ids.includes(id)));
   }
 
@@ -226,6 +254,7 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
       if (!state.item || state.session !== session) {
         leave();
         state.session = session;
+        remember();
         state.ids = waiting.map((each) => each.id);
         answered.clear();
         visited.clear();
@@ -247,6 +276,11 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     },
     leave,
     sync,
+    // Where the item on screen stands among the rows of the series.
+    position(): { at: number; of: number } {
+      const keys = [...new Set(state.ids.map(rowOf))];
+      return { at: keys.indexOf(rowOf(state.item?.id ?? '')) + 1, of: keys.length };
+    },
     saved(session: string, agent: string, version: number): void {
       saves.set(`${session}/${agent}`, version);
       sync();

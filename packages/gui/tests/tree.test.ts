@@ -77,6 +77,7 @@ function row(
     lastActiveAt: null,
     waiting: 0,
     pending: [],
+    entries: [],
     view: null,
   };
 }

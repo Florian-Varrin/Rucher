@@ -6,7 +6,13 @@ import {
   type StatusView,
   type SessionState,
 } from '@rucher/carnet';
-import type { Attachable, PendingItem, SessionCan, SessionHolder } from '@rucher/protocol';
+import type {
+  Attachable,
+  PendingEntry,
+  PendingItem,
+  SessionCan,
+  SessionHolder,
+} from '@rucher/protocol';
 import {
   agentAction,
   agentDoing,
@@ -50,6 +56,7 @@ export type EnrichedSessionView = Omit<
   can: SessionCan;
   holder: SessionHolder;
   pending: PendingItem[];
+  entries: PendingEntry[];
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
   blocked: EnrichedAgentView[];
@@ -175,7 +182,7 @@ export function enrichAgent(
 export function enrichStatusView(
   view: StatusView,
   capabilities: ViewCapabilities,
-  pendingOf?: (session: string) => PendingItem[],
+  pendingOf?: (session: string) => { items: PendingItem[]; entries: PendingEntry[] },
   contextTokens?: ContextTokens,
   efforts?: ObservedEfforts,
   sessionTokens?: SessionContextTokens,
@@ -184,7 +191,8 @@ export function enrichStatusView(
     ...view,
     sessions: view.sessions.map(({ reported, ...row }): EnrichedSessionView => {
       const session = { ...row, effort: efforts?.session(row.id) ?? row.effort };
-      const pending = pendingOf?.(session.id);
+      const list = pendingOf?.(session.id);
+      const pending = list?.items;
       const byId = new Map(
         session.agents.map((agent) => [
           agent.id,
@@ -213,7 +221,8 @@ export function enrichStatusView(
         holder: sessionHolder(session),
         contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
         pending: pending ?? [],
-        waitingCount: pending?.length ?? session.waitingCount,
+        entries: list?.entries ?? [],
+        waitingCount: list?.entries.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),

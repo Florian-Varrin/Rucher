@@ -310,6 +310,7 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     note: null,
     blockedOn: null,
   });
+  clearTableOf(carnet, session, name);
   // A loop's reviewer modified is the loop's Back: the round goes on from its side.
   const runStep = runStepOf(carnet, agent);
   const looping = runStep?.current === true && runStep.run.status === 'looping';

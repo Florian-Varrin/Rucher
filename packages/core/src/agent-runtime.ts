@@ -16,7 +16,7 @@ import {
   promotedMessage,
   resourcesText,
 } from '@rucher/render';
-import { reportPath } from '@rucher/system';
+import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
@@ -201,6 +201,8 @@ export interface AgentStart {
   // A cold brief shows the resources the agent starts with.
   firstMessage(live?: AgentLiveResources): string;
   reportPath: string;
+  // The throwaway folder made for this start, to remove once it is empty.
+  temporary?: string | undefined;
   // A fork's parent: the main's conversation on the harness.
   forkOf?: string | undefined;
 }
@@ -209,6 +211,22 @@ function agentRules(workspace: Workspace): string {
   const extra = workspaceRules(workspace);
   const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}`;
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
+}
+
+// Claude Code skips an added directory that is missing. A link standing there is not followed.
+function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
+  if (agentAccess(agent) !== 'read-only') return undefined;
+  const { temporary } = writePlaces(carnet.workspace, agent, {
+    temporaryRoots: scratchRoots(carnet.env),
+    server: true,
+  });
+  if (!temporary) return undefined;
+  try {
+    mkdir(temporary, { recursive: true, mode: 0o700 });
+    return lstat(temporary).isDirectory() ? temporary : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // cold: a fork the server cannot make, such as from a main with no conversation yet. A cold start's
@@ -221,8 +239,11 @@ export function prepareAgentStart(
 ): AgentStart {
   const workspace = requireWorkspace(carnet);
   const fence = agentFence(carnet, agent);
+  const temporary = temporaryFolder(carnet, agent);
+  // Both spellings where a parent is a link, as /tmp is on macOS.
+  const own = temporary ? [...new Set([temporary, realPathStrict(temporary)])] : [];
   const dirs = [
-    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path)]),
+    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path), ...own]),
   ].filter((dir) => dir !== fence.cwd);
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
@@ -236,9 +257,10 @@ export function prepareAgentStart(
     mode,
     cwd: fence.cwd,
     dirs,
-    roots: fence.roots,
+    roots: [...fence.roots, ...own],
     access: fence.access,
     reportPath: fence.reportPath,
+    temporary,
   };
   if (mode === 'cold') {
     const brief = { ...carnet.brief(agent.session, agent.name), contract: undefined };

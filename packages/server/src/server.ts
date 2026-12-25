@@ -299,11 +299,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           told.delete(session.id);
           continue;
         }
-        const items = runners.pending(carnet, session);
-        const text = JSON.stringify(items);
+        const list = runners.waiting(carnet, session);
+        const text = JSON.stringify(list);
         if (text === told.get(session.id)) continue;
         told.set(session.id, text);
-        broadcast('pending.changed', { session: session.id, items }, true);
+        broadcast('pending.changed', { session: session.id, ...list }, true);
       } catch (error) {
         log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
       }
@@ -570,7 +570,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return enrichStatusView(
             carnet.status.view({ all: true, overlays }),
             capabilities,
-            (id) => runners.pending(carnet, carnet.sessions.require(id)),
+            (id) => runners.waiting(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
             (id) => runners.sessionContextTokens(carnet.sessions.require(id)),
@@ -1182,7 +1182,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'pending.list': (params: { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
-      return { items: runners.pending(carnet, session) };
+      return runners.waiting(carnet, session);
     },
     'pending.reply': (params: ParsedMethodParams<'pending.reply'>, connection) =>
       sendReply(params, connection),

@@ -30,6 +30,7 @@ import {
   type RunnerInput,
   type StartOpts,
 } from '@rucher/protocol';
+import { removeEmptyFolder } from '@rucher/system';
 import {
   type CompactionState,
   type Emit,
@@ -63,6 +64,7 @@ interface AgentLive extends CompactionState, ProgressState {
   effort?: Effort | undefined;
   effortChange?: Promise<void> | undefined;
   token: string;
+  temporary?: string | undefined;
   activity: RunnerInfo['activity'];
   since: string;
   usage: TranscriptUsage | undefined;
@@ -126,15 +128,15 @@ function addUsage(
   total: TranscriptUsage | undefined,
   event: Extract<RunnerEvent, { type: 'usage' }>,
 ): TranscriptUsage {
-  const context = event.inputTokens + (event.cacheReadTokens ?? 0);
   return {
     turns: (total?.turns ?? 0) + 1,
     input: (total?.input ?? 0) + event.inputTokens,
     cacheRead: (total?.cacheRead ?? 0) + (event.cacheReadTokens ?? 0),
     cacheCreation: total?.cacheCreation ?? 0,
     output: (total?.output ?? 0) + event.outputTokens,
-    firstContext: total?.firstContext ?? context,
-    lastContext: context,
+    // Zero until a turn says what a call read: the turn's totals would overstate it.
+    firstContext: total?.firstContext || (event.firstContextTokens ?? 0),
+    lastContext: event.lastContextTokens ?? total?.lastContext ?? 0,
   };
 }
 
@@ -476,6 +478,7 @@ export class AgentRunners {
       runner,
       effort,
       token,
+      temporary: prepared.temporary,
       activity: 'idle',
       since: new Date().toISOString(),
       usage: undefined,
@@ -1000,6 +1003,7 @@ export class AgentRunners {
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
+    if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);
     live.activity = 'idle';
     this.status(live, null);

@@ -16,7 +16,7 @@ import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
-import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
+import { entriesOf, jobGroups, waitingLines, waitingRows } from '../src/desk/jobs.ts';
 import { createChat } from '../src/chat/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
@@ -304,8 +304,10 @@ test('the jobs panel lists what the server says waits, then each open job', asyn
   desk.stop();
   expect(view.pending.length).toBeGreaterThan(0);
   expect(html).toContain('Waiting on you');
-  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.pending.length}<`));
-  for (const item of view.pending) expect(html).toContain(`data-testid="item-${item.id}"`);
+  expect(view.entries!.length).toBeLessThan(view.pending.length);
+  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.entries!.length}<`));
+  for (const entry of view.entries!) expect(html).toContain(`data-testid="item-${entry.items[0]}"`);
+  expect(html).toContain('2 findings, 1 blocking');
   for (const job of view.jobs) expect(html).toContain(`data-testid="job-${job.id}"`);
   for (const agent of view.agents) expect(html).toContain(`data-testid="agent-${agent.name}"`);
 });
@@ -410,6 +412,40 @@ test('a held tool call says what it asks, not only who', () => {
     job: { id: 1, title: 'Audit' },
   } as never;
   expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit · permission' });
+});
+
+test('a row joins an entry of the server to its items, never grouping them itself', () => {
+  const item = (id: string) => ({ id, what: 'finding' }) as never;
+  const items = [item('finding:1:1'), item('finding:1:2'), item('finding:1:3')];
+  const entry = {
+    id: 'finding:1',
+    items: ['finding:1:1', 'finding:1:2'],
+    count: 2,
+    blocking: 1,
+    what: '2 findings, 1 blocking',
+  };
+  expect(waitingRows([entry], items)).toEqual([{ entry, items: items.slice(0, 2) }]);
+  // An older server lists none.
+  expect(entriesOf(items, undefined).map((one) => one.items)).toEqual([
+    ['finding:1:1'],
+    ['finding:1:2'],
+    ['finding:1:3'],
+  ]);
+});
+
+test('the panel writes one row per entry, with its words', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const [first, second] = view.pending.filter((item) => item.agent);
+  view.entries = [
+    { id: 'both', items: [first!.id, second!.id], count: 2, blocking: 0, what: '2 questions' },
+  ];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toMatch(/data-testid="waiting-count"[^>]*>1</);
+  expect(html).toContain('2 questions');
+  expect(html).not.toContain(`data-testid="item-${second!.id}"`);
 });
 
 test('nothing waiting says so', async () => {

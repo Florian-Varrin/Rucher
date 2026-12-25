@@ -3,6 +3,7 @@ import type { MethodResult } from '@rucher/protocol';
 type Snapshot = MethodResult<'state.snapshot'>;
 type View = Snapshot['workspaces'][number]['sessions'][number];
 type Item = View['pending'][number];
+type Entry = NonNullable<View['entries']>[number];
 
 const JOB = { id: 1, title: 'Product cache' };
 
@@ -40,6 +41,37 @@ function item(id: string, type: Item['type'], agent: string | null, title: strin
   };
 }
 
+// A review with findings waits once for each.
+function findingItems(agent: View['agents'][number]): Item[] {
+  const total = agent.detail.findings?.pending ?? 0;
+  return Array.from({ length: total }, (_, index) => ({
+    ...item(
+      `finding:${agent.id}:${index + 1}`,
+      'finding',
+      agent.name,
+      `${agent.name} · finding ${index + 1} of ${total}`,
+    ),
+    detail: { type: 'triage' as const, agent: agent.name },
+  }));
+}
+
+export function entriesOf(items: readonly Item[], agents: View['agents']): Entry[] {
+  const groups = new Map<string, Item[]>();
+  for (const each of items) {
+    const key = each.type === 'finding' ? each.id.slice(0, each.id.lastIndexOf(':')) : each.id;
+    groups.set(key, [...(groups.get(key) ?? []), each]);
+  }
+  return [...groups].map(([id, own]) => {
+    const entry = { id, items: own.map((each) => each.id), count: own.length, blocking: 0 };
+    const { type, agent } = own[0]!;
+    if (type !== 'finding') return entry;
+    const findings = agents.find((one) => one.name === agent)?.detail.findings;
+    const blocking = Math.min(findings?.blocking ?? 0, own.length);
+    const words = `${own.length} finding${own.length === 1 ? '' : 's'}`;
+    return { ...entry, blocking, what: blocking ? `${words}, ${blocking} blocking` : words };
+  });
+}
+
 // What the server computes from a session's permissions, waiting agents and proposals.
 export function withPending(view: View, runners: Snapshot['runners']): View {
   const pending = [
@@ -72,13 +104,17 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
       ),
     ...view.waiting
       .filter((agent) => !agent.blocked && agent.status !== 'running')
-      .map((agent) =>
-        item(
-          `agent:${agent.id}`,
-          TYPES[agent.status] ?? 'report',
-          agent.name,
-          `${agent.name} · ${agent.actionText ?? agent.status}`,
-        ),
+      .flatMap((agent) =>
+        agent.action === 'triage' && agent.detail.findings?.pending
+          ? findingItems(agent)
+          : [
+              item(
+                `agent:${agent.id}`,
+                TYPES[agent.status] ?? 'report',
+                agent.name,
+                `${agent.name} · ${agent.actionText ?? agent.status}`,
+              ),
+            ],
       ),
     ...view.proposals
       .filter((proposal) => proposal.status === 'ready')
@@ -87,10 +123,12 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
       ),
   ];
   const agents = view.agents.map((agent) => agent.name);
+  const entries = entriesOf(pending, view.agents);
   return {
     ...view,
     pending,
-    waitingCount: pending.length,
+    entries,
+    waitingCount: entries.length,
     jobs: agents.length
       ? [{ ...JOB, owner: 'session' as const, state: 'open' as const, agents, finished: [] }]
       : [],

@@ -714,3 +714,45 @@ test('a closed job is kept by its proposals, and may be named by a new one', asy
   const { agent } = await client.request('agent.create', { session: id, proposal: third });
   expect(agent.job).toBe(job);
 });
+
+test("an agent's findings are one entry and one call to the user, each answered by its id", async () => {
+  const { id, client, list, reply, launch, handIn, runnerOf } = await boot();
+  const called: string[] = [];
+  client.on('attention', (payload) => called.push(payload.agent ?? ''));
+  const told: number[] = [];
+  client.on('pending.changed', (payload) => told.push(payload.entries!.length));
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nTwo gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'key never removed' },
+    ],
+  });
+  await expect.poll(async () => (await list()).length).toBe(2);
+  const { items, entries } = await client.request('pending.list', { session: id });
+  expect(entries).toEqual([
+    expect.objectContaining({
+      items: items.map((item) => item.id),
+      count: 2,
+      what: '2 findings, 1 blocking',
+    }),
+  ]);
+  const view = (await client.request('state.snapshot', {})).workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((session) => session.id === id)!;
+  expect(view.entries).toEqual(entries);
+  expect(view.waitingCount).toBe(1);
+  const { sessions } = await client.request('session.list', {});
+  expect(sessions[0]!.waitingCount).toBe(1);
+  await expect.poll(() => told.at(-1)).toBe(1);
+  await expect.poll(() => called.filter((agent) => agent === 'cart-check')).toHaveLength(1);
+
+  await reply(items[0]!.id, { option: byLabel(items[0]!, 'Dismiss') });
+  const after = await client.request('pending.list', { session: id });
+  expect(after.entries).toEqual([
+    expect.objectContaining({ id: entries![0]!.id, items: [items[1]!.id], count: 1 }),
+  ]);
+});

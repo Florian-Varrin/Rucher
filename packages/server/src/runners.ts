@@ -7,7 +7,8 @@ import {
   type AgentRuntime,
   type AskedPermission,
   type LaunchHost,
-  pendingItems,
+  type PendingList,
+  pendingList,
   promptSuggestionsSetting,
   type Carnet,
   type CarnetStore,
@@ -451,7 +452,11 @@ export class Runners {
 
   /** What waits on the supervisor in a session, as one ordered list. */
   pending(carnet: Carnet, session: Session): PendingItem[] {
-    return pendingItems(
+    return this.waiting(carnet, session).items;
+  }
+
+  waiting(carnet: Carnet, session: Session): PendingList {
+    return pendingList(
       carnet,
       session.id,
       this.asked(session.id),
@@ -1581,7 +1586,7 @@ export class Runners {
       const state = states.get(session.id)!;
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities),
-        waitingCount: this.pending(carnet, session).length,
+        waitingCount: this.waiting(carnet, session).entries.length,
         contextTokens: state.age === 'archived' ? null : (this.sessionContextTokens(row) ?? null),
       });
     });

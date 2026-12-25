@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -7,6 +7,8 @@ import {
   agentFence,
   type Carnet,
   createWorkspace,
+  eventUsage,
+  guardServerCall,
   openCarnetStore,
   prepareServerNew,
   globalConfigPath,
@@ -75,8 +77,9 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
   return { harness, server, channel };
 }
 
-async function boot() {
+async function boot(extra: (root: string) => NodeJS.ProcessEnv = () => ({})) {
   const { root, env } = home();
+  Object.assign(env, extra(root));
   const { harness, server, channel } = await serve(root, env);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
@@ -1537,4 +1540,85 @@ test('a gauge read across a compaction is dropped', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(hook()).toBeUndefined();
   expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('the usage a finished agent is logged with starts at what its first call read', async () => {
+  const { env, client, session, harness, report } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  runnerOf(harness, agent.id)!.turnUsage = {
+    cacheReadTokens: 1_200_000,
+    firstContextTokens: 21_000,
+    lastContextTokens: 67_000,
+  };
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const logged = () => {
+    const events = store.workspace('shop').events.read(session.id);
+    const finished = events.find((event) => event.type === 'finished');
+    return finished && eventUsage(finished);
+  };
+  await until(() => logged() !== undefined, 'the usage in the journal');
+  expect(logged()).toMatchObject({ firstContext: 21_000, lastContext: 67_000 });
+});
+
+test("a read-only agent's temporary folder is added for Claude Code, and nothing else is opened", async () => {
+  const { env, root, client, session, harness } = await boot((root) => ({
+    CLAUDE_CODE_TMPDIR: join(root, 'claude-tmp'),
+  }));
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const { opts } = runnerOf(harness, agent.id)!;
+  const temporary = join(
+    env.CLAUDE_CODE_TMPDIR!,
+    `claude-${process.getuid?.() ?? 0}`,
+    `look-${agent.id}`,
+  );
+  expect(existsSync(temporary)).toBe(true);
+  expect(opts.dirs).toContain(temporary);
+  expect(opts.roots).toContain(temporary);
+
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const verdict = (path: string) =>
+    guardServerCall(store.workspace('shop'), {
+      session: session.id,
+      agent: agent.id,
+      tool: 'Write',
+      input: { file_path: path },
+      cwd: opts.cwd,
+      access: 'read-only',
+      fenced: false,
+    });
+  expect(verdict(join(temporary, 'script.sh'))).toBeUndefined();
+  for (const path of [
+    join(root, 'repos', 'shop-api', 'README.md'),
+    join(opts.cwd, 'script.sh'),
+    join(env.CLAUDE_CODE_TMPDIR!, 'script.sh'),
+    join(temporary, '..', '..', 'script.sh'),
+  ]) {
+    expect(verdict(path), path).toMatchObject({ decision: 'deny' });
+  }
+
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  await until(() => !existsSync(temporary), 'the empty folder to go');
 });

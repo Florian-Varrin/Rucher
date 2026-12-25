@@ -16,7 +16,7 @@ import { formatTokens, requestedLine, requestedProposals } from '../launch/launc
 import type { TreeSession } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
-import { jobGroups, waitingLines } from './jobs.ts';
+import { jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
 
@@ -35,6 +35,17 @@ const state = props.desk.state;
 
 const view = computed(() => props.session?.view ?? null);
 const pending = computed(() => props.session?.pending ?? []);
+const waiting = computed(() =>
+  waitingRows(props.session?.entries ?? [], pending.value).map(({ entry, items }) => {
+    const open = items.find((item) => item.id === props.current);
+    return {
+      key: entry.id,
+      item: open ?? items[0]!,
+      current: open !== undefined,
+      lines: waitingLines(items[0]!, entry.what),
+    };
+  }),
+);
 const jobs = computed(() => jobGroups(view.value));
 const requested = computed(() => requestedProposals(view.value));
 const root = ref<HTMLElement | null>(null);
@@ -111,25 +122,25 @@ function move(event: KeyboardEvent): void {
     </p>
     <template v-if="session">
       <section aria-labelledby="waiting-title">
-        <h2 id="waiting-title" :class="{ waits: pending.length > 0 }">
+        <h2 id="waiting-title" :class="{ waits: waiting.length > 0 }">
           <span data-testid="waiting-title">{{
             pending.length > 0 ? 'Waiting on you' : 'Nothing waiting'
           }}</span>
-          <span v-if="pending.length > 0" data-testid="waiting-count">{{ pending.length }}</span>
+          <span v-if="waiting.length > 0" data-testid="waiting-count">{{ waiting.length }}</span>
         </h2>
         <ul data-testid="waiting">
-          <li v-for="item in pending" :key="item.id">
+          <li v-for="{ key, item, current: open, lines } in waiting" :key="key">
             <button
               type="button"
               class="row"
               :data-testid="`item-${item.id}`"
               :data-type="item.type"
               :title="item.text"
-              :aria-current="item.id === current ? 'true' : undefined"
+              :aria-current="open ? 'true' : undefined"
               @click="emit('open', item)"
             >
-              <span class="work">{{ waitingLines(item).work }}</span>
-              <span class="what">{{ waitingLines(item).what }}</span>
+              <span class="work">{{ lines.work }}</span>
+              <span class="what">{{ lines.what }}</span>
             </button>
           </li>
         </ul>

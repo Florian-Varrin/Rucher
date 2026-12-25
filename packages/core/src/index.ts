@@ -386,7 +386,13 @@ export {
   type ReplyOutcome,
   type SessionText,
 } from './actions/reply.ts';
-export { type AskedPermission, nextOptionId, pendingItems } from './pending.ts';
+export {
+  type AskedPermission,
+  nextOptionId,
+  pendingItems,
+  pendingList,
+  type PendingList,
+} from './pending.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

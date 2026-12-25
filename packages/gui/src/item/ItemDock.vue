@@ -67,7 +67,7 @@ const writing = ref(false);
 const freeKey = ref<HTMLButtonElement | null>(null);
 const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
-const position = computed(() => state.ids.indexOf(props.item.id) + 1);
+const position = computed(() => props.series.position());
 const locked = computed(() => state.busy || state.frozen !== null);
 const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
 const written = computed({
@@ -332,7 +332,7 @@ defineExpose({ focus });
         ><span v-if="item.job" class="job">{{ item.job.title }} · </span>{{ item.title }}</span
       >
       <span class="position" data-testid="item-position"
-        >{{ position }} of {{ state.ids.length }}</span
+        >{{ position.at }} of {{ position.of }}</span
       >
     </header>
     <div ref="about" class="about" @scroll="measure">

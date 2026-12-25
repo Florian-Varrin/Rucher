@@ -15,6 +15,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  rmdirSync,
   type RmOptions,
   rmSync,
   type Stats,
@@ -56,6 +57,14 @@ export function stat(path: string): Stats | undefined {
 
 export function mkdir(path: string, options?: MakeDirectoryOptions): void {
   mkdirSync(path, options);
+}
+
+export function removeEmptyFolder(path: string): void {
+  try {
+    rmdirSync(path);
+  } catch {
+    // Absent, not empty or not a folder: it stays.
+  }
 }
 
 export function readdir(path: string): string[] {

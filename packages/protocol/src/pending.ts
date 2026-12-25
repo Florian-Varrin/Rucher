@@ -82,6 +82,21 @@ export const PendingItemSchema = z.object({
 });
 export type PendingItem = z.infer<typeof PendingItemSchema>;
 
+// One gesture of the supervisor: an agent's findings share one, as do its questions; any other item
+// has its own. What a client lists and counts.
+export const PendingEntrySchema = z.object({
+  // Stable while items of it are settled.
+  id: z.string().min(1),
+  // Its items, in the list's order, each still answered by its own id.
+  items: z.array(z.string().min(1)).min(1),
+  count: z.number().int().positive(),
+  // Its blocking findings.
+  blocking: z.number().int().min(0),
+  // What it holds, in a few words.
+  what: z.string().optional(),
+});
+export type PendingEntry = z.infer<typeof PendingEntrySchema>;
+
 export const ReplyLineSchema = z.object({
   id: z.string().min(1),
   item: z.string().nullable(),

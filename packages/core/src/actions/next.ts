@@ -191,12 +191,25 @@ function promoteOutcome(
   );
 }
 
-function resumeOutcome(carnet: Carnet, session: string, agent: Agent): NextOutcome {
+function resumeOutcome(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  added: string | undefined,
+): NextOutcome {
   if (agent.status === 'blocked') {
-    const resumed = carnet.agents.step(session, { name: agent.name, step: 'answered' });
-    return outcome(`${agent.name} resumes.`, { effects: resumed.effects });
+    const resumed = carnet.agents.step(session, {
+      name: agent.name,
+      step: 'answered',
+      note: added,
+    });
+    return outcome(`${agent.name} resumes.`, {
+      effects: resumed.effects,
+      contexts: added ? [modifiedContext(agent, added)] : [],
+    });
   }
-  const text = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const answers = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const text = [answers, added].filter(Boolean).join('\n\n');
   const result = carnet.agents.modify(session, agent.name, text);
   return outcome(`${agent.name} resumes.`, {
     effects: result.effects,
@@ -314,7 +327,7 @@ export function nextAction(
         agent.status === 'blocked' ? (agent.blockedCause ?? undefined) : undefined,
       );
     case 'resume':
-      return resumeOutcome(carnet, session, agent);
+      return resumeOutcome(carnet, session, agent, text?.trim() || undefined);
     case 'back':
       return backOutcome(carnet, session, option.target!, text?.trim());
     case 'inject':

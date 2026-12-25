@@ -179,7 +179,10 @@ function toMarker(): void {
 }
 
 function toBottom(): void {
-  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+  const element = scroller.value;
+  if (!element) return;
+  element.scrollTo({ top: element.scrollHeight });
+  follow.placed(element);
 }
 
 watch(

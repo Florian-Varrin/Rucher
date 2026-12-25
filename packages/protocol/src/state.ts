@@ -3,7 +3,12 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
-import { JobViewSchema, PendingItemSchema, PermissionQuestionSchema } from './pending.ts';
+import {
+  PendingEntrySchema,
+  JobViewSchema,
+  PendingItemSchema,
+  PermissionQuestionSchema,
+} from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -196,10 +201,12 @@ export const SessionViewSchema = z.object({
   runLabel: z.string().nullable().optional(),
   // The context the main last held.
   contextTokens: count.nullable().optional(),
-  // The agents waiting on the user and the launch proposals ready for it.
+  // How many gestures wait on the user: from a server that lists them, one per entry.
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),
+  // Absent on an older server.
+  entries: z.array(PendingEntrySchema).optional(),
   jobs: z.array(JobViewSchema),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),

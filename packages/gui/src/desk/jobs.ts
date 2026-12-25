@@ -1,5 +1,5 @@
 import { plainLine } from '../chat/tools.ts';
-import type { JobView, PendingItem } from '@rucher/protocol';
+import type { JobView, PendingEntry, PendingItem } from '@rucher/protocol';
 import type { AgentView, SessionView } from './status.ts';
 
 export interface JobGroup {
@@ -25,12 +25,41 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
     : groups;
 }
 
+export interface WaitingRow {
+  entry: PendingEntry;
+  items: PendingItem[];
+}
+
+// An older server lists no entries: each item then stands for itself.
+export function entriesOf(
+  items: readonly PendingItem[],
+  entries: readonly PendingEntry[] | undefined,
+): PendingEntry[] {
+  if (entries?.length) return [...entries];
+  return items.map((item) => ({
+    id: item.id,
+    items: [item.id],
+    count: 1,
+    blocking: 0,
+    ...(item.what ? { what: item.what } : {}),
+  }));
+}
+
+export function waitingRows(
+  entries: readonly PendingEntry[],
+  items: readonly PendingItem[],
+): WaitingRow[] {
+  const listed = new Map(items.map((item) => [item.id, item]));
+  return entries.flatMap((entry) => {
+    const own = entry.items.flatMap((id) => listed.get(id) ?? []);
+    return own.length > 0 ? [{ entry, items: own }] : [];
+  });
+}
+
 // The two lines of a waiting row: the work, then who waits and for what.
-export function waitingLines(item: PendingItem): { work: string; what: string } {
+export function waitingLines(item: PendingItem, what = item.what): { work: string; what: string } {
   const text = plainLine(item.text.split('\n').find((line) => line.trim()) ?? '');
-  const who = [item.agent, item.what].filter(Boolean).join(' · ');
+  const who = [item.agent, what].filter(Boolean).join(' · ');
   if (item.job) return { work: item.job.title, what: who || item.title };
-  return item.agent
-    ? { work: item.agent, what: item.what || text }
-    : { work: item.title, what: text };
+  return item.agent ? { work: item.agent, what: what || text } : { work: item.title, what: text };
 }

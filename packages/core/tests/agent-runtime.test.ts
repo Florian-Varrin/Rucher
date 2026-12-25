@@ -1,7 +1,7 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
 import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -46,6 +46,7 @@ function serverSession(repos = 1): { carnet: Carnet; session: string; repos: str
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: join(root, 'rucher'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    CLAUDE_CODE_TMPDIR: join(root, 'claude-tmp'),
   };
   const paths = Array.from({ length: repos }, (_, index) => repo(root, `shop-${index}`));
   const workspace = createWorkspace('shop', { env, repos: paths });
@@ -136,16 +137,36 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start.firstMessage()).toContain(MISSION);
   expect(start.firstMessage()).toContain(`Your report: ${report}`);
   expect(start.firstMessage()).not.toContain('## Contract');
+  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
   expect(start).toMatchObject({
     cwd: carnet.workspace!.runDirectory,
     access: 'read-only',
-    roots: [report, notesPath(carnet.workspace!, 'expiry', agent.id)],
+    roots: [report, notesPath(carnet.workspace!, 'expiry', agent.id), temporary],
     reportPath: report,
   });
   expect(start.firstMessage()).toContain('## Notes');
   expect(start.forkOf).toBeUndefined();
-  expect(start.dirs).toEqual(carnet.workspace!.repos.map((entry) => entry.path));
+  expect(start.dirs).toEqual([...carnet.workspace!.repos.map((entry) => entry.path), temporary]);
   expect(carnet.events.read(session).at(-1)).toMatchObject({ type: 'briefed', agent: 'expiry' });
+});
+
+test('a link standing where the temporary folder goes is given to no one', () => {
+  const { carnet, session, repos } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: MISSION,
+  });
+  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
+  mkdirSync(dirname(temporary), { recursive: true });
+  symlinkSync(repos[0]!, temporary);
+  const start = prepareAgentStart(carnet, agent, carnet.sessions.require(session));
+  expect(start.temporary).toBeUndefined();
+  expect(start.dirs).toEqual(repos);
+  expect(start.roots).not.toContain(temporary);
+  expect(start.roots).not.toContain(repos[0]);
 });
 
 test('a fork starts from the main conversation with its launch line', () => {

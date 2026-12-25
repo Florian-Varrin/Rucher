@@ -10,7 +10,9 @@ import {
 import {
   addContext,
   addUserMessage,
+  answeredPermission,
   appendHistory,
+  askedPermission,
   appendHistoryEvents,
   applyEvent,
   applyJob,
@@ -1395,3 +1397,20 @@ test('a call seen live stays running past a message that opened no turn of its o
   addUserMessage(thread, 'u1', 'also this');
   expect(rowText(thread)).toBe('Reading a.ts');
 });
+
+test.each(['before', 'after'])(
+  "a call's time starts when its permission is given, asked %s the call shows",
+  (order) => {
+    vi.useFakeTimers({ now: 1000 });
+    const thread = newThread('full');
+    const begin = () => applyEvent(thread, started('c1', 'run', 'pnpm test', 'running a command'));
+    if (order === 'after') begin();
+    askedPermission(thread, 'c1', 'p1');
+    if (order === 'before') begin();
+    expect(currentStep(thread)).toEqual({ text: 'Running pnpm test' });
+    vi.setSystemTime(301_000);
+    answeredPermission(thread, 'p1');
+    expect(currentStep(thread)).toEqual({ text: 'Running pnpm test', since: 301_000 });
+    vi.useRealTimers();
+  },
+);

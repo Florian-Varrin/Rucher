@@ -62,16 +62,16 @@ Waiting on the user
   3. ❓ [pl] cache       validate · 2 questions
   4. ❓ [pl] prose       validate · questions
   5. 👀 [pl] design      validate · plan
-  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  6. 👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
   7. 📥 [im] webhook     apply
   8. 💬 [rs] chat        discuss
-  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+  9. 👀 [rv] old-check   triage · 2 deferred, 1 blocking → tested
 
 Job 1 · Checkout flow
   📥 [im] webhook     apply
   ⏳ [im] billing — migrating the schema
   ⏳ [pl] waiter      → billing
-  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
 
 Job 2 · Sign-in
   👀 [rs] auth   inject
@@ -85,7 +85,7 @@ No job
   🧪 [im] tested     test — run the e2e suite
   💬 [rs] chat       discuss
   ⏳ [rs] loose
-  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested
+  👀 [rv] old-check  triage · 2 deferred, 1 blocking → tested
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on the user · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -129,16 +129,16 @@ Waiting on you
   3. ❓ [pl] cache       validate · 2 questions
   4. ❓ [pl] prose       validate · questions
   5. 👀 [pl] design      validate · plan
-  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  6. 👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
   7. 📥 [im] webhook     apply
   8. 💬 [rs] chat        discuss
-  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+  9. 👀 [rv] old-check   triage · 2 deferred, 1 blocking → tested
 
 Job 1 · Checkout flow
   📥 [im] webhook     apply
   ⏳ [im] billing — migrating the schema
   ⏳ [pl] waiter      → billing
-  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
 
 Job 2 · Sign-in
   👀 [rs] auth   inject
@@ -152,7 +152,7 @@ No job
   🧪 [im] tested     test — run the e2e suite
   💬 [rs] chat       discuss
   ⏳ [rs] loose
-  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested"
+  👀 [rv] old-check  triage · 2 deferred, 1 blocking → tested"
 `;
 
 exports[`status sections snapshot, per kind > implement 1`] = `
@@ -200,12 +200,12 @@ exports[`status sections snapshot, per kind > review 1`] = `
   ⚙️ login plan under review (main working)
 
 Waiting on you
-  1. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
-  2. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+  1. 👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
+  2. 👀 [rv] old-check   triage · 2 deferred, 1 blocking → tested
 
 Job 1 · Checkout flow
-  👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  👀 [rv] webhook-qa  triage · 2 findings, 1 blocking → main
 
 No job
-  👀 [rv] old-check  triage · 2 deferred (1 blocking) → tested"
+  👀 [rv] old-check  triage · 2 deferred, 1 blocking → tested"
 `;

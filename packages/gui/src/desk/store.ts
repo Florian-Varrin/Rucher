@@ -9,6 +9,7 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PendingEntry,
   type PendingItem,
   PROTOCOL_VERSION,
   protocolMismatch,
@@ -43,6 +44,8 @@ export interface DeskState {
   sessions: SessionSummary[];
   // What waits in the sessions the snapshot leaves out, those with no agent, by session.
   unviewed: Record<string, PendingItem[]>;
+  // Their entries, from a server that lists them.
+  unviewedEntries: Record<string, PendingEntry[]>;
   // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
   activities: Record<string, string>;
   // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
@@ -134,6 +137,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     snapshot: null,
     sessions: [],
     unviewed: {},
+    unviewedEntries: {},
     activities: {},
     contexts: {},
     compactions: {},
@@ -189,12 +193,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     );
     const waiting = sessions.filter((item) => item.waitingCount > 0 && !viewed.has(item.id));
     const lists = await Promise.all(
-      waiting.map(async ({ id }) => [
+      waiting.map(async ({ id }) => ({
         id,
-        (await connected().request('pending.list', { session: id })).items,
-      ]),
+        ...(await connected().request('pending.list', { session: id })),
+      })),
     );
-    state.unviewed = Object.fromEntries(lists);
+    state.unviewed = Object.fromEntries(lists.map(({ id, items }) => [id, items]));
+    state.unviewedEntries = Object.fromEntries(lists.map(({ id, entries }) => [id, entries ?? []]));
   }
 
   const refreshSessions = coalesced(async () => {

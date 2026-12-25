@@ -32,7 +32,7 @@ import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type
 import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
-import { withPending } from './pending.ts';
+import { entriesOf, withPending } from './pending.ts';
 import { longConversation, pageHistory, mockCall } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
@@ -620,7 +620,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
                 })),
                 can: { ...listed.can, rename: listed.mode === 'server' },
                 pending,
-                waitingCount: pending.length,
+                entries: entriesOf(pending, view.agents),
+                waitingCount: entriesOf(pending, view.agents).length,
               };
             }),
           })),
@@ -632,7 +633,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const listed = withPending(view, state.runners).pending.filter(
           (item) => !replied.has(item.id),
         );
-        return { items: listed };
+        return { items: listed, entries: entriesOf(listed, view.agents) };
       }
       case 'pending.reply': {
         const view = sessionView(params.session);
@@ -783,7 +784,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
               if (given) return { ...session, waitingCount: view.waitingCount, mode: view.mode };
               const listed = withPending(view, state.runners);
               const pending = listed.pending.filter((item) => !replied.has(item.id));
-              return { ...session, waitingCount: pending.length, mode: view.mode };
+              const waitingCount = entriesOf(pending, view.agents).length;
+              return { ...session, waitingCount, mode: view.mode };
             }),
         };
       }
