@@ -686,6 +686,13 @@ function checkSandbox(
   }
 }
 
+export function setAgentProviderData(ctx: Ctx, id: number, data: ProviderData): Agent {
+  ctx.db
+    .prepare('UPDATE agents SET provider_data = ?, updated_at = ? WHERE id = ?')
+    .run(toJsonColumn(providerData, data, 'provider_data'), nowIso(ctx), id);
+  return agentById(ctx, id);
+}
+
 // Cleared once the folder is gone, so a later agent may take the same path.
 // The agent's conversation on its harness, to resume it there.
 export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string | null): Agent {

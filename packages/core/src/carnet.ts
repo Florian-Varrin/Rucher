@@ -50,7 +50,24 @@ import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
-import { applyRepo, applyStatus } from '@rucher/carnet';
+import {
+  applyAgentId,
+  applyLocks,
+  applyProviderData,
+  applyRepo,
+  applyStatus,
+  enqueueApplies,
+  getApply,
+  markApplyWriting,
+  moveApply,
+  nextApply,
+  recordApplyRepo,
+  releaseApplyLocks,
+  setAgentProviderData,
+  settleRevert,
+  type ProviderData,
+  takeApplyLock,
+} from '@rucher/carnet';
 import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
 import {
@@ -359,6 +376,9 @@ import {
   requestLaunchProposal,
 } from './actions/launch-proposals.ts';
 
+// A data-access function's arguments after its context.
+type Rest<F> = F extends (ctx: Ctx, ...args: infer A) => unknown ? A : never;
+
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
@@ -509,6 +529,24 @@ export class Carnet {
   readonly applies = {
     status: () => applyStatus(this.ctx),
     repo: (repo: string) => applyRepo(this.ctx, repo),
+    get: (id: number) => getApply(this.ctx, id),
+    agentId: (id: number) => applyAgentId(this.ctx, id),
+    next: () => nextApply(this.ctx),
+    locks: () => applyLocks(this.ctx),
+    providerData: (id: number, repo: string) => applyProviderData(this.ctx, id, repo),
+    enqueue: (...args: Rest<typeof enqueueApplies>) =>
+      this.write(() => enqueueApplies(this.ctx, ...args)),
+    lock: (...args: Rest<typeof takeApplyLock>) =>
+      this.write(() => takeApplyLock(this.ctx, ...args)),
+    markWriting: (...args: Rest<typeof markApplyWriting>) =>
+      this.write(() => markApplyWriting(this.ctx, ...args)),
+    release: (...args: Rest<typeof releaseApplyLocks>) =>
+      this.write(() => releaseApplyLocks(this.ctx, ...args)),
+    record: (...args: Rest<typeof recordApplyRepo>) =>
+      this.write(() => recordApplyRepo(this.ctx, ...args)),
+    settleRevert: (...args: Rest<typeof settleRevert>) =>
+      this.write(() => settleRevert(this.ctx, ...args)),
+    move: (...args: Rest<typeof moveApply>) => this.write(() => moveApply(this.ctx, ...args)),
   };
 
   readonly plans = {
@@ -784,6 +822,8 @@ export class Carnet {
       this.write(() => create(this, session, parseAction('agent.create', input))),
     setHarnessRef: (id: number, harnessRef: string | null) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
+    setProviderData: (id: number, data: ProviderData) =>
+      this.write(() => setAgentProviderData(this.ctx, id, data)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
     // Whether its conversation has yet to read what it was promoted to.

@@ -9,6 +9,7 @@ import {
   lstatSync,
   type MakeDirectoryOptions,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -18,9 +19,11 @@ import {
   rmSync,
   type Stats,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export function readFile(path: string): string {
   return readFileSync(path, 'utf8');
@@ -96,4 +99,19 @@ export function appendFile(path: string, text: string): void {
 
 export function copyFile(source: string, destination: string): void {
   copyFileSync(source, destination);
+}
+
+export function readBytes(path: string): Buffer {
+  return readFileSync(path);
+}
+
+export function temporaryFolder(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+// The copy is never dated after the original: the time is cut to the second.
+export function copyKeepingTime(source: string, destination: string): void {
+  const { atime, mtimeMs } = statSync(source);
+  copyFileSync(source, destination);
+  utimesSync(destination, atime, Math.floor(mtimeMs / 1000));
 }

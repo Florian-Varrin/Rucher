@@ -98,6 +98,13 @@ export function getApply(ctx: Ctx, id: number): ApplyEntry | undefined {
   return row && toEntry(ctx, row);
 }
 
+export function applyAgentId(ctx: Ctx, id: number): number | undefined {
+  const row = ctx.db.prepare('SELECT agent_id FROM applies WHERE id = ?').get(id) as
+    | { agent_id: number }
+    | undefined;
+  return row && Number(row.agent_id);
+}
+
 /** An agent's applies, oldest first. */
 export function agentApplies(ctx: Ctx, agentId: number): ApplyEntry[] {
   const rows = ctx.db
@@ -325,6 +332,21 @@ export function moveApply(
       );
     ctx.db.prepare('DELETE FROM apply_locks WHERE apply_id = ?').run(id);
     return getApply(ctx, id)!;
+  });
+}
+
+/** Records what a revert left and frees its locks: a crash finds both done, or neither. */
+export function settleRevert(
+  ctx: Ctx,
+  id: number,
+  repos: readonly { repo: string; providerData: ProviderData }[],
+): void {
+  transaction(ctx, () => {
+    for (const { repo, providerData } of repos) recordApplyRepo(ctx, id, repo, { providerData });
+    releaseApplyLocks(
+      ctx,
+      repos.map(({ repo }) => repo),
+    );
   });
 }
 

@@ -1,4 +1,4 @@
-import { spawnSync, type StdioOptions } from 'node:child_process';
+import { spawn, spawnSync, type StdioOptions } from 'node:child_process';
 import { SystemError } from './system-error.ts';
 
 export interface RunOptions {
@@ -47,4 +47,98 @@ export function git(cwd: string, args: readonly string[], timeout = 30_000): str
     throw new SystemError(`git ${args.join(' ')} failed in ${cwd}: ${reason}`, 'git');
   }
   return result.stdout;
+}
+
+export interface RunAsyncOptions {
+  cwd?: string | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+  input?: Uint8Array | string | undefined;
+  shell?: boolean | undefined;
+  // Aborting kills the command with everything it started.
+  signal?: AbortSignal | undefined;
+  // Only the end of each output is kept past this many bytes.
+  keep?: number | undefined;
+}
+
+export interface RunAsyncResult {
+  status: number | null;
+  stdout: Buffer;
+  stderr: Buffer;
+  error?: Error | undefined;
+  aborted: boolean;
+}
+
+function collector(keep: number) {
+  let chunks: Buffer[] = [];
+  let size = 0;
+  return {
+    add(chunk: Buffer): void {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > keep * 2) {
+        chunks = [Buffer.from(Buffer.concat(chunks).subarray(-keep))];
+        size = keep;
+      }
+    },
+    read(): Buffer {
+      const all = Buffer.concat(chunks);
+      return all.length > keep ? all.subarray(-keep) : all;
+    },
+  };
+}
+
+/** Like runCommand without blocking the process. Never rejects. */
+export function runAsync(
+  command: string,
+  args: readonly string[] = [],
+  options: RunAsyncOptions = {},
+): Promise<RunAsyncResult> {
+  const { signal } = options;
+  const none = Buffer.alloc(0);
+  if (signal?.aborted) {
+    return Promise.resolve({ status: null, stdout: none, stderr: none, aborted: true });
+  }
+  return new Promise((resolve) => {
+    const group = signal !== undefined && process.platform !== 'win32';
+    const out = collector(options.keep ?? Number.MAX_SAFE_INTEGER);
+    const err = collector(options.keep ?? Number.MAX_SAFE_INTEGER);
+    let aborted = false;
+    let failure: Error | undefined;
+    let drain: NodeJS.Timeout | undefined;
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      shell: options.shell,
+      detached: group,
+      stdio: 'pipe',
+    });
+    const abort = () => {
+      aborted = true;
+      try {
+        if (group && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    child.stdout.on('data', (chunk: Buffer) => out.add(chunk));
+    child.stderr.on('data', (chunk: Buffer) => err.add(chunk));
+    child.on('error', (error) => (failure = error));
+    // A command may end without reading its input.
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.input);
+    // A process it leaves behind may hold the pipes open for ever.
+    child.on('exit', () => {
+      drain = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 500);
+    });
+    child.on('close', (status) => {
+      clearTimeout(drain);
+      signal?.removeEventListener('abort', abort);
+      resolve({ status, stdout: out.read(), stderr: err.read(), error: failure, aborted });
+    });
+  });
 }

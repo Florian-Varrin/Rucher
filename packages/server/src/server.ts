@@ -10,6 +10,7 @@ import {
   agentReportData,
   answeredContexts,
   answerResultData,
+  ApplyEngine,
   applyEffects,
   type Carnet,
   type CarnetStore,
@@ -241,6 +242,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let runners: Runners;
   let relay: Relay;
   let harness: Harness;
+  let applies: ApplyEngine | undefined;
 
   // The list each session's clients were last told, to send it only when it differs.
   const told = new Map<string, string>();
@@ -1358,6 +1360,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
       }
     }
+    applies = new ApplyEngine(store, {
+      env,
+      log: (line) => log.write(line),
+      changed: (session, repo) => broadcast('apply.changed', { session, repo }, true),
+      blocked: (session, agent, id, blocked) =>
+        broadcast('apply.blocked', { session, agent, id, blocked }, true),
+    });
+    // Before any client can ask for an apply.
+    await applies.recover();
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     store.workspace(null).agentLines.purge();
@@ -1447,6 +1458,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(poll);
       clearInterval(presetPoll);
       clearInterval(idle);
+      await applies?.stop();
       await runners.closeAll();
       for (const connection of connections) connection.transport.close();
       await teardown();

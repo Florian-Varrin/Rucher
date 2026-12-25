@@ -29,6 +29,7 @@ export {
   type SpecSectionChange,
   type StaleSpecRead,
 } from './specs.ts';
+export { ApplyEngine, type ApplyEngineOptions, type RevertResult } from './apply-engine.ts';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
