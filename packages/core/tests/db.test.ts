@@ -3,6 +3,8 @@ import { expect, test } from 'vite-plus/test';
 import { MEMORY_DB, migrations, openDatabase, schemaVersion } from '../src/index.ts';
 import { tempDirectory } from './helpers.ts';
 
+const UNGUARDED = { beforeMigration: () => {} };
+
 test('migrates an in-memory database to the latest version', () => {
   const db = openDatabase(MEMORY_DB);
   expect(schemaVersion(db)).toBe(migrations.length);
@@ -50,11 +52,11 @@ test('migrates an in-memory database to the latest version', () => {
 
 test('opens a file database in WAL mode and is idempotent', () => {
   const path = join(tempDirectory(), 'carnet.db');
-  const first = openDatabase(path);
+  const first = openDatabase(path, UNGUARDED);
   const mode = first.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
   expect(mode.journal_mode).toBe('wal');
   first.close();
-  const second = openDatabase(path);
+  const second = openDatabase(path, UNGUARDED);
   expect(schemaVersion(second)).toBe(migrations.length);
   second.close();
 });
@@ -70,7 +72,7 @@ test('upgrades a version 1 database and keeps its rows', async () => {
      INSERT INTO agents (session, name, status, started_at, updated_at) VALUES ('s', 'a', 'running', 'x', 'x');`,
   );
   old.close();
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT name, harness_agent_id FROM agents').all()).toEqual([
     { name: 'a', harness_agent_id: null },
@@ -89,7 +91,7 @@ test('upgrades a version 2 database: existing sessions get no hooked_at', async 
     "INSERT INTO sessions (id, claude_pid, created_at, last_active_at) VALUES ('s', 7, 'x', 'x')",
   );
   old.close();
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT id, harness_pid, hooked_at FROM sessions').all()).toEqual([
     { id: 's', harness_pid: 7, hooked_at: null },
@@ -108,7 +110,7 @@ test('upgrades a version 3 database: open agents get no pending outcome', async 
      INSERT INTO agents (session, name, status, started_at, updated_at) VALUES ('s', 'a', 'review', 'x', 'x');`,
   );
   old.close();
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT name, status, pending_status, done_at FROM agents').all()).toEqual([
     { name: 'a', status: 'review', pending_status: null, done_at: null },
@@ -130,7 +132,7 @@ test('upgrades a version 4 database: paused sessions become active', async () =>
     "INSERT INTO sessions (id, status, created_at, last_active_at) VALUES ('s', 'paused', 'x', 'x')",
   );
   old.close();
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT id, kind, status FROM sessions').all()).toEqual([
     { id: 's', kind: 'temp', status: 'idle' },
@@ -161,7 +163,7 @@ test('upgrades a version 5 database: Claude columns become interface columns', a
      INSERT INTO agents (session, name, status, claude_agent_id, started_at, updated_at) VALUES ('s', 'a', 'running', 'agent-1', 'x', 'x');`,
   );
   old.close();
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT id, interface, harness_pid FROM sessions').all()).toEqual([
     { id: 's', interface: 'claude-code', harness_pid: 7 },

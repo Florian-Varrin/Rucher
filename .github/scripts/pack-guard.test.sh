@@ -7,7 +7,7 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 failures=0
 
-complete=(dist/cli.mjs package.json plugin/.claude-plugin/plugin.json plugin/hooks/hooks.json
+complete=(dist/cli.mjs package.json published.json plugin/.claude-plugin/plugin.json plugin/hooks/hooks.json
   plugin/skills/rucher/SKILL.md plugin/agents/implement.md)
 
 package() {
@@ -45,7 +45,8 @@ without() {
 
 package 0.6.0-beta.1 0.6.0-beta.1
 expect pass 'complete plugin' "${complete[@]}"
-expect fail 'no plugin at all' dist/cli.mjs package.json
+expect fail 'no plugin at all' dist/cli.mjs package.json published.json
+expect fail 'not marked as published' $(without published.json)
 expect fail 'no plugin.json' $(without plugin/.claude-plugin/plugin.json)
 expect fail 'no hooks' $(without plugin/hooks/hooks.json)
 expect fail 'no rucher skill' $(without plugin/skills/rucher/SKILL.md)

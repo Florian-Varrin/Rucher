@@ -168,7 +168,7 @@ export interface ServeCarnetOptions extends OpenCarnetOptions {
   afterTool?: CarnetServerOptions['afterTool'];
 }
 
-export function serveCarnet(options: ServeCarnetOptions = {}): StdioServerHandle {
+export function serveCarnet(options: ServeCarnetOptions): StdioServerHandle {
   const carnet = options.carnet ?? (() => openCarnet(options));
   return serveStdio(
     () =>

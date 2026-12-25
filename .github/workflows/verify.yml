@@ -70,9 +70,15 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Mark the CLI as published
+        working-directory: packages/cli
+        run: jq '{version}' package.json > published.json
+
       - name: Packed CLI carries its plugin
         working-directory: packages/cli
-        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+        run: |
+          pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+          rm published.json
 
       - name: Check
         run: pnpm run check

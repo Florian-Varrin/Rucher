@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: pnpm pack --dry-run --json | pack-guard.sh <cli package dir>
-# Fails when the CLI tarball would ship without its plugin, or with a plugin of another version:
+# Fails when the CLI tarball would ship without its plugin or its published.json, or with a plugin of another version:
 # pnpm packs a missing `files` entry silently.
 set -euo pipefail
 
@@ -8,7 +8,7 @@ dir="$1"
 listing=$(jq -r '.files[].path')
 failed=0
 
-for path in plugin/.claude-plugin/plugin.json plugin/hooks/hooks.json plugin/skills/rucher/SKILL.md; do
+for path in published.json plugin/.claude-plugin/plugin.json plugin/hooks/hooks.json plugin/skills/rucher/SKILL.md; do
   if ! grep -qxF "$path" <<< "$listing"; then
     echo "::error::$path missing from the packed CLI"
     failed=1

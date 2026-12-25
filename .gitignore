@@ -36,6 +36,9 @@ dist-ssr
 # Playwright MCP snapshots and screenshots
 .playwright-mcp/
 
+# Written by the release workflows only: it makes a build a published one
+/packages/cli/published.json
+
 # Local context and internal specs, never committed
 /dev/
 /scratch/

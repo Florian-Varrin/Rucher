@@ -21,7 +21,7 @@ function columns(db: DatabaseSync, table: string): string[] {
 }
 
 function openInChild(path: string): Promise<{ code: number | null; stderr: string }> {
-  const script = `const { openDatabase } = await import(${JSON.stringify(OPEN)}); openDatabase(${JSON.stringify(path)}).close();`;
+  const script = `const { openDatabase } = await import(${JSON.stringify(OPEN)}); openDatabase(${JSON.stringify(path)}, { beforeMigration: () => {} }).close();`;
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [
       '--experimental-transform-types',

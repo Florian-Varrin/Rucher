@@ -38,6 +38,7 @@ export {
   notesDirectory,
   notesPath,
   promptsDirectory,
+  realDatabasePaths,
   reportPath,
   reportsDirectory,
   type RucherPaths,

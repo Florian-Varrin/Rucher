@@ -7,7 +7,6 @@ import {
   PresetSnapshotSchema,
   RucherError,
 } from '@rucher/protocol';
-import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   type Agent,
@@ -73,8 +72,8 @@ import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
-import { MEMORY_DB, openDatabase } from '@rucher/carnet';
-import { databasePath, mkdir, processAlive, rm, rucherPaths } from '@rucher/system';
+import { databasePath, processAlive, rm, rucherPaths } from '@rucher/system';
+import { openCarnetFile } from './carnet-file.ts';
 import {
   type EventType,
   compactionCount,
@@ -1241,22 +1240,23 @@ export interface OpenCarnetOptions extends CarnetOptions {
   workspace?: string | undefined;
   sessionId?: string | undefined;
   cwd?: string | undefined;
-  env?: NodeJS.ProcessEnv | undefined;
-  dbPath?: string | undefined;
+  // Required: a forgotten or misplaced env must never mean the user's own database.
+  env: NodeJS.ProcessEnv;
   tolerant?: boolean | undefined;
 }
 
-function openDb(options: OpenCarnetOptions): DatabaseSync {
-  const path = options.dbPath ?? databasePath(options.env);
-  if (path !== MEMORY_DB) mkdir(dirname(path), { recursive: true });
-  return openDatabase(path);
+export function openCarnetStore(options: OpenCarnetOptions): CarnetStore {
+  const env: unknown = options?.env;
+  if (typeof env !== 'object' || env === null) {
+    throw new RucherError(
+      'CARNET_REFUSED',
+      'Opening Carnet needs its environment: openCarnetStore({ env }), not openCarnetStore(env).',
+    );
+  }
+  return new CarnetStore(openCarnetFile(databasePath(options.env), options.env), options);
 }
 
-export function openCarnetStore(options: OpenCarnetOptions = {}): CarnetStore {
-  return new CarnetStore(openDb(options), options);
-}
-
-export function openCarnet(options: OpenCarnetOptions = {}): Carnet {
+export function openCarnet(options: OpenCarnetOptions): Carnet {
   return openResolvedCarnet(options).carnet;
 }
 
@@ -1265,7 +1265,7 @@ export interface ResolvedCarnet {
   resolution: WorkspaceResolution;
 }
 
-export function openResolvedCarnet(options: OpenCarnetOptions = {}): ResolvedCarnet {
+export function openResolvedCarnet(options: OpenCarnetOptions): ResolvedCarnet {
   const store = openCarnetStore(options);
   try {
     const resolution = resolveWorkspace({ ...options, db: store.db });
@@ -1278,7 +1278,7 @@ export function openResolvedCarnet(options: OpenCarnetOptions = {}): ResolvedCar
 
 export function openWorkspaceCarnet(
   workspace: Workspace | null,
-  options: OpenCarnetOptions = {},
+  options: OpenCarnetOptions,
 ): Carnet {
   return openCarnetStore(options).workspace(workspace);
 }

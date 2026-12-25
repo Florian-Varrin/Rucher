@@ -44,7 +44,7 @@
 
 ## Local data
 
-- A development build must run with a temporary `RUCHER_HOME`: it would otherwise migrate the user's real database ahead of the installed CLI.
+- A development build must run with a temporary `RUCHER_HOME`. It refuses to migrate the user's real database (`CARNET_REFUSED`); only the human sets `RUCHER_MIGRATE_REAL`, never an agent.
 - The user's real Carnet database, Rucher config, state and Claude Code config are shared by sessions running in parallel. Never change them without telling the human first and waiting for their go. Read-only copies (`VACUUM INTO` a temporary file) are fine.
 
 ## Scope

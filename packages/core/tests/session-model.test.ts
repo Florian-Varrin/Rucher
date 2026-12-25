@@ -11,6 +11,8 @@ import {
 } from '../src/index.ts';
 import { tempDirectory, withSession, SESSION, workspaceAt } from './helpers.ts';
 
+const UNGUARDED = { beforeMigration: () => {} };
+
 const DAY = 24 * 60 * 60 * 1000;
 
 test('upgrades a version 6 database: kinds, statuses and the journal are carried over', () => {
@@ -31,7 +33,7 @@ test('upgrades a version 6 database: kinds, statuses and the journal are carried
   `);
   old.close();
 
-  const db = openDatabase(path);
+  const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(
     db

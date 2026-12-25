@@ -419,7 +419,12 @@ jobs:
       - name: Build CLI
         run: pnpm --filter @rucher/cli... build
 
-      - name: Packed CLI carries its plugin
+      # Without it the CLI takes itself for a development build and refuses to migrate users' databases.
+      - name: Mark the CLI as published
+        working-directory: packages/cli
+        run: jq '{version}' package.json > published.json
+
+      - name: Packed CLI carries its plugin and its mark
         working-directory: packages/cli
         run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
 
