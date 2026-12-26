@@ -49,7 +49,16 @@ export const ApplyEntrySchema = z.object({
   session,
   agent,
   state: ApplyStateSchema,
-  repos: z.array(z.object({ repo: z.string().min(1), files: z.array(z.string()) })),
+  repos: z.array(
+    z.object({
+      repo: z.string().min(1),
+      files: z.array(z.string()),
+      // Applied without them: a conflict no marker shows, where the agent's version was left out.
+      unwritten: z.array(z.string()).optional(),
+    }),
+  ),
+  // Queued behind this agent's apply.
+  waitsFor: z.string().optional(),
   flags: z.array(ApplyFlagSchema).min(1).optional(),
   // One per repo and cause.
   blocked: z.array(ApplyBlockSchema).min(1).optional(),

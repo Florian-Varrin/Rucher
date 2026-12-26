@@ -21,6 +21,8 @@ export interface PreparedRepo {
   data: ProviderData;
   files: string[];
   conflict?: { files: string[]; lines: string[] } | undefined;
+  // Files whose version of the agent the write leaves out, with no marker to show it.
+  unwritten?: string[] | undefined;
   empty: boolean;
 }
 
@@ -57,8 +59,17 @@ export interface Restored {
 export interface ApplyProvider {
   /** The repos the agent's work goes into, one spelling each. */
   repos(carnet: Carnet, agent: Agent): Promise<string[]>;
-  /** `tag` names what is kept in the repo for this attempt. */
-  prepare(carnet: Carnet, agent: Agent, repo: string, tag: string): Promise<PreparedRepo>;
+  /**
+   * `tag` names what is kept in the repo for this attempt. `anyway`: a conflict is to be written,
+   * so what would be in the way of the write refuses too.
+   */
+  prepare(
+    carnet: Carnet,
+    agent: Agent,
+    repo: string,
+    tag: string,
+    anyway?: boolean,
+  ): Promise<PreparedRepo>;
   /** What would take a written apply back, keeping what changed since. */
   prepareRevert(repo: string, data: ProviderData, tag: string): Promise<PreparedRepo>;
   /** Whether the repo changed since `data` was prepared. */
@@ -68,7 +79,23 @@ export interface ApplyProvider {
   differing(repo: string, data: ProviderData): Promise<string[]>;
   /** Takes back a write that did not finish. */
   restore(repo: string, data: ProviderData): Promise<Restored>;
-  /** Puts a conflict in the agent's space, to resolve there; gives its new provider data. */
+  /** The files of a written apply whose change is no longer in the repo. */
+  missing(repo: string, data: ProviderData): Promise<string[]>;
+  /** How to read both sides of an apply handed back, in the agent's space. */
+  sides(data: ProviderData): string[];
+  /**
+   * Whether the agent's space can take `data` back, without writing to it: `stale` once it changed
+   * since the apply was tried.
+   */
+  handable(agent: Agent, repo: string, data: ProviderData): Promise<'ready' | 'handed' | 'stale'>;
+  /** The agent's data with the files another's report says to leave as they were handed. */
+  keepSaid(agent: Agent, report: string | null): ProviderData;
+  /** The agent's data once its work is applied, with what was kept for its hand backs dropped. */
+  settled(agent: Agent): Promise<ProviderData>;
+  /**
+   * Puts the merged result, conflict included, in the agent's space, to resolve there; gives its
+   * new provider data. Can be done again after a crash.
+   */
   handBack(agent: Agent, repo: string, data: ProviderData): Promise<ProviderData>;
   /** Whether these steps can be committed; nothing is written. */
   planCommit(repo: string, steps: readonly CommitStep[]): Promise<CommitPlan>;

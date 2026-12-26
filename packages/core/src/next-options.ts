@@ -3,6 +3,7 @@ import { type Agent, outdatedByAnswers, resumesWithAnswers } from '@rucher/carne
 import { optionLabel, type OptionLabelInput, runThen } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
+import { waitingApply } from './apply-choices.ts';
 import { heldBy, type RunStep, runStepOf } from './workflow-steps.ts';
 
 function option(
@@ -155,7 +156,11 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
     const inRun = !!step?.current && !!runThen(step).first?.includes(then[0]!);
     steps.splice(inRun ? 1 : 0, 0, ...steps.splice(apply, 1));
   }
-  const options = [...lead, ...steps];
+  // An apply under way, or waiting for its choice, leaves no other to start.
+  const applying = agent.status === 'apply' && waitingApply(carnet, agent.id) !== undefined;
+  const options = [...lead, ...steps.filter((item) => !applying || item.type !== 'apply')];
   if (!options.some((item) => item.type === 'close')) options.push(option('close'));
-  return recommendFirst([...options, ...laterOptions(carnet, session, agent)]);
+  const later = laterOptions(carnet, session, agent);
+  // Waiting for its apply is not a reason to recommend closing it.
+  return recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
 }

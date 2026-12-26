@@ -109,6 +109,13 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
 // No uncommitted change, no untracked file, no commit past its base.
 export function worktreeUnchanged(agent: Agent): boolean {
   if (!agent.isolatedSpace) return false;
+  // Handed the repo's version where its own shows in no marker: only its apply tells what it kept.
+  const { unmarked, spaces } = (agent.providerData ?? {}) as {
+    unmarked?: object;
+    spaces?: { unmarked?: object }[];
+  };
+  const pending = [unmarked, ...(spaces ?? []).map((space) => space.unmarked)];
+  if (pending.some((files) => files && Object.keys(files).length)) return false;
   try {
     if (git(agent.isolatedSpace, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
       return false;

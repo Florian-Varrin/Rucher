@@ -14,8 +14,13 @@ import {
   type PendingPermission,
 } from '@rucher/protocol';
 import {
+  APPLY_LABELS,
+  applyFeedbackHint,
   applyMessage,
+  waitsText,
   approveLabel,
+  blockedText,
+  blockedTitle,
   WHOLE_PLAN_LABEL,
   ASK_LABELS,
   askTitle,
@@ -43,6 +48,7 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
+import { applyChoices, resolverOf, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -345,11 +351,17 @@ function handedType(agent: Agent, options: readonly NextOptionData[]): HandedTyp
 }
 
 function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
-  const type = handedType(agent, options);
+  const holder = agent.status === 'apply' ? waitingApply(scope.carnet, agent.id)?.waitsFor : null;
+  // Queued behind another: still changes to apply, with nothing to start.
+  const type = holder ? 'apply' : handedType(agent, options);
   const promotions = options.filter((item) => item.type === 'promote');
   const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
   const text = excerpt(scope.carnet, agent, type);
-  const reason = agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null);
+  const reason = holder
+    ? waitsText(holder)
+    : agent.nothingToApply
+      ? NOTHING_TO_APPLY
+      : (agent.recommendedThen?.reason ?? null);
   return {
     id: `agent:${agent.id}`,
     type,
@@ -370,16 +382,53 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   };
 }
 
+export const APPLY_OPTION = 'apply:';
+
+// A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
+function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
+  const { carnet, session } = scope;
+  if (agent.status !== 'apply' || agent.pendingStatus || !runsAgents(carnet, session)) return;
+  const entry = waitingApply(carnet, agent.id);
+  if (!entry || (entry.state === 'sent-back' && resolverOf(carnet, session, agent))) return;
+  const choices = applyChoices(entry, false);
+  if (!choices.length) return;
+  const files = [...new Set(entry.blocked?.flatMap((block) => block.files))];
+  return {
+    id: `agent:${agent.id}`,
+    type: 'apply',
+    what: PENDING_WHAT.apply,
+    author: 'agent',
+    agent: agent.name,
+    job: jobOf(scope, agent.job),
+    title: blockedTitle(agent.name, entry.blocked),
+    text: blockedText(entry.blocked),
+    note: files.join('\n') || null,
+    options: choices.map((choice, index) =>
+      option(`${APPLY_OPTION}${choice}`, APPLY_LABELS[choice], {
+        recommended: index === 0,
+        role: choice === 'cancel' ? 'close' : 'act',
+        turn: choice === 'send-back',
+      }),
+    ),
+    freeText: choices.includes('send-back') ? applyFeedbackHint(agent.name) : null,
+    detail: agent.reportPath ? { type: 'report', agent: agent.name } : null,
+    at: agent.statusSince,
+  };
+}
+
 function agentEntries(scope: Scope, agent: Agent): Entry[] {
   const options = nextOptions(scope.carnet, scope.session, agent);
   const later = agent.later === 'plain';
+  const apply = applyItem(scope, agent);
   const entries = options.some((item) => item.type === 'answer')
     ? questionEntries(scope, agent)
     : options.some((item) => item.type === 'triage')
       ? findingEntries(scope, agent)
-      : options.length > 0
-        ? [{ item: handedItem(scope, agent, options), later: false }]
-        : [];
+      : apply
+        ? [{ item: apply, later: false }]
+        : options.length > 0
+          ? [{ item: handedItem(scope, agent, options), later: false }]
+          : [];
   return later ? entries.map((entry) => ({ ...entry, later })) : entries;
 }
 

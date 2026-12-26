@@ -35,6 +35,8 @@ export {
   type ApplyEngineOptions,
   type CommitInput,
   type CommitResult,
+  type ResolveInput,
+  type ResolveResult,
   type RevertResult,
   type UnapplyResult,
 } from './apply-engine.ts';
@@ -392,6 +394,7 @@ export {
   type DirectLine,
   putOffAgent,
   replyLineView,
+  settleApplyReply,
   type ReplyHost,
   type ReplyInput,
   type ReplyOutcome,

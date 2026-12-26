@@ -8,12 +8,23 @@ import {
   type PreparedRepo,
 } from '../apply-provider.ts';
 import type { Carnet } from '../carnet.ts';
-import { type Change, type Entry, Git } from './apply-git.ts';
+import { extractSection, readReport } from '../report.ts';
+import { type Change, type Entry, fields, Git } from './apply-git.ts';
 
 const spaceSchema = z.object({
   path: z.string(),
   baseCommit: z.string().optional(),
   branch: z.string().optional(),
+  // The labels of the conflict markers last handed to it, which its work must no longer add.
+  markers: z.array(z.string()).optional(),
+  // Conflicted files handed back with no marker, as they were then.
+  unmarked: z.record(z.string(), z.string()).optional(),
+  // Refs keeping the work whose versions a hand back replaced.
+  kept: z.array(z.string()).optional(),
+  // Of those files, the ref holding the agent's version.
+  versions: z.record(z.string(), z.string()).optional(),
+  // Handed back files another agent's report says to leave as they are.
+  asIs: z.array(z.string()).optional(),
 });
 type Space = z.infer<typeof spaceSchema>;
 
@@ -21,6 +32,11 @@ type Space = z.infer<typeof spaceSchema>;
 const agentSchema = z.looseObject({
   baseCommit: z.string().optional(),
   branch: z.string().optional(),
+  markers: z.array(z.string()).optional(),
+  unmarked: z.record(z.string(), z.string()).optional(),
+  kept: z.array(z.string()).optional(),
+  versions: z.record(z.string(), z.string()).optional(),
+  asIs: z.array(z.string()).optional(),
   spaces: z.array(spaceSchema).optional(),
 });
 
@@ -36,6 +52,11 @@ const dataSchema = z.looseObject({
   workTree: z.string().optional(),
   // The folder of refs that keeps those commits.
   refs: z.string(),
+  // Conflicted files that carry no marker, and those of them without the agent's version.
+  unmarked: z.array(z.string()).optional(),
+  unwritten: z.array(z.string()).optional(),
+  // Files that came back as handed, with the ref of the earlier work holding the agent's version.
+  untouched: z.record(z.string(), z.string()).optional(),
 });
 type Data = z.infer<typeof dataSchema>;
 
@@ -56,6 +77,23 @@ const GITLINK = '160000';
 
 const same = (a: Entry | undefined, b: Entry | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.mode === b.mode && a.oid === b.oid);
+const stamp = (entry: Entry | undefined) => (entry ? `${entry.mode} ${entry.oid}` : '');
+// Where an agent says which files it leaves as they were handed to it.
+const KEPT_SECTION = 'kept as is';
+
+// One whole path per line, bare or listed.
+function keptAsIs(report: string | null): Set<string> {
+  const section = extractSection(readReport(report) ?? '', [KEPT_SECTION]) ?? '';
+  return new Set(
+    section.split('\n').map((line) =>
+      line
+        .trim()
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+        .replaceAll('`', '')
+        .replace(/^\.\//, ''),
+    ),
+  );
+}
 
 export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   const open = (path: string) => new Git(path, env);
@@ -63,8 +101,9 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   function spacesOf(agent: Agent): Space[] {
     if (!agent.isolatedSpace) throw new ApplyRefusal([`${agent.name} has no worktree`]);
     const data = agentSchema.parse(agent.providerData ?? {});
-    const own = { path: agent.isolatedSpace, baseCommit: data.baseCommit, branch: data.branch };
-    return [own, ...(data.spaces ?? [])];
+    const { spaces = [], ...first } = data;
+    const own = { ...first, path: agent.isolatedSpace };
+    return [own, ...spaces];
   }
 
   // The top level of the workspace repo a worktree belongs to.
@@ -141,6 +180,36 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       conflict,
       empty: changes.length === 0,
     };
+  }
+
+  // The files of `commit` holding a conflict marker labelled with one of these ids.
+  async function marked(git: Git, commit: string, paths: string[], markers: readonly string[]) {
+    if (!markers.length || !paths.length) return [];
+    const patterns = markers.flatMap((id) => ['-e', `<<<<<<< ${id}`, '-e', `>>>>>>> ${id}`]);
+    const found = await git.run(['grep', '-l', '-z', '-F', ...patterns, commit, '--', ...paths], {
+      accept: [1],
+    });
+    return fields(found.stdout).map((name) => name.slice(commit.length + 1));
+  }
+
+  // Conflict markers handed back to the agent, which its work still adds.
+  async function leftMarkers(git: Git, data: Data, markers: readonly string[] = []) {
+    const paths = (await changesOf(git, data)).filter((c) => c.to).map((c) => c.path);
+    const files = await marked(git, data.after, paths, markers);
+    return files.length
+      ? { files, lines: ['These files still hold the conflict markers', ...files] }
+      : undefined;
+  }
+
+  // What was handed back with no marker and came back as it was, unsaid.
+  async function untouched(git: Git, work: string, agent: Agent, space: Space) {
+    const handed = space.unmarked ?? {};
+    const paths = Object.keys(handed);
+    if (!paths.length) return [];
+    const now = await git.entries(work, paths);
+    const said = keptAsIs(agent.reportPath);
+    for (const path of space.asIs ?? []) said.add(path);
+    return paths.filter((path) => stamp(now.get(path)) === handed[path] && !said.has(path));
   }
 
   // A file the write would create, which something is already at, ignored ones included.
@@ -343,7 +412,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     },
 
     async holdsOnly(raw) {
-      const { space, work } = dataSchema.parse(raw);
+      const { space, work, unwritten } = dataSchema.parse(raw);
+      if (unwritten?.length) return false;
       if (!space || !work || !exists(space)) return true;
       const git = open(space);
       const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
@@ -354,7 +424,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       return [...(await targets(carnet, agent)).keys()].sort();
     },
 
-    async prepare(carnet, agent, repo, tag) {
+    async prepare(carnet, agent, repo, tag, anyway) {
       const git = open(repo);
       await git.requireVersion();
       const space = (await targets(carnet, agent)).get(repo);
@@ -388,8 +458,40 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         refs: `refs/rucher/apply/${tag}`,
         ...(branch ? { branch } : {}),
       };
-      const conflict = merged.conflict;
-      if (!conflict) {
+      let conflict = merged.conflict ?? (await leftMarkers(git, data, space.markers));
+      let unmarked: string[] = [];
+      let unwritten: string[] = [];
+      if (merged.conflict) {
+        const { files } = merged.conflict;
+        const ids = [...(space.markers ?? []), before, work];
+        const shown = new Set(await marked(git, data.after, files, ids));
+        unmarked = files.filter((path) => !shown.has(path));
+        const mine = await git.entries(work, unmarked);
+        const written = await git.entries(data.after, unmarked);
+        unwritten = unmarked.filter((path) => !same(mine.get(path), written.get(path)));
+      }
+      const back = await untouched(git, work, agent, space);
+      if (back.length) {
+        data.untouched = Object.fromEntries(
+          back.map((path) => [path, space.versions?.[path] ?? work]),
+        );
+        unwritten = [...new Set([...unwritten, ...back])];
+        conflict = {
+          files: [...new Set([...(conflict?.files ?? []), ...back])],
+          lines: [
+            ...(conflict?.lines ?? []),
+            'These files came back as they were handed to you, without your version',
+            ...back,
+          ],
+        };
+      }
+      if (unmarked.length) data.unmarked = unmarked;
+      if (unwritten.length) {
+        data.unwritten = unwritten;
+        // Its worktree, or the refs of its hand backs, hold the only copy.
+        delete data.workTree;
+      }
+      if (!conflict || anyway) {
         const taken = occupied(git, await changesOf(git, data));
         if (taken.length) {
           throw new ApplyRefusal(
@@ -398,7 +500,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
           );
         }
       }
-      return prepared(git, data, conflict);
+      return { ...(await prepared(git, data, conflict)), unwritten };
     },
 
     async prepareRevert(repo, raw, tag) {
@@ -477,29 +579,137 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       return { left, rebuilt, reverted: back.length };
     },
 
+    async missing(repo, raw) {
+      const git = open(repo);
+      const data = dataSchema.parse(raw);
+      const changes = await git.changes(data.before, data.after);
+      const paths = changes.map((c) => c.path);
+      const now = await current(git, changes);
+      // What applying it again would add to the repo is not there.
+      const merged = await git.merge(data.before, now, data.after);
+      const reworked = new Set(merged.conflict?.files);
+      const there = await git.entries(now, paths);
+      const again = await git.entries(merged.tree, paths);
+      return changes
+        .filter(
+          (c) =>
+            same(there.get(c.path), c.from) ||
+            (!reworked.has(c.path) && !same(there.get(c.path), again.get(c.path))),
+        )
+        .map((c) => c.path);
+    },
+
+    sides(raw) {
+      const { space, base, before, work, unmarked = [], untouched = {} } = dataSchema.parse(raw);
+      if (!space || !base || !work) return [];
+      const lines = [
+        `In ${space}, \`git diff ${base} ${work}\` is what the agent changed and \`git diff ${base} ${before}\` what the repo did meanwhile.`,
+      ];
+      const versions = {
+        ...Object.fromEntries(unmarked.map((path) => [path, work])),
+        ...untouched,
+      };
+      const shown = Object.entries(versions).map(([path, at]) => `\`git show ${at}:${path}\``);
+      if (shown.length) {
+        lines.push(
+          `In ${space}, these conflicted files carry no marker and may hold the repo's version only: ${Object.keys(versions).join(', ')}. The agent's versions: ${shown.join(', ')}. Change them, or list those to leave as they are, one path per line, under a \`## Kept as is\` heading of your report.`,
+        );
+      }
+      return lines;
+    },
+
+    async handable(agent, repo, raw) {
+      const data = dataSchema.parse(raw);
+      const space = spacesOf(agent).find((s) => s.path === data.space);
+      if (!space || !data.work || !exists(space.path)) {
+        throw new ApplyRefusal([`${agent.name} has no worktree of ${repo}`]);
+      }
+      const git = open(space.path);
+      await git.unmerged();
+      await git.indexLocked();
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      const now = await tree(await git.snapshot());
+      if (now === (await tree(data.after))) return 'handed';
+      return now === (await tree(data.work)) ? 'ready' : 'stale';
+    },
+
     async handBack(agent, repo, raw) {
       const data = dataSchema.parse(raw);
       const space = spacesOf(agent).find((s) => s.path === data.space);
       if (!space || !data.work)
         throw new ApplyRefusal([`${agent.name} has no worktree of ${repo}`]);
       const git = open(space.path);
-      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
-      if ((await tree(await git.snapshot())) !== (await tree(data.work))) {
-        throw new ApplyRefusal([`${space.path} changed since the apply was tried`]);
+      const kept = [...(space.kept ?? [])];
+      const ref = `refs/rucher/handed/${data.work}`;
+      if (data.unmarked?.length) {
+        await git.run(['update-ref', ref, data.work]);
+        if (!kept.includes(ref)) kept.push(ref);
       }
-      await git.run(['add', '-A', '.']);
-      await git.run(['read-tree', '--reset', '-u', data.after]);
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      // Else it is there already, handed back before a crash.
+      if ((await tree(await git.snapshot())) !== (await tree(data.after))) {
+        await git.run(['add', '-A', '.']);
+        await git.run(['read-tree', '--reset', '-u', data.after]);
+      }
       await git.run(['update-ref', 'HEAD', data.before]);
       await git.run(['read-tree', 'HEAD']);
-      const kept = agentSchema.parse(agent.providerData ?? {});
+      const unmarked = await git.entries(data.after, data.unmarked ?? []);
+      const handed = {
+        baseCommit: data.before,
+        markers: [...new Set([...(space.markers ?? []), data.before, data.work])],
+        unmarked: {
+          ...space.unmarked,
+          ...Object.fromEntries(
+            (data.unmarked ?? []).map((path) => [path, stamp(unmarked.get(path))]),
+          ),
+        },
+        kept,
+        versions: {
+          ...space.versions,
+          ...Object.fromEntries((data.unmarked ?? []).map((path) => [path, ref])),
+          ...data.untouched,
+        },
+        // Handed back anew, what was said of them no longer holds.
+        asIs: space.asIs?.filter((path) => !data.unmarked?.includes(path)),
+      };
+      const own = agentSchema.parse(agent.providerData ?? {});
       return space.path === agent.isolatedSpace
-        ? { ...kept, baseCommit: data.before }
+        ? { ...own, ...handed }
         : {
-            ...kept,
-            spaces: kept.spaces!.map((s) =>
-              s.path === space.path ? { ...s, baseCommit: data.before } : s,
-            ),
+            ...own,
+            spaces: own.spaces!.map((s) => (s.path === space.path ? { ...s, ...handed } : s)),
           };
+    },
+
+    keepSaid(agent, report) {
+      const data = agentSchema.parse(agent.providerData ?? {});
+      const said = keptAsIs(report);
+      const add = <T extends { unmarked?: Space['unmarked']; asIs?: Space['asIs'] }>(of: T) => {
+        const listed = Object.keys(of.unmarked ?? {}).filter((path) => said.has(path));
+        return listed.length ? { ...of, asIs: [...new Set([...(of.asIs ?? []), ...listed])] } : of;
+      };
+      return { ...add(data), ...(data.spaces ? { spaces: data.spaces.map(add) } : {}) };
+    },
+
+    async settled(agent) {
+      const data = agentSchema.parse(agent.providerData ?? {});
+      for (const space of agent.isolatedSpace ? spacesOf(agent) : []) {
+        for (const ref of space.kept ?? []) {
+          // A ref that stays only keeps objects alive.
+          await open(space.path)
+            .run(['update-ref', '-d', ref])
+            .catch(() => undefined);
+        }
+      }
+      const clear = <T extends object>(of: T) => ({
+        ...of,
+        markers: undefined,
+        unmarked: undefined,
+        kept: undefined,
+        versions: undefined,
+        asIs: undefined,
+      });
+      return { ...clear(data), ...(data.spaces ? { spaces: data.spaces.map(clear) } : {}) };
     },
 
     async discard(repo, raw) {

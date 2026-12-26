@@ -11,6 +11,7 @@ import {
   answeredContexts,
   answerResultData,
   ApplyEngine,
+  type ResolveInput,
   applyEffects,
   type Carnet,
   type CarnetStore,
@@ -54,6 +55,7 @@ import {
   runsAgents,
   triagedContexts,
   replyLineView,
+  settleApplyReply,
   type ReplyOutcome,
   type Session,
   type StoredReplyLine,
@@ -358,6 +360,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (failed) tellReply(failed.session, failed);
   }
 
+  // Takes up what was sent back and runs what is queued, once per burst of changes.
+  let advancing = false;
+  function advanceApplies(): void {
+    if (advancing || !applies) return;
+    advancing = true;
+    setImmediate(() => {
+      advancing = false;
+      applies!
+        .advance()
+        .then((effects) => (effects.length ? carryOut(effects) : undefined))
+        .catch((error: Error) => log.write(`applies not advanced: ${error.message}`));
+    });
+  }
+
+  async function resolveApply(session: string, input: ResolveInput) {
+    if (!applies) throw new RucherError('APPLY_STATE', 'The server applies nothing yet');
+    const { entry, effects } = await applies.resolve(session, input);
+    await carryOut(effects);
+    advanceApplies();
+    return entry;
+  }
+
   async function sendReply(params: ParsedMethodParams<'pending.reply'>, connection: Connection) {
     const { carnet, session } = runners.resolve(params.session);
     runners.refuseWhileClosing(session);
@@ -372,6 +396,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!runners.resolvePermission(id, allow, reason, answers, scope)) {
         failReply(carnet, outcome.line);
         throw new RucherError('PENDING_GONE', `${params.item} no longer waits`);
+      }
+    }
+    if (outcome.apply) {
+      try {
+        const entry = await resolveApply(session.id, outcome.apply);
+        if (outcome.line) {
+          outcome.line = settleApplyReply(carnet, outcome.line, outcome.apply.choice, entry);
+        }
+      } catch (error) {
+        failReply(carnet, outcome.line);
+        throw error;
       }
     }
     const told = outcome.line?.id;
@@ -1221,6 +1256,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
     },
+    'apply.resolve': async ({ session, ...input }: ParsedMethodParams<'apply.resolve'>) => {
+      const { session: found } = runners.resolve(session);
+      runners.refuseWhileClosing(found);
+      return { entry: await resolveApply(found.id, input) };
+    },
     'apply.status': (params: MethodParams<'apply.status'>) => ({
       repos: runners.resolve(params.session).carnet.applies.status(),
     }),
@@ -1446,6 +1486,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       changed: (session, repo) => broadcast('apply.changed', { session, repo }, true),
       blocked: (session, agent, id, blocked) =>
         broadcast('apply.blocked', { session, agent, id, blocked }, true),
+      resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || ran === harness.id),
     });
     // Before any client can ask for an apply.
     await applies.recover();
@@ -1471,7 +1512,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tokens,
       mcpUrl: () => mcp!.url,
       emit: (event, payload) => broadcast(event, payload, true),
-      changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
+      changed: () => {
+        relay.poll((event, payload) => broadcast(event, payload, false));
+        advanceApplies();
+      },
       settle: (session) =>
         relay.settle(session, (event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
@@ -1484,8 +1528,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tokens,
       (line) => log.write(line),
       runners.runtime,
-      () => relay.poll((event, payload) => broadcast(event, payload, false)),
+      () => {
+        relay.poll((event, payload) => broadcast(event, payload, false));
+        advanceApplies();
+      },
     );
+    // What a choice or a hand in left to do when the last server stopped.
+    advanceApplies();
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
     // The socket only gets 0600 once bound: a private folder covers the moment before.

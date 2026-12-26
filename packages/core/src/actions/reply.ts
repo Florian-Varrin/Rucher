@@ -6,6 +6,8 @@ import {
   type StoredReplyLine,
 } from '@rucher/carnet';
 import {
+  type ApplyChoice,
+  type ApplyEntry,
   LATER,
   type PendingItem,
   type PendingOption,
@@ -15,7 +17,9 @@ import {
 } from '@rucher/protocol';
 import {
   answerEffect,
+  APPLY_LABELS,
   applyingText,
+  applyOutcome,
   commitMessage,
   committingText,
   DISMISSED_REASON,
@@ -30,6 +34,8 @@ import {
   WITH_THE_OTHERS,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { waitingApply } from '../apply-choices.ts';
+import type { ResolveInput } from '../apply-engine.ts';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -43,7 +49,7 @@ import {
   triagedContexts,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
-import { type AskedPermission, nextOptionId, pendingItems } from '../pending.ts';
+import { APPLY_OPTION, type AskedPermission, nextOptionId, pendingItems } from '../pending.ts';
 import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
 import type { TriageInput } from './findings.ts';
@@ -79,6 +85,8 @@ export interface ReplyOutcome {
   contexts: EnqueueMainContextInput[];
   toSession: SessionText[];
   toThread?: { id: number; text: string } | undefined;
+  // A choice on a blocked apply, which only the process that applies can carry out.
+  apply?: ResolveInput | undefined;
   permission?:
     | {
         id: string;
@@ -108,6 +116,7 @@ interface Done {
   toSession?: SessionText[];
   toThread?: ReplyOutcome['toThread'];
   permission?: ReplyOutcome['permission'];
+  apply?: ReplyOutcome['apply'];
 }
 
 interface Call {
@@ -442,10 +451,32 @@ function findingReply(call: Call): Done {
   };
 }
 
+function applyReply(call: Call, agent: Agent): Done {
+  const { carnet, chosen, text, item } = call;
+  const entry = waitingApply(carnet, agent.id);
+  if (!entry) throw gone(item.id);
+  // A text alone sends the work back with it.
+  const choice = (chosen?.id.slice(APPLY_OPTION.length) ?? 'send-back') as ApplyChoice;
+  const back = choice === 'send-back';
+  return {
+    apply: { agent: agent.name, id: entry.id, choice, feedback: text },
+    line: {
+      to: back ? toAgent(agent.name) : toServer,
+      agent,
+      text: replyText(APPLY_LABELS[choice], agent.name),
+      sent: back ? (text ?? null) : null,
+      open: back,
+    },
+  };
+}
+
 function agentReply(call: Call): Done {
   const { carnet, session, chosen, text, item, input, host } = call;
   const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
   if (!agent) throw gone(item.id);
+  if (item.options.some((option) => option.id.startsWith(APPLY_OPTION))) {
+    return applyReply(call, agent);
+  }
   const { name } = agent;
   const resumes = (effects: AgentEffect[], words: string): Done => ({
     line: {
@@ -612,7 +643,22 @@ export function reply(
     toSession: done.toSession ?? [],
     toThread: done.toThread,
     permission: done.permission,
+    apply: done.apply,
   };
+}
+
+/** The line of a choice, once carried out: what it wrote, or that it is blocked again. */
+export function settleApplyReply(
+  carnet: Carnet,
+  line: StoredReplyLine,
+  choice: ApplyChoice,
+  entry: ApplyEntry,
+): StoredReplyLine {
+  const changed = carnet.replies.update(line.id, {
+    text: applyOutcome(APPLY_LABELS[choice], entry),
+    ...(entry.state === 'blocked' ? { state: 'failed' } : {}),
+  });
+  return changed ?? line;
 }
 
 /** The open lines of a session whose round has left, or whose agent handed in, stopped or failed. */

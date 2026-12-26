@@ -16,6 +16,9 @@ import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
 
 const files = z.array(z.string());
+const touched = z.union([files, z.object({ files, unwritten: files })]);
+// What was written, and what was left out.
+const LEFT_OUT: readonly ApplyState[] = ['applied', 'committed', 'unapplied'];
 const blocks = z.array(ApplyBlockSchema);
 const flags = z.array(ApplyFlagSchema);
 
@@ -87,10 +90,32 @@ function toEntry(ctx: Ctx, row: ApplyRow): ApplyEntry {
     session: row.session,
     agent: row.agent,
     state: row.state,
-    repos: repos.map((r) => ({ repo: r.repo, files: fromJsonColumn(files, r.files) ?? [] })),
+    repos: repos.map(({ repo, files: kept }) => {
+      const found = fromJsonColumn(touched, kept) ?? [];
+      if (Array.isArray(found)) return { repo, files: found };
+      const { unwritten } = found;
+      return { repo, files: found.files, ...(LEFT_OUT.includes(row.state) ? { unwritten } : {}) };
+    }),
+    ...(row.state === 'queued' ? holder(ctx, row) : {}),
     ...(kept ? { flags: kept } : {}),
     ...(blocked ? { blocked } : {}),
   };
+}
+
+// The agent whose apply a queued one waits behind: earlier in its request, or a failed check.
+function holder(ctx: Ctx, row: ApplyRow): { waitsFor?: string } {
+  const found = ctx.db
+    .prepare(
+      `SELECT g.name FROM applies ahead JOIN agents g ON g.id = ahead.agent_id
+       WHERE ahead.id != ? AND (
+         (ahead.request = ? AND ahead.id < ? AND ${waits('ahead', 'g')})
+         OR (${blockedBy('ahead', 'check')} AND EXISTS (
+           SELECT 1 FROM apply_repos held JOIN apply_repos mine ON mine.repo = held.repo
+           WHERE held.apply_id = ahead.id AND mine.apply_id = ?)))
+       ORDER BY ${blockedBy('ahead', 'check')} DESC, ahead.id LIMIT 1`,
+    )
+    .get(row.id, row.request, row.id, row.id) as { name: string } | undefined;
+  return found ? { waitsFor: found.name } : {};
 }
 
 export function getApply(ctx: Ctx, id: number): ApplyEntry | undefined {
@@ -163,7 +188,7 @@ function heldByCheck(ctx: Ctx, repo: string, applyId: number | undefined): boole
  * The oldest queued apply that can go: its agent has handed it in, its repos are free of a lock and
  * of a failed check, and nothing before it in its request still waits.
  */
-export function nextApply(ctx: Ctx): ApplyEntry | undefined {
+export function nextApply(ctx: Ctx, skip?: ReadonlySet<number>): ApplyEntry | undefined {
   const rows = ctx.db
     .prepare(
       `${ENTRY} WHERE a.state = 'queued' AND g.status = 'apply' AND g.pending_status IS NULL
@@ -178,7 +203,29 @@ export function nextApply(ctx: Ctx): ApplyEntry | undefined {
     .all() as unknown as ApplyRow[];
   return rows
     .map((row) => toEntry(ctx, row))
-    .find((entry) => !entry.repos.some(({ repo }) => heldByCheck(ctx, repo, entry.id)));
+    .find(
+      (entry) =>
+        !skip?.has(entry.id) && !entry.repos.some(({ repo }) => heldByCheck(ctx, repo, entry.id)),
+    );
+}
+
+/** The open agents started to resolve another's apply. */
+export function applyResolvers(ctx: Ctx): { session: string; applyId: number }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT session, json_extract(provider_data, '$.resolves') AS applyId FROM agents
+       WHERE status != 'closed' AND json_extract(provider_data, '$.resolves') IS NOT NULL`,
+    )
+    .all() as unknown as { session: string; applyId: number }[];
+  return rows.map(({ session, applyId }) => ({ session, applyId: Number(applyId) }));
+}
+
+/** Every apply sent back to its agent, with when it was. */
+export function sentBackApplies(ctx: Ctx): { id: number; at: string }[] {
+  const rows = ctx.db
+    .prepare("SELECT id, updated_at AS at FROM applies WHERE state = 'sent-back' ORDER BY id")
+    .all() as unknown as { id: number; at: string }[];
+  return rows.map(({ id, at }) => ({ id: Number(id), at }));
 }
 
 // What the repo refused is neither written nor the agent's to fix.
@@ -262,15 +309,22 @@ export function recordApplyRepo(
   ctx: Ctx,
   id: number,
   repo: string,
-  found: { files?: readonly string[] | undefined; providerData?: ProviderData | undefined },
+  found: {
+    files?: readonly string[] | undefined;
+    unwritten?: readonly string[] | undefined;
+    providerData?: ProviderData | undefined;
+  },
 ): void {
+  const list = found.files as string[] | undefined;
+  const unwritten = found.unwritten as string[] | undefined;
+  const kept = list && unwritten?.length ? { files: list, unwritten } : list;
   const recorded = ctx.db
     .prepare(
       `UPDATE apply_repos SET files = COALESCE(?, files), provider_data = COALESCE(?, provider_data)
        WHERE apply_id = ? AND repo = ?`,
     )
     .run(
-      toJsonColumn(files, found.files as string[] | undefined, 'files'),
+      toJsonColumn(touched, kept, 'files'),
       toJsonColumn(providerData, found.providerData, 'provider_data'),
       id,
       repo,

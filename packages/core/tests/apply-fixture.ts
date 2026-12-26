@@ -134,7 +134,12 @@ export interface Fixture {
   dispose(): void;
 }
 
-export function makeFixture(repoNames: readonly string[] = ['api'], at?: string): Fixture {
+export function makeFixture(
+  repoNames: readonly string[] = ['api'],
+  at?: string,
+  // A session whose agents the server runs.
+  served = false,
+): Fixture {
   const root = at ?? realpathSync(mkdtempSync(join(tmpdir(), 'rucher-apply-')));
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -156,7 +161,17 @@ export function makeFixture(repoNames: readonly string[] = ['api'], at?: string)
   const store = openCarnetStore({ env });
   const carnet = store.workspace('shop');
   if (fresh) {
-    carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+    if (served) {
+      carnet.sessions.create({
+        id: SESSION,
+        kind: 'active',
+        name: 'cart',
+        cwd: root,
+        interface: 'rucher',
+      });
+    } else {
+      carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+    }
   }
   const start = (name: string, path: string, providerData: Record<string, unknown>) =>
     carnet.agents.start(SESSION, {

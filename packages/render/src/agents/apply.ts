@@ -1,0 +1,76 @@
+// The wording of an apply that waits for a choice.
+import type { ApplyBlock, ApplyChoice, ApplyEntry } from '@rucher/protocol';
+
+export const APPLY_LABELS: Record<ApplyChoice, string> = {
+  'send-back': 'Send back to the agent',
+  'apply-anyway': 'Apply anyway',
+  retry: 'Try again',
+  cancel: 'Cancel the apply',
+};
+
+const CAUSES = {
+  conflict: 'a conflict',
+  check: 'a failed check',
+  target: 'the repo refuses it',
+} as const;
+
+export function blockedTitle(who: string, blocked: readonly ApplyBlock[] | undefined): string {
+  if (!blocked) return `${who}'s apply was sent back and nobody works on it`;
+  const causes = [...new Set(blocked.map((block) => CAUSES[block.cause]))];
+  return `${who}'s apply is blocked: ${causes.join(', ')}`;
+}
+
+export function blockedText(blocked: readonly ApplyBlock[] | undefined): string {
+  if (!blocked) return 'Send it back again, or cancel the apply.';
+  return blocked.flatMap((block) => [`${block.repo}:`, ...block.lines]).join('\n');
+}
+
+export const waitsText = (holder: string) => `Waits for the apply of ${holder}`;
+
+export const applyFeedbackHint = (who: string) => `Send it back to ${who} with this instruction`;
+
+/** What the line of a choice says once it is carried out. */
+export function applyOutcome(label: string, entry: ApplyEntry): string {
+  if (entry.state !== 'applied') return `${label} → ${entry.agent}`;
+  const written = entry.repos.flatMap(({ files }) => files);
+  const left = entry.repos.flatMap(({ unwritten }) => unwritten ?? []);
+  const wrote = written.length ? `wrote ${written.join(', ')}` : 'nothing to write';
+  const marked = entry.flags?.includes('conflicts') ? ', with conflicts' : '';
+  const out = left.length
+    ? ` · not written: ${left.join(', ')} (the agent's version stays in its worktree)`
+    : '';
+  return `${label} → ${entry.agent} · ${wrote}${marked}${out}`;
+}
+
+const TAKE_UP =
+  'Your worktree now holds what the repo has, merged with your work. Resolve any conflict markers, fix what stopped the apply, then finish: the apply is tried again by itself.';
+
+export function sentBackMessage(
+  blocked: readonly ApplyBlock[] | undefined,
+  feedback: string | undefined,
+  sides: readonly string[],
+): string {
+  return [
+    `Your apply was sent back to you. ${TAKE_UP}`,
+    ...sides,
+    ...(blocked ? [`What stopped it:\n${blockedText(blocked)}`] : []),
+    ...(feedback ? [`From the supervisor: ${feedback}`] : []),
+  ].join('\n\n');
+}
+
+export function resolveMission(input: {
+  agent: string;
+  task: string | null;
+  report: string | null;
+  message: string;
+}): string {
+  const { agent, task, report, message } = input;
+  return [
+    `Resolve the apply of ${agent}, which cannot be resumed. You work in its worktree: resolve what stopped its apply and nothing else. The words to it below are now yours.`,
+    ...(task ? [`Its task: ${task}`] : []),
+    ...(report ? [`Its report: ${report}`] : []),
+    message,
+  ].join('\n\n');
+}
+
+export const resolvingNote = (helper: string) => `${helper} resolves its apply`;

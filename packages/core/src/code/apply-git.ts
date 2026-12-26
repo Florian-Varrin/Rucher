@@ -159,7 +159,7 @@ export const linesOf = (text: string) =>
     .filter(Boolean);
 
 // A name git would give back altered cannot be handled safely.
-function fields(output: Buffer): string[] {
+export function fields(output: Buffer): string[] {
   const text = output.toString('utf8');
   if (!Buffer.from(text, 'utf8').equals(output)) {
     throw new ApplyRefusal(['A file name is not valid UTF-8']);
