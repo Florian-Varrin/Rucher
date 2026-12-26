@@ -321,6 +321,8 @@ export {
   takeMainContext,
   triagedContexts,
   waitingContext,
+  pausedContext,
+  sensorContext,
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {

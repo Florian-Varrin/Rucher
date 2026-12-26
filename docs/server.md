@@ -69,7 +69,7 @@ The server runs the agents of its sessions, launched by the main's `agent_create
 
 ## Stopped agents
 
-An agent marked as working that nothing runs is marked down, with the cause and since when (`state` and `stopped` in the views). Its status does not change and nothing resumes it by itself.
+An agent marked as working that nothing runs is marked down, with the cause and since when (`state` and `stopped` in the views). Its status does not change and nothing resumes it by itself. An agent the server [paused](#pause-and-emergency-brake) is marked paused instead, and does go on by itself.
 
 - **When the server starts**, it checks every agent at work: its own have no runner left, and those of a terminal session are down unless the session's process still runs.
 - **While it runs**, an agent of its own is marked as soon as its process stops, or when it did not start or resume. Terminal sessions are checked every 5 seconds; one with no known process counts as gone once it has ended. Taking a session over from its terminal marks the agents left there. A subagent that stops while its session's process goes on is not noticed.
@@ -104,9 +104,25 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 **Starting by hand**: `agent.resume` with `force` and the agents' names starts them without room, with a `warning`. It is refused while an emergency limit ([`machine.brake`](config.md#the-machine)) is passed.
 
+## Pause and emergency brake
+
+The server keeps its agents from taking the computer to the point where it shuts down, by rule and without asking a model. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.
+
+**Near a limit** ([`machine.close`](config.md#the-machine)), agents are paused one at a time: the one that costs most of what is short, as measured (memory when memory is low, else processor), then the one started last. The next one is paused only if the limit is still passed after `machine.close.seconds`. An agent whose pause would change nothing is left: one using little, such as an agent that waits for you with nothing at work. What an agent left running when it stopped without handing in counts as its cost, and is ended the same way. What a handed in agent left running, such as a dev server you may be trying, is never touched near a limit, only in an emergency.
+
+A **pause** lets the tool call in progress end, for 2 minutes at most (no new call starts meanwhile), stops the turn, closes the agent, then ends every program it had started, so their ports are free. The agent is marked `paused` with its cause, gives back its points, and its session is told. A message it had not read, or sent to it meanwhile, waits with it. An agent that was answering a [thread](#protocol) is told to answer that message once it goes on. One whose turn had ended is not set back to work: it goes on with the next message sent to it (after a server restart it reads as down).
+
+**In an emergency** ([`machine.brake`](config.md#the-machine)), every agent's processes are frozen at once, where they are (`SIGSTOP`): no write is cut. After 30 seconds they run again if the danger is over. Else they are paused as above, costliest first, the others staying frozen, and they run again as soon as the machine is back under the limit. An emergency back within 3 minutes of a release is not ended by waiting: the costliest agent is then paused even if the danger is over at 30 seconds. Agents not worth pausing are frozen once, not over and over. What handed in agents left running is frozen too, and may then be ended; its session is told.
+
+**Going on**: paused agents wait in the [room](#room) queue. They start again one at a time, once no limit has been passed for 2 minutes, and no new agent starts before them. Each continues its conversation, told why it was paused and that what it had left running is gone. `agent.resume` with `force` starts one at once, except during an emergency. A pause survives a server restart.
+
+**A sensor that reads high**: when the emergency lasts 3 minutes, or comes back within 3 minutes of a release, the sessions of the agents frozen, paused or waiting are told once which sensor holds it, and to add it to [`machine.ignoredSensors`](config.md#the-machine) if it reads high. The server never ignores one by itself.
+
+The brake does not reach a running `apply.check`, nor programs left by agents of an earlier server, which are no longer followed after a restart. Windows measures and freezes no process.
+
 ## Machine readings
 
-While it runs, the server reads the machine and its agents every 5 seconds. They decide whether there is [room](#room) to start an agent; no running agent is paused for them.
+While it runs, the server reads the machine and its agents every 5 seconds. They decide whether there is [room](#room) to start an agent, and whether to [pause one](#pause-and-emergency-brake).
 
 - **Machine**: processor use, available memory, and every temperature sensor that has a believable reading and a critical point of its own, with how long it has been near that point. Placeholder readings (1 °C, a limit of -274 °C) are left out. A machine with no sensor is read for processor and memory.
 - **Each agent and session**: processor and memory of its Claude Code process and everything that process started, detached processes included, and what it left running after it stopped. The server finds them through the `RUCHER_PROCESS_MARK` variable it sets on Claude Code, which children inherit.

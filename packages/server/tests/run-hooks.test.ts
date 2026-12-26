@@ -93,3 +93,28 @@ test('a read-only agent with no usable notes path is told of no diff', () => {
   );
   carnet.close();
 });
+
+test('an agent being paused starts no new call, but may still hand in', () => {
+  const root = mkdtempSync(join(tmpdir(), 'run-hooks-'));
+  const env = { RUCHER_HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  const cwd = createWorkspace('shop', { env, repos: [] }).runDirectory;
+  const carnet = openCarnet({ cwd, env });
+  carnet.sessions.upsertFromHook({ session_id: 's1', cwd, source: 'startup' });
+  const store = { forSession: () => carnet } as unknown as CarnetStore;
+  const { id } = carnet.agents.start('s1', { name: 'map', task: 't', kind: 'research' });
+  const main = { agentPausing: () => true } as unknown as MainChannel;
+  const call = (tool: string) =>
+    hooks(store, main).preToolUse({
+      session: 's1',
+      agent: id,
+      tool,
+      input: {},
+      cwd,
+      roots: [cwd],
+      access: 'read-only',
+      fenced: false,
+    });
+  expect(call('Bash')?.reason).toContain('pausing you');
+  expect(call('mcp__rucher__agent_done')).toBeUndefined();
+  carnet.close();
+});

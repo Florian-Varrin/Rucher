@@ -17,6 +17,8 @@ import {
   type InjectedLine,
   type JobRenamedLine,
   type MessagedLine,
+  type PausedLine,
+  type SensorLine,
   type WaitingLine,
   type PutOffLine,
   type LaunchedLine,
@@ -85,6 +87,21 @@ export function failedContext(agent: Agent, cause: string): EnqueueMainContextIn
 export function waitingContext(agent: Agent, reason: string): EnqueueMainContextInput {
   const data: WaitingLine = { name: agent.name, reason };
   return { kind: 'agent.waiting', agentId: agent.id, data };
+}
+
+/** `resumes`: it was at work, so it goes on by itself; else only what it left running ended. */
+export function pausedContext(
+  agent: Agent,
+  reason: string,
+  resumes: boolean,
+): EnqueueMainContextInput {
+  const data: PausedLine = { name: agent.name, reason, resumes };
+  return { kind: 'agent.paused', agentId: agent.id, data };
+}
+
+export function sensorContext(sensor: string, config: string): EnqueueMainContextInput {
+  const data: SensorLine = { sensor, config };
+  return { kind: 'machine.sensor', data };
 }
 
 export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {

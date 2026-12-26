@@ -54,6 +54,7 @@ import {
   resolvedConfig,
   runStepData,
   runsAgents,
+  sensorContext,
   triagedContexts,
   replyLineView,
   settleApplyReply,
@@ -118,6 +119,7 @@ import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
 import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
+import { Pauser, type PauserTimes } from './pauser.ts';
 import { Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { Runners } from './runners.ts';
@@ -143,6 +145,8 @@ export interface ServerOptions {
   harnessStatus?: HarnessStatus;
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
+  // How long a pause and the brake wait; the defaults suit a real machine.
+  pause?: (PauserTimes & { toolWaitMs?: number; calmMs?: number }) | undefined;
   // What chooses who starts, the plain rule unless said.
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
@@ -156,6 +160,8 @@ export interface MainChannel {
   // Context for an agent to read with the result of a tool call.
   agentToolDone(agent: number): string | undefined;
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
+  // Being paused, it starts no new tool call.
+  agentPausing(agent: number): boolean;
 }
 
 export interface HarnessStatus {
@@ -268,7 +274,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     machine,
     log: (line) => log.write(line),
     ...(options.decider ? { decider: options.decider } : {}),
+    calmMs: options.pause?.calmMs,
   });
+  let pauser: Pauser | undefined;
+  let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
   let applies: ApplyEngine | undefined;
@@ -1541,6 +1550,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
+      agentPausing: (agent) => runners.agentPausing(agent),
       processStarted: (session, agent, pid, mark) =>
         machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
     });
@@ -1560,6 +1570,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
       room,
+      machine,
+      thaw: (agent) => pauser?.release(agent),
+      pauseToolWaitMs: options.pause?.toolWaitMs,
       wakeDelayMs: options.wakeDelayMs,
       history: options.history,
     });
@@ -1605,6 +1618,32 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }, options.pollMs ?? 250);
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
+  pauser = new Pauser({
+    env,
+    machine,
+    room,
+    agents: runners!.pausable,
+    stuck: (agents, sensor, config) => {
+      const told = new Set<string>();
+      for (const agent of agents) {
+        try {
+          const row = store!.workspace(null).agents.byId(agent);
+          if (!row || told.has(row.session)) continue;
+          carnetFor(store!, row.session).mainContext.enqueue(
+            row.session,
+            sensorContext(sensor, config),
+          );
+          told.add(row.session);
+        } catch (error) {
+          log.write(`agent ${agent}: sensor not told: ${(error as Error).message}`);
+        }
+      }
+      return told.size > 0;
+    },
+    log: (line) => log.write(line),
+    ...options.pause,
+  });
+  unread = machine.onReading(() => pauser!.read());
   machine.start();
   for (const { id, session, entry } of store!.workspace(null).agents.roomEntries()) {
     try {
@@ -1618,6 +1657,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
     } catch (error) {
       log.write(`agent ${id} of ${session} not queued again: ${(error as Error).message}`);
+    }
+  }
+
+  // A paused agent goes on from its place in the queue: without one, nothing would.
+  for (const agent of store!.workspace(null).agents.atWork()) {
+    if (agent.stopped?.kind !== 'paused' || runners!.isQueued(agent.id)) continue;
+    try {
+      const carnet = carnetFor(store!, agent.session);
+      if (!runsAgents(carnet, agent.session)) continue;
+      carnet.agents.markStopped(agent.id, { kind: 'down', cause: causes.server });
+    } catch (error) {
+      log.write(
+        `agent ${agent.id} of ${agent.session} not marked down: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -1671,6 +1724,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(idle);
       clearInterval(alive);
       machine.stop();
+      unread?.();
+      // Before anything is asked of them.
+      pauser?.stop();
       room.stop();
       runners.shuttingDown();
       await applies?.stop();

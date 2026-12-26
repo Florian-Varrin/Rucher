@@ -56,6 +56,8 @@ export interface MachineMonitor {
   track(owner: ProcessOwner, mark: string, pid: number): void;
   /** The owners with a process still running, those left behind by a stopped agent included. */
   usage(): OwnerUsage[];
+  /** Called after each reading, its processes read. */
+  onReading(listener: () => void): () => void;
 }
 
 export const MACHINE_INTERVAL_MS = 5000;
@@ -81,6 +83,7 @@ export function createMachineMonitor(options: MachineMonitorOptions = {}): Machi
   let cpu: number | undefined;
   let running: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined;
+  const listeners = new Set<() => void>();
 
   async function readProcesses(at: number): Promise<void> {
     // A mark added while the table is read may belong to a process it misses.
@@ -128,6 +131,13 @@ export function createMachineMonitor(options: MachineMonitorOptions = {}): Machi
     });
     while (history[0]!.at < at - HISTORY_MS) history.shift();
     await readProcesses(at);
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        options.log?.(`reading not handled: ${(error as Error).message}`);
+      }
+    }
   }
 
   function sample(): Promise<void> {
@@ -180,6 +190,10 @@ export function createMachineMonitor(options: MachineMonitorOptions = {}): Machi
       const entry = tracked.get(key) ?? { owner, roots: new Map(), seen: new Map() };
       entry.roots.set(mark, pid);
       tracked.set(key, entry);
+    },
+    onReading(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
     usage: () =>
       [...tracked.values()].flatMap(({ owner, usage }) => (usage ? [{ owner, ...usage }] : [])),

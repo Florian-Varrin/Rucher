@@ -36,6 +36,17 @@ export interface WaitingLine {
   reason: string;
 }
 
+export interface PausedLine {
+  name: string;
+  reason: string;
+  resumes: boolean;
+}
+
+export interface SensorLine {
+  sensor: string;
+  config: string;
+}
+
 export interface PlanEditedLine {
   name: string;
   version: number;
@@ -187,6 +198,14 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'agent.waiting': (data: WaitingLine) => ({
     line: `waits for room on this computer and starts by itself: ${data.reason}`,
+  }),
+  'agent.paused': (data: PausedLine) => ({
+    line: data.resumes
+      ? `paused, ${data.reason}: it goes on by itself once the computer has stayed calm`
+      : `stopped for the computer, ${data.reason}: what it left running was ended`,
+  }),
+  'machine.sensor': (data: SensorLine) => ({
+    line: `${data.sensor} has stayed at the emergency level: agents stay paused. If this sensor reads high, add "${data.sensor}" to machine.ignoredSensors in ${data.config}`,
   }),
   'agent.injected': (data: InjectedLine, actor) => ({
     line: `report injected${by(actor)} (${data.part}), below`,

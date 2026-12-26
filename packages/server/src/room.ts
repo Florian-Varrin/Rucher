@@ -1,4 +1,5 @@
 import {
+  CALM_MS,
   type Decider,
   limitPassed,
   plainDecider,
@@ -25,6 +26,7 @@ export interface Ticket {
   start: () => Promise<void>;
   // It has no room: told again only when why changes.
   held: (reason: string) => void;
+  paused?: boolean;
 }
 
 export interface RoomOptions {
@@ -33,6 +35,7 @@ export interface RoomOptions {
   log: (line: string) => void;
   decider?: Decider;
   now?: () => number;
+  calmMs?: number | undefined;
 }
 
 /** Answers "may this start?" for all that the server starts, and keeps who waits. */
@@ -44,6 +47,8 @@ export class Room {
   private pumping = false;
   private again = false;
   private stopped = false;
+  // When a limit was last passed, or a paused agent started.
+  private troubledAt = -Infinity;
   /** The level of each agent that runs. */
   running: () => Level[] = () => [];
   /** The agents that run only to wait for the human. */
@@ -53,6 +58,11 @@ export class Room {
 
   get size(): number {
     return this.queue.length;
+  }
+
+  /** A paused agent waits for calm counted from now. */
+  troubled(): void {
+    this.troubledAt = this.now();
   }
 
   /** The emergency level passed, if one is: nothing may then be forced. */
@@ -124,6 +134,7 @@ export class Room {
   }
 
   private run(ticket: Ticket): void {
+    if (ticket.paused) this.troubled();
     if (ticket.boot) this.booting += 1;
     void ticket
       .start()
@@ -142,18 +153,22 @@ export class Room {
       (sum, level) => sum + levelCost(level, settings.points),
       0,
     );
-    const waiting: Waiting[] = queue.map(({ key, level, since, boot }) => ({
+    const waiting: Waiting[] = queue.map(({ key, level, since, boot, paused }) => ({
       key,
       cost: levelCost(level(), settings.points),
       since,
       boot,
+      ...(paused ? { paused } : {}),
     }));
+    // The emergency is told sooner than a close limit: it must hold starts back too.
+    const close =
+      limitPassed(machine, settings.brake, settings.ignoredSensors) ??
+      limitPassed(machine, settings.close, settings.ignoredSensors);
+    if (close) this.troubled();
     return decider({
       free: settings.points - taken,
-      // The emergency is told sooner than a close limit: it must hold starts back too.
-      close:
-        limitPassed(machine, settings.brake, settings.ignoredSensors) ??
-        limitPassed(machine, settings.close, settings.ignoredSensors),
+      close,
+      calm: this.now() - this.troubledAt >= (this.options.calmMs ?? CALM_MS),
       bootSlots: BOOT_SLOTS - this.booting,
       now: this.now(),
       waiting,

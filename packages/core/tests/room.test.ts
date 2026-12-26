@@ -1,6 +1,12 @@
 import type { MachineMonitor, MachineReading } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
-import { limitPassed, PATIENCE_MS, plainDecider, type RoomState } from '../src/index.ts';
+import {
+  limitPassed,
+  PATIENCE_MS,
+  pauseOrder,
+  plainDecider,
+  type RoomState,
+} from '../src/index.ts';
 
 const state = (over: Partial<RoomState>): RoomState => ({
   free: 8,
@@ -73,6 +79,7 @@ function monitor(reading: Partial<MachineReading>, nearFor = 0, heldFor = 0): Ma
     nearFor: () => nearFor,
     track: () => undefined,
     usage: () => [],
+    onReading: () => () => undefined,
   };
 }
 
@@ -87,4 +94,49 @@ test('a limit is passed by memory at once, by heat and processors once they last
   expect(limitPassed(monitor(hot, 60_000), limit, ['acpitz'])).toBeUndefined();
   expect(limitPassed(monitor({ cpu: 0.9 }, 0, 60_000), limit, [])).toBe('the processors are busy');
   expect(limitPassed(monitor({ cpu: 0.5 }, 0, 60_000), limit, [])).toBeUndefined();
+});
+
+test('a paused agent waits for calm, holds new ones back, and goes first and alone', () => {
+  const queue = [{ ...waiting('paused', 1), paused: true }, waiting('new', 1)];
+  const resting = plainDecider(state({ calm: false, waiting: queue }));
+  expect(resting.start).toEqual([]);
+  expect([...resting.held.keys()]).toEqual(['paused', 'new']);
+  expect(plainDecider(state({ waiting: queue })).start).toEqual(['paused']);
+});
+
+test('the pause takes what costs most of what is short, then the one started last', () => {
+  const gb = 1024 ** 3;
+  const one = (agent: number, cpu: number, memory: number, startedAt = 0, idle = false) => ({
+    agent,
+    cpu,
+    memory,
+    startedAt,
+    idle,
+    handedIn: false,
+  });
+  const running = [
+    one(1, 1, 4 * gb),
+    one(2, 3, gb, 1),
+    one(3, 3.01, gb, 2),
+    // Waits for the human, nothing at work.
+    one(4, 0, gb / 2, 3, true),
+  ];
+  expect(pauseOrder(running, 'cpu')).toEqual([3, 2, 1]);
+  expect(pauseOrder(running, 'memory')).toEqual([1, 3, 2]);
+});
+
+test('what a handed in agent left is taken in an emergency only', () => {
+  const left = { agent: 1, cpu: 3, memory: 0, startedAt: 0, idle: true, handedIn: true };
+  const working = { agent: 2, cpu: 1, memory: 0, startedAt: 0, idle: false, handedIn: false };
+  expect(pauseOrder([left, working], 'cpu')).toEqual([2]);
+  expect(pauseOrder([left, working], 'cpu', { emergency: true })).toEqual([1, 2]);
+});
+
+test('once calm, a paused agent still goes before older and lighter new ones', () => {
+  const paused = { ...waiting('paused', 4), paused: true };
+  const older = plainDecider(state({ free: 4, waiting: [waiting('new', 4, 1000), paused] }));
+  expect(older.start).toEqual(['paused']);
+  const lighter = plainDecider(state({ free: 2, waiting: [paused, waiting('new', 1)] }));
+  expect(lighter.start).toEqual([]);
+  expect(lighter.held.get('new')).toBe('a paused agent goes first');
 });

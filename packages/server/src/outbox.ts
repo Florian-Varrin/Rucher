@@ -118,6 +118,13 @@ export class Outbox {
       }));
   }
 
+  /** The ids of those its runner holds, in the order they were sent. */
+  pending(conversation: Conversation): string[] {
+    return this.of(conversation)
+      .filter((item) => !item.shown)
+      .map((item) => item.messageId);
+  }
+
   /** Whether the runner goes on by itself after this turn, with a message it holds. */
   waits(conversation: Conversation): boolean {
     return this.of(conversation).some((item) => !item.shown);
@@ -164,9 +171,9 @@ export class Outbox {
     for (const item of shown) item.onRead?.();
   }
 
-  /** Its runner stopped: nothing it held will be read. */
-  stopped(conversation: Conversation): void {
-    const items = new Set(this.of(conversation));
+  /** Its runner stopped: nothing it held will be read, but what `kept` is sent again. */
+  stopped(conversation: Conversation, kept?: ReadonlySet<string>): void {
+    const items = new Set(this.of(conversation).filter((item) => !kept?.has(item.messageId)));
     this.held = this.held.filter((item) => !items.has(item));
     for (const item of items) if (!item.shown) this.drop(item, 'stopped');
   }

@@ -75,6 +75,8 @@ import {
   type ModelInfo,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState, type Resumed } from './agent-runners.ts';
+import type { MachineMonitor } from '@rucher/system';
+import type { PausableAgents } from './pauser.ts';
 import type { Room } from './room.ts';
 import { TERMINAL_CLOSED_CAUSE } from './agent-stops.ts';
 import { harnessInfo } from './harness-info.ts';
@@ -155,6 +157,9 @@ export interface RunnersOptions {
   log: (line: string) => void;
   history: HistoryReader;
   room: Room;
+  machine: MachineMonitor;
+  thaw: (agent: number) => void;
+  pauseToolWaitMs?: number | undefined;
   closeTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
   wakeDelayMs?: number | undefined;
@@ -433,6 +438,22 @@ export class Runners {
   shuttingDown(): void {
     this.stopping = true;
     this.agents.shuttingDown();
+  }
+
+  readonly pausable: PausableAgents = {
+    inTurn: (agent) => this.agents.inTurn(agent),
+    runStart: (agent) => this.agents.runStart(agent),
+    handedIn: (agent) => this.agents.handedIn(agent),
+    waiting: () => this.agents.queuedIds,
+    pause: (agent, cause, emergency) => this.agents.pause(agent, cause, emergency),
+  };
+
+  isQueued(agent: number): boolean {
+    return this.agents.isQueued(agent);
+  }
+
+  agentPausing(agent: number): boolean {
+    return this.agents.pausing(agent);
   }
 
   agentToolDone(agent: number): string | undefined {

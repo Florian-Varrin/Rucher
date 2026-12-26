@@ -382,3 +382,15 @@ test.runIf(process.platform === 'linux')(
     for (const { pid, start } of usage!.processes) expect(processMatches(pid, start)).toBe(true);
   },
 );
+
+test('tells its listeners of each reading, processes included', async () => {
+  const { monitor, procRoot, sample } = machine();
+  write(procRoot, processFiles({ pid: 10, parent: 1, mark: 'm' }));
+  monitor.track(owner, 'm', 10);
+  const seen: number[] = [];
+  const off = monitor.onReading(() => seen.push(monitor.usage().length));
+  await sample(0);
+  off();
+  await sample(5000);
+  expect(seen).toEqual([1]);
+});
