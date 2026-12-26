@@ -18,6 +18,8 @@ export interface Node {
   kind: string;
   title: string;
   goal: string;
+  // What it reads when that is no step's work.
+  reads: string | null;
   state: string;
   tone: Tone;
   runTag: string | null;
@@ -177,10 +179,11 @@ export function graphOf(
       .filter(Boolean)
       .join(', ');
     const state = stateText(view);
-    const back = step.loop && titles.get(step.loop.back);
+    const back = view.sendsBack === false ? undefined : step.loop && titles.get(step.loop.back);
     const label = [
       step.title,
       kind,
+      view.reads ? `reads ${view.reads}` : '',
       view.runTag?.replaceAll('·', ' '),
       view.level ? `load ${view.level}` : '',
       state.replace('✓ ', ''),
@@ -200,6 +203,7 @@ export function graphOf(
       kind: view.abbr ?? kind,
       title: step.title,
       goal: step.brief.goal,
+      reads: view.reads ?? null,
       state,
       tone: toneOf(view, started),
       runTag: view.runTag ?? null,
@@ -219,7 +223,7 @@ export function graphOf(
       (view.after ?? []).filter((id) => byId.has(id)).map((from) => ({ from, to: view.step.id })),
     ),
     steps.flatMap((view) => {
-      const back = view.step.loop?.back;
+      const back = view.sendsBack === false ? undefined : view.step.loop?.back;
       return back !== undefined && byId.has(back) ? [{ from: view.step.id, to: back }] : [];
     }),
   );

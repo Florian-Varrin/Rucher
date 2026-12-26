@@ -98,6 +98,11 @@ export function reportsDirectory(workspace: RunDirectoryOwner): string {
   return join(workspace.runDirectory, 'reports');
 }
 
+// What a review that targets no agent reads, per reviewing agent.
+export function reviewTargetDirectory(workspace: RunDirectoryOwner, agentId: number): string {
+  return join(workspace.runDirectory, 'targets', String(agentId));
+}
+
 export function notesDirectory(workspace: RunDirectoryOwner): string {
   return join(workspace.runDirectory, 'notes');
 }

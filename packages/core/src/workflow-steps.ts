@@ -12,7 +12,7 @@ import type { Attachment } from '@rucher/carnet';
 import type { Agent } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { lenientSetting } from '@rucher/config';
-import { deliverablesOf } from '@rucher/carnet';
+import { agentTarget, deliverablesOf } from '@rucher/carnet';
 import { isOpen, mayProduce } from '@rucher/carnet';
 import { findWorkflow, workflowStepProblems } from '@rucher/config';
 import { chainName, isOpenRun, type StepChain, type WorkflowRun } from '@rucher/carnet';
@@ -53,7 +53,8 @@ export function runStepOf(carnet: Carnet, agent: Agent): RunStep | undefined {
   if (isOpenRun(run) && run.agentId === agent.id && run.stepIndex === index) {
     const loop = step.loop && {
       back: step.loop.back,
-      rounds: loopRounds(carnet, step),
+      // Spent at once when no agent can be sent back to.
+      rounds: agent.target && !agentTarget(agent.target) ? 0 : loopRounds(carnet, step),
       used: run.reviewRounds,
       exhausted: step.loop.exhausted,
       findings: mayProduce(agent, 'findings'),

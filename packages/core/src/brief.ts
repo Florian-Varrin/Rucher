@@ -9,6 +9,8 @@ import {
   getAgent,
   getAgentById,
   mainTargetRange,
+  JOB_TARGET,
+  agentTarget,
   promotionOf,
   presetOf,
 } from '@rucher/carnet';
@@ -17,6 +19,7 @@ import { type Finding, findingsOf } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
 import { getReference, getRun, listReferences, stepPlaceOf } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
+import { reviewTargetText } from './review-target.ts';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
 import type { SpecRefLookup } from './specs.ts';
@@ -159,8 +162,15 @@ function missingPart(type: BriefPartType, title: string): BriefPart {
   return { type, title, missing: true };
 }
 
-export function targetText(ctx: Ctx, session: string, target: string): string | undefined {
+export function targetText(
+  ctx: Ctx,
+  session: string,
+  target: string,
+  written?: string,
+): string | undefined {
+  if (target === JOB_TARGET) return written;
   const range = mainTargetRange(target);
+  if (range && written) return written;
   if (range !== undefined) {
     return range
       ? `target main, commits ${range}`
@@ -225,7 +235,8 @@ function planPart(ctx: Ctx, reader: Agent, source: Agent): BriefPart {
 
 // A target's plan is not attached to the agent that reads its work.
 function targetPlanPart(ctx: Ctx, reader: Agent): BriefPart[] {
-  const source = reader.target ? getAgent(ctx, reader.session, reader.target) : undefined;
+  const named = agentTarget(reader.target);
+  const source = named ? getAgent(ctx, reader.session, named) : undefined;
   if (!source || !latestPlan(ctx, source.id)) return [];
   const attached = reader.attachments?.some(
     (attachment) =>
@@ -270,13 +281,19 @@ function findingLines(findings: readonly Finding[]): string[] {
   });
 }
 
-function findingsPart(ctx: Ctx, attachment: Extract<Attachment, { type: 'findings' }>): BriefPart {
+function findingsPart(
+  ctx: Ctx,
+  attachment: Extract<Attachment, { type: 'findings' }>,
+  host: BriefHost | undefined,
+): BriefPart {
   const review = getAgentById(ctx, attachment.review);
   if (!review) return missingPart('findings', `Findings of review ${attachment.review}`);
   const findings = findingsOf(ctx, review.id).filter((finding) => attachment.n.includes(finding.n));
   // Promoted to fix them, a review no longer targets what it reviewed.
   const reviewed = review.target ?? promotionOf(ctx, review.id)?.formerTarget;
-  const target = reviewed ? targetText(ctx, review.session, reviewed) : undefined;
+  const target = reviewed
+    ? targetText(ctx, review.session, reviewed, writtenTarget(host, review.id))
+    : undefined;
   const lines = [`From review ${review.name} of ${reviewed ?? 'its target'}.`];
   if (target) lines.push(target);
   lines.push('Findings:', ...findingLines(findings));
@@ -457,6 +474,10 @@ function reportOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'repor
 
 type BriefHost = Pick<Carnet, 'workspace' | 'env' | 'sessions'>;
 
+function writtenTarget(host: BriefHost | undefined, agentId: number): string | undefined {
+  return host?.workspace ? reviewTargetText(host.workspace, agentId) : undefined;
+}
+
 export function buildBrief(
   ctx: Ctx,
   agentId: number,
@@ -475,7 +496,8 @@ export function buildBrief(
     parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
   }
   if (agent.target) {
-    const text = targetText(ctx, agent.session, agent.target);
+    const written = writtenTarget(host, agent.id);
+    const text = targetText(ctx, agent.session, agent.target, written);
     parts.push(
       text
         ? { type: 'target', title: `Target ${agent.target}`, text }
@@ -483,12 +505,16 @@ export function buildBrief(
     );
     parts.push(...targetPlanPart(ctx, agent));
   }
+  // Promoted from a review of the whole, it keeps what that one read.
+  const read = agent.target ? undefined : promotionOf(ctx, agent.id)?.formerTarget;
+  const former = read && !agentTarget(read) ? writtenTarget(host, agent.id) : undefined;
+  if (former) parts.push({ type: 'target', title: 'What you reviewed', text: former });
   const task = taskBriefOf(ctx, agent);
   parts.push(...referenceParts(ctx, agent, task, specs));
   for (const attachment of agent.attachments ?? []) {
     if (attachment.type === 'deliverable') parts.push(deliverablePart(ctx, agent, attachment));
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
-    if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment));
+    if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment, host));
   }
   return {
     agentId: agent.id,

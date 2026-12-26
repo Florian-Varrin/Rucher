@@ -118,10 +118,18 @@ const WRONG: [string, string, string | null, string][] = [
     'a step waiting for the one that loops back to it',
     plan(
       step('id: s1, kind: implement, deps: [r1]'),
-      here(step('id: r1, kind: review, target: main:x..y, loop: { back: s1 }')),
+      here(
+        step('id: r1, kind: review, target: job, loop: { back: s1, exhausted: promote implement }'),
+      ),
     ),
     'r1',
     'loop.back',
+  ],
+  [
+    'a loop with no agent to send back to',
+    plan(s1, here(step('id: r1, kind: review, target: job, loop: { back: s1 }'))),
+    'r1',
+    'loop',
   ],
   ['unknown kind', plan(here(step('id: s1, kind: paint'))), 's1', 'kind'],
   ['unknown preset', plan(here(step('id: s1, preset: paint'))), 's1', 'preset'],

@@ -22,11 +22,11 @@ import {
   type Step,
   type StepProblem,
 } from '@rucher/protocol';
-import { plannedSteps } from '@rucher/carnet';
+import { plannedSteps, readsApplied } from '@rucher/carnet';
 import { plannedRunTag } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { definitions } from './config.ts';
-import { WORKSPACE_PROVIDER } from './domains.ts';
+import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from './domains.ts';
 import { launchPreset, presetMode, presetSnapshot } from './launch-preset.ts';
 import {
   type DraftStep,
@@ -167,6 +167,20 @@ function kindProblems(
   }
   if (definition?.target === 'none' && step.target !== undefined) {
     add('target', `a ${kind} step takes no target`, 'remove target');
+  }
+  if (definition?.target !== 'none' && step.target?.startsWith('main:')) {
+    const problem = REVIEW_TARGETS.rangeProblem(carnet, {
+      target: step.target,
+      repos: step.repos,
+    });
+    if (problem) add('target', problem, 'write target: main:<from>..<to>, with refs git knows');
+  }
+  if (step.loop && readsApplied(step as Step) && !step.loop.exhausted) {
+    add(
+      'loop',
+      `a loop sends work back to an agent, and target ${step.target} names none`,
+      'remove loop, or add exhausted: promote implement',
+    );
   }
 
   // Only a kind with a fixed `then` says what it is promoted to.
@@ -436,6 +450,14 @@ export function resolvePlan(
     const own: Found = { problems: [], warnings: [] };
     if (!one.frozen) runProblems(carnet, one, offered, continued, own);
     const kinds = kindProblems(carnet, one, continued, changing);
+    const { loop, target } = one.draft.fields;
+    if (!one.frozen && loop?.exhausted && target && readsApplied({ target } as Step)) {
+      own.warnings.push({
+        step: one.draft.label,
+        field: 'loop',
+        message: `no round runs: target ${target} names no agent to send back to, so open findings go straight to ${loop.exhausted}`,
+      });
+    }
     // Only the other steps can put a kept one at fault.
     own.problems.push(
       ...(one.frozen ? kinds.filter(({ field }) => field === 'deliver.target') : kinds),

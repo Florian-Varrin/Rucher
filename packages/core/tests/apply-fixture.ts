@@ -119,10 +119,10 @@ export interface Fixture {
    */
   agent(
     name: string,
-    options?: { repo?: string; base?: string; also?: string[]; released?: boolean },
+    options?: { repo?: string; base?: string; also?: string[]; released?: boolean; job?: number },
   ): string;
   /** An agent whose worktree the server made from what the checkout holds. */
-  integrated(name: string): string;
+  integrated(name: string, options?: { repo?: string; job?: number }): string;
   /** Hands the agent in and applies it. */
   apply(name: string): ReturnType<ApplyEngine['run']>;
   handIn(name: string): void;
@@ -173,8 +173,9 @@ export function makeFixture(
       carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
     }
   }
-  const start = (name: string, path: string, providerData: Record<string, unknown>) =>
+  const start = (name: string, path: string, providerData: Record<string, unknown>, job?: number) =>
     carnet.agents.start(SESSION, {
+      ...(job === undefined ? {} : { job }),
       name,
       kind: 'implement',
       task: `${name} task`,
@@ -192,7 +193,7 @@ export function makeFixture(
     store,
     engine: newEngine(),
     newEngine,
-    agent(name, { repo = repos[0]!, base, also = [], released = false } = {}) {
+    agent(name, { repo = repos[0]!, base, also = [], released = false, job } = {}) {
       const worktrees = released ? worktreesDirectory(carnet.workspace!) : join(root, 'worktrees');
       const cut = (of: string, folder: string, from: string) => {
         git(of, 'worktree', 'add', '-q', '-b', `rucher/s/${folder}`, join(worktrees, folder), from);
@@ -204,16 +205,17 @@ export function makeFixture(
         path: cut(other, `${name}-${at}`, 'HEAD'),
         baseCommit: git(other, 'rev-parse', 'HEAD').trim(),
       }));
-      start(name, path, { baseCommit: from, ...(spaces.length ? { spaces } : {}) });
+      start(name, path, { baseCommit: from, ...(spaces.length ? { spaces } : {}) }, job);
       return path;
     },
-    integrated(name) {
+    integrated(name, { repo, job } = {}) {
       const made = createAgentWorktree(carnet, SESSION, {
         name,
         kind: 'implement',
         integrated: true,
+        ...(repo ? { repo } : {}),
       });
-      start(name, made.path, { baseCommit: made.base, branch: made.branch });
+      start(name, made.path, { baseCommit: made.base, branch: made.branch }, job);
       return made.path;
     },
     handIn(name) {

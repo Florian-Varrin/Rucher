@@ -6,6 +6,7 @@ import type {
   StepState,
   StepStatus,
 } from '@rucher/protocol';
+import { JOB_TARGET, targetWords } from './agents.ts';
 
 export interface StepAgent {
   name: string;
@@ -26,13 +27,16 @@ const DELIVERED: ReadonlySet<string> = new Set(['handed-in', ...SETTLED]);
 // The statuses of an agent that has handed in what it was asked.
 const HANDED_IN: ReadonlySet<string> = new Set(['review', 'apply', 'test']);
 
+/** Whether the step reads what is applied, the job or a range, and so no step's agent. */
+export function readsApplied(step: Step): boolean {
+  return step.target === JOB_TARGET || !!step.target?.startsWith('main:');
+}
+
 // The steps it starts on as soon as they hand in, and whose apply waits for it: the one it targets
-// (`job` and `main:<range>` name none) and the one its loop sends back to. `target: job` has none:
-// it reads what is applied, its loop's `back` included.
+// and the one its loop sends back to.
 function reads(step: Step): string[] {
-  if (step.target === 'job') return [];
-  const target = step.target?.startsWith('main:') ? undefined : step.target;
-  return [...new Set([target, step.loop?.back].filter((id) => id !== undefined))];
+  if (readsApplied(step)) return [];
+  return [...new Set([step.target, step.loop?.back].filter((id) => id !== undefined))];
 }
 
 // The steps it starts after.
@@ -230,6 +234,11 @@ function rows(
   return row;
 }
 
+function appliedView(step: Step): Pick<JobStepView, 'reads' | 'sendsBack'> {
+  if (!readsApplied(step)) return {};
+  return { reads: targetWords(step.target!)!, ...(step.loop ? { sendsBack: false } : {}) };
+}
+
 /** Where each step stands, from what the job keeps of it and the agent that does it. */
 export function stepViews(runs: readonly StepRun[]): JobStepView[] {
   const byId = new Map(runs.map((run) => [run.step.id, run]));
@@ -276,9 +285,10 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
     if (readers.length > 0) return readers;
     const back = step.loop?.back;
     if (back === undefined) return [];
-    // What reads the job sees a rework once it is applied.
-    const unread =
-      step.target === 'job' ? !settled(back) : ['running', 'blocked'].includes(state(back));
+    // What reads the applied code sees a rework once it is applied.
+    const unread = readsApplied(step)
+      ? !settled(back)
+      : ['running', 'blocked'].includes(state(back));
     return unread ? [back] : [];
   };
 
@@ -302,6 +312,7 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
     }
     return {
       step,
+      ...appliedView(step),
       wave: wave(step.id),
       column: column(step.id),
       row: row.get(step.id)!,

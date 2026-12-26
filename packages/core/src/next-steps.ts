@@ -1,4 +1,4 @@
-import { type Agent, mainTargetRange, mayProduce, promotionsOf, kindWord } from '@rucher/carnet';
+import { type Agent, agentTarget, mayProduce, promotionsOf, kindWord } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
 import {
@@ -19,8 +19,9 @@ import { runsAgents } from './agent-runtime.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
 export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
-  if (!target || mainTargetRange(target) !== undefined) return false;
-  const source = carnet.agents.get(session, target);
+  const named = agentTarget(target);
+  if (!named) return false;
+  const source = carnet.agents.get(session, named);
   return !!source && source.status !== 'test' && source.status !== 'closed';
 }
 

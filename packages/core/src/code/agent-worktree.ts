@@ -271,7 +271,7 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
     const worktree = createAgentWorktree(carnet, session, {
       ...input,
       baseCommit: input.base,
-      integrated: target === 'main',
+      integrated: input.integrated || target === 'main',
     });
     return {
       path: worktree.path,

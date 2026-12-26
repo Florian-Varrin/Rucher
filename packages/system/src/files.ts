@@ -75,8 +75,8 @@ export function readdirEntries(path: string): Dirent[] {
   return readdirSync(path, { withFileTypes: true });
 }
 
-export function writeFile(path: string, text: string): void {
-  writeFileSync(path, text);
+export function writeFile(path: string, content: string | Uint8Array): void {
+  writeFileSync(path, content);
 }
 
 export function rename(from: string, to: string): void {

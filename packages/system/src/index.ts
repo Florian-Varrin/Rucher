@@ -46,6 +46,7 @@ export {
   realDatabasePaths,
   reportPath,
   reportsDirectory,
+  reviewTargetDirectory,
   type RucherPaths,
   rucherPaths,
   type RunDirectoryOwner,

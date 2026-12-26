@@ -1,9 +1,11 @@
-import { type Agent, type PlanJobStep } from '@rucher/carnet';
+import { type Agent, type PlanJobStep, readsApplied } from '@rucher/carnet';
 import { type JobStepView, RucherError } from '@rucher/protocol';
 import { type AgentEffect, promotionMessage } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { resolvedConfig } from './config.ts';
-import { canCarryOn, type SchedulerHost } from './actions/plan-step.ts';
+import { canCarryOn, repoBusy, type SchedulerHost } from './actions/plan-step.ts';
+import { REVIEW_TARGETS } from './domains.ts';
+import type { PreparedTarget } from './review-target.ts';
 
 export type { SchedulerHost } from './actions/plan-step.ts';
 
@@ -164,14 +166,50 @@ export function startReadySteps(
         effects.push(...carnet.steps.start(session, job, step, host));
       } catch (error) {
         if (!(error instanceof RucherError)) log(`step ${step} of job ${job}: ${String(error)}`);
-        blockStep(carnet, session, job, step, reasonOf(error));
+        setStepAside(carnet, session, job, step, reasonOf(error));
       }
     }
   }
   return effects;
 }
 
-function blockStep(
+export interface WantedTarget {
+  job: number;
+  step: string;
+  // What it would be written from now.
+  stamp: string;
+  prepare: (signal: AbortSignal) => Promise<PreparedTarget>;
+}
+
+/** The ready steps that read the job or a range: what each reads is written before it starts. */
+export function wantedTargets(carnet: Carnet, session: string): WantedTarget[] {
+  if (repoBusy(carnet)) return [];
+  return sessionSchedules(carnet, session).flatMap(({ job, start }) => {
+    const frozen = carnet.steps.frozen(job);
+    return start.flatMap((id) => {
+      const { step } = frozen.find((one) => one.step.id === id)!;
+      if (!readsApplied(step)) return [];
+      const continued = frozen.find((one) => one.step.id === step.continue)?.agentId ?? undefined;
+      const read = { session, job, target: step.target!, repos: step.repos, reader: continued };
+      return [
+        {
+          job,
+          step: id,
+          stamp: REVIEW_TARGETS.stamp(carnet, read),
+          prepare: (signal) => REVIEW_TARGETS.prepare(carnet, read, signal),
+        },
+      ];
+    });
+  });
+}
+
+/** The jobs of a session with a review of the whole still to be written. */
+export function jobsReviewAhead(carnet: Carnet, session: string): number[] {
+  return carnet.steps.planJobs(session).filter((job) => carnet.steps.jobReviewAhead(session, job));
+}
+
+/** Sets a step aside with why, and says so. */
+export function setStepAside(
   carnet: Carnet,
   session: string,
   job: number,

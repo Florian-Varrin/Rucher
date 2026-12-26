@@ -187,6 +187,7 @@ defineExpose({ focus });
     >
       <h3>{{ current.title }}</h3>
       <p>{{ current.goal }}</p>
+      <p v-if="current.reads" class="muted" data-testid="graph-reads">Reads {{ current.reads }}</p>
       <p v-if="current.runTag" class="muted">{{ current.runTag }}</p>
       <p v-if="current.follows.length > 0" class="muted">
         Follows {{ current.follows.join(', ') }}

@@ -142,6 +142,7 @@
               "done": "The steps work together"
             }
           },
+          "reads": "the whole job",
           "wave": 3,
           "column": 3,
           "row": 0.5,

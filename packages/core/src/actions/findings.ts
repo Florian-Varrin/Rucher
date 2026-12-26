@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, kindWord, mainTargetRange } from '@rucher/carnet';
+import { type Agent, agentTarget, JOB_TARGET, kindWord } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
@@ -57,7 +57,8 @@ function sendBack(
   review: Agent,
   sent: readonly Finding[],
 ): AgentEffect[] {
-  const target = review.target ? carnet.agents.get(session, review.target) : undefined;
+  const named = agentTarget(review.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   if (!sent.length || !target || target.status === 'closed') return [];
   if (target.status !== 'running') {
     stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
@@ -84,11 +85,15 @@ export function decideAndClose(
   if (
     decisions.some((item) => item.decision === 'sent') &&
     agent.target &&
-    mainTargetRange(agent.target) !== undefined
+    !agentTarget(agent.target)
   ) {
+    const reviews = agent.target === JOB_TARGET ? 'the whole job' : 'main';
+    const fix = promotionsOf(agent, carnet.kinds()).length
+      ? 'promote, fix or ignore'
+      : 'fix or ignore';
     throw new RucherError(
       'INVALID_TARGET',
-      `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
+      `${name} reviews ${reviews}: there is no agent to send findings to; ${fix} them`,
     );
   }
   if (
@@ -105,7 +110,8 @@ export function decideAndClose(
     carnet.findings
       .list(session, name)
       .some((finding) => finding.decision === 'sent' && finding.deliveredAt === null);
-  const target = sends && agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  const named = agentTarget(agent.target);
+  const target = sends && named ? carnet.agents.get(session, named) : undefined;
   if (target && target.status !== 'closed') refuseOutsideCopy(copyRefusal(carnet, target));
   const findings = decisions.length
     ? carnet.findings.decide(session, name, decisions, override)

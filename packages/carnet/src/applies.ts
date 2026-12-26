@@ -130,6 +130,28 @@ export function applyAgentId(ctx: Ctx, id: number): number | undefined {
   return row && Number(row.agent_id);
 }
 
+/** Every apply of the agents of a job, in the order they reached the repos. */
+export function jobApplies(ctx: Ctx, session: string, job: number): ApplyEntry[] {
+  const rows = ctx.db
+    .prepare(
+      `${ENTRY} WHERE g.session = ? AND g.job = ?
+       ORDER BY a.stack_order IS NULL, a.stack_order, a.id`,
+    )
+    .all(session, job) as unknown as ApplyRow[];
+  return rows.map((row) => toEntry(ctx, row));
+}
+
+/** The jobs where a closed agent's work was committed or taken back. */
+export function settledApplyJobs(ctx: Ctx): { session: string; job: number }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT DISTINCT g.session, g.job FROM applies a JOIN agents g ON g.id = a.agent_id
+       WHERE g.status = 'closed' AND g.job IS NOT NULL AND a.state IN ('committed', 'unapplied')`,
+    )
+    .all() as unknown as { session: string; job: number }[];
+  return rows.map(({ session, job }) => ({ session, job: Number(job) }));
+}
+
 /** An agent's applies, oldest first. */
 export function agentApplies(ctx: Ctx, agentId: number): ApplyEntry[] {
   const rows = ctx.db

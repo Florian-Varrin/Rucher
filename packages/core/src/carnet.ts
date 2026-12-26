@@ -100,6 +100,9 @@ import {
 import { handedOn, type RunStart } from './workflow-steps.ts';
 import {
   agentApplies,
+  jobApplies,
+  settledApplyJobs,
+  JOB_TARGET,
   applyAgentId,
   applyLocks,
   applyProviderData,
@@ -571,6 +574,14 @@ export class Carnet {
     frozen: (job: number) => listFrozenSteps(this.ctx, job),
     planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
     held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
+    // Whether a step of the job has yet to read the whole of it.
+    jobReviewAhead: (session: string, job: number) =>
+      this.steps
+        .frozen(job)
+        .some(
+          ({ step, status }) =>
+            step.target === JOB_TARGET && (status === 'pending' || status === 'blocked'),
+        ),
     hold: (session: string, job: number, held: boolean) =>
       this.write(() => holdJob(this.ctx, session, job, held)),
     confirmed: (session: string, job: number) => confirmedSteps(this.ctx, session, job),
@@ -719,6 +730,8 @@ export class Carnet {
       this.write(() => settleRevert(this.ctx, ...args)),
     move: (...args: Rest<typeof moveApply>) => this.write(() => moveApply(this.ctx, ...args)),
     ofAgent: (agentId: number) => agentApplies(this.ctx, agentId),
+    ofJob: (session: string, job: number) => jobApplies(this.ctx, session, job),
+    settledJobs: () => settledApplyJobs(this.ctx),
     /**
      * Takes an applied entry off the stack once its revert is written, in one go: its agent has
      * changes to apply again, and the repos stay locked until what is kept there is dropped.

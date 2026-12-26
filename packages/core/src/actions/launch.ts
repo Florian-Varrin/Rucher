@@ -21,6 +21,7 @@ import {
   type AgentOrigin,
   agentAccess,
   agentMode,
+  agentTarget,
   deliverablesOf,
   keptLevel,
   KIND_REQUIRED,
@@ -29,6 +30,7 @@ import {
   type StartAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { reviewTargetRepos, reviewTargetText } from '../review-target.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
@@ -499,7 +501,8 @@ function stepHost({
 // Work on a plan approves it; reading it does not.
 function approveSources(carnet: Carnet, session: string, agent: Agent, host: StepRunHost): void {
   if (agentAccess(agent) !== 'isolated') return;
-  const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  const named = agentTarget(agent.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   const sources = (agent.attachments ?? []).flatMap((attachment) =>
     attachment.type === 'deliverable' && attachment.section === 'plan'
       ? (carnet.agents.byId(attachment.agent) ?? [])
@@ -687,8 +690,8 @@ export function promote(
           kind: definition!.name,
           definition,
           base: input.baseCommit,
-          repo: input.repo,
           deliver: input.deliver,
+          ...fromReviewed(carnet, current, input.repo),
         })
       : undefined;
   return withWorkspace(made, () => {
@@ -719,6 +722,15 @@ export function promote(
   });
 }
 
+// An agent that reviewed the job or a range goes on from what the checkout holds, in the repo it
+// read when there is only one.
+function fromReviewed(carnet: Carnet, current: Agent, repo: string | undefined) {
+  const workspace = carnet.workspace;
+  if (!workspace || reviewTargetText(workspace, current.id) === undefined) return { repo };
+  const read = reviewTargetRepos(workspace, current.id);
+  return { repo: repo ?? (read.length === 1 ? read[0] : undefined), integrated: true };
+}
+
 /** Whether a promotion gives the agent's whole plan to one agent that writes code. */
 export function givesPlanAway(current: Agent, definition: KindDefinition | undefined): boolean {
   return !!definition?.access.includes('isolated') && deliverablesOf(current).includes('plan');
@@ -736,7 +748,8 @@ export function reviewedSpace(
   if (!definition?.access.includes('isolated') || !mayProduce(current, 'findings')) {
     return undefined;
   }
-  const reviewed = carnet.agents.get(session, current.target);
+  const named = agentTarget(current.target);
+  const reviewed = named ? carnet.agents.get(session, named) : undefined;
   if (!reviewed?.isolatedSpace || reviewed.status === 'closed') return undefined;
   if (reviewed.status === 'running') {
     throw new RucherError(

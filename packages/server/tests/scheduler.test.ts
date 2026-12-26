@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -626,3 +626,107 @@ test('no accept choice is offered when no repo says where the next step would wo
   const item = (await s.pending()).find((entry) => entry.agent === 'alpha')!;
   expect(item.options.map((option) => option.id)).not.toContain('step:accept');
 }, 30_000);
+
+test('reviews of the job and of a range start once all is applied, and a promotion goes on from it', async () => {
+  const s = await boot(AUTO);
+  const repo = join(s.host.root, 'repos', 'shop-api');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo });
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  writeFileSync(join(repo, 'README.md'), 'shop, again\n');
+  git('commit', '-qam', 'second');
+  const loop = 'loop: { back: s1, exhausted: promote implement }';
+  await s.approve(
+    plan(
+      implement('s1', 'alpha'),
+      implement('s2', 'bravo'),
+      step('r1', 'whole', `kind: review, target: job, deps: [s1, s2], ${loop}`),
+      step('r2', 'ranged', "kind: review, target: 'main:HEAD~1..develop', deps: [s1, s2]"),
+    ),
+  );
+  await s.started('alpha');
+  await s.started('bravo');
+  s.change('alpha', 'a.txt');
+  s.change('bravo', 'b.txt');
+  await s.handIn('alpha');
+  await s.handIn('bravo');
+  await settle();
+  // A hand-in is not enough.
+  expect(s.steps()).toMatchObject({ r1: 'pending', r2: 'pending' });
+  await s.apply('alpha');
+  await s.apply('bravo');
+  const refs = () => String(git('for-each-ref', 'refs/rucher/apply')).split('\n').filter(Boolean);
+  const written = refs().length;
+  await s.started('ranged');
+  await settle();
+  // The review of the job reads every other step, so it waits for that one too.
+  expect(s.steps()).toMatchObject({ r1: 'pending' });
+  await s.handIn('ranged', { findings: [] });
+  // Committing closes the agents: what the review still to come reads is kept.
+  await s.client().request('apply.commit', { session: s.id, agents: ['alpha'], message: 'alpha' });
+  expect(refs()).toHaveLength(written);
+  await s.client().request('agent.close', { session: s.id, agent: 'ranged' });
+  await s.started('whole');
+  // Its diff is written: the committed apply's references go, the one still applied keeps its own.
+  await expect.poll(() => refs().length, { timeout: 5_000 }).toBeLessThan(written);
+  expect(refs().length).toBeGreaterThan(0);
+  const brief = (name: string) => s.runnersOf(name)[0]!.sent[0]!.text;
+  const patch = (name: string, file: string) =>
+    readFileSync(brief(name).match(new RegExp(`\\S+/targets/\\d+/${file}`))![0], 'utf8');
+  expect(brief('whole')).toContain('the whole job');
+  expect(patch('whole', 'shop-api.patch')).toContain('+a.txt');
+  expect(patch('whole', 'shop-api.patch')).toContain('+b.txt');
+  expect(patch('whole', 'shop-api.patch')).not.toContain('again');
+  expect(patch('ranged', 'range.patch')).toContain('+shop, again');
+  expect(patch('ranged', 'uncommitted.patch')).toContain('+a.txt');
+
+  const findings = [{ severity: 'blocking', text: 'never expires', location: 'a.txt:1' }];
+  await s.handIn('whole', { findings });
+  const decide = (decision: 'sent' | 'promoted') =>
+    s.client().request('findings.decide', {
+      session: s.id,
+      agent: 'whole',
+      decisions: [{ n: 1, decision }],
+    });
+  await expect(decide('sent')).rejects.toThrow(/reviews the whole job: there is no agent/);
+  await decide('promoted');
+  await s.client().request('agent.promote', { session: s.id, agent: 'whole', kind: 'implement' });
+  const reviewer = s.runnersOf('whole')[0]!.opts.agent!.id;
+  const worktree = () =>
+    s.host.harness.runners.findLast((runner) => runner.opts.agent?.id === reviewer)!.opts.cwd;
+  await expect
+    .poll(() => ['a.txt', 'b.txt'].every((file) => existsSync(join(worktree(), file))), {
+      timeout: 5_000,
+    })
+    .toBe(true);
+  expect(worktree()).toContain('worktrees');
+}, 60_000);
+
+test('a stop right after an apply leaves the review to start again, and the next start sweeps references', async () => {
+  const s = await boot(AUTO);
+  const repo = join(s.host.root, 'repos', 'shop-api');
+  const git = (...args: string[]) => String(execFileSync('git', args, { cwd: repo }));
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  await s.approve(
+    plan(implement('s1', 'alpha'), step('r1', 'whole', 'kind: review, target: job, deps: [s1]')),
+  );
+  await s.started('alpha');
+  s.change('alpha', 'a.txt');
+  await s.handIn('alpha');
+  await s.apply('alpha');
+  await s.restart();
+  await s.started('whole');
+  expect(s.runnersOf('whole')[0]!.sent[0]!.text).toContain('the whole job');
+
+  // As a server stopped before it could drop them.
+  const set = (status: string) => () =>
+    s.db((open) => open.prepare("UPDATE job_steps SET status = ? WHERE id = 'r1'").run(status));
+  const refs = () => git('for-each-ref', 'refs/rucher/apply');
+  set('blocked')();
+  await s.client().request('apply.commit', { session: s.id, agents: ['alpha'], message: 'alpha' });
+  expect(refs()).not.toBe('');
+  await s.restart(set('skipped'));
+  await expect.poll(refs, { timeout: 5_000 }).toBe('');
+}, 60_000);

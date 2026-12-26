@@ -9,6 +9,8 @@ export interface WorkspaceInput {
   definition?: KindDefinition | undefined;
   base?: string | undefined;
   repo?: string | undefined;
+  // Starts from what the checkout holds, committed or not.
+  integrated?: boolean | undefined;
   // What the launch says of how far the space goes.
   deliver?: DeliverInput | undefined;
 }

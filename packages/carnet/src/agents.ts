@@ -138,6 +138,21 @@ export function mainTargetRange(target: string): string | null | undefined {
   return match ? (match[1]?.trim() ?? null) : undefined;
 }
 
+/** The target of a plan step that reads everything its job integrated. */
+export const JOB_TARGET = 'job';
+
+/** The agent a target names, when it names one. */
+export function agentTarget(target: string | null | undefined): string | undefined {
+  if (!target || target === JOB_TARGET || mainTargetRange(target) !== undefined) return undefined;
+  return target;
+}
+
+/** A target that names no agent, in words. */
+export function targetWords(target: string): string | undefined {
+  if (target === JOB_TARGET) return 'the whole job';
+  return mainTargetRange(target) || undefined;
+}
+
 export type AgentContext = 'fork' | 'cold';
 
 export interface AgentStop {
@@ -235,6 +250,8 @@ export interface StartAgentInput {
   stepIndex?: number | undefined;
   // It loops with its target, whatever that agent's kind.
   onLoop?: boolean | undefined;
+  // Allows the target `job`, which only a plan step's caller can give it what to read for.
+  wholeJob?: boolean | undefined;
   job?: number | undefined;
   // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
@@ -637,8 +654,15 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
 // A loop step works with any open agent, whatever it hands in.
-function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
+function checkTarget(
+  ctx: Ctx,
+  session: string,
+  target: string,
+  anyAgent = false,
+  wholeJob = false,
+): string | null {
   if (mainTargetRange(target) !== undefined) return null;
+  if (wholeJob && target === JOB_TARGET) return null;
   const agent = getAgent(ctx, session, target);
   if (!agent || (!anyAgent && agentAccess(agent) !== 'isolated')) {
     return `Target "${target}" is no agent of this session working in an isolated space; use its name, or main[:<range>]`;
@@ -658,13 +682,14 @@ export function targetProblem(
   kindDef: Pick<KindDefinition, 'target'>,
   raw: string | undefined,
   anyAgent = false,
+  wholeJob = false,
 ): string | null {
   const target = raw?.trim() || null;
   if (kindDef.target === 'required' && !target) {
     return `A ${kind} agent needs a target: an agent with an isolated space, or main[:<range>]`;
   }
   if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
-  return target ? checkTarget(ctx, session, target, anyAgent) : null;
+  return target ? checkTarget(ctx, session, target, anyAgent, wholeJob) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -675,8 +700,9 @@ function targetFor(
   kindDef: KindDefinition,
   raw: string | undefined,
   anyAgent = false,
+  wholeJob = false,
 ): string | null {
-  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent);
+  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent, wholeJob);
   if (problem) throw new RucherError('INVALID_TARGET', problem);
   return raw?.trim() || null;
 }
@@ -758,7 +784,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       !!run?.workflow.steps[input.stepIndex]?.loop &&
       !!previous &&
       input.target?.trim() === previous.name);
-  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
+  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop, input.wholeJob);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.isolatedSpace), input.sandbox);
   const existing = getAgent(ctx, session, name);
@@ -1140,6 +1166,7 @@ export interface PromoteAgentInput {
   mission?: string | undefined;
   brief?: LaunchBrief | undefined;
   target?: string | undefined;
+  wholeJob?: boolean | undefined;
   kinds?: KindCatalog | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
@@ -1297,7 +1324,15 @@ export function promoteAgent(
   input: PromoteAgentInput,
 ): Agent {
   const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
-  const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
+  const nextTarget = targetFor(
+    ctx,
+    session,
+    target,
+    targetDef,
+    input.target,
+    false,
+    input.wholeJob,
+  );
   const data = toJsonColumn(providerData, input.providerData, 'provider_data');
   const held = stepOfAgent(ctx, agent.id);
   // The deliverable and the next move belonged to the previous contract.

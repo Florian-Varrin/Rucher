@@ -340,3 +340,14 @@ test('errors and warnings are marked on their step and read with it', async () =
     'Warning in s3 · run.effort: the model takes no effort',
   ]);
 });
+
+test('a step that reads no agent says what it reads and draws no way back', () => {
+  const steps = [
+    view({ id: 's1' }),
+    { ...view({ id: 'r1', column: 1, back: 's1' }), reads: 'the whole job', sendsBack: false },
+  ];
+  const graph = graphOf(steps);
+  expect(graph.loops).toEqual([]);
+  expect(node(graph.nodes, 'r1').reads).toBe('the whole job');
+  expect(node(graph.nodes, 'r1').label).toContain('reads the whole job');
+});

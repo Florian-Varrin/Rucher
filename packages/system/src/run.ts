@@ -9,6 +9,7 @@ export interface RunOptions {
   stdio?: StdioOptions | undefined;
   shell?: boolean | undefined;
   timeout?: number | undefined;
+  maxBuffer?: number | undefined;
 }
 
 export interface RunResult {
@@ -31,6 +32,7 @@ export function runCommand(
     stdio: options.stdio ?? 'pipe',
     shell: options.shell,
     timeout: options.timeout,
+    ...(options.maxBuffer ? { maxBuffer: options.maxBuffer } : {}),
     encoding: 'utf8',
   });
   return {

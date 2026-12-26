@@ -256,6 +256,10 @@ export const JobStepViewSchema = z.object({
       .optional(),
     brief: z.object({ ...briefShape, budget: z.object(budgetShape).optional() }),
   }),
+  // What a step that targets no agent reads, in words.
+  reads: z.string().optional(),
+  // False for a loop with no agent to send back to.
+  sendsBack: z.boolean().optional(),
   // From 1: the steps of one wave can run side by side.
   wave: z.number().int().positive(),
   // From 0: its place from left to right, after what it reads or waits for.

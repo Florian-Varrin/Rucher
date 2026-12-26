@@ -94,7 +94,7 @@ function gitEnv(env: NodeJS.ProcessEnv, index?: string): NodeJS.ProcessEnv {
 const settingArgs = (settings: readonly string[]) => settings.flatMap((setting) => ['-c', setting]);
 
 // `like` is any object name of the repo, which gives the length of the null one.
-function indexInfo(
+export function indexInfo(
   entries: readonly { path: string; entry: Entry | undefined }[],
   like: string,
 ): string {
@@ -108,22 +108,36 @@ function indexInfo(
     .join('');
 }
 
+/** Git as the apply reads and writes it, for a caller that cannot wait. */
+export function syncGit(repo: string, env: NodeJS.ProcessEnv, extra: readonly string[] = []) {
+  return (
+    args: readonly string[],
+    options: { input?: string; index?: string; accept?: readonly number[] } = {},
+  ): { status: number; stdout: string } => {
+    const result = runCommand('git', [...settingArgs([...SETTINGS, ...extra]), ...args], {
+      cwd: repo,
+      env: gitEnv(env, options.index),
+      input: options.input,
+      // A diff or a tree listing: the default cuts off at 1 MB.
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (result.status === 0 || options.accept?.includes(result.status!)) {
+      return { status: result.status!, stdout: result.stdout };
+    }
+    const reason = result.stderr.trim() || result.error?.message || `exit ${result.status}`;
+    throw new ApplyRefusal([`git ${args[0]} failed in ${repo}`, ...linesOf(reason)]);
+  };
+}
+
 /**
  * `Git.snapshot` for a caller that cannot wait, and HEAD itself when nothing differs from it.
  */
 export function integratedCommit(repo: string, env: NodeJS.ProcessEnv): string {
   const folder = temporaryFolder('rucher-index-');
   const index = join(folder, 'index');
-  const run = (args: readonly string[], input?: string, to = index) => {
-    const result = runCommand('git', [...settingArgs(SETTINGS), ...args], {
-      cwd: repo,
-      env: gitEnv(env, to || undefined),
-      input,
-    });
-    if (result.status === 0) return result.stdout;
-    const reason = result.stderr.trim() || result.error?.message || `exit ${result.status}`;
-    throw new ApplyRefusal([`git ${args[0]} failed in ${repo}`, ...linesOf(reason)]);
-  };
+  const git = syncGit(repo, env);
+  const run = (args: readonly string[], input?: string, to = index) =>
+    git(args, { ...(input === undefined ? {} : { input }), ...(to ? { index: to } : {}) }).stdout;
   const names = (args: readonly string[]) => run(args).split('\0').filter(Boolean);
   try {
     const where = ['rev-parse', '--path-format=absolute', '--git-path', 'index'];
@@ -182,6 +196,7 @@ export class Git {
   constructor(
     readonly path: string,
     private readonly env: NodeJS.ProcessEnv,
+    private readonly signal?: AbortSignal,
   ) {}
 
   async run(args: readonly string[], options: RunInput = {}) {
@@ -190,6 +205,7 @@ export class Git {
       cwd: this.path,
       env: gitEnv(this.env, options.index),
       input: options.input,
+      signal: this.signal,
     });
     if (result.status === 0 || options.accept?.includes(result.status!)) return result;
     const said = linesOf(result.stderr.toString('utf8'));

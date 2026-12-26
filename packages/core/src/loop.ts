@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, kindWord, mayProduce, type StepChain } from '@rucher/carnet';
+import { type Agent, agentTarget, kindWord, mayProduce, type StepChain } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -91,7 +91,8 @@ export function sendBackRound(
       `${name} has sent back its ${step.loop.rounds} rounds already`,
     );
   }
-  const target = looper.target ? carnet.agents.get(session, looper.target) : undefined;
+  const named = agentTarget(looper.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   if (!target || !canSendBack(carnet, session, looper.target)) {
     throw new RucherError(
       'INVALID_TARGET',

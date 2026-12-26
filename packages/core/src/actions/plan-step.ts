@@ -1,10 +1,17 @@
-import { type Agent, deliverablesOf, type PlanJobStep, type Session } from '@rucher/carnet';
+import {
+  type Agent,
+  deliverablesOf,
+  type PlanJobStep,
+  readsApplied,
+  type Session,
+} from '@rucher/carnet';
 import { chooseRun, type Harness, kindBases, type RunChoice } from '@rucher/config';
 import { type Effort, RucherError } from '@rucher/protocol';
 import { mkdir, notesDirectory, realPath, reportsDirectory } from '@rucher/system';
 import { type AgentEffect } from '../agent-runtime.ts';
 import type { Carnet } from '../carnet.ts';
-import { WORKSPACE_PROVIDER } from '../domains.ts';
+import type { PreparedTarget } from '../review-target.ts';
+import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from '../domains.ts';
 import { suggestAgentName } from '../launch-suggest.ts';
 import type { StepRunHost } from '../step-run.ts';
 import { handedOn, heldBy } from '../workflow-steps.ts';
@@ -13,6 +20,8 @@ import { promote, reviewedSpace, startInSpace } from './launch.ts';
 export interface SchedulerHost extends StepRunHost {
   // The only one the server runs.
   harness: string;
+  // What was written ahead for the steps that read the job or a range.
+  targets?: ((job: number, step: string) => PreparedTarget | undefined) | undefined;
 }
 
 const refuse = (message: string): never => {
@@ -33,9 +42,6 @@ function requireRunnable(
   { step, kindDef }: PlanJobStep,
   host: SchedulerHost,
 ): void {
-  if (step.target === 'job' || step.target?.startsWith('main:')) {
-    refuse(`target ${step.target} cannot start yet`);
-  }
   const harness = step.run?.harness;
   if (harness && harness !== host.harness) {
     refuse(`it was approved for ${harness}, and this server runs ${host.harness}`);
@@ -59,7 +65,7 @@ function requireRunnable(
 
 // The agent a step works on, or the one its loop sends back to.
 function targetOf(carnet: Carnet, job: number, { step }: PlanJobStep): Agent | undefined {
-  const id = step.target ?? step.loop?.back;
+  const id = readsApplied(step) ? undefined : (step.target ?? step.loop?.back);
   if (id === undefined) return undefined;
   const agent = agentOfStep(carnet, job, id);
   if (isOpen(agent)) return agent;
@@ -74,7 +80,7 @@ function repoOf({ step }: PlanJobStep): string | undefined {
   return step.repos?.[0];
 }
 
-function repoBusy(carnet: Carnet): boolean {
+export function repoBusy(carnet: Carnet): boolean {
   const repos = new Set(carnet.workspace?.repos.map((repo) => realPath(repo.path)));
   return carnet.applies.locks().some((lock) => repos.has(realPath(lock.repo)));
 }
@@ -194,9 +200,11 @@ function continued(
     efforts: host.efforts as ((model: string) => readonly string[]) | undefined,
     models: host.models,
     forkUnavailable: host.forkUnavailable,
+    ...(readsApplied(step) ? { target: step.target, wholeJob: true } : {}),
   });
   // An accepted step is settled: the promotion moves nothing of it.
   carnet.steps.bind(job, step.id, next.id);
+  host.targets?.(job, step.id)?.place(next.id);
   carnet.mainContext.enqueue(session, {
     kind: 'step.started',
     agentId: next.id,
@@ -222,7 +230,14 @@ export function startPlanStep(
   requireRunnable(carnet, main, frozen, host);
   const { step, kindDef, preset } = frozen;
   // A worktree made while the repo is being written would start from half of it.
-  if (WORKSPACE_PROVIDER.needed(kindDef) && repoBusy(carnet)) return [];
+  if ((WORKSPACE_PROVIDER.needed(kindDef) || readsApplied(step)) && repoBusy(carnet)) return [];
+  let prepared: PreparedTarget | undefined;
+  if (readsApplied(step)) {
+    // Written before this write, and again once the applies it was made from differ.
+    prepared = host.targets?.(job, id);
+    const now = REVIEW_TARGETS.stamp(carnet, { session, job, target: step.target! });
+    if (prepared?.stamp !== now) return [];
+  }
   if (step.continue !== undefined) {
     const effects = continued(carnet, session, frozen, host);
     if (effects) return effects;
@@ -245,8 +260,9 @@ export function startPlanStep(
     repo: () => repoOf(frozen),
     agent: {
       kind: step.kind!,
-      target: target?.name,
-      onLoop: !!step.loop,
+      target: readsApplied(step) ? step.target : target?.name,
+      onLoop: !!step.loop && !readsApplied(step),
+      wholeJob: true,
       task: step.title,
       job,
       harness: step.run?.harness as Harness | undefined,
@@ -260,6 +276,7 @@ export function startPlanStep(
   try {
     carnet.steps.bind(job, step.id, agent.id);
     carnet.events.log(session, { type: 'step_given', agent: agent.name, agentId: agent.id });
+    prepared?.place(agent.id);
     const before = target
       ? [target]
       : [...(step.deps ?? []), ...(step.continue ? [step.continue] : [])].flatMap(

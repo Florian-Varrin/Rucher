@@ -385,7 +385,10 @@ test('a bare client applies, commits and unblocks through the list and the reply
   const { host, client, id, running, handIn } = await bare();
   const list = async () => (await client.request('pending.list', { session: id })).items;
   const waiting = async (type: PendingItem['type']) => {
-    await expect.poll(async () => (await list()).some((item) => item.type === type)).toBe(true);
+    // Git runs in between.
+    await expect
+      .poll(async () => (await list()).some((item) => item.type === type), { timeout: 15_000 })
+      .toBe(true);
     return (await list()).find((item) => item.type === type)!;
   };
   const reply = (item: PendingItem, label: string) => {

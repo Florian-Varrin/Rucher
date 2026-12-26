@@ -42,6 +42,7 @@ import {
   laterContext,
   type LaunchSuggestInput,
   listWorkspaces,
+  REVIEW_TARGETS,
   loadWorkspace,
   messagedContext,
   modifiedContext,
@@ -1837,6 +1838,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     });
     // Before any client can ask for an apply.
     await applies.recover();
+    for (const workspace of listWorkspaces(env)) REVIEW_TARGETS.removeStaging(workspace);
+    // Not awaited: nothing waits for references to go.
+    void applies.sweepReviewRefs().catch((error: Error) => log.write(error.message));
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     store.workspace(null).agentLines.purge();
@@ -1884,6 +1888,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Not awaited: the ready steps ask for room together.
       run: (effects) => {
         for (const effect of effects) void carryOut([effect]);
+      },
+      reviewsWritten: (session, job) => {
+        void applies
+          ?.dropReviewRefs(session, job)
+          .catch((error: Error) => log.write(`apply refs of job ${job} kept: ${error.message}`));
       },
       log: (line) => log.write(line),
     });
@@ -2053,6 +2062,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pauser?.stop();
       room.stop();
       runners.shuttingDown();
+      await scheduler?.stop();
       await applies?.stop();
       await runners.closeAll();
       noteAlive(true);

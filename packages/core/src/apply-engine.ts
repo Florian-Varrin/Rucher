@@ -8,7 +8,7 @@ import type {
   ApplyFlag,
   ApplyRepo,
 } from '@rucher/protocol';
-import { type Agent, kindWord, type ProviderData } from '@rucher/carnet';
+import { type Agent, JOB_TARGET, kindWord, type ProviderData } from '@rucher/carnet';
 import type { AgentEffect } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
 import { resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
@@ -1096,7 +1096,10 @@ export class ApplyEngine {
     }
     // An agent still open keeps what was applied: its next apply starts from there.
     for (const agentId of latest.keys()) {
-      if (carnet.agents.byId(agentId)!.status !== 'closed') continue;
+      const { job, status, session: owner } = carnet.agents.byId(agentId)!;
+      // A review of the job still to come reads these commits.
+      if (status !== 'closed' || (job !== null && carnet.steps.jobReviewAhead(owner, job)))
+        continue;
       for (const { id, state } of carnet.applies.ofAgent(agentId)) {
         if (state === 'committed' || state === 'unapplied') {
           await this.discard(this.kept(carnet, id));
@@ -1243,6 +1246,38 @@ export class ApplyEngine {
         await this.recoverOne(id, locks);
       } catch (error) {
         this.options.log?.(`apply ${id} not recovered: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /**
+   * Drops the commits a review of the whole job kept alive, once none has yet to be written: those
+   * of closed agents, never of an apply still in the stack.
+   */
+  dropReviewRefs(session: string, job: number): Promise<void> {
+    return this.track(async () => {
+      const carnet = this.store.forSession(session);
+      if (carnet.steps.jobReviewAhead(session, job)) return;
+      for (const { id, state, repos } of carnet.applies.ofJob(session, job)) {
+        if (state !== 'committed' && state !== 'unapplied') continue;
+        if (carnet.agents.byId(carnet.applies.agentId(id)!)!.status !== 'closed') continue;
+        const targets = repos.map(({ repo }) => repo);
+        if (this.refusedFor(carnet, id, targets)) continue;
+        await this.discard(this.kept(carnet, id));
+      }
+    });
+  }
+
+  /** The same for every job that was to be reviewed whole, where a server stopped before it could. */
+  async sweepReviewRefs(): Promise<void> {
+    for (const { session, job } of this.carnet().applies.settledJobs()) {
+      if (this.stopping.signal.aborted) return;
+      try {
+        const steps = this.store.forSession(session).steps.frozen(job);
+        if (!steps.some(({ step }) => step.target === JOB_TARGET)) continue;
+        await this.dropReviewRefs(session, job);
+      } catch (error) {
+        this.options.log?.(`apply refs of job ${job} kept: ${(error as Error).message}`);
       }
     }
   }
