@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -412,17 +413,18 @@ test('a bare client applies, commits and unblocks through the list and the reply
   writeFileSync(join(worktree, 'cart.ts'), 'export {};\n');
   await handIn('ttl', IMPLEMENTED);
 
-  // Apply and commit are the session's to do, and each line says so.
+  // Apply and commit are the server's, with no turn of the session.
+  const repo = join(host.root, 'repos', 'shop-api');
+  execFileSync('git', ['config', 'user.name', 't'], { cwd: repo });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: repo });
   const applied = await reply(await waiting('apply'), 'Apply');
-  expect(applied.line).toMatchObject({ to: { type: 'session' }, sent: 'Apply ttl.' });
-  await client.request('chat.send', {
-    session: id,
-    target: { to: 'main' },
-    text: 'call agent_step {"name":"ttl","step":"applied"}',
-  });
+  expect(applied.line).toMatchObject({ to: { type: 'server' }, state: 'done' });
   const commit = await waiting('commit');
-  const committed = await reply(commit, commit.options.find((entry) => entry.turn)!.label);
-  expect(committed.line).toMatchObject({ to: { type: 'session' } });
+  const committed = await reply(commit, 'Commit');
+  expect(committed.line).toMatchObject({ text: expect.stringContaining('ttl: committed.') });
+  expect(
+    host.harness.runners.filter((runner) => !runner.opts.agent).flatMap((r) => r.sent),
+  ).toEqual([]);
 
   await launch('stuck', 'research');
   await handIn('stuck', '', {

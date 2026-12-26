@@ -199,7 +199,7 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 
 <!-- prompt:server-code start -->
 
-- Only the human applies, tests and commits. Do not commit or push unless asked.
+- Only the human applies (`agent_apply`), tests and commits. Don't commit or push unless asked.
 
 <!-- prompt:server-code end -->
 

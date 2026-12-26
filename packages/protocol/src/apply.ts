@@ -97,7 +97,7 @@ export const ApplyEnqueueResultSchema = z.object({ entries: z.array(ApplyEntrySc
 export const ApplyStatusParamsSchema = z.object({ session });
 export const ApplyStatusResultSchema = z.object({ repos: z.array(ApplyRepoSchema) });
 
-// Without `id`, the agent's latest entry of the stack.
+// Without `id`, every entry the agent has on the stack; the answer is the latest.
 export const ApplyUnapplyParamsSchema = z.object({ session, agent, id: id.optional() });
 export const ApplyUnapplyResultSchema = z.object({ entry: ApplyEntrySchema });
 
@@ -109,7 +109,11 @@ export const ApplyCommitParamsSchema = z.object({
   // The user committed them already: they only leave the stack.
   byHand: z.boolean().optional(),
 });
-export const ApplyCommitResultSchema = z.object({ entries: z.array(ApplyEntrySchema) });
+// `kept`: what of the agents was not closed or taken back, and why.
+export const ApplyCommitResultSchema = z.object({
+  entries: z.array(ApplyEntrySchema),
+  kept: z.array(z.string()).optional(),
+});
 
 // `feedback` goes to the agent with send-back. Without `id`, the agent's waiting entry; `id` reaches
 // the entry of a closed agent whose name is used again.

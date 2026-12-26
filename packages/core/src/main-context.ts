@@ -27,6 +27,7 @@ import {
   type LaunchedLine,
   type ModifiedLine,
   type PromotedLine,
+  type AppliedLine,
   type PlanEditedLine,
   type ProposalLine,
   type TriagedLine,
@@ -115,6 +116,10 @@ export function pausedContext(
 export function sensorContext(sensor: string, config: string): EnqueueMainContextInput {
   const data: SensorLine = { sensor, config };
   return { kind: 'machine.sensor', data };
+}
+
+export function applyContext(agentId: number, data: AppliedLine): EnqueueMainContextInput {
+  return { kind: 'apply.moved', agentId, data };
 }
 
 export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {

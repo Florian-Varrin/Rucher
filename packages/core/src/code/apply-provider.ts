@@ -1,4 +1,5 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
+import type { ApplyEntry } from '@rucher/protocol';
 import { exists, processStart, realPath } from '@rucher/system';
 import * as z from 'zod/v4';
 import {
@@ -25,6 +26,8 @@ const spaceSchema = z.object({
   versions: z.record(z.string(), z.string()).optional(),
   // Handed back files another agent's report says to leave as they are.
   asIs: z.array(z.string()).optional(),
+  // Applies whose work the base of a hand back already holds.
+  holds: z.array(z.number()).optional(),
 });
 type Space = z.infer<typeof spaceSchema>;
 
@@ -37,6 +40,7 @@ const agentSchema = z.looseObject({
   kept: z.array(z.string()).optional(),
   versions: z.record(z.string(), z.string()).optional(),
   asIs: z.array(z.string()).optional(),
+  holds: z.array(z.number()).optional(),
   spaces: z.array(spaceSchema).optional(),
 });
 
@@ -55,6 +59,11 @@ const dataSchema = z.looseObject({
   // Conflicted files that carry no marker, and those of them without the agent's version.
   unmarked: z.array(z.string()).optional(),
   unwritten: z.array(z.string()).optional(),
+  // The agent's applies this one was made on top of, and those on the stack then.
+  rests: z.array(z.number()).optional(),
+  stack: z.array(z.number()).optional(),
+  // The agent's applies taken back whose changes this one brings again.
+  brought: z.array(z.number()).optional(),
   // Files that came back as handed, with the ref of the earlier work holding the agent's version.
   untouched: z.record(z.string(), z.string()).optional(),
 });
@@ -268,6 +277,105 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     ],
   });
 
+  interface Start {
+    from: string;
+    rests: number[];
+    stack: number[];
+    brought: number[];
+    // Files of an apply taken back that could not be brought again.
+    missed: string[];
+  }
+
+  // Where the merge starts: once applied, what that apply took, so only what changed since comes.
+  async function mergeBase(
+    git: Git,
+    carnet: Carnet,
+    agent: Agent,
+    repo: string,
+    space: Space,
+    base: string,
+  ): Promise<Start> {
+    const applies = carnet.applies.ofAgent(agent.id);
+    let last: Data | undefined;
+    let lastId: number | undefined;
+    const stack: number[] = [];
+    for (const { id, state } of applies) {
+      if (state !== 'applied' && state !== 'committed') continue;
+      stack.push(id);
+      const data = dataSchema.safeParse(carnet.applies.providerData(id, repo)).data;
+      // Another base: its space was handed the repo's state since.
+      if (data?.work && data.base === base && data.space === space.path) {
+        last = data;
+        lastId = id;
+      }
+    }
+    const usable = last && (await exist(git, last.work!)) ? last : undefined;
+    const rests = usable ? [...(usable.rests ?? []), lastId!] : (space.holds ?? []);
+    let from = usable?.work ?? base;
+    if (usable?.unwritten?.length) {
+      // What it left out is still to be applied.
+      const before = await git.entries(base, usable.unwritten);
+      const tree = await git.treeWith(
+        from,
+        usable.unwritten.map((path) => ({ path, entry: before.get(path) })),
+      );
+      from = await git.commit(tree, base);
+    }
+    const taken = applies.filter(({ id, state }) => state === 'unapplied' && rests.includes(id));
+    return { stack, ...(await withoutTaken(git, carnet, repo, from, rests, taken)) };
+  }
+
+  // Leaves out of `from` what was taken back since, which the merge then brings again.
+  async function withoutTaken(
+    git: Git,
+    carnet: Carnet,
+    repo: string,
+    start: string,
+    rests: readonly number[],
+    taken: readonly ApplyEntry[],
+  ): Promise<Omit<Start, 'stack'>> {
+    let from = start;
+    const missed = new Set<string>();
+    const kept = new Set(rests);
+    const brought = new Set<number>();
+    for (const { id, repos } of taken.toReversed()) {
+      const raw = carnet.applies.providerData(id, repo);
+      if (!raw) {
+        kept.delete(id);
+        continue;
+      }
+      const data = dataSchema.parse(raw);
+      if (!(await exist(git, data.before)) || !(await exist(git, data.after))) {
+        for (const path of repos.find((one) => one.repo === repo)!.files) missed.add(path);
+        continue;
+      }
+      const changes = await git.changes(data.before, data.after);
+      const paths = changes.map((change) => change.path);
+      const merged = await git.merge(data.after, from, data.before);
+      const there = await git.entries(from, paths);
+      const left = await git.entries(merged.tree, paths);
+      const failed = new Set(merged.conflict?.files);
+      const stuck = changes.filter(
+        ({ path, from: old }) =>
+          failed.has(path) ||
+          (same(there.get(path), left.get(path)) && !same(there.get(path), old)),
+      );
+      const tree = await git.treeWith(
+        from,
+        paths
+          .filter((path) => !stuck.some((change) => change.path === path))
+          .map((path) => ({ path, entry: left.get(path) })),
+      );
+      from = await git.commit(tree, start);
+      if (stuck.length) for (const { path } of stuck) missed.add(path);
+      else {
+        kept.delete(id);
+        for (const each of [id, ...(data.brought ?? [])]) brought.add(each);
+      }
+    }
+    return { from, rests: [...kept], brought: [...brought], missed: [...missed] };
+  }
+
   return {
     async planCommit(repo, steps) {
       const git = open(repo);
@@ -445,13 +553,18 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       const before = await git.snapshot();
       const worktree = open(space.path);
       const work = await worktree.snapshot();
-      const merged = await git.merge(base, before, work);
+      const start = await mergeBase(git, carnet, agent, repo, space, base);
+      const { from, rests, stack, brought, missed } = start;
+      const merged = await git.merge(from, before, work);
       const branch =
         space.branch ?? ((await worktree.text(['branch', '--show-current'])) || undefined);
       const data: Data = {
         before,
         after: await git.commit(merged.tree, before),
         work,
+        rests,
+        stack,
+        brought,
         workTree: await worktree.text(['rev-parse', `${work}^{tree}`]),
         base,
         space: space.path,
@@ -500,23 +613,32 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
           );
         }
       }
-      return { ...(await prepared(git, data, conflict)), unwritten };
+      return {
+        ...(await prepared(git, data, conflict)),
+        unwritten: [...new Set([...unwritten, ...missed])],
+      };
     },
 
-    async prepareRevert(repo, raw, tag) {
+    async prepareRevert(repo, steps, tag) {
       const git = open(repo);
-      const data = dataSchema.parse(raw);
+      const applied = steps.map((raw) => dataSchema.parse(raw));
       await git.unmerged();
       await git.unfinished();
-      const now = await current(git, await git.changes(data.before, data.after));
-      // Three ways, so that what changed since the write stays.
-      const merged = await git.merge(data.after, now, data.before);
-      const reverted: Data = {
-        before: now,
-        after: await git.commit(merged.tree, now),
-        refs: `refs/rucher/apply/${tag}`,
-      };
-      return prepared(git, reverted, merged.conflict);
+      const changes = [];
+      for (const data of applied) changes.push(...(await git.changes(data.before, data.after)));
+      const now = await current(git, changes);
+      let after = now;
+      for (const data of applied) {
+        // Three ways, so that what changed since the write stays.
+        const merged = await git.merge(data.after, after, data.before);
+        after = await git.commit(merged.tree, after);
+        if (merged.conflict) {
+          const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+          return prepared(git, reverted, merged.conflict);
+        }
+      }
+      const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+      return prepared(git, reverted, undefined);
     },
 
     async moved(repo, raw) {
@@ -656,6 +778,7 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       const unmarked = await git.entries(data.after, data.unmarked ?? []);
       const handed = {
         baseCommit: data.before,
+        holds: [...new Set([...(data.rests ?? []), ...(data.stack ?? [])])],
         markers: [...new Set([...(space.markers ?? []), data.before, data.work])],
         unmarked: {
           ...space.unmarked,

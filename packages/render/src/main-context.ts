@@ -61,6 +61,13 @@ export interface SensorLine {
   config: string;
 }
 
+export interface AppliedLine {
+  name: string;
+  state: 'applied' | 'blocked' | 'committed' | 'unapplied' | 'cancelled' | 'sent-back' | 'queued';
+  // What stopped a blocked one.
+  causes?: string | undefined;
+}
+
 export interface PlanEditedLine {
   name: string;
   version: number;
@@ -174,6 +181,22 @@ function answered(data: AnsweredLine, actor: string | null): Fragment {
   return { line: parts.join(' · '), waits: false };
 }
 
+const APPLIED = {
+  applied: 'applied, to test',
+  committed: 'committed',
+  unapplied: 'apply taken back',
+  cancelled: 'apply cancelled',
+  'sent-back': 'apply sent back to it',
+  queued: 'apply queued again',
+} as const;
+
+function applied(data: AppliedLine, actor: string | null): Fragment {
+  if (data.state === 'blocked') {
+    return { line: `apply blocked${data.causes ? `: ${data.causes}` : ''}`, waits: true };
+  }
+  return { line: `${APPLIED[data.state]}${by(actor)}`, waits: false };
+}
+
 function triaged(data: TriagedLine, actor: string | null): Fragment {
   if (data.outcome === 'pending') {
     return {
@@ -246,6 +269,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `messaged${by(actor)} · ${short(data.text, TEXT_LIMIT)}`,
     waits: false,
   }),
+  'apply.moved': applied,
   'plan.edited': (data: PlanEditedLine, actor) => ({
     line: `plan edited${by(actor)} · version ${data.version}`,
   }),

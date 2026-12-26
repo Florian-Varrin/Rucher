@@ -8,7 +8,7 @@ import type {
   ApplyFlag,
   ApplyRepo,
 } from '@rucher/protocol';
-import { type Agent, deliverOf, type ProviderData, skipsApply, kindWord } from '@rucher/carnet';
+import { type Agent, kindWord, type ProviderData } from '@rucher/carnet';
 import type { AgentEffect } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
 import { resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
@@ -17,9 +17,13 @@ import { create } from './actions/launch.ts';
 import {
   applyChoices,
   applyHeld,
+  appliesToMain,
   requireApplicable,
   resolverName,
   resolverOf,
+  waitingApply,
+  filesLeftOut,
+  madeOnTopOf,
 } from './apply-choices.ts';
 import {
   type ApplyProvider,
@@ -29,6 +33,7 @@ import {
   type RunningProcess,
 } from './apply-provider.ts';
 import type { Carnet } from './carnet.ts';
+import { runStepOf } from './workflow-steps.ts';
 import { resolvedConfig } from './config.ts';
 import { applyProvider, WORKSPACE_PROVIDER } from './domains.ts';
 import { pullRequestText, readReport } from './report.ts';
@@ -45,6 +50,8 @@ export interface ApplyEngineOptions {
   blocked?:
     | ((session: string, agent: string, id: number, blocked: ApplyBlock[]) => void)
     | undefined;
+  // An apply reached the repo, waits for a choice, or was given up.
+  settled?: ((entry: ApplyEntry) => void) | undefined;
   // Whether the agent's conversation can take its work up again.
   resumable?: ((agent: Agent) => boolean) | undefined;
 }
@@ -128,6 +135,14 @@ const block = (
   files: string[] = [],
 ): ApplyBlock => ({ repo, cause, files, lines });
 
+// Still at work, with a review loop after it that nothing holds it for yet.
+function reviewToCome(carnet: Carnet, agent: Agent): boolean {
+  const status = agent.pendingStatus ?? agent.status;
+  if (!['running', 'blocked', 'answer', 'discussing'].includes(status)) return false;
+  const at = runStepOf(carnet, agent);
+  return !!at?.current && !!at.run.workflow.steps[at.index + 1]?.loop;
+}
+
 const messageLines = (error: unknown) =>
   error instanceof ApplyRefusal ? error.lines : [(error as Error).message];
 
@@ -166,24 +181,45 @@ export class ApplyEngine {
   async enqueue(session: string, names: readonly string[]): Promise<ApplyEntry[]> {
     const carnet = this.store.forSession(session);
     const agents = [];
-    for (const name of names) {
-      const agent = carnet.agents.require(session, name);
-      const target = deliverOf(agent)?.target ?? 'main';
-      if (!agent.isolatedSpace || skipsApply(agent) || target !== 'main') {
-        throw new RucherError(
-          'APPLY_STATE',
-          `${name} has nothing that goes into the main checkout`,
-        );
-      }
-      refuseOutsideCopy(copyRefusal(carnet, agent));
-      requireApplicable(carnet, session, agent);
-      const repos = await this.reposOf(carnet, agent);
-      refuseOutsideCopy(this.outside(carnet, agent, repos));
-      agents.push({ agentId: agent.id, repos });
-    }
+    for (const name of names) agents.push(await this.queueable(carnet, session, name));
     const entries = carnet.applies.enqueue(agents);
     for (const entry of entries) this.tell(carnet, entry);
     return entries;
+  }
+
+  /** Why each agent that cannot be queued is refused. */
+  async refusals(session: string, names: readonly string[]): Promise<Map<string, string>> {
+    const carnet = this.store.forSession(session);
+    const refused = new Map<string, string>();
+    for (const name of names) {
+      try {
+        const { agentId } = await this.queueable(carnet, session, name);
+        const waiting = waitingApply(carnet, agentId);
+        const agent = carnet.agents.byId(agentId)!;
+        if (waiting) refused.set(name, `its apply is already ${waiting.state}`);
+        else if (reviewToCome(carnet, agent)) {
+          refused.set(name, 'its review comes first: apply it once it has handed in');
+        } else if (agent.status === 'test') {
+          refused.set(name, 'it is applied already: test it, then commit');
+        }
+      } catch (error) {
+        if (!(error instanceof RucherError)) throw error;
+        refused.set(name, error.message);
+      }
+    }
+    return refused;
+  }
+
+  private async queueable(carnet: Carnet, session: string, name: string) {
+    const agent = carnet.agents.require(session, name);
+    if (!appliesToMain(agent)) {
+      throw new RucherError('APPLY_STATE', `${name} has nothing that goes into the main checkout`);
+    }
+    refuseOutsideCopy(copyRefusal(carnet, agent));
+    requireApplicable(carnet, session, agent);
+    const repos = await this.reposOf(carnet, agent);
+    refuseOutsideCopy(this.outside(carnet, agent, repos));
+    return { agentId: agent.id, repos };
   }
 
   /** The next apply that can go, or nothing to do. */
@@ -226,6 +262,7 @@ export class ApplyEngine {
     if (done.state === 'blocked') {
       this.options.blocked?.(done.session, done.agent, done.id, done.blocked!);
     }
+    if (done.state === 'applied' || done.state === 'blocked') this.options.settled?.(done);
     return done;
   }
 
@@ -361,6 +398,7 @@ export class ApplyEngine {
     if (afterCheck && (await this.stillThere(kept))) {
       carnet.applies.move(id, 'applied', { flags: ['check-failed'] });
       await this.settleApplied(carnet, entry);
+      this.options.settled?.(carnet.applies.get(id)!);
       return;
     }
     if (!this.handedIn(carnet, id)) {
@@ -394,11 +432,53 @@ export class ApplyEngine {
     message: string,
   ): Promise<AgentEffect[]> {
     const resolver = resolverOf(carnet, session, agent);
-    if (resolver) return modify(carnet, session, resolver.name, message).effects;
+    if (resolver) return this.owe(carnet, id, modify(carnet, session, resolver.name, message));
     if (this.options.resumable?.(agent) ?? !!agent.harnessRef) {
-      return modify(carnet, session, agent.name, message).effects;
+      return this.owe(carnet, id, modify(carnet, session, agent.name, message));
     }
     return this.startResolver(carnet, session, agent, id, message);
+  }
+
+  // Kept with the apply until carried out: a server that stops in between would lose them.
+  private owe(carnet: Carnet, id: number, { effects }: { effects: AgentEffect[] }): AgentEffect[] {
+    this.keepOwed(carnet, id, effects);
+    return effects;
+  }
+
+  private keepOwed(carnet: Carnet, id: number, owed: AgentEffect[] | undefined): void {
+    const [first] = this.kept(carnet, id);
+    if (first) {
+      carnet.applies.record(id, first.repo, { providerData: { ...first.data, owed } });
+    }
+  }
+
+  private owedBy(carnet: Carnet, id: number): AgentEffect[] {
+    return this.kept(carnet, id).flatMap(({ data }) => (data.owed ?? []) as AgentEffect[]);
+  }
+
+  /** What the applies sent back still call for: a server that stopped never carried it out. */
+  owed(): AgentEffect[] {
+    return this.carnet()
+      .applies.sentBack()
+      .flatMap(({ id }) => this.owedBy(this.carnetOf(id), id))
+      .filter((effect) => {
+        const agent = 'agent' in effect ? this.carnet().agents.byId(effect.agent) : undefined;
+        if (!agent || agent.status === 'closed') return false;
+        // A runner records its conversation before the first message: with one, it was launched.
+        return effect.type !== 'launch' || !agent.harnessRef;
+      });
+  }
+
+  /** Forgets the effects carried out. */
+  delivered(effects: readonly AgentEffect[]): void {
+    if (!effects.length) return;
+    const done = new Set(effects.map((effect) => JSON.stringify(effect)));
+    for (const { id } of this.carnet().applies.sentBack()) {
+      const carnet = this.carnetOf(id);
+      const owed = this.owedBy(carnet, id);
+      const left = owed.filter((effect) => !done.has(JSON.stringify(effect)));
+      if (left.length < owed.length) this.keepOwed(carnet, id, left.length ? left : undefined);
+    }
   }
 
   private startResolver(
@@ -430,7 +510,7 @@ export class ApplyEngine {
       note: resolvingNote(name),
       blockedOn: name,
     });
-    return created.effects;
+    return this.owe(carnet, id, created);
   }
 
   // Closes the agent that resolved, or was to resolve, another's apply.
@@ -512,6 +592,7 @@ export class ApplyEngine {
       carnet.applies.move(id, 'cancelled');
       await this.release(id);
       this.tell(carnet, carnet.applies.get(id)!);
+      this.options.settled?.(carnet.applies.get(id)!);
       return this.dismiss(carnet, session, agent, 'nothing is left to apply');
     }
     if (resolver) {
@@ -541,24 +622,31 @@ export class ApplyEngine {
   }
 
   /**
-   * Takes one entry of the agent off the stack, its latest without `id`: its changes leave the
+   * Takes the agent's entries off the stack, only that one with `id`: their changes leave the
    * repos, the other entries' stay. All of it or nothing.
    */
   unapply(session: string, agent: string, id?: number): Promise<UnapplyResult> {
     return this.track(async () => {
       const carnet = this.store.forSession(session);
-      const target = this.stackOf(carnet, session)
+      const own = this.stackOf(carnet, session)
         .flatMap(({ entries }) => entries)
-        .filter((entry) => entry.agent === agent && (id === undefined || entry.id === id))
-        .sort((a, b) => a.id - b.id)
-        .at(-1);
-      if (!target) {
+        .filter((entry) => entry.agent === agent);
+      const found = own.filter((entry) => id === undefined || entry.id === id);
+      // What a later apply wrote does not bring the earlier one's work again.
+      if (found.length && id !== undefined && own.some((entry) => entry.id > id)) {
+        throw new RucherError(
+          'APPLY_STATE',
+          `A later apply of ${agent} is still applied: take back that one first, or all of its work`,
+        );
+      }
+      const [target, ...older] = [...new Set(found.map((entry) => entry.id))].sort((a, b) => b - a);
+      if (target === undefined) {
         throw new RucherError('APPLY_STATE', `${agent} has no such apply to take back`);
       }
-      const result = await this.revertAlone(target.id, true);
+      const result = await this.revertAlone(target, true, older);
       if (!result.done) return result;
-      const entry = carnet.applies.get(target.id)!;
-      this.tell(carnet, entry);
+      const entry = carnet.applies.get(target)!;
+      for (const taken of [target, ...older]) this.tell(carnet, carnet.applies.get(taken)!);
       return { done: true, entry };
     });
   }
@@ -580,29 +668,44 @@ export class ApplyEngine {
     });
   }
 
-  private async revertAlone(id: number, unapply: boolean): Promise<RevertResult> {
+  private async revertAlone(
+    id: number,
+    unapply: boolean,
+    older: readonly number[] = [],
+  ): Promise<RevertResult> {
     if (this.reverting.has(id)) return { done: false, busy: true };
     this.reverting.add(id);
     try {
-      return await this.revertOne(id, unapply);
+      return await this.revertOne(id, unapply, older);
     } finally {
       this.reverting.delete(id);
     }
   }
 
-  private async revertOne(id: number, unapply: boolean): Promise<RevertResult> {
+  // `older`: entries an unapply takes back with `id`, newest first.
+  private async revertOne(
+    id: number,
+    unapply: boolean,
+    older: readonly number[],
+  ): Promise<RevertResult> {
     const carnet = this.carnetOf(id);
-    const kept = this.kept(carnet, id);
-    const holders = kept.map(({ repo }) => repo);
+    const kept = [id, ...older].flatMap((each) => this.kept(carnet, each));
+    const holders = [...new Set(kept.map(({ repo }) => repo))];
+    const own = new Set(this.kept(carnet, id).map(({ repo }) => repo));
     const refused = this.refusedFor(carnet, id, holders);
     if (refused) {
       return { done: false, blocked: holders.map((repo) => block(repo, 'target', [refused])) };
     }
-    const written = kept.filter(({ data }) => data.written);
+    const written = holders.flatMap((repo) => {
+      const steps = kept.flatMap((one) =>
+        one.repo === repo && one.data.written ? [one.data] : [],
+      );
+      return steps.length ? [{ repo, data: steps[0]!, steps }] : [];
+    });
     if (!written.length) {
       if (unapply) {
-        carnet.applies.unapplied(id, []);
-        await this.discard(kept);
+        carnet.applies.unapplied(id, [], older);
+        await this.discardTaken(carnet, [id, ...older]);
       }
       return { done: true };
     }
@@ -625,9 +728,9 @@ export class ApplyEngine {
     let held = stuck.length > 0;
     try {
       const blocked: ApplyBlock[] = [];
-      for (const { repo, data } of written) {
+      for (const { repo, steps } of written) {
         try {
-          const part = await this.provider.prepareRevert(repo, data, `${tag}-undo`);
+          const part = await this.provider.prepareRevert(repo, steps, `${tag}-undo`);
           parts.push({ repo, ...part });
           const conflict = part.conflict;
           if (conflict) blocked.push(block(repo, 'conflict', conflict.lines, conflict.files));
@@ -648,14 +751,16 @@ export class ApplyEngine {
         held ||= failure.left.length > 0;
         return { done: false, blocked: failure.blocked };
       }
-      const settled = written.map(({ repo, data }) => ({
-        repo,
-        providerData: { ...data, written: false },
-        revert: parts.find((part) => part.repo === repo)!.data,
-      }));
+      const settled = written
+        .filter(({ repo }) => own.has(repo))
+        .map(({ repo, data }) => ({
+          repo,
+          providerData: { ...data, written: false },
+          revert: parts.find((part) => part.repo === repo)!.data,
+        }));
       if (unapply) {
-        carnet.applies.unapplied(id, settled);
-        await this.discard(kept);
+        carnet.applies.unapplied(id, settled, older);
+        await this.discardTaken(carnet, [id, ...older]);
       } else carnet.applies.settleRevert(id, settled);
       held = false;
       return { done: true };
@@ -800,11 +905,14 @@ export class ApplyEngine {
     // A commit whose end could not be done is finished first.
     await this.recoverCommits(true);
     const wanted = input.agents && new Set(input.agents);
+    // A dropped agent's work is committed only when named.
+    const taken = (entry: ApplyEntry) => {
+      if (wanted) return wanted.has(entry.agent);
+      const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+      return input.byHand === true || agent.status !== 'closed';
+    };
     const stacks = this.stackOf(carnet, session)
-      .map(({ repo, entries }) => ({
-        repo,
-        entries: entries.filter((entry) => !wanted || wanted.has(entry.agent)),
-      }))
+      .map(({ repo, entries }) => ({ repo, entries: entries.filter(taken) }))
       .filter(({ entries }) => entries.length);
     const chosen = new Map<number, ApplyEntry>();
     for (const { entries } of stacks) for (const entry of entries) chosen.set(entry.id, entry);
@@ -969,7 +1077,15 @@ export class ApplyEngine {
         kept.push(`${last.agent}: kept open, ${(error as Error).message}`);
       }
     }
-    for (const id of ids) await this.discard(this.kept(carnet, id));
+    // An agent still open keeps what was applied: its next apply starts from there.
+    for (const agentId of latest.keys()) {
+      if (carnet.agents.byId(agentId)!.status !== 'closed') continue;
+      for (const { id, state } of carnet.applies.ofAgent(agentId)) {
+        if (state === 'committed' || state === 'unapplied') {
+          await this.discard(this.kept(carnet, id));
+        }
+      }
+    }
     // Locks that stay have the next commit or start finish the job.
     if (synced) carnet.applies.release([...plans.keys()]);
     return { done: true, entries, kept, effects };
@@ -989,6 +1105,10 @@ export class ApplyEngine {
     }
     const agent = carnet.agents.byId(agentId)!;
     const open = agent.status !== 'closed';
+    const lost = filesLeftOut(carnet, agentId);
+    if (lost.length) {
+      return `kept, as work taken back is in neither the commit nor the checkout: ${lost.join(', ')}`;
+    }
     if (open && (agent.status !== 'test' || agent.pendingStatus)) {
       return `kept, as it is ${agent.pendingStatus ?? agent.status}`;
     }
@@ -1152,6 +1272,13 @@ export class ApplyEngine {
       const data = carnet.applies.providerData(id, repo);
       return data ? [{ repo, data }] : [];
     });
+  }
+
+  // What the agent's work was made on top of is kept: its next apply may have to bring it again.
+  private async discardTaken(carnet: Carnet, ids: readonly number[]): Promise<void> {
+    const agent = carnet.agents.byId(carnet.applies.agentId(ids[0]!)!)!;
+    const under = agent.status === 'closed' ? new Set<number>() : madeOnTopOf(carnet, agent);
+    for (const id of ids) if (!under.has(id)) await this.discard(this.kept(carnet, id));
   }
 
   private async discard(parts: readonly { repo: string; data: ProviderData }[]): Promise<void> {
@@ -1416,7 +1543,8 @@ export class ApplyEngine {
     // An unapply already settled, with what it kept left to drop.
     if (writing.some((lock) => lock.providerData!.phase === 'done')) {
       const reverted = writing.map(({ repo, providerData }) => ({ repo, data: providerData! }));
-      await this.discard([...this.kept(carnet, id), ...reverted]);
+      await this.discardTaken(carnet, [id]);
+      await this.discard(reverted);
       carnet.applies.release(repos);
       return;
     }
@@ -1431,6 +1559,7 @@ export class ApplyEngine {
           block(repo, 'check', ['The server stopped before apply.check ended']),
         ),
       });
+      this.options.settled?.(carnet.applies.get(id)!);
       return;
     }
     const writes = writing.map(({ repo, providerData }) => ({
@@ -1460,5 +1589,6 @@ export class ApplyEngine {
       if (!blocked.some((one) => one.repo === repo)) blocked[0]!.lines.push(...lines);
     }
     carnet.applies.move(id, 'blocked', { blocked });
+    this.options.settled?.(carnet.applies.get(id)!);
   }
 }

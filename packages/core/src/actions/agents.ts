@@ -359,6 +359,8 @@ export interface StepResult {
   released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
+  // Dropped with changes still applied.
+  applied?: boolean | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
   // Later after an agent: the one it waits on.
@@ -432,6 +434,10 @@ function stepEffects(
       ? [ENVIRONMENT_FIXED_MESSAGE, input.note].filter(Boolean).join('\n\n')
       : (looping ?? input.note ?? GO_ON_MESSAGE);
   return [{ type: 'wake', agent: agent.id, message }];
+}
+
+export function stillApplied(carnet: Carnet, agentId: number): boolean {
+  return carnet.applies.ofAgent(agentId).some((entry) => entry.state === 'applied');
 }
 
 /** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
@@ -521,6 +527,10 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     case 'committed': {
       if (!commit) throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
+      // Committed by hand: what the server applied leaves its stack.
+      for (const entry of carnet.applies.ofAgent(agent.id)) {
+        if (entry.state === 'applied') carnet.applies.move(entry.id, 'committed');
+      }
       const deliver = deliverOf(agent);
       if (deliver?.level === 'pr' && deliver.target === 'own') {
         const updated = carnet.agents.update(session, name, {
@@ -557,7 +567,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     case 'dropped': {
       const closed = carnet.agents.drop(session, name, note);
       clearTableOf(carnet, session, name);
-      return result(closed);
+      return result(closed, { applied: stillApplied(carnet, agent.id) });
     }
     default: {
       const next =

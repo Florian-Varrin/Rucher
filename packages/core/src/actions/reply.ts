@@ -36,6 +36,7 @@ import {
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
+import type { ServerGesture } from './next.ts';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -87,6 +88,8 @@ export interface ReplyOutcome {
   toThread?: { id: number; text: string } | undefined;
   // A choice on a blocked apply, which only the process that applies can carry out.
   apply?: ResolveInput | undefined;
+  // An apply or a commit of an agent, which the server carries out itself.
+  server?: (ServerGesture & { agent: string }) | undefined;
   permission?:
     | {
         id: string;
@@ -117,6 +120,7 @@ interface Done {
   toThread?: ReplyOutcome['toThread'];
   permission?: ReplyOutcome['permission'];
   apply?: ReplyOutcome['apply'];
+  server?: ReplyOutcome['server'];
 }
 
 interface Call {
@@ -510,6 +514,18 @@ function agentReply(call: Call): Done {
     mission: input.fields?.mission,
   };
   const result = carnet.agents.next(session, name, given, input.fields?.text ?? text, host);
+  if (result.server) {
+    return {
+      line: {
+        to: toServer,
+        agent,
+        text: replyText(chosen.label, name),
+        sent: null,
+        open: true,
+      },
+      server: { agent: name, ...result.server },
+    };
+  }
   if (result.open === 'promote') throw new RucherError('INVALID_INPUT', result.done);
   const sent = result.toMain
     ? result.toMain
@@ -644,6 +660,7 @@ export function reply(
     toThread: done.toThread,
     permission: done.permission,
     apply: done.apply,
+    server: done.server,
   };
 }
 
@@ -757,4 +774,13 @@ export function passedOn(
     return { sent, question: questions.find((entry) => entry.n === n)?.text };
   });
   return { line: newest.id, replies };
+}
+
+/** The line of an apply or a commit, once the server took it. */
+export function settleServerReply(
+  carnet: Carnet,
+  line: StoredReplyLine,
+  text: string,
+): StoredReplyLine {
+  return carnet.replies.update(line.id, { text, state: 'done' }) ?? line;
 }

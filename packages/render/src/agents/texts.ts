@@ -309,6 +309,8 @@ export interface StepTextInput {
   released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
+  // Dropped with changes still applied.
+  applied?: boolean | undefined;
   untriaged: readonly string[];
   // Put off until this agent has handed in or closed.
   laterAfter?: string | undefined;
@@ -320,6 +322,12 @@ export interface StepTextInput {
 
 export function sandboxRemovedSuffix(removed: boolean): string {
   return removed ? ', sandbox removed' : '';
+}
+
+export function stillAppliedSuffix(applied: boolean | undefined): string {
+  return applied
+    ? '\nIts changes are still applied in the checkout: the human takes them back with Unapply (apply.unapply).'
+    : '';
 }
 
 export function stepText(result: StepTextInput): string {
@@ -339,7 +347,7 @@ export function stepText(result: StepTextInput): string {
     case 'pr':
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
     case 'dropped':
-      return `${agent.name} dropped, closed${removed}`;
+      return `${agent.name} dropped, closed${removed}${stillAppliedSuffix(result.applied)}`;
     case 'later':
       return `${agent.name} put off to the end of the queue`;
     case 'later_after':

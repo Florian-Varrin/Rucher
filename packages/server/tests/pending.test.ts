@@ -12,6 +12,8 @@ afterEach(async () => {
 });
 
 const IMPLEMENTED = '## Done\n\n- carts expire\n\n## Commit message\n\nExpire carts\n';
+// What the server does not apply: its Apply stays a turn of the session.
+const OWN_BRANCH = { deliver: { level: 'commit', target: 'own' } } as const;
 
 async function boot() {
   const host = await bootHost();
@@ -50,7 +52,11 @@ async function boot() {
   const turns = () =>
     host.harness.runners.filter((runner) => !runner.opts.agent).flatMap((runner) => runner.sent)
       .length;
-  const launch = async (name: string, kind: string, extra: { target?: string } = {}) => {
+  const launch = async (
+    name: string,
+    kind: string,
+    extra: { target?: string; deliver?: (typeof OWN_BRANCH)['deliver'] } = {},
+  ) => {
     await client.request('agent.create', {
       session: id,
       name,
@@ -231,7 +237,7 @@ test('a finding is dismissed, discussed or put off, and an option not offered is
 test('Apply turns the session and leaves held messages held; a text asks for changes', async () => {
   const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf, lineState } =
     await boot();
-  await launch('cart', 'implement');
+  await launch('cart', 'implement', OWN_BRANCH);
   writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
   await handIn('cart', IMPLEMENTED);
 
@@ -262,7 +268,7 @@ test('Apply turns the session and leaves held messages held; a text asks for cha
 
 test('a turn the server starts leaves the queue held until a message releases it', async () => {
   const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf } = await boot();
-  await launch('cart', 'implement');
+  await launch('cart', 'implement', OWN_BRANCH);
   writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
   await handIn('cart', IMPLEMENTED);
   const held = async () => {
@@ -496,7 +502,7 @@ test('Allow for the session is handed to the runner as such', async () => {
 test('an item the session is applying waits again once its turn or its text is gone', async () => {
   const booted = await boot();
   const { client, id, list, find, reply, say, main, turns } = booted;
-  await implemented(booted);
+  await implemented(booted, OWN_BRANCH);
   const item = await booted.of('cart', 'apply');
   const apply = { option: byLabel(item, 'Apply') };
   const listed = async () => (await list()).some((entry) => entry.id === item.id);

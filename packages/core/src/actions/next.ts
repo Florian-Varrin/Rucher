@@ -25,6 +25,7 @@ import {
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
 import { runStepOf } from '../workflow-steps.ts';
+import { serverTakes } from '../apply-choices.ts';
 import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
@@ -35,6 +36,12 @@ export type NextPick = Pick<NextOptionData, 'type'> &
     mission?: string | undefined;
     repo?: string | undefined;
   };
+
+// What the server carries out on an agent, its message being the commit's.
+export interface ServerGesture {
+  gesture: 'apply' | 'commit';
+  message?: string | undefined;
+}
 
 export interface NextOutcome {
   done: string;
@@ -47,6 +54,7 @@ export interface NextOutcome {
   // A message for the main to act on, and the line that stands for it.
   toMain?: string | undefined;
   toMainLabel?: string | undefined;
+  server?: ServerGesture | undefined;
 }
 
 const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome => ({
@@ -342,11 +350,19 @@ export function nextAction(
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
+      if (serverTakes(carnet, session, agent, 'apply')) {
+        return outcome(`${name}: queued to be applied.`, { server: { gesture: 'apply' } });
+      }
       return outcome(`${name}: the session applies it.`, {
         toMain: applyMessage(name),
         toMainLabel: applyLabel(name),
       });
     case 'commit':
+      if (serverTakes(carnet, session, agent, 'commit')) {
+        return outcome(`${name}: committed.`, {
+          server: { gesture: 'commit', message: text?.trim() || undefined },
+        });
+      }
       return outcome(`${name}: the session commits it.`, {
         toMain: commitMessage(name),
         toMainLabel: commitLabel(name),

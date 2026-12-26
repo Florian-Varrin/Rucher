@@ -40,6 +40,8 @@ export {
   type RevertResult,
   type UnapplyResult,
 } from './apply-engine.ts';
+export { applyChoices } from './apply-choices.ts';
+export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
@@ -289,6 +291,7 @@ export {
   type AgentFence,
   type AgentLiveResources,
   type AgentRuntime,
+  type PendingAnswer,
   type AgentStart,
   applyEffects,
   type PassOn,
@@ -298,7 +301,7 @@ export {
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
 export { type FixOutcome, launchFixes } from './actions/fixes.ts';
-export { type NextOutcome, type NextPick } from './actions/next.ts';
+export { type NextOutcome, type NextPick, type ServerGesture } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
@@ -320,6 +323,7 @@ export {
   resumedContext,
   unresumedContext,
   planEditedContext,
+  applyContext,
   takeMainContext,
   triagedContexts,
   waitingContext,
@@ -400,6 +404,7 @@ export {
   putOffAgent,
   replyLineView,
   settleApplyReply,
+  settleServerReply,
   type ReplyHost,
   type ReplyInput,
   type ReplyOutcome,

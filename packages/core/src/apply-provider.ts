@@ -70,8 +70,8 @@ export interface ApplyProvider {
     tag: string,
     anyway?: boolean,
   ): Promise<PreparedRepo>;
-  /** What would take a written apply back, keeping what changed since. */
-  prepareRevert(repo: string, data: ProviderData, tag: string): Promise<PreparedRepo>;
+  /** What would take written applies back, newest first, keeping what changed since. */
+  prepareRevert(repo: string, steps: readonly ProviderData[], tag: string): Promise<PreparedRepo>;
   /** Whether the repo changed since `data` was prepared. */
   moved(repo: string, data: ProviderData): Promise<boolean>;
   write(repo: string, data: ProviderData): Promise<void>;

@@ -17,6 +17,7 @@ import {
   worktreeRequired,
   worktreeCommandFor,
 } from './worktree-name.ts';
+import { filesLeftOut } from '../apply-choices.ts';
 
 export interface AgentWorktree {
   path: string;
@@ -150,6 +151,10 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
   );
   if (waiting || (last && last.state !== 'committed')) {
     return 'worktree kept: it holds work that is not committed';
+  }
+  const lost = filesLeftOut(carnet, agent.id);
+  if (lost.length) {
+    return `worktree kept: work taken back is in neither the commit nor the checkout: ${lost.join(', ')}`;
   }
   // What the last commit of its work took from each space.
   const trees = new Map<string, string>();

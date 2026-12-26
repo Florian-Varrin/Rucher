@@ -10,7 +10,15 @@ import {
   agentReportData,
   answeredContexts,
   answerResultData,
+  applyChoices,
+  applyContext,
+  type PendingAnswer,
   ApplyEngine,
+  applyLine,
+  applyRefusedText,
+  blockedCauses,
+  blockedText,
+  type CommitInput,
   type ResolveInput,
   applyEffects,
   type Carnet,
@@ -59,6 +67,8 @@ import {
   triagedContexts,
   replyLineView,
   settleApplyReply,
+  settleServerReply,
+  type ServerGesture,
   type ReplyOutcome,
   type Session,
   type StoredReplyLine,
@@ -74,6 +84,8 @@ import {
   type ClientInfo,
   type DiscussionItem,
   encodeLine,
+  type ApplyBlock,
+  type ApplyEntry,
   ERROR_CODES,
   type EventName,
   type EventPayload,
@@ -284,6 +296,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let relay: Relay;
   let harness: Harness;
   let applies: ApplyEngine | undefined;
+  // Applies a call of the main waits for, with the lines its answer makes needless.
+  const asked = new Map<number, number[]>();
   const boot = { boot: machineBootTime(), bootId: machineBootId() };
   const causes = stopCauses(readAliveMark(env), boot);
   // Set once a termination signal asked for the stop.
@@ -389,17 +403,144 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     advancing = true;
     setImmediate(() => {
       advancing = false;
-      applies!
-        .advance()
-        .then((effects) => (effects.length ? carryOut(effects) : undefined))
-        .catch((error: Error) => log.write(`applies not advanced: ${error.message}`));
+      runApplies().catch((error: Error) => log.write(`applies not advanced: ${error.message}`));
     });
+  }
+
+  async function runApplies(): Promise<void> {
+    await carryOutApplies(await applies!.advance());
+  }
+
+  async function carryOutApplies(effects: readonly AgentEffect[]): Promise<void> {
+    if (!effects.length) return;
+    await carryOut(effects);
+    applies!.delivered(effects);
+  }
+
+  function tellSettled({ id, session, state, blocked }: ApplyEntry): void {
+    if (state === 'applying' || state === 'committed' || state === 'unapplied') return;
+    const carnet = store!.forSession(session);
+    const agent = carnet.agents.byId(carnet.applies.agentId(id)!)!;
+    const causes = blocked && blockedCauses(blocked);
+    // Kept even while a call waits: that call may be cut, or the server stopped.
+    const line = carnet.mainContext.enqueue(
+      session,
+      applyContext(agent.id, { name: agent.name, state, ...(causes ? { causes } : {}) }),
+    );
+    asked.get(id)?.push(line.id);
+  }
+
+  // A session whose agents the server runs, and the engine that applies them.
+  function applying(reference: string, method: string) {
+    const { carnet, session } = runners.resolve(reference);
+    if (!applies || !runsAgents(carnet, session.id)) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `${method}: this session applies its own agents`,
+      );
+    }
+    runners.refuseWhileClosing(session);
+    return { carnet, session: session.id, engine: applies };
+  }
+
+  async function queueApplies(session: string, agents: readonly string[]) {
+    const { carnet, session: id, engine } = applying(session, 'apply.enqueue');
+    const refused = await engine.refusals(id, agents);
+    if (refused.size) throw new RucherError('APPLY_STATE', applyRefusedText(agents, refused));
+    const entries = await engine.enqueue(id, agents);
+    advanceApplies();
+    return entries.map((entry) => carnet.applies.get(entry.id)!);
+  }
+
+  // What `agent_apply` answers: it waits for the queue to have run.
+  async function applyList(session: string, agents: readonly string[]): Promise<PendingAnswer> {
+    const { carnet, session: id, engine } = applying(session, 'agent_apply');
+    const refused = await engine.refusals(id, agents);
+    if (refused.size) return { text: applyRefusedText(agents, refused) };
+    const entries = await engine.enqueue(id, agents);
+    const lines: number[] = [];
+    for (const entry of entries) asked.set(entry.id, lines);
+    try {
+      await runApplies();
+      const check = resolvedConfig(env, carnet.workspace).values.get('apply.check');
+      const text = entries
+        .map((queued) => {
+          const entry = carnet.applies.get(queued.id)!;
+          return applyLine(entry, {
+            check: typeof check === 'string' ? check : undefined,
+            choices: applyChoices(entry, false),
+          });
+        })
+        .join('\n');
+      const answered = () => {
+        // A stopping server takes the main's turn with it.
+        if (!stopping && lines.length) carnet.mainContext.deliver(id, 'tool', lines);
+      };
+      return { text, answered };
+    } finally {
+      for (const entry of entries) asked.delete(entry.id);
+    }
+  }
+
+  const notDone = (result: { busy?: true; blocked?: readonly ApplyBlock[] | undefined }) =>
+    new RucherError(
+      'APPLY_STATE',
+      result.busy
+        ? 'Another write holds the repo: try again once it ends'
+        : blockedText(result.blocked),
+    );
+
+  async function unapply(connection: Connection, reference: string, agent: string, entry?: number) {
+    const { carnet, session, engine } = applying(reference, 'apply.unapply');
+    const result = await engine.unapply(session, agent, entry);
+    if (!result.done) throw notDone(result);
+    tellMain(connection, carnet, session, [
+      applyContext(carnet.applies.agentId(result.entry.id)!, { name: agent, state: 'unapplied' }),
+    ]);
+    advanceApplies();
+    return result.entry;
+  }
+
+  async function commitApplies(connection: Connection, reference: string, input: CommitInput) {
+    const { carnet, session, engine } = applying(reference, 'apply.commit');
+    const result = await engine.commit(session, input);
+    if (!result.done) throw notDone(result);
+    const agents = new Map(
+      result.entries.map((entry) => [carnet.applies.agentId(entry.id)!, entry.agent]),
+    );
+    tellMain(
+      connection,
+      carnet,
+      session,
+      [...agents].map(([id, name]) => applyContext(id, { name, state: 'committed' })),
+    );
+    await carryOut(result.effects);
+    advanceApplies();
+    return result;
+  }
+
+  // An agent's Apply or Commit asked from a client: the sentence that says what came of it.
+  async function serverGesture(
+    connection: Connection,
+    session: string,
+    { agent, gesture, message }: ServerGesture & { agent: string },
+  ): Promise<string> {
+    if (gesture === 'apply') {
+      const [entry] = await queueApplies(session, [agent]);
+      return entry!.waitsFor
+        ? `${agent}: queued behind ${entry!.waitsFor}.`
+        : `${agent}: queued to be applied.`;
+    }
+    const { kept } = await commitApplies(connection, session, { agents: [agent], message });
+    return [`${agent}: committed.`, ...kept].join('\n');
   }
 
   async function resolveApply(session: string, input: ResolveInput) {
     if (!applies) throw new RucherError('APPLY_STATE', 'The server applies nothing yet');
     const { entry, effects } = await applies.resolve(session, input);
-    await carryOut(effects);
+    // Applied and blocked are told as they happen.
+    if (entry.state !== 'applied' && entry.state !== 'blocked') tellSettled(entry);
+    await carryOutApplies(effects);
     advanceApplies();
     return entry;
   }
@@ -426,6 +567,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (outcome.line) {
           outcome.line = settleApplyReply(carnet, outcome.line, outcome.apply.choice, entry);
         }
+      } catch (error) {
+        failReply(carnet, outcome.line);
+        throw error;
+      }
+    }
+    if (outcome.server) {
+      try {
+        const said = await serverGesture(connection, session.id, outcome.server);
+        if (outcome.line) outcome.line = settleServerReply(carnet, outcome.line, said);
       } catch (error) {
         failReply(carnet, outcome.line);
         throw error;
@@ -1137,6 +1287,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         efforts: (model) => harness.capabilities.effort(model),
         models,
       });
+      const done = result.server
+        ? await serverGesture(connection, session.id, { agent: params.agent, ...result.server })
+        : result.done;
       if (runsAgents(carnet, session.id) && !result.open) {
         // A send-back delivers the text to the reviewed agent, a back to the looper.
         const { type } = params.option;
@@ -1145,7 +1298,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ? (params.option.target ?? carnet.agents.get(session.id, params.agent)?.target)
           : undefined;
         if (words && target) supervisorLine(carnet, session.id, target, words);
-        else gestureLine(carnet, session.id, params.agent, result.done);
+        else gestureLine(carnet, session.id, params.agent, done);
       }
       tellMain(connection, carnet, session.id, result.contexts);
       await carryOut(result.effects);
@@ -1153,7 +1306,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         await runners.sendServerText(params.session, result.toMain, result.toMainLabel!);
       }
       return {
-        done: result.done,
+        done,
         ...(result.open ? { open: result.open } : {}),
         ...(result.proposal ? { proposal: result.proposal } : {}),
       };
@@ -1292,6 +1445,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { session: found } = runners.resolve(session);
       runners.refuseWhileClosing(found);
       return { entry: await resolveApply(found.id, input) };
+    },
+    'apply.enqueue': async ({ session, agents }: ParsedMethodParams<'apply.enqueue'>) => ({
+      entries: await queueApplies(session, agents),
+    }),
+    'apply.unapply': async (
+      { session, agent, id }: ParsedMethodParams<'apply.unapply'>,
+      connection,
+    ) => ({ entry: await unapply(connection, session, agent, id) }),
+    'apply.commit': async (
+      { session, ...input }: ParsedMethodParams<'apply.commit'>,
+      connection,
+    ) => {
+      const { entries, kept } = await commitApplies(connection, session, input);
+      return { entries, ...(kept.length ? { kept } : {}) };
     },
     'apply.status': (params: MethodParams<'apply.status'>) => ({
       repos: runners.resolve(params.session).carnet.applies.status(),
@@ -1541,6 +1708,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       blocked: (session, agent, id, blocked) =>
         broadcast('apply.blocked', { session, agent, id, blocked }, true),
+      settled: tellSettled,
       resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || ran === harness.id),
     });
     // Before any client can ask for an apply.
@@ -1589,6 +1757,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       (line) => log.write(line),
       {
         ...runners.runtime,
+        apply: applyList,
         resume: (session, agents) =>
           resumeAgents({ session, agents }, { within: RESUME_ANSWER_MS }),
       },
@@ -1598,6 +1767,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
     );
     // What a choice or a hand in left to do when the last server stopped.
+    carryOutApplies(applies.owed()).catch((error: Error) =>
+      log.write(`apply effects not carried out: ${error.message}`),
+    );
     advanceApplies();
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });

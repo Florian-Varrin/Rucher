@@ -48,7 +48,7 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
-import { applyChoices, resolverOf, waitingApply } from './apply-choices.ts';
+import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -310,7 +310,10 @@ function nextPendingOption(
   return option(nextOptionId(next), label, {
     recommended: next.recommended,
     role,
-    turn: next.type === 'apply' || next.type === 'commit' || next.type === 'summarize',
+    turn:
+      next.type === 'summarize' ||
+      ((next.type === 'apply' || next.type === 'commit') &&
+        !serverTakes(scope.carnet, scope.session, agent, next.type)),
     ask,
   });
 }
@@ -352,8 +355,9 @@ function handedType(agent: Agent, options: readonly NextOptionData[]): HandedTyp
 
 function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
   const holder = agent.status === 'apply' ? waitingApply(scope.carnet, agent.id)?.waitsFor : null;
-  // Queued behind another: still changes to apply, with nothing to start.
-  const type = holder ? 'apply' : handedType(agent, options);
+  // An apply under way or queued: still changes to apply, with nothing to start.
+  const queued = agent.status === 'apply' && waitingApply(scope.carnet, agent.id) !== undefined;
+  const type = queued ? 'apply' : handedType(agent, options);
   const promotions = options.filter((item) => item.type === 'promote');
   const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
   const text = excerpt(scope.carnet, agent, type);

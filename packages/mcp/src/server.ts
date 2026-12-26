@@ -109,7 +109,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
-      async (args: Record<string, unknown>): Promise<CallToolResult> => {
+      async (args: Record<string, unknown>, context): Promise<CallToolResult> => {
         try {
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
@@ -140,6 +140,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           const out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
           let text = out.later ? await out.later : out.text;
           if (write) options.afterTool?.(carnet, sessionId);
+          if (out.pending) {
+            const answer = await out.pending;
+            text = answer.text;
+            if (!context.mcpReq.signal.aborted) answer.answered?.();
+          }
           if (out.effects?.length && options.runtime) {
             // The write is done: an error here would tell the model it was not.
             try {

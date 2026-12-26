@@ -31,6 +31,12 @@ import { withDomainRules } from './domains.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
+export interface PendingAnswer {
+  text: string;
+  // Called when the caller still waits for the answer.
+  answered?: (() => void) | undefined;
+}
+
 export interface PassOn {
   session: string;
   from: string;
@@ -64,6 +70,8 @@ export interface AgentRuntime {
   wake(agent: number, message: string): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
+  // Applies the agents' work in order and answers one line for each.
+  apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
   interrupt(agent: number): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;

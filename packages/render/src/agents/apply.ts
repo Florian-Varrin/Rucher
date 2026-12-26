@@ -14,10 +14,13 @@ const CAUSES = {
   target: 'the repo refuses it',
 } as const;
 
+export function blockedCauses(blocked: readonly ApplyBlock[]): string {
+  return [...new Set(blocked.map((block) => CAUSES[block.cause]))].join(', ');
+}
+
 export function blockedTitle(who: string, blocked: readonly ApplyBlock[] | undefined): string {
   if (!blocked) return `${who}'s apply was sent back and nobody works on it`;
-  const causes = [...new Set(blocked.map((block) => CAUSES[block.cause]))];
-  return `${who}'s apply is blocked: ${causes.join(', ')}`;
+  return `${who}'s apply is blocked: ${blockedCauses(blocked)}`;
 }
 
 export function blockedText(blocked: readonly ApplyBlock[] | undefined): string {
@@ -74,3 +77,57 @@ export function resolveMission(input: {
 }
 
 export const resolvingNote = (helper: string) => `${helper} resolves its apply`;
+
+const SAID_LINES = 6;
+
+// One agent of an apply, as `agent_apply` answers it.
+export function applyLine(
+  entry: ApplyEntry,
+  input: { check?: string | undefined; choices: readonly ApplyChoice[] },
+): string {
+  const { agent, state } = entry;
+  if (state === 'applied') {
+    const files = entry.repos.flatMap((repo) => repo.files).length;
+    const left = entry.repos.flatMap(({ unwritten }) => unwritten ?? []);
+    const check = entry.flags?.includes('check-failed')
+      ? 'apply.check failed, kept'
+      : entry.flags?.includes('conflicts')
+        ? 'with conflict markers, not checked'
+        : input.check
+          ? `\`${input.check}\` passed`
+          : 'no apply.check set';
+    const out = left.length ? ` · not written: ${left.join(', ')}` : '';
+    return `${agent}: applied, ${files} file${files === 1 ? '' : 's'} · ${check}${out}`;
+  }
+  if (state === 'queued') {
+    return entry.waitsFor
+      ? `${agent}: waiting, behind ${entry.waitsFor}`
+      : `${agent}: waiting, until it has handed in and its repo is free`;
+  }
+  if (state === 'blocked') {
+    const said = entry.blocked!.flatMap(({ repo, lines }) => [`${repo}:`, ...lines]);
+    const more = said.length > SAID_LINES ? ['…'] : [];
+    const choices = input.choices.map((choice) => APPLY_LABELS[choice]).join(', ');
+    return [
+      `${agent}: blocked, ${blockedCauses(entry.blocked!)} · the human chooses: ${choices}`,
+      ...[...said.slice(0, SAID_LINES), ...more].map((line) => `  ${line}`),
+    ].join('\n');
+  }
+  return `${agent}: ${state}`;
+}
+
+/** The lines of a list of which some agents are refused: nothing of it is queued. */
+export function applyRefusedText(
+  agents: readonly string[],
+  refused: ReadonlyMap<string, string>,
+): string {
+  const [first] = refused.keys();
+  return agents
+    .map((agent) => {
+      const why = refused.get(agent);
+      return why === undefined
+        ? `${agent}: not queued, the list goes as one and ${first} is refused`
+        : `${agent}: refused, ${why}`;
+    })
+    .join('\n');
+}

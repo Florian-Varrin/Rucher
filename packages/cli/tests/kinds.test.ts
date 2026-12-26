@@ -81,6 +81,7 @@ test('Config holds every next step and contract, generated from docs/actions and
       'steps',
       'steps_server',
       'now',
+      'now_server',
       'commit',
     ],
     blocked: ['blocked', 'blocked_server'],

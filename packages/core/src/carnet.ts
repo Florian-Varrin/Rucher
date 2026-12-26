@@ -645,8 +645,11 @@ export class Carnet {
     unapplied: (
       id: number,
       repos: readonly { repo: string; providerData: ProviderData; revert: ProviderData }[],
+      // Earlier entries of the agent taken back by the same write.
+      older: readonly number[] = [],
     ) =>
       this.write(() => {
+        for (const earlier of older) moveApply(this.ctx, earlier, 'unapplied');
         settleRevert(this.ctx, id, repos);
         moveApply(this.ctx, id, 'unapplied');
         const agent = getAgentById(this.ctx, applyAgentId(this.ctx, id)!);

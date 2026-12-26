@@ -10,8 +10,6 @@ export interface ParityEntry {
 }
 
 const CLIENT = 'Client plumbing: a main has no use for it';
-const NOT_SERVED =
-  'The server does not apply yet: a main applies with its own git, then agent_step';
 const HUMAN = "The human's gesture on a session, never a main's";
 const KINDS =
   'For the launch proposal; a main names a kind or a workflow and agent_create resolves it';
@@ -135,11 +133,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'workflows.customize': { action: null, tool: null, reason: EDITORS },
   'workflows.delete': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
-  'apply.enqueue': { action: null, tool: null, reason: NOT_SERVED },
+  'apply.enqueue': { action: null, tool: 'agent_apply' },
   'apply.status': {
     action: 'applies.status',
     tool: null,
-    reason: NOT_SERVED,
+    reason: 'agent_apply answers with where each apply stands',
   },
   'apply.unapply': { action: null, tool: null, reason: HUMAN },
   'apply.commit': { action: null, tool: null, reason: HUMAN },
@@ -161,5 +159,5 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
     "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:
-    "Code domain until step 5: apply steps stay the main's until the server applies; a client's agent.next asks the main. Its later steps are agent.later, its sent_back step a client's agent.next send-back",
+    "Code domain until step 5: the steps of a delivery the server does not apply stay the main's. Its later steps are agent.later, its sent_back step a client's agent.next send-back",
 };

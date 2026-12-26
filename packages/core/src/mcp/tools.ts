@@ -38,7 +38,9 @@ import {
   renderReportSummary,
   resumedText,
   sandboxRemovedSuffix,
+  stillAppliedSuffix,
 } from '@rucher/render';
+import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
 import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
@@ -51,7 +53,12 @@ import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
 import { AGENT_STEPS } from '../steps.ts';
 import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
-import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
+import {
+  type AgentEffect,
+  type AgentRuntime,
+  type PendingAnswer,
+  runsAgents,
+} from '../agent-runtime.ts';
 import { agentResources } from '../resources.ts';
 import type { LaunchHost } from '../launch-suggest.ts';
 
@@ -61,6 +68,8 @@ export interface ToolOutput {
   effects?: readonly AgentEffect[] | undefined;
   // The answer, when it is only known once the server has acted.
   later?: Promise<string> | undefined;
+  // Replaces the text once it settles; `answered` is called when the caller still waits for it.
+  pending?: Promise<PendingAnswer> | undefined;
 }
 
 export type ToolAccess = 'read' | 'write';
@@ -634,7 +643,7 @@ const agentDrop = defineTool({
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
     return {
-      text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}`,
+      text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}${stillAppliedSuffix(stillApplied(carnet, agent.id))}`,
       effects: runsAgents(carnet, sessionId) ? [{ type: 'close', agent: agent.id }] : [],
     };
   },
@@ -996,6 +1005,21 @@ const agentStep = defineTool({
   run: (carnet, sessionId, args) => {
     const result = carnet.agents.step(sessionId, args);
     return { text: stepText(result), effects: result.effects };
+  },
+});
+
+const agentApply = defineTool({
+  name: 'agent_apply',
+  act: said('applied agents', 'applying agents'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  domain: 'code',
+  description: 'Main only, when asked. Apply agents to the main checkout, in order.',
+  schema: z.object({ agents: z.array(agentName).min(1) }),
+  run: (_carnet, sessionId, args, _currentId, runtime) => {
+    if (!runtime?.apply) throw new RucherError('APPLY_STATE', 'Nothing here applies agents');
+    return { text: '', pending: runtime.apply(sessionId, [...new Set(args.agents)]) };
   },
 });
 
@@ -1369,6 +1393,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   discussionPropose,
   agentDrop,
   agentStep,
+  agentApply,
   agentList,
   agentQuestions,
   agentAnswer,
