@@ -73,8 +73,7 @@ test('a chain with a findings loop runs to its end: one gesture per step, the ta
     then: [{ kind: 'review', via: 'spawn', loop: { rounds: 2 } }],
   });
   expect(started.isError).toBe(false);
-  expect(carnet.status.agent(agent('ring')).step).toMatchObject({ workflow: 'implement-review' });
-  expect(carnet.runs.list(SESSION)).toEqual([]);
+  expect(carnet.status.agent(agent('ring')).step).toMatchObject({ job: 1, index: 0, of: 2 });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
 
   const gesture = (await call('agent_report', { name: 'ring' })).text;
@@ -166,18 +165,6 @@ test('a chain with a generic loop on a report kind runs to its end', async () =>
   await call('agent_step', { name: 'ring-two', step: 'dropped' });
   expect(steps()[1]).toEqual({ status: 'done', round: 1 });
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
-});
-
-test('a chain refuses a then on a workflow, and writes steps instead of a run', async () => {
-  const refused = await call('agent_start', {
-    ...TARGET,
-    kind: 'feature',
-    then: [{ kind: 'review', via: 'spawn' }],
-  });
-  expect(refused.text).toContain('INVALID_WORKFLOW');
-  await call('agent_start', { ...TARGET, then: [{ kind: 'review', via: 'spawn' }] });
-  expect(steps()).toHaveLength(2);
-  expect(carnet.runs.list(SESSION)).toEqual([]);
 });
 
 test('the plan of an agent launched with a then hands in s1 and s2 and is approved', async () => {

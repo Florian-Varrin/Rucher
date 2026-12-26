@@ -4,7 +4,7 @@ import {
   DeliverSchema,
   KindFieldsSchema,
   parseThen,
-  WorkflowStepSchema,
+  ChainStepSchema,
 } from '../src/index.ts';
 
 test('then elements parse into a primitive and its kind', () => {
@@ -55,19 +55,21 @@ test('deliver refuses a pr on main and an apply on own', () => {
   expect(deliverProblem({ level: 'commit', target: 'own' })).toBeUndefined();
 });
 
-test('a workflow step takes a run pair and a loop', () => {
+test('a chain step takes a run pair and a loop', () => {
   expect(
-    WorkflowStepSchema.parse({
+    ChainStepSchema.parse({
       kind: 'review',
       via: 'spawn',
       run: 'claude-code/opus',
-      loop: { back: 'resume source', rounds: 2 },
+      loop: { rounds: 2 },
     }),
   ).toEqual({
     kind: 'review',
     via: 'spawn',
     run: { harness: 'claude-code', model: 'opus' },
-    loop: { back: 'resume source', rounds: 2 },
+    loop: { rounds: 2 },
   });
-  expect(WorkflowStepSchema.safeParse({ kind: 'review', run: 'gpt/x' }).success).toBe(false);
+  expect(ChainStepSchema.safeParse({ kind: 'review', via: 'spawn', run: 'gpt/x' }).success).toBe(
+    false,
+  );
 });

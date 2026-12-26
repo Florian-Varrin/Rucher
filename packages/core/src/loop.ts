@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, agentTarget, kindWord, mayProduce, type StepChain } from '@rucher/carnet';
+import { type Agent, agentTarget, kindWord, mayProduce } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -9,7 +9,7 @@ import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import { FOR_MAIN_SECTIONS } from './brief.ts';
 import { canSendBack } from './next-steps.ts';
 import { extractSection, readReport } from './report.ts';
-import { loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { loopSpent, type RunStep, runStepOf } from './chain-steps.ts';
 
 export interface LoopRound {
   used: number;
@@ -23,12 +23,9 @@ export function openRound(
   looper: Agent,
   step: RunStep,
 ): LoopRound {
-  if (!step.loop) throw new RucherError('INVALID_WORKFLOW', `${looper.name} is on no loop step`);
+  if (!step.loop) throw new RucherError('INVALID_STEP', `${looper.name} is on no loop step`);
   const round = { used: step.loop.used + 1, rounds: step.loop.rounds };
-  if (step.run.chain) {
-    const { id, step: looping } = step.run as StepChain;
-    carnet.steps.sentBack(session, id, looping, round.used);
-  } else carnet.runs.setStatus(step.run.id, 'looping', round.used);
+  carnet.steps.sentBack(session, step.run.id, step.run.step, round.used);
   const status = (carnet.agents.byId(looper.id) ?? looper).status;
   carnet.agents.update(session, looper.name, { status, blockedOn: looper.target });
   return round;
@@ -71,11 +68,11 @@ export function sendBackRound(
   const looper = requireOpenAgent(carnet, session, name);
   const step = runStepOf(carnet, looper);
   if (!step?.current || !step.loop) {
-    throw new RucherError('INVALID_WORKFLOW', `${name} is not on a workflow loop step`);
+    throw new RucherError('INVALID_STEP', `${name} is not on a loop step`);
   }
   if (mayProduce(looper, 'findings')) {
     throw new RucherError(
-      'INVALID_WORKFLOW',
+      'INVALID_STEP',
       `${name} hands in findings: a round is sent back by deciding them as sent`,
     );
   }
@@ -87,7 +84,7 @@ export function sendBackRound(
   }
   if (loopSpent(step)) {
     throw new RucherError(
-      'INVALID_WORKFLOW',
+      'INVALID_STEP',
       `${name} has sent back its ${step.loop.rounds} rounds already`,
     );
   }
@@ -119,11 +116,6 @@ export function sendBackRound(
     message,
     effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: target.id, message }] : [],
   };
-}
-
-// A step chain is looping while its reviewer waits, which the gesture itself ends.
-export function resumeRun(carnet: Carnet, step: RunStep): void {
-  if (!step.run.chain) carnet.runs.setStatus(step.run.id, 'running');
 }
 
 /** What a looper is told once the agent it sent work back to handed in again. */

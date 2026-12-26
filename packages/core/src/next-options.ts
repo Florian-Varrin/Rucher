@@ -15,7 +15,7 @@ import {
 import type { Carnet } from './carnet.ts';
 import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
 import { waitingApply } from './apply-choices.ts';
-import { heldBy, type RunStep, runStepOf } from './workflow-steps.ts';
+import { heldBy, type RunStep, runStepOf } from './chain-steps.ts';
 
 function option(
   type: NextType,
@@ -63,18 +63,9 @@ function thenOptions(
         ),
       ];
     }
-    case 'spawn': {
-      // A step chain is named by the job, which the launch proposal carries.
-      const run =
-        step?.current && step.transition === text && !step.run.chain ? step.run.id : undefined;
-      return [
-        option(
-          'spawn',
-          { kind: parsed.kind },
-          { kind: parsed.kind!, ...(run ? { workflowRun: run } : {}) },
-        ),
-      ];
-    }
+    case 'spawn':
+      // A job's step is named by the job, which the launch proposal carries.
+      return [option('spawn', { kind: parsed.kind }, { kind: parsed.kind! })];
     case 'resume source': {
       const target = agent.target;
       if (!target) return [];
@@ -168,7 +159,7 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   if (agent.status === 'apply' && !held && !steps.some((item) => item.type === 'apply')) {
     steps.unshift(option('apply'));
   }
-  // Apply stays right below the resume that goes first, or below the workflow's own step.
+  // Apply stays right below the resume that goes first, or below the chain's own step.
   const apply = steps.findIndex((item) => item.type === 'apply');
   if (apply > 0 && outdatedByAnswers(agent)) {
     const inRun = !!step?.current && !!runThen(step).first?.includes(then[0]!);

@@ -93,13 +93,7 @@ export {
   reportSummaryData,
   runStepData,
 } from './agent-data.ts';
-export {
-  kindsListData,
-  presetsListData,
-  kindsShowData,
-  workflowsListData,
-  workflowsShowData,
-} from './catalog-data.ts';
+export { kindsListData, presetsListData, kindsShowData } from './catalog-data.ts';
 export {
   type LaunchHost,
   type LaunchSuggestInput,
@@ -473,6 +467,7 @@ export {
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
+  oldWorkflowsWarning,
   type KindRegistry,
   type LayerProblem,
   type PresetRegistry,
@@ -483,17 +478,14 @@ export {
   type ResolvedConfig,
   type Source,
   sourceLabel,
-  type WorkflowRegistry,
   SPEC_INDEX_FILE,
   SPEC_SKILL,
-  workflowSnapshot,
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
   checkDraft,
   customizeDefinition,
   deleteDefinition,
-  type DefinitionCategory,
   type DefinitionDraft,
   type DefinitionProblem,
   type DeletedDefinition,
@@ -566,3 +558,9 @@ export {
   requireSteps,
   uncommittedApplies,
 } from './job-end.ts';
+export {
+  findOldWorkflows,
+  queueLeftRunsNotice,
+  queueRemovedWorkflows,
+  takeOldWorkflowsWarning,
+} from './removed-workflows.ts';

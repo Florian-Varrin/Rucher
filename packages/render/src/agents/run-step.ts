@@ -1,14 +1,13 @@
-import type { WorkflowStep } from '@rucher/protocol';
-import type { Agent, WorkflowRun } from '@rucher/carnet';
+import type { ChainLink } from '@rucher/protocol';
+import type { Agent, StepChain } from '@rucher/carnet';
 
 export interface RunStep {
-  // `chain`: the steps of a job, numbered as that job, not a workflow run.
-  run: WorkflowRun & { chain?: boolean | undefined };
+  run: StepChain;
   index: number;
-  step: WorkflowStep;
-  // The agent holds the run's step and the run waits on its gesture.
+  step: ChainLink;
+  // The agent holds the chain's step and the chain waits on its gesture.
   current: boolean;
-  // Current: the then step that moves the run on, when there is a next step or the step sets one.
+  // Current: the then step that moves the chain on, when there is a next step.
   transition?: string | undefined;
   // Past its step: the spawn it gave, no longer a next step of its own.
   taken?: string | undefined;
@@ -43,13 +42,13 @@ export function runThen(step: RunStep | undefined): {
   return first.length ? { first } : {};
 }
 
-export function runTitle(run: RunStep['run']): string {
-  return run.chain ? `Job ${run.id}` : `Workflow ${run.name} (run ${run.id})`;
+export function runTitle(run: StepChain): string {
+  return `Job ${run.id}`;
 }
 
 export function runLabel(step: RunStep): string {
   const { run, index } = step;
-  const steps = run.workflow.steps;
+  const { steps } = run;
   const next = step.current ? steps[index + 1] : undefined;
   const after = next ? `, next ${next.kind} (${next.via ?? 'spawn'})` : '';
   const loop = step.loop ? `, round ${step.loop.used} of ${step.loop.rounds} sent back` : '';

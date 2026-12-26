@@ -3,7 +3,7 @@ import type { AgentResources } from '@rucher/render';
 import type { AgentLiveResources } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { numberSetting } from './kinds.ts';
-import { runStepOf } from './workflow-steps.ts';
+import { runStepOf } from './chain-steps.ts';
 
 // Budget limits are shown, not enforced.
 export function agentResources(

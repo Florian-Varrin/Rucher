@@ -2,7 +2,7 @@
   "name": "@rucher/config",
   "version": "0.0.0",
   "private": true,
-  "description": "Rucher definitions: config, profiles, kinds and workflows, read from the files given",
+  "description": "Rucher definitions: config, profiles, kinds and presets, read from the files given",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

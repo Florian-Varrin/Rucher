@@ -542,7 +542,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'agent-launch',
     namespace: 'agent',
     name: 'launch',
-    explain: 'launch an agent or a workflow',
+    explain: 'launch an agent',
     params: [
       { name: 'type', values: (host) => host.launchTypes(), searched: true },
       { name: 'instruction' },

@@ -5,7 +5,6 @@ import {
   type Job,
   JOB_TITLE_MAX,
   type LaunchProposal,
-  type WorkflowRun,
 } from '@rucher/carnet';
 import { type LaunchProposalFields, RucherError } from '@rucher/protocol';
 import type { JobRenamedLine } from '@rucher/render';
@@ -17,8 +16,7 @@ export interface JobSource {
   // The launched agent's, which titles a job given no short name.
   name: string;
   task: string;
-  run?: WorkflowRun | undefined;
-  // The run's former agent, whose deliverable the next step takes.
+  // The former step's agent, whose deliverable the next step takes.
   previous?: Agent | undefined;
   // The agent the launched one replaces.
   origin?: AgentOrigin | undefined;
@@ -101,16 +99,12 @@ function proposalInherits(
   session: string,
   fields: LaunchProposalFields,
 ): number | null | undefined {
-  const run = fields.workflowRun === undefined ? undefined : carnet.runs.get(fields.workflowRun);
-  return (
-    run?.job ??
-    followed(carnet, session, {
-      name: fields.name,
-      task: fields.task,
-      target: fields.target,
-      attachments: fields.attachments,
-    }).find((agent) => agent?.job != null)?.job
-  );
+  return followed(carnet, session, {
+    name: fields.name,
+    task: fields.task,
+    target: fields.target,
+    attachments: fields.attachments,
+  }).find((agent) => agent?.job != null)?.job;
 }
 
 /** The number of the job a proposal names, else what it says: a name can change or close. */
@@ -156,8 +150,7 @@ function join(carnet: Carnet, session: string, id: number): number {
 export function joinedJob(carnet: Carnet, session: string, source: JobSource): number | undefined {
   const number = jobNumber(source.job);
   if (number !== undefined) return number;
-  const inherited =
-    source.run?.job ?? followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
+  const inherited = followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
   const text = oneLine(String(source.job ?? ''));
   return (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited ?? undefined;
 }

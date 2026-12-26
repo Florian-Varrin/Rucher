@@ -7,15 +7,12 @@ import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
-import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
   attachmentKey,
-  LAUNCH_GROUPS,
-  type LaunchGroup,
   launchOptions,
   effortChoices,
   modelChoices,
@@ -56,9 +53,7 @@ const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.
 const sources = computed(() => (suggestion.value ? sourcesLine(suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
-const canBack = computed(
-  () => state.proposal === null && form.workflowRun === null && form.target === null,
-);
+const canBack = computed(() => state.proposal === null && form.target === null);
 const sessionTitle = computed(
   () =>
     treeOf(props.desk.state)
@@ -66,7 +61,7 @@ const sessionTitle = computed(
       .find((session) => session.id === state.session)?.title ?? '',
 );
 
-const choices = computed(() => launchOptions(state.kinds, state.workflows, state.group));
+const choices = computed(() => launchOptions(state.kinds));
 const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
 const models = computed(() => modelChoices(suggestion.value, form.model));
 const efforts = computed(() => effortChoices(suggestion.value, form.effort));
@@ -301,18 +296,11 @@ function key(event: KeyboardEvent): void {
         />
 
         <div class="selector" data-testid="launch-selector">
-          <Pills
-            :options="LAUNCH_GROUPS"
-            :model-value="state.group"
-            label="Agent or workflow"
-            testid="launch-group"
-            @update:model-value="launcher.setGroup($event as LaunchGroup)"
-          />
           <div
             ref="list"
             role="listbox"
             tabindex="0"
-            :aria-label="state.group"
+            aria-label="Agents"
             :aria-activedescendant="active >= 0 ? `launch-option-${active}` : undefined"
             class="list"
             data-testid="launch-list"
@@ -334,7 +322,6 @@ function key(event: KeyboardEvent): void {
               }}<small v-if="option.layer && option.layer !== 'built-in'" class="layer">{{
                 layerMark(option.layer)
               }}</small>
-              <small v-if="option.hint" class="muted hint-steps">{{ option.hint }}</small>
             </div>
           </div>
         </div>
@@ -574,9 +561,7 @@ function key(event: KeyboardEvent): void {
             data-testid="launch-direct"
             :disabled="!form.pick || !form.task.trim() || state.busy"
             :title="
-              form.pick
-                ? 'Show the proposal now, without asking the session'
-                : 'Pick an agent or a workflow'
+              form.pick ? 'Show the proposal now, without asking the session' : 'Pick an agent'
             "
             @click="launcher.direct()"
           >
@@ -678,9 +663,6 @@ h2 {
 .option[aria-selected='true'] {
   background: var(--panel-2, #1c1d21);
   color: var(--accent, #f59e0b);
-}
-.hint-steps {
-  margin-left: 0.5rem;
 }
 .label-line {
   margin: 0;

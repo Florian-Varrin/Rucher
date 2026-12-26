@@ -323,7 +323,6 @@ test('a suggestion the server refuses keeps its reason when launching', async ()
 test('a preset proposal is edited and launched with its preset, the mode left to it', async () => {
   const request = vi.fn((method: string) => {
     if (method === 'kinds.list') return Promise.resolve({ kinds: [] });
-    if (method === 'workflows.list') return Promise.resolve({ workflows: [] });
     if (method === 'agent.create') return Promise.resolve({});
     return Promise.resolve({ mode: 'cold', mission: null, repos: [], problems: [] });
   });

@@ -160,8 +160,8 @@ const FREE = new Set(
   session section full echo answers all override ref folder index type limit path title focus pick
   summary commit`.split(/\s+/),
 );
-// Acts on a run or a report file: its own test below.
-const APART = new Set(['workflow_run', 'report_path']);
+// Acts on a report file: its own test below.
+const APART = new Set(['report_path']);
 
 describe('the bound of an orchestrator to its job', () => {
   test('every tool of a server session has a rule or is refused', () => {
@@ -208,16 +208,6 @@ describe('the bound of an orchestrator to its job', () => {
     );
     expect(() => call('agent_update', { name: lead.name, report_path: '/x' })).toThrow(
       'agent_update with report_path',
-    );
-  });
-
-  test('a run of another job is refused', () => {
-    const { carnet, session, call } = setup();
-    // Only its job matters here.
-    const run = { id: 7, session, job: carnet.agents.require(session, 'apart').job };
-    carnet.runs.get = (() => run) as unknown as typeof carnet.runs.get;
-    expect(() => call('agent_create', { name: 'n', task: 't', workflow_run: run.id })).toThrow(
-      `run ${run.id} is not of it`,
     );
   });
 

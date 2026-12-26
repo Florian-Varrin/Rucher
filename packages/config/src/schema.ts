@@ -16,6 +16,7 @@ import {
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import { renamedInConfig } from './renamed.ts';
+import { hasWorkflowsKey } from './removed-workflows.ts';
 
 export const HARNESSES = HARNESS_IDS;
 export type Harness = HarnessId;
@@ -271,7 +272,7 @@ export function obsoleteMessage(origin: string, key: string): string {
 }
 
 function withoutObsolete(value: unknown): unknown {
-  const found = obsoleteKeys(value);
+  const found = [...obsoleteKeys(value), ...(hasWorkflowsKey(value) ? ['workflows'] : [])];
   if (!found.length) return value;
   const copy = structuredClone(value) as Record<string, unknown>;
   for (const key of found) {

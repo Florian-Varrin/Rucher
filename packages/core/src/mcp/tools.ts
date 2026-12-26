@@ -230,13 +230,7 @@ function budgetInput(words: string | undefined): LaunchBrief['budget'] {
 const launchFields = {
   name: agentName.describe('Short task name, no path or kind word; kept on promotion'),
   task: z.string().min(1).describe('One-line task given to the fork'),
-  kind: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('A kind (research, plan, implement, review, free…) or workflow'),
-  from: z.string().min(1).optional().describe('Workflow step to start at'),
-  workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+  kind: z.string().min(1).optional().describe('A kind: research, plan, implement, review, free…'),
   then: z.array(ChainStepSchema).optional().describe('With a kind: the next steps, fixed now'),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
   job: z
@@ -269,8 +263,6 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     name: args.name,
     task: args.task,
     kind: args.kind,
-    from: args.from,
-    workflowRun: args.workflow_run,
     then: args.then,
     target: args.target,
     job: args.job,
@@ -334,7 +326,7 @@ const agentCreate = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    "Main only, for a launch the supervisor asked (a triage route counts) or a running workflow's step; else launch_propose. The server runs it, a fork once your turn ends.",
+    "Main only, for a launch the supervisor asked (a triage route counts) or a job's next step; else launch_propose. The server runs it, a fork once your turn ends.",
   schema: launchSchema.extend({
     isolated: z.literal(false).optional().describe('Isolated kinds: false for no worktree'),
     repo,
@@ -359,9 +351,8 @@ const agentCreate = defineTool({
 const proposalSchema = z.object({
   name: agentName.describe('Short task name, no path or kind word; kept on promotion'),
   task: z.string().min(1).describe('One-line label of the task'),
-  kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
+  kind: z.string().min(1).optional().describe('Unless the human chose'),
   preset,
-  workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
   mode: z.enum(['fork', 'cold']).optional().describe("Default: the preset's or kind's"),
   model: z.string().min(1).optional(),
   harness: z.enum(HARNESSES).optional(),
@@ -388,7 +379,6 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     task: args.task,
     kind: args.kind,
     preset: args.preset,
-    workflowRun: args.workflow_run,
     then: args.then,
     target: args.target,
     job: args.job,
@@ -453,11 +443,7 @@ const launchPropose = defineTool({
   description:
     "Main only. Propose a launch nobody asked for: your idea, a report's Spawn, or when unclear. The supervisor decides. If asked: agent_create.",
   schema: proposalSchema.extend({
-    kind: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('A kind or a workflow; required unless workflow_run or preset'),
+    kind: z.string().min(1).optional().describe('Required unless preset'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const proposal = carnet.launchProposals.propose(

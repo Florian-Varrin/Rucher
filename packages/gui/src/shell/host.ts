@@ -294,10 +294,7 @@ export function createHost(context: HostContext) {
       await spawnAgent(desk, launcher, target.session, args ? { pick, task } : {});
       return null;
     },
-    launchTypes: () => [
-      ...launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
-      ...launcher.state.workflows.map((row) => ({ value: row.name, detail: 'workflow' })),
-    ],
+    launchTypes: () => launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
     focusComposer() {
       series.leave();
       void focusComposer();

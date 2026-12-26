@@ -14,7 +14,6 @@ import {
 
 export type Suggestion = MethodResult<'launch.suggest'>;
 export type KindRow = MethodResult<'kinds.list'>['kinds'][number];
-export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
 
 export interface LaunchForm {
   // The instruction: what the human wrote, and a direct launch's brief.
@@ -22,12 +21,10 @@ export interface LaunchForm {
   // The one-line label of the agent; empty until the suggestion gives it.
   label: string;
   name: string;
-  // A kind or a workflow.
+  // The kind.
   pick: string;
   // The preset of a proposal, which needs no pick.
   preset: string | null;
-  // The run of a workflow whose next step this launch takes.
-  workflowRun: number | null;
   // The agent it works on, for a spawn from a finished agent.
   target: string | null;
   // null: what launch.suggest resolves.
@@ -50,7 +47,6 @@ export function emptyForm(): LaunchForm {
     name: '',
     pick: '',
     preset: null,
-    workflowRun: null,
     target: null,
     mode: null,
     harness: null,
@@ -70,12 +66,11 @@ export function suggestParams(
   // The mission as the human edited it: a blank one is a problem the server reports.
   mission?: string,
 ): MethodParams<'launch.suggest'> | null {
-  if (!form.pick && !form.preset && form.workflowRun === null) return null;
+  if (!form.pick && !form.preset) return null;
   return {
     session,
     ...(form.preset ? { preset: form.preset } : {}),
     ...(form.pick ? { kind: form.pick } : {}),
-    ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
     ...(form.mode ? { mode: form.mode } : {}),
     ...(form.harness ? { harness: form.harness } : {}),
     ...(form.model.trim() ? { model: form.model.trim() } : {}),
@@ -120,7 +115,6 @@ export function createParams(
     ...(form.label.trim() ? { task: form.label.trim() } : {}),
     ...(form.pick ? { kind: form.pick } : {}),
     ...(form.preset ? { preset: form.preset } : {}),
-    ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
     ...(form.then ? { then: form.then } : {}),
     ...(form.target ? { target: form.target } : {}),
     ...(!form.preset || form.mode ? { mode: suggestion.mode } : {}),
@@ -144,9 +138,7 @@ export function formatTokens(tokens: number): string {
 
 // The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · session ctx 38k`.
 export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
-  const kind = suggestion.workflow
-    ? `${suggestion.workflow} › ${suggestion.kind}`
-    : suggestion.kind;
+  const kind = suggestion.chain ? `${suggestion.chain} › ${suggestion.kind}` : suggestion.kind;
   const run = suggestion.model ? `${suggestion.harness}/${suggestion.model}` : suggestion.harness;
   return [
     form.name.trim() || '…',
@@ -207,40 +199,15 @@ export function targetOptions(suggestion: Suggestion | null, current: string | n
   return current && !targets.includes(current) ? [...targets, current] : targets;
 }
 
-export const LAUNCH_GROUPS = ['Agents', 'Workflows'] as const;
-export type LaunchGroup = (typeof LAUNCH_GROUPS)[number];
-
 export interface LaunchOption {
   // Empty: the main chooses.
   name: string;
-  hint: string;
   layer: string | null;
 }
 
-// The rows of the first step's list: leaving the choice to the main, then the group's own.
-export function launchOptions(
-  kinds: readonly KindRow[],
-  workflows: readonly WorkflowRow[],
-  group: LaunchGroup,
-): LaunchOption[] {
-  const rows =
-    group === 'Agents'
-      ? kinds.map((row) => ({ name: row.name, hint: '', layer: row.layer }))
-      : workflows.map((row) => ({
-          name: row.name,
-          hint: (row.steps ?? []).join(' › '),
-          layer: row.layer,
-        }));
-  return [{ name: '', hint: '', layer: null }, ...rows];
-}
-
-export function groupOf(
-  pick: string,
-  kinds: readonly Pick<KindRow, 'name'>[],
-  workflows: readonly Pick<WorkflowRow, 'name'>[],
-): LaunchGroup {
-  const isKind = kinds.some((row) => row.name === pick);
-  return !isKind && workflows.some((row) => row.name === pick) ? 'Workflows' : 'Agents';
+// The rows of the first step's list: leaving the choice to the main, then the kinds.
+export function launchOptions(kinds: readonly KindRow[]): LaunchOption[] {
+  return [{ name: '', layer: null }, ...kinds.map((row) => ({ name: row.name, layer: row.layer }))];
 }
 
 // The next index of a list the arrows walk, stopping at its ends.
@@ -278,7 +245,6 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
     name: fields?.name ?? '',
     pick: fields?.kind ?? proposal.request.kind ?? '',
     preset: fields?.preset ?? null,
-    workflowRun: fields?.workflowRun ?? null,
     target: fields?.target ?? proposal.request.target ?? null,
     mode: fields?.mode ?? null,
     harness: fields?.harness ?? null,

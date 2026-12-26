@@ -45,13 +45,13 @@ export const TableItemSchema = z.object({
   updatedAt: z.string(),
 });
 
-// An agent's place in its workflow run.
+// An agent's place in its job's chain.
 export const AgentRunStepSchema = z.object({
-  run: z.number().int().positive(),
+  job: z.number().int().positive(),
   // Zero-based.
   index: count,
   of: count,
-  workflow: z.string(),
+  name: z.string(),
 });
 export type AgentRunStep = z.infer<typeof AgentRunStepSchema>;
 
@@ -102,7 +102,7 @@ export const AgentViewSchema = z.object({
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
   context: z.string().nullable().optional(),
-  // The workflow run it belongs to.
+  // Its place in its job's chain.
   step: AgentRunStepSchema.nullable(),
   // What the supervisor does next on it, or what it waits on, as a line.
   actionText: z.string().nullable(),
@@ -134,10 +134,8 @@ export const LaunchProposalFieldsSchema = z.object({
   name: z.string().min(1),
   // The one-line label of the task, shown wherever the agent is listed.
   task: z.string().min(1),
-  // A kind or a workflow.
   kind: z.string().min(1).optional(),
   preset: z.string().min(1).optional(),
-  workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   mode: AgentModeSchema.optional(),
@@ -157,7 +155,7 @@ export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
 
 export const LaunchRequestSchema = z.object({
   instruction: z.string().min(1),
-  // The kind or the workflow the human chose; the main does not re-decide it.
+  // The kind the human chose; the main does not re-decide it.
   kind: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),

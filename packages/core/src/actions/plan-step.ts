@@ -14,7 +14,7 @@ import type { PreparedTarget } from '../review-target.ts';
 import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from '../domains.ts';
 import { suggestAgentName } from '../launch-suggest.ts';
 import type { StepRunHost } from '../step-run.ts';
-import { handedOn, heldBy } from '../workflow-steps.ts';
+import { handedOn, heldBy } from '../chain-steps.ts';
 import { promote, reviewedSpace, startInSpace } from './launch.ts';
 
 export interface SchedulerHost extends StepRunHost {
@@ -25,7 +25,7 @@ export interface SchedulerHost extends StepRunHost {
 }
 
 const refuse = (message: string): never => {
-  throw new RucherError('INVALID_WORKFLOW', message);
+  throw new RucherError('INVALID_STEP', message);
 };
 
 function agentOfStep(carnet: Carnet, job: number, id: string): Agent | undefined {

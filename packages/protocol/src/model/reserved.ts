@@ -51,7 +51,7 @@ export type TaskTemplate = {
   done: string;
   autonomy?: string;
   budget?: AutonomyBudget;
-} & ({ kind: string } | { workflow: string } | { plan: string });
+} & ({ kind: string } | { plan: string });
 
 export type PilotStateName = 'idle' | 'active' | 'stopped';
 

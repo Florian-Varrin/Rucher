@@ -12,7 +12,7 @@ import {
 } from '@rucher/carnet';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
-import { type RunStep, runStepOf } from '../workflow-steps.ts';
+import { type RunStep, runStepOf } from '../chain-steps.ts';
 import { requireOpenAgent, step as stepAgent } from './agents.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { findingsSentMessage } from '@rucher/render';

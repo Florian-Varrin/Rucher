@@ -2,7 +2,6 @@ import { expect, test } from 'vite-plus/test';
 import {
   archiveSessionRow,
   archiveWorkspaceSessions,
-  createRun,
   listJobs,
   mergeSessions,
   migrate,
@@ -183,7 +182,7 @@ test('a job change reaches the feed', () => {
   ).toEqual([{ session: 's1', workspace: 'shop', op: 'insert', payload: '{"state":"open"}' }]);
 });
 
-test('an agent and a run take a job of their own session only', () => {
+test('an agent takes a job of its own session only', () => {
   const db = databaseAt();
   addSession(db, 's1');
   addSession(db, 's2');
@@ -214,7 +213,6 @@ test('an agent and a run take a job of their own session only', () => {
       job: job.id,
     }),
   ).toThrowError(unknown);
-  expect(() => createRun(ctx, 's1', { name: 'x' } as never, 0, job.id)).toThrowError(unknown);
 });
 
 test.each([
@@ -227,28 +225,19 @@ test.each([
     'a merge collision',
     (db: ReturnType<typeof databaseAt>) => mergeSessions(testContext(db), 's1', 's2'),
   ],
-])('%s leaves the runs of the agents it closes, and closes their job', (_, close) => {
+])('%s closes the job of the agents it closes', (_, close) => {
   const db = databaseAt();
   addSession(db, 's1');
   addSession(db, 's2');
   const ctx = testContext(db);
   const job = openJob(ctx, 's1', 'Cache the cart').id;
-  const hold = (status: string, agent: string) => {
-    const run = addRun(db, 's1', status);
-    const id = addAgent(db, 's1', agent, { run });
+  for (const agent of ['cart', 'login']) {
+    const id = addAgent(db, 's1', agent);
     db.prepare('UPDATE agents SET job = ? WHERE id = ?').run(job, id);
-    db.prepare('UPDATE workflow_runs SET job = ?, agent_id = ? WHERE id = ?').run(job, id, run);
-  };
-  hold('running', 'cart');
-  hold('looping', 'login');
-  addAgent(db, 's2', 'cart');
-  addAgent(db, 's2', 'login');
+    addAgent(db, 's2', agent);
+  }
 
   close(db);
 
-  expect(db.prepare('SELECT status FROM workflow_runs ORDER BY id').all()).toEqual([
-    { status: 'left' },
-    { status: 'left' },
-  ]);
   expect(db.prepare('SELECT state FROM jobs').all()).toEqual([{ state: 'closed' }]);
 });

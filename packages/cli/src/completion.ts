@@ -113,15 +113,6 @@ export function suggestKinds(context: CompletionContext, complete: Complete): vo
   });
 }
 
-export function suggestWorkflows(context: CompletionContext, complete: Complete): void {
-  quietly(() => {
-    const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const definition of definitions(context.env, workspace).workflows().top.values()) {
-      complete(definition.name, definition.layer);
-    }
-  });
-}
-
 export function suggestPresets(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
@@ -190,7 +181,6 @@ const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
 const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
 const presets: Handler = (complete) => suggestPresets(processContext(), complete);
-const workflows: Handler = (complete) => suggestWorkflows(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 const interfaces: Handler = (complete) => {
@@ -291,13 +281,6 @@ export const completionConfig = {
       subCommands: {
         list: { options: workspace },
         show: { args: { name: presets }, options: workspace },
-        check: { options: workspace },
-      },
-    },
-    workflows: {
-      subCommands: {
-        list: { options: workspace },
-        show: { args: { name: workflows }, options: workspace },
         check: { options: workspace },
       },
     },

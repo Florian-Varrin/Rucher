@@ -65,25 +65,17 @@ function fixture(method: MethodName): { params: never; result: unknown } {
   return { params: request.params, result: response.result };
 }
 
-test('the fixtures of the kinds and workflows reads run against the live handlers', async () => {
+test('the fixtures of the kinds reads run against the live handlers', async () => {
   const { client } = await boot();
-  for (const method of ['kinds.list', 'workflows.list'] as const) {
-    const { params, result } = fixture(method);
-    const live = (await client.request(method, params)) as unknown as Record<string, unknown[]>;
-    const key = method === 'kinds.list' ? 'kinds' : 'workflows';
-    const builtIns = (result as Record<string, { layer: string }[]>)[key]!.filter(
-      (row) => row.layer === 'built-in',
-    );
-    expect(live[key]).toEqual(expect.arrayContaining(builtIns));
-  }
+  const { params, result } = fixture('kinds.list');
+  const live = await client.request('kinds.list', params);
+  const builtIns = (result as { kinds: { layer: string }[] }).kinds.filter(
+    (row) => row.layer === 'built-in',
+  );
+  expect(live.kinds).toEqual(expect.arrayContaining(builtIns));
   const kind = await client.request('kinds.show', fixture('kinds.show').params);
   expect(kind).toMatchObject({ kind: { name: 'plan', layer: 'built-in' }, path: null });
   expect(kind.sources).toEqual((fixture('kinds.show').result as { sources: unknown }).sources);
-  const workflow = await client.request('workflows.show', fixture('workflows.show').params);
-  // The fixture shortens the notes.
-  expect({ ...workflow, workflow: { ...workflow.workflow, notes: '' } }).toEqual(
-    fixture('workflows.show').result,
-  );
   await expect(client.request('kinds.show', { name: 'nope' })).rejects.toMatchObject({
     data: { code: 'INVALID_KIND' },
   });

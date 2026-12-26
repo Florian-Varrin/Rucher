@@ -33,11 +33,11 @@ import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
 import {
   chainLabel,
-  chainWorkflow,
+  chainLinks,
   handedOn,
-  planRunStart,
+  planChainStart,
   suggestedChains,
-} from './workflow-steps.ts';
+} from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from './domains.ts';
 
@@ -179,10 +179,10 @@ export function suggestLaunch(
   const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
   const planned = preset ? { ...input, kind: input.kind ?? preset.kind } : input;
   const { then, ...plain } = planned;
-  const chain = then?.length ? chainWorkflow(carnet, { ...plain, then }) : undefined;
+  const chain = then?.length ? chainLinks(carnet, { ...plain, then }) : undefined;
   if (chain) problems.push(...chain.problems);
-  const runStart = planRunStart(carnet, session.id, chain && !chain.workflow ? plain : planned);
-  const step = runStart?.workflow.steps[runStart.index];
+  const chainStart = planChainStart(carnet, session.id, chain && !chain.links ? plain : planned);
+  const step = chainStart?.links[chainStart.index];
   const kind = step?.kind ?? planned.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const kindDef = carnet.kindDefinition(kind);
@@ -251,11 +251,8 @@ export function suggestLaunch(
 
   const target =
     input.target?.trim() ||
-    (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
-  const onLoop =
-    !!runStart?.workflow.steps[runStart.index]?.loop &&
-    !!target &&
-    target === runStart.previous?.name;
+    (kindDef.target === 'required' && chainStart?.previous ? chainStart.previous.name : undefined);
+  const onLoop = !!step?.loop && !!target && target === chainStart?.previous?.name;
   const targetIssue = carnet.agents.targetProblem(session.id, kind, kindDef, target, onLoop);
   if (targetIssue) problems.push(targetIssue);
 
@@ -275,16 +272,16 @@ export function suggestLaunch(
   const handed = missionAttachments(
     carnet,
     session,
-    runStart?.previous ? handedOn(carnet, runStart.previous) : [],
+    chainStart?.previous ? handedOn(carnet, chainStart.previous) : [],
     problems,
   );
   const added = missionAttachments(carnet, session, input.attachments ?? [], problems);
-  const workflowStep = runStart && { workflow: runStart.workflow.name, index: runStart.index };
+  const chainStep = chainStart && { chain: chainStart.name, index: chainStart.index };
   const mission =
     mode === 'cold'
       ? coldMissionText({
           task: input.task,
-          step: workflowStep,
+          step: chainStep,
           attachments: [...handed, ...added],
         })
       : null;
@@ -300,8 +297,8 @@ export function suggestLaunch(
 
   return {
     kind,
-    workflow: runStart?.workflow.name ?? null,
-    stepIndex: runStart?.index ?? null,
+    chain: chainStart?.name ?? null,
+    stepIndex: chainStart?.index ?? null,
     mode,
     forkUnavailable: host.forkUnavailable,
     harness,
@@ -332,9 +329,9 @@ export function suggestLaunch(
         }
       : {}),
     notes,
-    // A workflow or a run has its steps already: a chain offered there would be refused.
-    thenLabel: then?.length && chain?.workflow ? chainLabel(kind, then) : null,
-    chains: runStart && !chain?.workflow ? [] : suggestedChains(carnet, kind),
+    // A step of a job has its steps already: a chain offered there would be refused.
+    thenLabel: then?.length && chain?.links ? chainLabel(kind, then) : null,
+    chains: chainStart && !chain?.links ? [] : suggestedChains(carnet, kind),
     repos: needsWorkspace ? (carnet.workspace?.repos ?? []).map((repo) => repo.name) : [],
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,

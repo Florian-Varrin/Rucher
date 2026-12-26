@@ -8,19 +8,19 @@ When the plan has several steps, the promotion to implement reads "Implement the
 
 <!-- next:option -->
 
-- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with `kind: {{kind}}`.
+- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the rucher skill, with `kind: {{kind}}`.
 
 <!-- next:option_server -->
 
 - **{{Kind}} next:** ask what it should do, unless the human said it, then `agent_promote` with `kind: {{kind}}`, plus `cold: true` and a `mission` only to start a new agent: otherwise the server continues the same one.
 
-<!-- next:workflow -->
+<!-- next:job -->
 
-- **{{Kind}} next:** the workflow's next step: `agent_promote` with `kind: {{kind}}`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.
+- **{{Kind}} next:** the job's next step: `agent_promote` with `kind: {{kind}}`{{worktree}}, then see "Promoting an agent" in the rucher skill. The task stays: nothing to ask about what it does.
 
-<!-- next:workflow_server -->
+<!-- next:job_server -->
 
-- **{{Kind}} next:** the workflow's next step: `agent_promote` with `kind: {{kind}}`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.
+- **{{Kind}} next:** the job's next step: `agent_promote` with `kind: {{kind}}`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.
 
 <!-- next:route -->
 

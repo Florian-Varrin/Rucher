@@ -90,8 +90,8 @@ import {
   type PendingList,
   type StoredReplyLine,
   withoutSessionEnv,
-  workflowsListData,
-  workflowsShowData,
+  queueLeftRunsNotice,
+  takeOldWorkflowsWarning,
   type DirectLine,
   APPROVE_OPTION,
   type AgentAction,
@@ -1551,8 +1551,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             forkUnavailable !== null && mode !== 'cold'
               ? { reason: forkUnavailable, asked: mode }
               : undefined,
-          from: params.from,
-          workflowRun: params.workflowRun,
           then: params.then,
           job: params.job,
           target: params.target,
@@ -1854,13 +1852,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
     'kinds.show': (params: { workspace?: string; name: string }) =>
       kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
-    'workflows.list': (params: { workspace?: string }) =>
-      workflowsListData(definitions(env, workspaceOf(params.workspace, env)).workflows()),
-    'workflows.show': (params: { workspace?: string; name: string }) =>
-      workflowsShowData(
-        definitions(env, workspaceOf(params.workspace, env)).workflows(),
-        params.name,
-      ),
     'ref.add': (params: { session: string; path: string; agent?: string }) => {
       absolutePath(params.path);
       const { carnet, session } = runners.resolve(params.session);
@@ -2163,6 +2154,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     store = openCarnetStore({ env });
     catchUpJobs();
+    const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
+    if (oldWorkflows) log.write(oldWorkflows);
     // The lock is held, so a session still held by a server was left by a dead one.
     for (const id of store.releaseServerSessions()) {
       log.write(`session ${id} released`);
@@ -2175,6 +2168,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
       } catch (error) {
         log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
+      }
+    }
+    // An open session is told without being opened again.
+    for (const id of store.workspace(null).sessionsWithLeftRuns()) {
+      try {
+        const carnet = carnetFor(store, id);
+        if (!carnet.sessions.require(id).archivedAt) queueLeftRunsNotice(carnet, id);
+      } catch (error) {
+        log.write(`session ${id} not told of removed workflows: ${(error as Error).message}`);
       }
     }
     markStoppedAgents(store, causes, { startup: true, log: (line) => log.write(line) });

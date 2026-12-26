@@ -270,6 +270,7 @@ export interface StepLine {
 }
 
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
+  'workflows.removed': (data: { text: string }) => ({ line: data.text }),
   'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
   'gesture.answered': (data: GestureLine) => ({ line: data.text }),
   'lead.answered': (data: AnsweredUpLine) => ({
@@ -370,9 +371,12 @@ const WAITS: Record<Waiter, string> = {
   orchestrator: ' · waits on the orchestrator',
 };
 
-/** A result of a job, told once: never dropped for room. */
-export const isJobResult = (kind: string): boolean =>
-  kind === 'job.step' || kind === 'job.ended' || kind === 'job.done';
+/** Told once, such as a job's result: never dropped for room. */
+export const isNeverDropped = (kind: string): boolean =>
+  kind === 'job.step' ||
+  kind === 'job.ended' ||
+  kind === 'job.done' ||
+  kind === 'workflows.removed';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
 function lineOf(fragments: readonly Fragment[], waits: string): string {
@@ -430,11 +434,11 @@ export function renderMainContext(
   const told = new Map(
     shown.flatMap((group, index) => group.items.map((item) => [item.id, lines[index]!])),
   );
-  // A job's lines past the limit are not counted: the next delivery tells them.
+  // Those past the limit are not counted: the next delivery tells them.
   const rest = groups
     .slice(limit)
     .flatMap((group) => group.items)
-    .filter((item) => !isJobResult(item.kind)).length;
+    .filter((item) => !isNeverDropped(item.kind)).length;
   if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
   return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
 }

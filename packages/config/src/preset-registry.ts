@@ -17,6 +17,7 @@ import {
   loadLayered,
   type Resolved,
 } from './layers.ts';
+import { removedWorkflowSentence, WORKFLOWS_REMOVED } from './removed-workflows.ts';
 
 export const PRESETS_DIRECTORY = 'presets';
 
@@ -44,7 +45,11 @@ function issueTexts(issues: readonly z.core.$ZodIssue[], prefix: string[] = []):
   return issues.flatMap((issue) => {
     const path = [...prefix, ...issue.path.map(String)];
     if (issue.code === 'unrecognized_keys') {
-      return issue.keys.map((key) => `unknown key ${[...path, key].join('.')}`);
+      return issue.keys.map((key) =>
+        key === 'workflow'
+          ? `workflow: ${WORKFLOWS_REMOVED}`
+          : `unknown key ${[...path, key].join('.')}`,
+      );
     }
     return [path.length ? `${path.join('.')}: ${issue.message}` : issue.message];
   });
@@ -79,7 +84,9 @@ function presetProblems(fields: PresetFields, kinds: KindRegistry): string[] {
     return [
       kinds.top.has(kind)
         ? `kind: ${kind} is invalid, see rucher kinds check`
-        : `kind: no kind named ${kind}`,
+        : kinds.removed?.().has(kind)
+          ? `kind: ${removedWorkflowSentence(kind)}`
+          : `kind: no kind named ${kind}`,
     ];
   }
   if (mode === 'cold' && !kindRoot(resolved)) {

@@ -38,7 +38,7 @@ export const RESOURCES_RULE =
 
 export function loopRule(target: string | null): string {
   const before = target ? `\`${target}\`` : 'the agent before you';
-  return `You are a step of a workflow loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
+  return `You are a step of a loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
 }
 
 export function notesRule(path: string): string {
@@ -220,7 +220,7 @@ export function createText(input: CreateTextInput): string {
   const { agent, cold, step } = input;
   const choice = `\n${runLines(agent, input.preset?.sources ?? input.sources)}`;
   const presetLine = input.preset ? `\nPreset ${input.preset.name}` : '';
-  const workflowLine = step ? `\n${runLabel(step)}` : '';
+  const chainLine = step ? `\n${runLabel(step)}` : '';
   const briefLine =
     agent.mission || agent.attachments?.length
       ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
@@ -228,7 +228,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${presetLine}${chainLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -459,15 +459,13 @@ export function promoteResultText(result: PromoteTextInput): string {
       : `${EMOJI.running} ${agent.name} promoted to ${agent.kind}`,
   ];
   if (run) {
-    const title = run.run.chain
-      ? `job ${run.run.id}`
-      : `workflow ${run.run.name} (run ${run.run.id})`;
+    const title = `job ${run.run.id}`;
     lines.push(
       run.left
         ? `${title} left: ${agent.kind} is off its path`
         : run.run.status === 'done'
           ? `${title} done: ${agent.name} fixes what its loop left`
-          : `${title}: step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
+          : `${title}: step ${run.run.stepIndex + 1}/${run.run.steps.length} ${agent.kind}`,
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
@@ -505,7 +503,7 @@ export interface FindingsTextInput {
   discussed: readonly number[];
   // The routes a finding can take now, in its then's order.
   routes: readonly string[];
-  // A workflow keeps its own route; the reviewer's other one only shows.
+  // A chain keeps its own route; the reviewer's other one only shows.
   inRun: boolean;
 }
 

@@ -166,7 +166,7 @@ test('Close wins over a recommended step, and a recommended apply is ignored', (
   expectCloses();
 });
 
-test('Close leads in a workflow run too', () => {
+test('Close leads in a chain too', () => {
   start({ kind: 'implement' });
   carnet.agents.drop(SESSION, 'cart');
   carnet.agents.create(SESSION, {

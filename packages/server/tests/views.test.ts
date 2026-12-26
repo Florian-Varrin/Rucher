@@ -122,16 +122,16 @@ test('the snapshot carries the session rules and the agent lines a client shows 
     session: session.id,
     name: 'ttl',
     task: 'Expire carts after a day',
-    kind: 'feature',
+    kind: 'plan',
+    then: [{ kind: 'implement', via: 'promote' }],
     mode: 'cold',
     mission: 'Plan the cart expiry',
   });
   const running = (await snapshotOf(client, session.id)).agents.find((one) => one.name === 'ttl')!;
   expect(running.step).toMatchObject({
-    run: created.step!.run.id,
+    job: created.step!.run.id,
     index: 0,
-    of: created.step!.run.steps.length,
-    workflow: 'feature',
+    of: 2,
   });
   expect(running.runTag).toMatch(/^cc·/);
 
@@ -157,7 +157,7 @@ test('the snapshot carries the session rules and the agent lines a client shows 
 
   const { agents } = await client.request('agent.list', { session: session.id });
   expect(agents[0]).toMatchObject({ name: 'ttl', actionText: 'validate · 1 question' });
-  expect(agents[0]?.step).toMatchObject({ workflow: 'feature', index: 0 });
+  expect(agents[0]?.step).toMatchObject({ index: 0, of: 2 });
 
   const listed = await client.request('session.list', { workspace: 'shop' });
   expect(listed.sessions.find((one) => one.id === session.id)).toMatchObject({

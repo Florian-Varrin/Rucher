@@ -148,7 +148,7 @@ test('a then on agent.create runs from its job steps, its loop holding the targe
   });
   expect(suggested).toMatchObject({
     kind: 'implement',
-    workflow: 'implement-review',
+    chain: 'implement-review',
     problems: [],
   });
 
@@ -379,7 +379,7 @@ test('three rounds, a stop and a server restart, then the reviewer is promoted i
     decisions: [{ n: 1, decision: 'promoted' }],
   });
   expect((await report('ttl-check')).step).toMatchObject({
-    run: { id: job, job: true },
+    run: { id: job },
     loop: { used: 3, rounds: 3, exhausted: 'promote implement' },
   });
 

@@ -339,7 +339,7 @@ test('the launch proposal starts a cold worktree agent on the seeded server', as
   launcher.changed();
   await vi.waitFor(() => expect(state.pending).toBe(false));
   expect(state.suggestion).toMatchObject({ kind: 'implement', stepIndex: 0 });
-  expect(state.suggestion!.workflow).toBe('implement-review');
+  expect(state.suggestion!.chain).toBe('implement-review');
   const result = await launcher.launch();
   expect(state.error).toBeNull();
   expect(result).toMatchObject({

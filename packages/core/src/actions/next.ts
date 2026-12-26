@@ -24,14 +24,14 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
-import { runStepOf } from '../workflow-steps.ts';
+import { runStepOf } from '../chain-steps.ts';
 import { serverTakes } from '../apply-choices.ts';
 import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
 export type NextPick = Pick<NextOptionData, 'type'> &
-  Partial<Pick<NextOptionData, 'kind' | 'workflowRun' | 'target' | 'after'>> & {
+  Partial<Pick<NextOptionData, 'kind' | 'target' | 'after'>> & {
     mode?: AgentMode | undefined;
     mission?: string | undefined;
     repo?: string | undefined;
@@ -70,8 +70,7 @@ function offered(options: readonly NextOptionData[], pick: NextPick): NextOption
       item.type === pick.type &&
       item.kind === pick.kind &&
       item.after === pick.after &&
-      (pick.target === undefined || item.target === pick.target) &&
-      (pick.workflowRun === undefined || item.workflowRun === pick.workflowRun),
+      (pick.target === undefined || item.target === pick.target),
   );
   if (!found) {
     throw new RucherError(
@@ -96,12 +95,11 @@ function spawnProposal(
   const target = targeted ? { target: agent.name } : {};
   const step = runStepOf(carnet, agent);
   const next = step?.current && step.transition === `spawn ${option.kind}`;
-  const job = next && step.run.chain ? { job: step.run.id } : {};
+  const job = next ? { job: step.run.id } : {};
   const suggestion = carnet.suggestLaunch(
     session,
     {
       kind: option.kind!,
-      ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
       ...target,
       ...job,
       task,
@@ -120,7 +118,6 @@ function spawnProposal(
     name,
     task: suggestion.label ?? taskLabel(task),
     kind: suggestion.kind,
-    ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
     ...target,
     ...job,
     mode: suggestion.mode,

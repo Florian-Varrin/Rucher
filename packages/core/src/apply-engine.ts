@@ -33,7 +33,7 @@ import {
   type RunningProcess,
 } from './apply-provider.ts';
 import type { Carnet } from './carnet.ts';
-import { runStepOf } from './workflow-steps.ts';
+import { runStepOf } from './chain-steps.ts';
 import { resolvedConfig } from './config.ts';
 import { applyProvider, WORKSPACE_PROVIDER } from './domains.ts';
 import { pullRequestText, readReport } from './report.ts';
@@ -169,7 +169,7 @@ function reviewToCome(carnet: Carnet, agent: Agent): boolean {
   const status = agent.pendingStatus ?? agent.status;
   if (!['running', 'blocked', 'answer', 'discussing'].includes(status)) return false;
   const at = runStepOf(carnet, agent);
-  return !!at?.current && !!at.run.workflow.steps[at.index + 1]?.loop;
+  return !!at?.current && !!at.run.steps[at.index + 1]?.loop;
 }
 
 // A check that passed, on a checkout in that state.

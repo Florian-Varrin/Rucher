@@ -77,13 +77,6 @@ const job: Rule = (value, bound) => {
   if (id !== bound.job) bound.outside(`job ${String(value as number | string)}`);
 };
 
-const run: Rule = (value, bound) => {
-  const one = bound.carnet.runs.get(value as number);
-  if (one && (one.session !== bound.lead.session || one.job !== bound.job)) {
-    bound.outside(`run ${one.id}`);
-  }
-};
-
 // A ref and a document are the session's files; the others name an agent.
 const ATTACHED: Record<string, Record<string, Rule>> = {
   ref: { id: free, lines: free },
@@ -145,7 +138,6 @@ const launched: Record<string, Rule> = {
   task: free,
   kind: free,
   preset: free,
-  workflow_run: run,
   then: free,
   target,
   job,

@@ -28,7 +28,7 @@
     "id": 54,
     "result": {
       "kind": "implement",
-      "workflow": null,
+      "chain": null,
       "stepIndex": null,
       "mode": "cold",
       "forkUnavailable": null,

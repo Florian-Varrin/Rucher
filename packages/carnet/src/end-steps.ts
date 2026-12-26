@@ -280,7 +280,7 @@ export interface ThenContext {
   blockSteps: number;
   // Its plan holds steps that are not approved yet.
   approvable: boolean;
-  // A workflow run's steps, put first in this order, and the one its agent already took.
+  // A chain's steps, put first in this order, and the one its agent already took.
   first?: readonly string[] | undefined;
   drop?: string | undefined;
 }

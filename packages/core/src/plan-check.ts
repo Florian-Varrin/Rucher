@@ -40,7 +40,7 @@ import {
   withLines,
 } from './plan-steps.ts';
 import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
-import { loopRounds } from './workflow-steps.ts';
+import { loopRounds } from './chain-steps.ts';
 
 interface Checked {
   draft: DraftStep;

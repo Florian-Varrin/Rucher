@@ -26,7 +26,6 @@ export const ACTION_SCHEMAS = {
     mode: true,
     isolated: true,
   }).extend({
-    workflowRun: z.number().int().min(1).optional(),
     isolated,
     sandbox: z.union([z.string(), z.literal(true)]).optional(),
     cold: z.boolean().optional(),

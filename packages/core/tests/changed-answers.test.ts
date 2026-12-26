@@ -220,14 +220,14 @@ function handInAsking(carnet: Carnet, session: string): void {
   carnet.agents.finishWith(session, 'cart', { reportPath, questions: [QUESTION] });
 }
 
-test.each(TERMINAL)('%s: a workflow keeps its own step right below Resume', (mode) => {
+test.each(TERMINAL)('%s: a chain keeps its next step right below Resume', (mode) => {
   const { carnet, session, types, next, answer } = setup(mode, {
     then: [{ kind: 'review', via: 'spawn' }],
   });
   handInAsking(carnet, session);
   answer('memory');
   expect(types().slice(0, 3)).toEqual(['resume', 'spawn', 'apply']);
-  const [first, ...others] = next().split('Alternatives, off the workflow');
+  const [first, ...others] = next().split("Alternatives, off the job's chain");
   expect(first).toMatch(/- \*\*Resume \(Recommended\):\*\*.*\n- \*\*Spawn review:\*\* the job/);
   expect(first).not.toContain('**Apply:**');
   expect(others.join()).toContain('**Apply:**');

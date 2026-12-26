@@ -47,7 +47,6 @@ import { requireJob, requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { moveSteps, recordSteps } from './step-records.ts';
-import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
 import { markAgentStarted } from './agent-lines.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
@@ -212,9 +211,6 @@ export interface Agent {
   attachments: Attachment[] | null;
   produced: Produced | null;
   recommendedThen: RecommendedThen | null;
-  // The workflow run it belongs to and the step it holds there.
-  workflowRun: number | null;
-  stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
   // Set only on a running agent that nothing runs.
@@ -256,8 +252,6 @@ export interface StartAgentInput {
   harness?: string | undefined;
   model?: string | undefined;
   effort?: string | undefined;
-  workflowRun?: number | undefined;
-  stepIndex?: number | undefined;
   // It loops with its target, whatever that agent's kind.
   onLoop?: boolean | undefined;
   // Allows the target `job`, which only a plan step's caller can give it what to read for.
@@ -337,8 +331,6 @@ export interface AgentRow {
   attachments: string | null;
   produced: string | null;
   recommended_then: string | null;
-  workflow_run: number | null;
-  step_index: number | null;
   blocked_cause: string | null;
   stop_kind: AgentStopKind | null;
   stop_cause: string | null;
@@ -418,8 +410,6 @@ export function toAgent(row: AgentRow): Agent {
     attachments: fromJsonColumn(attachmentsSchema, row.attachments),
     produced: fromJsonColumn(producedSchema, row.produced),
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
-    workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
-    stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
     stopped:
       row.stop_kind === null
@@ -532,7 +522,6 @@ export function closeAgentsWhere(
     const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
       .run(at, at, ...params).changes;
-    leaveRunsOf(db, where, params, at);
     for (const { id } of closing) recordSteps(db, Number(id), at);
     for (const { session, job, role } of closing) {
       if (role === 'orchestrator' && job !== null) restoreUnread(db, session, Number(job));
@@ -835,14 +824,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no isolated space: start ${name} with a kind whose access allows isolated, or promote it with agent_promote`,
     );
   }
-  const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
-  const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
-  const onLoop =
-    input.onLoop ||
-    (input.stepIndex !== undefined &&
-      !!run?.workflow.steps[input.stepIndex]?.loop &&
-      !!previous &&
-      input.target?.trim() === previous.name);
+  const onLoop = input.onLoop ?? false;
   const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop, input.wholeJob);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.isolatedSpace), input.sandbox);
@@ -856,8 +838,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, isolated_space, provider_data,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
-         attachments, kind_def, workflow_run, step_index, job, level)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, job, level)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -878,8 +860,6 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
-      input.workflowRun ?? null,
-      input.stepIndex ?? null,
       input.job ?? null,
       input.level ?? null,
     );
@@ -1191,7 +1171,6 @@ export function closeAgent(
   ctx.db
     .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
     .run(nowIso(ctx), nowIso(ctx), agent.id);
-  endRunsOf(ctx, agent.id);
   recordSteps(ctx.db, agent.id, nowIso(ctx));
   if (agent.role === 'orchestrator' && agent.job !== null) {
     restoreUnread(ctx.db, session, agent.job);
@@ -1230,8 +1209,6 @@ export interface PromoteAgentInput {
   target?: string | undefined;
   wholeJob?: boolean | undefined;
   kinds?: KindCatalog | undefined;
-  // The workflow step the promotion moves it to; undefined takes it out of its run.
-  stepIndex?: number | undefined;
   // The agent has a conversation to be told of its new kind in.
   untold?: boolean | undefined;
   // Thrown as ISOLATION_REQUIRED when the agent would work in an isolated space it doesn't have.
@@ -1405,8 +1382,7 @@ export function promoteAgent(
          provider_data = CASE WHEN ? != isolated_space THEN ?
            ELSE COALESCE(json_patch(COALESCE(provider_data, '{}'), ?), provider_data) END, mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, level = ?, ${CLEAR_WAIT_SET}, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
-         workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
+         kind_def = ?, level = ?, ${CLEAR_WAIT_SET}, produced = NULL, recommended_then = NULL, nothing_to_apply = 0
        WHERE id = ?`,
     )
     .run(
@@ -1422,8 +1398,6 @@ export function promoteAgent(
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
       input.level ?? keptLevel(agent, targetDef.access, targetDef.level) ?? null,
-      input.stepIndex ?? null,
-      input.stepIndex ?? null,
       agent.id,
     );
   moveSteps(ctx.db, agent.id, agent.id, target, nowIso(ctx));

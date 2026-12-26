@@ -32,6 +32,7 @@ import {
   type QueuedMessage as QueuedRow,
   prepareServerNew,
   prepareServerResume,
+  queueRemovedWorkflows,
   prepareServerTakeOver,
   type ServerStart,
   type RoomEntry,
@@ -939,6 +940,13 @@ export class Runners {
     const { session } = start;
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
+    try {
+      queueRemovedWorkflows(carnet, session.id);
+    } catch (error) {
+      this.options.log(
+        `session ${session.id} not told of removed workflows: ${(error as Error).message}`,
+      );
+    }
     const token = tokens.mint({ session: session.id, agent: null });
     this.observed.delete(session.id);
     const { compactAt } = contextSettings(carnet);

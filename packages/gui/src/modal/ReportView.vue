@@ -73,11 +73,9 @@ defineExpose({ keydown, focus: () => reading.value?.focus(), head });
           >
         </p>
         <p v-if="summary.step">
-          {{
-            summary.step.run.job
-              ? `Job ${summary.step.run.id}`
-              : `Workflow ${summary.step.run.name} (run ${summary.step.run.id})`
-          }}: step {{ summary.step.index + 1 }}/{{ summary.step.run.steps.length }}
+          Job {{ summary.step.run.id }}: step {{ summary.step.index + 1 }}/{{
+            summary.step.run.steps.length
+          }}
         </p>
         <p v-if="summary.agent.blockedCause">Blocked: {{ summary.agent.blockedCause }}</p>
         <template v-for="section in sections" :key="section.title">

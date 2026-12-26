@@ -7,7 +7,7 @@ import { readPlanSteps } from './plan-steps.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, stepCount } from './report.ts';
 import type { StepRunHost } from './step-run.ts';
-import { loopRounds } from './workflow-steps.ts';
+import { loopRounds } from './chain-steps.ts';
 
 export interface PlanChoice {
   version: number;

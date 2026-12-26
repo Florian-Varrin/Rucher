@@ -6,7 +6,7 @@ import {
   DeliverableSchema,
   DeliverInputSchema,
   ThenSchema,
-  WORKFLOW_VIAS,
+  STEP_VIAS,
 } from './kinds.ts';
 import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
@@ -147,18 +147,17 @@ export const FindingSchema = z.object({
 });
 export type FindingData = z.infer<typeof FindingSchema>;
 
-// An agent's place in its workflow run.
+// An agent's place in its job's chain.
 export const RunStepSchema = z.object({
   run: z.object({
+    // The job's number.
     id: z.number().int().positive(),
-    // The id is a job's: its steps, not a workflow run.
-    job: z.boolean().optional(),
     name: z.string(),
     status: z.string(),
-    steps: z.array(z.object({ kind: z.string(), via: z.enum(WORKFLOW_VIAS).optional() })),
+    steps: z.array(z.object({ kind: z.string(), via: z.enum(STEP_VIAS).optional() })),
   }),
   index: count,
-  // The agent holds the run's step and the run waits on its gesture.
+  // The agent holds the chain's step and the chain waits on its gesture.
   current: z.boolean(),
   transition: z.string().optional(),
   taken: z.string().optional(),
@@ -197,8 +196,6 @@ export const NextOptionSchema = z.object({
   recommended: z.boolean(),
   // promote, spawn: the kind it continues as or starts.
   kind: z.string().optional(),
-  // spawn: the workflow run whose next step it takes.
-  workflowRun: z.number().int().positive().optional(),
   // send-back: the agent the work goes back to; back: the agent the loop resumes.
   target: z.string().optional(),
   // later-after: the running agent the item waits on.
@@ -290,19 +287,15 @@ export const AgentCreateParamsSchema = z.object({
   session,
   name: z.string().min(1).optional(),
   task: z.string().min(1).optional(),
-  // A kind or a workflow.
   kind: z.string().min(1).optional(),
   // Sets what the launch leaves out; with a mission, name and task may be left out.
   preset: z.string().min(1).optional(),
-  from: z.string().min(1).optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
   level: LevelSchema.optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
-  // The workflow run whose next step this agent takes; its kind and mode come from the step.
-  workflowRun: z.number().int().positive().optional(),
-  // The steps that follow `kind`, fixed now: an inline workflow. Not with a workflow or a run.
+  // The steps that follow `kind`, fixed now.
   then: z.array(ChainStepSchema).optional(),
   // A job's number, an open one's name, or the name of a new one.
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
@@ -555,7 +548,7 @@ export const FindingsListResultSchema = z.object({
   discussing,
   // The routes a finding can take now, in its then's order.
   routes: z.array(z.string()),
-  // A workflow keeps its own route; the reviewer's other one only shows.
+  // A chain keeps its own route; the reviewer's other one only shows.
   inRun: z.boolean(),
 });
 export type FindingsListData = z.infer<typeof FindingsListResultSchema>;
@@ -643,10 +636,8 @@ export const MainContextEventSchema = z.object({
 // The launch proposal's defaults, resolved as agent.create would, without starting anything.
 export const LaunchSuggestParamsSchema = z.object({
   session,
-  // A kind or a workflow; a workflow suggests its first step.
   kind: z.string().min(1).optional(),
   preset: z.string().min(1).optional(),
-  workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
   // Its next step of this kind is what the launch takes.
   job: z.number().int().positive().optional(),
@@ -665,8 +656,8 @@ export const LaunchSuggestParamsSchema = z.object({
 });
 export const LaunchSuggestResultSchema = z.object({
   kind: z.string(),
-  workflow: z.string().nullable(),
-  // The run's step this launch takes.
+  // The job's chain and the step of it this launch takes.
+  chain: z.string().nullable(),
   stepIndex: count.nullable(),
   mode: AgentModeSchema,
   // Null when a fork can be taken; else why not (no main conversation, a harness without fork).
@@ -689,8 +680,8 @@ export const LaunchSuggestResultSchema = z.object({
   notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.
   thenLabel: z.string().nullable(),
-  // Chains the kind's then offers, to launch as `then`. None for a workflow or a run, which have
-  // their steps.
+  // Chains the kind's then offers, to launch as `then`. None for a launch that takes a step of a
+  // job, which has its steps.
   chains: z.array(z.object({ label: z.string(), then: z.array(ChainStepSchema) })),
   // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),

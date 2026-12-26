@@ -28,7 +28,6 @@ export interface FeedOutput {
 const WATCHED = new Set([
   'agent',
   'table',
-  'workflow_run',
   'question',
   'finding',
   'discussion',

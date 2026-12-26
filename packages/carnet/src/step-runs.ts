@@ -1,19 +1,33 @@
-import { chainStepId, type Step, type StepStatus, type WorkflowStep } from '@rucher/protocol';
+import { type ChainLink, chainStepId, type Step, type StepStatus } from '@rucher/protocol';
 import type { Agent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
 import { chainOf, type JobStep, listJobSteps, updateJobStep } from './job-steps.ts';
-import type { WorkflowRun } from './workflow-runs.ts';
 
-/** A chain of a job's steps, read as a run; its id is the job's number. */
-export type StepChain = WorkflowRun & {
-  chain: true;
-  job: number;
+// running: its current agent works or waits for its gesture; looping: a loop step sent work back
+// and waits for the source to finish; done: its last step closed; left: it stopped before.
+export type ChainStatus = 'running' | 'looping' | 'done' | 'left';
+
+/** A chain of a job's steps; its id is the job's number. */
+export interface StepChain {
+  id: number;
+  session: string;
+  name: string;
+  steps: ChainLink[];
+  stepIndex: number;
+  agentId: number | null;
+  // Rounds of the current step's loop already sent back.
+  reviewRounds: number;
+  status: ChainStatus;
   // The id of its current step.
   step: string;
   // What its current loop sent back is not handed in again.
   reworking: boolean;
-};
+}
+
+export function isOpenChain(chain: Pick<StepChain, 'status'>): boolean {
+  return chain.status === 'running' || chain.status === 'looping';
+}
 
 export interface StepPlace {
   run: StepChain;
@@ -30,7 +44,7 @@ export function chainName(kinds: readonly string[]): string {
   return kinds.slice(0, NAMED_KINDS).join('-') + (rest > 0 ? `-plus${rest}` : '');
 }
 
-function workflowStep({ step }: JobStep, index: number): WorkflowStep {
+function chainLink({ step }: JobStep, index: number): ChainLink {
   const { loop } = step;
   return {
     kind: step.kind ?? step.preset!,
@@ -97,10 +111,10 @@ function isPlanStep(ctx: Ctx, job: number, id: string): boolean {
 function chainAt(ctx: Ctx, session: string, job: number, id: string): StepPlace {
   const all = listJobSteps(ctx, job);
   const rows = isPlanStep(ctx, job, id) ? planUnit(ctx, job, all, id) : chainOf(all, id);
-  const steps = rows.map(workflowStep);
+  const steps = rows.map(chainLink);
   const started = rows.findLastIndex((row) => row.agentId !== null);
   const current = rows[Math.max(started, 0)]!;
-  // As a run: it ends with its current step, once no step is left to start.
+  // It ends with its current step, once no step is left to start.
   const finished =
     SETTLED.has(current.status) || (current.status === 'applied' && isClosed(ctx, current.agentId));
   const goesOn = !finished || rows.some((row) => row.status === 'pending');
@@ -112,25 +126,19 @@ function chainAt(ctx: Ctx, session: string, job: number, id: string): StepPlace 
       : left
         ? 'left'
         : 'done';
-  const name = chainName(steps.map((step) => step.kind));
-  const at = current.updatedAt;
   return {
     index: rows.findIndex(({ step }) => step.id === id),
     run: {
-      chain: true,
       step: current.step.id,
       reworking: reworking(rows, current),
       id: job,
       session,
-      name,
-      workflow: { name, layer: 'inline', steps, notes: '' },
+      name: chainName(steps.map((step) => step.kind)),
+      steps,
       stepIndex: Math.max(started, 0),
       agentId: current.agentId,
       reviewRounds: current.round,
       status,
-      job,
-      startedAt: at,
-      updatedAt: at,
     },
   };
 }

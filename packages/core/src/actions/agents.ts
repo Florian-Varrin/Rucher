@@ -24,12 +24,12 @@ import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from
 import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
-import { requireNotHeld, runStepOf } from '../workflow-steps.ts';
+import { requireNotHeld, runStepOf } from '../chain-steps.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
-import { loopAgain, resumeRun, sendBackRound } from '../loop.ts';
+import { loopAgain, sendBackRound } from '../loop.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
@@ -333,8 +333,6 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     blockedOn: null,
   });
   clearTableOf(carnet, session, name);
-  // A loop's reviewer modified is the loop's Back: the round goes on from its side.
-  if (looping) resumeRun(carnet, runStep);
   const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
   return {
     agent: updated,
@@ -613,9 +611,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
         note: note ?? null,
         ...(out && next !== 'running' ? {} : { blockedOn: null }),
       });
-      // A loop's reviewer resumed: the round goes on from its side.
       const looping = out && next === 'running';
-      if (runStep && looping) resumeRun(carnet, runStep);
       const again = runStep && looping ? loopAgain(carnet, agent, runStep) : undefined;
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);

@@ -6,14 +6,11 @@ import {
   createParams,
   emptyForm,
   formFromProposal,
-  groupOf,
   type KindRow,
   type LaunchForm,
-  type LaunchGroup,
   requestParams,
   type Suggestion,
   suggestParams,
-  type WorkflowRow,
 } from './launch.ts';
 
 const SUGGEST_DELAY_MS = 200;
@@ -29,10 +26,7 @@ export interface LauncherState {
   // Its why, done and budget, shown and not edited.
   brief: ReturnType<typeof briefRows>;
   kinds: KindRow[];
-  workflows: WorkflowRow[];
   form: LaunchForm;
-  // What the first step lists.
-  group: LaunchGroup;
   // Set by a hand edit: the suggestion no longer fills it.
   nameEdited: boolean;
   labelEdited: boolean;
@@ -46,19 +40,19 @@ export interface LauncherState {
   error: string | null;
 }
 
-export type LaunchPreset = Partial<
-  Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'target' | 'mode'>
-> & { spawn?: boolean };
+export type LaunchPreset = Partial<Pick<LaunchForm, 'task' | 'pick' | 'target' | 'mode'>> & {
+  spawn?: boolean;
+};
 
-// A spawn from a finished agent or a workflow step opens the proposal, not the request.
+// A spawn from a finished agent opens the proposal, not the request.
 function opensProposal(preset: LaunchPreset): boolean {
-  return preset.spawn === true || preset.workflowRun != null || preset.target != null;
+  return preset.spawn === true || preset.target != null;
 }
 
 export interface Launcher {
   readonly state: LauncherState;
   attach(client: Client): void;
-  // The kinds and workflows of a workspace, for the selector and the palette.
+  // The kinds of a workspace, for the selector and the palette.
   load(workspace: string | null): Promise<void>;
   open(session: string, workspace: string | null, preset?: LaunchPreset): Promise<void>;
   // Confirms a proposal the main prepared.
@@ -70,8 +64,6 @@ export interface Launcher {
   // The first step's secondary action: the proposal pre-filled from the instruction, the main left out.
   direct(): Promise<void>;
   back(): void;
-  // Shows the other group, dropping a pick the list would no longer show.
-  setGroup(group: LaunchGroup): void;
   dismiss(): Promise<boolean>;
   close(): void;
   setLabel(label: string): void;
@@ -94,9 +86,7 @@ export function createLauncher(): Launcher {
     proposalProblem: null,
     brief: [],
     kinds: [],
-    workflows: [],
     form: emptyForm(),
-    group: 'Agents',
     nameEdited: false,
     labelEdited: false,
     missionEdited: false,
@@ -191,7 +181,6 @@ export function createLauncher(): Launcher {
     Object.assign(state, {
       session,
       step: 'request',
-      group: 'Agents',
       proposal: null,
       proposalProblem: null,
       brief: [],
@@ -210,12 +199,8 @@ export function createLauncher(): Launcher {
     if (!client) return;
     const definitions = workspace ? { workspace } : {};
     try {
-      const [kinds, workflows] = await Promise.all([
-        client.request('kinds.list', definitions),
-        client.request('workflows.list', definitions),
-      ]);
+      const kinds = await client.request('kinds.list', definitions);
       state.kinds = kinds.kinds.filter((row) => row.valid);
-      state.workflows = workflows.workflows.filter((row) => row.valid);
     } catch (error) {
       state.error = (error as Error).message;
     }
@@ -224,7 +209,7 @@ export function createLauncher(): Launcher {
   // Only what the server cannot know: an empty form. The rest is the suggestion's problems.
   function problemOf(stale: boolean): string | null {
     if (!state.form.task.trim()) return 'Write the task';
-    if (!state.suggestion) return 'Pick a kind or a workflow';
+    if (!state.suggestion) return 'Pick a kind';
     if (!state.form.name.trim()) return 'Name the agent';
     return stale ? null : (state.suggestion.problems[0] ?? null);
   }
@@ -308,7 +293,6 @@ export function createLauncher(): Launcher {
       if (typing) unsent.delete(session);
       state.step = typing ? 'request' : 'proposal';
       await load(workspace);
-      if (state.form.pick) state.group = groupOf(state.form.pick, state.kinds, state.workflows);
       if (state.step === 'proposal') await suggest();
     },
     openProposal,
@@ -332,11 +316,6 @@ export function createLauncher(): Launcher {
       if (!state.labelEdited) state.form.label = '';
       state.form.then = null;
       state.suggestion = null;
-    },
-    setGroup(group) {
-      if (group === state.group) return;
-      state.group = group;
-      state.form.pick = '';
     },
     async dismiss() {
       const session = state.session;

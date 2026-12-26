@@ -48,7 +48,6 @@ import {
 } from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
-import { getRun, listRuns, loopHolds, type WorkflowRun } from '../workflow-runs.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface FindingCounts {
@@ -217,9 +216,8 @@ interface OpenAgents {
   names: ReadonlySet<string>;
   // Target name → the open review of it, until its triage closes it.
   reviews: ReadonlyMap<string, string>;
-  // Target name → the agent whose workflow loop holds it.
+  // Target name → the agent whose loop holds it.
   held: ReadonlyMap<string, Agent>;
-  runs: Map<number, WorkflowRun | undefined>;
   compactions: ReadonlyMap<number, number>;
   warned: ReadonlySet<number>;
 }
@@ -243,18 +241,13 @@ function allDeferred(ctx: Ctx, agent: Agent): boolean {
 
 function loopHeld(ctx: Ctx, agents: readonly Agent[]): Map<string, Agent> {
   const held = stepHolds(ctx, agents);
-  if (agents.some((agent) => agent.workflowRun !== null)) {
-    for (const [target, looper] of loopHolds(agents, listRuns(ctx, agents[0]!.session))) {
-      held.set(target, looper);
-    }
-  }
   for (const [target, looper] of held) {
     if (gesturesOf(looper).includes('triage') && allDeferred(ctx, looper)) held.delete(target);
   }
   return held;
 }
 
-/** The agents a workflow loop holds in a session, by name: the looper the run's step is on. */
+/** The agents a loop holds in a session, by name: the looper of the step. */
 export function heldTargets(ctx: Ctx, session: string): Map<string, Agent> {
   return loopHeld(ctx, listAgents(ctx, session));
 }
@@ -278,34 +271,21 @@ function openAgents(ctx: Ctx, session: string, agents: readonly Agent[]): OpenAg
     names: new Set(agents.map((agent) => agent.name)),
     reviews,
     held: loopHeld(ctx, agents),
-    runs: new Map(),
     compactions: compactionCounts(ctx, session),
     warned: warnedAgents(ctx, session),
   };
 }
 
-function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
-  if (agent.workflowRun === null || agent.stepIndex === null) {
-    const place = stepPlaceOf(ctx, agent);
-    return place
-      ? {
-          run: place.run.id,
-          index: place.index,
-          of: place.run.workflow.steps.length,
-          workflow: place.run.name,
-        }
-      : null;
-  }
-  if (!open.runs.has(agent.workflowRun))
-    open.runs.set(agent.workflowRun, getRun(ctx, agent.workflowRun));
-  const run = open.runs.get(agent.workflowRun);
-  if (!run) return null;
-  return {
-    run: run.id,
-    index: agent.stepIndex,
-    of: run.workflow.steps.length,
-    workflow: run.name,
-  };
+function stepOf(ctx: Ctx, agent: Agent): AgentRunStep | null {
+  const place = stepPlaceOf(ctx, agent);
+  return place
+    ? {
+        job: place.run.id,
+        index: place.index,
+        of: place.run.steps.length,
+        name: place.run.name,
+      }
+    : null;
 }
 
 function abbrOf(agent: Agent): string {
@@ -376,7 +356,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     model: agent.model,
     effort: agent.effort,
     context: agent.context,
-    step: withStep ? stepOf(ctx, agent, open) : null,
+    step: withStep ? stepOf(ctx, agent) : null,
     ...(expected ? { expected } : {}),
     job: agent.job,
     compactions: open.compactions.get(agent.id) ?? 0,
@@ -445,7 +425,7 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
   );
 }
 
-// One pass, with no workflow step: only the count is wanted.
+// One pass, with no step: only the count is wanted.
 export function waitingCount(ctx: Ctx, session: Session): number {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, session.id, all);

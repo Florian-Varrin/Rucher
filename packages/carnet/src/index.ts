@@ -40,7 +40,7 @@ export * from './status/note.ts';
 export * from './status/view.ts';
 export * from './table.ts';
 export * from './turn.ts';
-export * from './workflow-runs.ts';
+export * from './left-runs.ts';
 export * from './workspace-rows.ts';
 export * from './workspace/model.ts';
 export * from './passed-up.ts';

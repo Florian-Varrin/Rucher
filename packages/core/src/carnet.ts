@@ -75,8 +75,7 @@ import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
 import { endJob, type JobEndInput } from './job-end.ts';
 import { resolvedConfig } from './config.ts';
-import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
-import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
+import { type LeftRun, sessionsWithLeftRuns, takeLeftRuns } from '@rucher/carnet';
 import {
   addChain,
   blockStep,
@@ -115,7 +114,7 @@ import {
   sendStepRound,
   stepPlaceOf,
 } from '@rucher/carnet';
-import { handedOn, type RunStart } from './workflow-steps.ts';
+import { handedOn, type ChainStart } from './chain-steps.ts';
 import {
   agentApplies,
   jobApplies,
@@ -603,10 +602,6 @@ export class Carnet {
     return requireKind(this.kinds(), kind);
   }
 
-  workflows(kinds: KindRegistry = this.kinds()): WorkflowRegistry {
-    return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
-  }
-
   private processLive(session: Session): boolean {
     if (session.status !== 'running' && session.attachedTo === null) return false;
     return sessionLive(session, processAlive, localProcesses(this.env));
@@ -692,14 +687,13 @@ export class Carnet {
     hand: (from: number, to: number) =>
       this.write(() => handSteps(this.ctx.db, from, to, this.ctx.now().toISOString())),
   };
-  readonly runs = {
-    get: (id: number) => getRun(this.ctx, id),
-    list: (session: string) => listRuns(this.ctx, session),
-    move: (id: number, stepIndex: number, agentId: number) =>
-      this.write(() => moveRun(this.ctx, id, stepIndex, agentId)),
-    setStatus: (id: number, status: RunStatus, reviewRounds?: number) =>
-      this.write(() => setRunStatus(this.ctx, id, status, reviewRounds)),
-  };
+  sessionsWithLeftRuns(): string[] {
+    return sessionsWithLeftRuns(this.ctx);
+  }
+
+  takeLeftRuns(session: string): LeftRun[] {
+    return this.write(() => takeLeftRuns(this.ctx, session));
+  }
 
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
@@ -1159,38 +1153,31 @@ export class Carnet {
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
       this.write(() => resolveAttachments(this.ctx, session, inputs, this.workspace?.runDirectory)),
     // A doc attachment adds a reference row before the start's own checks, which may still fail.
-    // A workflow step starts its run, or moves the run it continues.
+    // A chain writes its steps, or takes the one it is at.
     startWith: (
       session: string,
-      input: Omit<StartAgentInput, 'attachments' | 'workflowRun' | 'stepIndex'>,
+      input: Omit<StartAgentInput, 'attachments'>,
       attachments?: readonly AttachmentInput[],
-      runStart?: RunStart,
+      chainStart?: ChainStart,
     ) =>
       this.write(() => {
-        const chain = runStart?.chain;
-        const run =
-          runStart && !chain
-            ? (runStart.run ??
-              createRun(this.ctx, session, runStart.workflow, runStart.index, input.job))
-            : undefined;
+        const chain = chainStart?.chain;
+        const link = chainStart && chainStart.links[chainStart.index];
         let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),
-          workflowRun: run?.id,
-          stepIndex: run && runStart?.index,
-          onLoop: !!chain && !!runStart.previous && !!runStart.workflow.steps[runStart.index]?.loop,
+          onLoop: !!chainStart?.previous && !!link?.loop,
         });
-        if (run) moveRun(this.ctx, run.id, runStart!.index, agent.id);
         if (chain && 'id' in chain) bindStep(this.ctx, chain.job, chain.id, agent.id);
         else if (chain) {
-          addChain(this.ctx, input.job!, chain.steps, runStart.workflow.steps.length, agent.id);
+          addChain(this.ctx, input.job!, chain.steps, chainStart.links.length, agent.id);
         }
-        if (runStart?.previous) {
-          agent = addAttachments(this.ctx, agent.id, handedOn(this, runStart.previous));
+        if (chainStart?.previous) {
+          agent = addAttachments(this.ctx, agent.id, handedOn(this, chainStart.previous));
         }
         return agent;
       }),
-    // A kind or a workflow step, checked (run settings, isolated space, mission) then started.
+    // A kind or a chain's step, checked (run settings, isolated space, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
     setHarnessRef: (id: number, harnessRef: string | null) =>

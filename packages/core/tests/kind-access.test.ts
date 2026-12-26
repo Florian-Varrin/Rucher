@@ -239,9 +239,8 @@ test('a questions list is refused unless the kind hands questions in', () => {
   expect(carnet.questions.list(SESSION, 'quiz')).toHaveLength(1);
 });
 
-test('a promotion that needs a target takes one, never itself, and keeps its step', () => {
+test('a promotion that needs a target takes one, never itself', () => {
   const { carnet } = withKinds();
-  const now = '2026-12-06T00:00:00.000Z';
   carnet.agents.start(SESSION, {
     name: 'pass',
     task: 't',
@@ -256,21 +255,10 @@ test('a promotion that needs a target takes one, never itself, and keeps its ste
   expect(() => carnet.agents.promote(SESSION, 'pass', { kind: 'review', target: 'pass' })).toThrow(
     /is the agent being promoted/,
   );
-  const id = carnet.agents.require(SESSION, 'pass').id;
-  const runId = Number(
-    carnet.db
-      .prepare(
-        `INSERT INTO workflow_runs (session, name, snapshot, step_index, agent_id, status, started_at, updated_at)
-         VALUES (?, 'feature', '{}', 0, ?, 'running', ?, ?)`,
-      )
-      .run(SESSION, id, now, now).lastInsertRowid,
-  );
-  carnet.db
-    .prepare('UPDATE agents SET workflow_run = ?, step_index = 0 WHERE id = ?')
-    .run(runId, id);
-  expect(
-    carnet.agents.promote(SESSION, 'pass', { kind: 'review', target: 'main', stepIndex: 1 }),
-  ).toMatchObject({ kind: 'review', target: 'main', stepIndex: 1, workflowRun: 1 });
+  expect(carnet.agents.promote(SESSION, 'pass', { kind: 'review', target: 'main' })).toMatchObject({
+    kind: 'review',
+    target: 'main',
+  });
 });
 
 test('an agent whose snapshot cannot be read gets no write', () => {

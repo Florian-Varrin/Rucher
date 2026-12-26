@@ -7,7 +7,6 @@ import {
   emptyForm,
   type KindRow,
   formFromProposal,
-  groupOf,
   launchOptions,
   moveActive,
   sameChain,
@@ -21,7 +20,6 @@ import {
   targetLabel,
   targetOptions,
   thenChoices,
-  type WorkflowRow,
 } from '../src/launch/launch.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -29,12 +27,12 @@ import { serveMock } from '../src/mock/server.ts';
 const SESSION = '0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11';
 const suggestion = launchSuggest.response.result as Suggestion;
 
-test('the proposal asks launch.suggest only once a kind or a workflow is picked', () => {
+test('the proposal asks launch.suggest only once a kind is picked', () => {
   const form = { ...emptyForm(), task: ' Cache ' };
   expect(suggestParams(SESSION, form)).toBeNull();
-  expect(suggestParams(SESSION, { ...form, pick: 'feature', effort: 'high' })).toEqual({
+  expect(suggestParams(SESSION, { ...form, pick: 'plan', effort: 'high' })).toEqual({
     session: SESSION,
-    kind: 'feature',
+    kind: 'plan',
     effort: 'high',
     task: 'Cache',
   });
@@ -98,8 +96,8 @@ test('the summary reads as the interactive proposal', () => {
   expect(summaryLine(form, suggestion)).toBe(
     'cache · implement · cold · claude-code/opus · high · session ctx 212k',
   );
-  expect(summaryLine(form, { ...suggestion, workflow: 'feature', mainContext: null })).toBe(
-    'cache · feature › implement · cold · claude-code/opus · high',
+  expect(summaryLine(form, { ...suggestion, chain: 'plan-implement', mainContext: null })).toBe(
+    'cache · plan-implement › implement · cold · claude-code/opus · high',
   );
 });
 
@@ -118,10 +116,9 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   await launcher.open(SESSION, 'shop', { task: 'Review the cache' });
   const { state } = launcher;
   expect(state.kinds.map((row) => row.name)).not.toContain('audit');
-  expect(state.workflows.map((row) => row.name)).toContain('feature');
   expect(state.suggestion).toBeNull();
   expect(await launcher.launch()).toBeNull();
-  expect(state.error).toBe('Pick a kind or a workflow');
+  expect(state.error).toBe('Pick a kind');
 
   await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
   expect(state.step).toBe('request');
@@ -163,7 +160,6 @@ test('a spawn from a finished agent takes the server name for the task it is giv
   const { launcher } = await launcherOnMock();
   await launcher.open(SESSION, 'shop', {
     pick: 'review',
-    workflowRun: 4,
     target: 'redis-client',
     spawn: true,
   });
@@ -214,32 +210,12 @@ test('the mock main prepares the requested proposal, and a dismissed proposal go
   expect(await proposalsNow()).toEqual([]);
 });
 
-test('the list holds one group, after leaving the choice to the main', () => {
+test('the list holds every kind, after leaving the choice to the main', () => {
   const kinds = kindsList.response.result.kinds as KindRow[];
-  const workflows = [
-    { name: 'feature', layer: 'built-in', steps: ['plan', 'implement'] },
-  ] as unknown as WorkflowRow[];
-  const agents = launchOptions(kinds, workflows, 'Agents');
-  expect(agents.map((option) => option.name)).toEqual(['', ...kinds.map((row) => row.name)]);
-  expect(launchOptions(kinds, workflows, 'Workflows')).toEqual([
-    { name: '', hint: '', layer: null },
-    { name: 'feature', hint: 'plan › implement', layer: 'built-in' },
+  expect(launchOptions(kinds).map((option) => option.name)).toEqual([
+    '',
+    ...kinds.map((row) => row.name),
   ]);
-  expect(groupOf('feature', kinds, workflows)).toBe('Workflows');
-  expect(groupOf(kinds[0]!.name, kinds, workflows)).toBe('Agents');
-  expect(groupOf('', kinds, workflows)).toBe('Agents');
-});
-
-test('a preset opens on its group, and switching clears the pick', async () => {
-  const { launcher } = await launcherOnMock();
-  await launcher.open(SESSION, 'shop', { pick: 'feature' });
-  expect(launcher.state.group).toBe('Workflows');
-  launcher.setGroup('Workflows');
-  expect(launcher.state.form.pick).toBe('feature');
-  launcher.setGroup('Agents');
-  expect(launcher.state.form.pick).toBe('');
-  await launcher.open(SESSION, 'shop', {});
-  expect(launcher.state.group).toBe('Agents');
 });
 
 test('the arrows stop at the ends of the list', () => {

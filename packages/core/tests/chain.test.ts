@@ -15,9 +15,8 @@ test('a then on a kind writes the steps of its job, fixed at launch', () => {
     then: [review],
   });
   expect(first.step?.run).toMatchObject({ name: 'implement-review', id: 1 });
-  expect(first.step?.run.workflow.steps.map((step) => step.kind)).toEqual(['implement', 'review']);
-  expect(carnet.runs.list(SESSION)).toEqual([]);
-  expect(first.step?.run.workflow.steps[1]).toMatchObject({
+  expect(first.step?.run.steps.map((step) => step.kind)).toEqual(['implement', 'review']);
+  expect(first.step?.run.steps[1]).toMatchObject({
     kind: 'review',
     via: 'spawn',
     loop: { back: 'resume source', rounds: 2 },
@@ -31,11 +30,11 @@ test('a then on a kind writes the steps of its job, fixed at launch', () => {
     job: first.agent.job!,
     mission: 'Review it',
   });
-  expect(second.agent).toMatchObject({ kind: 'review', target: 'cart', workflowRun: null });
+  expect(second.agent).toMatchObject({ kind: 'review', target: 'cart' });
   expect(second.step).toMatchObject({ index: 1, current: true });
 });
 
-test('a then is refused with a run, a from or a workflow, and with a step the kinds cannot chain', () => {
+test('a then is refused with a step the kinds cannot chain', () => {
   const { carnet } = withSession();
   const refused = (input: Record<string, unknown>) => {
     try {
@@ -50,9 +49,6 @@ test('a then is refused with a run, a from or a workflow, and with a step the ki
     }
     return '';
   };
-  expect(refused({ kind: 'feature', then: [review] })).toContain('not feature');
-  expect(refused({ kind: 'implement', workflowRun: 1, then: [review] })).toContain('workflowRun');
-  expect(refused({ kind: 'implement', from: 'plan', then: [review] })).toContain('from');
   expect(refused({ kind: 'implement', then: [{ kind: 'nothing', via: 'spawn' }] })).toContain(
     'no valid kind named nothing',
   );
@@ -90,24 +86,4 @@ test('launch.suggest offers chains from the then of the kind and reports a bad t
     FORK,
   );
   expect(bad.problems.join(' ')).toContain('no valid kind named nothing');
-  expect(bad.workflow).toBeNull();
-});
-
-test('launch.suggest offers no chain on a workflow or a run, which have their steps', () => {
-  const { carnet } = withSession();
-  expect(carnet.suggestLaunch(SESSION, { kind: 'feature', task: 't' }, FORK)).toMatchObject({
-    workflow: 'feature',
-    chains: [],
-  });
-});
-
-test('a chain given with a workflow is refused and not labelled', () => {
-  const { carnet } = withSession();
-  const refused = carnet.suggestLaunch(
-    SESSION,
-    { kind: 'feature', task: 't', then: [{ kind: 'review', via: 'spawn' }] },
-    FORK,
-  );
-  expect(refused.problems.join(' ')).toContain('then goes with a kind');
-  expect(refused.thenLabel).toBeNull();
 });

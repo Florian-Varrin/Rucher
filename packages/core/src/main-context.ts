@@ -16,7 +16,7 @@ import {
   type EndedLine,
   type FailedLine,
   type InjectedLine,
-  isJobResult,
+  isNeverDropped,
   type JobRenamedLine,
   type MessagedLine,
   type PausedLine,
@@ -328,7 +328,7 @@ export function takeMainContext(
   if (pending.length === 0) return undefined;
   const waiter = waiterOf(carnet);
   const built = renderMainContext(pending, undefined, waiter);
-  const due = pending.filter((item) => built.items.has(item.id) || !isJobResult(item.kind));
+  const due = pending.filter((item) => built.items.has(item.id) || !isNeverDropped(item.kind));
   const marked = carnet.mainContext.deliver(
     session,
     via,

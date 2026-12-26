@@ -17,7 +17,7 @@ import {
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
-import { getReference, getRun, listReferences, stepPlaceOf } from '@rucher/carnet';
+import { getReference, listReferences, stepPlaceOf } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { reviewTargetText } from './review-target.ts';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
@@ -112,7 +112,7 @@ export interface Brief {
   missionOf?: string | undefined;
   // Its work is the plan it wrote: its former mission is left out.
   fromPlan?: boolean | undefined;
-  // The agent is a loop step of its workflow run, looping with this target.
+  // The agent is a loop step of its job, looping with this target.
   loop?: { target: string | null } | undefined;
   parts: BriefPart[];
 }
@@ -583,11 +583,8 @@ function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf' | 'fro
 }
 
 function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
-  const place =
-    agent.workflowRun !== null && agent.stepIndex !== null
-      ? { run: getRun(ctx, agent.workflowRun), index: agent.stepIndex }
-      : stepPlaceOf(ctx, agent);
-  return place?.run?.workflow.steps[place.index]?.loop ? { loop: { target: agent.target } } : {};
+  const place = stepPlaceOf(ctx, agent);
+  return place?.run.steps[place.index]?.loop ? { loop: { target: agent.target } } : {};
 }
 
 // A cold agent runs as its root's cold agent, whose definition holds the root's contract.

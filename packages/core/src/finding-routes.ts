@@ -9,7 +9,7 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = { blocking: 0, to_fix: 1,
 export interface FindingRouting {
   // The routes a finding can take now, in the reviewer's then order.
   routes: readonly string[];
-  // A workflow run keeps its own route, whatever the reviewer proposed.
+  // A chain keeps its own route, whatever the reviewer proposed.
   inRun: boolean;
   // Numbers of the findings under discussion.
   discussed: readonly number[];

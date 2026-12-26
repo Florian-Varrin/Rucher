@@ -17,7 +17,7 @@ import { reportWithPlan } from './plans.ts';
 import type { StepRunHost } from './step-run.ts';
 import { readPlanSteps } from './plan-steps.ts';
 import { extractSection, stepCount } from './report.ts';
-import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
@@ -92,7 +92,7 @@ function nextStepsInput(
   agent: Agent,
 ): NextStepsInput & { held: boolean } {
   const step = runStepOf(carnet, agent);
-  const loopStep = step && step.run.workflow.steps[step.index + 1];
+  const loopStep = step && step.run.steps[step.index + 1];
   const blockedOnOpen =
     !!step?.current &&
     !!step.loop &&
@@ -171,14 +171,14 @@ export function nextThen(carnet: Carnet, session: string, agent: Agent): string[
     if (input.blockedOnOpen) return [];
     const applicable = input.resumedApplicable ?? [];
     const leading = leadingThen(agent, applicable, { ...step, backTo: agent });
-    return orderedThen(applicable, leading.recommended ?? leading.workflowStep);
+    return orderedThen(applicable, leading.recommended ?? leading.chainStep);
   }
   const leading = leadingThen(agent, input.applicable, step);
-  return orderedThen(input.applicable, leading.recommended ?? leading.workflowStep);
+  return orderedThen(input.applicable, leading.recommended ?? leading.chainStep);
 }
 
 export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
-  const run = step.run.chain ? carnet.steps.placeOf(agent)?.run : carnet.runs.get(step.run.id);
+  const run = carnet.steps.placeOf(agent)?.run;
   return (
     run &&
     runAfterCloseText(

@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const root = mkdtempSync(join(tmpdir(), 'rucher-workflow-'));
+  const root = mkdtempSync(join(tmpdir(), 'rucher-chain-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
@@ -147,25 +147,30 @@ none
 Expire carts
 `;
 
-test('the feature workflow runs from plan to review through the protocol alone', async () => {
+test('a chain runs from plan to review through the protocol alone', async () => {
   const { root, harness, client, session } = await boot();
   const { runnerOf, finish } = scripted(root, harness, client, session.id);
 
+  const then = [
+    { kind: 'implement', via: 'promote' },
+    { kind: 'review', via: 'spawn', loop: {} },
+  ] as const;
   const proposal = await client.request('launch.suggest', {
     session: session.id,
-    kind: 'feature',
+    kind: 'plan',
+    then: [...then],
     mode: 'cold',
     task: 'Expire carts after a day',
   });
-  expect(proposal).toMatchObject({ kind: 'plan', workflow: 'feature', stepIndex: 0 });
-  expect(proposal.mission).toContain('Step 1 of the feature workflow');
+  expect(proposal).toMatchObject({ kind: 'plan', problems: [] });
   expect(proposal.name).toBe('expire-carts-day');
 
   const created = await client.request('agent.create', {
     session: session.id,
     name: 'ttl',
     task: 'Expire carts after a day',
-    kind: 'feature',
+    kind: 'plan',
+    then: [...then],
     mode: 'cold',
     mission: proposal.mission!,
   });
@@ -209,18 +214,20 @@ test('the feature workflow runs from plan to review through the protocol alone',
 
   const reviewProposal = await client.request('launch.suggest', {
     session: session.id,
-    workflowRun: run,
+    kind: 'review',
+    job: run,
     mode: 'cold',
     task: 'Review the cart expiry',
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
-  expect(reviewProposal).toMatchObject({ kind: 'review', stepIndex: 2, problems: [] });
+  expect(reviewProposal).toMatchObject({ kind: 'review', problems: [] });
   expect(reviewProposal.mission).toContain('the plan of ttl');
   const review = await client.request('agent.create', {
     session: session.id,
     name: 'ttl-check',
     task: 'Review the cart expiry',
-    workflowRun: run,
+    kind: 'review',
+    job: run,
     mode: 'cold',
     mission: reviewProposal.mission!,
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],

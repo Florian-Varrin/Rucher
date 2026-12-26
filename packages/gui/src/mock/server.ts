@@ -31,7 +31,6 @@ import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { t
 import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
-import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { mockLiveJob } from './live-job.ts';
@@ -192,7 +191,6 @@ const CANNED: Partial<Record<MethodName, unknown>> = {
   'kinds.list': kindsList.response.result,
   'presets.list': presetsList.response.result,
   'server.status': serverStatus.response.result,
-  'workflows.list': workflowsList.response.result,
   'workspace.list': {
     workspaces: [...workspaceList.response.result.workspaces, DOCS_WORKSPACE],
   },
@@ -221,12 +219,10 @@ function presetLaunch(params: Record<string, unknown>): Record<string, unknown> 
   };
 }
 
-// The fixture's proposal, resolved again for the kind or workflow and the mode asked.
+// The fixture's proposal, resolved again for the kind and the mode asked.
 function suggest(params: Record<string, unknown>): Suggestion {
   const base = structuredClone(launchSuggest.response.result) as Suggestion;
-  const pick = typeof params.kind === 'string' ? params.kind : 'implement';
-  const workflow = workflowsList.response.result.workflows.find((row) => row.name === pick);
-  const kind = workflow?.steps[0] ?? pick;
+  const kind = typeof params.kind === 'string' ? params.kind : 'implement';
   const row = kindsList.response.result.kinds.find((item) => item.name === kind);
   if (!row?.valid) throw new Error(`No kind ${kind}`);
   const mode: Suggestion['mode'] =
@@ -237,8 +233,8 @@ function suggest(params: Record<string, unknown>): Suggestion {
   return {
     ...base,
     kind,
-    workflow: workflow?.name ?? null,
-    stepIndex: workflow ? 0 : null,
+    chain: null,
+    stepIndex: null,
     mode,
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,

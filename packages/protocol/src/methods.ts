@@ -81,9 +81,6 @@ import {
   PresetsListResultSchema,
   KindsCheckResultSchema,
   KindsShowResultSchema,
-  WorkflowsListResultSchema,
-  WorkflowsCheckResultSchema,
-  WorkflowsShowResultSchema,
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
@@ -302,12 +299,6 @@ export const METHODS = {
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'presets.list': finalMethod(DefinitionsParamsSchema, PresetsListResultSchema),
-  'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
-  'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
-  'workflows.check': finalMethod(DefinitionCheckParamsSchema, WorkflowsCheckResultSchema),
-  'workflows.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
-  'workflows.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
-  'workflows.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'profiles.list': draft('config (P2)'),
   'profiles.show': draft('config (P2)'),
   'profiles.check': draft('config (P2)'),

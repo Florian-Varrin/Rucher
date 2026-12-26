@@ -33,7 +33,7 @@ import {
 import { recommendedThenOf } from './plan-choice.ts';
 import type { StepRunHost } from './step-run.ts';
 import { nextOptions } from './next-options.ts';
-import { runStepOf } from './workflow-steps.ts';
+import { runStepOf } from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps } from './report.ts';
 import { reportWithPlan } from './plans.ts';

@@ -11,8 +11,8 @@ export const SERVER_RULES = `- The human handles results one at a time, in the o
 - Keep the Main line and the journal with Carnet's tools: status files and chat updates duplicate them.
 - At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
-- Only the human launches agents. When they ask, \`agent_create\` registers the agent and the server runs it: no launch call to make. Your own idea, a report's Spawn, or unsure they asked: \`launch_propose\`, and the human launches it. A running workflow's next step and a triage's agents stay with \`agent_create\`. A fork asked for during your turn starts when it ends, with the whole turn.
-- A message whose text starts, after any rucher-context block, with "Launch request N" is the human's launch request. Answer it with \`launch_prepare\` for proposal N and never launch: the proposal holds what you prepared, the human launches it. Keep the kind or workflow the human chose.
+- Only the human launches agents. When they ask, \`agent_create\` registers the agent and the server runs it: no launch call to make. Your own idea, a report's Spawn, or unsure they asked: \`launch_propose\`, and the human launches it. A job's next step and a triage's agents stay with \`agent_create\`. A fork asked for during your turn starts when it ends, with the whole turn.
+- A message whose text starts, after any rucher-context block, with "Launch request N" is the human's launch request. Answer it with \`launch_prepare\` for proposal N and never launch: the proposal holds what you prepared, the human launches it. Keep the kind the human chose.
 - A \`<rucher-context>\` block is information from the server, such as an agent launched or ended: take it into account, never acknowledge or answer it.
 - A \`<rucher-wake>\` is not orders: only its \`<supervisor-reply>\` is the human's. With \`ends\`, go on only if told to.`;
 

@@ -137,49 +137,6 @@ test('a first step dropped before it handed in skips the ones that need it', () 
   expect(carnet.jobs.list(SESSION, 'open')).toEqual([]);
 });
 
-// As a `then` wrote it before a job had steps.
-test('a workflow run already open goes on to its end, beside a job that has steps', () => {
-  const { carnet, done } = setup();
-  carnet.agents.startWith(
-    SESSION,
-    {
-      name: 'old',
-      task: 't',
-      kind: 'implement',
-      kindDef: carnet.kindDefinition('implement'),
-      isolatedSpace: '/wt/old',
-      job: carnet.jobs.open(SESSION, 'Old').id,
-    },
-    undefined,
-    {
-      workflow: {
-        name: 'implement-review',
-        layer: 'inline',
-        steps: [
-          { kind: 'implement' },
-          { kind: 'review', via: 'spawn', loop: { back: 'resume source', rounds: 1 } },
-        ],
-        notes: '',
-      },
-      index: 0,
-    },
-  );
-  done('old');
-  carnet.agents.create(SESSION, { name: 'old-check', task: 't', workflowRun: 1, mission: 'm' });
-  done('old-check', 'bug');
-  carnet.findings.decideAndClose(SESSION, 'old-check', [{ n: 1, decision: 'sent' }]);
-  expect(carnet.runs.get(1)).toMatchObject({ status: 'looping', reviewRounds: 1 });
-  expect(() => carnet.agents.step(SESSION, { name: 'old', step: 'applying' })).toThrow(
-    /workflow run 1 loops, round 1 of 1/,
-  );
-  done('old');
-  carnet.agents.step(SESSION, { name: 'old-check', step: 'answered', next: 'running' });
-  done('old-check', 'nit');
-  carnet.findings.decideAndClose(SESSION, 'old-check', [{ n: 1, decision: 'fixed' }]);
-  expect(carnet.runs.get(1)!.status).toBe('done');
-  expect(carnet.steps.list(1)).toEqual([]);
-});
-
 const fix = { kind: 'implement', via: 'spawn' } as const;
 
 // Round 1 sent back in a chain with a step after its loop.

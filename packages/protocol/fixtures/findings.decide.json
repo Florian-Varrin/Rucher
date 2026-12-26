@@ -111,7 +111,7 @@
       "step": {
         "run": {
           "id": 4,
-          "name": "feature",
+          "name": "plan-implement-plus1",
           "status": "running",
           "steps": [
             {

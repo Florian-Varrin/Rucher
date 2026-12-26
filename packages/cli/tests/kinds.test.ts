@@ -94,14 +94,14 @@ test('Config holds every next step and contract, generated from docs/actions and
     modify: ['option', 'option_server'],
     more: ['option', 'page'],
     plan: ['approve', 'split', 'unsplit', 'ask'],
-    promote: ['option', 'option_server', 'workflow', 'workflow_server', 'route'],
+    promote: ['option', 'option_server', 'job', 'job_server', 'route'],
     question: ['questions'],
     read: ['ask'],
-    'resume-source': ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
-    spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server', 'job', 'job_server'],
+    'resume-source': ['option', 'option_server', 'route', 'job', 'job_server'],
+    spawn: ['option', 'option_server', 'route', 'job', 'job_server'],
     triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],
-    workflow: [
+    step: [
       'alternatives',
       'worktree',
       'worktree_server',
@@ -110,7 +110,6 @@ test('Config holds every next step and contract, generated from docs/actions and
       'back_server',
       'waiting',
       'next',
-      'next_job',
     ],
   });
   const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};
@@ -139,9 +138,7 @@ test('the start skill names agents without a kind word, a review <target>-check,
   for (const kind of KIND_NAMES) expect(start).not.toContain(`rucher:${kind}`);
   expect(start.length).toBeLessThan(3000);
   const fields = frontmatterOf(start);
-  expect(fields['argument-hint']).toMatch(
-    /^<kind\|workflow> <task> \[--from <kind>\] \[--fork\|--cold\]/,
-  );
+  expect(fields['argument-hint']).toMatch(/^<kind> <task> \[--fork\|--cold\]/);
   expect(start).toContain('`ISOLATION_REQUIRED`');
   expect(start).toContain('Arguments: $ARGUMENTS');
 });

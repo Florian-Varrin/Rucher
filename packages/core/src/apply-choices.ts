@@ -2,7 +2,7 @@ import { type ApplyChoice, type ApplyEntry, RucherError } from '@rucher/protocol
 import { type Agent, deliverOf, skipsApply } from '@rucher/carnet';
 import { runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
-import { heldBy, requireNotHeld } from './workflow-steps.ts';
+import { heldBy, requireNotHeld } from './chain-steps.ts';
 
 const WAITING = ['queued', 'applying', 'blocked', 'sent-back'];
 

@@ -21,6 +21,7 @@ import {
   loadLayered,
   type Resolved,
 } from './layers.ts';
+import { removedWorkflowNames, removedWorkflowSentence } from './removed-workflows.ts';
 import { BUILT_IN_KINDS } from './generated/kinds.ts';
 import { renamedInKind } from './renamed.ts';
 
@@ -32,7 +33,13 @@ export interface BuiltInKind {
   contract: string;
 }
 
-export type KindRegistry = Layered<KindFields>;
+export type KindRegistry = Layered<KindFields> & {
+  /** Names that were workflows, told apart from a mistyped kind; read when one is asked for. */
+  removed?: () => ReadonlySet<string>;
+};
+
+// One registry per load kept in the cache: a caller compares them to know that nothing changed.
+const registries = new WeakMap<Layered<KindFields>, KindRegistry>();
 
 export function kindDirectories(
   userFolder: string,
@@ -228,7 +235,7 @@ export function loadKinds(
   workspace?: DefinitionOwner | null,
   draft?: DraftFile,
 ): KindRegistry {
-  return loadLayered<KindFields>({
+  const layered = loadLayered<KindFields>({
     builtIns: BUILT_IN_KINDS.map((kind) => ({
       name: kind.name,
       value: kind.fields,
@@ -243,6 +250,12 @@ export function loadKinds(
     fallback: true,
     draft,
   });
+  let registry = registries.get(layered);
+  if (!registry) {
+    registry = { ...layered, removed: () => removedWorkflowNames(userFolder, workspace) };
+    registries.set(layered, registry);
+  }
+  return registry;
 }
 
 /** The kinds a kind extends, nearest first, without itself. */
@@ -304,6 +317,8 @@ export function requireKind(kinds: KindRegistry, name: string): KindDefinition {
     'INVALID_KIND',
     problem
       ? `kind ${name} (${problem.path ?? problem.layer}): ${problem.message}`
-      : `No kind named ${name}: ${[...kinds.resolved.keys()].join(', ')}`,
+      : kinds.removed?.().has(name)
+        ? removedWorkflowSentence(name)
+        : `No kind named ${name}: ${[...kinds.resolved.keys()].join(', ')}`,
   );
 }
