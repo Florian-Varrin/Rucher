@@ -153,6 +153,8 @@ The block is checked whole each time the plan is read or saved, and every error 
 - **What it runs on** ([choosing](config.md#choosing-harness-model-and-effort)): only `claude-code` runs, the model is in the account's list, a fork or a continued step names no other harness or model.
 - **`deliver`:** a level its target allows, and no target `own` when several steps change the code.
 
+The [plan contract](kinds/plan.md) asks its agent for the block when there is work to launch, with these rules, and tells it to carry the person's words and its preset's [way of working](presets.md) onto each step. The `agent_done` that hands in a refused block gives the errors with their lines and asks the agent to fix them and call it again.
+
 An effort the model does not take, a model list that cannot be read, and a session's own model missing from that list on a step that keeps it, are warnings: they block nothing.
 
 A client reads each step as `{step, wave, column, state, waitsOn, move, agent, round}`: `wave` (from 1) groups the steps that can run side by side, a step sharing the wave of the step it targets or loops back to, which it starts on as soon as that one has handed in. A `target: job` step is different: it reads what is applied, so it waits for every step before it to be applied, its loop's `back` included, and holds none of them. `column` (from 0) places it left to right; `round` counts the rounds its loop has sent back.

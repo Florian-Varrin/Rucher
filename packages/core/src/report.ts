@@ -1,5 +1,6 @@
 import { appendFile, exists, readdir, readFile } from '@rucher/system';
 import { basename, dirname, join } from 'node:path';
+import { readPlanSteps } from './plan-steps.ts';
 
 const HEADING = /^##\s+(.+?)\s*$/;
 const FENCE = /^\s*(```|~~~)/;
@@ -137,9 +138,11 @@ export function keptReports(report: string): { kind: string; path: string }[] {
   });
 }
 
-// A plan's steps: its ### headings, else its numbered lines.
+// A plan's steps: the titles of its steps block, else its ### headings, else its numbered lines.
 export function planSteps(plan: string | undefined): string[] {
   if (!plan) return [];
+  const titles = readPlanSteps(plan)?.drafts.flatMap(({ fields }) => fields.title ?? []) ?? [];
+  if (titles.length > 0) return titles;
   const headings = plan.split('\n').filter((line) => /^###\s/.test(line));
   const steps =
     headings.length > 0 ? headings : plan.split('\n').filter((line) => /^\d+\.\s/.test(line));

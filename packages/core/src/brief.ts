@@ -18,7 +18,13 @@ import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
-import { agentTag, baseCommitOf, type PromotedReport, type WritePlaces } from '@rucher/render';
+import {
+  agentTag,
+  baseCommitOf,
+  BRIEF_WRITING_RULE,
+  type PromotedReport,
+  type WritePlaces,
+} from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
 import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
@@ -58,7 +64,8 @@ export interface Brief {
   contract?: string | undefined;
   // The map of the specs attached for it.
   specs?: string | undefined;
-  // For an agent that writes a plan: what each step's level may be.
+  // For an agent that writes a plan: how to write its steps' briefs, and what their levels may be.
+  briefWriting?: string | undefined;
   levels?: string | undefined;
   // Where a read-only agent of a workspace keeps what must survive a compaction.
   notesPath?: string | undefined;
@@ -329,9 +336,17 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     ...loopOf(ctx, agent),
     ...placesOf(agent, host),
     ...reportOf(agent, host),
-    ...(host && deliverablesOf(agent).includes('plan') ? { levels: levelsRule(host.env) } : {}),
+    ...planRules(agent, host),
     parts,
   };
+}
+
+function planRules(
+  agent: Agent,
+  host: BriefHost | undefined,
+): Pick<Brief, 'briefWriting' | 'levels'> {
+  if (!deliverablesOf(agent).includes('plan')) return {};
+  return { briefWriting: BRIEF_WRITING_RULE, ...(host ? { levels: levelsRule(host.env) } : {}) };
 }
 
 function presetPart(ctx: Ctx, agentId: number): Pick<Brief, 'preset'> {

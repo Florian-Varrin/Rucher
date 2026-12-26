@@ -29,6 +29,7 @@ import {
 } from '../kinds.ts';
 import {
   injectText,
+  PLAN_FIX_RULE,
   planStepsText,
   planUnreadMessage,
   promoteResultText,
@@ -537,17 +538,21 @@ const agentDone = defineTool({
     });
     if (unread) return { text: planUnreadMessage(unread.authors, unread.diff) };
     const outcome = doneOutcome(agent.name, agent.pendingStatus ?? agent.status);
-    const text =
-      agent.status === 'running'
-        ? `${outcome} once you stop; reply now with one line that carries no results`
-        : outcome;
     const checked = carnet.plans.checkHandIn(
       agent,
       args.report_path,
       launchHost(sessionId, runtime),
     );
+    // Lines of a saved version are not those of the report, so there is nothing to fix there.
+    const broken = checked?.problems !== undefined && checked.savedVersion === undefined;
+    const text =
+      agent.status === 'running' && !broken
+        ? `${outcome} once you stop; reply now with one line that carries no results`
+        : outcome;
     const notes = checked && planStepsText(checked);
-    return { text: [text, ignored, notes].filter(Boolean).join('\n') };
+    return {
+      text: [text, ignored, notes, broken && PLAN_FIX_RULE].filter(Boolean).join('\n'),
+    };
   },
 });
 

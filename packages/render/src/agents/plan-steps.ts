@@ -32,6 +32,9 @@ export function planStepsText({
   ].join('\n');
 }
 
+export const PLAN_FIX_RULE =
+  'You are not done: fix the steps block in your report, then call agent_done again with the same arguments before your reply.';
+
 export function planRefusedMessage(name: string, problems: readonly StepProblem[]): string {
   return [
     `The plan of ${name} is not approved: its steps block has errors.`,

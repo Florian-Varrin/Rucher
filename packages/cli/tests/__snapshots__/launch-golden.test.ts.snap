@@ -53,6 +53,14 @@ Rucher rules:
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
+
 This is the Rucher session shop-auth (active) of the shop workspace.
 "
 `;
@@ -97,6 +105,14 @@ Rucher rules:
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
+
 This is the Rucher session shop-auth (active) of the shop workspace.
 "
 `;
@@ -123,7 +139,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "731533e298bd",
+    "RUCHER_PROMPT_VERSION": "e04e518622f8",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_WS": "shop"
@@ -139,6 +155,14 @@ Rucher rules:
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
+
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
 
 This is the Rucher session shop-auth (active) of the shop workspace.
 "
@@ -162,7 +186,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "731533e298bd",
+    "RUCHER_PROMPT_VERSION": "e04e518622f8",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_WS": "shop"
@@ -178,6 +202,14 @@ Rucher rules:
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
+
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
 
 This is the Rucher session <short-1> (temp) of the shop workspace.
 "
@@ -210,7 +242,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "731533e298bd",
+    "RUCHER_PROMPT_VERSION": "e04e518622f8",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_WS": "shop"
@@ -226,6 +258,14 @@ Rucher rules:
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
+
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
 
 This is the Rucher session shop-auth (active) of the shop workspace.
 "
@@ -249,7 +289,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "731533e298bd",
+    "RUCHER_PROMPT_VERSION": "e04e518622f8",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_WS": "shop"
@@ -265,6 +305,14 @@ Rucher rules:
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
+
+A brief, whether a launch's mission or a step's \`brief\`, is a few lines for a reader who has not seen the discussion:
+- goal: what there is to get;
+- why: the reason, and the constraints taken from the discussion;
+- done: how one sees it is finished;
+- budget, only when one was set: the tokens and time the agent may spend;
+- refs: what it needs to work, by reference, never copied.
+Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.
 
 This is the Rucher session <short-1> (temp) of the shop workspace.
 "
