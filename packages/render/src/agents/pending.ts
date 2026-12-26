@@ -153,6 +153,8 @@ export const heldStepText = (reason: string, holds: readonly string[]) =>
   holds.length > 0 ? `${reason}. Waiting for it: ${holds.join(', ')}` : reason;
 export const waveTitle = (wave: number) => `Start wave ${wave}?`;
 export const waveText = (steps: readonly string[]) => `Steps: ${steps.join(', ')}`;
+export const VERIFY_LABELS = { fixed: 'Mark fixed', ignored: 'Ignore' } as const;
+export const heldVerifyTitle = (agent: string) => `Verify of ${agent} is held`;
 export const STOPPED_JOB_TITLE = 'Job stopped';
 export const stoppedJobText = (left: number) =>
   `${left} step${left === 1 ? '' : 's'} not started, and none starts until the job goes on`;

@@ -252,6 +252,28 @@ Promoting the plan's agent itself to a kind with a worktree gives the whole plan
 
 Such a review has no agent to send findings back to: they are fixed, ignored, or given to the reviewer by promoting it, in a new worktree made from what the checkout holds (in the repo read, when there is one). A loop on such a step needs `exhausted`, which is then offered at once, without a round.
 
+#### Verify steps
+
+A [`verify`](agents.md) step runs what was applied: it takes no `target`, and its `deps` name what it waits for. The plan's check refuses a step written below it that waits, directly or not, for a step the Verify waits for directly, unless it also waits for the Verify. Steps that run side by side and share none of those are not "after" it, wherever they are written, and a step written above it never is. The refusal names the step and what to write.
+
+The Verify step has passed once it handed in clean, or once its own fixes are applied and each finding is `fixed`, `ignored`, or was sent back and checked again. Until then what waits for it does not start, whatever its status, and [the end of the job](#the-end-of-a-job) is refused.
+
+A finding goes back to an implement named by its step id or agent name (one `send back <step>` is offered per implement when it names none): the Verify writes it as the finding's `route` (`send back <name>`, checked against the job's steps that changed code), or whoever leads the job sends it with `review_decide` (`sent`, `agent`). Named ones are sent at once unless the user chose `human` for `gestures.triage`; the others wait for a decision, and the round goes out once none is left open. A round:
+
+1. waits for the Verify's own fixes to be applied, so that an implement, resumed or new, works on top of them;
+2. gives each implement its findings, all in one round: a resumed one gets them as a message, and for a closed one the server starts a new agent on its step, with the findings in its brief;
+3. once every one of them has handed in and been applied, starts a new Verify agent on the step, from what the checkout holds by then. The former one is closed, unless it has applied fixes to commit.
+
+A step's Verify sends work back twice at most. After that `sent` is refused, and what is left stays with whoever leads the job: fix, ignore or spawn. Each round is read from Carnet, so a server stopped in the middle goes on with it: a round counts as read once the agent's conversation took it, and is sent again otherwise. A round refused for one Verify leaves the others. A stopped job sends nothing: the round goes out when the job resumes.
+
+A Verify is held when nothing moves it any more: an implement closed without its rework applied, its step blocked, a round refused, or a `spawned` finding whose work is applied, or whose agent closed with nothing applied or was never started. A held Verify is a waiting item of its job, and whoever leads the job is told once, the session being woken for it; the item goes once the reason is gone. The line names the findings, to mark `fixed` or `ignored` with `review_decide` and `override`; the item offers `Mark fixed` and `Ignore`, which do that for them. A launch that waits for the user does not hold the Verify.
+
+A new Verify never runs while another finding of the former one is still to settle. An agent for a `spawned` finding starts from the checkout: while the Verify's own fixes are not applied, the decision is taken, `agent_create` is refused, and the server launches the agent once they are, or proposes the launch when `gestures.launch` leaves it to the user and the user did not decide it. The Verify's fixes count as applied once an apply or a commit put them in the checkout, or they were marked so by hand, until taken back.
+
+Skipping a Verify step releases what follows it. The end of the job is not refused for it, and its summary names the step with the findings left open.
+
+A Verify step with a `loop` follows that loop instead.
+
 #### A job from the session's own steps
 
 A plan is not needed to open a job. When the human asks for several steps in one go, the main calls `job_start {title, steps, words}`: `steps` are written as in a plan's [steps block](#job-steps) and go through the same check, refused with the same messages (without line numbers), and `words` are the human's, kept on the job as claimed. That ask is the approval: the steps are frozen in the job and started as below, with an [orchestrator](#starting-the-steps) for several steps, else led by the main. An idea of its own stays a launch proposal. A title names one open job, case aside, and is not a number: the same call again, with the same steps while that job is open, answers that job and opens nothing, and other steps under its title are refused (`JOB_TITLE_TAKEN`). The tool exists only in a server session: a terminal one launches its steps one by one.

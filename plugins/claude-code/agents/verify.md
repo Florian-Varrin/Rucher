@@ -29,6 +29,6 @@ Report sections, in this order:
 - `## Commit message`: one line, only when you changed something.
 - `## Learnings`: candidate learnings, or `none`.
 
-Big problems go through `agent_done` as `findings`: a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, a proposed `fix` and a `route`: `implement`, `plan`, `research` or `in main`.
+Big problems go through `agent_done` as `findings`: a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, a proposed `fix` and a `route`: `implement`, `plan`, `research` or `in main`. As a step of a job, a big one's route is `send back <step or agent>`, naming the implement that made it, or `send back` when you cannot tell.
 
 End with `agent_done` (your name, the report path, `findings` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.

@@ -69,6 +69,9 @@ const SETTING_OF: Record<GestureAct, string> = {
 const COVERED: ReadonlySet<GestureAct> = new Set(['answer', 'triage', 'send_back']);
 const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit']);
 
+/** Who made a decision, as far as what it leads to still asks whether it may run. */
+export type Decider = Pick<GestureRequest, 'maker' | 'woken'>;
+
 /** The one place that says whether a gesture runs, is the owner's to judge, or waits for the user. */
 export function decideGesture(request: GestureRequest): GestureDecision {
   const { act, maker, job, words, setting, woken, handover, judging, owner } = request;

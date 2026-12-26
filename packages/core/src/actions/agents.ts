@@ -30,6 +30,7 @@ import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
+import { verifyRoutes } from '../verify-rounds.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
@@ -175,7 +176,10 @@ export function finishWith(
     if (appendable('questions')) sections.push(renderQuestions(open));
   }
   if (input.findings?.length) {
-    const routes = routesOf(handedIn, carnet.kinds());
+    const routes = [
+      ...routesOf(handedIn, carnet.kinds()),
+      ...verifyRoutes(carnet, handedIn, input.findings),
+    ];
     const findings = carnet.findings.replace(session, name, input.findings, routes);
     if (appendable('findings')) sections.push(renderFindings(findings));
   }

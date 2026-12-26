@@ -5,6 +5,8 @@ import {
   jobDoneText,
   type JobEndedLine,
   type JobReadyLine,
+  type VerifyHeldLine,
+  VERIFY_HELD,
   jobReadyText,
   jobEndedText,
   jobLaunchedText,
@@ -358,6 +360,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'job.step': (data: JobStepLine) => ({ line: jobStepText(data) }),
   'job.ended': (data: JobEndedLine) => ({ line: jobEndedText(data) }),
   'job.ready': (data: JobReadyLine) => ({ line: jobReadyText(data) }),
+  [VERIFY_HELD]: (data: VerifyHeldLine) => ({ line: data.text }),
   'job.done': (data: JobDoneLine) => ({ line: jobDoneText(data) }),
   'plan.edited': (data: PlanEditedLine, actor) => ({
     line: `plan edited${by(actor)} · version ${data.version}`,

@@ -75,6 +75,7 @@ steps:
 
 - **Splitting:** a step is one agent's work, handed in and applied on its own. Split where a part needs an earlier one applied, where parts can run side by side, and between work and its review. A small task is one step.
 - **\`deps\`:** the steps to be applied, or finished with nothing to apply, before this one starts. \`target\` instead reads another step's work as soon as it is handed in; \`target: job\` reviews everything the job applied, once all the steps before it are applied; \`target: main:<from>..<to>\` reviews a git range.
+- **Verify:** add a \`verify\` step after a risky one, such as a migration. A step written below a \`verify\` one, that waits for a step it waits for, has to wait for it too.
 - **\`loop\`,** on the second step of a pair: what it returns goes back to \`back\`, at most \`rounds\` times. With items still open then, \`exhausted: promote implement\` has its agent fix them; without \`exhausted\` they go to the human. A \`target: job\` or \`main:\` step has no agent to send back to: its loop needs \`exhausted\`, or leave it out.
 - **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: \`preset\` when it names one, else \`kind\` with the \`run\` it gives; in both cases the \`loop\` and \`mode\` it gives. Leave out what neither says: it is resolved at launch.
 - **\`level\`:** from "Levels" in your brief, on every step, except one with a \`preset\`, unless its level is known to differ.
@@ -194,7 +195,7 @@ Report sections, in this order:
 - \`## Commit message\`: one line, only when you changed something.
 - \`## Learnings\`: candidate learnings, or \`none\`.
 
-Big problems go through \`agent_done\` as \`findings\`: a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`: \`implement\`, \`plan\`, \`research\` or \`in main\`.
+Big problems go through \`agent_done\` as \`findings\`: a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`: \`implement\`, \`plan\`, \`research\` or \`in main\`. As a step of a job, a big one's route is \`send back <step or agent>\`, naming the implement that made it, or \`send back\` when you cannot tell.
 
 End with \`agent_done\` (your name, the report path, \`findings\` when you have some) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
   },

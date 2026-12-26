@@ -566,6 +566,7 @@ export {
   requireSteps,
   uncommittedApplies,
 } from './job-end.ts';
+export { noteRoundRead } from './verify-rounds.ts';
 export {
   findOldWorkflows,
   queueRemovedWorkflows,

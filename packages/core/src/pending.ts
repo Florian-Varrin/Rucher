@@ -41,6 +41,9 @@ import {
   CLOSED_SESSION_TITLE,
   heldStepText,
   heldStepTitle,
+  heldVerifyTitle,
+  VERIFY_LABELS,
+  JOB_MISSING,
   STEP_LABELS,
   HELD_LABELS,
   heldText,
@@ -85,6 +88,7 @@ import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
 import { oncePerRead } from './read-cache.ts';
+import { heldVerifies } from './verify-rounds.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -646,6 +650,7 @@ export const STEP_OPTION = {
 } as const;
 export const CONFIRM_OPTION = 'wave:start';
 export const RESUME_OPTION = 'job:resume';
+export const VERIFY_OPTION = { fixed: 'verify:fixed', ignored: 'verify:ignored' } as const;
 
 // What the steps of approved plans wait for.
 function stepEntries(scope: Scope): Entry[] {
@@ -677,6 +682,17 @@ function stepEntries(scope: Scope): Entry[] {
           option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true }),
           option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
         ]),
+      ),
+      ...heldVerifies(carnet, session, job).map(({ step, agent, why, findings }) =>
+        item(
+          `verify:${job}:${step}`,
+          heldVerifyTitle(agent.name),
+          [...why, JOB_MISSING.verify(agent.name, findings).client].join(' '),
+          [
+            option(VERIFY_OPTION.fixed, VERIFY_LABELS.fixed),
+            option(VERIFY_OPTION.ignored, VERIFY_LABELS.ignored, { role: 'close' }),
+          ],
+        ),
       ),
       ...(confirm
         ? [
@@ -893,7 +909,7 @@ export function pendingList(
 /** Drops the marks of items the server makes itself once they are gone: their id comes back. */
 export function dropGonePassedUp(carnet: Carnet, session: string): void {
   if (!runsAgents(carnet, session)) return;
-  const made = /^(step|wave|job|lead|gesture):/;
+  const made = /^(step|verify|wave|job|lead|gesture):/;
   const marked = [...carnet.passedUp.list(session).keys()].filter((id) => made.test(id));
   if (marked.length === 0) return;
   const waits = new Set(pendingItems(carnet, session, []).map((item) => item.id));

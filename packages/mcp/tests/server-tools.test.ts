@@ -68,6 +68,7 @@ function served(options: { failing?: string } = {}) {
     passOn: () => Promise.resolve(),
     blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
+    held: () => Promise.resolve(),
   };
   const tokens = new Map<string, CallerIdentity>([
     ['main-token', { session, agent: null }],

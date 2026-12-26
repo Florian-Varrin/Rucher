@@ -90,6 +90,7 @@ export class Scheduler {
         models: runners.runtime.models?.(),
         efforts: (model: string) => harness.capabilities.effort(model) as Effort[],
         forkUnavailable: runners.forkUnavailable(carnet.sessions.require(session)),
+        atWork: (agent) => runners.runtime.atWork?.(agent) === true,
         targets: (job, step) => {
           const key = `${job}:${step}`;
           const target = prepared.get(key);

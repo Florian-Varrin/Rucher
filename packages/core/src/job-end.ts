@@ -4,6 +4,7 @@ import {
   deliverOf,
   isOpen,
   isVerify,
+  verifyHolding,
   type JobStep,
   JOB_TARGET,
 } from '@rucher/carnet';
@@ -21,6 +22,7 @@ import {
   jobCommitUnsaid,
   jobDoneOfferText,
   jobNoStepsText,
+  jobSkippedOpen,
   type JobReadyLine,
   jobSummaryText,
 } from '@rucher/render';
@@ -106,17 +108,22 @@ const planCommits = (agent: Agent) => {
 const unchecked = (agent: Agent, deliveredAt: string | null) =>
   deliveredAt === null || deliveredAt >= (agent.doneAt ?? '');
 
-// A verify passes once each finding is fixed, set aside, or was sent back and checked again.
+const holdingOf = (carnet: Carnet, agent: Agent) =>
+  verifyHolding(carnet.findings.ofAgent(agent.id), agent.doneAt);
+
+const skippedSteps = (carnet: Carnet, job: number) =>
+  carnet.steps.list(job).filter(({ status }) => status === 'skipped');
+
 function verifyFailed(carnet: Carnet, agent: Agent): boolean {
-  return isVerify(agent) && verifyHolding(carnet, agent).length > 0;
+  if (!isVerify(agent) || !holdingOf(carnet, agent).length) return false;
+  return !skippedSteps(carnet, agent.job ?? 0).some((row) => row.agentId === agent.id);
 }
 
-/** The findings that keep a verify from passing, by number. */
-function verifyHolding(carnet: Carnet, agent: Agent): number[] {
-  return carnet.findings.ofAgent(agent.id).flatMap(({ n, decision, deliveredAt }) => {
-    if (decision === 'fixed' || decision === 'ignored') return [];
-    return decision !== 'sent' || unchecked(agent, deliveredAt) ? [n] : [];
-  });
+// A verify skipped is named with what it leaves open.
+function skippedName(carnet: Carnet, { step, agentId }: JobStep): string {
+  const agent = agentId === null ? undefined : carnet.agents.byId(agentId);
+  const open = agent && isVerify(agent) ? holdingOf(carnet, agent) : [];
+  return open.length ? jobSkippedOpen(step.id, open) : step.id;
 }
 
 export type JobPoint = JobMissingWords & { agent?: string };
@@ -194,7 +201,7 @@ function workMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
     return [
       ...(open ? [open] : []),
       ...(verifyFailed(carnet, agent)
-        ? [JOB_MISSING.verify(agent.name, verifyHolding(carnet, agent))]
+        ? [JOB_MISSING.verify(agent.name, holdingOf(carnet, agent))]
         : []),
     ].map((words) => ({ ...words, agent: agent.name }));
   });
@@ -372,9 +379,7 @@ function fullSummary(carnet: Carnet, session: string, said: string, input: JobEn
   const ids = new Set(declined.map(({ agent }) => agent.id));
   return jobSummaryText({
     summary: said,
-    skipped: carnet.steps
-      .list(job)
-      .flatMap(({ status, step }) => (status === 'skipped' ? [step.id] : [])),
+    skipped: skippedSteps(carnet, job).map((row) => skippedName(carnet, row)),
     uncommitted: namesOf(work.filter(({ agent }) => !ids.has(agent.id))),
     declined: namesOf(declined),
     unpublished: agentsOf(carnet, session, job)

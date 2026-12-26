@@ -22,6 +22,8 @@ import {
   listWorkspaces,
   type AgentEnd,
   endsWakeText,
+  VERIFY_HELD,
+  type VerifyHeldLine,
   isEndsWake,
   isPassOn,
   passOnText,
@@ -321,7 +323,7 @@ export class Runners {
     });
     this.agents = new AgentRunners({
       ...options,
-      ended: (agent, line) => this.agentEnded(agent, line),
+      ended: (agent, line, held) => this.agentEnded(agent, line, held),
       stopped: (session, agent) => {
         this.wakes.stopped(session, agent);
         // Not from within the stop: what was to be read goes once its runner is gone.
@@ -373,7 +375,7 @@ export class Runners {
   }
 
   // Who an agent's end wakes is chosen here: its session, when it is open.
-  private agentEnded(agent: Agent, line: number): void {
+  private agentEnded(agent: Agent, line: number, held = false): void {
     if (!this.isOpen(agent.session)) return;
     const carnet = this.options.store.forSession(agent.session);
     // Its job's orchestrator reads that end, not the session.
@@ -385,7 +387,8 @@ export class Runners {
       return;
     }
     // A step of an approved plan is told with the next turn, unless the session is to judge it.
-    if (carnet.steps.planned(agent.id) && !ownerExpected(carnet, agent)) return;
+    // A held Verify has no hand-in to judge, and moves no further without whoever leads.
+    if (!held && carnet.steps.planned(agent.id) && !ownerExpected(carnet, agent)) return;
     this.wakes.add(agent.session, line);
   }
 
@@ -444,8 +447,13 @@ export class Runners {
     );
     const ends = new Map<string, AgentEnd & { at: string }>();
     for (const item of carnet.mainContext.list(live.session).toReversed()) {
-      if (!lines.has(item.id) || item.agentId === null) continue;
+      if (!lines.has(item.id)) continue;
       if (item.deliveredAt !== null && !unread.has(item.id)) continue;
+      if (item.kind === VERIFY_HELD) {
+        const name = (item.data as VerifyHeldLine).agent;
+        ends.set(name, { name, how: 'held', at: item.createdAt, yours: true });
+      }
+      if (item.agentId === null) continue;
       const agent = carnet.agents.byId(item.agentId);
       if (!agent || agent.status === 'closed') continue;
       const failed = item.kind === 'agent.failed';
@@ -510,6 +518,7 @@ export class Runners {
     },
     launch: (agent) => this.agents.launch(agent),
     wake: (agent, message) => this.agents.wake(agent, message),
+    held: (agent, line) => this.agents.tellHeld(agent, line),
     restart: (agent, message) => this.agents.restart(agent, message),
     close: (agent) => this.agents.close(agent),
     interrupt: (agent, options) => this.agents.interrupt(agent, options),

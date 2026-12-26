@@ -1,11 +1,12 @@
 import { type Agent, type PlanJobStep, readsApplied } from '@rucher/carnet';
 import { type JobStepView, RucherError } from '@rucher/protocol';
-import { type AgentEffect, promotionMessage } from './agent-runtime.ts';
+import { type AgentEffect, untoldMessage } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { resolvedConfig } from './config.ts';
 import { canCarryOn, repoBusy, type SchedulerHost } from './actions/plan-step.ts';
 import { REVIEW_TARGETS } from './domains.ts';
 import type { PreparedTarget } from './review-target.ts';
+import { advanceVerifyRounds } from './verify-rounds.ts';
 
 export type { SchedulerHost } from './actions/plan-step.ts';
 
@@ -159,7 +160,7 @@ export function startReadySteps(
   host: SchedulerHost,
   log: (line: string) => void = () => undefined,
 ): AgentEffect[] {
-  const effects: AgentEffect[] = [];
+  const effects: AgentEffect[] = advanceVerifyRounds(carnet, session, host, log);
   for (const { job, start } of sessionSchedules(carnet, session)) {
     for (const step of start) {
       try {
@@ -250,7 +251,7 @@ export function unstartedAgents(carnet: Carnet, session: string): Unstarted[] {
         return [{ agent }];
       }
       return carnet.agents.untold(agent.id)
-        ? [{ agent, message: promotionMessage(carnet, agent) }]
+        ? [{ agent, message: untoldMessage(carnet, agent) }]
         : [];
     });
 }

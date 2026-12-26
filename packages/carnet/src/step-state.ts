@@ -22,7 +22,12 @@ export interface StepRun {
   status: StepStatus;
   round: number;
   agent?: StepAgent | undefined;
+  // A verify that has not passed: what follows it waits.
+  holding?: boolean | undefined;
 }
+
+// A verify skipped releases what follows it, whatever its findings.
+const holds = (run: StepRun) => !!run.holding && run.status !== 'skipped';
 
 const SETTLED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
 const DELIVERED: ReadonlySet<string> = new Set(['handed-in', ...SETTLED]);
@@ -245,7 +250,10 @@ function appliedView(step: Step): Pick<JobStepView, 'reads' | 'sendsBack'> {
 export function stepViews(runs: readonly StepRun[]): JobStepView[] {
   const byId = new Map(runs.map((run) => [run.step.id, run]));
   const steps = new Map(runs.map((run) => [run.step.id, run.step]));
-  const settled = (id: string) => SETTLED.has(byId.get(id)?.status ?? '');
+  const settled = (id: string) => {
+    const run = byId.get(id);
+    return !!run && !holds(run) && SETTLED.has(run.status);
+  };
   const waitsOn = (step: Step): string[] => {
     // Work that was reviewed is waited for along with its review.
     const before = waited(step).flatMap((id) => {
@@ -269,6 +277,7 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
     const run = byId.get(id);
     if (!run) return 'waiting';
     const { status, agent, step } = run;
+    if (holds(run) && (SETTLED.has(status) || status === 'handed-in')) return 'handed-in';
     if (SETTLED.has(status)) return status as StepState;
     if (status === 'blocked') return 'blocked';
     if (status === 'pending') return waitsOn(step).length > 0 ? 'waiting' : 'ready';

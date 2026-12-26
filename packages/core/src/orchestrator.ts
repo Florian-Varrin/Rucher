@@ -1,6 +1,12 @@
 import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
 import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
-import { leadBrief, type LeadStep, leadWakeText, renderMainContext } from '@rucher/render';
+import {
+  leadBrief,
+  type LeadStep,
+  leadWakeText,
+  renderMainContext,
+  VERIFY_HELD,
+} from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
@@ -30,6 +36,7 @@ const WAKING = new Set([
   'lead.answered',
   'gesture.answered',
   'job.ready',
+  VERIFY_HELD,
 ]);
 
 const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);

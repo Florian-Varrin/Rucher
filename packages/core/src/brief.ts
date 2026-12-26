@@ -13,6 +13,9 @@ import {
   agentTarget,
   promotionOf,
   presetOf,
+  isVerify,
+  listAgents,
+  listJobSteps,
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
@@ -306,6 +309,29 @@ function findingsPart(
   };
 }
 
+// For an agent that takes a step a verify sent work back to, in place of a closed one.
+function sentBackParts(ctx: Ctx, agent: Agent): BriefPart[] {
+  if (agent.job === null) return [];
+  const step = listJobSteps(ctx, agent.job).find((row) => row.agentId === agent.id)?.step.id;
+  return listAgents(ctx, agent.session, { includeClosed: true })
+    .filter((other) => other.job === agent.job && other.id !== agent.id && isVerify(other))
+    .flatMap((verify) => {
+      const findings = findingsOf(ctx, verify.id).filter(
+        (one) => one.decision === 'sent' && one.deliveredAt && one.spawnName === step,
+      );
+      if (!findings.length) return [];
+      const numbers = findings.map(({ n }) => n).join(', ');
+      return [
+        {
+          type: 'findings' as const,
+          title: `Findings ${numbers} of ${verify.name}`,
+          path: verify.reportPath ?? undefined,
+          text: ['Fix what the verify found:', ...findingLines(findings)].join('\n'),
+        },
+      ];
+    });
+}
+
 interface Excerpt {
   title: string;
   path: string;
@@ -516,6 +542,7 @@ export function buildBrief(
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment, host));
   }
+  parts.push(...sentBackParts(ctx, agent));
   return {
     agentId: agent.id,
     name: agent.name,

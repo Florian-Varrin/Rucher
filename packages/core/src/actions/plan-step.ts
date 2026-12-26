@@ -22,6 +22,7 @@ export interface SchedulerHost extends StepRunHost {
   harness: string;
   // What was written ahead for the steps that read the job or a range.
   targets?: ((job: number, step: string) => PreparedTarget | undefined) | undefined;
+  atWork?: ((agent: number) => boolean) | undefined;
 }
 
 const refuse = (message: string): never => {

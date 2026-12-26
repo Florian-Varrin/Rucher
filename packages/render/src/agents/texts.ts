@@ -580,10 +580,13 @@ export interface DecideTextInput {
   outcome: string;
   round?: { used: number; rounds: number } | undefined;
   promoteTo?: string | undefined;
+  // The steps a verify's round goes back to.
+  sentTo?: string | undefined;
   note?: string | undefined;
   applies?: boolean | undefined;
   // The server sent the findings itself.
   server?: boolean | undefined;
+  holding?: readonly number[] | undefined;
 }
 
 // after: what the run does next, once the triage closed the reviewer.
@@ -598,7 +601,9 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
   const lines: string[] = [];
   if (result.outcome === 'looping' && result.round) {
     lines.push(
-      `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
+      result.sentTo
+        ? `${name}: round ${result.round.used} of ${result.round.rounds} goes back to ${result.sentTo} once its changes are applied, then it runs again`
+        : `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
     );
   } else if (result.outcome === 'promoting') {
     const kept = findings.filter((finding) => finding.decision === 'promoted');
@@ -624,6 +629,9 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
     );
   }
   if (after) lines.push(after);
+  if (result.holding?.length) {
+    lines.push(`The Verify waits for finding ${result.holding.join(', ')}.`);
+  }
   lines.push(...discussing);
   return lines.join('\n');
 }

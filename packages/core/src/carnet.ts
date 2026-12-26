@@ -59,6 +59,7 @@ import {
   dropPassedUp,
   heldGestures,
   lastJobEnd,
+  lastAgentEvent,
   lastSetToWork,
   recordedJobEnds,
   updateJob,
@@ -199,6 +200,9 @@ import {
   listAgentFindings,
   listFindings,
   replaceFindings,
+  rerunStep,
+  heldSpawns,
+  untoldRounds,
   findingsDecidedAfter,
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
@@ -480,6 +484,8 @@ import {
   suggestLaunch,
 } from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
+import { refuseEarlySpawn } from './verify-rounds.ts';
+import type { Decider } from './gestures.ts';
 import {
   prepareProposal,
   proposeLaunch,
@@ -684,6 +690,8 @@ export class Carnet {
     placeOf: (agent: Agent) => stepPlaceOf(this.ctx, agent),
     pending: (session: string, job: number, kind: string, target: string | undefined) =>
       pendingStepFor(this.ctx, session, job, kind, target),
+    rerun: (session: string, job: number, step: string) =>
+      this.write(() => rerunStep(this.ctx, session, job, step)),
     sentBack: (session: string, job: number, id: string, round: number) =>
       this.write(() => sendStepRound(this.ctx, session, job, id, round)),
     move: (from: number, to: number, kind: string) =>
@@ -1183,11 +1191,24 @@ export class Carnet {
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
     // Whether its conversation has yet to read what it was promoted to.
-    untold: (id: number): boolean => promotionOf(this.ctx, id)?.untold === true,
+    untold: (id: number): boolean =>
+      promotionOf(this.ctx, id)?.untold === true || untoldRounds(this.ctx, id).length > 0,
     told: (session: string, agent: Agent) =>
       this.write(() => {
         logEvent(this.ctx, session, { type: 'told', agent: agent.name, agentId: agent.id });
       }),
+    untoldRounds: (id: number) => untoldRounds(this.ctx, id),
+    // It read the round of one verify, and may still owe the others.
+    toldRound: (session: string, agent: Agent, verify: number) =>
+      this.write(() => {
+        logEvent(this.ctx, session, {
+          type: 'told',
+          agent: agent.name,
+          agentId: agent.id,
+          payload: { verify },
+        });
+      }),
+    heldSpawns: (id: number) => heldSpawns<Decider>(this.ctx, id),
     recordRun: (id: number, run: ObservedRun) =>
       this.write(() => recordAgentRun(this.ctx, id, run)),
     setDeferred: (id: number, deferred: boolean) =>
@@ -1201,6 +1222,7 @@ export class Carnet {
           (attachment) => attachment.type === 'findings',
         );
         for (const findings of spawnedFrom) {
+          refuseEarlySpawn(this, session, findings.review);
           checkSpawnLink(
             this.ctx,
             findings.review,
@@ -1456,9 +1478,17 @@ export class Carnet {
       agent: string,
       decisions: readonly TriageInput[],
       override = false,
+      by?: Decider,
     ): DecideResult =>
       this.write(() =>
-        decideAndClose(this, session, agent, parseAction('findings.decide', decisions), override),
+        decideAndClose(
+          this,
+          session,
+          agent,
+          parseAction('findings.decide', decisions),
+          override,
+          by,
+        ),
       ),
   };
 
@@ -1486,6 +1516,8 @@ export class Carnet {
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
     typesOf: (agentId: number, types: readonly EventType[]) =>
       agentEventTypes(this.ctx, agentId, types),
+    lastOf: (agentId: number, types: readonly EventType[]) =>
+      lastAgentEvent(this.ctx, agentId, types),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
     held: (session: string) => heldGestures(this.ctx, session),

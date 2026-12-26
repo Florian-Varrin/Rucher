@@ -3,6 +3,7 @@ import {
   type EnqueueMainContextInput,
   isUserActionStatus,
   SEND_BACK,
+  sentBackName,
   type StoredReplyLine,
 } from '@rucher/carnet';
 import {
@@ -67,6 +68,7 @@ import {
   RESUME_OPTION,
   LEAD_OPTION,
   STEP_OPTION,
+  VERIFY_OPTION,
   type AskedPermission,
   nextOptionId,
   pendingList,
@@ -74,6 +76,7 @@ import {
 import { planChoice } from '../plan-choice.ts';
 import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
+import { heldVerifies } from '../verify-rounds.ts';
 import type { TriageInput } from './findings.ts';
 import type { NextPick } from './next.ts';
 
@@ -376,6 +379,8 @@ function findingDecision(call: Call, review: Agent, n: number): TriageInput {
   if (chosen) {
     const data = routeOf(call, review, n, chosen.id.slice('route:'.length));
     if (!data) throw notOffered(item, chosen.label);
+    const back = sentBackName(data.route);
+    if (back !== undefined) return { n, decision: data.decision, agent: back };
     if (data.decision !== 'spawned') return { n, decision: data.decision };
     const kind = data.kind!;
     return { n, decision: 'spawned', agent: spawnName(call, review, n, kind), kind };
@@ -688,6 +693,30 @@ function stepReply({ carnet, session, item, chosen }: Call): Done {
   return { line: { to: toServer, text: chosen!.label } };
 }
 
+// What holds the verify, settled as the user says: nothing is sent to anyone for it.
+function verifyReply({ carnet, session, item, chosen }: Call): Done {
+  const [, job, step] = item.id.split(':');
+  const held = heldVerifies(carnet, session, Number(job)).find((one) => one.step === step);
+  if (!held) throw gone(item.id);
+  const decision = chosen!.id === VERIFY_OPTION.ignored ? 'ignored' : 'fixed';
+  const reason = decision === 'ignored' ? DISMISSED_REASON : undefined;
+  const result = carnet.findings.decideAndClose(
+    session,
+    held.agent.name,
+    held.findings.map((n) => ({ n, decision, ...(reason ? { reason } : {}) })),
+    true,
+  );
+  return {
+    line: {
+      to: toServer,
+      agent: held.agent,
+      text: replyText(chosen!.label, held.agent.name),
+    },
+    effects: result.effects,
+    contexts: triagedContexts(result),
+  };
+}
+
 function leadReply({ carnet, session, item, chosen }: Call): Done {
   const job = Number(item.id.split(':')[1]);
   const old = jobLeader(carnet, session, job)!;
@@ -713,6 +742,7 @@ function heldReply({ carnet, session, item, chosen }: Call): Done {
 function handle(call: Call): Done {
   if (call.item.id.startsWith('gesture:')) return heldReply(call);
   if (call.item.id.startsWith('lead:')) return leadReply(call);
+  if (call.item.id.startsWith('verify:')) return verifyReply(call);
   if (/^(step|wave|job):/.test(call.item.id)) return stepReply(call);
   switch (call.item.type) {
     case 'permission':

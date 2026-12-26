@@ -54,7 +54,7 @@ export interface DecisionInput {
   n: number;
   decision: FindingDecision;
   reason?: string | undefined;
-  // Spawned only: the planned agent and its kind.
+  // Spawned: the planned agent and its kind. Sent by a verify: the step it goes back to.
   agent?: string | undefined;
   kind?: string | undefined;
 }
@@ -226,7 +226,9 @@ export function decideFindings(
     );
   }
   const stray = decisions.filter(
-    (item) => item.decision !== 'spawned' && (item.agent !== undefined || item.kind !== undefined),
+    (item) =>
+      item.decision !== 'spawned' &&
+      ((item.agent !== undefined && item.decision !== 'sent') || item.kind !== undefined),
   );
   if (stray.length) {
     throw new RucherError(
@@ -259,7 +261,7 @@ export function decideFindings(
   );
   for (const item of decisions) {
     const spawned = item.decision === 'spawned';
-    const spawnName = spawned ? sanitizeNote(item.agent ?? '') : null;
+    const spawnName = item.agent === undefined ? null : sanitizeNote(item.agent);
     const spawnKind = spawned ? (item.kind ?? null) : null;
     update.run(
       item.decision,

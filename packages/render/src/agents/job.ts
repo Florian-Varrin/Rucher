@@ -173,6 +173,17 @@ export interface JobReadyLine {
   key: string;
 }
 
+export const VERIFY_HELD = 'verify.held';
+
+export interface VerifyHeldLine {
+  job: number;
+  // The verify, by the name of its agent.
+  agent: string;
+  text: string;
+  // What holds it, so that the same is told once.
+  key: string;
+}
+
 export function jobReadyText({ job, missing }: JobReadyLine): string {
   const left = missing.length ? ` Missing: ${missing.join(' ')}` : '';
   return `every step of job ${job} is finished: declare it with job_done, saying commit: true or false if work is applied.${left}`;
@@ -251,8 +262,11 @@ export const JOB_MISSING = {
   findings: (agent: string, count: number) =>
     same(`${plural(count, 'finding')} of ${agent} not triaged.`),
   verify: (agent: string, findings: readonly number[]) => {
-    const held = `The verify of ${agent} has not passed, held by finding ${findings.join(', ')}: once dealt with, mark it fixed or ignored`;
-    return { text: `${held} with review_decide and override.`, client: `${held}.` };
+    const held = `The verify of ${agent} has not passed`;
+    return {
+      text: `${held}, held by finding ${findings.join(', ')}: once dealt with, mark it fixed or ignored with review_decide and override.`,
+      client: `${held}: mark ${numberedFindings(findings)} fixed or ignored to go on.`,
+    };
   },
   notApplied: (agent: string) => same(`${agent} is not applied.`),
   apply: (agent: string, state: string) => same(`The apply of ${agent} is ${state}.`),
@@ -272,6 +286,18 @@ export const jobCommitFailed = (text: string, underWay: boolean): JobMissingWord
     ? 'A commit is already under way: it goes on by itself. Declare the job done again once it ends.'
     : text.replaceAll('apply.check', "the repository's check"),
 });
+
+const numberedFindings = (findings: readonly number[]) =>
+  `finding${findings.length > 1 ? 's' : ''} ${findings.join(', ')}`;
+
+export const verifyHeldText = (
+  agent: string,
+  why: readonly string[],
+  findings: readonly number[],
+) => [...why, JOB_MISSING.verify(agent, findings).text].join(' ');
+
+export const jobSkippedOpen = (step: string, findings: readonly number[]) =>
+  `${step} (${numberedFindings(findings)} open)`;
 
 export function jobSummaryText(input: {
   summary: string;

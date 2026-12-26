@@ -19,6 +19,9 @@ export const EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
   'told',
+  'round_sent',
+  'spawn_held',
+  'spawn_released',
   'compacted',
   'context_warned',
   'step_given',
@@ -43,6 +46,9 @@ const SERVER_EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
   'told',
+  'round_sent',
+  'spawn_held',
+  'spawn_released',
   'compacted',
   'context_warned',
   'step_given',
@@ -417,6 +423,20 @@ export function agentEventTypes(
     )
     .all(agentId, ...types) as unknown as { type: EventType }[];
   return rows.map(({ type }) => type);
+}
+
+/** The agent's last event of these types. */
+export function lastAgentEvent(
+  ctx: Ctx,
+  agentId: number,
+  types: readonly EventType[],
+): { type: EventType; at: string } | undefined {
+  return ctx.db
+    .prepare(
+      `SELECT type, at FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId, ...types) as { type: EventType; at: string } | undefined;
 }
 
 /** Token usage of a conversation, as a harness reads it from its transcript. */

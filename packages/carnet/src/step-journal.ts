@@ -3,7 +3,11 @@ import { logEvent } from './events.ts';
 import { transaction } from './db/transaction.ts';
 import { requireJob } from './jobs.ts';
 import { listJobSteps } from './job-steps.ts';
-import { RucherError } from '@rucher/protocol';
+import { RucherError, type Step } from '@rucher/protocol';
+import { type Agent, getAgentById } from './agents.ts';
+import { isVerify } from './end-steps.ts';
+import { findingsOf } from './findings.ts';
+import { verifyHolding } from './verify.ts';
 
 // What the steps of an approved plan are started by, kept in the session's journal.
 
@@ -187,6 +191,16 @@ export function blockStep(
   });
 }
 
+/** Whether a step is done by a verify that has not passed: what follows it still waits. */
+export function verifyHolds(ctx: Ctx, step: Step, agent: Agent | undefined): boolean {
+  return (
+    !!agent &&
+    !step.loop &&
+    isVerify(agent) &&
+    verifyHolding(findingsOf(ctx, agent.id), agent.doneAt).length > 0
+  );
+}
+
 // The status of a step and whether an open agent does it.
 function stepAt(ctx: Ctx, job: number, step: string) {
   const row = listJobSteps(ctx, job).find((one) => one.step.id === step);
@@ -194,7 +208,8 @@ function stepAt(ctx: Ctx, job: number, step: string) {
   const open = ctx.db
     .prepare("SELECT name FROM agents WHERE id = ? AND status != 'closed'")
     .get(row.agentId) as { name: string } | undefined;
-  return { status: row.status, agent: open?.name };
+  const held = row.agentId !== null && verifyHolds(ctx, row.step, getAgentById(ctx, row.agentId));
+  return { status: row.status, agent: open?.name, held };
 }
 
 /** A blocked step is to start again, by another agent. */
@@ -208,6 +223,20 @@ export function restartStep(ctx: Ctx, session: string, job: number, step: string
         `Step ${step} is ${status}: only a blocked one starts again`,
       );
     }
+    ctx.db
+      .prepare(
+        `UPDATE job_steps SET status = 'pending', agent_id = NULL, updated_at = ?
+         WHERE job = ? AND id = ?`,
+      )
+      .run(nowIso(ctx), job, step);
+    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step } });
+  });
+}
+
+/** A step is to be done once more, by a new agent. */
+export function rerunStep(ctx: Ctx, session: string, job: number, step: string): void {
+  requireJob(ctx, session, job);
+  transaction(ctx, () => {
     ctx.db
       .prepare(
         `UPDATE job_steps SET status = 'pending', agent_id = NULL, updated_at = ?
@@ -234,8 +263,8 @@ export function acceptStep(ctx: Ctx, session: string, job: number, step: string)
 export function skipStep(ctx: Ctx, session: string, job: number, step: string): void {
   requireJob(ctx, session, job);
   transaction(ctx, () => {
-    const { status, agent } = stepAt(ctx, job, step);
-    if (['applied', 'done', 'skipped'].includes(status)) {
+    const { status, agent, held } = stepAt(ctx, job, step);
+    if (status === 'skipped' || (['applied', 'done'].includes(status) && !held)) {
       throw new RucherError('INVALID_STATUS', `Step ${step} is ${status}`);
     }
     if (agent) {

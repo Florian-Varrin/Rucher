@@ -1445,7 +1445,8 @@ function handedPlan(payload: Record<string, unknown> | null | undefined): boolea
 export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
   const rows = ctx.db
     .prepare(
-      "SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('promoted', 'told') ORDER BY id",
+      `SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('promoted', 'told')
+       AND json_extract(payload, '$.verify') IS NULL ORDER BY id`,
     )
     .all(id) as { type: string; payload: string | null }[];
   const at = rows.findLastIndex((row) => row.type === 'promoted');
@@ -1457,6 +1458,42 @@ export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
     fromPlan: handedPlan(payload),
     untold: payload?.untold === true && at === rows.length - 1,
   };
+}
+
+/** The verifies whose findings, sent to the agent, have yet to reach its conversation. */
+export function untoldRounds(ctx: Ctx, id: number): number[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type, json_extract(payload, '$.verify') AS verify FROM events
+       WHERE agent_id = ? AND type IN ('round_sent', 'told') ORDER BY id`,
+    )
+    .all(id) as { type: string; verify: number | null }[];
+  const unread = new Set<number>();
+  for (const { type, verify } of rows) {
+    if (type === 'round_sent') unread.add(verify!);
+    else if (verify === null) unread.clear();
+    else unread.delete(verify);
+  }
+  return [...unread];
+}
+
+/** Who decided each finding whose agent is still to be launched, by finding number. */
+export function heldSpawns<Decider>(ctx: Ctx, id: number): Map<number, Decider> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type, payload FROM events
+       WHERE agent_id = ? AND type IN ('spawn_held', 'spawn_released') ORDER BY id`,
+    )
+    .all(id) as { type: string; payload: string | null }[];
+  const held = new Map<number, Decider>();
+  for (const { type, payload } of rows) {
+    if (type === 'spawn_released') held.clear();
+    else {
+      const { findings, by } = JSON.parse(payload!) as { findings: number[]; by: Decider };
+      for (const n of findings) held.set(n, by);
+    }
+  }
+  return held;
 }
 
 export interface KindStep {

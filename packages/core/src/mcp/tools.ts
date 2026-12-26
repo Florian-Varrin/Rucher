@@ -961,12 +961,15 @@ const reviewDecide = defineTool({
       .optional()
       .describe('Only to correct a mistake: re-decide decided findings'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     const result = carnet.findings.decideAndClose(
       sessionId,
       args.name,
       args.decisions,
       args.override === true,
+      ledBy(carnet, caller)
+        ? { maker: 'orchestrator' }
+        : { maker: 'main', woken: runtime?.woken?.(sessionId) === true },
     );
     return { text: decideResultTextOf(carnet, result), effects: result.effects };
   },

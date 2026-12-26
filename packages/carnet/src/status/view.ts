@@ -1,3 +1,4 @@
+import { verifyHolds } from '../step-journal.ts';
 import {
   type AgentRole,
   type AgentRunStep,
@@ -475,6 +476,7 @@ export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): J
         step,
         status,
         round,
+        holding: verifyHolds(ctx, step, agent),
         agent: agent && {
           name: agent.name,
           status: agent.status,

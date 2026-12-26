@@ -14,6 +14,7 @@ import {
   failedContext,
   leadStays,
   noteAnswer,
+  noteRoundRead,
   moveLead,
   pausedContext,
   prepareAgentStart,
@@ -261,7 +262,7 @@ export interface AgentRunnersOptions {
   emergency: () => string | undefined;
   pauseToolWaitMs?: number | undefined;
   // An agent of the session stopped, its main context line queued.
-  ended: (agent: Agent, line: number) => void;
+  ended: (agent: Agent, line: number, held?: boolean) => void;
   // Its runner is gone.
   stopped: (session: string, agent: number) => void;
   // An orchestrator's turn ended well, or failed.
@@ -2134,6 +2135,14 @@ export class AgentRunners {
     return this.live.get(id)?.toldBlock === true;
   }
 
+  async tellHeld(id: number, line: number): Promise<void> {
+    try {
+      this.options.ended(this.locate(id).agent, line, true);
+    } catch (error) {
+      this.options.log(`agent ${id} held not told: ${(error as Error).message}`);
+    }
+  }
+
   // Its own status update: blocked, or not any more.
   async blocked(id: number, blocked: boolean): Promise<void> {
     const live = this.live.get(id);
@@ -2241,6 +2250,15 @@ export class AgentRunners {
   // Tells one turn of a running agent from the next.
   turnOf(id: number): string {
     return String(this.live.get(id)?.turns ?? 0);
+  }
+
+  // Told once taken, not at the end of the turn: a server stopped in between sends nothing twice.
+  private noteRoundRead(carnet: Carnet, live: AgentLive, text: string): void {
+    try {
+      noteRoundRead(carnet, live.id, text);
+    } catch (error) {
+      this.options.log(`agent ${live.name} round not marked read: ${(error as Error).message}`);
+    }
   }
 
   private noteTold(carnet: Carnet, live: AgentLive): void {
@@ -2404,11 +2422,14 @@ export class AgentRunners {
             }
             break;
           }
-          case 'delivered':
+          case 'delivered': {
             live.goesOn = false;
+            const input = live.sent.get(event.id);
+            if (input) this.noteRoundRead(carnet, live, input.text);
             live.sent.delete(event.id);
             this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
             break;
+          }
         }
       }
     } catch (error) {

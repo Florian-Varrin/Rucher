@@ -1,3 +1,5 @@
+import { VERIFY_ROUNDS } from '@rucher/carnet';
+import { sendBackRoutes, verifyStepOf } from './verify-rounds.ts';
 import { type Agent, agentTarget, mayProduce, promotionsOf, kindWord } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
@@ -60,9 +62,12 @@ export function thenContext(
 
 /** The routes a finding of this agent can take now, in its then's order. */
 export function applicableRoutes(carnet: Carnet, session: string, agent: Agent): string[] {
-  return applicableThen(agent, thenContext(carnet, session, agent)).flatMap(
+  const own = applicableThen(agent, thenContext(carnet, session, agent)).flatMap(
     (text) => routeOf(text) ?? [],
   );
+  const row = verifyStepOf(carnet, agent);
+  const back = row && row.round < VERIFY_ROUNDS ? sendBackRoutes(carnet, row.job) : [];
+  return [...back, ...own];
 }
 
 export function isWholePlan(kind: string | undefined, steps: number): boolean {

@@ -180,3 +180,4 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## Kinds
 
 - A built-in kind added after a release can take the name of a user's kind, which would then run as the built-in: `ADDED_LATER` in `config/src/kind-registry.ts` keeps it the user's own unless it extends the built-in. A new built-in kind goes there too.
+- **The server tests' host defines its own `verify` kind** (`packages/server/tests/bare-host.ts`), read-only and with a required target, which shadows the built-in one: a test of the built-in `verify` removes that file.

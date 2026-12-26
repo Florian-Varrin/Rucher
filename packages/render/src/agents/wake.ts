@@ -206,7 +206,7 @@ const ENDS = /^<rucher-wake ends="([^"]*)">\n[\s\S]*\n<\/rucher-wake>$/;
 const listed = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 
-const END_CASES = ['ended', 'blocked', 'failed'] as const;
+const END_CASES = ['ended', 'blocked', 'failed', 'held'] as const;
 export type EndCase = (typeof END_CASES)[number];
 
 export interface AgentEnd {

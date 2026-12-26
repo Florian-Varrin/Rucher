@@ -2,6 +2,7 @@ import {
   type Agent,
   deliverablesOf,
   type FrozenStep,
+  JOB_TARGET,
   keptSteps,
   loopProblems,
   type PlanJobStep,
@@ -233,6 +234,50 @@ function kindProblems(
     }
   }
   return problems;
+}
+
+const ties = (step: Partial<Step>): string[] =>
+  [...(step.deps ?? []), step.target, step.continue, step.loop?.back].filter(
+    (id) => id !== undefined,
+  );
+
+/**
+ * A step comes after a verify when it is written below it and waits for a step the verify waits for.
+ * It has then to wait for the verify too.
+ */
+function verifyProblems(steps: readonly Step[], verifies: ReadonlySet<string>): StepProblem[] {
+  // `target: job` reads every step written above.
+  const waited = new Map(
+    steps.map((step, at) => [
+      step.id,
+      step.target === JOB_TARGET
+        ? [...ties(step), ...steps.slice(0, at).map(({ id }) => id)]
+        : ties(step),
+    ]),
+  );
+  const before = (id: string): Set<string> => {
+    const found = new Set<string>();
+    const queue = [id];
+    for (const at of queue) {
+      for (const tie of waited.get(at) ?? []) {
+        if (!found.has(tie)) queue.push(tie);
+        found.add(tie);
+      }
+    }
+    return found;
+  };
+  return steps.flatMap((verify, at) => {
+    if (!verifies.has(verify.id)) return [];
+    const read = waited.get(verify.id)!;
+    const earlier = before(verify.id);
+    return steps.slice(at + 1).flatMap(({ id }) => {
+      const own = before(id);
+      if (earlier.has(id) || own.has(verify.id) || !read.some((one) => own.has(one))) return [];
+      const message = `comes after the verify ${verify.id} and does not wait for it`;
+      const fix = `add ${verify.id} to its deps, or write it above ${verify.id} for it to check`;
+      return [{ step: id, field: 'deps', message, fix }];
+    });
+  });
 }
 
 // The ids of the plan taken in the job by steps that stay beside it, or by an earlier plan there.
@@ -486,6 +531,14 @@ export function resolvePlan(
   for (const { step, field, message } of loopProblems(written)) {
     const [problem, fix] = message.split(/: (.*)/);
     found.problems.push({ step, field, message: problem!, fix, index: byId.get(step!)!.index });
+  }
+
+  const verifies = new Set(
+    all.filter((one) => one.definition?.root === 'verify').map((one) => one.draft.label),
+  );
+  for (const problem of verifyProblems(written as Step[], verifies)) {
+    const one = byId.get(problem.step!)!;
+    if (!checked.get(one)?.frozen) found.problems.push({ ...problem, index: one.index });
   }
 
   for (const [id, { index }] of byId) {

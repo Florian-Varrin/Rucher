@@ -5,6 +5,7 @@ import { kindDirectories, loadKinds, requireKind } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import { beforeEach, describe, expect, test } from 'vite-plus/test';
 import type { Carnet, FinishWithInput } from '../src/index.ts';
+import { checkPlan } from '../src/plan-check.ts';
 import { SESSION, tempDirectory, testHome, withSession } from './helpers.ts';
 
 describe('the verify kind', () => {
@@ -126,5 +127,46 @@ describe('how a verification ends', () => {
     expect(ignore()).toMatchObject({ outcome: 'deferred', applies: true });
     expect(agent().status).toBe('apply');
     expect(carnet.status.agent(agent()).action).toBe('apply');
+  });
+});
+
+describe('a plan with a verify step', () => {
+  const step = (id: string, kind: string, deps: string[] = []) =>
+    `  - { id: ${id}, title: t, kind: ${kind}, deps: [${deps.join(', ')}], brief: { goal: g, why: w, done: d } }`;
+  const problems = (...steps: string[]) => {
+    const { carnet } = withSession();
+    const content = ['```yaml', 'steps:', ...steps, '```'].join('\n');
+    return (checkPlan(carnet, SESSION, content).problems ?? []).map(
+      ({ step: id, field, message, fix }) => `${id} ${field}: ${message}. ${fix}`,
+    );
+  };
+
+  test('makes what builds on the verified work wait for the verify', () => {
+    expect(
+      problems(
+        step('migrate', 'implement'),
+        step('check', 'verify', ['migrate']),
+        step('next', 'implement', ['migrate']),
+        step('later', 'implement', ['next']),
+      ),
+    ).toEqual(
+      ['next', 'later'].map(
+        (id) =>
+          `${id} deps: comes after the verify check and does not wait for it. add check to its deps, or write it above check for it to check`,
+      ),
+    );
+  });
+
+  test('leaves alone what runs beside it, is written above it or waits for it', () => {
+    expect(
+      problems(
+        step('migrate', 'implement'),
+        step('above', 'implement', ['migrate']),
+        step('check', 'verify', ['migrate']),
+        step('beside', 'implement'),
+        step('next', 'implement', ['migrate', 'check']),
+        step('last', 'implement', ['next']),
+      ),
+    ).toEqual([]);
   });
 });

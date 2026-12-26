@@ -29,6 +29,7 @@ import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
 import { agentNotes, writePlaces, promotedReport } from './notes.ts';
 import { agentResources } from './resources.ts';
+import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
@@ -73,6 +74,8 @@ export type AgentEffect =
   | { type: 'compact'; agent: number; focus?: string | undefined }
   // An agent set its own status: its session hears of a block.
   | { type: 'blocked'; agent: number; blocked: boolean }
+  // A verify nothing moves any more: the session that leads its job is to hear of it.
+  | { type: 'held'; agent: number; line: number }
   // An agent hands its session a reply of the supervisor; `line` is the reply it was.
   | ({ type: 'pass-on' } & PassOn);
 
@@ -82,6 +85,7 @@ export interface AgentRuntime {
   woken?: ((session: string) => boolean) | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
+  held(agent: number, line: number): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
@@ -165,6 +169,9 @@ export async function applyEffects(
       case 'blocked':
         await runtime.blocked(effect.agent, effect.blocked);
         break;
+      case 'held':
+        await runtime.held(effect.agent, effect.line);
+        break;
       case 'pass-on':
         await runtime.passOn(effect);
         break;
@@ -233,7 +240,12 @@ export function agentCallContext(
 
 /** What its conversation has yet to read of a promotion. */
 export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
-  return carnet.agents.untold(agent.id) ? promotionMessage(carnet, agent) : undefined;
+  return carnet.agents.untold(agent.id) ? untoldMessage(carnet, agent) : undefined;
+}
+
+/** What an agent has yet to read: a round a verify sent it, else its promotion. */
+export function untoldMessage(carnet: Carnet, agent: Agent): string {
+  return roundMessage(carnet, agent) || promotionMessage(carnet, agent);
 }
 
 export function promotionMessage(carnet: Carnet, agent: Agent): string {

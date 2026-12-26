@@ -73,7 +73,7 @@ Every agent also offers **Modify** (send it changes, as the question's free text
 
 A `verify` agent checks by running what a review only reads. It is cold, at level 3, in a worktree that starts from what the checkout holds, applied and uncommitted work included, so the configured `deliver` does not move it (`deliver` at launch still does). Started by hand in a terminal session, Carnet gives the commit to create that worktree from. It runs the build, the checks and the full test suite, opens the application when that helps, fixes what it judges small and says why, and hands in a report, findings for what is big, and its fixes as changes.
 
-Findings are triaged first, then the changes applied: triaging does not close an agent whose changes still wait, and a deferred finding holds them until decided. With no finding, its changes go straight to 📥 apply. With neither findings nor changes it closes by itself, its report kept.
+Findings are triaged first, then the changes applied: triaging does not close an agent whose changes still wait, and a deferred finding holds them until decided. With no finding, its changes go straight to 📥 apply. With neither findings nor changes it closes by itself, its report kept. As a step of a job, it also holds what comes after it and sends big findings back to their implement ([Verify steps](server.md#verify-steps)).
 
 `free` is the general case: read-only by default, in a worktree when started with one, its deliverable declared at the end and its next steps from it. No kind extends it.
 
