@@ -3,6 +3,7 @@ import {
   type ChainStep,
   parseThen,
   RucherError,
+  type Step,
   stepTransition,
   type WorkflowDefinition,
   type WorkflowStep,
@@ -14,7 +15,8 @@ import { lenientSetting } from '@rucher/config';
 import { deliverablesOf } from '@rucher/carnet';
 import { isOpen, mayProduce } from '@rucher/carnet';
 import { findWorkflow, workflowStepProblems } from '@rucher/config';
-import { isOpenRun, type WorkflowRun } from '@rucher/carnet';
+import { chainName, isOpenRun, type StepChain, type WorkflowRun } from '@rucher/carnet';
+import { type JobSource, joinedJob } from './jobs.ts';
 import type { RunStep } from '@rucher/render';
 
 export type { RunStep } from '@rucher/render';
@@ -32,11 +34,18 @@ export function loopRounds(carnet: Carnet, step: WorkflowStep): number {
 }
 
 export function runStepOf(carnet: Carnet, agent: Agent): RunStep | undefined {
-  if (agent.workflowRun === null || agent.stepIndex === null) return undefined;
-  const run = carnet.runs.get(agent.workflowRun);
-  const step = run?.workflow.steps[agent.stepIndex];
+  let run: RunStep['run'] | undefined;
+  let index: number;
+  if (agent.workflowRun !== null && agent.stepIndex !== null) {
+    run = carnet.runs.get(agent.workflowRun);
+    index = agent.stepIndex;
+  } else {
+    const place = carnet.steps.placeOf(agent);
+    if (!place) return undefined;
+    ({ run, index } = place);
+  }
+  const step = run?.workflow.steps[index];
   if (!run || !step) return undefined;
-  const index = agent.stepIndex;
   const transition = stepTransition(run.workflow.steps, index);
   if (isOpenRun(run) && run.agentId === agent.id && run.stepIndex === index) {
     const loop = step.loop && {
@@ -76,13 +85,43 @@ export function heldBy(carnet: Carnet, session: string, name: string): Agent | u
 /** Refuses what takes a held agent out of its loop. */
 export function requireNotHeld(carnet: Carnet, session: string, name: string, what: string): void {
   const looper = heldBy(carnet, session, name);
-  if (!looper) return;
+  if (!looper) return requireNotWaitingOnTarget(carnet, session, name, what);
   const step = runStepOf(carnet, looper);
   const round = step?.loop ? `, round ${step.loop.used} of ${step.loop.rounds}` : '';
   throw new RucherError(
     'TARGET_HELD',
-    `${name} is held by ${looper.name}: workflow run ${looper.workflowRun} loops${round}, so ${what} is refused`,
+    `${name} is held by ${looper.name}: ${loopingText(step)}${round}, so ${what} is refused`,
     `Take the loop's Back, or close ${looper.name} to end the loop`,
+  );
+}
+
+const loopingText = (step: RunStep | undefined) =>
+  step?.run.chain ? `job ${step.run.id} loops` : `workflow run ${step?.run.id} loops`;
+
+const AT_WORK: ReadonlySet<string> = new Set(['running', 'blocked', 'answer', 'discussing']);
+
+// The other side of a loop: the reviewer, while its target reworks.
+function requireNotWaitingOnTarget(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  what: string,
+): void {
+  const agent = carnet.agents.get(session, name);
+  if (!agent?.target || agent.status === 'closed') return;
+  const step = runStepOf(carnet, agent);
+  if (!step?.current || !step.loop) return;
+  const target = carnet.agents.get(session, agent.target);
+  if (!target || target.status === 'closed') return;
+  // A message resumes the reviewer before the rework is in: the round still holds it.
+  const reworking = step.run.chain
+    ? (step.run as StepChain).reworking
+    : step.loop.used > 0 && AT_WORK.has(target.status);
+  if (step.run.status !== 'looping' && !reworking) return;
+  throw new RucherError(
+    'TARGET_HELD',
+    `${name} is held by ${target.name}: ${loopingText(step)}, round ${step.loop.used} of ${step.loop.rounds}, so ${what} is refused`,
+    `Take the loop's Back once ${target.name} handed in, or close ${name} to end the loop`,
   );
 }
 
@@ -92,14 +131,8 @@ export interface RunStart {
   run?: WorkflowRun | undefined;
   // The agent whose step comes before, for a spawn inside a run.
   previous?: Agent | undefined;
-}
-
-const CHAIN_NAMED_KINDS = 2;
-
-// Short, since the run's name shows in the lines: the first kinds, then how many more.
-function chainName(kinds: readonly string[]): string {
-  const rest = kinds.length - CHAIN_NAMED_KINDS;
-  return kinds.slice(0, CHAIN_NAMED_KINDS).join('-') + (rest > 0 ? `-plus${rest}` : '');
+  // A job's steps instead of a run: those a then writes, or the one the launch takes.
+  chain?: { steps: (ids: readonly string[]) => Step[] } | { job: number; id: string } | undefined;
 }
 
 /**
@@ -186,6 +219,78 @@ export function suggestedChains(
   return found;
 }
 
+// What a launch's `then` keeps in its job.
+function chainSteps(
+  carnet: Carnet,
+  workflow: WorkflowDefinition,
+  task: string,
+  mission: string | undefined,
+): (ids: readonly string[]) => Step[] {
+  return (ids) =>
+    workflow.steps.map(({ kind, via, mode, run, loop }, index): Step => {
+      const before = ids[index - 1];
+      let after: Partial<Step> = {};
+      if (before !== undefined) {
+        const targeted = !!loop || carnet.kindDefinition(kind).target !== 'none';
+        if (via === 'promote') after = { continue: before };
+        else after = targeted ? { target: before } : { deps: [before] };
+      }
+      return {
+        id: ids[index]!,
+        title: index === 0 ? task : kind,
+        kind,
+        ...after,
+        ...(mode ? { mode } : {}),
+        ...(run ? { run } : {}),
+        ...(loop && before !== undefined
+          ? {
+              loop: {
+                back: before,
+                ...(loop.rounds === undefined ? {} : { rounds: loop.rounds }),
+                ...(loop.exhausted === undefined ? {} : { exhausted: loop.exhausted }),
+              },
+            }
+          : {}),
+        brief: { goal: task, why: mission?.trim() || task, done: 'Its work is handed in' },
+      };
+    });
+}
+
+// The step of a job a launch of its kind takes, when nothing else says what it does.
+function pendingStart(
+  carnet: Carnet,
+  session: string,
+  input: { [Key in keyof JobSource]?: JobSource[Key] | undefined } & { kind?: string | undefined },
+): RunStart | undefined {
+  // An agent for findings is extra work, not a step.
+  if (!input.kind || input.attachments?.some(({ type }) => type === 'findings')) return undefined;
+  const { job: said, target, attachments, origin } = input;
+  const job = joinedJob(carnet, session, {
+    job: said,
+    target,
+    attachments,
+    origin,
+    name: '',
+    task: '',
+  });
+  if (job === undefined) return undefined;
+  const pending = carnet.steps.pending(session, job, input.kind, input.target);
+  if (!pending) return undefined;
+  if (pending.loopingAgent !== undefined) {
+    if (said === undefined) return undefined;
+    throw new RucherError(
+      'INVALID_WORKFLOW',
+      `Job ${job} loops: ${pending.loopingAgent} is resumed first`,
+    );
+  }
+  return {
+    workflow: pending.place.run.workflow,
+    index: pending.place.index,
+    previous: carnet.agents.byId(pending.previousId),
+    chain: { job: pending.job, id: pending.id },
+  };
+}
+
 /** What agent_start starts: a kind, a workflow from its first step or `from`, or a run's next spawn. */
 export function planRunStart(
   carnet: Carnet,
@@ -195,12 +300,16 @@ export function planRunStart(
     from?: string | undefined;
     workflowRun?: number | undefined;
     then?: readonly ChainStep[] | undefined;
-  },
+    task?: string | undefined;
+    mission?: string | undefined;
+  } & Partial<Pick<JobSource, 'job' | 'target' | 'attachments' | 'origin'>>,
 ): RunStart | undefined {
   if (input.then?.length) {
     const chain = chainWorkflow(carnet, { ...input, then: input.then });
     if (!chain.workflow) throw new RucherError('INVALID_WORKFLOW', chain.problems.join('; '));
-    return { workflow: chain.workflow, index: 0 };
+    const task = input.task?.trim() || input.kind!;
+    const steps = chainSteps(carnet, chain.workflow, task, input.mission);
+    return { workflow: chain.workflow, index: 0, chain: { steps } };
   }
   if (input.workflowRun !== undefined) {
     const run = carnet.runs.get(input.workflowRun);
@@ -239,6 +348,10 @@ export function planRunStart(
   const kinds = carnet.kinds();
   const workflows = input.kind && !kinds.top.has(input.kind) ? carnet.workflows(kinds) : undefined;
   const workflow = workflows && findWorkflow(workflows, input.kind!);
+  if (!workflows && !input.from) {
+    const step = pendingStart(carnet, session, input);
+    if (step) return step;
+  }
   if (workflows && !workflow) {
     throw new RucherError(
       'INVALID_KIND',

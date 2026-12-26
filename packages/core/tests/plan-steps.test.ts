@@ -87,6 +87,16 @@ const WRONG: [string, string, string | null, string][] = [
     'loop.back',
   ],
   [
+    'two loops back to one step',
+    plan(
+      s1,
+      step('id: r1, kind: review, target: s1, loop: { back: s1 }'),
+      here(step('id: r2, kind: review, target: s1, loop: { back: s1 }')),
+    ),
+    'r2',
+    'loop.back',
+  ],
+  [
     'no round',
     plan(s1, here(step('id: r1, kind: review, target: s1, loop: { back: s1, rounds: 0 }'))),
     'r1',

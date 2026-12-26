@@ -162,7 +162,7 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
     .flatMap((workspace) => workspace.sessions)
     .flatMap((item) => item.proposals)
     .find((item) => item.id === spawned.proposal)!;
-  expect(proposal.fields).toMatchObject({ kind: 'verify', workflowRun: created.step!.run.id });
+  expect(proposal.fields).toMatchObject({ kind: 'verify', job: created.step!.run.id });
   const launched = await client.request('agent.create', {
     session: session.id,
     proposal: proposal.id,

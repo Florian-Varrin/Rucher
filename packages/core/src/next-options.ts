@@ -48,7 +48,9 @@ function thenOptions(
         ),
       ];
     case 'spawn': {
-      const run = step?.current && step.transition === text ? step.run.id : undefined;
+      // A step chain is named by the job, which the launch proposal carries.
+      const run =
+        step?.current && step.transition === text && !step.run.chain ? step.run.id : undefined;
       return [
         option(
           'spawn',

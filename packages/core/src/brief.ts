@@ -14,7 +14,7 @@ import {
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
-import { getReference, getRun, listReferences } from '@rucher/carnet';
+import { getReference, getRun, listReferences, stepPlaceOf } from '@rucher/carnet';
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
@@ -360,9 +360,11 @@ function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {
 }
 
 function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
-  if (agent.workflowRun === null || agent.stepIndex === null) return {};
-  const run = getRun(ctx, agent.workflowRun);
-  return run?.workflow.steps[agent.stepIndex]?.loop ? { loop: { target: agent.target } } : {};
+  const place =
+    agent.workflowRun !== null && agent.stepIndex !== null
+      ? { run: getRun(ctx, agent.workflowRun), index: agent.stepIndex }
+      : stepPlaceOf(ctx, agent);
+  return place?.run?.workflow.steps[place.index]?.loop ? { loop: { target: agent.target } } : {};
 }
 
 // A cold agent runs as its root's cold agent, whose definition holds the root's contract.

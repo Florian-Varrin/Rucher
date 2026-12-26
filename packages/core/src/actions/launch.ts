@@ -284,9 +284,9 @@ function createAgent(
     resolved.isolatedSpace,
     input.deliver,
   );
-  const target =
-    input.target ??
-    (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+  // A step's loop sends back to its target, whatever the kind asks of one.
+  const targeted = kindDef.target === 'required' || (!!runStart?.chain && !!step?.loop);
+  const target = input.target ?? (targeted ? runStart?.previous?.name : undefined);
   if (target) requireNotHeld(carnet, session, target, `a new agent targeting it`);
   const launched = input.cold || input.fork;
   const written = step?.mode ?? preset?.mode;
@@ -365,6 +365,8 @@ function createAgent(
     previous: runStart?.previous,
     origin: input.origin,
     target,
+    // The step's job, whatever the launch says.
+    ...(runStart?.chain && 'job' in runStart.chain ? { job: runStart.chain.job } : {}),
     attachments: input.attachments,
   });
   const agent = carnet.agents.startWith(
@@ -579,6 +581,7 @@ export function promote(
         )
       : promoteAgent(carnet, session, current, placed, definition, server);
     if (!reviewed) return result;
+    carnet.steps.hand(reviewed.reviewed.id, result.agent.id);
     // One agent carries an isolated space to its apply: the reviewed one hands it over.
     const dropped = carnet.agents.drop(
       session,
@@ -660,7 +663,7 @@ function promoteAgent(
     catalogue: { models: input.models, efforts: server ? input.efforts : undefined },
   });
   if (asked && input.kind) requireRun(choice);
-  const stepIndex = onPath ? step.index + 1 : undefined;
+  const stepIndex = onPath && !step.run.chain ? step.index + 1 : undefined;
   const kept = promotedFindings(carnet, session, name);
   let agent: ClosedAgent = carnet.agents.promote(session, name, {
     ...input,
@@ -694,7 +697,7 @@ function promoteAgent(
   if (agentAccess(agent) === 'isolated') approvePlan(carnet, current, stepHost(input));
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
-  const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
+  const run = leaveRun(carnet, step, input.kind, stepIndex, agent);
   let keptReport: string | undefined;
   if (current.reportPath && exists(current.reportPath)) {
     keptReport = keptReportPath(current.reportPath, current.kind);
@@ -739,20 +742,27 @@ function leaveRun(
   step: RunStep | undefined,
   kind: string | undefined,
   stepIndex: number | undefined,
-  agentId: number,
+  agent: Agent,
 ): PromoteResult['run'] {
   if (!step?.current) return undefined;
   if (stepIndex !== undefined) {
-    return { run: carnet.runs.move(step.run.id, stepIndex, agentId), left: false };
+    return { run: carnet.runs.move(step.run.id, stepIndex, agent.id), left: false };
+  }
+  // The steps moved with the agent: on the path, it now does the next one.
+  if (step.run.chain && step.transition === `promote ${kind}`) {
+    const place = carnet.steps.placeOf(agent);
+    return place && { run: place.run, left: false };
   }
   // The loop's exhausted step ends the run when there is no step after it.
   const ends =
     loopSpent(step) &&
     step.loop?.exhausted === `promote ${kind}` &&
     !step.run.workflow.steps[step.index + 1];
-  return ends
-    ? { run: carnet.runs.setStatus(step.run.id, 'done'), left: false }
-    : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true };
+  const status = ends ? 'done' : 'left';
+  const run = step.run.chain
+    ? { ...step.run, status: status as 'done' | 'left' }
+    : carnet.runs.setStatus(step.run.id, status);
+  return { run, left: !ends };
 }
 
 // The new agent starts from what the old one produced, which closes.
@@ -808,7 +818,7 @@ function promoteAsNew(
       kind: definition.name,
       definition,
       runStart:
-        onPath && step
+        onPath && step && !step.run.chain
           ? { workflow: step.run.workflow, index: step.index + 1, run: step.run }
           : undefined,
       isolatedSpace,
@@ -826,14 +836,17 @@ function promoteAsNew(
     ? [{ type: 'findings', review: current.id, n: kept }]
     : open;
   if (findings.length) carnet.agents.attach(created.agent.id, findings);
+  // Before the close, which would take the work for abandoned.
+  carnet.steps.move(current.id, created.agent.id, definition.name);
   const closed = carnet.agents.close(session, current.name, {
     type: 'promoted',
     note: `${current.kind} to ${definition.name}, as ${newName}`,
     payload: { from: current.kind, to: definition.name, successor: newName },
   });
-  const run = onPath
-    ? created.step && { run: created.step.run, left: false }
-    : leaveRun(carnet, step, definition.name, undefined, created.agent.id);
+  const run =
+    onPath && !step?.run.chain
+      ? created.step && { run: created.step.run, left: false }
+      : leaveRun(carnet, step, definition.name, undefined, created.agent);
   return {
     agent: { ...carnet.agents.require(session, newName), sandboxRemoved: false },
     replaced: current.name,

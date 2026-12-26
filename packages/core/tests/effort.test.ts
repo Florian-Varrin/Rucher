@@ -102,7 +102,8 @@ test("a chain step's effort reaches its agent, on a spawn and on a promotion", (
   const spawned = carnet.agents.create(SESSION, {
     name: 'cart-check',
     task: 't',
-    workflowRun: promoted.run!.run.id,
+    kind: 'review',
+    job: promoted.run!.run.id,
     mission: 'Review.',
     target: 'main',
   });

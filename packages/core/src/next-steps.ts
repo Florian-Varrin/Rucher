@@ -148,7 +148,7 @@ export function nextThen(carnet: Carnet, session: string, agent: Agent): string[
 }
 
 export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
-  const run = carnet.runs.get(step.run.id);
+  const run = step.run.chain ? carnet.steps.placeOf(agent)?.run : carnet.runs.get(step.run.id);
   return (
     run &&
     runAfterCloseText(

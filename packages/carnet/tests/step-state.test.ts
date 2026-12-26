@@ -1,6 +1,6 @@
 import { JobStepViewSchema, readSteps, type Step, type StepStatus } from '@rucher/protocol';
 import { expect, test } from 'vite-plus/test';
-import { plannedSteps, type StepRun, stepViews } from '../src/index.ts';
+import { loopProblems, plannedSteps, type StepRun, stepViews } from '../src/index.ts';
 
 const brief = { goal: 'g', why: 'w', done: 'd' };
 
@@ -157,7 +157,33 @@ test('a final review with a loop waits for every step to be applied and holds no
     expect(
       started(list, ['running', 'running'], applied, applied, ['handed-in', 'review'])[3],
     ).toEqual(['held', 4, ['s1']]);
+    // A rework that handed in is only read once applied.
+    expect(
+      started(list, ['handed-in', 'apply'], applied, applied, ['handed-in', 'review'])[3],
+    ).toEqual(['held', 4, ['s1']]);
   }
+});
+
+test('two loops back to one step are refused unless one waits for the other', () => {
+  const two = (later: object) =>
+    loopProblems(
+      steps(
+        { id: 's' },
+        { id: 'a', kind: 'review', target: 's', loop: { back: 's' } },
+        { id: 'b', kind: 'review', target: 's', loop: { back: 's' }, ...later },
+      ),
+    );
+  expect(two({})).toEqual([
+    {
+      step: 'b',
+      field: 'loop.back',
+      message:
+        'a already loops with s: make b wait for a (deps: [a]) or send it back to another step',
+    },
+  ]);
+  expect(two({ deps: ['a'] })).toEqual([]);
+  expect(two({ target: 'job' })).not.toEqual([]);
+  expect(two({ target: 'job', deps: ['a'] })).toEqual([]);
 });
 
 test('a step is blocked with its agent, or once its agent closed before handing in', () => {

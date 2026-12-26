@@ -59,6 +59,16 @@ import { proposalsNaming } from './jobs.ts';
 import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
+import {
+  addChain,
+  bindStep,
+  handSteps,
+  listJobSteps,
+  moveSteps,
+  pendingStepFor,
+  sendStepRound,
+  stepPlaceOf,
+} from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
 import {
   agentApplies,
@@ -474,6 +484,19 @@ export class Carnet {
     return suggestLaunch(this, session, input, host);
   }
 
+  // A job's steps.
+  readonly steps = {
+    list: (job: number) => listJobSteps(this.ctx, job),
+    placeOf: (agent: Agent) => stepPlaceOf(this.ctx, agent),
+    pending: (session: string, job: number, kind: string, target: string | undefined) =>
+      pendingStepFor(this.ctx, session, job, kind, target),
+    sentBack: (session: string, job: number, id: string, round: number) =>
+      this.write(() => sendStepRound(this.ctx, session, job, id, round)),
+    move: (from: number, to: number, kind: string) =>
+      this.write(() => moveSteps(this.ctx.db, from, to, kind, this.ctx.now().toISOString())),
+    hand: (from: number, to: number) =>
+      this.write(() => handSteps(this.ctx.db, from, to, this.ctx.now().toISOString())),
+  };
   readonly runs = {
     get: (id: number) => getRun(this.ctx, id),
     list: (session: string) => listRuns(this.ctx, session),
@@ -861,21 +884,26 @@ export class Carnet {
       runStart?: RunStart,
     ) =>
       this.write(() => {
+        const chain = runStart?.chain;
         const run =
-          runStart &&
-          (runStart.run ??
-            createRun(this.ctx, session, runStart.workflow, runStart.index, input.job));
+          runStart && !chain
+            ? (runStart.run ??
+              createRun(this.ctx, session, runStart.workflow, runStart.index, input.job))
+            : undefined;
         let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),
           workflowRun: run?.id,
-          stepIndex: runStart?.index,
+          stepIndex: run && runStart?.index,
+          onLoop: !!chain && !!runStart.previous && !!runStart.workflow.steps[runStart.index]?.loop,
         });
-        if (run && runStart) {
-          moveRun(this.ctx, run.id, runStart.index, agent.id);
-          if (runStart.previous) {
-            agent = addAttachments(this.ctx, agent.id, handedOn(this, runStart.previous));
-          }
+        if (run) moveRun(this.ctx, run.id, runStart!.index, agent.id);
+        if (chain && 'id' in chain) bindStep(this.ctx, chain.job, chain.id, agent.id);
+        else if (chain) {
+          addChain(this.ctx, input.job!, chain.steps, runStart.workflow.steps.length, agent.id);
+        }
+        if (runStart?.previous) {
+          agent = addAttachments(this.ctx, agent.id, handedOn(this, runStart.previous));
         }
         return agent;
       }),

@@ -33,3 +33,7 @@ Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: o
 <!-- next:next -->
 
 Workflow run {{run}} goes on with its next step:
+
+<!-- next:next_job -->
+
+Job {{run}} goes on with its next step:

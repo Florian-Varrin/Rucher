@@ -19,6 +19,8 @@ export * from './findings.ts';
 export * from './job-steps.ts';
 export * from './jobs.ts';
 export * from './step-state.ts';
+export * from './step-records.ts';
+export * from './step-runs.ts';
 export * from './launch-proposals.ts';
 export * from './main-context.ts';
 export * from './merge.ts';

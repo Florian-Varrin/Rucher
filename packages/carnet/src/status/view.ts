@@ -5,6 +5,8 @@ import {
   kindDefOf,
   type Level,
   type Mode,
+  parseThen,
+  type Step,
 } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
@@ -13,6 +15,7 @@ import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { listJobSteps } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
+import { stepHolds, stepPlaceOf } from '../step-runs.ts';
 import { stepViews } from '../step-state.ts';
 import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
@@ -212,8 +215,12 @@ function allDeferred(ctx: Ctx, agent: Agent): boolean {
 }
 
 function loopHeld(ctx: Ctx, agents: readonly Agent[]): Map<string, Agent> {
-  if (!agents.some((agent) => agent.workflowRun !== null)) return new Map();
-  const held = loopHolds(agents, listRuns(ctx, agents[0]!.session));
+  const held = stepHolds(ctx, agents);
+  if (agents.some((agent) => agent.workflowRun !== null)) {
+    for (const [target, looper] of loopHolds(agents, listRuns(ctx, agents[0]!.session))) {
+      held.set(target, looper);
+    }
+  }
   for (const [target, looper] of held) {
     if (gesturesOf(looper).includes('triage') && allDeferred(ctx, looper)) held.delete(target);
   }
@@ -251,7 +258,17 @@ function openAgents(ctx: Ctx, session: string, agents: readonly Agent[]): OpenAg
 }
 
 function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
-  if (agent.workflowRun === null || agent.stepIndex === null) return null;
+  if (agent.workflowRun === null || agent.stepIndex === null) {
+    const place = stepPlaceOf(ctx, agent);
+    return place
+      ? {
+          run: place.run.id,
+          index: place.index,
+          of: place.run.workflow.steps.length,
+          workflow: place.run.name,
+        }
+      : null;
+  }
   if (!open.runs.has(agent.workflowRun))
     open.runs.set(agent.workflowRun, getRun(ctx, agent.workflowRun));
   const run = open.runs.get(agent.workflowRun);
@@ -410,12 +427,20 @@ export function launchProposalView(proposal: LaunchProposal): LaunchProposalView
   };
 }
 
+// A then's loop may end on any step; a client reads only a promotion there.
+function shown(step: Step): Step {
+  const { exhausted, ...loop } = step.loop ?? {};
+  if (!exhausted || parseThen(exhausted)?.primitive === 'promote') return step;
+  return { ...step, loop: loop as NonNullable<Step['loop']> };
+}
+
 function stepsOf(ctx: Ctx, job: number, agents: readonly Agent[]): JobView['steps'] {
   const rows = listJobSteps(ctx, job);
   if (rows.length === 0) return undefined;
   const open = new Set(agents.filter((a) => a.status !== 'closed').map((a) => a.name));
   return stepViews(
-    rows.map(({ step, status, round, agentId }) => {
+    rows.map(({ step: written, status, round, agentId }) => {
+      const step = shown(written);
       const agent = agents.find((entry) => entry.id === agentId);
       return {
         step,

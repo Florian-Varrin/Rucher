@@ -1,3 +1,4 @@
+import { loopProblems } from '@rucher/carnet';
 import {
   DeliverSchema,
   deliverProblem,
@@ -252,6 +253,12 @@ export function checkPlan(
     for (const problem of own.problems) found.problems.push({ ...problem, index });
     for (const warning of own.warnings) found.warnings.push({ ...warning, index });
   }
+  const written = [...byId].map(([id, { fields }]) => ({ ...UNFINISHED, ...fields, id }));
+  for (const { step, field, message } of loopProblems(written)) {
+    const [problem, fix] = message.split(/: (.*)/);
+    found.problems.push({ step, field, message: problem!, fix, index: byId.get(step!)!.index });
+  }
+
   if (drafts.length > 0 && !offered.models) {
     found.warnings.push({
       step: null,

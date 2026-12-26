@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, mayProduce } from '@rucher/carnet';
+import { type Agent, mayProduce, type StepChain } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -25,7 +25,10 @@ export function openRound(
 ): LoopRound {
   if (!step.loop) throw new RucherError('INVALID_WORKFLOW', `${looper.name} is on no loop step`);
   const round = { used: step.loop.used + 1, rounds: step.loop.rounds };
-  carnet.runs.setStatus(step.run.id, 'looping', round.used);
+  if (step.run.chain) {
+    const { id, step: looping } = step.run as StepChain;
+    carnet.steps.sentBack(session, id, looping, round.used);
+  } else carnet.runs.setStatus(step.run.id, 'looping', round.used);
   const status = (carnet.agents.byId(looper.id) ?? looper).status;
   carnet.agents.update(session, looper.name, { status, blockedOn: looper.target });
   return round;
@@ -115,6 +118,11 @@ export function sendBackRound(
     message,
     effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: target.id, message }] : [],
   };
+}
+
+// A step chain is looping while its reviewer waits, which the gesture itself ends.
+export function resumeRun(carnet: Carnet, step: RunStep): void {
+  if (!step.run.chain) carnet.runs.setStatus(step.run.id, 'running');
 }
 
 /** What a looper is told once the agent it sent work back to handed in again. */

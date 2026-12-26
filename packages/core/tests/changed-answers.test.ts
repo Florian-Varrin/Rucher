@@ -226,15 +226,13 @@ test.each(MODES)('%s: a workflow keeps its own step right below Resume', (mode) 
   answer('memory');
   expect(types().slice(0, 3)).toEqual(['resume', 'spawn', 'apply']);
   const [first, ...others] = next().split('Alternatives, off the workflow');
-  expect(first).toMatch(
-    /- \*\*Resume \(Recommended\):\*\*.*\n- \*\*Spawn review:\*\* the workflow/,
-  );
+  expect(first).toMatch(/- \*\*Resume \(Recommended\):\*\*.*\n- \*\*Spawn review:\*\* the job/);
   expect(first).not.toContain('**Apply:**');
   expect(others.join()).toContain('**Apply:**');
 });
 
 test.each(MODES)('%s: on a loop, Back stays below Resume, not recommended', (mode) => {
-  const { carnet, session, done, agent, types, next, answer } = setup(mode, {
+  const { carnet, session, done, types, next, answer } = setup(mode, {
     then: [{ kind: 'review', via: 'spawn', loop: {} }],
   });
   done();
@@ -244,7 +242,6 @@ test.each(MODES)('%s: on a loop, Back stays below Resume, not recommended', (mod
     kind: 'review',
     mission: 'm',
     target: 'cart',
-    workflowRun: agent().workflowRun!,
   });
   const report = join(tempDirectory(), 'chk.md');
   writeFileSync(report, '## Verdict\n\nOne gap.\n');

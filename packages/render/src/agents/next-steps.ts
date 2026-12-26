@@ -7,12 +7,11 @@ import {
   outdatedByAnswers,
   recommendedStep,
   resumesWithAnswers,
-  type WorkflowRun,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
 import { WHOLE_PLAN_LABEL } from './next-options.ts';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { type RunStep, runThen } from './run-step.ts';
+import { type RunStep, runTitle, runThen } from './run-step.ts';
 
 const ACTION_FILE: Readonly<Record<string, string>> = { 'resume source': 'resume-source' };
 
@@ -79,10 +78,12 @@ export function workflowStepText(
   isolatedKinds: readonly string[],
   server = false,
   extra: FillValues = {},
+  chain = false,
 ): string | undefined {
   const kind = parseThen(text)?.kind;
   const values = { run, worktree: worktreeHint(isolatedKinds, kind, server), ...extra };
   return (
+    (chain ? stepText(text, 'job', agent, server, values) : undefined) ??
     stepText(text, 'workflow', agent, server, values) ??
     stepText(text, 'option', agent, server, values)
   );
@@ -165,7 +166,15 @@ function optionsBlock(
     const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
     let option =
       text === workflowStep || sendsBack
-        ? workflowStepText(text, agent, step!.run.id, input.isolatedKinds, server, loopValues)
+        ? workflowStepText(
+            text,
+            agent,
+            step!.run.id,
+            input.isolatedKinds,
+            server,
+            loopValues,
+            step!.run.chain,
+          )
         : stepText(text, 'option', agent, server);
     if (!option) continue;
     if (input.wholePlan && text === 'promote implement') {
@@ -434,14 +443,15 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
 
 /** What a run does once its current agent's triage ended: its next step, or its end. */
 export function runAfterCloseText(
-  run: WorkflowRun,
+  run: RunStep['run'],
   transition: string | undefined,
   agent: Agent,
   isolatedKinds: readonly string[],
   server = false,
 ): string | undefined {
-  if (run.status === 'done') return `Workflow ${run.name} (run ${run.id}) done`;
+  if (run.status === 'done') return `${runTitle(run)} done`;
   if (run.status !== 'running' || !transition?.startsWith('spawn ')) return undefined;
-  const option = workflowStepText(transition, agent, run.id, isolatedKinds, server);
-  return option && `${fill(part('workflow', 'next', server) ?? '', { run: run.id })}\n${option}`;
+  const option = workflowStepText(transition, agent, run.id, isolatedKinds, server, {}, run.chain);
+  const next = part('workflow', run.chain ? 'next_job' : 'next', server) ?? '';
+  return option && `${fill(next, { run: run.id })}\n${option}`;
 }

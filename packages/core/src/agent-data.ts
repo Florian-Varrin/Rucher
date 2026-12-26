@@ -28,6 +28,7 @@ export function runStepData(step: RunStep): RunStepData {
   return {
     run: {
       id: run.id,
+      ...(run.chain ? { job: true } : {}),
       name: run.name,
       status: run.status,
       steps: run.workflow.steps.map((item) => ({

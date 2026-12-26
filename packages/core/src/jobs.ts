@@ -152,15 +152,21 @@ function join(carnet: Carnet, session: string, id: number): number {
   return id;
 }
 
-/** The job a launched agent belongs to, opened when it starts a new objective. */
-export function jobOf(carnet: Carnet, session: string, source: JobSource): number {
+/** The job a launch would join, if it is one of the session's already. */
+export function joinedJob(carnet: Carnet, session: string, source: JobSource): number | undefined {
   const number = jobNumber(source.job);
-  if (number !== undefined) return join(carnet, session, number);
+  if (number !== undefined) return number;
   const inherited =
     source.run?.job ?? followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
   const text = oneLine(String(source.job ?? ''));
-  const kept = (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited;
-  if (kept != null) return join(carnet, session, kept);
+  return (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited ?? undefined;
+}
+
+/** The job a launched agent belongs to, opened when it starts a new objective. */
+export function jobOf(carnet: Carnet, session: string, source: JobSource): number {
+  const kept = joinedJob(carnet, session, source);
+  if (kept !== undefined) return join(carnet, session, kept);
+  const text = oneLine(String(source.job ?? ''));
   const title = text && text.length <= JOB_TITLE_MAX ? text : readableName(source.name);
   return carnet.jobs.open(session, title).id;
 }

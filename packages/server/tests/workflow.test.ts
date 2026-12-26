@@ -301,7 +301,8 @@ test('a cold reviewer promoted after its last round keeps its conversation', asy
     ...request,
     name: 'ttl-check',
     task: 'Review the expiry',
-    workflowRun: created.step!.run.id,
+    kind: 'review',
+    job: created.step!.run.id,
     model: 'opus',
     mission: 'Review it',
   });

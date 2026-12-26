@@ -2,6 +2,7 @@ import { readSteps, RucherError, type Step, type StepStatus } from '@rucher/prot
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
 import { requireJob } from './jobs.ts';
+import { loopProblems } from './step-state.ts';
 
 export interface JobStep {
   job: number;
@@ -51,10 +52,12 @@ export function addJobSteps(
 ): JobStep[] {
   requireJob(ctx, session, job);
   const { steps, problems } = readSteps(values);
-  const taken = new Set(listJobSteps(ctx, job).map(({ step }) => step.id));
+  const kept = listJobSteps(ctx, job).map(({ step }) => step);
+  const taken = new Set(kept.map(({ id }) => id));
   for (const { id } of steps) {
     if (taken.has(id)) problems.push({ step: id, field: 'id', message: 'is used twice' });
   }
+  problems.push(...loopProblems([...kept, ...steps]));
   if (problems.length > 0) {
     const lines = problems.map(({ step, field, message }) => `${step} ${field}: ${message}`);
     throw new RucherError('INVALID_INPUT', `Steps refused. ${lines.join('; ')}`);

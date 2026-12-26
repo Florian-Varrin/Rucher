@@ -96,7 +96,7 @@ test('Config holds every next step and contract, generated from docs/actions and
     question: ['questions'],
     read: ['ask'],
     'resume-source': ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
-    spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
+    spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server', 'job', 'job_server'],
     triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],
     workflow: [
@@ -108,6 +108,7 @@ test('Config holds every next step and contract, generated from docs/actions and
       'back_server',
       'waiting',
       'next',
+      'next_job',
     ],
   });
   const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};

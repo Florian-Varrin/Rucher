@@ -5,7 +5,7 @@ import { SESSION, withSession } from './helpers.ts';
 const FORK = { forkUnavailable: null };
 const review = { kind: 'review', via: 'spawn', loop: { rounds: 2 } } as const;
 
-test('a then on a kind starts an inline workflow run whose steps are fixed', () => {
+test('a then on a kind writes the steps of its job, fixed at launch', () => {
   const { carnet } = withSession();
   const first = carnet.agents.create(SESSION, {
     name: 'cart',
@@ -16,7 +16,8 @@ test('a then on a kind starts an inline workflow run whose steps are fixed', () 
   });
   expect(first.step?.run).toMatchObject({ name: 'implement-review', id: 1 });
   expect(first.step?.run.workflow.steps.map((step) => step.kind)).toEqual(['implement', 'review']);
-  expect(carnet.runs.get(1)?.workflow.steps[1]).toMatchObject({
+  expect(carnet.runs.list(SESSION)).toEqual([]);
+  expect(first.step?.run.workflow.steps[1]).toMatchObject({
     kind: 'review',
     via: 'spawn',
     loop: { back: 'resume source', rounds: 2 },
@@ -26,10 +27,12 @@ test('a then on a kind starts an inline workflow run whose steps are fixed', () 
   const second = carnet.agents.create(SESSION, {
     name: 'cart-check',
     task: 'Review the cart',
-    workflowRun: 1,
+    kind: 'review',
+    job: first.agent.job!,
     mission: 'Review it',
   });
-  expect(second.agent).toMatchObject({ kind: 'review', workflowRun: 1, stepIndex: 1 });
+  expect(second.agent).toMatchObject({ kind: 'review', target: 'cart', workflowRun: null });
+  expect(second.step).toMatchObject({ index: 1, current: true });
 });
 
 test('a then is refused with a run, a from or a workflow, and with a step the kinds cannot chain', () => {

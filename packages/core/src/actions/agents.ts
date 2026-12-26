@@ -28,7 +28,7 @@ import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
-import { loopAgain, sendBackRound } from '../loop.ts';
+import { loopAgain, resumeRun, sendBackRound } from '../loop.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
@@ -306,6 +306,9 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     throw new RucherError('INVALID_STATUS', `${name} is closed: start a new agent instead`);
   }
   carnet.events.log(session, { type: 'answered', agent: name, note: text });
+  // Read before the write: the loop shows in what the agent waits on.
+  const runStep = runStepOf(carnet, agent);
+  const looping = runStep?.current === true && runStep.run.status === 'looping';
   const updated = carnet.agents.update(session, name, {
     status: 'running',
     note: null,
@@ -313,9 +316,7 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   });
   clearTableOf(carnet, session, name);
   // A loop's reviewer modified is the loop's Back: the round goes on from its side.
-  const runStep = runStepOf(carnet, agent);
-  const looping = runStep?.current === true && runStep.run.status === 'looping';
-  if (looping) carnet.runs.setStatus(runStep.run.id, 'running');
+  if (looping) resumeRun(carnet, runStep);
   const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
   return {
     agent: updated,
@@ -570,17 +571,18 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
         refuseOutsideCopy(copyRefusal(carnet, agent));
       }
       carnet.events.log(session, { type: input.step, agent: name, note });
-      // A step means the human is handling the agent, so it no longer waits on another one.
+      const runStep = runStepOf(carnet, agent);
+      const out = runStep?.current === true && runStep.run.status === 'looping';
+      // A step means the human is handling the agent, so it no longer waits on another one, but
+      // for a looper left waiting: that is what says its round is out.
       const updated = carnet.agents.update(session, name, {
         status: next,
         note: note ?? null,
-        blockedOn: null,
+        ...(out && next !== 'running' ? {} : { blockedOn: null }),
       });
       // A loop's reviewer resumed: the round goes on from its side.
-      const runStep = runStepOf(carnet, agent);
-      const looping =
-        runStep?.current === true && runStep.run.status === 'looping' && next === 'running';
-      if (runStep && looping) carnet.runs.setStatus(runStep.run.id, 'running');
+      const looping = out && next === 'running';
+      if (runStep && looping) resumeRun(carnet, runStep);
       const again = runStep && looping ? loopAgain(carnet, agent, runStep) : undefined;
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);

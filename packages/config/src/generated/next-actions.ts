@@ -139,6 +139,8 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
     workflow: `- **Spawn {{kind}}:** the workflow's next step: \`agent_start\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
     workflow_server: `- **Spawn {{kind}}:** the workflow's next step: \`agent_create\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
+    job: `- **Spawn {{kind}}:** the job's next step: \`agent_start\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
+    job_server: `- **Spawn {{kind}}:** the job's next step: \`agent_create\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
   },
   triage: {
     triage: `\`review_findings(name)\` lists the open findings, each with its recommended route: **To decide** (no decision yet, blocking first, then those deferred in an earlier round) and **To route** (chosen for a fix, route not set). Its last line, \`next: decide\`, \`next: route\` or \`next: discuss <n>\`, says where to go on, so a triage cut halfway resumes where it stopped. Record each answer as it comes with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`.`,
@@ -187,5 +189,6 @@ Record each route: \`sent\`, \`fixed\` (in main), \`promoted\` (the reviewer kee
     back_server: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it check again what changed since its work was sent back. It sends work back again while rounds are left.`,
     waiting: `Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
     next: `Workflow run {{run}} goes on with its next step:`,
+    next_job: `Job {{run}} goes on with its next step:`,
   },
 };

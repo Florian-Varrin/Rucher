@@ -24,6 +24,7 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
+import { runStepOf } from '../workflow-steps.ts';
 import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
@@ -85,12 +86,16 @@ function spawnProposal(
   const targeted =
     agentAccess(agent) === 'isolated' && carnet.kindDefinition(option.kind!).target !== 'none';
   const target = targeted ? { target: agent.name } : {};
+  const step = runStepOf(carnet, agent);
+  const next = step?.current && step.transition === `spawn ${option.kind}`;
+  const job = next && step.run.chain ? { job: step.run.id } : {};
   const suggestion = carnet.suggestLaunch(
     session,
     {
       kind: option.kind!,
       ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
       ...target,
+      ...job,
       task,
     },
     host,
@@ -109,6 +114,7 @@ function spawnProposal(
     kind: suggestion.kind,
     ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
     ...target,
+    ...job,
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),

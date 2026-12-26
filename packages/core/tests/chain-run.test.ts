@@ -61,7 +61,10 @@ function report(name: string, body: string): string {
 }
 
 const agent = (name: string) => carnet.agents.require(SESSION, name);
-const run = () => carnet.runs.get(1)!;
+const steps = () =>
+  carnet.db
+    .prepare('SELECT status, round FROM job_steps WHERE job = 1 ORDER BY position')
+    .all() as { status: string; round: number }[];
 const TARGET = { name: 'ring', task: 't', kind: 'implement', isolated: '/wt/ring' };
 
 test('a chain with a findings loop runs to its end: one gesture per step, the target held, rounds counted', async () => {
@@ -70,15 +73,23 @@ test('a chain with a findings loop runs to its end: one gesture per step, the ta
     then: [{ kind: 'review', via: 'spawn', loop: { rounds: 2 } }],
   });
   expect(started.isError).toBe(false);
-  expect(run().workflow.name).toBe('implement-review');
+  expect(carnet.status.agent(agent('ring')).step).toMatchObject({ workflow: 'implement-review' });
+  expect(carnet.runs.list(SESSION)).toEqual([]);
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
 
   const gesture = (await call('agent_report', { name: 'ring' })).text;
   expect(gesture).toContain('**Spawn review (Recommended):**');
-  expect(gesture).toContain('`workflow_run: 1`');
+  expect(gesture).toContain('`job: 1`');
 
-  await call('agent_start', { name: 'ring-check', task: 't', workflow_run: 1, mission: 'm' });
-  expect(agent('ring-check')).toMatchObject({ kind: 'review', target: 'ring', stepIndex: 1 });
+  await call('agent_start', {
+    name: 'ring-check',
+    task: 't',
+    kind: 'review',
+    job: 1,
+    mission: 'm',
+  });
+  expect(agent('ring-check')).toMatchObject({ kind: 'review', target: 'ring' });
+  expect(carnet.status.agent(agent('ring-check')).step).toMatchObject({ index: 1, of: 2 });
 
   for (const round of [1, 2]) {
     await call('agent_done', {
@@ -113,8 +124,11 @@ test('a chain with a findings loop runs to its end: one gesture per step, the ta
     name: 'ring-check',
     decisions: [{ n: 1, decision: 'fixed' }],
   });
-  expect(last.text).toContain('Workflow implement-review (run 1) done');
-  expect(run().status).toBe('done');
+  expect(last.text).toContain('Job 1 done');
+  expect(steps()).toEqual([
+    { status: 'handed-in', round: 0 },
+    { status: 'done', round: 2 },
+  ]);
   expect(carnet.status.held(SESSION).size).toBe(0);
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
 });
@@ -125,7 +139,7 @@ test('a chain with a generic loop on a report kind runs to its end', async () =>
     then: [{ kind: 'verify', via: 'spawn', loop: { rounds: 1 } }],
   });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
-  await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   expect(agent('ring-two')).toMatchObject({ kind: 'verify', target: 'ring' });
 
   await call('agent_done', {
@@ -134,7 +148,7 @@ test('a chain with a generic loop on a report kind runs to its end', async () =>
   });
   const sent = await call('agent_step', { name: 'ring-two', step: 'sent_back' });
   expect(sent.text).toContain('round 1 of 1 sent back');
-  expect(run()).toMatchObject({ status: 'looping', reviewRounds: 1 });
+  expect(steps()[1]).toEqual({ status: 'handed-in', round: 1 });
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).text).toContain(
     'TARGET_HELD',
   );
@@ -150,11 +164,11 @@ test('a chain with a generic loop on a report kind runs to its end', async () =>
   expect((await call('agent_step', { name: 'ring-two', step: 'sent_back' })).isError).toBe(true);
 
   await call('agent_step', { name: 'ring-two', step: 'dropped' });
-  expect(run().status).toBe('done');
+  expect(steps()[1]).toEqual({ status: 'done', round: 1 });
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
 });
 
-test('a chain refuses a then on a workflow, and its run keeps the inline layer', async () => {
+test('a chain refuses a then on a workflow, and writes steps instead of a run', async () => {
   const refused = await call('agent_start', {
     ...TARGET,
     kind: 'feature',
@@ -162,5 +176,6 @@ test('a chain refuses a then on a workflow, and its run keeps the inline layer',
   });
   expect(refused.text).toContain('INVALID_WORKFLOW');
   await call('agent_start', { ...TARGET, then: [{ kind: 'review', via: 'spawn' }] });
-  expect(run().workflow.layer).toBe('inline');
+  expect(steps()).toHaveLength(2);
+  expect(carnet.runs.list(SESSION)).toEqual([]);
 });

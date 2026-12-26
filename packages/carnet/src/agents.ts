@@ -33,6 +33,7 @@ import { statusWhenDone, thenOf } from './end-steps.ts';
 import { requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
+import { moveSteps, recordSteps } from './step-records.ts';
 import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
@@ -215,6 +216,8 @@ export interface StartAgentInput {
   effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
+  // It loops with its target, whatever that agent's kind.
+  onLoop?: boolean | undefined;
   job?: number | undefined;
   // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
@@ -454,10 +457,14 @@ export function closeAgentsWhere(
   at: string,
 ): number {
   return transaction(db, () => {
+    const closing = db
+      .prepare(`SELECT id FROM agents WHERE status != 'closed' AND (${where})`)
+      .all(...params) as unknown as { id: number }[];
     const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
       .run(at, at, ...params).changes;
     leaveRunsOf(db, where, params, at);
+    for (const { id } of closing) recordSteps(db, Number(id), at);
     return Number(closed);
   });
 }
@@ -475,6 +482,7 @@ export function moveAgentStatus(
        WHERE id = ?`,
     )
     .run(status, note, ...statusChangeArgs(status, at), at, id);
+  recordSteps(ctx.db, id, at);
 }
 
 /**
@@ -529,6 +537,7 @@ export function publishPending(ctx: Ctx, id: number, payload?: Record<string, un
        WHERE id = ? AND status != 'closed'`,
     )
     .run(nowIso(ctx), nowIso(ctx), id);
+  recordSteps(ctx.db, id, nowIso(ctx), true);
   logEvent(ctx, row.session, {
     type: 'finished',
     agent: row.name,
@@ -667,10 +676,11 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
   const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
   const onLoop =
-    input.stepIndex !== undefined &&
-    !!run?.workflow.steps[input.stepIndex]?.loop &&
-    !!previous &&
-    input.target?.trim() === previous.name;
+    input.onLoop ||
+    (input.stepIndex !== undefined &&
+      !!run?.workflow.steps[input.stepIndex]?.loop &&
+      !!previous &&
+      input.target?.trim() === previous.name);
   const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.isolatedSpace), input.sandbox);
@@ -954,6 +964,7 @@ export function updateAgent(
       input.status,
       current.id,
     );
+  recordSteps(ctx.db, current.id, nowIso(ctx));
   markActive(ctx, session);
   return agentById(ctx, current.id);
 }
@@ -1010,6 +1021,7 @@ export function closeAgent(
     .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
     .run(nowIso(ctx), nowIso(ctx), agent.id);
   endRunsOf(ctx, agent.id);
+  recordSteps(ctx.db, agent.id, nowIso(ctx));
   logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
   return agentById(ctx, agent.id);
 }
@@ -1169,6 +1181,8 @@ export function promoteAgent(
       input.stepIndex ?? null,
       agent.id,
     );
+  moveSteps(ctx.db, agent.id, agent.id, target, nowIso(ctx));
+  recordSteps(ctx.db, agent.id, nowIso(ctx));
   clearAgentStop(ctx, agent.id);
   logEvent(ctx, session, {
     type: 'promoted',

@@ -1,4 +1,11 @@
-import type { JobStepView, Step, StepMove, StepState, StepStatus } from '@rucher/protocol';
+import type {
+  JobStepView,
+  Step,
+  StepMove,
+  StepProblem,
+  StepState,
+  StepStatus,
+} from '@rucher/protocol';
 
 export interface StepAgent {
   name: string;
@@ -49,6 +56,34 @@ function jobSteps(steps: ReadonlyMap<string, Step>, review: string): string[] {
   return [...steps.values()]
     .filter((step) => step.target !== 'job' && !after.has(step.id))
     .map((step) => step.id);
+}
+
+/** Two loops that send back to one step take turns: one has to wait for the other. */
+export function loopProblems(steps: readonly Step[]): StepProblem[] {
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const comesAfter = (id: string, before: string, seen = new Set<string>()): boolean => {
+    const step = byId.get(id);
+    if (!step || seen.has(id)) return false;
+    seen.add(id);
+    return [...waited(step), ...reads(step)].some(
+      (tie) => tie === before || comesAfter(tie, before, seen),
+    );
+  };
+  const loops = steps.filter((step) => step.loop);
+  return loops.flatMap((step, index) => {
+    const back = step.loop!.back;
+    const other = loops
+      .slice(0, index)
+      .find(
+        (earlier) =>
+          earlier.loop!.back === back &&
+          !comesAfter(step.id, earlier.id) &&
+          !comesAfter(earlier.id, step.id),
+      );
+    if (!other) return [];
+    const message = `${other.id} already loops with ${back}: make ${step.id} wait for ${other.id} (deps: [${other.id}]) or send it back to another step`;
+    return [{ step: step.id, field: 'loop.back', message }];
+  });
 }
 
 // A value per id, computed once; `looping` stands for a reference back into a cycle.
@@ -120,7 +155,11 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
       .map((run) => run.step.id);
     if (readers.length > 0) return readers;
     const back = step.loop?.back;
-    return back !== undefined && ['running', 'blocked'].includes(state(back)) ? [back] : [];
+    if (back === undefined) return [];
+    // What reads the job sees a rework once it is applied.
+    const unread =
+      step.target === 'job' ? !settled(back) : ['running', 'blocked'].includes(state(back));
+    return unread ? [back] : [];
   };
 
   const { wave, column } = places(steps);

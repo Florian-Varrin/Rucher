@@ -18,7 +18,6 @@ import {
   isOpen,
   type Question,
   recommendedRoute,
-  type WorkflowRun,
   outdatedByAnswers,
 } from '@rucher/carnet';
 import { EMOJI } from '../status/symbols.ts';
@@ -430,7 +429,7 @@ export interface PromoteTextInput {
   agent: Agent & { sandboxRemoved?: boolean | undefined };
   from: string;
   cold: boolean;
-  run?: { run: WorkflowRun; left: boolean } | undefined;
+  run?: { run: RunStep['run']; left: boolean } | undefined;
   kept?: string | undefined;
   handedOver?: string | undefined;
   // The agent a new one replaced, closed.
@@ -448,12 +447,15 @@ export function promoteResultText(result: PromoteTextInput): string {
       : `${EMOJI.running} ${agent.name} promoted to ${agent.kind}`,
   ];
   if (run) {
+    const title = run.run.chain
+      ? `job ${run.run.id}`
+      : `workflow ${run.run.name} (run ${run.run.id})`;
     lines.push(
       run.left
-        ? `workflow ${run.run.name} (run ${run.run.id}) left: ${agent.kind} is off its path`
+        ? `${title} left: ${agent.kind} is off its path`
         : run.run.status === 'done'
-          ? `workflow ${run.run.name} (run ${run.run.id}) done: ${agent.name} fixes what its loop left`
-          : `workflow ${run.run.name} (run ${run.run.id}): step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
+          ? `${title} done: ${agent.name} fixes what its loop left`
+          : `${title}: step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);

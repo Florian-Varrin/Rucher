@@ -2,7 +2,8 @@ import type { WorkflowStep } from '@rucher/protocol';
 import type { Agent, WorkflowRun } from '@rucher/carnet';
 
 export interface RunStep {
-  run: WorkflowRun;
+  // `chain`: the steps of a job, numbered as that job, not a workflow run.
+  run: WorkflowRun & { chain?: boolean | undefined };
   index: number;
   step: WorkflowStep;
   // The agent holds the run's step and the run waits on its gesture.
@@ -42,11 +43,15 @@ export function runThen(step: RunStep | undefined): {
   return first.length ? { first } : {};
 }
 
+export function runTitle(run: RunStep['run']): string {
+  return run.chain ? `Job ${run.id}` : `Workflow ${run.name} (run ${run.id})`;
+}
+
 export function runLabel(step: RunStep): string {
   const { run, index } = step;
   const steps = run.workflow.steps;
   const next = step.current ? steps[index + 1] : undefined;
   const after = next ? `, next ${next.kind} (${next.via ?? 'spawn'})` : '';
   const loop = step.loop ? `, round ${step.loop.used} of ${step.loop.rounds} sent back` : '';
-  return `Workflow ${run.name} (run ${run.id}): step ${index + 1}/${steps.length} ${steps[index]?.kind}${after}${loop}`;
+  return `${runTitle(run)}: step ${index + 1}/${steps.length} ${steps[index]?.kind}${after}${loop}`;
 }

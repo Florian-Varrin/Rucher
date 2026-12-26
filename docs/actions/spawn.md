@@ -21,3 +21,11 @@ A new agent of another kind starts from this one. The spawning agent keeps waiti
 <!-- next:workflow_server -->
 
 - **Spawn {{kind}}:** the workflow's next step: `agent_create` with `workflow_run: {{run}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.
+
+<!-- next:job -->
+
+- **Spawn {{kind}}:** the job's next step: `agent_start` with `job: {{run}}`, `kind: {{kind}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its `Launch:` line says.
+
+<!-- next:job_server -->
+
+- **Spawn {{kind}}:** the job's next step: `agent_create` with `job: {{run}}`, `kind: {{kind}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.

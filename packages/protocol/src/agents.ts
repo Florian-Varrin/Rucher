@@ -150,6 +150,8 @@ export type FindingData = z.infer<typeof FindingSchema>;
 export const RunStepSchema = z.object({
   run: z.object({
     id: z.number().int().positive(),
+    // The id is a job's: its steps, not a workflow run.
+    job: z.boolean().optional(),
     name: z.string(),
     status: z.string(),
     steps: z.array(z.object({ kind: z.string(), via: z.enum(WORKFLOW_VIAS).optional() })),
@@ -625,6 +627,8 @@ export const LaunchSuggestParamsSchema = z.object({
   preset: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
+  // Its next step of this kind is what the launch takes.
+  job: z.number().int().positive().optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
