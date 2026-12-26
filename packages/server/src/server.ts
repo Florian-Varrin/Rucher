@@ -135,6 +135,7 @@ import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
+import { Scheduler } from './scheduler.ts';
 import { Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { Runners } from './runners.ts';
@@ -286,6 +287,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
   let runners: Runners;
+  let scheduler: Scheduler | undefined;
   const room = new Room({
     env,
     machine,
@@ -370,6 +372,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (stopping) return;
     for (const id of sessions) {
       try {
+        scheduler?.run(id);
+      } catch (error) {
+        log.write(`session ${id} steps not started: ${(error as Error).message}`);
+      }
+      try {
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
         // With nobody to tell, the next client reads the list afresh.
@@ -384,6 +391,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         broadcast('pending.changed', { session: session.id, ...list }, true);
       } catch (error) {
         log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  function scheduleAll(): void {
+    if (stopping) return;
+    for (const { id } of runners?.sessions() ?? []) {
+      try {
+        scheduler?.run(id);
+      } catch (error) {
+        log.write(`session ${id} steps not started: ${(error as Error).message}`);
       }
     }
   }
@@ -1010,6 +1028,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { job: { id: job.id, title: job.title } };
     },
     'job.stop': (params: MethodParams<'job.stop'>) => runners.stopJob(params.session, params.job),
+    'job.step': (params: MethodParams<'job.step'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      carnet.jobs.require(session.id, params.job);
+      const act = params.action === 'skip' ? carnet.steps.skip : carnet.steps.restart;
+      act(session.id, params.job, params.step);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return {};
+    },
+    'job.resume': (params: MethodParams<'job.resume'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      carnet.jobs.require(session.id, params.job);
+      carnet.steps.hold(session.id, params.job, false);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return {};
+    },
     'chat.send': async (params: ChatSendParams, connection) => {
       const messageId = params.messageId ?? randomUUID();
       let lines: StoredReplyLine[] = [];
@@ -1766,12 +1801,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     applies = new ApplyEngine(store, {
       env,
       log: (line) => log.write(line),
-      changed: (session, repo) =>
+      changed: (session, repo) => {
         broadcast(
           'apply.changed',
           { session, repo: offered(store!.forSession(session), repo) },
           true,
-        ),
+        );
+        // A repo set free may let a step start.
+        setImmediate(scheduleAll);
+      },
       room: ({ id, session, agent }, signal, run) => {
         let note: string | null = null;
         return room.check(`check:${id}`, signal, run, (reason) => {
@@ -1838,6 +1876,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pauseToolWaitMs: options.pause?.toolWaitMs,
       wakeDelayMs: options.wakeDelayMs,
       history: options.history,
+    });
+    scheduler = new Scheduler({
+      store,
+      runners,
+      harness,
+      // Not awaited: the ready steps ask for room together.
+      run: (effects) => {
+        for (const effect of effects) void carryOut([effect]);
+      },
+      log: (line) => log.write(line),
     });
     mcp = await startMcpListener(
       store,
@@ -1952,6 +2000,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.
     room.pump();
+    // For what no write tells, such as a changed setting.
+    scheduleAll();
     try {
       // A running server saw every terminal it finds closed.
       const found = markStoppedAgents(store!, causes, {

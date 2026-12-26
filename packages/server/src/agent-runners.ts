@@ -1115,6 +1115,14 @@ export class AgentRunners {
         sent = true;
         live.unsent = false;
       }
+      // Until then, a server that stops leaves an agent that never got to work.
+      if (sent && how !== 'resume') {
+        carnet.events.log(agent.session, {
+          type: 'launched',
+          agent: agent.name,
+          agentId: agent.id,
+        });
+      }
       // A runner already gone has marked it again.
       if (sent && this.live.get(agent.id) === live) carnet.agents.clearStop(agent.id);
     } catch (error) {
@@ -1762,6 +1770,11 @@ export class AgentRunners {
     this.options.log(`agent ${agent.name} of ${agent.session}: processes ended, ${cause}`);
     carnet.mainContext.enqueue(agent.session, pausedContext(agent, cause, false));
     this.options.changed();
+  }
+
+  /** Whether a runner, the queue or the main's turn already holds it. */
+  isStarting(id: number): boolean {
+    return this.live.has(id) || this.queued.has(id) || this.deferred.has(id);
   }
 
   /** Whether it has a place in the queue. */

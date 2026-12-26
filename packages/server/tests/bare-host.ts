@@ -10,7 +10,7 @@ import { roomy } from './roomy.ts';
 
 // What exists before a client connects: a workspace, a kind of the user's, and a server on a fake
 // harness.
-export async function bootHost() {
+export async function bootHost(global?: object) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-bare-'));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
@@ -31,27 +31,32 @@ export async function bootHost() {
   createWorkspace('shop', { repos: [repo], env });
   const kinds = join(rucherPaths(env).config, 'kinds');
   mkdirSync(kinds, { recursive: true });
+  if (global) {
+    writeFileSync(join(rucherPaths(env).config, 'config.json'), JSON.stringify(global));
+  }
   writeFileSync(
     join(kinds, 'verify.md'),
     '---\nextends: research\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify the work of your target.\n',
   );
   const harness = fakeHarness();
   let channel: MainChannel | undefined;
-  const server = await startServer({
-    env,
-    version: '0.0.0-test',
-    harness: (_store, main) => {
-      channel = main;
-      return harness;
-    },
-    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
-    socketPath: join(root, 'run', 'server.sock'),
-    pollMs: 20,
-    idleMinutes: 0,
-    decider: roomy,
-    closeTimeoutMs: 1_000,
-    log: { path: join(root, 'server.log'), write: () => undefined },
-  });
+  const start = () =>
+    startServer({
+      env,
+      version: '0.0.0-test',
+      harness: (_store, main) => {
+        channel = main;
+        return harness;
+      },
+      history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
+      socketPath: join(root, 'run', 'server.sock'),
+      pollMs: 20,
+      idleMinutes: 0,
+      decider: roomy,
+      closeTimeoutMs: 1_000,
+      log: { path: join(root, 'server.log'), write: () => undefined },
+    });
+  let server = await start();
   return {
     harness,
     channel: channel!,
@@ -63,6 +68,12 @@ export async function bootHost() {
       const path = join(root, `${name}-${Math.random().toString(36).slice(2)}.md`);
       writeFileSync(path, text);
       return path;
+    },
+    // The same machine, its server stopped and started again.
+    async restart(between?: () => void): Promise<void> {
+      await server.stop();
+      between?.();
+      server = await start();
     },
     async stop(): Promise<void> {
       await server.stop();

@@ -1242,6 +1242,11 @@ const agentInterrupt = defineTool({
     const running = asked.filter((agent) => runtime?.inTurn?.(agent.id) ?? false);
     const waiting = asked.filter((agent) => agent.status === 'running' && agent.deferred);
     const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
+    // Stopping a job, or all of them, stops its steps from starting too.
+    const stopped = named
+      ? []
+      : carnet.steps.planJobs(sessionId).filter((id) => job === undefined || id === job);
+    for (const id of stopped) carnet.steps.hold(sessionId, id, true);
     const lines = [
       named
         ? `${named.name}: its running turn is interrupted, if it has one`
@@ -1252,6 +1257,9 @@ const agentInterrupt = defineTool({
         .filter((agent) => runtime?.goesOn?.(agent.id))
         .map((agent) => `${agent.name} goes on with a queued message`),
     ];
+    if (stopped.length) {
+      lines.push(`No step of job ${stopped.join(', ')} starts until the supervisor lets it go on`);
+    }
     if (waiting.length) {
       lines.push(
         `Not started yet, starts when your turn ends: ${names(waiting)}; agent_drop cancels it`,

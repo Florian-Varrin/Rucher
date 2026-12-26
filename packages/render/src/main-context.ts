@@ -230,7 +230,19 @@ interface Fragment {
   waits?: boolean;
 }
 
+export interface StepLine {
+  step: string;
+  reason?: string | undefined;
+  holds?: string[] | undefined;
+}
+
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
+  'step.started': (data: StepLine) => ({ line: `step ${data.step} started` }),
+  'step.blocked': (data: StepLine) => ({
+    line: `step ${data.step} blocked: ${short(data.reason ?? '', TASK_LIMIT)}${data.holds?.length ? ` · holds ${data.holds.join(', ')}` : ''}`,
+    waits: true,
+  }),
+  'step.skipped': (data: StepLine) => ({ line: `step ${data.step} skipped by hand` }),
   'agent.launched': (data: LaunchedLine, actor) => ({
     line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.preset ? ` · preset ${data.preset}` : ''}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
   }),

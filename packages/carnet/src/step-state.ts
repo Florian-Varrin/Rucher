@@ -236,7 +236,18 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
   const steps = new Map(runs.map((run) => [run.step.id, run.step]));
   const settled = (id: string) => SETTLED.has(byId.get(id)?.status ?? '');
   const waitsOn = (step: Step): string[] => {
-    const unmet = waited(step).filter((id) => !settled(id));
+    // Work that was reviewed is waited for along with its review.
+    const before = waited(step).flatMap((id) => {
+      const dep = steps.get(id);
+      return [id, ...(dep ? reads(dep) : [])];
+    });
+    // Continuing a review takes over what was reviewed: handed in is enough.
+    const continued = step.continue === undefined ? undefined : steps.get(step.continue);
+    const taken = continued ? reads(continued) : [];
+    const unmet = before.filter(
+      (id) =>
+        !reads(step).includes(id) && !(taken.includes(id) ? DELIVERED.has(state(id)) : settled(id)),
+    );
     unmet.push(...reads(step).filter((id) => !DELIVERED.has(state(id))));
     if (step.target === 'job') {
       unmet.push(...jobSteps(steps, step.id).filter((id) => !settled(id)));

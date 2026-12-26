@@ -26,6 +26,7 @@ import { plannedSteps } from '@rucher/carnet';
 import { plannedRunTag } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { definitions } from './config.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { launchPreset, presetMode, presetSnapshot } from './launch-preset.ts';
 import {
   type DraftStep,
@@ -175,13 +176,13 @@ function kindProblems(
       return parsed?.primitive === 'promote' ? [parsed.kind!] : [];
     });
   const before = continued?.definition;
-  if (definition && before && before.name !== definition.name) {
+  if (definition && before) {
     const taken = promoted(before);
     if (taken && !taken.includes(definition.name)) {
       add(
         'continue',
         `the ${before.name} agent of ${step.continue} is not promoted to ${kind}`,
-        `remove continue, or write kind: ${oneOf([before.name, ...taken])}`,
+        taken.length ? `remove continue, or write kind: ${oneOf(taken)}` : 'remove continue',
       );
     }
   }
@@ -570,11 +571,14 @@ function freeze(
       }),
     });
   const left = (['model', 'effort'] as const).filter((key) => chosen[key] === undefined);
+  const deliver =
+    written.deliver === undefined ? WORKSPACE_PROVIDER.delivery(carnet, definition!) : undefined;
   return {
     step,
     written,
     kindDef: definition!,
     ...(snapshot ? { preset: snapshot } : {}),
     ...(left.length ? { left } : {}),
+    ...(deliver ? { deliver } : {}),
   };
 }

@@ -289,7 +289,7 @@ function pendingStart(
   return {
     workflow: pending.place.run.workflow,
     index: pending.place.index,
-    previous: carnet.agents.byId(pending.previousId),
+    previous: pending.previousId === undefined ? undefined : carnet.agents.byId(pending.previousId),
     chain: { job: pending.job, id: pending.id },
   };
 }

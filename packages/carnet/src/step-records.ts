@@ -7,6 +7,8 @@ interface StepRow {
   definition: string;
   status: StepStatus;
   agent_id: number | null;
+  // 1 for a step of an approved plan: a user gives it up, never a cascade.
+  planned: number;
 }
 
 interface AgentRow {
@@ -22,7 +24,8 @@ const definitionOf = (row: StepRow): Step => JSON.parse(row.definition) as Step;
 function stepRows(db: DatabaseSync, where: string, ...params: SQLInputValue[]): StepRow[] {
   return db
     .prepare(
-      `SELECT job, id, definition, status, agent_id FROM job_steps WHERE ${where} ORDER BY position`,
+      `SELECT job, id, definition, status, agent_id, preset_def IS NOT NULL AS planned
+       FROM job_steps WHERE ${where} ORDER BY position`,
     )
     .all(...params) as unknown as StepRow[];
 }
@@ -66,12 +69,46 @@ function closedByItsCommit(db: DatabaseSync, agentId: number): boolean {
   return last?.type === 'committed' || last?.type === 'pr';
 }
 
+// Unapplied, and not applied again since, by the server or by hand.
+function takenBack(db: DatabaseSync, agentId: number): boolean {
+  const last = (table: 'applies' | 'events', column: 'state' | 'type') =>
+    (
+      db
+        .prepare(
+          `SELECT ${column} AS found FROM ${table} WHERE agent_id = ?
+             AND ${column} IN ('applied', 'committed', 'pr', 'unapplied') ORDER BY id DESC LIMIT 1`,
+        )
+        .get(agentId) as { found: string } | undefined
+    )?.found;
+  return last('applies', 'state') === 'unapplied' && last('events', 'type') === 'unapplied';
+}
+
+/** A closed agent's work was unapplied: the steps of an approved plan it did no longer stand. */
+export function unapplySteps(db: DatabaseSync, agentId: number, at: string): void {
+  if (!takenBack(db, agentId)) return;
+  const stands = db
+    .prepare("SELECT 1 FROM applies WHERE agent_id = ? AND state IN ('applied', 'committed')")
+    .get(agentId);
+  // With some of its work still there, only the step it did last lost any; else all that wrote code.
+  const lost = stands
+    ? `rowid = (SELECT rowid FROM job_steps WHERE agent_id = ?1
+         AND status IN ('applied', 'done')
+         ORDER BY status = 'applied' DESC, updated_at DESC, position DESC LIMIT 1)`
+    : `json_extract(kind_def, '$.access[0]') = 'isolated'`;
+  db.prepare(
+    `UPDATE job_steps SET status = 'blocked', updated_at = ?2
+     WHERE agent_id = ?1 AND preset_def IS NOT NULL AND status IN ('applied', 'done')
+       AND EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND status = 'closed') AND ${lost}`,
+  ).run(agentId, at);
+}
+
 function closedStatus(
   db: DatabaseSync,
   step: StepRow,
   agentId: number,
   agent: AgentRow,
 ): StepStatus {
+  if (takenBack(db, agentId)) return 'skipped';
   if (step.status === 'applied') return 'applied';
   if (step.status !== 'handed-in') return closedByItsCommit(db, agentId) ? 'done' : 'skipped';
   if (agent.isolated_space === null || agent.nothing_to_apply) return 'done';
@@ -114,14 +151,18 @@ export function recordSteps(
       continue;
     }
     const status = closedStatus(db, step, agentId, agent);
-    write(db, step, status, at);
-    skipFollowers(db, step, status === 'skipped', at);
+    if (step.planned) write(db, step, status === 'skipped' ? 'blocked' : status, at);
+    else {
+      write(db, step, status, at);
+      skipFollowers(db, step, status === 'skipped', at);
+    }
   }
 }
 
 /**
  * An agent leaves its step for its new kind's: `to`, itself or the one that replaces it, goes on
- * with the step that continues it. With none, what follows is never started.
+ * with the step that continues it. With none, what follows is never started; a step of an approved
+ * plan not applied yet stays with it until its new work is.
  */
 export function moveSteps(
   db: DatabaseSync,
@@ -139,9 +180,13 @@ export function moveSteps(
         (row.status === 'pending' || row.agent_id === to)
       );
     });
+    if (!next && step.planned && step.status !== 'applied') {
+      write(db, step, 'running', at, to);
+      continue;
+    }
     write(db, step, 'done', at);
     if (next) write(db, next, 'running', at, to);
-    else skipFollowers(db, step, true, at);
+    else if (!step.planned) skipFollowers(db, step, true, at);
   }
 }
 

@@ -36,6 +36,16 @@ import {
   permissionTitle,
   PLAN_QUESTION,
   approveStepsLabel,
+  acceptStepLabel,
+  closedSessionText,
+  CLOSED_SESSION_TITLE,
+  heldStepText,
+  heldStepTitle,
+  STEP_LABELS,
+  STOPPED_JOB_TITLE,
+  stoppedJobText,
+  waveText,
+  waveTitle,
   chainLeavesLine,
   loopLimitLine,
   overlapLine,
@@ -56,6 +66,7 @@ import {
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
+import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import type { Carnet } from './carnet.ts';
@@ -92,7 +103,7 @@ export interface PendingList {
 interface Scope {
   carnet: Carnet;
   session: string;
-  host: LaunchHost;
+  host: PendingHost;
   jobs: ReadonlyMap<number, { id: number; title: string }>;
 }
 
@@ -404,7 +415,18 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     type === 'plan' && !plan?.approvable && !plan?.approved
       ? { several: promotions.length > 1 }
       : undefined;
-  const offered = options.map((next) => nextPendingOption(scope, agent, next, approve));
+  const accepts =
+    runsAgents(scope.carnet, scope.session) && !scope.host.closed
+      ? acceptableStep(scope.carnet, scope.session, agent)
+      : undefined;
+  const offered = options
+    .map((next) => nextPendingOption(scope, agent, next, approve))
+    .map((entry) => (accepts ? { ...entry, recommended: false } : entry));
+  if (accepts) {
+    offered.unshift(
+      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: true }),
+    );
+  }
   const steps = plan?.approvable
     ? option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
         recommended: !offered.some((entry) => entry.recommended),
@@ -585,12 +607,77 @@ function asideItem(scope: Scope, name: string): PendingItem {
   return { ...item, options: item.options.filter((entry) => entry.role !== 'later') };
 }
 
+export const STEP_OPTION = {
+  start: 'step:start',
+  skip: 'step:skip',
+  accept: 'step:accept',
+} as const;
+export const CONFIRM_OPTION = 'wave:start';
+export const RESUME_OPTION = 'job:resume';
+
+// What the steps of approved plans wait for.
+function stepEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return sessionSchedules(carnet, session).flatMap((schedule) => {
+    const { job, held, left, start, confirm, blocked } = schedule;
+    const item = (id: string, title: string, text: string, options: PendingOption[]): Entry => ({
+      later: false,
+      item: {
+        id,
+        type: 'blocked',
+        what: 'step',
+        author: 'server',
+        agent: null,
+        job: jobOf(scope, job),
+        title,
+        text,
+        note: null,
+        options,
+        freeText: null,
+        detail: null,
+        at: carnet.jobs.require(session, job).createdAt,
+      },
+    });
+    return [
+      ...blocked.map(({ step, reason, holds }) =>
+        item(`step:${job}:${step}`, heldStepTitle(step), heldStepText(reason, holds), [
+          option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true }),
+          option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
+        ]),
+      ),
+      ...(confirm
+        ? [
+            item(`wave:${job}:${confirm.wave}`, waveTitle(confirm.wave), waveText(confirm.steps), [
+              option(CONFIRM_OPTION, STEP_LABELS.confirm, { recommended: true }),
+            ]),
+          ]
+        : []),
+      ...(scope.host.closed && start.length > 0
+        ? [item(`closed:${job}`, CLOSED_SESSION_TITLE, closedSessionText(start), [])]
+        : []),
+      ...(held && left > 0
+        ? [
+            item(`job:${job}`, STOPPED_JOB_TITLE, stoppedJobText(left), [
+              option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true }),
+            ]),
+          ]
+        : []),
+    ];
+  });
+}
+
+export interface PendingHost extends LaunchHost {
+  // Nothing runs the session now.
+  closed?: boolean | undefined;
+}
+
 /** What waits on the supervisor in a session, as one ordered list. It writes nothing. */
 export function pendingList(
   carnet: Carnet,
   session: string,
   permissions: readonly AskedPermission[],
-  host: LaunchHost = { forkUnavailable: null },
+  host: PendingHost = { forkUnavailable: null },
   acting: readonly string[] = [],
   // The session's view, when the caller already built it.
   view?: SessionView,
@@ -608,6 +695,7 @@ export function pendingList(
       agentEntries(scope, carnet.agents.require(session, view.name)),
     ),
     ...proposalEntries(scope),
+    ...stepEntries(scope),
   ];
   const items = [
     ...asked,

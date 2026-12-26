@@ -1,0 +1,157 @@
+import { type Ctx, nowIso } from './context.ts';
+import { logEvent } from './events.ts';
+import { transaction } from './db/transaction.ts';
+import { requireJob } from './jobs.ts';
+import { listJobSteps } from './job-steps.ts';
+import { RucherError } from '@rucher/protocol';
+
+// What the steps of an approved plan are started by, kept in the session's journal.
+
+function payloads(ctx: Ctx, session: string, type: string, job: number): unknown[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT payload FROM events
+       WHERE session = ? AND type = ? AND json_extract(payload, '$.job') = ? ORDER BY id`,
+    )
+    .all(session, type, job) as unknown as { payload: string }[];
+  return rows.map((row) => JSON.parse(row.payload) as unknown);
+}
+
+export function isJobHeld(ctx: Ctx, session: string, job: number): boolean {
+  const last = ctx.db
+    .prepare(
+      `SELECT type FROM events WHERE session = ? AND type IN ('job_held', 'job_resumed')
+         AND json_extract(payload, '$.job') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(session, job) as { type: string } | undefined;
+  return last?.type === 'job_held';
+}
+
+/** Stops, or lets go on, the steps of a job that nobody started. */
+export function holdJob(ctx: Ctx, session: string, job: number, held: boolean): void {
+  requireJob(ctx, session, job);
+  transaction(ctx, () => {
+    if (isJobHeld(ctx, session, job) === held) return;
+    logEvent(ctx, session, { type: held ? 'job_held' : 'job_resumed', payload: { job } });
+  });
+}
+
+export function confirmedSteps(ctx: Ctx, session: string, job: number): Set<string> {
+  return new Set(
+    payloads(ctx, session, 'steps_confirmed', job).flatMap(
+      (payload) => (payload as { steps: string[] }).steps,
+    ),
+  );
+}
+
+export function confirmSteps(
+  ctx: Ctx,
+  session: string,
+  job: number,
+  steps: readonly string[],
+): void {
+  if (steps.length === 0) return;
+  logEvent(ctx, session, { type: 'steps_confirmed', payload: { job, steps } });
+}
+
+/** Why a step could not start, as last said. */
+export function stepHoldReason(
+  ctx: Ctx,
+  session: string,
+  job: number,
+  step: string,
+): string | undefined {
+  const found = payloads(ctx, session, 'step_held', job)
+    .map((payload) => payload as { step: string; reason: string })
+    .findLast((payload) => payload.step === step);
+  return found?.reason;
+}
+
+export function stepRestarted(ctx: Ctx, session: string, job: number, step: string): boolean {
+  return payloads(ctx, session, 'step_restarted', job).some(
+    (payload) => (payload as { step: string }).step === step,
+  );
+}
+
+/** A step nobody started is set aside, with why. False when it was no longer to start. */
+export function blockStep(
+  ctx: Ctx,
+  session: string,
+  job: number,
+  step: string,
+  reason: string,
+): boolean {
+  requireJob(ctx, session, job);
+  return transaction(ctx, () => {
+    const { changes } = ctx.db
+      .prepare(
+        `UPDATE job_steps SET status = 'blocked', updated_at = ?
+         WHERE job = ? AND id = ? AND status = 'pending' AND agent_id IS NULL`,
+      )
+      .run(nowIso(ctx), job, step);
+    if (!changes) return false;
+    logEvent(ctx, session, { type: 'step_held', payload: { job, step, reason } });
+    return true;
+  });
+}
+
+// The status of a step and whether an open agent does it.
+function stepAt(ctx: Ctx, job: number, step: string) {
+  const row = listJobSteps(ctx, job).find((one) => one.step.id === step);
+  if (!row) throw new RucherError('INVALID_INPUT', `Job ${job} has no step ${step}`);
+  const open = ctx.db
+    .prepare("SELECT name FROM agents WHERE id = ? AND status != 'closed'")
+    .get(row.agentId) as { name: string } | undefined;
+  return { status: row.status, agent: open?.name };
+}
+
+/** A blocked step is to start again, by another agent. */
+export function restartStep(ctx: Ctx, session: string, job: number, step: string): void {
+  requireJob(ctx, session, job);
+  transaction(ctx, () => {
+    const { status } = stepAt(ctx, job, step);
+    if (status !== 'blocked') {
+      throw new RucherError(
+        'INVALID_STATUS',
+        `Step ${step} is ${status}: only a blocked one starts again`,
+      );
+    }
+    ctx.db
+      .prepare(
+        `UPDATE job_steps SET status = 'pending', agent_id = NULL, updated_at = ?
+         WHERE job = ? AND id = ?`,
+      )
+      .run(nowIso(ctx), job, step);
+    logEvent(ctx, session, { type: 'step_restarted', payload: { job, step } });
+  });
+}
+
+/** The user takes what a step handed in, its agent staying open. */
+export function acceptStep(ctx: Ctx, session: string, job: number, step: string): void {
+  requireJob(ctx, session, job);
+  const { changes } = ctx.db
+    .prepare(
+      `UPDATE job_steps SET status = 'done', updated_at = ?
+       WHERE job = ? AND id = ? AND status = 'handed-in'`,
+    )
+    .run(nowIso(ctx), job, step);
+  if (!changes) throw new RucherError('INVALID_STATUS', `Step ${step} has nothing to accept`);
+}
+
+/** The steps waiting on this one go on without it. */
+export function skipStep(ctx: Ctx, session: string, job: number, step: string): void {
+  requireJob(ctx, session, job);
+  transaction(ctx, () => {
+    const { status, agent } = stepAt(ctx, job, step);
+    if (['applied', 'done', 'skipped'].includes(status)) {
+      throw new RucherError('INVALID_STATUS', `Step ${step} is ${status}`);
+    }
+    if (agent) {
+      throw new RucherError('INVALID_STATUS', `Step ${step} is ${agent}'s: close it first`);
+    }
+    ctx.db
+      .prepare(`UPDATE job_steps SET status = 'skipped', updated_at = ? WHERE job = ? AND id = ?`)
+      .run(nowIso(ctx), job, step);
+    logEvent(ctx, session, { type: 'step_skipped', payload: { job, step } });
+  });
+}

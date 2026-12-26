@@ -98,6 +98,17 @@ export const JobStopResultSchema = z.object({
   goesOn: z.array(z.string()).optional(),
 });
 
+/** Starts again a step that is blocked, or sets a step aside so those waiting for it go on. */
+export const JobStepParamsSchema = z.object({
+  ...jobRef,
+  step: z.string().min(1),
+  action: z.enum(['start', 'skip']),
+});
+export const JobStepResultSchema = z.object({});
+/** Lets the steps of a job stopped by hand start again. */
+export const JobResumeParamsSchema = z.object(jobRef);
+export const JobResumeResultSchema = z.object({});
+
 export const FindParamsSchema = z
   .object({
     question: z.string().min(1),

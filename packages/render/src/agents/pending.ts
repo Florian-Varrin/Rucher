@@ -136,3 +136,23 @@ export const FREE_TEXT = {
   own: 'Answer in your own words',
   proposal: 'Tell the session about this proposal',
 } as const;
+
+export const STEP_LABELS = {
+  start: 'Start again',
+  skip: 'Skip',
+  confirm: 'Start them',
+  resume: 'Go on',
+} as const;
+
+export const acceptStepLabel = (next: string) => `Accept and go on to step ${next}`;
+export const CLOSED_SESSION_TITLE = 'Steps wait for the session';
+export const closedSessionText = (steps: readonly string[]) =>
+  `Ready: ${steps.join(', ')}. They start once the session is resumed`;
+export const heldStepTitle = (step: string) => `Step ${step} cannot go on`;
+export const heldStepText = (reason: string, holds: readonly string[]) =>
+  holds.length > 0 ? `${reason}. Waiting for it: ${holds.join(', ')}` : reason;
+export const waveTitle = (wave: number) => `Start wave ${wave}?`;
+export const waveText = (steps: readonly string[]) => `Steps: ${steps.join(', ')}`;
+export const STOPPED_JOB_TITLE = 'Job stopped';
+export const stoppedJobText = (left: number) =>
+  `${left} step${left === 1 ? '' : 's'} not started, and none starts until the job goes on`;

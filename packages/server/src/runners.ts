@@ -299,9 +299,20 @@ export class Runners {
 
   // Who an agent's end wakes is chosen here: its session, when it is open.
   private agentEnded(agent: Agent, line: number): void {
-    const live = this.live.get(agent.session);
-    if (!live || live.closing || this.closings.has(agent.session)) return;
+    if (!this.isOpen(agent.session)) return;
+    // A step of an approved plan is told with the next turn: nothing here wakes the model.
+    if (this.options.store.forSession(agent.session).steps.planned(agent.id)) return;
     this.wakes.add(agent.session, line);
+  }
+
+  /** Whether the session runs here: one that is not starts nothing. */
+  isOpen(session: string): boolean {
+    const live = this.live.get(session);
+    return !!live && !live.closing && !this.closings.has(session) && !this.stopping;
+  }
+
+  agentStarting(agent: number): boolean {
+    return this.agents.isStarting(agent);
   }
 
   private async wakeForEnds(session: string): Promise<void> {
@@ -608,7 +619,7 @@ export class Runners {
       carnet,
       session.id,
       this.asked(session.id),
-      this.launchHost(session),
+      { ...this.launchHost(session), closed: !this.isOpen(session.id) },
       this.acting(carnet, session.id),
       view,
     );
@@ -1822,6 +1833,8 @@ export class Runners {
   async stopJob(reference: string, job: number): Promise<MethodResult<'job.stop'>> {
     const { carnet, session } = this.resolve(reference);
     carnet.jobs.require(session.id, job);
+    // Before the turns are cut: their end must start nothing.
+    if (carnet.steps.frozen(job).length) carnet.steps.hold(session.id, job, true);
     const own = carnet.agents.list(session.id).filter((agent) => agent.job === job);
     const waiting = own.filter((agent) => agent.status === 'running' && agent.deferred);
     const interrupted: string[] = [];

@@ -258,11 +258,16 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   unchanged: worktreeUnchanged,
   needed: (definition) => definition.access[0] === 'isolated',
+  delivery: (carnet, definition) =>
+    definition.access[0] === 'isolated' && carnet.workspace?.repos.length
+      ? resolveFor(carnet, definition, undefined)
+      : undefined,
   check: (carnet, session, input) => {
     worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   },
   provide: (carnet, session, input) => {
-    const target = resolveFor(carnet, carnet.kindDefinition(input.kind), input.deliver).target;
+    const definition = input.definition ?? carnet.kindDefinition(input.kind);
+    const target = resolveFor(carnet, definition, input.deliver).target;
     const worktree = createAgentWorktree(carnet, session, {
       ...input,
       baseCommit: input.base,

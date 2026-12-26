@@ -37,6 +37,7 @@ import {
   WITH_THE_OTHERS,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { acceptableStep, jobSchedule } from '../scheduler.ts';
 import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
 import type { ServerGesture } from './next.ts';
@@ -57,6 +58,8 @@ import { nextOptions } from '../next-options.ts';
 import {
   APPLY_OPTION,
   APPROVE_OPTION,
+  RESUME_OPTION,
+  STEP_OPTION,
   type AskedPermission,
   nextOptionId,
   pendingList,
@@ -513,6 +516,13 @@ function agentReply(call: Call): Done {
   }
   const { name } = agent;
   if (chosen?.id.startsWith(APPROVE_OPTION)) return approveReply(call, agent, chosen.id);
+  if (chosen?.id === STEP_OPTION.accept) {
+    const found = acceptableStep(carnet, session, agent)!;
+    carnet.steps.accept(session, found.job, found.step);
+    // The choice is the yes for the step it goes on to.
+    carnet.steps.confirm(session, found.job, [found.next]);
+    return { line: { to: toServer, agent, text: replyText(chosen.label, name) } };
+  }
   const resumes = (effects: AgentEffect[], words: string): Done => ({
     line: {
       to: toAgent(name),
@@ -625,7 +635,22 @@ function proposalReply(call: Call): Done {
   };
 }
 
+// The gestures on the steps of an approved plan.
+function stepReply({ carnet, session, item, chosen }: Call): Done {
+  const [, job, ...rest] = item.id.split(':');
+  const number = Number(job);
+  if (chosen!.id === STEP_OPTION.start) carnet.steps.restart(session, number, rest.join(':'));
+  else if (chosen!.id === STEP_OPTION.skip) carnet.steps.skip(session, number, rest.join(':'));
+  else if (chosen!.id === RESUME_OPTION) carnet.steps.hold(session, number, false);
+  else {
+    const { confirm } = jobSchedule(carnet, session, number)!;
+    carnet.steps.confirm(session, number, confirm!.steps);
+  }
+  return { line: { to: toServer, text: chosen!.label } };
+}
+
 function handle(call: Call): Done {
+  if (/^(step|wave|job):/.test(call.item.id)) return stepReply(call);
   switch (call.item.type) {
     case 'permission':
     case 'session-question':

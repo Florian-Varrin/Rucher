@@ -26,6 +26,7 @@ import {
   KIND_REQUIRED,
   mayProduce,
   type PromoteAgentInput,
+  type StartAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
@@ -525,7 +526,47 @@ export type PromoteInput = Omit<
   efforts?: CreateAgentInput['efforts'];
   models?: CreateAgentInput['models'];
   forkUnavailable?: CreateAgentInput['forkUnavailable'];
+  // The definition a plan's step froze, in place of today's.
+  frozen?: KindDefinition | undefined;
 };
+
+/**
+ * Starts an agent of a server session on a definition already chosen, in the space it asks for.
+ * `discard` takes that space back when what follows fails.
+ */
+export function startInSpace(
+  carnet: Carnet,
+  session: string,
+  input: {
+    name: string;
+    definition: KindDefinition;
+    deliver: DeliverInput | undefined;
+    // Asked only when a space is made.
+    repo: () => string | undefined;
+    agent: Omit<StartAgentInput, 'name' | 'kindDef' | 'isolatedSpace' | 'providerData'>;
+  },
+): { agent: Agent; discard: () => void } {
+  const { name, definition, deliver } = input;
+  const made = WORKSPACE_PROVIDER.needed(definition)
+    ? WORKSPACE_PROVIDER.provide(carnet, session, {
+        name,
+        kind: definition.name,
+        definition,
+        repo: input.repo(),
+        deliver,
+      })
+    : undefined;
+  const agent = withWorkspace(made, () =>
+    carnet.agents.start(session, {
+      ...input.agent,
+      name,
+      kindDef: withDeliver(carnet, name, definition, made?.path, deliver),
+      isolatedSpace: made?.path,
+      providerData: providerData(made?.data, undefined),
+    }),
+  );
+  return { agent, discard: () => made?.discard() };
+}
 
 export interface PromoteResult {
   // The agent that continues: the same one, or a new one.
@@ -579,7 +620,7 @@ export function promote(
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
   requireNotHeld(carnet, session, name, 'its promotion');
-  const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
+  const definition = given.frozen ?? (given.kind ? carnet.kindDefinition(given.kind) : undefined);
   const server = runsAgents(carnet, session);
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${given.kind}`;
@@ -644,6 +685,7 @@ export function promote(
       ? WORKSPACE_PROVIDER.provide(carnet, session, {
           name: newName,
           kind: definition!.name,
+          definition,
           base: input.baseCommit,
           repo: input.repo,
           deliver: input.deliver,

@@ -59,7 +59,10 @@ import {
   handJobToOrchestrator,
   startOrchestrator,
   type StartOrchestratorInput,
+  acceptStep,
+  unapplySteps,
 } from '@rucher/carnet';
+import { type SchedulerHost, startPlanStep } from './actions/plan-step.ts';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
@@ -68,6 +71,18 @@ import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import {
   addChain,
+  blockStep,
+  confirmedSteps,
+  confirmSteps,
+  holdJob,
+  isJobHeld,
+  isPlanAgent,
+  listFrozenSteps,
+  listPlanJobs,
+  restartStep,
+  skipStep,
+  stepHoldReason,
+  stepRestarted,
   bindStep,
   handSteps,
   listJobSteps,
@@ -527,10 +542,13 @@ export class Carnet {
   }
 
   ageThresholds(): AgeThresholds {
-    const { values } = resolvedConfig(this.env, this.workspace, {
-      strict: false,
-      profiles: false,
-    });
+    let values: ReadonlyMap<string, unknown> = new Map();
+    try {
+      ({ values } = resolvedConfig(this.env, this.workspace, { strict: false, profiles: false }));
+    } catch (error) {
+      // Every status view reads this: a broken config leaves the defaults, not nothing to show.
+      if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+    }
     const pick = (kind: 'named' | 'tmp') => {
       const fallback = DEFAULT_AGE_THRESHOLDS[kind];
       const read = (name: keyof typeof fallback) => {
@@ -549,6 +567,35 @@ export class Carnet {
   // A job's steps.
   readonly steps = {
     list: (job: number) => listJobSteps(this.ctx, job),
+    planJobs: (session: string) => listPlanJobs(this.ctx, session),
+    frozen: (job: number) => listFrozenSteps(this.ctx, job),
+    planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
+    held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
+    hold: (session: string, job: number, held: boolean) =>
+      this.write(() => holdJob(this.ctx, session, job, held)),
+    confirmed: (session: string, job: number) => confirmedSteps(this.ctx, session, job),
+    confirm: (session: string, job: number, steps: readonly string[]) =>
+      this.write(() => confirmSteps(this.ctx, session, job, steps)),
+    holdReason: (session: string, job: number, step: string) =>
+      stepHoldReason(this.ctx, session, job, step),
+    restarted: (session: string, job: number, step: string) =>
+      stepRestarted(this.ctx, session, job, step),
+    block: (session: string, job: number, step: string, reason: string) =>
+      this.write(() => blockStep(this.ctx, session, job, step, reason)),
+    restart: (session: string, job: number, step: string) =>
+      this.write(() => restartStep(this.ctx, session, job, step)),
+    accept: (session: string, job: number, step: string) =>
+      this.write(() => acceptStep(this.ctx, session, job, step)),
+    skip: (session: string, job: number, step: string) =>
+      this.write(() => {
+        skipStep(this.ctx, session, job, step);
+        enqueueMainContext(this.ctx, session, { kind: 'step.skipped', data: { step } });
+      }),
+    // The check that nobody started it and the start are one write.
+    start: (session: string, job: number, step: string, host: SchedulerHost) =>
+      this.write(() => startPlanStep(this, session, job, step, host)),
+    bind: (job: number, step: string, agentId: number) =>
+      this.write(() => bindStep(this.ctx, job, step, agentId)),
     ofPlan: (agentId: number) => listPlanSteps(this.ctx, agentId),
     besidePlan: (job: number, agentId: number) => stepsBesidePlan(this.ctx, job, agentId),
     views: (session: string, job: number) =>
@@ -687,6 +734,14 @@ export class Carnet {
         settleRevert(this.ctx, id, repos);
         moveApply(this.ctx, id, 'unapplied');
         const agent = getAgentById(this.ctx, applyAgentId(this.ctx, id)!);
+        if (agent) {
+          logEvent(this.ctx, agent.session, {
+            type: 'unapplied',
+            agent: agent.name,
+            agentId: agent.id,
+          });
+          unapplySteps(this.ctx.db, agent.id, nowIso(this.ctx));
+        }
         if (agent?.status === 'test' && !agent.pendingStatus) {
           this.agents.update(agent.session, agent.name, { status: 'apply', note: 'unapplied' });
         }

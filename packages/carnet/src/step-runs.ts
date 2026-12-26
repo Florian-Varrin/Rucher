@@ -73,8 +73,30 @@ function isClosed(ctx: Ctx, agentId: number | null): boolean {
   return !!ctx.db.prepare("SELECT 1 FROM agents WHERE id = ? AND status = 'closed'").get(agentId);
 }
 
+// The steps of a plan branch and join, so a chain there is one loop and what continues it.
+function planUnit(ctx: Ctx, job: number, rows: readonly JobStep[], id: string): JobStep[] {
+  const step = rows.find((row) => row.step.id === id)!;
+  const loopers = rows.filter((row) => row.step.loop?.back === id);
+  const looper = step.step.loop
+    ? step
+    : (loopers.find((row) => row.agentId !== null && !SETTLED.has(row.status)) ??
+      loopers.find((row) => !SETTLED.has(row.status)) ??
+      loopers.at(-1));
+  const back = looper && rows.find((row) => row.step.id === looper.step.loop!.back);
+  const unit = looper && back ? [back, looper] : [step];
+  const next = rows.find((row) => row.step.continue === unit.at(-1)!.step.id);
+  return next ? [...unit, next] : unit;
+}
+
+function isPlanStep(ctx: Ctx, job: number, id: string): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM job_steps WHERE job = ? AND id = ? AND preset_def IS NOT NULL')
+    .get(job, id);
+}
+
 function chainAt(ctx: Ctx, session: string, job: number, id: string): StepPlace {
-  const rows = chainOf(listJobSteps(ctx, job), id);
+  const all = listJobSteps(ctx, job);
+  const rows = isPlanStep(ctx, job, id) ? planUnit(ctx, job, all, id) : chainOf(all, id);
   const steps = rows.map(workflowStep);
   const started = rows.findLastIndex((row) => row.agentId !== null);
   const current = rows[Math.max(started, 0)]!;
@@ -140,8 +162,9 @@ export function stepPlaceOf(
 export interface PendingStep {
   job: number;
   id: string;
-  // The agent whose step comes before, and its place in the chain the launch takes.
-  previousId: number;
+  // The agent whose step comes before, none for a plan's first step.
+  previousId?: number | undefined;
+  // Its place in the chain the launch takes.
   place: StepPlace;
   // The agent before, while its loop goes on: the step waits for it.
   loopingAgent?: string | undefined;
@@ -178,11 +201,19 @@ export function pendingStepFor(
 ): PendingStep | undefined {
   const rows = listJobSteps(ctx, job);
   let waiting: PendingStep | undefined;
-  for (const { step, status } of rows) {
-    if (status !== 'pending' || step.kind !== kind || step.continue !== undefined) continue;
+  for (const { step, status, agentId } of rows) {
+    if (step.kind !== kind || step.continue !== undefined) continue;
+    if (status !== 'pending' && status !== 'blocked') continue;
+    // A step whose agent was closed is taken like one no agent had.
+    const dropped = status === 'blocked' && isPlanStep(ctx, job, step.id) && isClosed(ctx, agentId);
+    if (agentId !== null && !dropped) continue;
     const before = step.loop?.back ?? step.target ?? step.deps?.[0];
     const previous = rows.find((row) => row.step.id === before);
-    if (!previous || previous.agentId === null) continue;
+    if (!previous) {
+      if (before !== undefined || target !== undefined || !isPlanStep(ctx, job, step.id)) continue;
+      return { job, id: step.id, place: chainAt(ctx, session, job, step.id) };
+    }
+    if (previous.agentId === null) continue;
     if (!['handed-in', 'applied', 'done'].includes(previous.status)) continue;
     // `main[:<range>]` names no agent.
     if (target !== undefined && /^main(:|$)/.test(target)) {

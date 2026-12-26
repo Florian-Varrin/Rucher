@@ -1,10 +1,12 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import type { DeliverInput, KindDefinition } from '@rucher/protocol';
+import type { Deliver, DeliverInput, KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 
 export interface WorkspaceInput {
   name: string;
   kind: string;
+  // The kind as frozen, where today's definition must not be read.
+  definition?: KindDefinition | undefined;
   base?: string | undefined;
   repo?: string | undefined;
   // What the launch says of how far the space goes.
@@ -22,6 +24,8 @@ export interface ProvidedWorkspace {
 // How a domain makes the isolated space a server-launched agent works in.
 export interface WorkspaceProvider {
   needed(definition: KindDefinition): boolean;
+  // How far the space of an agent launched now would go; undefined without one.
+  delivery(carnet: Carnet, definition: KindDefinition): Deliver | undefined;
   // Throws what provide would refuse, without making anything.
   check(carnet: Carnet, session: string, input: WorkspaceInput): void;
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;

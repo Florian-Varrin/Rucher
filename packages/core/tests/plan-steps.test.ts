@@ -70,7 +70,10 @@ const WRONG: [string, string, string | null, string][] = [
   ['neither kind nor preset', plan(here(step('id: s1'))), 's1', 'kind'],
   [
     'mode on a continued step',
-    plan(s1, here(step('id: s2, kind: implement, continue: s1, mode: cold'))),
+    plan(
+      step('id: s1, kind: research'),
+      here(step('id: s2, kind: implement, continue: s1, mode: cold')),
+    ),
     's2',
     'mode',
   ],
@@ -136,9 +139,15 @@ const WRONG: [string, string, string | null, string][] = [
     'continue',
   ],
   [
+    'continue with a kind that is never promoted',
+    plan(s1, here(step('id: s2, kind: implement, continue: s1'))),
+    's2',
+    'continue',
+  ],
+  [
     'continue on another model',
     plan(
-      step('id: s1, kind: implement, run: { model: sonnet }'),
+      step('id: s1, kind: research, run: { model: sonnet }'),
       here(step('id: s2, kind: implement, continue: s1, run: { model: opus }')),
     ),
     's2',

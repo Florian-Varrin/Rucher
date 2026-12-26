@@ -7,6 +7,7 @@ import {
   type Step,
   type StepProblem,
   type StepStatus,
+  type Deliver,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
@@ -164,6 +165,8 @@ export interface FrozenStep {
   preset?: PresetSnapshot | undefined;
   // What the run leaves to the harness, whatever a config says later.
   left?: ('model' | 'effort')[] | undefined;
+  // How far its worktree goes when the plan does not say, as configured at the approval.
+  deliver?: Deliver | undefined;
 }
 
 export interface PlanJobStep extends FrozenStep {
@@ -186,16 +189,43 @@ interface PlanStepRow {
 
 /** The steps the approval of an agent's plan wrote. */
 export function listPlanSteps(ctx: Ctx, planAgent: number): PlanJobStep[] {
+  return frozenSteps(ctx, "json_extract(preset_def, '$.plan') = ?", planAgent);
+}
+
+/** The open jobs of a session that hold steps of an approved plan. */
+export function listPlanJobs(ctx: Ctx, session: string): number[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT id FROM jobs WHERE session = ? AND state = 'open' AND EXISTS
+         (SELECT 1 FROM job_steps WHERE job = jobs.id AND preset_def IS NOT NULL) ORDER BY id`,
+    )
+    .all(session) as unknown as { id: number }[];
+  return rows.map(({ id }) => Number(id));
+}
+
+/** Whether the agent does a step of an approved plan. */
+export function isPlanAgent(ctx: Ctx, agentId: number): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM job_steps WHERE agent_id = ? AND preset_def IS NOT NULL')
+    .get(agentId);
+}
+
+/** A job's steps that an approved plan froze. */
+export function listFrozenSteps(ctx: Ctx, job: number): PlanJobStep[] {
+  return frozenSteps(ctx, 'job = ? AND preset_def IS NOT NULL', job);
+}
+
+function frozenSteps(ctx: Ctx, where: string, param: number): PlanJobStep[] {
   const rows = ctx.db
     .prepare(
       `SELECT job, id, position, definition, status, agent_id, preset_def, kind_def FROM job_steps
-       WHERE json_extract(preset_def, '$.plan') = ? ORDER BY position`,
+       WHERE ${where} ORDER BY position`,
     )
-    .all(planAgent) as unknown as PlanStepRow[];
+    .all(param) as unknown as PlanStepRow[];
   return rows.map((row) => {
-    const { written, preset, left } = JSON.parse(row.preset_def) as Pick<
+    const { written, preset, left, deliver } = JSON.parse(row.preset_def) as Pick<
       FrozenStep,
-      'written' | 'preset' | 'left'
+      'written' | 'preset' | 'left' | 'deliver'
     >;
     return {
       job: Number(row.job),
@@ -207,11 +237,13 @@ export function listPlanSteps(ctx: Ctx, planAgent: number): PlanJobStep[] {
       kindDef: JSON.parse(row.kind_def) as KindDefinition,
       ...(preset ? { preset } : {}),
       ...(left ? { left } : {}),
+      ...(deliver ? { deliver } : {}),
     };
   });
 }
 
-const started = ({ status, agentId }: PlanJobStep) => status !== 'pending' || agentId !== null;
+const started = ({ status, agentId }: PlanJobStep) =>
+  agentId !== null || (status !== 'pending' && status !== 'blocked');
 
 const sameStep = (one: Step, other: Step) => isDeepStrictEqual(one, other);
 
@@ -322,7 +354,7 @@ export function setPlanSteps(
     for (const id of held.keys()) if (!kept.has(id)) remove.run(job, id);
     for (const { step } of beside.replaced) remove.run(job, step.id);
     for (const [index, { id }] of others.entries()) move.run(index, job, id);
-    for (const [index, { step, written, kindDef, preset, left }] of steps.entries()) {
+    for (const [index, { step, written, kindDef, preset, left, deliver }] of steps.entries()) {
       const position = others.length + index;
       if (kept.has(step.id)) move.run(position, job, step.id);
       else {
@@ -331,7 +363,7 @@ export function setPlanSteps(
           step.id,
           position,
           JSON.stringify(step),
-          JSON.stringify({ plan: planAgent, written, preset, left }),
+          JSON.stringify({ plan: planAgent, written, preset, left, deliver }),
           JSON.stringify(kindDef),
           at,
         );

@@ -28,6 +28,7 @@ import { planDiff } from './plan-diff.ts';
 import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.ts';
 import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
+import { confirmFirstWave } from './scheduler.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
 import { frozenStepRun, type StepRunHost } from './step-run.ts';
 
@@ -196,6 +197,7 @@ export function approveSteps(
   carnet.steps.setPlan(session, agent.job!, agent.id, steps);
   firstVersion(carnet, agent);
   carnet.plans.freeze(agent.id);
+  confirmFirstWave(carnet, session, agent.job!);
   return approved(
     carnet.steps.ofPlan(agent.id).map(({ step }) => step),
     result.warnings,
