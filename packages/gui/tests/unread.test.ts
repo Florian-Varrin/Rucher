@@ -5,6 +5,7 @@ import { createSeen, localSeenStore, MAX_THREADS } from '../src/chat/seen.ts';
 import { createChat } from '../src/chat/store.ts';
 import {
   addUserMessage,
+  applyActions,
   appendHistoryEvents,
   applyEvent,
   loadHistory,
@@ -462,4 +463,39 @@ test('a live reply, event or agent line makes a thread already opened unread', (
   expect(chat.seen.unread('s1')).toBe(false);
   chat.seen.mark('s1/plan', { id: 'm1', at: at(10) });
   expect(chat.seen.unread('s1/plan')).toBe(false);
+});
+
+test('an action line is new, except the gesture of the user', () => {
+  const thread = newThread('full');
+  const line = (id: string, minute: number, by: 'user' | 'session') => ({
+    id,
+    at: at(minute),
+    text: 'stopped',
+    by,
+    agents: [{ name: 'api', known: true }],
+    calls: [],
+  });
+  applyActions(thread, [line('act-1', 3, 'user')]);
+  const visit = { from: at(1), until: at(9) };
+  const loaded = { start: null, oldestAt: null };
+  expect(markerOf(workItems(thread.items), visit, loaded)).toBeNull();
+  applyActions(thread, [line('act-1', 3, 'user'), line('act-2', 4, 'session')]);
+  expect(markerOf(workItems(thread.items), visit, loaded)).toEqual({ id: 'act-2' });
+});
+
+test('a line told while the history loads stays', () => {
+  const thread = newThread('full');
+  thread.history = 'loading';
+  applyActions(thread, [
+    {
+      id: 'act-1',
+      at: at(3),
+      text: 'Session started',
+      by: 'session',
+      agents: [{ name: 'api', known: true }],
+      calls: [],
+    },
+  ]);
+  loadHistory(thread, { messages: [typed(1)], actions: [] });
+  expect(thread.items.map((item) => item.id)).toContain('act-1');
 });

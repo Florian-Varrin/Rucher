@@ -36,7 +36,7 @@ import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with {
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { mockLiveJob } from './live-job.ts';
 import { entriesOf, withPending } from './pending.ts';
-import { longConversation, pageHistory, mockCall } from './history.ts';
+import { longConversation, pageHistory, withActions, mockCall } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
@@ -180,10 +180,11 @@ const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, t
 
 // The served session's main reads a long conversation, paged as the server does, ending with the
 // fixture's entries; its agents a shorter one.
-const MAIN_HISTORY = longConversation(
-  120,
-  'h',
-  chatHistory.response.result.messages as MethodResult<'chat.history'>['messages'],
+const FIXTURE_HISTORY = chatHistory.response.result
+  .messages as MethodResult<'chat.history'>['messages'];
+const { entries: MAIN_HISTORY, actions: MAIN_ACTIONS } = withActions(
+  longConversation(120, 'h', FIXTURE_HISTORY),
+  FIXTURE_HISTORY.length,
 );
 const AGENT_HISTORY = longConversation(20, 'a');
 
@@ -855,7 +856,10 @@ export function serveMock(
           ...(typeof params.before === 'string' ? { before: params.before } : {}),
           ...(typeof params.after === 'string' ? { after: params.after } : {}),
         });
-        if (params.before !== undefined || params.after !== undefined) return page;
+        const actions = params.agent === undefined ? { actions: MAIN_ACTIONS } : {};
+        if (params.before !== undefined || params.after !== undefined) {
+          return { ...page, ...actions };
+        }
         const agent = typeof params.agent === 'string' ? params.agent : '';
         const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
           messageId: sent.id,
@@ -866,7 +870,7 @@ export function serveMock(
           ...(agent ? {} : { timing: timing(sent) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
-        return { ...page, queued, nextImage };
+        return { ...page, ...actions, queued, nextImage };
       }
       case 'session.list': {
         const views = new Map(

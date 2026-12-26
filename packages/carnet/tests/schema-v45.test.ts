@@ -37,7 +37,9 @@ test('v45 keeps the lines, context rows and proposals already stored', () => {
 
   expect(schemaVersion(db)).toBe(45);
   const ctx = testContext(db);
-  expect(listAgentLines(ctx, 's1')).toMatchObject([{ id: 'l1', job: null }]);
+  expect(db.prepare('SELECT id, text, job FROM agent_lines').all()).toEqual([
+    { id: 'l1', text: 'x', job: null },
+  ]);
   expect(listMainContext(ctx, 's1')).toMatchObject([{ line: null, text: null }]);
   expect(db.prepare('SELECT later_at FROM launch_proposals').all()).toEqual([{ later_at: null }]);
   expect(listReplyLines(ctx, 's1')).toEqual([]);

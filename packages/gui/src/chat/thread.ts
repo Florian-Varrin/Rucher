@@ -1,11 +1,13 @@
 import {
   type ChatImage,
   type EventPayload,
+  type ActionLine,
   type JobLine,
   type MethodResult,
   type ReplyLine,
   shownMessage,
 } from '@rucher/protocol';
+import type { InjectionKey } from 'vue';
 import { numbersOf } from './marks.ts';
 import type { ToolCall } from './tools.ts';
 
@@ -87,6 +89,16 @@ export interface JobItem {
   line: JobLine;
 }
 
+// A gesture on agents, worded by the server; lines group and split as gestures come.
+export interface ActionItem {
+  kind: 'action';
+  id: string;
+  at: string;
+  line: ActionLine;
+}
+
+export const OPEN_AGENT: InjectionKey<(name: string) => void> = Symbol('open-agent');
+
 // Where a reply of the supervisor went; the server updates it under the same id.
 export interface ReplyItem {
   kind: 'reply';
@@ -103,6 +115,7 @@ export type ThreadItem =
   | ContextItem
   | EventItem
   | JobItem
+  | ActionItem
   | ReplyItem;
 
 // A stretch of work between two texts, derived from the items: its thoughts, then its calls.
@@ -189,6 +202,8 @@ export interface Thread {
   fromHistory: Set<string>;
   // The number the next image of the conversation takes, as the server last told.
   nextImage?: number | undefined;
+  // The tool calls the action lines stand for.
+  replaced?: string[] | undefined;
   // What the session said it read, by line id: it can come before the line.
   receipts: Record<string, Received>;
 }
@@ -548,6 +563,53 @@ export function applyJob(thread: Thread, line: JobLine): void {
 
 const lastEventAt = (line: JobLine): string => line.events.at(-1)?.at ?? '';
 
+// What an action line tells is left out: the calls it stands for, a job line that only repeats it.
+export function withoutReplaced(
+  items: ThreadItem[],
+  replaced: readonly string[] = [],
+): ThreadItem[] {
+  const ids = new Set(replaced);
+  return items.flatMap((item): ThreadItem[] => {
+    if (item.kind === 'job' && item.line.quiet) return [];
+    if (item.kind !== 'tools') return [item];
+    const tools = item.tools.filter((call) => !ids.has(call.id));
+    if (tools.length === item.tools.length) return [item];
+    return tools.length ? [{ ...item, tools }] : [];
+  });
+}
+
+// Every line as it stands: the shown ones change or go, a new one takes its place by time.
+export function applyActions(thread: Thread, lines: readonly ActionLine[]): void {
+  thread.replaced = lines.flatMap((line) => line.calls);
+  const read = new Map(lines.map((line) => [line.id, line]));
+  thread.items = thread.items.filter((item) => item.kind !== 'action' || read.has(item.id));
+  const shown = new Set<string>();
+  for (const item of thread.items) {
+    if (item.kind !== 'action') continue;
+    item.line = read.get(item.id)!;
+    shown.add(item.id);
+  }
+  for (const line of lines) {
+    if (shown.has(line.id)) continue;
+    if (thread.oldestAt && line.at < thread.oldestAt && thread.start !== 0) continue;
+    const later = thread.items.findIndex((item) => 'at' in item && (item.at ?? '') > line.at);
+    const at = later < 0 ? thread.items.length : later;
+    thread.items.splice(at, 0, { kind: 'action', id: line.id, at: line.at, line });
+  }
+}
+
+// A page carries every line, so what it says of them holds as of when it was read.
+function refreshActions(thread: Thread, actions: readonly ActionLine[] | undefined): void {
+  if (!actions) return;
+  thread.replaced = [...new Set([...(thread.replaced ?? []), ...actions.flatMap((l) => l.calls)])];
+  const read = new Map(actions.map((line) => [line.id, line]));
+  for (const item of thread.items) {
+    if (item.kind !== 'action') continue;
+    const line = read.get(item.id);
+    if (line && line.agents.length >= item.line.agents.length) item.line = line;
+  }
+}
+
 // A page can be older than what the live stream told meanwhile: a line only moves forward.
 function refreshJobs(thread: Thread, jobs: readonly JobLine[] = []): void {
   const read = new Map(jobs.map((line) => [line.id, line]));
@@ -618,10 +680,15 @@ interface EntryItems {
 
 function pageEntries(page: HistoryPage): EntryItems[] {
   const jobs = new Map(page.jobs?.map((line) => [line.id, line]));
-  return page.messages.map((entry) => entryItems(entry, jobs));
+  const actions = new Map(page.actions?.map((line) => [line.id, line]));
+  return page.messages.map((entry) => entryItems(entry, jobs, actions));
 }
 
-function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): EntryItems {
+function entryItems(
+  entry: HistoryEntry,
+  jobs: ReadonlyMap<string, JobLine>,
+  actions: ReadonlyMap<string, ActionLine>,
+): EntryItems {
   const text = entry.text;
   const time = {
     ...(entry.at ? { at: entry.at } : {}),
@@ -640,6 +707,11 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
     return { entry, key, at: entry.at, items: [item] };
   }
   if (entry.kind === 'job') {
+    const action = actions.get(entry.id);
+    if (action) {
+      const item: ActionItem = { kind: 'action', id: action.id, at: action.at, line: action };
+      return { entry, key, at: entry.at, items: [item] };
+    }
     const line = jobs.get(entry.id);
     const items: JobItem[] = line ? [{ kind: 'job', id: line.id, at: line.at, line }] : [];
     return { entry, key, at: entry.at, items };
@@ -707,7 +779,7 @@ function merges(text: string, message: MessageItem): boolean {
 
 // A line Carnet keeps: the live stream and the history give it the same id.
 function isLogged(item: ThreadItem): boolean {
-  return item.kind === 'job' || item.kind === 'reply';
+  return item.kind === 'job' || item.kind === 'action' || item.kind === 'reply';
 }
 
 // Whether the live stream already shows the entry: a human's message by its id, any other by its
@@ -793,7 +865,8 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   const from = page.start ? page.messages[0]?.at : null;
   const live = thread.items.filter(
     (item) =>
-      (!isLogged(item) || !placed.has(item.id)) && !(item.kind === 'job' && from && item.at < from),
+      (!isLogged(item) || !placed.has(item.id)) &&
+      !((item.kind === 'job' || item.kind === 'action') && from && item.at < from),
   );
   const added = fresh({ ...thread, items: live }, kept);
   // A live line may be newer than the page's.
@@ -801,10 +874,12 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
     const shown = thread.items.find((one) => one.id === item.id);
     if (item.kind === 'reply' && shown?.kind === 'reply') item.line = shown.line;
     if (item.kind === 'job' && shown?.kind === 'job') item.line = shown.line;
+    if (item.kind === 'action' && shown?.kind === 'action') item.line = shown.line;
   }
   thread.items = [...added.flatMap((each) => each.items), ...live];
   markHistory(thread, added);
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   if (page.queued) {
     const known = new Map(thread.queued.map((each) => [each.id, each]));
     thread.queued = page.queued.map((each) => {
@@ -841,6 +916,7 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
   thread.items = [...added.flatMap((each) => each.items), ...thread.items];
   markHistory(thread, added);
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
   if (page.messages[0]) {
     thread.oldest = page.messages[0].id;
@@ -882,6 +958,7 @@ export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
     seen.add(entry.id);
   }
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   received(thread, page);
 }
 
@@ -907,6 +984,7 @@ export function appendHistory(thread: Thread, page: HistoryPage): void {
     }
   }
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   received(thread, page);
 }
 
@@ -916,8 +994,9 @@ function callsOf(item: ThreadItem): ToolCall[] {
 
 // What the messages view keeps: the text of each message.
 export function visibleItems(thread: Thread): ViewItem[] {
-  if (thread.mode === 'full') return [...thread.items];
-  return thread.items.filter(
+  const items = withoutReplaced(thread.items, thread.replaced);
+  if (thread.mode === 'full') return items;
+  return items.filter(
     (item) =>
       item.kind !== 'tools' &&
       (item.kind !== 'event' || thread.receipts[item.id] !== undefined || !!item.received) &&

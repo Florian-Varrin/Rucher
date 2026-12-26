@@ -298,6 +298,11 @@ linux('a close limit pauses the costliest agent once its write is whole', async 
   await until(() => resumed.sent.length > 1, 'what was sent meanwhile');
   expect(resumed.sent[1]!.text).toBe('one more thing');
   await until(() => !agent('big').stopped, 'the mark cleared');
+  const { actions } = await client.request('chat.history', { session });
+  expect(actions!.map((line) => line.text).filter((text) => text.startsWith('Rucher'))).toEqual([
+    'Rucher paused',
+    'Rucher resumed',
+  ]);
 });
 
 linux('the brake freezes at once, and thaws once the danger is over', async () => {

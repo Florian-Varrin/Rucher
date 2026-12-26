@@ -12,6 +12,13 @@ export function getTurn(ctx: Ctx, session: string): Turn | null {
   return row?.turn ?? null;
 }
 
+export function getTurnStartedAt(ctx: Ctx, session: string): string | undefined {
+  const row = ctx.db.prepare('SELECT turn_started_at FROM sessions WHERE id = ?').get(session) as
+    | { turn_started_at: string | null }
+    | undefined;
+  return row?.turn_started_at ?? undefined;
+}
+
 // The UPDATE matches no row when the state already holds, so repeating a call writes nothing.
 // A running turn keeps its start time when it moves between working and waiting.
 function setTurn(ctx: Ctx, session: string, turn: Turn | null): void {

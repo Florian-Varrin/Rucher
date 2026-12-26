@@ -297,6 +297,12 @@ import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import { purgeSessions } from '@rucher/carnet';
 import {
   addAgentLines,
+  addGestureLines,
+  failGestureLines,
+  listGestureLines,
+  markAgentStarted,
+  failAgentStarts,
+  type AgentGesture,
   changesSince,
   lastSeq,
   listAgentLines,
@@ -408,7 +414,7 @@ import {
   searchSessions,
   type SearchOptions,
 } from './search.ts';
-import { endTurn, failTurn, getTurn, startTurn, waitTurn } from '@rucher/carnet';
+import { endTurn, failTurn, getTurn, getTurnStartedAt, startTurn, waitTurn } from '@rucher/carnet';
 import { sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
 import { CarnetStore } from './store.ts';
 import { transaction } from '@rucher/carnet';
@@ -1410,6 +1416,7 @@ export class Carnet {
 
   readonly turn = {
     get: (session: string) => getTurn(this.ctx, session),
+    startedAt: (session: string) => getTurnStartedAt(this.ctx, session),
     start: (session: string) => this.write(() => startTurn(this.ctx, session)),
     wait: (session: string) => this.write(() => waitTurn(this.ctx, session)),
     fail: (session: string) => this.write(() => failTurn(this.ctx, session)),
@@ -1661,6 +1668,15 @@ export class Carnet {
     ) => this.write(() => addAgentLines(this.ctx, session, at, lines)),
     list: (session: string, limit?: number) => listAgentLines(this.ctx, session, limit),
     purge: (olderThanDays?: number) => this.write(() => purgeAgentLines(this.ctx, olderThanDays)),
+    gesture: (session: string, agents: readonly string[], gesture: AgentGesture) =>
+      this.write(() => addGestureLines(this.ctx, session, agents, gesture)),
+    failGestures: (ids: readonly string[], reason: string) =>
+      this.write(() => failGestureLines(this.ctx, ids, reason)),
+    gestures: (session: string) => listGestureLines(this.ctx, session),
+    failStarts: (session: string, agent: string, reason: string) =>
+      this.write(() => failAgentStarts(this.ctx, session, agent, reason)),
+    started: (session: string, agent: string) =>
+      this.write(() => markAgentStarted(this.ctx, session, agent)),
   };
 
   readonly status = {

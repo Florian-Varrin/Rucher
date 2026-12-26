@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import ActionLine from './ActionLine.vue';
 import FoldLine from './FoldLine.vue';
 import { useFold } from './folds.ts';
 import { imageUrl } from './images.ts';
@@ -108,6 +109,7 @@ function contextLabel(lines: string[]): string {
       </div>
     </template>
     <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
+    <ActionLine v-else-if="item.kind === 'action'" :item="item" />
     <JobEvents v-else-if="item.kind === 'job'" :item="item" :received-of="received" />
     <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     <template v-if="at !== null">

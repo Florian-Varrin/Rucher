@@ -116,6 +116,11 @@ export function agentLogLines(
   return lines;
 }
 
+/** Whether a line only says that an agent is at work. */
+export function tellsStart(text: string): boolean {
+  return /^is (?!blocked|waiting|ready|at |in |down|paused)(?!.* · report )/.test(text);
+}
+
 const REPORT = /(^| · )report \S.*$/;
 
 /** What a job's line says: its latest event that tells a state, a closing or a report aside. */

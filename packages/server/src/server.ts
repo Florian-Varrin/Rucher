@@ -92,6 +92,8 @@ import {
   workflowsShowData,
   type DirectLine,
   APPROVE_OPTION,
+  type AgentAction,
+  resumeOutcomes,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -147,7 +149,9 @@ import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
+import { actionLines } from './action-lines.ts';
 import { jobLines, RECEIVED_LINES } from './job-lines.ts';
+import { noteAction } from './note-action.ts';
 import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
@@ -824,6 +828,44 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
   }
 
+  // The user's own gesture on agents, as a line of the thread; with no agent, only a failure has one.
+  function noteUser(
+    carnet: Carnet,
+    session: string,
+    action: AgentAction,
+    agents: readonly string[],
+    reason?: string,
+    failed?: boolean,
+  ): void {
+    // The server starts and stops nothing for a terminal session.
+    if (!runsAgents(carnet, session) || (agents.length === 0 && !failed)) return;
+    const note = {
+      action,
+      by: 'user' as const,
+      agents,
+      ...(reason === undefined ? {} : { reason }),
+      ...(failed ? { failed } : {}),
+    };
+    noteAction(carnet, (event, payload) => broadcast(event, payload, false), session, note);
+    runners.closeWorked(session, note);
+  }
+
+  // A refusal has its line too, in the server's words.
+  async function refusalNoted<T>(
+    reference: string,
+    action: AgentAction,
+    agents: readonly string[],
+    run: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      const { carnet, session } = runners.resolve(reference);
+      noteUser(carnet, session.id, action, agents, (error as Error).message, true);
+      throw error;
+    }
+  }
+
   function supervisorLine(
     carnet: Carnet,
     session: string,
@@ -1155,7 +1197,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellMain(connection, carnet, session.id, [jobRenamedContext(job, from)]);
       return { job: { id: job.id, title: job.title } };
     },
-    'job.stop': (params: MethodParams<'job.stop'>) => runners.stopJob(params.session, params.job),
+    'job.stop': async (params: MethodParams<'job.stop'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      let reached = false;
+      try {
+        return await runners.stopJob(
+          params.session,
+          params.job,
+          (agent, error) => noteUser(carnet, session.id, 'stop', [agent], error.message, true),
+          (agents) => {
+            reached = true;
+            noteUser(carnet, session.id, 'stop', agents);
+          },
+        );
+      } catch (error) {
+        // Refused before any agent was tried.
+        if (!reached) {
+          noteUser(carnet, session.id, 'stop', [], (error as Error).message, true);
+        }
+        throw error;
+      }
+    },
     'job.step': (params: MethodParams<'job.step'>) => {
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
@@ -1217,9 +1279,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
       withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
     }),
-    'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
-      interrupted: await runners.interrupt(params.session, params.target),
-    }),
+    'chat.interrupt': async (params: { session: string; target: ChatTarget }) => {
+      const { target } = params;
+      const { carnet, session } = runners.resolve(params.session);
+      const stopped: string[] = [];
+      let interrupted = false;
+      let failed = false;
+      try {
+        interrupted = await runners.interrupt(
+          params.session,
+          target,
+          (name) => stopped.push(name),
+          (name, error) => {
+            failed = true;
+            noteUser(carnet, session.id, 'stop', [name], error.message, true);
+          },
+        );
+      } catch (error) {
+        // Refused before any agent was tried.
+        if (!failed && target.to === 'agent') {
+          noteUser(carnet, session.id, 'stop', [target.name], (error as Error).message, true);
+        }
+        throw error;
+      } finally {
+        noteUser(carnet, session.id, 'stop', stopped);
+      }
+      return { interrupted };
+    },
     'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
       compacted: await runners.compact(params.session, params.target, params.focus),
     }),
@@ -1268,20 +1354,41 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
-        const page = agent.harnessRef
-          ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
-          : { messages: [], start: 0, total: 0 };
+        const none = { messages: [], start: 0, total: 0 };
+        const ref = agent.harnessRef;
+        const { cwd } = ref ? agentFence(carnet, agent) : { cwd: '' };
+        const actions =
+          agent.role === 'orchestrator' ? actionLines(carnet, session.id, agent.name) : [];
+        const own = actions.length
+          ? await mainHistory(
+              async (extra) => {
+                const page: HistoryPage = ref ? await read(ref, cwd, extra) : none;
+                return { ...page, messages: timed(page) };
+              },
+              actions,
+              query,
+              HISTORY_MAX,
+            )
+          : undefined;
+        const plain = async () => {
+          const page: HistoryPage = ref ? await read(ref, cwd) : none;
+          return { page, messages: timed(page) };
+        };
+        const { page, messages } = own ?? (await plain());
         return {
           ...page,
-          messages: timed(page),
+          messages,
+          ...(own ? { actions } : {}),
           ...waiting(agent.name),
           nextImage: runners.nextImage(session.id, agent.name),
         };
       }
       const received = receivedLines(carnet, session.id, RECEIVED_LINES);
       const jobs = jobLines(carnet, session.id);
+      const actions = actionLines(carnet, session.id);
       const lines: KeptLine[] = [
         ...jobs,
+        ...actions,
         ...carnet.replies
           .list(session.id)
           .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
@@ -1306,6 +1413,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...page,
         messages: sent,
         jobs,
+        actions,
         ...waiting(),
         nextImage: runners.nextImage(session.id),
       };
@@ -1349,105 +1457,109 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
-    'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
-      // Read first: nothing may yield between the checks below and the write.
-      const models = await runners.readModels();
-      const efforts = (model: string) => harness.capabilities.effort(model);
-      const { carnet, session } = runners.resolve(params.session);
-      runners.refuseWhileClosing(session);
-      const forkUnavailable = runners.forkUnavailable(session);
-      const stored =
-        params.proposal !== undefined
-          ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
-          : null;
-      const mode = params.mode ?? stored?.mode;
-      const cold = mode === 'cold' || forkUnavailable !== null;
-      const result = carnet.agents.create(session.id, {
-        name: params.name,
-        task: params.task,
-        kind: params.kind,
-        preset: params.preset,
-        models,
-        forkUnavailable,
-        noFork:
-          forkUnavailable !== null && mode !== 'cold'
-            ? { reason: forkUnavailable, asked: mode }
-            : undefined,
-        from: params.from,
-        workflowRun: params.workflowRun,
-        then: params.then,
-        job: params.job,
-        target: params.target,
-        baseCommit: params.baseCommit,
-        isolated: params.isolated,
-        cold: cold || undefined,
-        fork: !cold && mode === 'fork' ? true : undefined,
-        model: params.model,
-        harness: params.harness,
-        effort: params.effort,
-        level: params.level,
-        efforts,
-        mission: params.mission,
-        why: params.why,
-        done: params.done,
-        budget: params.budget,
-        attachments: params.attachments,
-        deliver: params.deliver,
-        repo: params.repo,
-        proposal: params.proposal,
-        cleared: params.cleared,
-        proposalVersion: params.proposalVersion,
-      });
-      tellMain(connection, carnet, session.id, [
-        launchedContext(result.agent, result.cold, result.preset?.name),
-      ]);
-      await carryOut(result.effects);
-      return {
-        agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
-        mode: result.cold ? 'cold' : 'fork',
-        harness: (result.run.harness ?? harness.id) as HarnessId,
-        model: result.run.model ?? null,
-        effort: isEffort(result.agent.effort) ? result.agent.effort : null,
-        sources: result.sources,
-        reportPath: result.reportPath ?? null,
-        ...(result.step ? { step: runStepData(result.step) } : {}),
-        ...(result.preset ? { preset: result.preset } : {}),
-      };
-    },
-    'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
-      const models = await runners.readModels();
-      const efforts = (model: string) => harness.capabilities.effort(model);
-      const { carnet, session } = runners.resolve(params.session);
-      runners.refuseWhileClosing(session);
-      const result = carnet.agents.promoteWith(session.id, params.agent, {
-        forkUnavailable: runners.forkUnavailable(session),
-        kind: params.kind,
-        isolated: params.isolated,
-        baseCommit: params.baseCommit,
-        cold: params.mode === 'cold' || undefined,
-        fork: params.mode === 'fork' || undefined,
-        mission: params.mission,
-        why: params.why,
-        done: params.done,
-        budget: params.budget,
-        newName: params.newName,
-        target: params.target,
-        deliver: params.deliver,
-        repo: params.repo,
-        efforts,
-        models,
-      });
-      tellMain(connection, carnet, session.id, [
-        promotedContext(result.agent, result.cold, result.replaced),
-      ]);
-      await carryOut(result.effects);
-      return {
-        agent: carnet.status.agent(result.agent),
-        mode: result.cold ? 'cold' : 'fork',
-        sources: result.sources,
-        ...(result.replaced ? { replaced: result.replaced } : {}),
-      };
-    },
+    'agent.create': (params: ParsedMethodParams<'agent.create'>, connection) =>
+      refusalNoted(params.session, 'start', params.name ? [params.name] : [], async () => {
+        // Read first: nothing may yield between the checks below and the write.
+        const models = await runners.readModels();
+        const efforts = (model: string) => harness.capabilities.effort(model);
+        const { carnet, session } = runners.resolve(params.session);
+        runners.refuseWhileClosing(session);
+        const forkUnavailable = runners.forkUnavailable(session);
+        const stored =
+          params.proposal !== undefined
+            ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
+            : null;
+        const mode = params.mode ?? stored?.mode;
+        const cold = mode === 'cold' || forkUnavailable !== null;
+        const result = carnet.agents.create(session.id, {
+          name: params.name,
+          task: params.task,
+          kind: params.kind,
+          preset: params.preset,
+          models,
+          forkUnavailable,
+          noFork:
+            forkUnavailable !== null && mode !== 'cold'
+              ? { reason: forkUnavailable, asked: mode }
+              : undefined,
+          from: params.from,
+          workflowRun: params.workflowRun,
+          then: params.then,
+          job: params.job,
+          target: params.target,
+          baseCommit: params.baseCommit,
+          isolated: params.isolated,
+          cold: cold || undefined,
+          fork: !cold && mode === 'fork' ? true : undefined,
+          model: params.model,
+          harness: params.harness,
+          effort: params.effort,
+          level: params.level,
+          efforts,
+          mission: params.mission,
+          why: params.why,
+          done: params.done,
+          budget: params.budget,
+          attachments: params.attachments,
+          deliver: params.deliver,
+          repo: params.repo,
+          proposal: params.proposal,
+          cleared: params.cleared,
+          proposalVersion: params.proposalVersion,
+        });
+        tellMain(connection, carnet, session.id, [
+          launchedContext(result.agent, result.cold, result.preset?.name),
+        ]);
+        noteUser(carnet, session.id, 'start', [result.agent.name]);
+        await carryOut(result.effects);
+        return {
+          agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
+          mode: result.cold ? 'cold' : 'fork',
+          harness: (result.run.harness ?? harness.id) as HarnessId,
+          model: result.run.model ?? null,
+          effort: isEffort(result.agent.effort) ? result.agent.effort : null,
+          sources: result.sources,
+          reportPath: result.reportPath ?? null,
+          ...(result.step ? { step: runStepData(result.step) } : {}),
+          ...(result.preset ? { preset: result.preset } : {}),
+        };
+      }),
+    'agent.promote': (params: MethodParams<'agent.promote'>, connection) =>
+      refusalNoted(params.session, 'promote', [params.agent], async () => {
+        const models = await runners.readModels();
+        const efforts = (model: string) => harness.capabilities.effort(model);
+        const { carnet, session } = runners.resolve(params.session);
+        runners.refuseWhileClosing(session);
+        const result = carnet.agents.promoteWith(session.id, params.agent, {
+          forkUnavailable: runners.forkUnavailable(session),
+          kind: params.kind,
+          isolated: params.isolated,
+          baseCommit: params.baseCommit,
+          cold: params.mode === 'cold' || undefined,
+          fork: params.mode === 'fork' || undefined,
+          mission: params.mission,
+          why: params.why,
+          done: params.done,
+          budget: params.budget,
+          newName: params.newName,
+          target: params.target,
+          deliver: params.deliver,
+          repo: params.repo,
+          efforts,
+          models,
+        });
+        tellMain(connection, carnet, session.id, [
+          promotedContext(result.agent, result.cold, result.replaced),
+        ]);
+        noteUser(carnet, session.id, 'promote', [result.agent.name]);
+        await carryOut(result.effects);
+        return {
+          agent: carnet.status.agent(result.agent),
+          mode: result.cold ? 'cold' : 'fork',
+          sources: result.sources,
+          ...(result.replaced ? { replaced: result.replaced } : {}),
+        };
+      }),
     'agent.inject': (
       params: {
         session: string;
@@ -1495,15 +1607,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
     'agent.resume': async (params: MethodParams<'agent.resume'>, connection) => {
-      const result = await resumeAgents(params, {
-        onStarted: (carnet, agent) =>
-          tellMain(connection, carnet, agent.session, [resumedContext(agent)]),
-      });
-      for (const session of new Set(result.agents.map((entry) => entry.session))) {
-        const started = result.agents.filter((entry) => entry.session === session && entry.started);
-        if (started.length === 0) continue;
+      const resume = () =>
+        resumeAgents(params, {
+          onStarted: (carnet, agent) =>
+            tellMain(connection, carnet, agent.session, [resumedContext(agent)]),
+        });
+      const result =
+        params.session === undefined || params.preview
+          ? await resume()
+          : await refusalNoted(params.session, 'resume', params.agents ?? [], resume);
+      for (const { session, ...one } of result.agents) {
+        if (params.preview) break;
         const { carnet } = runners.resolve(session);
-        for (const { agent } of started) gestureLine(carnet, session, agent, 'Resume');
+        for (const { agents, reason, failed } of resumeOutcomes([one])) {
+          noteUser(carnet, session, 'resume', agents, reason, failed);
+        }
       }
       relay.poll((event, payload) => broadcast(event, payload, false));
       return result;

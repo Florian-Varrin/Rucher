@@ -64,6 +64,7 @@ import {
   type Permissions,
   setCompacting,
 } from './runner-events.ts';
+import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
@@ -80,6 +81,15 @@ const FORCED_WARNING = 'started without room: the machine may overheat or run ou
 // Past this, a runner that says nothing no longer holds its slot.
 const BOOT_WAIT_MS = 60_000;
 // What only its process sends: an adapter reports it at work as soon as a message is queued.
+// What only a model at work sends.
+const WORK_SIGNS: ReadonlySet<RunnerEvent['type']> = new Set([
+  'delta',
+  'reasoning',
+  'message',
+  'tool',
+  'permission',
+]);
+
 const BOOT_SIGNS: ReadonlySet<RunnerEvent['type']> = new Set([
   'delivered',
   'delta',
@@ -97,6 +107,9 @@ const GAUGE_READ_MS = 30_000;
 const PAUSE_TOOL_WAIT_MS = 2 * 60_000;
 
 interface AgentLive extends CompactionState, ProgressState {
+  // It has sent something only a model at work sends.
+  worked?: boolean;
+  turns?: number;
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -567,6 +580,9 @@ export class AgentRunners {
         if (agent.status === 'running') {
           const note = shortNote(`${failure}: ${message}`);
           carnet.agents.moveStatus(id, 'running', note);
+          // It did not start: nothing starts it later.
+          if (agent.deferred) carnet.agents.setDeferred(id, false);
+          this.failStarts(carnet, id, note);
           this.markDown(carnet, id, note);
           this.options.changed();
           this.failed(agent, `${failure}: ${message}`);
@@ -575,6 +591,13 @@ export class AgentRunners {
         this.options.log(`agent ${id} note not set: ${(note as Error).message}`);
       }
     }
+  }
+
+  // For a start that broke: one somebody stopped corrects no line.
+  private failStarts(carnet: Carnet, id: number, cause: string): void {
+    const agent = carnet.agents.byId(id);
+    if (!agent || agent.stopped || this.deferred.has(id) || this.queued.has(id)) return;
+    carnet.agentLines.failStarts(agent.session, agent.name, cause);
   }
 
   private markDown(carnet: Carnet, id: number, cause: string): void {
@@ -833,10 +856,34 @@ export class AgentRunners {
         this.admitted.delete(id);
       }
     });
+    // One the machine paused and takes up again by itself.
+    if (queued.paused !== undefined && !queued.settle) {
+      const { carnet, agent } = this.locate(id);
+      if (this.live.has(id)) this.notePause(carnet, agent, 'resume');
+      else if (agent.stopped?.kind === 'down') {
+        this.notePause(carnet, agent, 'resume', agent.stopped.cause, true);
+      }
+    }
     if (!this.live.has(id) && !this.deferred.has(id) && !this.queued.has(id)) {
       this.abandon(id, reached ? null : turn);
     }
     settle({});
+  }
+
+  private notePause(
+    carnet: Carnet,
+    agent: Agent,
+    action: 'pause' | 'resume',
+    reason?: string,
+    failed?: boolean,
+  ) {
+    noteAction(carnet, this.options.emit, agent.session, {
+      action,
+      by: 'rucher',
+      agents: [agent.name],
+      ...(reason === undefined ? {} : { reason }),
+      ...(failed ? { failed } : {}),
+    });
   }
 
   private openTurn(id: number): { thread: number; ref: string } | null {
@@ -909,6 +956,7 @@ export class AgentRunners {
     } catch (error) {
       const { message } = error as Error;
       this.options.log(`agent ${agent.name} did not resume: ${message}`);
+      this.failStarts(carnet, id, shortNote(`did not resume: ${message}`));
       this.markDown(carnet, id, shortNote(`did not resume: ${message}`));
       this.options.changed();
       return message;
@@ -1762,6 +1810,7 @@ export class AgentRunners {
     }
     if (live.activity !== 'idle') await this.cutTurn(live);
     await this.stop(id, { keepThread: resumes && threaded });
+    if (running || entry) this.notePause(carnet, agent, 'pause', cause);
     // A close of its session has taken it out of the queue.
     if (entry && this.queued.get(id) === entry && this.closes.get(session) === closes) {
       this.ask(id, entry, { later: true });
@@ -2167,6 +2216,15 @@ export class AgentRunners {
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
 
+  worked(id: number): boolean {
+    return this.live.get(id)?.worked ?? false;
+  }
+
+  // Tells one turn of a running agent from the next.
+  turnOf(id: number): string {
+    return String(this.live.get(id)?.turns ?? 0);
+  }
+
   private noteTold(carnet: Carnet, live: AgentLive): void {
     try {
       const agent = carnet.agents.byId(live.id);
@@ -2245,6 +2303,10 @@ export class AgentRunners {
       for await (const event of live.runner.events()) {
         if (live.closing) continue;
         if (BOOT_SIGNS.has(event.type)) live.booted.resolve();
+        if (!live.worked && WORK_SIGNS.has(event.type)) {
+          live.worked = true;
+          carnet.agentLines.started(live.session, live.name);
+        }
         // A turn that ends on a runner no longer listed is not the agent's turn.
         if (event.type === 'turn-end' && this.live.get(live.id) !== live) continue;
         if (event.type === 'turn-end' && live.cutting) continue;
@@ -2305,8 +2367,10 @@ export class AgentRunners {
             break;
           }
           case 'turn-end': {
+            live.turns = (live.turns ?? 0) + 1;
             if (event.reason !== 'failed') {
               live.turned = true;
+              carnet.agentLines.started(live.session, live.name);
               this.noteTold(carnet, live);
             }
             live.interrupted = event.reason === 'interrupted';
@@ -2349,6 +2413,7 @@ export class AgentRunners {
             cause = shortNote(`${failed}: ${live.failure}`);
             carnet.agents.moveStatus(live.id, 'running', cause);
           }
+          if (!live.worked) this.failStarts(carnet, live.id, cause);
           this.markDown(carnet, live.id, cause);
         }
         this.runnerFailed(live, after ?? before, 'its process stopped');

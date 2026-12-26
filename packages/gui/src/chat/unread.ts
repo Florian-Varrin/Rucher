@@ -24,9 +24,10 @@ function atOf(item: ViewItem): string | null {
   return 'at' in item ? (item.at ?? null) : null;
 }
 
-// The human's own messages, notices, context and work alone are never new.
+// The human's own messages and gestures, notices, context and work alone are never new.
 function raises(item: ViewItem): boolean {
   if (item.kind === 'message') return item.role === 'assistant' && item.text !== '';
+  if (item.kind === 'action') return item.line.by !== 'user';
   return item.kind === 'event' || item.kind === 'job';
 }
 

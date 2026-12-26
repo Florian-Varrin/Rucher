@@ -573,7 +573,9 @@ test('a job has one line, told whole on each change', async () => {
 
   const page = await client.request('chat.history', { session: id });
   expect(page.jobs).toMatchObject([{ id: first.id, events: jobs.at(-1)!.events.map((e) => e) }]);
-  const placed = (await history()).filter((entry) => entry.kind === 'job');
+  const placed = (await history()).filter(
+    (entry) => entry.kind === 'job' && !entry.id.startsWith('act-'),
+  );
   expect(placed).toMatchObject([{ id: first.id, at: first.at }]);
 });
 

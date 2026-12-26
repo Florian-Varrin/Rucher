@@ -24,6 +24,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyActions,
   applyJob,
   applyReply,
   type ChatEvent,
@@ -647,6 +648,15 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       });
       client.on('job.changed', ({ session, line }) => {
         applyJob(thread({ session, agent: null }), line);
+      });
+      client.on('actions.changed', ({ session, lines }) => {
+        applyActions(thread({ session, agent: null }), lines);
+        for (const agent of new Set(lines.flatMap((line) => line.lead ?? []))) {
+          applyActions(
+            thread({ session, agent }),
+            lines.filter((line) => line.lead === agent),
+          );
+        }
       });
       client.on('line.received', ({ session, lines }) => {
         const { receipts } = thread({ session, agent: null });

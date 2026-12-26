@@ -4,6 +4,7 @@ import { ApplyBlockedEventSchema, ApplyChangedEventSchema } from './apply.ts';
 import { JobEventSchema } from './orchestrator.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
+  ActionsChangedEventSchema,
   AttentionEventSchema,
   ChangesEventSchema,
   ChatCompactingEventSchema,
@@ -62,6 +63,7 @@ export const EVENTS = {
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
   'job.changed': finalEvent(JobChangedEventSchema),
+  'actions.changed': finalEvent(ActionsChangedEventSchema),
   'job.event': finalEvent(JobEventSchema),
   'apply.changed': finalEvent(ApplyChangedEventSchema),
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),

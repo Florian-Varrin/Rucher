@@ -293,6 +293,7 @@ export {
   type AgentFence,
   type AgentLiveResources,
   type AgentRuntime,
+  type ActionNote,
   type PendingAnswer,
   type AgentStart,
   applyEffects,
@@ -541,3 +542,4 @@ export {
   type HeldGesture,
   type Maker,
 } from './gestures.ts';
+export { type ToolNoting, toolNoting } from './tool-noting.ts';

@@ -3,6 +3,7 @@ import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from 
 import {
   type Agent,
   type AgentContext,
+  type AgentGesture,
   agentAccess,
   type EnqueueMainContextInput,
   type Session,
@@ -93,6 +94,8 @@ export interface AgentRuntime {
   // The models last read from the harness; empty before a read succeeds.
   models?(): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
+  // Records a gesture as a line of its thread; the returned function turns it into a failure.
+  noted?: (session: string, note: ActionNote) => (reason: string) => void;
   atWork?(agent: number): boolean;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
@@ -110,9 +113,16 @@ export interface AgentLiveResources {
   context?: ContextGaugeView | undefined;
 }
 
+// A gesture on agents as whoever made it tells it.
+export interface ActionNote extends AgentGesture {
+  agents: readonly string[];
+}
+
 export async function applyEffects(
   runtime: AgentRuntime,
   effects: readonly AgentEffect[],
+  // What came of each interrupt: whether a turn was cut, or why it could not be.
+  interrupted?: (agent: number, outcome: boolean | Error) => void,
 ): Promise<void> {
   const failures: unknown[] = [];
   for (const effect of effects) {
@@ -131,9 +141,13 @@ export async function applyEffects(
         break;
       case 'interrupt':
         // One agent that fails to stop must not leave the next ones running.
-        await runtime
-          .interrupt(effect.agent, { untold: effect.untold })
-          .catch((error: unknown) => failures.push(error));
+        await runtime.interrupt(effect.agent, { untold: effect.untold }).then(
+          (cut) => interrupted?.(effect.agent, cut !== false),
+          (error: unknown) => {
+            failures.push(error);
+            interrupted?.(effect.agent, error as Error);
+          },
+        );
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);

@@ -41,6 +41,7 @@ import {
   type Thread,
   type ViewItem,
   visibleItems,
+  withoutReplaced,
   workItems,
 } from './thread.ts';
 import ThreadItem from './ThreadItem.vue';
@@ -81,7 +82,10 @@ const items = computed<ViewItem[]>(() => {
   let view = views.get(current);
   if (!view) {
     view = computed<ViewItem[]>((before) =>
-      keepRows(all ? workItems(current.items) : visibleItems(current), before),
+      keepRows(
+        all ? workItems(withoutReplaced(current.items, current.replaced)) : visibleItems(current),
+        before,
+      ),
     );
     views.set(current, view);
   }

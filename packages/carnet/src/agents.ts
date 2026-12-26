@@ -48,6 +48,7 @@ import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { moveSteps, recordSteps } from './step-records.ts';
 import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
+import { markAgentStarted } from './agent-lines.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -565,13 +566,18 @@ export function markAgentStopped(
   id: number,
   { kind, cause }: { kind: AgentStopKind; cause: string },
 ): Agent {
-  ctx.db
-    .prepare(
-      `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?, ${CLEAR_WAIT_SET}
-       WHERE id = ? AND status = 'running' AND pending_status IS NULL AND stop_kind IS NOT ?`,
-    )
-    .run(kind, sanitizeNote(cause), nowIso(ctx), id, kind);
-  return agentById(ctx, id);
+  return transaction(ctx, () => {
+    const { changes } = ctx.db
+      .prepare(
+        `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?, ${CLEAR_WAIT_SET}
+         WHERE id = ? AND status = 'running' AND pending_status IS NULL AND stop_kind IS NOT ?`,
+      )
+      .run(kind, sanitizeNote(cause), nowIso(ctx), id, kind);
+    const agent = agentById(ctx, id);
+    // No later failure is this start's; a deferred one still starts by itself.
+    if (changes && !agent.deferred) markAgentStarted(ctx, agent.session, agent.name);
+    return agent;
+  });
 }
 
 export function clearAgentStop(ctx: Ctx, id: number): void {

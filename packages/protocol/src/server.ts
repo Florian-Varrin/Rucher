@@ -355,6 +355,8 @@ export const JobLineSchema = z.object({
   text: z.string(),
   // When its job was opened, else its first event's: the line's place.
   at: z.string(),
+  // It only says what an action line already says: nothing to show.
+  quiet: z.literal(true).optional(),
   // Oldest first. `received`: what the session read about one; `pending`: it goes to the session
   // with the next message. Most events have neither: they are never sent.
   events: z.array(
@@ -370,6 +372,26 @@ export const JobLineSchema = z.object({
 });
 export type JobLine = z.infer<typeof JobLineSchema>;
 
+// A gesture on one or several agents, as its own line of a thread.
+export const ActionLineSchema = z.object({
+  // `act-<id>`: the place of the line in `messages` carries the same.
+  id: z.string(),
+  at: z.string(),
+  // Who did what, such as `Session started` or `You could not resume`.
+  text: z.string(),
+  // `known`: an agent of that name exists, closed or not, so it can be opened.
+  agents: z.array(z.object({ name: z.string().min(1), known: z.boolean() })),
+  by: z.enum(['session', 'orchestrator', 'user', 'rucher']).optional(),
+  // Why it failed, or what still holds it back.
+  reason: z.string().optional(),
+  failed: z.literal(true).optional(),
+  // The orchestrator that made it: the line is in its thread too.
+  lead: z.string().optional(),
+  // The tool calls it stands for, which a client leaves out of its list.
+  calls: z.array(z.string()),
+});
+export type ActionLine = z.infer<typeof ActionLineSchema>;
+
 export const ChatHistoryResultSchema = z.object({
   messages: z.array(ChatMessageSchema),
   // Entries of the whole conversation before the first one returned, and in all.
@@ -381,6 +403,8 @@ export const ChatHistoryResultSchema = z.object({
   restarted: z.literal(true).optional(),
   // The main's only: every job line of the session as it stands, in the page or not.
   jobs: z.array(JobLineSchema).optional(),
+  // Every action line of the session for the main, an orchestrator's own for its thread.
+  actions: z.array(ActionLineSchema).optional(),
   // The number the conversation's next image takes.
   nextImage: z.number().int().positive().optional(),
 });
@@ -651,6 +675,11 @@ export const PendingChangedEventSchema = z.object({
 export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });
 // A new or changed job line, whole, under the same `id`.
 export const JobChangedEventSchema = z.object({ ...fromSession, line: JobLineSchema });
+// Every action line of the session as it stands: lines group and split as they come.
+export const ActionsChangedEventSchema = z.object({
+  ...fromSession,
+  lines: z.array(ActionLineSchema),
+});
 // What the session read, as it read it.
 export const LineReceivedEventSchema = z.object({
   ...fromSession,

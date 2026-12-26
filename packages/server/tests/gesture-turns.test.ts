@@ -221,6 +221,31 @@ test('a held launch that reuses the name of a closed agent still waits', async (
   expect(await s.gesture()).toMatchObject({ title: 'Waiting to launch look' });
 }, 45_000);
 
+test('a held launch has no line until it runs, then one that names who asked', async () => {
+  const s = await boot();
+  await s.woken('look');
+  const lines = async () => {
+    const { actions } = await s.request().request('chat.history', { session: s.id });
+    return actions!.map(({ text, agents }) => [text, agents.map((agent) => agent.name)]);
+  };
+  const before = await lines();
+  const said = await s.call(s.main(), 'agent_create', {
+    name: 'next',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  expect(said).toContain(WAITS);
+  expect(await lines()).toEqual(before);
+  await s.request().request('pending.reply', {
+    session: s.id,
+    item: (await s.gesture())!.id,
+    option: 'gesture:run',
+  });
+  expect(await lines()).toEqual([...before, ['Session started', ['next']]]);
+}, 45_000);
+
 test('a held answer is withdrawn once the user answered the question', async () => {
   const s = await boot({ autonomy: { gestures: { question: 'human' } } });
   await s.woken('look', { questions: [QUESTION] }, 'free');

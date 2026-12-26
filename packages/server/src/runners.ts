@@ -5,6 +5,7 @@ import {
   COMPACT_LABEL,
   confirmMainContext,
   gitCleanup,
+  type ActionNote,
   type AgentRuntime,
   type AskedPermission,
   type LaunchHost,
@@ -108,6 +109,7 @@ import {
   setSuggestion,
   type SuggestionState,
 } from './runner-events.ts';
+import { noteAction } from './note-action.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
 import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
@@ -500,6 +502,7 @@ export class Runners {
     interrupt: (agent, options) => this.agents.interrupt(agent, options),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
+    noted: (session, note) => this.noted(session, note),
     blocked: (agent, blocked) => this.agents.blocked(agent, blocked),
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
@@ -513,6 +516,31 @@ export class Runners {
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };
+
+  private noted(session: string, note: ActionNote) {
+    const carnet = this.options.store.forSession(session);
+    const lead = note.lead === undefined ? undefined : carnet.agents.get(session, note.lead);
+    const turn = lead ? this.agents.turnOf(lead.id) : carnet.turn.startedAt(session);
+    const fail = noteAction(carnet, this.options.emit, session, {
+      ...note,
+      ...(turn === undefined ? {} : { turn }),
+    });
+    this.closeWorked(session, note);
+    return fail;
+  }
+
+  // A line told once its agent is already at work is not one a later death corrects.
+  closeWorked(session: string, { action, agents, failed }: ActionNote): void {
+    if (failed || action === 'stop' || action === 'pause') return;
+    const carnet = this.options.store.forSession(session);
+    for (const name of agents) {
+      const agent = carnet.agents.get(session, name);
+      if (!agent) continue;
+      // An orchestrator rests once resumed: nothing more is expected of it.
+      const done = action === 'resume' && agent.role === 'orchestrator';
+      if (done || this.agents.worked(agent.id)) carnet.agentLines.started(session, name);
+    }
+  }
 
   resumeAgent(
     agent: number,
@@ -1955,28 +1983,50 @@ export class Runners {
     return this.agents.working(session).flatMap((id) => carnet.agents.byId(id)?.name ?? []);
   }
 
-  async interrupt(reference: string, target: ChatTarget = { to: 'main' }): Promise<boolean> {
+  async interrupt(
+    reference: string,
+    target: ChatTarget = { to: 'main' },
+    // Told each agent as it is stopped, or why it could not be.
+    stopped: (agent: string) => void = () => {},
+    failed: (agent: string, error: Error) => void = () => {},
+  ): Promise<boolean> {
     const { carnet, session } = this.resolve(reference);
+    const failures: unknown[] = [];
+    const stop = async (id: number): Promise<boolean> => {
+      const name = carnet.agents.byId(id)?.name;
+      try {
+        const cut = await this.agents.interrupt(id);
+        if (cut && name) stopped(name);
+        return cut;
+      } catch (error) {
+        failures.push(error);
+        if (name) failed(name, error as Error);
+        return false;
+      }
+    };
+    // One that fails leaves the others to stop.
+    const done = (interrupted: boolean): boolean => {
+      if (failures.length) throw failures[0];
+      return interrupted;
+    };
     switch (target.to) {
       case 'agent':
-        return this.agents.interrupt(carnet.agents.require(session.id, target.name).id);
+        return done(await stop(carnet.agents.require(session.id, target.name).id));
       case 'all': {
         // Orchestrators first, at rest too: the end of a turn cut here must wake none.
         let interrupted = false;
         for (const lead of sessionLeaders(carnet, session.id)) {
-          interrupted = (await this.agents.interrupt(lead.id)) || interrupted;
+          interrupted = (await stop(lead.id)) || interrupted;
         }
         interrupted =
           (this.live.has(session.id) && (await this.interruptMain(session))) || interrupted;
         for (const id of this.agents.working(session.id)) {
-          interrupted = (await this.agents.interrupt(id)) || interrupted;
+          interrupted = (await stop(id)) || interrupted;
         }
-        return interrupted;
+        return done(interrupted);
       }
       case 'thread':
-        return this.agents.interrupt(
-          carnet.discussions.requireThread(session.id, target.id).agent.id,
-        );
+        return done(await stop(carnet.discussions.requireThread(session.id, target.id).agent.id));
       case 'main':
         return this.interruptMain(session);
     }
@@ -2328,7 +2378,12 @@ export class Runners {
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */
-  async stopJob(reference: string, job: number): Promise<MethodResult<'job.stop'>> {
+  async stopJob(
+    reference: string,
+    job: number,
+    failed: (agent: string, error: Error) => void = () => {},
+    stopped: (agents: readonly string[]) => void = () => {},
+  ): Promise<MethodResult<'job.stop'>> {
     const { carnet, session } = this.resolve(reference);
     carnet.jobs.require(session.id, job);
     // Before the turns are cut: their end must start nothing.
@@ -2343,12 +2398,21 @@ export class Runners {
     );
     const interrupted: string[] = [];
     const goesOn: string[] = [];
+    const failures: Error[] = [];
     for (const agent of own) {
       const queued = this.agents.inTurn(agent.id) && this.agents.goesOn(agent.id);
-      if (!(await this.agents.interrupt(agent.id))) continue;
+      try {
+        if (!(await this.agents.interrupt(agent.id))) continue;
+      } catch (error) {
+        failures.push(error as Error);
+        failed(agent.name, error as Error);
+        continue;
+      }
       interrupted.push(agent.name);
       if (queued) goesOn.push(agent.name);
     }
+    stopped(interrupted);
+    if (failures.length) throw failures[0];
     return { interrupted, waiting: waiting.map((agent) => agent.name), goesOn };
   }
 

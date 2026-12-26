@@ -34,6 +34,7 @@ import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
 import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
+import { OPEN_AGENT } from './chat/thread.ts';
 import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
@@ -81,6 +82,7 @@ provide(
     () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
   ),
 );
+provide(OPEN_AGENT, openAgent);
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {

@@ -16,7 +16,8 @@ import { waitingApply } from './apply-choices.ts';
 import { resolvedConfig } from './config.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
-import { TOOLS, type ToolDefinition } from './mcp/tools.ts';
+import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
+import { toolNoting } from './tool-noting.ts';
 
 export type Maker = 'human' | 'orchestrator' | 'main';
 
@@ -460,15 +461,32 @@ export async function runHeld(
 ): Promise<string> {
   const tool = TOOLS.find((entry) => entry.name === held.tool)!;
   running.add(`${session}:${held.id}`);
+  // Named after who asked, not after the user who agreed.
+  const caller = held.caller ?? undefined;
+  const noting = toolNoting(carnet, runtime, tool, session, held.args, caller);
   try {
-    const out = tool.run(carnet, session, held.args, undefined, runtime, held.caller ?? undefined);
-    let text = out.later ? await out.later : out.text;
+    let out: ToolOutput;
+    try {
+      out = tool.run(carnet, session, held.args, undefined, runtime, caller);
+    } catch (error) {
+      return noting.refused(error);
+    }
+    noting.ran(out);
+    let text = out.later ? await out.later.catch(noting.refused) : out.text;
+    await noting.settled(out);
     if (out.pending) {
       const answer = await out.pending;
       text = answer.text;
       answer.answered?.();
     }
-    if (out.effects?.length) await applyEffects(runtime, out.effects);
+    if (out.effects?.length) {
+      try {
+        await applyEffects(runtime, out.effects, noting.interrupted);
+      } catch (error) {
+        noting.failed((error as Error).message);
+        throw error;
+      }
+    }
     settle(carnet, session, held, heldOutcome(held.act, held.subjects, 'run'));
     tellOwner(carnet, session, held, heldOutcome(held.act, held.subjects, 'run', text));
     return text;

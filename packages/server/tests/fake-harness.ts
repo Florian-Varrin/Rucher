@@ -211,7 +211,9 @@ export class FakeRunner implements Runner {
         status: 'started',
       });
       try {
-        const result = await (await this.connect()).callTool({ name, arguments: args });
+        const result = await (
+          await this.connect()
+        ).callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': id } });
         const text = (result.content as { type: string; text?: string }[])
           .map((block) => block.text ?? '')
           .join('');

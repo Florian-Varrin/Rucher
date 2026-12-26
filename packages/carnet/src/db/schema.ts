@@ -1422,6 +1422,10 @@ CREATE TABLE room_queue (
 );
 `,
   V56_ORCHESTRATOR,
+  // A gesture on agents, told as its own line of a thread: the other lines leave it null.
+  `
+ALTER TABLE agent_lines ADD COLUMN gesture TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

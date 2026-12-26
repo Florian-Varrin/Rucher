@@ -5,6 +5,7 @@ import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server
 import {
   type AgentRuntime,
   applyEffects,
+  toolNoting,
   gateTool,
   gestureFailure,
   type Carnet,
@@ -20,10 +21,17 @@ import {
   type SessionResolver,
   type SessionResolverOptions,
 } from '@rucher/core';
-import { toolsFor } from '@rucher/core';
+import { type ToolOutput, toolsFor } from '@rucher/core';
 
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
+
+// Under which a harness names the tool call it sends.
+const CALL_KEYS = ['claudecode/toolUseId'];
+
+function callOf(meta: Record<string, unknown> | undefined): string | undefined {
+  return CALL_KEYS.map((key) => meta?.[key]).find((id): id is string => typeof id === 'string');
+}
 
 const GESTURES: ReadonlySet<string> = new Set(['interrupt', 'compact', 'pass-on']);
 
@@ -148,8 +156,24 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             options.afterTool?.(carnet, sessionId);
             return { content: [{ type: 'text', text: held.waits }] };
           }
-          const out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
-          let text = out.later ? await out.later : out.text;
+          const noting = toolNoting(
+            carnet,
+            options.runtime,
+            tool,
+            sessionId,
+            args,
+            caller,
+            callOf(context.mcpReq._meta),
+          );
+          let out: ToolOutput;
+          try {
+            out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
+          } catch (error) {
+            return noting.refused(error);
+          }
+          noting.ran(out);
+          let text = out.later ? await out.later.catch(noting.refused) : out.text;
+          await noting.settled(out);
           if (write) options.afterTool?.(carnet, sessionId);
           if (out.pending) {
             const answer = await out.pending;
@@ -159,9 +183,10 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           if (out.effects?.length && options.runtime) {
             // The write is done: an error here would tell the model it was not.
             try {
-              await applyEffects(options.runtime, out.effects);
+              await applyEffects(options.runtime, out.effects, noting.interrupted);
             } catch (error) {
               const { message } = error as Error;
+              noting.failed(message);
               // These save nothing: their answer is the failure alone.
               if (out.effects.every(({ type }) => GESTURES.has(type))) {
                 text = gestureFailure(message);

@@ -430,6 +430,20 @@ async function stoppedWithoutAWake(s: Booted) {
   expect(s.lead().stop_cause).toBe('stopped by hand');
 }
 
+test('a stop after a resume leaves the line of the resume as it was', async () => {
+  const s = await boot();
+  await s.led();
+  await stopIt(s);
+  await resumeIt(s);
+  await stopIt(s);
+  const { actions } = await s.client().request('chat.history', { session: s.id });
+  expect(actions!.slice(-3).map(({ text, failed }) => [text, failed])).toEqual([
+    ['You stopped', undefined],
+    ['You resumed', undefined],
+    ['You stopped', undefined],
+  ]);
+}, 45_000);
+
 test('stopping everything stops the orchestrator at rest, and wakes nobody', async () => {
   const s = await boot();
   await atWork(s);
@@ -448,6 +462,19 @@ test('what it stops itself is not told back to it', async () => {
   const s = await boot();
   await atWork(s);
   expect(await s.call('agent_interrupt', { name: 'alpha' })).toContain('alpha');
+  const line = {
+    text: 'Orchestrator stopped',
+    agents: [{ name: 'alpha', known: true }],
+    lead: s.lead().name,
+    calls: [expect.any(String)],
+  };
+  for (const agent of [undefined, s.lead().name]) {
+    const read = await s.client().request('chat.history', {
+      session: s.id,
+      ...(agent ? { agent } : {}),
+    });
+    expect(read.actions?.at(-1)).toMatchObject(line);
+  }
   await quiet();
   expect(s.wakes()).toEqual([]);
 }, 45_000);

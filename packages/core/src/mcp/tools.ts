@@ -16,7 +16,7 @@ import {
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { archiveSession } from '../actions/sessions.ts';
-import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
+import { PROMOTE_KIND_REQUIRED, type AgentAction } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
 import { LOGGABLE_EVENT_TYPES } from '@rucher/carnet';
 import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
@@ -77,11 +77,30 @@ export interface ToolOutput {
   effects?: readonly AgentEffect[] | undefined;
   // The answer, when it is only known once the server has acted.
   later?: Promise<string> | undefined;
+  // The agents its action line names, when the arguments do not say.
+  acted?: readonly string[] | undefined;
+  // Told once the server has acted, when the outcome is only known then.
+  notes?: Promise<readonly Outcome[]> | undefined;
   // Replaces the text once it settles; `answered` is called when the caller still waits for it.
   pending?: Promise<PendingAnswer> | undefined;
 }
 
 export type ToolAccess = 'read' | 'write';
+
+export interface Outcome {
+  agents: readonly string[];
+  reason?: string | undefined;
+  failed?: boolean | undefined;
+}
+
+// What a tool's call does to agents, told as a line of the caller's thread.
+export interface ToolGesture {
+  action: AgentAction;
+  // The agents a refused call asked for; undefined when a refusal has no line.
+  asked: (args: Record<string, unknown>) => readonly string[] | undefined;
+  // Told from what each of its interrupts did, not from what was asked.
+  perInterrupt?: true;
+}
 
 export const INTERACTIVE_ONLY: readonly Mode[] = ['interactive'];
 export const SERVER_ONLY: readonly Mode[] = ['server'];
@@ -102,6 +121,7 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   modes?: readonly Mode[];
   // A tool of a domain the generic base does not know (rule 9).
   domain?: 'code' | undefined;
+  gesture?: ToolGesture;
   // Its answer shows the named agent's resources: its live runner is read first.
   readsResources?: true;
   act: ToolWording;
@@ -131,6 +151,35 @@ function defineTool<Schema extends z.ZodObject>(
 ): ToolDefinition<Schema> {
   return definition;
 }
+
+/** What came of each agent asked to resume, one that waits for room included. */
+export function resumeOutcomes(
+  agents: readonly {
+    agent: string;
+    started: boolean;
+    reason?: string | undefined;
+    waiting?: boolean | undefined;
+  }[],
+): Outcome[] {
+  return agents.map(({ agent, started, reason, waiting }) => ({
+    agents: [agent],
+    ...(started ? {} : { reason }),
+    ...(started || waiting ? {} : { failed: true }),
+  }));
+}
+
+// Marked as stopped, or cut by a stop and still not at work: a message puts it back to it.
+function wasStopped(carnet: Carnet, agent: Agent, runtime: AgentRuntime | undefined): boolean {
+  if (agent.stopped) return true;
+  if (agent.status !== 'running' || (runtime?.inTurn?.(agent.id) ?? false)) return false;
+  const last = carnet.agentLines
+    .gestures(agent.session)
+    .findLast((gesture) => gesture.agent === agent.name && !gesture.failed);
+  return last?.action === 'stop';
+}
+
+const namedAgent = (args: Record<string, unknown>) =>
+  typeof args.name === 'string' ? [args.name] : [];
 
 const session = z.string().optional().describe('Other session: name or id prefix');
 
@@ -279,6 +328,7 @@ const preset = z.string().min(1).optional().describe("A preset's name, in place 
 
 const agentCreate = defineTool({
   name: 'agent_create',
+  gesture: { action: 'start', asked: namedAgent },
   act: counted(on('launched', 'launching', 'an agent', 'launched {n} agents')),
   access: 'write',
   caller: 'main',
@@ -421,6 +471,7 @@ const launchPropose = defineTool({
 
 const agentModify = defineTool({
   name: 'agent_modify',
+  gesture: { action: 'resume', asked: () => undefined },
   act: on('messaged', 'messaging', 'an agent', 'sent {n} messages to agents'),
   access: 'write',
   caller: 'main',
@@ -431,9 +482,15 @@ const agentModify = defineTool({
     name: agentName,
     text: z.string().min(1).describe('As the agent should read it'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const before = carnet.agents.get(sessionId, args.name);
+    const resumes = !!before && wasStopped(carnet, before, runtime);
     const { agent, effects } = carnet.agents.modify(sessionId, args.name, args.text);
-    return { text: `${EMOJI.running} ${agent.name} back to work with the changes`, effects };
+    return {
+      text: `${EMOJI.running} ${agent.name} back to work with the changes`,
+      effects,
+      acted: resumes ? [agent.name] : [],
+    };
   },
 });
 
@@ -833,6 +890,7 @@ function promoteOutput(
   return {
     text: promoteResultText({ ...result, server: runsAgents(carnet, sessionId) }),
     effects: result.effects,
+    acted: [result.agent.name],
   };
 }
 
@@ -850,6 +908,7 @@ const agentPromote = defineTool({
 
 const agentPromoteServer = defineTool({
   name: 'agent_promote',
+  gesture: { action: 'promote', asked: namedAgent },
   act: counted(on('promoted', 'promoting', 'an agent', 'promoted {n} agents')),
   access: 'write',
   caller: 'main',
@@ -1303,6 +1362,7 @@ const jobRename = defineTool({
 
 const agentInterrupt = defineTool({
   name: 'agent_interrupt',
+  gesture: { action: 'stop', asked: namedAgent, perInterrupt: true },
   act: askedToStop,
   access: 'write',
   caller: 'main',
@@ -1369,6 +1429,10 @@ const agentInterrupt = defineTool({
 
 const agentResume = defineTool({
   name: 'agent_resume',
+  gesture: {
+    action: 'resume',
+    asked: (args) => (Array.isArray(args.names) ? (args.names as string[]) : []),
+  },
   act: said('resumed agents', 'resuming agents', 'resumed agents {n} times'),
   access: 'write',
   caller: 'main',
@@ -1379,11 +1443,16 @@ const agentResume = defineTool({
     if (!runtime?.resume) {
       throw new RucherError('INVALID_STATUS', 'No server runs these agents');
     }
+    const resumed = runtime.resume(sessionId, args.names?.length ? args.names : undefined);
     return {
       text: '',
-      later: runtime
-        .resume(sessionId, args.names?.length ? args.names : undefined)
-        .then(resumedText),
+      acted: [],
+      later: resumed.then(resumedText),
+      // `later` tells a refusal.
+      notes: resumed.then(
+        ({ agents }) => resumeOutcomes(agents),
+        () => [],
+      ),
     };
   },
 });

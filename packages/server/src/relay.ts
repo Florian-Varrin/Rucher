@@ -1,5 +1,6 @@
 import type { AgentFeed, Change, CarnetStore, FeedOutput, Turn } from '@rucher/core';
 import type { EventName, EventPayload } from '@rucher/protocol';
+import { actionLines } from './action-lines.ts';
 import { jobLines } from './job-lines.ts';
 
 export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
@@ -9,6 +10,7 @@ export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) =
 export class Relay {
   private seq: number;
   private readonly turns = new Map<string, Turn | null>();
+  private readonly actions = new Map<string, string>();
 
   constructor(
     private readonly store: CarnetStore,
@@ -51,7 +53,28 @@ export class Relay {
       moved.push(...page);
     }
     this.tell(moved, notify);
+    this.tellActions(moved, notify);
     return this.seq;
+  }
+
+  // An agent that stops short corrects its action line with no gesture to tell it.
+  private tellActions(page: readonly Change[], notify: Notify): void {
+    const sessions = page.flatMap((change) =>
+      change.entity === 'agent' && change.session ? [change.session] : [],
+    );
+    // One session must stop neither the others nor the request that polls.
+    for (const session of new Set(sessions)) {
+      try {
+        const lines = actionLines(this.store.forSession(session), session);
+        if (lines.length === 0) continue;
+        const told = JSON.stringify(lines);
+        if (this.actions.get(session) === told) continue;
+        this.actions.set(session, told);
+        notify('actions.changed', { session, lines });
+      } catch (error) {
+        console.error(`action lines of ${session} not told: ${(error as Error).message}`);
+      }
+    }
   }
 
   // The agents' log and what the supervisor must be called to, as this batch moved them.
