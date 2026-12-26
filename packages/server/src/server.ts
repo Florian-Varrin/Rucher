@@ -150,6 +150,7 @@ import { SensorNotes } from './sensor-notes.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HISTORY_CHUNK = 50;
 // What the main's agent_resume waits for the starts, before it answers without them.
 const RESUME_ANSWER_MS = 45_000;
@@ -1110,7 +1111,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return {};
     },
     'chat.send': async (params: ChatSendParams, connection) => {
-      const messageId = params.messageId ?? randomUUID();
+      // Another version could not be sent again under an id that leads back to it.
+      const messageId =
+        params.messageId && UUID_V4.test(params.messageId) ? params.messageId : randomUUID();
       let lines: StoredReplyLine[] = [];
       let untell = () => {};
       const { target } = params;
@@ -1142,6 +1145,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.force': async (params: MethodParams<'chat.force'>) => ({
       state: await runners.force(params.session, params.messageId),
     }),
+    'chat.moment': async (params: MethodParams<'chat.moment'>) => {
+      const refused = await runners.moment(params.session, params.messageId, params.moment);
+      return refused === undefined ? {} : { refused };
+    },
     'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
       withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
     }),

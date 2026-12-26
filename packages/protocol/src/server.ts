@@ -221,6 +221,33 @@ export const ChatEditParamsSchema = z
 // False once the message no longer waits in the queue.
 export const ChatEditResultSchema = z.object({ edited: z.boolean() });
 
+// When a waiting message of the session is sent: once the turn ends, after the running call
+// without cutting it, or at once by cutting the turn.
+export const SendMomentSchema = z.enum(['turn', 'call', 'now']);
+export type SendMoment = z.infer<typeof SendMomentSchema>;
+export const ChatMomentParamsSchema = z.object({
+  session,
+  messageId: z.string().min(1),
+  moment: SendMomentSchema,
+});
+// Why the message keeps the moment it had, as a sentence; absent once it has the one asked.
+export const ChatMomentResultSchema = z.object({ refused: z.string().optional() });
+
+export const SendTimingSchema = z.object({
+  chosen: SendMomentSchema,
+  // The one a single gesture moves to; absent when no other is possible.
+  next: SendMomentSchema.optional(),
+  options: z.array(
+    z.object({
+      moment: SendMomentSchema,
+      label: z.string(),
+      // Why it cannot be chosen.
+      unavailable: z.string().optional(),
+    }),
+  ),
+});
+export type SendTiming = z.infer<typeof SendTimingSchema>;
+
 // Without a message, the first queued one.
 export const ChatForceParamsSchema = z.object({ session, messageId: z.string().min(1).optional() });
 export const ChatForceResultSchema = z.object({
@@ -288,6 +315,8 @@ export const QueuedMessageSchema = z.object({
   state: z.enum(['queued', 'forced']),
   // The line of a text the server sent on its own; such a message cannot be edited.
   label: z.string().optional(),
+  // The session's queue only.
+  timing: SendTimingSchema.optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 

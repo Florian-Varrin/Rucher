@@ -41,6 +41,7 @@ import { ConversationCache } from './conversation.ts';
 import { ModelCatalogue } from './models.ts';
 import { spawnReporting } from './spawn.ts';
 import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { wireUuid } from './wire-uuid.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -709,7 +710,9 @@ export class ClaudeCodeRunner implements Runner {
     }
   >();
   // Messages sent with an id, until the model reads them.
-  private readonly unread = new Set<string>();
+  // By the uuid Claude Code was given: the message's own id.
+  private readonly unread = new Map<string, string>();
+  private readonly takenBack = new Map<string, number>();
   private readonly translate = createTranslator();
   // The commands Claude Code ties to a terminal, as each turn's init message names them.
   private terminalCommands: ReadonlySet<string> = new Set();
@@ -855,8 +858,10 @@ export class ClaudeCodeRunner implements Runner {
         if (message.type === 'system' && message.subtype === 'init') {
           this.terminalCommands = new Set(message.terminal_slash_commands);
         }
-        for (const id of readIds(message)) {
-          if (!this.unread.delete(id)) continue;
+        for (const uuid of readIds(message)) {
+          const id = this.unread.get(uuid);
+          if (id === undefined) continue;
+          this.unread.delete(uuid);
           this.output.push({ type: 'activity', activity: 'working' });
           this.output.push({ type: 'delivered', id });
         }
@@ -914,23 +919,27 @@ export class ClaudeCodeRunner implements Runner {
   private push(input: RunnerInput, priority?: 'next'): Promise<void> {
     const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    if (input.id) this.unread.add(input.id);
+    const uuid = input.id && wireUuid(input.id, this.takenBack.get(input.id) ?? 0);
+    if (uuid) this.unread.set(uuid, input.id!);
     this.input.push({
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
-      ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(uuid ? { uuid: uuid as UUID } : {}),
       ...(priority ? { priority } : {}),
     });
     return Promise.resolve();
   }
 
   async withdraw(id: string): Promise<boolean> {
-    if (!this.unread.has(id)) return false;
+    const uuid = [...this.unread].find(([, held]) => held === id)?.[0];
+    if (uuid === undefined) return false;
     // The SDK has it without typing it.
     const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
-    if (!(await query.cancelAsyncMessage(id))) return false;
-    return this.unread.delete(id);
+    if (!(await query.cancelAsyncMessage(uuid))) return false;
+    if (!this.unread.delete(uuid)) return false;
+    this.takenBack.set(id, (this.takenBack.get(id) ?? 0) + 1);
+    return true;
   }
 
   async interrupt(): Promise<void> {

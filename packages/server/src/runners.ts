@@ -74,6 +74,8 @@ import {
   slashName,
   type MethodResult,
   type ModelInfo,
+  type SendMoment,
+  type SendTiming,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState, type Resumed } from './agent-runners.ts';
 import type { MachineMonitor } from '@rucher/system';
@@ -101,6 +103,7 @@ import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { timingOf } from './send-moment.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -240,6 +243,8 @@ export class Runners {
   private readonly agents: AgentRunners;
   private readonly outbox: Outbox;
   private readonly queue: SessionQueue;
+  // The last choice of a send moment being made, by session.
+  private readonly choosing = new Map<string, Promise<void>>();
   private readonly numbering: ImageNumbering;
   private readonly reconciling = new Map<string, Promise<void>>();
   // The last list each conversation's harness gave, for one whose runner has stopped.
@@ -269,8 +274,10 @@ export class Runners {
     this.outbox = new Outbox(options.emit, ({ session, agent }, id) =>
       this.numbering.forget(conversationKey(session, agent), id),
     );
-    this.queue = new SessionQueue(options.emit, (session, id) =>
-      this.numbering.forget(conversationKey(session), id),
+    this.queue = new SessionQueue(
+      options.emit,
+      (session, id) => this.numbering.forget(conversationKey(session), id),
+      (carnet, row) => this.timing(carnet, row),
     );
     this.wakes = new SessionWakes(options.wakeDelayMs ?? WAKE_DELAY_MS, (key) => {
       const lead = Leaders.keyed(key);
@@ -954,13 +961,16 @@ export class Runners {
           case 'permission-cancelled':
             this.permissions.cancel(event.id);
             break;
-          case 'activity':
+          case 'activity': {
+            const woken = live.activity === 'idle';
             live.activity = event.activity;
+            if (woken) this.queue.announceAll(carnet, session, live.sending);
             this.outdate(live);
             if (event.activity === 'working') carnet.turn.start(session);
             else carnet.turn.wait(session);
             this.options.changed();
             break;
+          }
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
@@ -1024,6 +1034,7 @@ export class Runners {
             if (live.sending === event.id) delete live.sending;
             if (this.queue.waiting(carnet, session, event.id)) this.readRow(carnet, live, event.id);
             else this.outbox.read({ session }, event.id);
+            this.readAhead(carnet, live, event.id);
             break;
         }
       }
@@ -1093,6 +1104,7 @@ export class Runners {
 
   private hold(live: Live): void {
     live.queue.held = true;
+    live.queue.now = undefined;
     live.queue.released = undefined;
   }
 
@@ -1104,7 +1116,9 @@ export class Runners {
 
   private working(carnet: Carnet, live: Live): void {
     this.outdate(live);
+    const woken = live.activity === 'idle';
     live.activity = 'working';
+    if (woken) this.queue.announceAll(carnet, live.session, live.sending);
     live.conversed = true;
     carnet.turn.start(live.session);
     this.options.changed();
@@ -1115,10 +1129,13 @@ export class Runners {
     return slashName(text) === null ? this.takeContext(session, 'message') : undefined;
   }
 
-  // Sends the first queued message as the next turn; false when none waits.
-  private dispatch(carnet: Carnet, live: Live): boolean {
+  // Sends a queued message as the next turn, the first one unless told; false when none waits.
+  private dispatch(
+    carnet: Carnet,
+    live: Live,
+    row = this.queue.head(carnet, live.session),
+  ): boolean {
     if (live.sending) return true;
-    const row = this.queue.head(carnet, live.session);
     if (!row) return false;
     live.goesOn = false;
     live.sending = row.id;
@@ -1142,7 +1159,7 @@ export class Runners {
         // Its lines ride on the next message: sent again, it would only repeat them.
         if (isEndsWake(row.text)) this.queue.remove(carnet, row, 'failed');
         if (this.live.get(live.session) !== live) return;
-        live.queue.held = true;
+        this.hold(live);
         this.endTurn(carnet, live, true);
       });
     return true;
@@ -1156,10 +1173,16 @@ export class Runners {
     return !!live.runner.steer && (steer === 'full' || (steer === 'text' && !row.images));
   }
 
-  // Adds a queued message to the running turn, or leaves it first in the queue.
-  private async steer(carnet: Carnet, live: Live, row: QueuedRow): Promise<SendState> {
+  // Adds a queued message to the running turn, or puts it back to wait.
+  private async steer(
+    carnet: Carnet,
+    live: Live,
+    row: QueuedRow,
+    keepPlace = false,
+  ): Promise<SendState> {
     const requeue = (): SendState => {
-      carnet.queue.requeueFirst(row.id);
+      if (keepPlace) carnet.queue.move(row.id, 'queued');
+      else carnet.queue.requeueFirst(row.id);
       this.queue.announce(carnet, row.id);
       return 'queued';
     };
@@ -1215,6 +1238,7 @@ export class Runners {
     live.activity = 'idle';
     if (failed) carnet.turn.fail(live.session);
     else carnet.turn.end(live.session);
+    this.queue.announceAll(carnet, live.session);
     this.options.changed();
     this.agents.mainIdle(live.session);
     if (!failed) void this.wakeForEnds(live.session);
@@ -1609,20 +1633,171 @@ export class Runners {
     if (row.state === 'forced') {
       if (live.goesOn) return 'forced';
       if (idle) return 'none';
-      await live.runner.interrupt();
-      return 'interrupted';
-    }
-    if (idle) {
+    } else if (idle) {
       carnet.queue.requeueFirst(row.id);
       return this.dispatch(carnet, live) ? 'forced' : 'none';
+    } else if (this.canSteer(live, row)) {
+      return (await this.steer(carnet, live, row)) === 'queued' ? 'none' : 'forced';
     }
-    if (!this.canSteer(live, row)) {
+    return (await this.sendNow(carnet, live, row)) === undefined ? 'interrupted' : 'none';
+  }
+
+  /**
+   * Changes when one waiting message is sent; the sentence says why it kept its moment. Choices on
+   * a session are made one at a time.
+   */
+  moment(reference: string, messageId: string, moment: SendMoment): Promise<string | undefined> {
+    const { carnet, session } = this.resolve(reference);
+    const chosen = (this.choosing.get(session.id) ?? Promise.resolve()).then(() =>
+      this.choose(carnet, session, messageId, moment),
+    );
+    const settled = chosen.then(
+      () => {},
+      () => {},
+    );
+    this.choosing.set(session.id, settled);
+    void settled.then(() => {
+      if (this.choosing.get(session.id) === settled) this.choosing.delete(session.id);
+    });
+    return chosen;
+  }
+
+  private async choose(
+    carnet: Carnet,
+    session: Session,
+    id: string,
+    moment: SendMoment,
+  ): Promise<string | undefined> {
+    const gone = () =>
+      carnet.queue.get(id)?.state === 'read'
+        ? 'The model has already read this message'
+        : 'That message no longer waits in the queue';
+    if (!this.queue.waiting(carnet, session.id, id)) return gone();
+    if (moment === 'now' && !this.live.has(session.id)) this.resume(session.id);
+    const live = this.live.get(session.id);
+    if (live) refuseClosing(live, session);
+    await (live ? live.reconciled : this.reconcile(carnet, session));
+    const row = this.queue.waiting(carnet, session.id, id);
+    if (!row) return gone();
+    const { chosen, options } = this.timing(carnet, row);
+    const unavailable = options.find((option) => option.moment === moment)?.unavailable;
+    if (unavailable || chosen === moment) return unavailable;
+    // Without a runner, `call` is unavailable and a message always waits for its turn.
+    if (!live) return undefined;
+    if (moment === 'now') return this.sendNow(carnet, live, row);
+    if (moment === 'call') {
+      if ((await this.steer(carnet, live, row, true)) === 'queued') {
+        return 'This harness did not take it into the running turn';
+      }
+    } else {
+      if (!(await this.takeBack(carnet, live, row.id))) {
+        return 'Too late: the model has already read this message';
+      }
+      if (live.goesOn && this.queue.forced(carnet, session.id).length === 0) {
+        await this.afterTurn(carnet, live, 'done');
+      }
+    }
+    return undefined;
+  }
+
+  // The message alone goes out: the turn stops, and whatever was slipped into it waits again.
+  // Returns why it keeps the moment it had.
+  private async sendNow(carnet: Carnet, live: Live, row: QueuedRow): Promise<string | undefined> {
+    if (this.queue.dropStale(carnet, row)) return 'That message no longer waits in the queue';
+    live.queue.held = false;
+    if (live.activity === 'idle') {
       carnet.queue.requeueFirst(row.id);
-      this.queue.announce(carnet, row.id);
-      await live.runner.interrupt();
-      return 'interrupted';
+      this.dispatch(carnet, live, this.queue.waiting(carnet, live.session, row.id));
+      return undefined;
     }
-    return (await this.steer(carnet, live, row)) === 'queued' ? 'none' : 'forced';
+    live.queue.now = row.id;
+    live.queue.owed = false;
+    // Taken back to be sent afresh: the harness may already be opening the next turn with it, and
+    // the interrupt would cut that turn.
+    if (row.state === 'forced' && !(await this.takeBack(carnet, live, row.id))) {
+      this.dropNow(carnet, live);
+      return 'Too late: the model has already read this message';
+    }
+    // First, so that a turn ending meanwhile sends this one.
+    carnet.queue.requeueFirst(row.id);
+    this.queue.announce(carnet, row.id);
+    const tried = new Set([row.id]);
+    let held = false;
+    for (;;) {
+      const other = this.queue.forced(carnet, live.session).find((each) => !tried.has(each.id));
+      if (!other) break;
+      tried.add(other.id);
+      if (!(await this.takeBack(carnet, live, other.id))) held = true;
+    }
+    // Gone out already, or a Stop or a close came first.
+    if (!this.queue.waiting(carnet, live.session, row.id) || live.sending === row.id) return;
+    if (live.queue.held || this.live.get(live.session) !== live) return;
+    // The harness keeps one and may open a turn with it: that one is cut once it is read.
+    if (held && this.queue.forced(carnet, live.session).length > 0) {
+      live.queue.owed = true;
+      return undefined;
+    }
+    // No turn runs, and the harness holds nothing to open one with.
+    if (live.goesOn) this.goOn(carnet, live);
+    else if ((live.activity as Live['activity']) !== 'idle') await this.cutTurn(carnet, live);
+    return undefined;
+  }
+
+  private async cutTurn(carnet: Carnet, live: Live): Promise<void> {
+    try {
+      await live.runner.interrupt();
+    } catch (error) {
+      this.dropNow(carnet, live);
+      throw error;
+    }
+  }
+
+  private dropNow(carnet: Carnet, live: Live): void {
+    const { now } = live.queue;
+    live.queue.now = undefined;
+    live.queue.owed = false;
+    if (now !== undefined) this.queue.announce(carnet, now);
+  }
+
+  // Another message is read while one waits to be sent now: its turn is the one to cut, else Now
+  // can be chosen again.
+  private readAhead(carnet: Carnet, live: Live, read: string): void {
+    const { now, owed } = live.queue;
+    if (now === undefined || now === read || live.sending === now) return;
+    if (!this.queue.waiting(carnet, live.session, now)) return;
+    if (!owed) return this.dropNow(carnet, live);
+    if (this.queue.forced(carnet, live.session).length > 0) return;
+    live.queue.owed = false;
+    void this.cutTurn(carnet, live).catch((error: unknown) => {
+      this.options.log(`session ${live.session} turn not cut: ${(error as Error).message}`);
+    });
+  }
+
+  // False once the model has read it, or is about to.
+  private async takeBack(carnet: Carnet, live: Live, id: string): Promise<boolean> {
+    try {
+      if (!(await live.runner.withdraw?.(id))) return false;
+    } catch (error) {
+      this.options.log(`session ${live.session} message kept: ${(error as Error).message}`);
+      return false;
+    }
+    if (!carnet.queue.move(id, 'queued')) return false;
+    this.queue.restoreContext(carnet, live.session, live.queue, id);
+    this.queue.announce(carnet, id);
+    return true;
+  }
+
+  private timing(carnet: Carnet, row: QueuedRow): SendTiming {
+    const live = this.live.get(row.session);
+    const { steer } = this.options.harness.capabilities;
+    return timingOf(row, {
+      open: !!live,
+      running: !!live && live.activity !== 'idle',
+      steer: live && !live.runner.steer ? 'none' : steer,
+      withdraws: !live || !!live.runner.withdraw,
+      forced: this.queue.forced(carnet, row.session).map((each) => each.id),
+      now: live?.queue.now,
+    });
   }
 
   /** The agents a message to all reaches besides the main. */

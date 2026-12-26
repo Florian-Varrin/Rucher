@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace } from '@rucher/core';
-import type { Client, MethodParams, RunnerInput } from '@rucher/protocol';
+import { createWorkspace, openCarnet } from '@rucher/core';
+import type { Client, MethodParams, RunnerInput, SendMoment } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
@@ -159,9 +159,9 @@ test('forcing a forced message interrupts, and it opens the next turn alone', as
     state: 'interrupted',
   });
   expect(await activity()).not.toBe('idle');
-  expect(sent()).toEqual(['ask go', 'now']);
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now']));
   await runner.read('prompt');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now', 'later']));
   expect(events.filter((event) => event === 'user now')).toHaveLength(1);
 });
 
@@ -366,15 +366,13 @@ test.each(['failed turn', 'Stop'])(
 );
 
 test('a second force that comes just after the read leaves the queue going', async () => {
-  const { client, send, sent, runner } = await working(await serve());
+  const { client, send, sent, runner, done } = await working(await serve());
   const messageId = randomUUID();
   await send('now', { messageId, mode: 'steer' });
   await send('later');
-  runner.interrupt = async () => {
-    await runner.read('mid-turn');
-    runner.report({ type: 'turn-end', reason: 'interrupted' });
-  };
+  await runner.read('mid-turn');
   await client.request('chat.force', { session: SESSION, messageId });
+  done();
   await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']));
 });
 
@@ -526,4 +524,315 @@ test('the numbers go on after a restart, from the record and from the queue', as
   const { sessions } = await served.client.request('session.list', {});
   served.harness.recordedImages = { [sessions[0]!.id]: 8 };
   expect((await served.client.request('chat.history', { session: SESSION })).nextImage).toBe(9);
+});
+
+async function choosing(served: Awaited<ReturnType<typeof working>>) {
+  const add = async (text: string, extra: Extra = {}) => {
+    const messageId = randomUUID();
+    await served.send(text, { messageId, ...extra });
+    return messageId;
+  };
+  const choose = (messageId: string, moment: SendMoment) =>
+    served.client.request('chat.moment', { session: SESSION, messageId, moment });
+  const timing = async (messageId: string) => {
+    const { queued } = await served.client.request('chat.history', { session: SESSION });
+    const found = queued!.find((item) => item.messageId === messageId)!.timing!;
+    return {
+      chosen: found.chosen,
+      next: found.next,
+      greyed: Object.fromEntries(
+        found.options.flatMap((option) =>
+          option.unavailable ? [[option.moment, option.unavailable]] : [],
+        ),
+      ),
+    };
+  };
+  return { ...served, add, choose, timing };
+}
+
+test('a waiting message moves between after the turn and after the call, keeping its place', async () => {
+  const { add, choose, timing, waiting, runner, sent } = await choosing(
+    await working(await serve()),
+  );
+  await add('first');
+  const second = await add('second');
+  await add('third');
+  expect(await timing(second)).toEqual({ chosen: 'turn', next: 'call', greyed: {} });
+
+  expect(await choose(second, 'call')).toEqual({});
+  expect(await timing(second)).toEqual({ chosen: 'call', next: 'now', greyed: {} });
+  expect(await waiting()).toEqual(['queued first', 'forced second', 'queued third']);
+  // Again: the same choice does nothing.
+  expect(await choose(second, 'call')).toEqual({});
+  expect(sent()).toEqual(['ask go', 'second']);
+
+  expect(await choose(second, 'turn')).toEqual({});
+  expect(runner.unread).toEqual([]);
+  expect(await waiting()).toEqual(['queued first', 'queued second', 'queued third']);
+});
+
+test('now cuts the turn at once and sends its own message alone, the others in order', async () => {
+  const { add, choose, waiting, runner, sent, events, activity } = await choosing(
+    await working(await serve()),
+  );
+  await add('first');
+  await add('slipped', { mode: 'steer' });
+  const last = await add('last');
+  expect(await choose(last, 'now')).toEqual({});
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last']));
+  expect(runner.unread.map((input) => input.text)).toEqual(['last']);
+  expect(await activity()).not.toBe('idle');
+  expect(await waiting()).toEqual(['queued first', 'queued slipped']);
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last', 'first']));
+  expect(events.filter((event) => event === 'user last')).toHaveLength(1);
+});
+
+test('a slipped message chosen now is taken back and opens the next turn, read once', async () => {
+  const { add, choose, timing, waiting, runner, sent, events } = await choosing(
+    await working(await serve()),
+  );
+  const slipped = await add('slipped', { mode: 'steer' });
+  const other = await add('other', { mode: 'steer' });
+  runner.interrupt = () => Promise.resolve();
+  expect(await choose(slipped, 'now')).toEqual({});
+  expect(await timing(slipped)).toMatchObject({ chosen: 'now' });
+  expect(await choose(slipped, 'turn')).toEqual({ refused: 'It is being sent now' });
+  expect(await waiting()).toEqual(['queued slipped', 'queued other']);
+  expect(await timing(other)).toMatchObject({ chosen: 'turn' });
+  expect(runner.unread).toEqual([]);
+  runner.report({ type: 'turn-end', reason: 'interrupted' });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped']));
+  await runner.read('prompt');
+  await vi.waitFor(() =>
+    expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped', 'other']),
+  );
+  expect(events.filter((event) => event === 'user slipped')).toHaveLength(1);
+});
+
+// The harness has opened the next turn with the message, the server not told of the end yet.
+test.each(['chat.moment', 'chat.force'] as const)(
+  '%s does not cut a turn the harness opened with that message',
+  async (method) => {
+    const { client, add, choose, runner, sent, done, events } = await choosing(
+      await working(await serve()),
+    );
+    const id = await add('slipped', { mode: 'steer' });
+    runner.unread.length = 0;
+    const interrupt = vi.spyOn(runner, 'interrupt');
+    if (method === 'chat.moment') {
+      expect(await choose(id, 'now')).toEqual({
+        refused: 'Too late: the model has already read this message',
+      });
+    } else {
+      expect(await client.request('chat.force', { session: SESSION, messageId: id })).toEqual({
+        state: 'none',
+      });
+    }
+    expect(interrupt).not.toHaveBeenCalled();
+    done();
+    runner.report({ type: 'delivered', id });
+    await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'));
+    expect(sent()).toEqual(['ask go', 'slipped']);
+  },
+);
+
+test('now waits for a turn the harness opens with another message, then cuts it', async () => {
+  const { add, choose, timing, runner, sent, done } = await choosing(await working(await serve()));
+  const slipped = await add('slipped', { mode: 'steer' });
+  const urgent = await add('urgent');
+  runner.withdraw = () => Promise.resolve(false);
+  const interrupt = vi.spyOn(runner, 'interrupt');
+  done();
+  expect(await choose(urgent, 'now')).toEqual({});
+  expect(interrupt).not.toHaveBeenCalled();
+  expect(await timing(urgent)).toMatchObject({ chosen: 'now' });
+  runner.unread.length = 0;
+  runner.report({ type: 'delivered', id: slipped });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']));
+  expect(interrupt).toHaveBeenCalledTimes(1);
+});
+
+test('a message slipped in while now takes the others back is taken back too', async () => {
+  const { add, choose, waiting, runner, sent } = await choosing(await working(await serve()));
+  await add('slipped', { mode: 'steer' });
+  const urgent = await add('urgent');
+  const gate = gateWithdraw(runner);
+  const now = choose(urgent, 'now');
+  await gate.asked();
+  await add('late', { mode: 'steer' });
+  gate.open();
+  expect(await now).toEqual({});
+  await vi.waitFor(() => expect(sent().at(-1)).toBe('urgent'));
+  expect(await waiting()).toEqual(['queued slipped', 'queued late']);
+});
+
+test('now can be chosen again once another message opened the turn', async () => {
+  const { add, choose, timing, runner } = await choosing(await working(await serve()));
+  const urgent = await add('urgent');
+  const other = await add('other');
+  runner.interrupt = () => Promise.resolve();
+  await choose(urgent, 'now');
+  runner.report({ type: 'delivered', id: other });
+  await vi.waitFor(async () => expect(await timing(urgent)).toMatchObject({ chosen: 'turn' }));
+});
+
+test('now drops a launch request whose proposal was dismissed', async () => {
+  const { client, choose, stopTurn, idle, sent, waiting, home } = await choosing(
+    await working(await serve()),
+  );
+  await client.request('launch.request', { session: SESSION, instruction: 'Plan the cache' });
+  const { queued } = await client.request('chat.history', { session: SESSION });
+  await stopTurn();
+  await idle();
+  const { runners } = await client.request('state.snapshot', {});
+  const carnet = openCarnet({ cwd: join(home.root, 'repos', 'shop-api'), env: home.env });
+  carnet.launchProposals.dismiss(runners[0]!.session, 1);
+  carnet.close();
+  expect(await choose(queued![0]!.messageId, 'now')).toEqual({
+    refused: 'That message no longer waits in the queue',
+  });
+  expect(sent()).toEqual(['ask go']);
+  expect(await waiting()).toEqual([]);
+});
+
+test('a client id that is not v4 is replaced by one of the server', async () => {
+  const { send } = await working(await serve());
+  const given = '00000000-0000-7000-8000-000000000001';
+  const result = await send('second', { messageId: given });
+  expect(result.messageId).not.toBe(given);
+});
+
+test('one of two slipped messages goes back alone', async () => {
+  const { add, choose, waiting, runner } = await choosing(await working(await serve()));
+  const one = await add('one', { mode: 'steer' });
+  await add('two', { mode: 'steer' });
+  expect(await choose(one, 'turn')).toEqual({});
+  expect(await waiting()).toEqual(['queued one', 'forced two']);
+  expect(runner.unread.map((input) => input.text)).toEqual(['two']);
+});
+
+test('going back is refused once the model has read the message', async () => {
+  const { add, choose, waiting, runner, sent, events } = await choosing(
+    await working(await serve()),
+  );
+  const id = await add('slipped', { mode: 'steer' });
+  // Read, the server not told yet: the harness can no longer give it back.
+  runner.withdraw = () => Promise.resolve(false);
+  expect(await choose(id, 'turn')).toEqual({
+    refused: 'Too late: the model has already read this message',
+  });
+  expect(await waiting()).toEqual(['forced slipped']);
+  await runner.read('mid-turn');
+  await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'));
+  expect(await choose(id, 'turn')).toEqual({ refused: 'The model has already read this message' });
+  expect(sent()).toEqual(['ask go', 'slipped']);
+});
+
+test('a message with images keeps them from one moment to the other', async () => {
+  const served = await pictured();
+  const { add, choose, done, sent, runner } = await choosing(served);
+  const id = await add('look', { images: served.images(2) });
+  await choose(id, 'call');
+  await choose(id, 'turn');
+  done();
+  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  expect(given(runner.sent.at(-1)!)).toEqual(['look', [1, 2]]);
+});
+
+test('two clients choosing at once are served one after the other', async () => {
+  const served = await choosing(await working(await serve()));
+  const { add, choose, waiting, runner, sent } = served;
+  const id = await add('slipped', { mode: 'steer' });
+  const gate = gateWithdraw(runner);
+  const back = choose(id, 'turn');
+  await gate.asked();
+  const again = choose(id, 'call');
+  gate.open();
+  expect(await Promise.all([back, again])).toEqual([{}, {}]);
+  expect(await waiting()).toEqual(['forced slipped']);
+  expect(runner.unread.map((input) => input.text)).toEqual(['slipped']);
+  expect(sent()).toEqual(['ask go', 'slipped', 'slipped']);
+});
+
+test('a turn that ends while now takes the others back is not cut again', async () => {
+  const { add, choose, runner, sent, done, waiting } = await choosing(await working(await serve()));
+  await add('slipped', { mode: 'steer' });
+  const urgent = await add('urgent');
+  const interrupt = vi.spyOn(runner, 'interrupt');
+  const gate = gateWithdraw(runner);
+  const now = choose(urgent, 'now');
+  await gate.asked();
+  done();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  gate.open();
+  expect(await now).toEqual({});
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']));
+  expect(interrupt).not.toHaveBeenCalled();
+  expect(await waiting()).toContain('queued slipped');
+});
+
+test('a harness that cannot take a message back says so', async () => {
+  const { add, choose, timing, runner } = await choosing(await working(await serve()));
+  Object.assign(runner, { withdraw: undefined });
+  const id = await add('slipped', { mode: 'steer' });
+  const other = await add('other');
+  const refused = 'This harness cannot take back a message it holds';
+  expect(await timing(id)).toEqual({
+    chosen: 'call',
+    next: undefined,
+    greyed: { turn: refused, now: refused },
+  });
+  expect(await choose(id, 'turn')).toEqual({ refused });
+  expect(await timing(other)).toMatchObject({
+    greyed: { now: 'This harness cannot take back the other message slipped into the turn' },
+  });
+});
+
+test('a harness that cannot add to a turn greys the middle moment', async () => {
+  const served = await serve();
+  served.harness.capabilities = { ...served.harness.capabilities, steer: 'none' };
+  const { add, timing, stopTurn, idle } = await choosing(await working(served));
+  const id = await add('next');
+  expect(await timing(id)).toEqual({
+    chosen: 'turn',
+    next: 'now',
+    greyed: { call: 'This harness cannot add a message to a running turn' },
+  });
+  await stopTurn();
+  await idle();
+  expect(await timing(id)).toMatchObject({ greyed: { call: 'No turn is running' } });
+});
+
+test('now sends a held message, the others staying behind it', async () => {
+  const { add, choose, stopTurn, idle, runner, sent, waiting } = await choosing(
+    await working(await serve()),
+  );
+  await add('first');
+  const second = await add('second');
+  await stopTurn();
+  await idle();
+  runner.holding = true;
+  expect(await choose(second, 'now')).toEqual({});
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']));
+  expect(await waiting()).toContain('queued first');
+});
+
+test('a message moved between the moments still says when it was sent', async () => {
+  const transcript: string[] = [];
+  const { add, choose, client, runner } = await choosing(
+    await working(await serve(home(), transcript)),
+  );
+  const id = await add('moved');
+  const history = () => client.request('chat.history', { session: SESSION });
+  const sent = (await history()).queued![0]!.at;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await choose(id, 'call');
+  await choose(id, 'turn');
+  await choose(id, 'call');
+  expect((await history()).queued![0]!.at).toBe(sent);
+  await runner.read('mid-turn');
+  transcript.push(id);
+  await vi.waitFor(async () => expect((await history()).queued).toEqual([]));
+  expect((await history()).messages).toMatchObject([{ id, sentAt: sent }]);
 });

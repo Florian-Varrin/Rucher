@@ -80,6 +80,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   },
   'chat.edit': { action: null, tool: null, reason: HUMAN },
   'chat.force': { action: null, tool: null, reason: HUMAN },
+  'chat.moment': { action: null, tool: null, reason: HUMAN },
   'chat.withdraw': { action: 'runners.withdraw', tool: null, reason: HUMAN },
   'chat.interrupt': { action: 'runners.interrupt', tool: 'agent_interrupt' },
   'chat.compact': { action: 'runners.compact', tool: 'agent_compact' },

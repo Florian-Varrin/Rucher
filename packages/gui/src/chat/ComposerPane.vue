@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
-import { parseChatInput } from '@rucher/protocol';
+import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
@@ -43,7 +43,7 @@ import {
 } from './images.ts';
 import { placeMarks, stripMarks, stripUnheld } from './marks.ts';
 import QueuedMessages from './QueuedMessages.vue';
-import { type Chat, type Check, type SendMode, threadKey } from './store.ts';
+import { type Chat, type Check, type SendMode, threadKey, type ThreadTarget } from './store.ts';
 import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
 
 const props = defineProps<{
@@ -585,18 +585,27 @@ function withdraw(id: string): void {
   if (target.value) void props.chat.withdraw(target.value, id);
 }
 
-// Into the running turn. Unset, the server takes the first one still queued.
-async function forceQueued(id: string | undefined): Promise<void> {
-  if (target.value && !offline()) await props.chat.force(target.value, id);
+async function choose(shown: ThreadTarget, id: string, moment: SendMoment): Promise<void> {
+  const refused = await props.chat.moment(shown, id, moment);
+  if (refused) routeNotice.value = refused;
 }
 
 // Leaves the field, an edit and the drafts as they are.
-function steerQueued(id: string): void {
-  void forceQueued(id);
-  composer.value?.focus();
+function chooseQueued(id: string, moment: SendMoment): void {
+  if (!target.value || offline()) return;
+  void choose(target.value, id, moment);
+  // Its row, and the button that had the focus, leave the list.
+  if (moment === 'now') composer.value?.focus();
 }
 
-// Ctrl+Enter: into the running turn, whatever it is pointed at.
+// To the moment the server names next; a server that names none only knows how to force.
+async function advance(shown: ThreadTarget, id: string): Promise<void> {
+  const timing = queued.value.find((each) => each.id === id)?.timing;
+  if (!timing) await props.chat.force(shown, id);
+  else if (timing.next) await choose(shown, id, timing.next);
+}
+
+// Ctrl+Enter: what is written goes into the running turn; a queued message changes moment.
 async function steer(): Promise<void> {
   const shown = target.value;
   if (!shown || offline()) return;
@@ -607,16 +616,15 @@ async function steer(): Promise<void> {
   }
   if (picked.value) {
     const { id, label } = picked.value;
-    pickedId.value = undefined;
-    if (ownQueue.value && label === undefined) await props.chat.force(shown, id);
+    if (ownQueue.value && label === undefined) await advance(shown, id);
   } else if (editing.value) {
     const id = await save();
-    if (id) await props.chat.force(shown, id);
+    if (id) await advance(shown, id);
   } else if (!empty.value) {
     await send('steer');
   } else if (ownQueue.value && queued.value.length > 0) {
-    // One already on its way goes first: forcing it again interrupts the turn.
-    await forceQueued(queued.value.find((each) => each.state === 'forced')?.id);
+    const first = queued.value.find((each) => each.state === 'forced') ?? queued.value[0]!;
+    await advance(shown, first.id);
   }
 }
 
@@ -929,7 +937,7 @@ const addressee = computed(() => {
     :picked="picked?.id"
     :editing="editing?.id"
     @withdraw="withdraw"
-    @steer="steerQueued"
+    @choose="chooseQueued"
   />
   <button
     v-if="canWrite && draftList.length > 0"

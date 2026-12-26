@@ -6,7 +6,7 @@ import {
   type QueuedMessage as Row,
   type QueuedMessageKind,
 } from '@rucher/core';
-import { type QueuedMessage, type RunnerInput, slashName } from '@rucher/protocol';
+import { type QueuedMessage, type RunnerInput, type SendTiming, slashName } from '@rucher/protocol';
 import { imageCount, shownText } from './outbox.ts';
 import type { Emit } from './runner-events.ts';
 
@@ -16,6 +16,10 @@ export interface QueueState {
   held: boolean;
   // The message that released the queue: it stays ahead of those taken back afterwards.
   released?: string | undefined;
+  // The message being sent at once, until it is read.
+  now?: string | undefined;
+  // Its turn is still to be cut, once the one the harness holds is read.
+  owed?: boolean | undefined;
   // The context sent with a forced message, given back when the message is never read.
   contexts: Map<string, MainContextDelivery>;
 }
@@ -48,11 +52,12 @@ function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedM
 export class SessionQueue {
   constructor(
     private readonly emit: Emit,
-    private readonly unsent: (session: string, messageId: string) => void = () => {},
+    private readonly unsent: (session: string, messageId: string) => void,
+    private readonly timing: (carnet: Carnet, row: Row) => SendTiming,
   ) {}
 
   views(carnet: Carnet, session: string): QueuedMessage[] {
-    return wakeLast(carnet.queue.list(session)).map(view);
+    return wakeLast(carnet.queue.list(session)).map((row) => this.view(carnet, row));
   }
 
   forced(carnet: Carnet, session: string): Row[] {
@@ -85,7 +90,18 @@ export class SessionQueue {
 
   announce(carnet: Carnet, id: string): void {
     const row = carnet.queue.get(id);
-    if (row) this.emit('chat.queued', { session: row.session, ...view(row) });
+    if (row) this.emit('chat.queued', { session: row.session, ...this.view(carnet, row) });
+  }
+
+  // What can be chosen for a message follows what the session does.
+  announceAll(carnet: Carnet, session: string, except?: string): void {
+    for (const row of carnet.queue.list(session)) {
+      if (row.id !== except) this.announce(carnet, row.id);
+    }
+  }
+
+  private view(carnet: Carnet, row: Row): QueuedMessage {
+    return { ...view(row), timing: this.timing(carnet, row) };
   }
 
   /**
@@ -136,18 +152,19 @@ export class SessionQueue {
     return true;
   }
 
-  /** The next message to send; a launch request whose proposal is gone is dropped. */
+  /** True when it was a launch request whose proposal is gone, and is now dropped. */
+  dropStale(carnet: Carnet, row: Row): boolean {
+    const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
+    const open = carnet.launchProposals.open(row.session);
+    if (proposal === undefined || open.some((each) => each.id === proposal)) return false;
+    this.remove(carnet, row, 'withdrawn');
+    return true;
+  }
+
+  /** The next message to send; a stale launch request is dropped. */
   head(carnet: Carnet, session: string): Row | undefined {
     for (const row of wakeLast(carnet.queue.list(session))) {
-      if (row.state !== 'queued') continue;
-      const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
-      if (
-        proposal === undefined ||
-        carnet.launchProposals.open(session).some((open) => open.id === proposal)
-      ) {
-        return row;
-      }
-      this.remove(carnet, row, 'withdrawn');
+      if (row.state === 'queued' && !this.dropStale(carnet, row)) return row;
     }
     return undefined;
   }

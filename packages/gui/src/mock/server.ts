@@ -16,6 +16,7 @@ import {
   success,
   type SpecFolderView,
   type Transport,
+  type SendTiming,
 } from '@rucher/protocol';
 import { numbersOf } from '../chat/marks.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
@@ -469,6 +470,8 @@ export function serveMock(
     images?: number;
     firstImage?: number;
     forced?: boolean;
+    now?: boolean;
+    at?: string;
   };
   // By conversation: the last image number given.
   const lastImages = new Map<string, number>();
@@ -493,11 +496,29 @@ export function serveMock(
     emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
   }
 
+  // Images do not join a running turn here, so that one moment shows as unavailable.
+  function timing(sent: Sent): SendTiming {
+    const chosen = sent.now ? 'now' : sent.forced ? 'call' : 'turn';
+    const reason = sent.images ? 'This harness cannot add images to a running turn' : undefined;
+    const call = chosen === 'turn' ? reason : undefined;
+    const next = chosen === 'call' || call ? 'now' : 'call';
+    return {
+      chosen,
+      next,
+      options: [
+        { moment: 'turn', label: 'After turn' },
+        { moment: 'call', label: 'After this call', ...(call ? { unavailable: call } : {}) },
+        { moment: 'now', label: 'Now' },
+      ],
+    };
+  }
+
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
-    const at = new Date().toISOString();
+    const at = (sent.at ??= new Date().toISOString());
     const { id: messageId, shown: text } = sent;
-    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent) });
+    const choice = from.agent ? {} : { timing: timing(sent) };
+    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent), ...choice });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -569,6 +590,31 @@ export function serveMock(
     sent.forced = true;
     announce({ session }, sent);
     return 'forced';
+  }
+
+  function moment(session: string, id: unknown, to: unknown): { refused?: string } {
+    const key = `${session}/`;
+    const waiting = unread.get(key) ?? [];
+    const sent = waiting.find((item) => item.id === id);
+    if (!sent) return { refused: 'That message no longer waits in the queue' };
+    const option = timing(sent).options.find((item) => item.moment === to)!;
+    if (option.unavailable) return { refused: option.unavailable };
+    if (to !== 'now') {
+      sent.forced = to === 'call';
+      announce({ session }, sent);
+      return {};
+    }
+    held.delete(key);
+    for (const other of waiting.filter((item) => item !== sent && item.forced)) {
+      other.forced = false;
+      announce({ session }, other);
+    }
+    sent.now = true;
+    announce({ session }, sent);
+    unread.set(key, [sent, ...waiting.filter((item) => item !== sent)]);
+    stopTurns();
+    dispatch(session, null);
+    return {};
   }
 
   function play(session: string, agent: string | null, text: string): void {
@@ -780,6 +826,8 @@ export function serveMock(
         announce({ session }, sent);
         return { edited: true };
       }
+      case 'chat.moment':
+        return moment(String(params.session), params.messageId, params.moment);
       case 'chat.force':
         return { state: force(String(params.session), params.messageId) };
       case 'chat.withdraw': {
@@ -814,6 +862,7 @@ export function serveMock(
           ...pictures(sent),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
+          ...(agent ? {} : { timing: timing(sent) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
         return { ...page, queued, nextImage };

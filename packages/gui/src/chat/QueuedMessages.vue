@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import type { SendMoment } from '@rucher/protocol';
+import { computed, ref, watch } from 'vue';
 import { imageUrl } from './images.ts';
 import type { QueuedMessage } from './thread.ts';
 
@@ -13,14 +14,15 @@ const props = defineProps<{
   picked?: string | undefined;
   editing?: string | undefined;
 }>();
-const emit = defineEmits<{ withdraw: [id: string]; steer: [id: string] }>();
+const emit = defineEmits<{ withdraw: [id: string]; choose: [id: string, moment: SendMoment] }>();
 
 // The server sends a queued message as soon as its turn ends, unless it holds the queue.
 const onHold = computed(() => props.session && (!props.running || props.held));
 // Only the session's queue goes out one message per turn.
 const first = computed(() => props.messages.find((message) => message.state === 'queued')?.id);
 function stateOf(message: QueuedMessage): string {
-  if (message.state === 'forced') return 'Sending after this tool';
+  if (message.timing?.chosen === 'now') return 'Sending now';
+  if (message.state === 'forced') return 'Sending after this call';
   if (!props.session || onHold.value) return 'Queued';
   return message.id === first.value ? 'Goes when this turn ends' : 'Goes after the one above';
 }
@@ -31,21 +33,34 @@ const announced = computed(() => {
   const state = stateOf(message).toLowerCase();
   return `${at + 1} of ${props.messages.length}, ${state}: ${message.label ?? message.text}`;
 });
-// The one Ctrl+Enter acts on from the field.
+// The one Ctrl+Enter acts on.
 const next = computed(() => {
-  if (!props.session || props.picked !== undefined) return undefined;
+  if (!props.session) return undefined;
+  if (props.picked !== undefined) return props.picked;
   return (props.messages.find((message) => message.state === 'forced') ?? props.messages[0])?.id;
 });
 const hint = computed(() => {
   const picked = props.messages.find((message) => message.id === props.picked);
   if (!picked) return null;
-  if (!props.session || picked.label !== undefined) {
-    return 'j k to move · Delete removes · Esc goes back';
-  }
-  return picked.state === 'forced'
-    ? 'j k to move · Ctrl+Enter interrupts the turn · Delete removes · Esc goes back'
-    : 'j k to move · Enter edits · Delete removes · Ctrl+Enter sends now · Esc goes back';
+  if (!props.session) return 'j k to move · Delete removes · Esc goes back';
+  const edits = picked.label === undefined && picked.state === 'queued' ? ' · Enter edits' : '';
+  return `j k to move${edits} · Delete removes · Ctrl+Enter changes when it is sent · Esc goes back`;
 });
+
+// A choice made from the field is heard, as no button has the focus then.
+const moved = ref('');
+watch(
+  () => props.messages.map(({ id, timing }) => [id, timing?.chosen] as const),
+  (now, before) => {
+    const chosen = new Map(before);
+    for (const [id, moment] of now) {
+      const message = props.messages.find((each) => each.id === id);
+      if (!message?.timing || !chosen.get(id) || chosen.get(id) === moment) continue;
+      const label = message.timing.options.find((option) => option.moment === moment)?.label;
+      moved.value = `${label}: ${message.label ?? message.text}`;
+    }
+  },
+);
 </script>
 
 <template>
@@ -74,19 +89,6 @@ const hint = computed(() => {
           :src="imageUrl(image)"
           alt="attached image"
         />
-        <!-- The second click of a double click would interrupt the turn. -->
-        <button
-          v-if="message.id === next && message.id !== editing"
-          type="button"
-          class="how"
-          data-testid="queued-steer"
-          :aria-label="`${message.state === 'forced' ? 'Interrupt the turn' : 'Send now'} (Ctrl+Enter)`"
-          :title="message.state === 'forced' ? 'Interrupt the turn' : 'Send now'"
-          @mousedown.prevent
-          @click="$event.detail > 1 || emit('steer', message.id)"
-        >
-          Ctrl+Enter
-        </button>
         <button
           type="button"
           class="remove"
@@ -97,10 +99,45 @@ const hint = computed(() => {
         >
           ×
         </button>
+        <div
+          v-if="message.timing && message.id !== editing"
+          class="when"
+          role="group"
+          :aria-label="`When to send: ${message.label ?? (message.text || 'image')}`"
+        >
+          <template v-for="option in message.timing.options" :key="option.moment">
+            <!-- A double click would reach the message that takes the place of one sent. -->
+            <button
+              type="button"
+              class="moment"
+              :data-testid="`queued-${option.moment}`"
+              :aria-pressed="option.moment === message.timing.chosen"
+              :aria-disabled="option.unavailable ? 'true' : undefined"
+              :aria-describedby="
+                option.unavailable ? `why-${message.id}-${option.moment}` : undefined
+              "
+              :title="option.unavailable"
+              @mousedown.prevent
+              @click="
+                $event.detail > 1 || option.unavailable || emit('choose', message.id, option.moment)
+              "
+            >
+              {{ option.label }}
+            </button>
+            <span
+              v-if="option.unavailable"
+              :id="`why-${message.id}-${option.moment}`"
+              class="why"
+              >{{ option.unavailable }}</span
+            >
+          </template>
+          <span v-if="message.id === next && message.timing.next" class="key">Ctrl+Enter</span>
+        </div>
       </li>
     </ul>
     <p class="sr" aria-live="polite" data-testid="queued-announced">{{ announced }}</p>
     <p class="note" aria-live="polite" data-testid="queued-hint">{{ hint }}</p>
+    <p class="sr" aria-live="polite" data-testid="queued-moved">{{ moved }}</p>
   </section>
 </template>
 
@@ -136,13 +173,15 @@ ul {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 10rem;
+  max-height: 14rem;
   overflow-y: auto;
 }
 li {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   flex: none;
+  row-gap: 6px;
   align-items: baseline;
   gap: 10px;
   padding: 8px 14px;
@@ -157,25 +196,69 @@ li.picked {
   white-space: nowrap;
 }
 .text {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
   max-height: 4.5em;
   overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.how {
-  padding: 0;
-  border: 0;
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  order: 2;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs);
+}
+.moment {
+  padding: 1px 8px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
   background: none;
   font-size: var(--fs);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
 }
-.how:hover {
+.moment:hover {
   color: var(--fg-strong);
-  text-decoration: underline;
+}
+.moment[aria-pressed='true'] {
+  border-color: var(--focus);
+  background: var(--selected);
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.moment[aria-disabled='true'] {
+  border-style: dashed;
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.why {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.moment[aria-disabled='true']:is(:hover, :focus-visible) + .why {
+  position: static;
+  order: 1;
+  flex-basis: 100%;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  color: var(--muted);
+}
+.key {
+  margin-left: 6px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 img {
   height: 32px;
@@ -198,19 +281,11 @@ li:hover .remove,
   opacity: 1;
   color: var(--fg-strong);
 }
-/* Room for the other button, so a near miss removes nothing. */
-li:has(.how) {
-  padding-right: 44px;
-}
-li:not(:has(.how)):is(:hover, :focus-within) {
+li:is(:hover, :focus-within) {
   padding-right: 36px;
 }
 /* Beside its state, a message would be left a few letters a line. */
 @container (max-width: 30rem) {
-  li {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
   .state {
     flex: 1;
     min-width: 0;
