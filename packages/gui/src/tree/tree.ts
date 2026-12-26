@@ -10,6 +10,7 @@ import type {
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 import { entriesOf } from '../desk/jobs.ts';
+import { computed, type ComputedRef, isReactive } from 'vue';
 
 export interface TreeSession {
   id: string;
@@ -45,12 +46,22 @@ function waitingList({ pending, entries }: Pick<SessionView, 'pending' | 'entrie
   return { pending, entries: entriesOf(pending, entries) };
 }
 
+type Listed = Pick<DeskState, 'snapshot' | 'sessions'> &
+  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>;
+
+const trees = new WeakMap<Listed, ComputedRef<TreeWorkspace[]>>();
+
+// Read by many parts at each change: built once for a state that says when it changes.
+export function treeOf(state: Listed): TreeWorkspace[] {
+  if (!isReactive(state)) return buildTree(state);
+  let tree = trees.get(state);
+  if (!tree) trees.set(state, (tree = computed(() => buildTree(state))));
+  return tree.value;
+}
+
 // The session list gives every open session, the status view their agents: the view leaves out a
 // session with no agent and no Main line.
-export function treeOf(
-  state: Pick<DeskState, 'snapshot' | 'sessions'> &
-    Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>,
-): TreeWorkspace[] {
+function buildTree(state: Listed): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {

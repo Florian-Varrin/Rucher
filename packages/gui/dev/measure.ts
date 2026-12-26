@@ -24,9 +24,11 @@ import { startRelay } from './relay.ts';
 
 // How smooth the production build stays while a reply streams, in headless Chromium: the time
 // between frames, from a key press to the frame after it, and from the last piece sent to it shown.
+// The switch cases time Ctrl+Tab between three open workspaces, to the frame after the key.
 // Starts its own server, relay and browser on a throwaway home, and stops them.
 //
 //   node dev/measure.ts [--runs 3] [--cases long,slow,reply,reply-slow,agents,busy]
+//   node dev/measure.ts --cases switch-50,switch-300,switch-900,switch-900-slow
 //
 // To compare builds, give each as `--dist name=folder` with the `--port` they were built for
 // (`VITE_RUCHER_WS=ws://127.0.0.1:<port>`): their runs alternate, so that both see the same machine.
@@ -37,6 +39,8 @@ import { startRelay } from './relay.ts';
 const PIECE = 16;
 const PIECE_MS = 20;
 const KEY_MS = 150;
+const SWITCHES = 12;
+const SWITCHED = ['shop', 'depot', 'till'];
 const END = 'END-OF-REPLY';
 
 interface Case {
@@ -47,6 +51,7 @@ interface Case {
   throttle?: number;
   sessions?: number;
   listed?: number;
+  switching?: boolean;
 }
 
 // A round is three rows: the message, the work and the answer.
@@ -57,6 +62,12 @@ const CASES: Record<string, Case> = {
   'reply-slow': { rounds: 2, chars: 40_000, throttle: 4 },
   agents: { rounds: 200, chars: 8000, agents: 3 },
   busy: { rounds: 200, chars: 8000, agents: 3, sessions: 100, listed: 40 },
+  'switch-50': { rounds: 17, chars: 0, switching: true },
+  'switch-300': { rounds: 100, chars: 0, switching: true },
+  'switch-900': { rounds: 300, chars: 0, switching: true },
+  'switch-50-slow': { rounds: 17, chars: 0, switching: true, throttle: 4 },
+  'switch-300-slow': { rounds: 100, chars: 0, switching: true, throttle: 4 },
+  'switch-900-slow': { rounds: 300, chars: 0, switching: true, throttle: 4 },
 };
 
 const { values } = parseArgs({
@@ -90,19 +101,26 @@ function markdown(chars: number): string {
 function history(rounds: number): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   const start = Date.now() - 3_600_000;
+  // Two threads sharing ids would have their rows patched instead of replaced.
+  const thread = randomUUID().slice(0, 8);
   for (let round = 0; round < rounds; round++) {
     const at = (step: number) => new Date(start + round * 1000 + step).toISOString();
     entries.push(
-      { id: `u${round}`, at: at(0), role: 'user', text: `Check the price of item ${round}.` },
       {
-        id: `t${round}`,
+        id: `u${thread}-${round}`,
+        at: at(0),
+        role: 'user',
+        text: `Check the price of item ${round}.`,
+      },
+      {
+        id: `t${thread}-${round}`,
         at: at(1),
         role: 'assistant',
         text: '',
         reasoning: 'The price is read through the cache.',
         reasoningMs: 2000,
         tools: ['Read', 'Grep', 'Bash'].map((name, index) => ({
-          id: `call-${round}-${index}`,
+          id: `call-${thread}-${round}-${index}`,
           name,
           line: `${name} src/cache-${round}.ts`,
           category: 'read',
@@ -111,7 +129,7 @@ function history(rounds: number): TranscriptEntry[] {
         })),
       },
       {
-        id: `a${round}`,
+        id: `a${thread}-${round}`,
         at: at(2),
         role: 'assistant',
         text: `Item ${round} is read from **\`cache\`** first.\n\n- the key holds the route\n- it lives 300 seconds`,
@@ -205,6 +223,7 @@ interface Page {
 }
 interface Browser {
   newContext(options: object): Promise<{
+    addInitScript(script: string): Promise<void>;
     newPage(): Promise<Page>;
     newCDPSession(page: Page): Promise<{ send(method: string, params: object): Promise<unknown> }>;
   }>;
@@ -214,7 +233,7 @@ interface Browser {
 const THREAD = `document.querySelector('[data-testid="thread"]')`;
 
 const WATCH = `(() => {
-  const m = (window.measure = { frames: [], keys: [], on: false, shownAt: 0 });
+  const m = (window.measure = { frames: [], keys: [], tabs: [], on: false, shownAt: 0 });
   let last = performance.now();
   const frame = (now) => {
     if (m.on) m.frames.push(now - last);
@@ -228,7 +247,8 @@ const WATCH = `(() => {
   requestAnimationFrame(frame);
   addEventListener('keydown', (event) => {
     if (!m.on) return;
-    requestAnimationFrame(() => setTimeout(() => m.keys.push(performance.now() - event.timeStamp)));
+    const into = event.key === 'Tab' ? m.tabs : m.keys;
+    requestAnimationFrame(() => setTimeout(() => into.push(performance.now() - event.timeStamp)));
   }, true);
 })()`;
 
@@ -268,12 +288,8 @@ interface Sample {
   fromBottom: number;
 }
 
-async function measure(
-  browser: Browser,
-  url: string,
-  relayPort: number,
-  wanted: Case,
-): Promise<Sample> {
+// A server on a throwaway home with those workspaces, the relay in front of it and a client.
+async function stand(relayPort: number, names: string[]) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-measure-'));
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -281,41 +297,131 @@ async function measure(
     HOME: root,
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
   };
-  const before = running.length;
   running.push(() => rmSync(root, { recursive: true, force: true }));
-  try {
-    const repo = join(root, 'repo');
+  const workspaces = names.map((name) => {
+    const repo = join(root, name);
     mkdirSync(repo);
     execFileSync('git', ['init', '-q', repo]);
-    const workspace = createWorkspace('shop', { repos: [repo], env });
-    const transcripts: Transcripts = new Map();
-    agentsMayWrite = new Promise<void>((resolve) => (startAgents = resolve));
-    const server = await startServer({
-      env,
-      version: '0.0.0-dev',
-      harness: () => scriptedHarness({ transcripts, stepMs: PIECE_MS, script }),
-      history: scriptedHistory(transcripts),
-      idleMinutes: 0,
+    return createWorkspace(name, { repos: [repo], env });
+  });
+  const transcripts: Transcripts = new Map();
+  agentsMayWrite = new Promise<void>((resolve) => (startAgents = resolve));
+  const server = await startServer({
+    env,
+    version: '0.0.0-dev',
+    harness: () => scriptedHarness({ transcripts, stepMs: PIECE_MS, script }),
+    history: scriptedHistory(transcripts),
+    idleMinutes: 0,
+  });
+  running.push(() => server.stop());
+  const relay = await startRelay(server.socketPath, relayPort);
+  running.push(async () => {
+    for (const ws of relay.wss.clients) ws.terminate();
+    relay.wss.close();
+    // Its sockets to the server close a moment later, and the server logs it.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui-measure' },
+  });
+  running.push(
+    () =>
+      new Promise<void>((resolve) => {
+        client.onClose(() => resolve());
+        client.close();
+      }),
+  );
+
+  const seeded = async (workspace: string, name: string, rounds: number) => {
+    const { session } = await client.request('session.create', {
+      workspace,
+      name,
+      kind: 'active',
     });
-    running.push(() => server.stop());
-    const relay = await startRelay(server.socketPath, relayPort);
-    running.push(async () => {
-      for (const ws of relay.wss.clients) ws.terminate();
-      relay.wss.close();
-      // Its sockets to the server close a moment later, and the server logs it.
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
-    const client = await connectOrSpawn({
-      socketPath: server.socketPath,
-      clientInfo: { name: 'gui-measure' },
-    });
-    running.push(
-      () =>
-        new Promise<void>((resolve) => {
-          client.onClose(() => resolve());
-          client.close();
-        }),
+    const say = (text: string) =>
+      client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+    await say(`seed ${rounds}`);
+    for (let attempt = 0; attempt < 600; attempt++) {
+      const { sessions } = await client.request('session.list', {});
+      if (sessions.find((each) => each.id === session.id)?.activity !== 'running') {
+        return { id: session.id, say };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('the session did not settle');
+  };
+  return { env, client, workspaces, seeded };
+}
+
+// Every earlier entry, then back to the end.
+async function loadAll(page: Page): Promise<void> {
+  await page.waitForFunction(`${THREAD}?.querySelector('.row') !== null`);
+  await page.waitForFunction(
+    `(() => {
+      const thread = ${THREAD};
+      if (!thread.querySelector('[data-testid="thread-spacer"]')) return true;
+      thread.scrollTop = 0;
+      return false;
+    })()`,
+    undefined,
+    { polling: 100, timeout: 120_000 },
+  );
+  await page.evaluate(`${THREAD}.scrollTop = ${THREAD}.scrollHeight`);
+}
+
+async function switching(browser: Browser, url: string, relayPort: number, wanted: Case) {
+  const before = running.length;
+  try {
+    const { seeded } = await stand(relayPort, SWITCHED);
+    const selected: Record<string, { session: string }> = {};
+    for (const name of SWITCHED) {
+      selected[name] = { session: (await seeded(name, `${name}-thread`, wanted.rounds)).id };
+    }
+    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    const saved = JSON.stringify({ open: SWITCHED, active: SWITCHED[0], selected });
+    await context.addInitScript(
+      `localStorage.setItem('rucher.gui.workspaces', ${JSON.stringify(saved)})`,
     );
+    const page = await context.newPage();
+    await page.goto(url);
+    let at = 0;
+    const shown = (name: string) =>
+      page.waitForFunction(`${THREAD}?.getAttribute('aria-label') === 'Thread of ${name}-thread'`);
+    for (const name of SWITCHED) {
+      if (at++ > 0) await page.keyboard.press('Control+Tab');
+      await shown(name);
+      await loadAll(page);
+    }
+    await page.evaluate(WATCH);
+    const throttle = await context.newCDPSession(page);
+    await throttle.send('Emulation.setCPUThrottlingRate', { rate: wanted.throttle ?? 1 });
+    await page.evaluate('window.measure.on = true');
+    const rows: number[] = [];
+    for (let turn = 0; turn < SWITCHES; turn++) {
+      await page.keyboard.press('Control+Tab');
+      await shown(SWITCHED[turn % SWITCHED.length]!);
+      await new Promise((resolve) => setTimeout(resolve, 200 * (wanted.throttle ?? 1) + 300));
+      rows.push(await page.evaluate(`${THREAD}.querySelectorAll(':scope > .row').length`));
+    }
+    const taken = await page.evaluate<number[]>('window.measure.tabs');
+    await throttle.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    return { taken, rows: Math.max(...rows) };
+  } finally {
+    await stopDownTo(before);
+  }
+}
+
+async function measure(
+  browser: Browser,
+  url: string,
+  relayPort: number,
+  wanted: Case,
+): Promise<Sample> {
+  const before = running.length;
+  try {
+    const { env, client, workspaces, seeded } = await stand(relayPort, ['shop']);
+    const workspace = workspaces[0]!;
 
     if (wanted.sessions) {
       const store = openCarnetStore({ env });
@@ -338,45 +444,17 @@ async function measure(
       }
     }
 
-    const { session } = await client.request('session.create', {
-      workspace: workspace.name,
-      name: 'measured',
-      kind: 'active',
-    });
-    const say = (text: string) =>
-      client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
-    const idle = async () => {
-      for (let attempt = 0; attempt < 600; attempt++) {
-        const { sessions } = await client.request('session.list', {});
-        if (sessions.find((each) => each.id === session.id)?.activity !== 'running') return;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      throw new Error('the session did not settle');
-    };
-    await say(`seed ${wanted.rounds}`);
-    await idle();
+    const { id, say } = await seeded(workspace.name, 'measured', wanted.rounds);
 
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
     const page = await context.newPage();
     await page.goto(url);
     await page.click('[data-testid="tree"] :text-is("measured")');
-    await page.waitForFunction(`${THREAD}?.querySelector('.row') !== null`);
-    // Every earlier entry, then back to the end.
-    await page.waitForFunction(
-      `(() => {
-        const thread = ${THREAD};
-        if (!thread.querySelector('[data-testid="thread-spacer"]')) return true;
-        thread.scrollTop = 0;
-        return false;
-      })()`,
-      undefined,
-      { polling: 100, timeout: 120_000 },
-    );
-    await page.evaluate(`${THREAD}.scrollTop = ${THREAD}.scrollHeight`);
+    await loadAll(page);
 
     for (let index = 0; index < (wanted.agents ?? 0); index++) {
       await client.request('agent.create', {
-        session: session.id,
+        session: id,
         name: `writer-${index}`,
         task: 'Write along',
         kind: 'research',
@@ -480,9 +558,32 @@ try {
     '| Case | rows | frame median | frame p95 | frame max | key median | key p95 | late at end | stream |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
+  const switched = [
+    '| Case | rows drawn | switch median | switch max |',
+    '| --- | --- | --- | --- |',
+  ];
   for (const name of values.cases.split(',')) {
     const wanted = CASES[name];
     if (!wanted) throw new Error(`unknown case: ${name}`);
+    if (wanted.switching) {
+      const taken = builds.map((build) => ({ ...build, times: [] as number[][], rows: 0 }));
+      for (let run = 0; run < Number(values.runs); run++) {
+        for (const each of taken) {
+          const sample = await switching(browser, each.url, relayPort, wanted);
+          each.times.push(sample.taken);
+          each.rows = sample.rows;
+          console.error(
+            `${name} ${each.label} #${run + 1}: ${sample.taken.map(Math.round).join(' ')}`,
+          );
+        }
+      }
+      for (const { label, times, rows } of taken) {
+        switched.push(
+          `| ${`${name} ${label}`.trim()} | ${rows} | ${middle(times.map((each) => quantile(each, 0.5)))} | ${middle(times.map((each) => Math.max(...each)))} |`,
+        );
+      }
+      continue;
+    }
     const taken = builds.map((build) => ({ ...build, samples: [] as Sample[] }));
     for (let run = 0; run < Number(values.runs); run++) {
       for (const { label, url, samples } of taken) {
@@ -501,7 +602,8 @@ try {
     }
   }
   console.log(`Milliseconds: the middle of ${values.runs} runs (lowest–highest).\n`);
-  console.log(table.join('\n'));
+  if (table.length > 2) console.log(table.join('\n'));
+  if (switched.length > 2) console.log(switched.join('\n'));
 } finally {
   await stopDownTo(0);
 }

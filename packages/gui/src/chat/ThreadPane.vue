@@ -2,6 +2,7 @@
 import {
   type ComponentPublicInstance,
   computed,
+  type ComputedRef,
   inject,
   nextTick,
   onMounted,
@@ -16,6 +17,7 @@ import { isTyping } from '../shell/commands.ts';
 import { treeOf } from '../tree/tree.ts';
 import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { activityLine, canRun, workingRow } from './activity.ts';
+import { TAIL, useDrawn } from './drawn.ts';
 import { FOLDS, threadFolds, useKeptSelection } from './folds.ts';
 import { createFollow } from './follow.ts';
 import NewMarker from './NewMarker.vue';
@@ -68,13 +70,22 @@ const interactive = computed(() => props.interactive);
 const permissions = computed(() => props.permissions);
 const mode = computed(() => thread.value?.mode ?? 'messages');
 // A read-only transcript has no stream toggle: it shows every line it holds.
-const items = computed<ViewItem[]>((before) => {
-  if (!thread.value) return [];
-  const rows =
-    interactive.value || thread.value.mode === 'full'
-      ? workItems(thread.value.items)
-      : visibleItems(thread.value);
-  return keepRows(rows, before);
+// Kept by thread: a return to one builds nothing again.
+const worked = new WeakMap<Thread, ComputedRef<ViewItem[]>>();
+const written = new WeakMap<Thread, ComputedRef<ViewItem[]>>();
+const items = computed<ViewItem[]>(() => {
+  const current = thread.value;
+  if (!current) return [];
+  const all = interactive.value || current.mode === 'full';
+  const views = all ? worked : written;
+  let view = views.get(current);
+  if (!view) {
+    view = computed<ViewItem[]>((before) =>
+      keepRows(all ? workItems(current.items) : visibleItems(current), before),
+    );
+    views.set(current, view);
+  }
+  return view.value;
 });
 function waitingOn(tool: ToolCall): PendingPermission | undefined {
   return permissions.value.find((permission) => permission.toolCallId === tool.id);
@@ -141,6 +152,16 @@ const elapsed = computed(() => {
   const seconds = Math.floor((now.value - since) / 1000);
   return seconds < TIMED_FROM ? null : duration(seconds);
 });
+const key = () => (target.value ? threadKey(target.value) : null);
+const drawn = useDrawn({
+  key,
+  items: () => items.value,
+  settled: () => thread.value?.history === 'loaded',
+});
+const from = drawn.from;
+// A call, so that nothing narrows the phase across an await.
+const isPlacing = () => drawn.phase.value === 'placing';
+const shown = drawn.rows;
 const scroller = ref<HTMLElement | null>(null);
 let drawnMarker: HTMLElement | null = null;
 // A separator that moves may be drawn before the old one goes: its removal is not told apart.
@@ -152,15 +173,22 @@ const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => scroller.value);
-// What an entry weighs in pixels, from the rows shown: the spacer of the entries not loaded.
+// What an entry and a row weigh in pixels, from the rows drawn: the spacer of those that are not.
 const row = ref(DEFAULT_ROW_PX);
-const spacerHeight = computed(() => spacerPx(thread.value?.start ?? null, row.value));
+const drawnRow = ref(DEFAULT_ROW_PX);
+const spaced = computed(() => (thread.value?.start ?? 0) > 0 || from.value > 0);
+const spacerHeight = computed(
+  () => spacerPx(thread.value?.start ?? null, row.value) + from.value * drawnRow.value,
+);
 const spacerLabel = computed(() => {
   const current = thread.value;
-  if (!current?.start) return '';
-  return current.total === null
-    ? `${current.start} earlier entries`
-    : `${current.total - current.start} of ${current.total} entries shown`;
+  const hidden = from.value ? `${from.value} earlier rows` : '';
+  if (!current?.start) return hidden;
+  const loaded =
+    current.total === null
+      ? `${current.start} earlier entries`
+      : `${current.total - current.start} of ${current.total} entries shown`;
+  return hidden ? `${hidden}, ${loaded}` : loaded;
 });
 const SPACER_MARGIN = 800;
 const MARKER_MARGIN = 40;
@@ -176,6 +204,9 @@ const unread = useUnread({
   scroller,
   markerElement,
   rows,
+  skipped: () => from.value,
+  placing: () => isPlacing(),
+  toEnd: () => drawn.phase.value === 'whole',
   covered: () => !!windows && (windows.other() || (!props.agent && windows.modal())),
 });
 const { marker, fading, above } = unread;
@@ -183,10 +214,13 @@ const { marker, fading, above } = unread;
 function onScroll(event?: Event): void {
   const element = scroller.value;
   // An emptied thread reads as at its end: its scroll events say nothing of the reader.
-  if (kept) return;
-  // Only a line toggled in place sends a scroll of its own.
-  if (element && event?.isTrusted === false) follow.toggled(element);
-  else if (element) follow.scrolled(element);
+  if (kept || isPlacing()) return;
+  // The end of the rows drawn is not the thread's: there is nothing to follow yet.
+  if (element && drawn.phase.value === 'whole') {
+    // Only a line toggled in place sends a scroll of its own.
+    if (event?.isTrusted === false) follow.toggled(element);
+    else follow.scrolled(element);
+  }
   unread.look();
 }
 
@@ -197,7 +231,7 @@ let seeking = false;
 // Set while older chunks load to go to the start.
 const rewinding = ref(false);
 
-function toMarker(): void {
+async function toMarker(): Promise<void> {
   rewinding.value = false;
   if (marker.value?.id === null) {
     seeking = true;
@@ -205,12 +239,59 @@ function toMarker(): void {
     return;
   }
   seeking = false;
+  const at = items.value.findIndex((item) => item.id === marker.value?.id);
+  if (at >= 0 && at < from.value) {
+    const turn = jumpTo(at);
+    await nextTick();
+    if (turn !== turns) return;
+  }
   const element = scroller.value;
   const line = markerElement();
-  if (!element || !line) return;
-  const offset = line.getBoundingClientRect().top - element.getBoundingClientRect().top;
-  element.scrollTop += offset - MARKER_MARGIN;
-  onScroll();
+  if (element && line) await putAt(line, MARKER_MARGIN);
+  else drawn.moved();
+}
+
+// Each placing has its turn: a later one, or a way back to the end, ends it.
+let turns = 0;
+function startPlacing(): number {
+  drawn.moving();
+  follow.leave();
+  return ++turns;
+}
+
+// Rows removed would take the reader's selection with them.
+function jumpTo(at: number): number {
+  const turn = startPlacing();
+  drawn.around(at);
+  if (document.getSelection()?.isCollapsed === false) drawn.whole();
+  return turn;
+}
+
+// Puts a row at that distance from the top, once enough rows are under it for the view to get
+// there.
+async function putAt(line: HTMLElement, offset: number): Promise<void> {
+  const element = scroller.value;
+  if (!element) return;
+  const turn = startPlacing();
+  const top = () => line.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  const short = () =>
+    element.scrollHeight - element.scrollTop - top() < element.clientHeight - offset;
+  while (drawn.unfinished.value && short()) {
+    drawn.grow();
+    await nextTick();
+    if (turn !== turns) return;
+  }
+  element.scrollTop += top() - offset;
+  await placed(element);
+}
+
+async function placed(element: HTMLElement): Promise<void> {
+  drawn.moved();
+  if (drawn.phase.value === 'partial') follow.placed(element);
+  else follow.toggled(element);
+  unread.look();
+  await grow();
+  await fill();
 }
 
 function toBottom(): void {
@@ -233,19 +314,36 @@ function toStart(): void {
   } else atStart();
 }
 
-function atStart(): void {
+async function atStart(): Promise<void> {
   rewinding.value = false;
+  if (from.value > 0) {
+    const turn = jumpTo(0);
+    await nextTick();
+    if (turn !== turns) return;
+  }
   const element = scroller.value;
   if (!element) return;
   element.scrollTop = 0;
-  follow.toggled(element);
-  unread.look();
+  const first = rows()[0];
+  if (first) {
+    await putAt(first, first.getBoundingClientRect().top - element.getBoundingClientRect().top);
+  }
 }
 
-function toEnd(): void {
+function followEnd(): void {
   rewinding.value = false;
-  seeking = false;
   follow.reset();
+  if (drawn.phase.value !== 'whole') {
+    turns++;
+    drawn.end();
+  }
+}
+
+async function toEnd(): Promise<void> {
+  seeking = false;
+  const redrawn = drawn.phase.value !== 'whole';
+  followEnd();
+  if (redrawn) await nextTick();
   toBottom();
 }
 
@@ -258,21 +356,116 @@ function moved(event?: Event): void {
 onMounted(() => window.addEventListener('keydown', moved, true));
 onUnmounted(() => window.removeEventListener('keydown', moved, true));
 
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  async () => {
-    follow.reset();
-    kept = null;
-    seeking = false;
-    rewinding.value = false;
-    measuredFor = null;
-    row.value = DEFAULT_ROW_PX;
+// Where each thread left above its end was read: a row and its distance to the top.
+const places = new Map<string, { id: string; offset: number }>();
+function leave(left: string): void {
+  const element = scroller.value;
+  // Left before it was put in place, it keeps the place it had.
+  if (!element || kept || isPlacing()) return;
+  const anchor = follow.follows() ? null : takeAnchor(element, rows());
+  if (!anchor) places.delete(left);
+  else {
+    places.set(left, {
+      id: (anchor.element as HTMLElement).dataset.id!,
+      offset: anchor.top - element.getBoundingClientRect().top,
+    });
+  }
+}
+
+watch(key, async (now, left) => {
+  if (left) leave(left);
+  follow.reset();
+  kept = null;
+  seeking = false;
+  rewinding.value = false;
+  measuredFor = null;
+  row.value = DEFAULT_ROW_PX;
+  drawnRow.value = DEFAULT_ROW_PX;
+  drawn.end();
+  const turn = startPlacing();
+  const place = now ? places.get(now) : undefined;
+  const at = place ? items.value.findIndex((item) => item.id === place.id) : -1;
+  if (at >= 0) drawn.around(at);
+  else follow.reset();
+  await nextTick();
+  if (turn !== turns) return;
+  measureOnce();
+  await nextTick();
+  if (turn !== turns) return;
+  const line = at >= 0 ? rows().find((each) => each.dataset.id === place!.id) : undefined;
+  if (line) return putAt(line, place!.offset);
+  drawn.moved();
+  toBottom();
+  unread.look();
+  await fill();
+});
+
+// What the drawn rows leave blank in view is drawn before the next frame.
+async function cover(): Promise<void> {
+  const element = scroller.value;
+  const space = spacer.value;
+  if (!element || !space || from.value === 0 || isPlacing()) return;
+  if (space.getBoundingClientRect().bottom <= element.getBoundingClientRect().top) return;
+  await drawEarlier();
+  await cover();
+}
+
+// Then what is a scroll away, once the thread is shown.
+async function fill(): Promise<void> {
+  await cover();
+  await painted();
+  if (from.value > 0 && scroller.value?.clientHeight && spacerNear()) await earlier();
+}
+
+// Nothing of what is drawn above the reader is news to a screen reader.
+const quiet = ref(false);
+let hushes = 0;
+async function hush(): Promise<void> {
+  const mine = ++hushes;
+  quiet.value = true;
+  await painted();
+  if (mine === hushes) quiet.value = false;
+}
+
+async function drawEarlier(): Promise<void> {
+  const element = scroller.value;
+  if (!element || from.value === 0) return;
+  const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
+  const anchor = takeAnchor(element, rows());
+  void hush();
+  drawn.above(from.value - Math.ceil(Math.max(0, depth) / drawnRow.value) - TAIL);
+  await nextTick();
+  if (follow.follows()) toBottom();
+  else holdAnchor(element, anchor);
+}
+
+// Rows not drawn yet come before those not loaded.
+let drawing = false;
+async function earlier(): Promise<void> {
+  if (isPlacing()) return;
+  if (from.value === 0) return older();
+  if (drawing) return;
+  drawing = true;
+  do {
+    await drawEarlier();
+    await painted();
+  } while (from.value > 0 && !isPlacing() && spacerNear());
+  drawing = false;
+  if (from.value === 0 && !isPlacing() && spacerNear()) void older();
+}
+
+async function grow(): Promise<void> {
+  const turn = turns;
+  while (drawn.phase.value === 'partial' && turn === turns) {
+    void hush();
+    await painted();
+    if (turn !== turns) return;
+    drawn.grow();
     await nextTick();
-    measure();
-    await nextTick();
-    toBottom();
-  },
-);
+  }
+  unread.look();
+}
+
 function rows(): HTMLElement[] {
   return scroller.value
     ? Array.from(scroller.value.querySelectorAll<HTMLElement>(':scope > .row'))
@@ -280,11 +473,12 @@ function rows(): HTMLElement[] {
 }
 
 function measure(): void {
-  const shown = rows();
-  if (shown.length === 0) return;
+  const lines = rows();
+  if (lines.length === 0) return;
   const height =
-    shown.at(-1)!.getBoundingClientRect().bottom - shown[0]!.getBoundingClientRect().top;
-  row.value = rowPx(height, thread.value?.loaded ?? 0);
+    lines.at(-1)!.getBoundingClientRect().bottom - lines[0]!.getBoundingClientRect().top;
+  drawnRow.value = rowPx(height, lines.length);
+  row.value = rowPx(height, ((thread.value?.loaded ?? 0) * lines.length) / items.value.length);
 }
 
 // The first layout of a loaded thread sets the average; later ones wait for a chunk, so the
@@ -331,14 +525,15 @@ async function older(): Promise<void> {
   if (!target.value || threadKey(target.value) !== key || scroller.value !== element) return;
   if (!follow.follows()) holdAnchor(element, anchor);
   const start = thread.value?.start ?? 0;
-  if (seeking && marker.value?.id !== null) toMarker();
+  if (seeking && marker.value?.id !== null) void toMarker();
   else if (start >= before) seeking = false;
-  if (rewinding.value && start === 0) atStart();
+  if (rewinding.value && start === 0) void atStart();
   // A page that brought nothing ends it.
   else if (start >= before) rewinding.value = false;
   // A frame between two pages: pages answered at once would hold back what stops them.
   else if (rewinding.value) await painted();
-  if (start > 0 && start < before && (seeking || rewinding.value || spacerNear())) void older();
+  if (start > 0 && start < before && (seeking || rewinding.value)) void older();
+  else if (start < before && spacerNear()) void earlier();
 }
 
 watch(
@@ -359,7 +554,9 @@ watch(
       else if (element && kept?.key === key)
         element.scrollTop = element.scrollHeight - kept.fromEnd;
       kept = null;
-      if (spacerNear()) void older();
+      void cover().then(() => {
+        if (spacerNear()) void earlier();
+      });
     });
   },
 );
@@ -375,7 +572,7 @@ watch(
     if (!element || !scroller.value || typeof IntersectionObserver === 'undefined') return;
     paging = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void older();
+        if (entries.some((entry) => entry.isIntersecting)) void earlier();
       },
       { root: scroller.value, rootMargin: `${SPACER_MARGIN}px 0px` },
     );
@@ -385,7 +582,7 @@ watch(
 );
 watch(
   scroller,
-  (element) => {
+  async (element) => {
     observer?.disconnect();
     mutations?.disconnect();
     if (!element || typeof ResizeObserver === 'undefined') return;
@@ -404,7 +601,9 @@ watch(
     mutations.observe(element, { childList: true });
     observer = sized;
     measure();
+    await nextTick();
     toBottom();
+    void cover();
   },
   { flush: 'post' },
 );
@@ -434,12 +633,7 @@ watch(
   },
 );
 
-defineExpose({
-  followBottom: () => {
-    rewinding.value = false;
-    follow.reset();
-  },
-});
+defineExpose({ followBottom: followEnd });
 </script>
 
 <template>
@@ -462,7 +656,7 @@ defineExpose({
     :class="{ column: !agent }"
     tabindex="-1"
     role="log"
-    aria-live="polite"
+    :aria-live="quiet ? 'off' : 'polite'"
     :aria-label="`Thread of ${targetName}`"
     data-testid="thread"
     @scroll="onScroll"
@@ -473,7 +667,7 @@ defineExpose({
     @jump-end="toEnd"
   >
     <li
-      v-if="(thread?.start ?? 0) > 0"
+      v-if="spaced"
       ref="spacer"
       class="spacer"
       :style="{ height: `${spacerHeight}px` }"
@@ -485,14 +679,15 @@ defineExpose({
       >
     </li>
     <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-    <template v-for="(item, index) in items" :key="item.id">
+    <template v-for="(item, index) in shown" :key="item.id">
       <NewMarker v-if="marker?.id === item.id" :ref="keepMarker" :fading="fading" />
       <ThreadItem
         :item="item"
+        :data-id="item.id"
         :waiting="waitingOn"
         :cut="cut"
         :received-of="received"
-        :last="index === items.length - 1"
+        :last="!drawn.unfinished.value && index === shown.length - 1"
       />
     </template>
     <li
