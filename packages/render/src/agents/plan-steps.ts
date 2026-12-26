@@ -1,6 +1,6 @@
 import type { StepProblem } from '@rucher/protocol';
 
-function problemLine({ step, field, message, line, fix }: StepProblem): string {
+export function problemLine({ step, field, message, line, fix }: StepProblem): string {
   const at = line === undefined ? '' : `line ${line}, `;
   const subject = step === null ? field : `${step} ${field}`;
   return `- ${at}${subject}: ${message}${fix ? `. Instead: ${fix}` : ''}`;

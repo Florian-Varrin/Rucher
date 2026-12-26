@@ -173,6 +173,7 @@ export function dropMainContext(ctx: Ctx, session: string, id: number): void {
 
 export interface ListMainContextOptions {
   delivered?: boolean | undefined;
+  kinds?: readonly string[] | undefined;
   limit?: number | undefined;
 }
 
@@ -188,8 +189,12 @@ export function listMainContext(
       : options.delivered
         ? ' AND delivered_at IS NOT NULL'
         : ' AND delivered_at IS NULL';
+  const { kinds = [] } = options;
+  const of = kinds.length ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : '';
   const rows = ctx.db
-    .prepare(`SELECT * FROM main_context WHERE session = ?${delivered} ORDER BY id DESC LIMIT ?`)
-    .all(session, options.limit ?? -1) as unknown as MainContextRow[];
+    .prepare(
+      `SELECT * FROM main_context WHERE session = ?${delivered}${of} ORDER BY id DESC LIMIT ?`,
+    )
+    .all(session, ...kinds, options.limit ?? -1) as unknown as MainContextRow[];
   return rows.map(toItem);
 }

@@ -1,0 +1,235 @@
+import { expect, test } from 'vite-plus/test';
+import { createWorkspace, openWorkspaceCarnet, prepareServerNew } from '../src/index.ts';
+import { takeMainContext } from '../src/main-context.ts';
+import { resolvePlan } from '../src/plan-check.ts';
+import { startReadySteps } from '../src/scheduler.ts';
+import { SESSION, tempDirectory, withSession } from './helpers.ts';
+
+const step = (id: string, title: string) => ({
+  id,
+  title,
+  kind: 'research',
+  brief: { goal: 'g', why: 'w', done: 'd' },
+});
+
+const request = (steps: unknown[]) => ({
+  title: 'Export CSV',
+  steps,
+  handover: { words: 'do it', source: 'message' as const },
+});
+
+function server() {
+  const root = tempDirectory('job-start-');
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: `${root}/rucher`,
+    CLAUDE_CONFIG_DIR: `${root}/claude`,
+  };
+  const carnet = openWorkspaceCarnet(createWorkspace('shop', { env, repos: [] }), { env });
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  return { carnet, session: session.id, root };
+}
+
+const host = { harness: 'claude-code' };
+
+test('steps are refused with the messages of a plan, and no job opens', () => {
+  const { carnet, session } = server();
+  const { result } = carnet.jobs.start(session, request([{ ...step('s1', 'alpha'), deps: ['x'] }]));
+  expect(result).toMatchObject({
+    problems: [{ step: 's1', field: 'deps.0', message: 'there is no step x', fix: 'remove it' }],
+  });
+  expect(carnet.jobs.start(session, request([{ id: 'a' }])).result).toHaveProperty('problems');
+  expect(carnet.jobs.list(session)).toEqual([]);
+});
+
+test('one step is led by the session, told when it is done and at the end', () => {
+  const { carnet, session, root } = server();
+  const first = carnet.jobs.start(session, request([step('s1', 'alpha')]));
+  expect(first.result).toMatchObject({ job: 1, lead: 'session' });
+  expect(first.effects).toEqual([]);
+  expect(carnet.jobs.require(session, 1).handover).toEqual({ words: 'do it', source: 'message' });
+  // The answer told the launch.
+  expect(takeMainContext(carnet, session, 'message')).toBeUndefined();
+
+  const again = carnet.jobs.start(session, request([step('s1', 'alpha')]));
+  expect(again.result).toMatchObject({ job: 1 });
+  expect(again.text).toContain('is open with these steps already');
+  expect(carnet.jobs.list(session)).toHaveLength(1);
+
+  startReadySteps(carnet, session, host);
+  expect(takeMainContext(carnet, session, 'message')).toBeUndefined();
+  const [agent] = carnet.agents.list(session);
+  carnet.agents.finishWith(session, agent!.name, { reportPath: `${root}/alpha.md` });
+  carnet.agents.drop(session, agent!.name);
+  expect(takeMainContext(carnet, session, 'message')!.lines).toEqual([
+    'job 1 "Export CSV" · s1 "alpha" done',
+    'job 1 "Export CSV" ended · 1 of 1 step done · nothing open',
+  ]);
+  expect(takeMainContext(carnet, session, 'message')).toBeUndefined();
+});
+
+test('a session in a terminal is told it needs the server', () => {
+  const { carnet } = withSession();
+  expect(() => carnet.jobs.start(SESSION, request([step('s1', 'alpha')]))).toThrow(
+    'needs the Rucher server',
+  );
+});
+
+const ids = (count: number) => Array.from({ length: count }, (_, at) => `s${at + 1}`);
+
+function open(steps: string[]) {
+  const made = server();
+  made.carnet.jobs.start(made.session, request(steps.map((id) => step(id, id))));
+  startReadySteps(made.carnet, made.session, host);
+  const { carnet, session, root } = made;
+  const read = () => takeMainContext(carnet, session, 'message')?.lines ?? [];
+  const handIn = (name: string) =>
+    carnet.agents.finishWith(session, name, { reportPath: `${root}/${name}.md` });
+  const applied = (name: string, type: 'applied' | 'committed' | 'unapplied') => {
+    carnet.agents.update(session, name, { status: type === 'unapplied' ? 'apply' : 'test' });
+    carnet.events.log(session, { type, agent: name });
+    takenIn(name, type);
+  };
+  // The line the server queues with each.
+  const takenIn = (name: string, state: string) => {
+    const agent = carnet.agents.require(session, name);
+    carnet.mainContext.enqueue(session, {
+      kind: 'apply.moved',
+      agentId: agent.id,
+      data: { name, state },
+    });
+  };
+  return { ...made, read, handIn, applied };
+}
+
+test('results past the limit wait for the next delivery, the summary included', () => {
+  const s = open(ids(12));
+  for (const id of ids(12)) {
+    s.handIn(id);
+    s.carnet.agents.drop(s.session, id);
+  }
+  const first = s.read();
+  expect(first).toHaveLength(10);
+  expect(first.at(-1)).toContain('· s10 "s10" done');
+  expect(s.read()).toEqual([
+    'job 1 "Export CSV" · s11 "s11" done',
+    'job 1 "Export CSV" · s12 "s12" done',
+    'job 1 "Export CSV" ended · 12 of 12 steps done · nothing open',
+  ]);
+  expect(s.read()).toEqual([]);
+});
+
+test('what was told of an apply is corrected once it no longer stands', () => {
+  const s = open(['s1']);
+  s.handIn('s1');
+  s.applied('s1', 'applied');
+  expect(s.read()).toEqual([
+    'job 1 "Export CSV" · s1 "s1" done · applied',
+    'job 1 "Export CSV" ended · 1 of 1 step done · applied, not committed: s1 · nothing open',
+  ]);
+  s.applied('s1', 'unapplied');
+  expect(s.read()).toEqual([
+    'agent s1 apply taken back',
+    'job 1 "Export CSV" · s1 "s1" no longer done · not applied',
+  ]);
+  s.applied('s1', 'applied');
+  expect(s.read()).toEqual([
+    'job 1 "Export CSV" · s1 "s1" done · applied',
+    'job 1 "Export CSV" ended · 1 of 1 step done · applied, not committed: s1 · nothing open',
+  ]);
+  s.applied('s1', 'committed');
+  expect(s.read()).toEqual([
+    'job 1 "Export CSV" · s1 "s1" done · committed',
+    'job 1 "Export CSV" ended · 1 of 1 step done · committed: s1 · nothing open',
+  ]);
+});
+
+test('committing one of two applied agents is told', () => {
+  const s = open(['s1', 's2']);
+  for (const id of ['s1', 's2']) {
+    s.handIn(id);
+    s.applied(id, 'applied');
+  }
+  s.read();
+  s.applied('s1', 'committed');
+  expect(s.read()).toEqual([
+    'job 1 "Export CSV" · s1 "s1" done · committed',
+    'job 1 "Export CSV" ended · 2 of 2 steps done · applied, not committed: s2 · committed: s1 · nothing open',
+  ]);
+});
+
+test('work taken back and dropped is never told as applied', () => {
+  const s = open(['s1']);
+  s.handIn('s1');
+  s.applied('s1', 'applied');
+  s.applied('s1', 'unapplied');
+  s.carnet.agents.drop(s.session, 's1');
+  const read = s.read().filter((line) => line.startsWith('job '));
+  expect(read).toHaveLength(2);
+  expect(read.join('\n')).not.toMatch(/· applied/);
+});
+
+test('an agent carried on to a second step does not show the first one’s commit for it', () => {
+  const s = open(['s1', 's2']);
+  s.handIn('s1');
+  s.applied('s1', 'committed');
+  const agent = s.carnet.agents.require(s.session, 's1');
+  s.carnet.events.log(s.session, { type: 'promoted', agent: 's1' });
+  s.carnet.steps.bind(1, 's2', agent.id);
+  s.applied('s1', 'applied');
+  expect(s.read().filter((line) => line.startsWith('job '))).toContain(
+    'job 1 "Export CSV" · s1 "s1" done · committed',
+  );
+});
+
+test('a skipped review is not told as done with its loop', () => {
+  const s = server();
+  const review = { ...step('r1', 'check'), kind: 'review', target: 's1', loop: { back: 's1' } };
+  s.carnet.jobs.start(s.session, request([step('s1', 'alpha'), review]));
+  startReadySteps(s.carnet, s.session, host);
+  s.carnet.steps.skip(s.session, 1, 'r1');
+  s.carnet.agents.finishWith(s.session, 'alpha', { reportPath: `${s.root}/a.md` });
+  s.carnet.agents.drop(s.session, 'alpha');
+  expect(takeMainContext(s.carnet, s.session, 'message')!.lines).toContain(
+    'job 1 "Export CSV" · s1 "alpha" done · r1 skipped',
+  );
+});
+
+test('a title names one open job, and is not a number', () => {
+  const { carnet, session } = server();
+  const start = (title: string, goal: string) =>
+    carnet.jobs.start(session, {
+      ...request([{ ...step('s1', 'alpha'), brief: { goal, why: 'w', done: 'd' } }]),
+      title,
+    });
+  start('Export CSV', 'g');
+  expect(start('export csv', 'g').result).toMatchObject({ job: 1, title: 'Export CSV' });
+  expect(() => start('Export CSV', 'g!')).toThrow('Job 1 is already named "Export CSV"');
+  expect(() => start('42', 'g')).toThrow('needs a word');
+  expect(carnet.jobs.list(session)).toHaveLength(1);
+});
+
+test('a plan approved before job lines named their job is followed', () => {
+  const s = server();
+  const { carnet, session } = s;
+  const block = `\`\`\`yaml\nsteps:\n  - ${JSON.stringify(step('s1', 'alpha'))}\n\`\`\`\n`;
+  const job = carnet.jobs.open(session, 'Old').id;
+  carnet.steps.setPlan(session, job, -job, resolvePlan(carnet, session, block).steps);
+  carnet.steps.confirm(session, job, ['s1']);
+  startReadySteps(carnet, session, host);
+  const agent = carnet.agents.require(session, 'alpha');
+  carnet.mainContext.enqueue(session, {
+    kind: 'plan.approved',
+    agentId: agent.id,
+    data: { name: 'alpha', steps: 1 },
+  });
+  carnet.agents.finishWith(session, 'alpha', { reportPath: `${s.root}/a.md` });
+  carnet.agents.drop(session, 'alpha');
+  expect(takeMainContext(carnet, session, 'message')!.lines).toContain(
+    'job 1 "Old" · s1 "alpha" done',
+  );
+});

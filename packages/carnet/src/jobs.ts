@@ -142,6 +142,14 @@ export function handJobToOrchestrator(
   return requireJob(ctx, session, id);
 }
 
+/** Keeps who asked for a job that no orchestrator takes. */
+export function noteHandover(ctx: Ctx, session: string, id: number, handover: Handover): void {
+  requireJob(ctx, session, id);
+  ctx.db
+    .prepare('UPDATE jobs SET handover = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(HandoverSchema.parse(handover)), nowIso(ctx), id);
+}
+
 export function requireOpenJob(ctx: Ctx, session: string, id: number): Job {
   const job = requireJob(ctx, session, id);
   if (job.state !== 'open') {

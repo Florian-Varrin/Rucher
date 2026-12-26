@@ -57,6 +57,7 @@ import {
   passUp,
   listPassedUp,
   handJobToOrchestrator,
+  noteHandover,
   startOrchestrator,
   type StartOrchestratorInput,
   acceptStep,
@@ -162,6 +163,7 @@ import {
   compactionCount,
   type CompactionRecord,
   hasAgentEvent,
+  agentEventTypes,
   logCompaction,
   logContextWarning,
   refusedPlan,
@@ -284,6 +286,7 @@ import {
 } from './plans.ts';
 import type { StepLiveHost } from './plan-live.ts';
 import type { StepRunHost } from './step-run.ts';
+import { type JobStartRequest, startJob } from './job-start.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -601,7 +604,7 @@ export class Carnet {
     skip: (session: string, job: number, step: string) =>
       this.write(() => {
         skipStep(this.ctx, session, job, step);
-        enqueueMainContext(this.ctx, session, { kind: 'step.skipped', data: { step } });
+        enqueueMainContext(this.ctx, session, { kind: 'step.skipped', data: { job, step } });
       }),
     // The check that nobody started it and the start are one write.
     start: (session: string, job: number, step: string, host: SchedulerHost) =>
@@ -650,6 +653,10 @@ export class Carnet {
     startOrchestrator: (session: string, input: StartOrchestratorInput) =>
       this.write(() => startOrchestrator(this.ctx, session, input)),
     open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
+    claim: (session: string, id: number, handover: Handover) =>
+      this.write(() => noteHandover(this.ctx, session, id, handover)),
+    start: (session: string, request: JobStartRequest) =>
+      this.write(() => startJob(this, session, request)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
     // Open proposals that named it by its old title follow, or their launch would open a second job.
     rename: (session: string, id: number, title: string) =>
@@ -1382,6 +1389,8 @@ export class Carnet {
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
+    typesOf: (agentId: number, types: readonly EventType[]) =>
+      agentEventTypes(this.ctx, agentId, types),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
     compacted: (agent: Agent, compactions: readonly CompactionRecord[]) =>

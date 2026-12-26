@@ -12,6 +12,9 @@ import {
   answerResultData,
   applyChoices,
   applyContext,
+  jobEvents,
+  jobsSnapshot,
+  type JobsSnapshot,
   type PendingAnswer,
   ApplyEngine,
   applyLine,
@@ -403,6 +406,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const session of sessions) moved.add(session);
   }
 
+  // By session: what its jobs' blocks were last told.
+  const jobsSeen = new Map<string, JobsSnapshot>();
+
+  function tellJobEvents(session: string): void {
+    const { carnet } = runners.resolve(session);
+    const now = jobsSnapshot(carnet, session, jobsSeen.get(session));
+    const before = jobsSeen.get(session);
+    jobsSeen.set(session, now);
+    // The first look only takes note: nothing is told again after a restart.
+    if (!before) return;
+    for (const event of jobEvents(before, now)) {
+      broadcast(
+        'job.event',
+        { session, id: randomUUID(), at: new Date().toISOString(), ...event },
+        true,
+      );
+    }
+  }
+
   function flushMoved(): void {
     const sessions = [...moved];
     moved.clear();
@@ -415,6 +437,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       runners?.lead(id);
       try {
+        tellJobEvents(id);
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
         // With nobody to tell, the next client reads the list afresh.

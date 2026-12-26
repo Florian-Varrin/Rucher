@@ -326,6 +326,21 @@ export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boole
     .get(agentId, type);
 }
 
+/** The events of these types an agent had, oldest first. */
+export function agentEventTypes(
+  ctx: Ctx,
+  agentId: number,
+  types: readonly EventType[],
+): EventType[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
+       ORDER BY id`,
+    )
+    .all(agentId, ...types) as unknown as { type: EventType }[];
+  return rows.map(({ type }) => type);
+}
+
 /** Token usage of a conversation, as a harness reads it from its transcript. */
 export interface TranscriptUsage {
   turns: number;

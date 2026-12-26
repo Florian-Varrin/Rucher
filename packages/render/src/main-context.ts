@@ -1,4 +1,13 @@
 import type { MainContextItem } from '@rucher/carnet';
+import {
+  type JobEndedLine,
+  jobEndedText,
+  jobLaunchedText,
+  type JobLaunchedLine,
+  jobLeadText,
+  type JobStepLine,
+  jobStepText,
+} from './agents/job.ts';
 import { stuckSensorText } from './agents/machine.ts';
 
 // The short lines the server passes to its main (spec §9.5): one entry per event kind, so a new
@@ -60,6 +69,9 @@ export interface AnsweredUpLine {
 export interface PlanApprovedLine {
   name: string;
   steps: number;
+  job?: number | undefined;
+  title?: string | undefined;
+  lead?: string | undefined;
 }
 
 export interface PausedLine {
@@ -302,8 +314,17 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'apply.moved': applied,
   'plan.approved': (data: PlanApprovedLine, actor) => ({
-    line: `plan approved${by(actor)} · ${data.steps} steps in the job`,
+    line: `plan approved${by(actor)} · ${data.steps} steps in ${
+      data.job === undefined
+        ? 'the job'
+        : `job ${data.job} "${data.title}" · ${jobLeadText(data.lead)}`
+    }`,
   }),
+  'job.launched': (data: JobLaunchedLine, actor) => ({
+    line: `${jobLaunchedText(data)}${by(actor)}`,
+  }),
+  'job.step': (data: JobStepLine) => ({ line: jobStepText(data) }),
+  'job.ended': (data: JobEndedLine) => ({ line: jobEndedText(data) }),
   'plan.edited': (data: PlanEditedLine, actor) => ({
     line: `plan edited${by(actor)} · version ${data.version}`,
   }),
@@ -326,6 +347,9 @@ const proposal = (data: ProposalLine) =>
   `launch proposal ${data.proposal}${data.agent ? ` (${data.agent})` : ''}`;
 
 const WAITS = ' · waits on the human';
+
+/** A result of a job, told once: never dropped for room. */
+export const isJobResult = (kind: string): boolean => kind === 'job.step' || kind === 'job.ended';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
 function lineOf(fragments: readonly Fragment[], waits: string): string {
@@ -383,7 +407,11 @@ export function renderMainContext(
   const told = new Map(
     shown.flatMap((group, index) => group.items.map((item) => [item.id, lines[index]!])),
   );
-  const rest = groups.slice(limit).reduce((count, group) => count + group.items.length, 0);
+  // A job's lines past the limit are not counted: the next delivery tells them.
+  const rest = groups
+    .slice(limit)
+    .flatMap((group) => group.items)
+    .filter((item) => !isJobResult(item.kind)).length;
   if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
   return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
 }

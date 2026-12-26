@@ -22,6 +22,7 @@ export * from './agents/step-live.ts';
 export * from './agents/brief-writing.ts';
 export * from './agents/wake.ts';
 export * from './agents/orchestrator.ts';
+export * from './agents/job.ts';
 export * from './agents/pending.ts';
 export * from './agents/reply.ts';
 export * from './main-context.ts';

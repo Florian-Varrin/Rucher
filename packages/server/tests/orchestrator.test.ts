@@ -603,3 +603,85 @@ test('orchestrators start two at a time', async () => {
   await all()[before]!.boot();
   await expect.poll(() => all().length - before, soon).toBe(3);
 }, 60_000);
+
+const brief = { goal: 'g', why: 'w', done: 'd' };
+const research = (id: string, title: string, more: object = {}) => ({
+  id,
+  title,
+  kind: 'research',
+  brief,
+  ...more,
+});
+const review = (id: string, title: string, of: string) =>
+  research(id, title, { kind: 'review', target: of, loop: { back: of, rounds: 2 } });
+
+test('a job of five steps and two loops tells the session its steps and end, in no turn', async () => {
+  const s = await boot();
+  const args = {
+    title: 'Export CSV',
+    words: 'do these, reviewed',
+    steps: [
+      research('s1', 'alpha'),
+      review('r1', 'check alpha', 's1'),
+      research('s2', 'bravo'),
+      review('r2', 'check bravo', 's2'),
+      research('s3', 'charlie', { deps: ['r1', 'r2'] }),
+    ],
+  };
+  const start = `call job_start ${JSON.stringify(args)}`;
+  await s.say(start);
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  // The same call again, as after a time out.
+  await s.say(start);
+  await expect.poll(() => s.main().sent.length, soon).toBe(2);
+  await quiet();
+  expect(s.leads()).toHaveLength(1);
+  expect(s.owner()).toBe('orchestrator');
+  expect(s.db((open) => open.prepare('SELECT count(*) AS n FROM jobs').get())).toEqual({ n: 1 });
+
+  const events: string[] = [];
+  s.client().on('job.event', (event) => events.push(event.text));
+  const named = (step: string) =>
+    s.db(
+      (open) =>
+        open
+          .prepare(
+            'SELECT name FROM agents JOIN job_steps ON agent_id = agents.id WHERE job_steps.id = ?',
+          )
+          .get(step) as { name: string } | undefined,
+    )?.name;
+  const run = async (step: string) => {
+    await expect.poll(() => named(step), soon).toBeDefined();
+    const name = named(step)!;
+    await s.started(name);
+    await s.handIn(name);
+    return name;
+  };
+  const close = (name: string) => s.client().request('agent.close', { session: s.id, agent: name });
+  for (const [work, check] of [
+    ['s1', 'r1'],
+    ['s2', 'r2'],
+  ] as const) {
+    const worker = await run(work);
+    const reviewer = await run(check);
+    await close(reviewer);
+    await close(worker);
+  }
+  await close(await run('s3'));
+  await quiet();
+
+  const turns = s.main().sent.length;
+  expect(turns).toBe(2);
+  await s.say('what now');
+  const read = s.main().sent.at(-1)!.text;
+  expect(read.slice(0, read.indexOf('</rucher-context>')).split('\n')).toEqual([
+    '<rucher-context>',
+    'job 1 "Export CSV" · s1+r1 "alpha" done',
+    'job 1 "Export CSV" · s2+r2 "bravo" done',
+    'job 1 "Export CSV" · s3 "charlie" done',
+    'job 1 "Export CSV" ended · 5 of 5 steps done · nothing open',
+    '',
+  ]);
+  expect(s.main().sent).toHaveLength(3);
+  expect(events).toContain('alpha ended · review');
+}, 60_000);

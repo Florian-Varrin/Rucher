@@ -1,5 +1,5 @@
 import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
-import { DEFAULT_HARNESS, isEffort, RucherError } from '@rucher/protocol';
+import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
 import { leadBrief, type LeadStep, leadWakeText, renderMainContext } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
@@ -9,6 +9,13 @@ import { workspaceRules } from './prompt/prompt.ts';
 
 export const LEAD_STOPPED = 'stopped by hand';
 export const LEAD_CRASHED = 'it failed again right after its restart';
+
+const SESSION_LINES: ReadonlySet<string> = new Set([
+  'plan.approved',
+  'job.launched',
+  'job.step',
+  'job.ended',
+]);
 
 // What makes it take a turn; the other lines wait for that turn.
 const WAKING = new Set([
@@ -147,7 +154,12 @@ export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: stri
 }
 
 /** Creates the orchestrator of a job and hands it the job. */
-export function startLeader(carnet: Carnet, session: string, job: number): Agent {
+export function startLeader(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  handover?: Handover,
+): Agent {
   const row = carnet.sessions.require(session);
   const taken = new Set(carnet.agents.list(session).map((agent) => agent.name));
   let name = `lead-${job}`;
@@ -162,15 +174,15 @@ export function startLeader(carnet: Carnet, session: string, job: number): Agent
     effort: isEffort(row.effort) ? row.effort : undefined,
     level: 1,
   });
-  carnet.jobs.handToOrchestrator(session, job);
+  carnet.jobs.handToOrchestrator(session, job, handover);
   tellDown(carnet, agent);
   return agent;
 }
 
 /** The job whose orchestrator a line is for; undefined for a line of the session. */
 export function ledJob(carnet: Carnet, session: string, item: MainContextItem): number | undefined {
-  // The approval is the human's gesture on the session.
-  if (item.kind === 'plan.approved') return undefined;
+  // What the session follows its jobs by.
+  if (SESSION_LINES.has(item.kind)) return undefined;
   let job: number | null | undefined;
   if (item.agentId === null) job = (item.data as { job?: number } | null)?.job;
   else {

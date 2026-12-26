@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
@@ -36,7 +37,8 @@ export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carne
 
 type JsonSchema = Record<string, unknown>;
 
-// Zod's int bounds, the $schema URL and a type beside a const tell the model nothing, yet Claude
+// Zod's int bounds, the $schema URL, a type beside a const and what a free record says of its keys
+// and values tell the model nothing, yet Claude
 // Code keeps every tool definition in context: drop them from what tools/list advertises, while
 // validation stays Zod's.
 function leanJsonSchema(node: unknown): unknown {
@@ -48,6 +50,8 @@ function leanJsonSchema(node: unknown): unknown {
     if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) continue;
     if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) continue;
     if (key === 'type' && 'const' in node) continue;
+    if (key === 'propertyNames' && isDeepStrictEqual(value, { type: 'string' })) continue;
+    if (key === 'additionalProperties' && isDeepStrictEqual(value, {})) continue;
     out[key] = leanJsonSchema(value);
   }
   return out;

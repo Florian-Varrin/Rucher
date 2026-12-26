@@ -16,6 +16,7 @@ import {
   type EndedLine,
   type FailedLine,
   type InjectedLine,
+  isJobResult,
   type JobRenamedLine,
   type MessagedLine,
   type PausedLine,
@@ -39,6 +40,7 @@ import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
+import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
 
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
@@ -133,8 +135,19 @@ export function planEditedContext(agent: Agent, version: number): EnqueueMainCon
   return { kind: 'plan.edited', agentId: agent.id, data };
 }
 
-export function planApprovedContext(agent: Agent, steps: number): EnqueueMainContextInput {
-  const data: PlanApprovedLine = { name: agent.name, steps };
+export function planApprovedContext(
+  agent: Agent,
+  steps: number,
+  job: { id: number; title: string },
+  lead: string | undefined,
+): EnqueueMainContextInput {
+  const data: PlanApprovedLine = {
+    name: agent.name,
+    steps,
+    job: job.id,
+    title: job.title,
+    ...(lead ? { lead } : {}),
+  };
   return { kind: 'plan.approved', agentId: agent.id, data };
 }
 
@@ -292,16 +305,19 @@ export function takeMainContext(
   session: string,
   via: SessionVia,
 ): MainContextDelivery | undefined {
+  noteJobs(carnet, session);
   dropOutdated(carnet, session);
+  dropMerged(carnet, session);
   const pending = carnet.mainContext
     .pending(session)
     .filter((item) => ledJob(carnet, session, item) === undefined);
   if (pending.length === 0) return undefined;
   const built = renderMainContext(pending);
+  const due = pending.filter((item) => built.items.has(item.id) || !isJobResult(item.kind));
   const marked = carnet.mainContext.deliver(
     session,
     via,
-    pending.map((item) => item.id),
+    due.map((item) => item.id),
   );
   if (marked.length === 0) return undefined;
   const { text, lines, items } =

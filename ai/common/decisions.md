@@ -31,6 +31,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 ## Agents
 
 - **An orchestrator's queue is the `main_context` rows of its job**, not a table of its own: the lines are the ones the session would have read, and `delivered_at` already makes a line read once.
+- **What a session reads of a job is read from its steps when it takes its lines** (`noteJobs`, `core/src/job-context.ts`), not queued at each event: a restart loses nothing and nothing hooks into each gesture. A job is followed once a `plan.approved` or `job.launched` row names it, or its agent does. A line is compared with the last one told for its step or job, and told anew when it differs. Job result lines past a delivery's limit stay queued.
+- **`job_start` keeps no plan**: its steps are stored under the negated job number as their plan, so they are told apart job by job without a migration. A title names one open job: a repeated call is recognised by it and the written steps, and other steps under it are refused.
+- **`job_start` has no client method**: a client's job comes from a plan it approves.
 - **A job's orchestrator is made once**, when the job first has several steps: once the human leads it from the session or closes it, no plan of that job brings one back (decided by the user, 2026-12-26). Only `lead:new` on the pending item does.
 - **Stopping an orchestrator holds it** (marked stopped by hand) until a person resumes it, writes to it or resumes its job, while any other stop, such as a server restart, is lifted by itself. Its states and moves are in one place (`moveLead`, `core/src/orchestrator.ts`), so that nothing sent by the server lifts a person's stop and every way back says which agents are down.
 - **Stopping everything or a job stops its orchestrator first, at rest too**: otherwise the turns it cuts would wake it to send the work on again (decided by the user, 2026-12-26).

@@ -506,7 +506,14 @@ function approveReply(call: Call, agent: Agent, option: string): Done {
       agent,
       text: [planApprovedText(approval.steps), ...notes].join(' '),
     },
-    contexts: [planApprovedContext(agent, approval.steps)],
+    contexts: [
+      planApprovedContext(
+        agent,
+        approval.steps,
+        carnet.jobs.require(session, agent.job!),
+        approval.leader === undefined ? undefined : carnet.agents.byId(approval.leader)!.name,
+      ),
+    ],
     ...(approval.leader ? { effects: [{ type: 'launch', agent: approval.leader }] } : {}),
   };
 }
