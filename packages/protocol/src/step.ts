@@ -41,6 +41,10 @@ export type LaunchBriefInput = z.input<typeof LaunchBriefSchema>;
 
 // `job` and `main:<range>` are targets, so no step may be called so.
 export const STEP_ID = /^(?!(job|main)$)[A-Za-z0-9][A-Za-z0-9_-]*$/;
+/** Starts the ids of the steps a launch writes for its chain, which leaves the others to plans. */
+export const CHAIN_STEP_PREFIX = 'then-';
+export const chainStepId = (n: number): string => `${CHAIN_STEP_PREFIX}${n}`;
+
 const stepId = z
   .string()
   .regex(STEP_ID, 'letters, digits, dashes and underscores; job and main are taken');

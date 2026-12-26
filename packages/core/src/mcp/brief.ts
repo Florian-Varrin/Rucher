@@ -54,9 +54,10 @@ function goalLines(brief: Brief): string[] {
   if (!brief.missionOf) return [mission];
   const work = brief.parts.some((part) => part.type === 'findings')
     ? 'fix the findings listed below'
-    : brief.missionOf === 'plan'
+    : brief.fromPlan || brief.missionOf === 'plan'
       ? 'carry out your plan'
       : 'go on with the task under your new contract';
+  if (brief.fromPlan) return [`Now, as ${brief.kind}: ${work}.`];
   return [
     `Now, as ${brief.kind}: ${work}.`,
     '',

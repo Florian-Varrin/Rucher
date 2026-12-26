@@ -10,6 +10,7 @@ import {
   type RunPair,
   type Step,
 } from '@rucher/protocol';
+import type { FrozenStep } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { type LaunchPreset, launchPreset, runPreset } from './launch-preset.ts';
@@ -37,6 +38,19 @@ function failed(
 ): RunIssue {
   if (!(error instanceof RucherError)) throw error;
   return { type, field, source, message: error.message, code: error.code };
+}
+
+/** What an approved step runs on: what was stored, no config, preset nor kind read again. */
+export function frozenStepRun({ step }: FrozenStep): StepRun {
+  return {
+    kind: step.kind,
+    level: step.level,
+    mode: step.mode,
+    harness: step.run?.harness as RunChoice['harness'],
+    model: step.run?.model,
+    effort: step.run?.effort as RunChoice['effort'],
+    issues: [],
+  };
 }
 
 /**

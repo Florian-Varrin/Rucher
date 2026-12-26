@@ -4,6 +4,8 @@ import {
   DISCUSS,
   type Discussion,
   type SessionView,
+  keptSteps,
+  sharedRepos,
 } from '@rucher/carnet';
 import {
   LATER,
@@ -12,6 +14,7 @@ import {
   type PendingItem,
   type PendingOption,
   type PendingPermission,
+  type Step,
 } from '@rucher/protocol';
 import {
   APPLY_LABELS,
@@ -32,6 +35,11 @@ import {
   findingTitle,
   permissionTitle,
   PLAN_QUESTION,
+  approveStepsLabel,
+  chainLeavesLine,
+  loopLimitLine,
+  overlapLine,
+  planApprovedText,
   FREE_TEXT,
   grantsLine,
   handedTitle,
@@ -56,6 +64,8 @@ import { findingsView } from './kinds.ts';
 import type { LaunchHost } from './launch-suggest.ts';
 import { nextOptions } from './next-options.ts';
 import { questionOptions } from './question-options.ts';
+import { readPlanSteps } from './plan-steps.ts';
+import { loopRounds } from './workflow-steps.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
@@ -75,6 +85,8 @@ interface Entry {
 export interface PendingList {
   items: PendingItem[];
   entries: PendingEntry[];
+  // What agents that ask nothing still take.
+  aside: PendingItem[];
 }
 
 interface Scope {
@@ -308,6 +320,7 @@ function nextPendingOption(
         ? [{ field: 'text' as const, label: ASK_LABELS.rework(next.target!) }]
         : [];
   return option(nextOptionId(next), label, {
+    ...(next.confirm ? { confirm: next.confirm } : {}),
     recommended: next.recommended,
     role,
     turn:
@@ -353,13 +366,50 @@ function handedType(agent: Agent, options: readonly NextOptionData[]): HandedTyp
   return deliverablesOf(agent).includes('plan') ? 'plan' : 'report';
 }
 
+// Where a plan's steps stand: left to approve, or in the job.
+function planState(carnet: Carnet, agent: Agent) {
+  const latest = carnet.plans.latest(agent.id);
+  const version = latest?.n ?? 0;
+  const held = carnet.steps.ofPlan(agent.id).length;
+  if (latest?.frozenAt) return { version, approved: held || undefined };
+  const report = latest ? undefined : reportWithPlan(carnet, agent);
+  const read = readPlanSteps(latest?.content ?? report ?? '');
+  const steps = read?.drafts.map(({ fields }) => fields) ?? [];
+  if (!steps.length) return { version };
+  const complete = steps.filter((step): step is Step => step.id !== undefined);
+  // A step left as written keeps the rounds approved for it.
+  const kept = keptSteps(carnet.steps.ofPlan(agent.id), complete);
+  const replaced = agent.job === null ? [] : carnet.steps.besidePlan(agent.job, agent.id).replaced;
+  const notes = [
+    ...complete.flatMap(({ id, loop }) => {
+      if (!loop) return [];
+      const rounds = kept.get(id)?.step.loop?.rounds ?? loopRounds(carnet, { loop });
+      return [loopLimitLine({ step: id, back: loop.back, rounds })];
+    }),
+    ...sharedRepos(complete).map(overlapLine),
+    ...(replaced.length ? [chainLeavesLine(replaced.map(({ step }) => step.kind!))] : []),
+  ].join('\n');
+  return { version, approvable: { steps: steps.length, notes } };
+}
+
 function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
   const holder = agent.status === 'apply' ? waitingApply(scope.carnet, agent.id)?.waitsFor : null;
   // An apply under way or queued: still changes to apply, with nothing to start.
   const queued = agent.status === 'apply' && waitingApply(scope.carnet, agent.id) !== undefined;
   const type = queued ? 'apply' : handedType(agent, options);
   const promotions = options.filter((item) => item.type === 'promote');
-  const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
+  const plan = type === 'plan' ? planState(scope.carnet, agent) : undefined;
+  // With steps to approve on their own, a promotion does not stand for the approval.
+  const approve =
+    type === 'plan' && !plan?.approvable && !plan?.approved
+      ? { several: promotions.length > 1 }
+      : undefined;
+  const offered = options.map((next) => nextPendingOption(scope, agent, next, approve));
+  const steps = plan?.approvable
+    ? option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+        recommended: !offered.some((entry) => entry.recommended),
+      })
+    : undefined;
   const text = excerpt(scope.carnet, agent, type);
   const reason = holder
     ? waitsText(holder)
@@ -374,19 +424,24 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     agent: agent.name,
     job: jobOf(scope, agent.job),
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
-    text: type === 'plan' ? PLAN_QUESTION : text,
-    note: type === 'plan' ? [text, reason].filter(Boolean).join('\n\n') || null : reason,
-    options: options.map((next) => nextPendingOption(scope, agent, next, approve)),
+    text: type !== 'plan' ? text : plan?.approved ? planApprovedText(plan.approved) : PLAN_QUESTION,
+    note:
+      type === 'plan'
+        ? [text, plan?.approvable?.notes, reason].filter(Boolean).join('\n\n') || null
+        : reason,
+    options: steps ? [steps, ...offered] : offered,
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
     detail: agent.reportPath
       ? { type: type === 'plan' ? 'plan' : 'report', agent: agent.name }
       : null,
-    ...(type === 'plan' ? { version: scope.carnet.plans.latest(agent.id)?.n ?? 0 } : {}),
+    ...(plan ? { version: plan.version } : {}),
     at: agent.statusSince,
   };
 }
 
 export const APPLY_OPTION = 'apply:';
+// Followed by the version of the plan it approves.
+export const APPROVE_OPTION = 'approve:';
 
 // A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
 function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
@@ -523,6 +578,13 @@ function entriesOf(items: readonly PendingItem[], found: readonly Entry[]): Pend
   });
 }
 
+// What an agent that asks nothing still takes; there is nothing to put off.
+function asideItem(scope: Scope, name: string): PendingItem {
+  const agent = scope.carnet.agents.require(scope.session, name);
+  const item = handedItem(scope, agent, nextOptions(scope.carnet, scope.session, agent));
+  return { ...item, options: item.options.filter((entry) => entry.role !== 'later') };
+}
+
 /** What waits on the supervisor in a session, as one ordered list. It writes nothing. */
 export function pendingList(
   carnet: Carnet,
@@ -540,8 +602,9 @@ export function pendingList(
     ...permissions.filter((item) => !item.question),
     ...permissions.filter((item) => item.question),
   ].map((item) => permissionItem(scope, item));
+  const shown = view ?? carnet.status.session(row);
   const entries = [
-    ...(view ?? carnet.status.session(row)).waiting.flatMap((view) =>
+    ...shown.waiting.flatMap((view) =>
       agentEntries(scope, carnet.agents.require(session, view.name)),
     ),
     ...proposalEntries(scope),
@@ -557,7 +620,10 @@ export function pendingList(
     if (mark) item.passedUp = mark;
   }
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
-  return { items: listed, entries: entriesOf(listed, entries) };
+  const aside = runsAgents(carnet, session)
+    ? shown.agents.filter((agent) => agent.planApproved).map(({ name }) => asideItem(scope, name))
+    : [];
+  return { items: listed, entries: entriesOf(listed, entries), aside };
 }
 
 export function pendingItems(...args: Parameters<typeof pendingList>): PendingItem[] {

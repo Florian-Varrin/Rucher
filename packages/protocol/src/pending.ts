@@ -38,6 +38,8 @@ export const PendingOptionSchema = z.object({
       choices: z.array(z.string()).optional(),
     }),
   ),
+  // What the client shows, and has confirmed, before it sends the choice.
+  confirm: z.string().optional(),
 });
 export type PendingOption = z.infer<typeof PendingOptionSchema>;
 

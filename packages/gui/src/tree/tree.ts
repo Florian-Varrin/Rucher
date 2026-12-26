@@ -29,6 +29,8 @@ export interface TreeSession {
   waiting: number;
   // What waits, in the server's order.
   pending: PendingItem[];
+  // What agents that ask nothing still take.
+  aside?: PendingItem[];
   // What the list counts, one per gesture.
   entries: PendingEntry[];
   view: SessionView | null;
@@ -86,6 +88,7 @@ export function treeOf(
           entries: state.unviewedEntries?.[summary.id],
         },
       ),
+      aside: views.get(summary.id)?.view.aside ?? [],
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -106,6 +109,7 @@ export function treeOf(
       lastActiveAt: null,
       waiting: view.waitingCount,
       ...waitingList(view),
+      aside: view.aside ?? [],
       view,
     });
   }

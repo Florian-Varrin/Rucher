@@ -86,6 +86,40 @@ export function loopProblems(steps: readonly Step[]): StepProblem[] {
   });
 }
 
+/** The pairs of steps that can run at the same time and name a repo in common. */
+export function sharedRepos(
+  steps: readonly Step[],
+): { first: string; second: string; repos: string[] }[] {
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const before = (id: string): Set<string> => {
+    const found = new Set<string>();
+    const queue = [id];
+    for (const at of queue) {
+      const step = byId.get(at);
+      if (!step) continue;
+      const ties = [
+        ...waited(step),
+        ...reads(step),
+        ...(step.target === 'job' ? jobSteps(byId, at) : []),
+      ];
+      for (const tie of ties.filter((tie) => !found.has(tie))) {
+        found.add(tie);
+        queue.push(tie);
+      }
+    }
+    return found;
+  };
+  const earlier = new Map(steps.map(({ id }) => [id, before(id)]));
+  return steps.flatMap((second, index) =>
+    steps.slice(0, index).flatMap((first) => {
+      const repos = (second.repos ?? []).filter((repo) => first.repos?.includes(repo));
+      const ordered =
+        earlier.get(second.id)!.has(first.id) || earlier.get(first.id)!.has(second.id);
+      return repos.length && !ordered ? [{ first: first.id, second: second.id, repos }] : [];
+    }),
+  );
+}
+
 // A value per id, computed once; `looping` stands for a reference back into a cycle.
 function memo<T>(compute: (id: string) => T, looping: T): (id: string) => T {
   const values = new Map<string, T>();

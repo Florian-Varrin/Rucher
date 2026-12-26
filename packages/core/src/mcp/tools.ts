@@ -449,7 +449,12 @@ const planSave = defineTool({
         author: 'session',
         atWork: (agent) => runtime?.atWork?.(agent) ?? false,
       });
-      const checked = carnet.plans.check(sessionId, args.content, launchHost(sessionId, runtime));
+      const checked = carnet.plans.check(
+        sessionId,
+        args.content,
+        launchHost(sessionId, runtime),
+        args.name,
+      );
       const saved = `${args.name}: plan saved as version ${version}`;
       const notes = planStepsText(checked);
       return { text: notes ? `${saved}\n${notes}` : saved };

@@ -98,7 +98,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
-export { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
+export { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -411,6 +411,7 @@ export {
   type SessionText,
 } from './actions/reply.ts';
 export {
+  APPROVE_OPTION,
   type AskedPermission,
   nextOptionId,
   pendingItems,

@@ -51,6 +51,11 @@ export interface WaitingLine {
   reason: string;
 }
 
+export interface PlanApprovedLine {
+  name: string;
+  steps: number;
+}
+
 export interface PausedLine {
   name: string;
   reason: string;
@@ -271,6 +276,9 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     waits: false,
   }),
   'apply.moved': applied,
+  'plan.approved': (data: PlanApprovedLine, actor) => ({
+    line: `plan approved${by(actor)} · ${data.steps} steps in the job`,
+  }),
   'plan.edited': (data: PlanEditedLine, actor) => ({
     line: `plan edited${by(actor)} · version ${data.version}`,
   }),

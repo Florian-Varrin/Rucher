@@ -19,6 +19,9 @@ import {
   answerEffect,
   APPLY_LABELS,
   applyingText,
+  loopLimitLine,
+  chainLeavesLine,
+  planApprovedText,
   applyOutcome,
   commitMessage,
   committingText,
@@ -46,11 +49,18 @@ import {
   discussionContexts,
   launchedContext,
   modifiedContext,
+  planApprovedContext,
   proposalContext,
   triagedContexts,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
-import { APPLY_OPTION, type AskedPermission, nextOptionId, pendingItems } from '../pending.ts';
+import {
+  APPLY_OPTION,
+  APPROVE_OPTION,
+  type AskedPermission,
+  nextOptionId,
+  pendingList,
+} from '../pending.ts';
 import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
 import type { TriageInput } from './findings.ts';
@@ -474,6 +484,26 @@ function applyReply(call: Call, agent: Agent): Done {
   };
 }
 
+// The server's own gesture: nothing is sent to the agent nor to the session.
+function approveReply(call: Call, agent: Agent, option: string): Done {
+  const { carnet, session, host } = call;
+  const version = Number(option.slice(APPROVE_OPTION.length));
+  const approval = carnet.plans.approve(session, agent.name, version, host);
+  const notes = [
+    ...approval.loops.map(loopLimitLine),
+    ...approval.warnings.map(({ step, message }) => (step ? `${step}: ${message}` : message)),
+    ...(approval.replaced.length ? [chainLeavesLine(approval.replaced)] : []),
+  ];
+  return {
+    line: {
+      to: toServer,
+      agent,
+      text: [planApprovedText(approval.steps), ...notes].join(' '),
+    },
+    contexts: [planApprovedContext(agent, approval.steps)],
+  };
+}
+
 function agentReply(call: Call): Done {
   const { carnet, session, chosen, text, item, input, host } = call;
   const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
@@ -482,6 +512,7 @@ function agentReply(call: Call): Done {
     return applyReply(call, agent);
   }
   const { name } = agent;
+  if (chosen?.id.startsWith(APPROVE_OPTION)) return approveReply(call, agent, chosen.id);
   const resumes = (effects: AgentEffect[], words: string): Done => ({
     line: {
       to: toAgent(name),
@@ -620,9 +651,9 @@ export function reply(
   input: ReplyInput,
   host: ReplyHost,
 ): ReplyOutcome {
-  const items = pendingItems(carnet, session, host.permissions, host, host.acting);
+  const { items, aside } = pendingList(carnet, session, host.permissions, host, host.acting);
   const served = runsAgents(carnet, session);
-  const item = items.find((entry) => entry.id === input.item);
+  const item = [...items, ...aside].find((entry) => entry.id === input.item);
   if (!item) throw gone(input.item);
   const chosen =
     input.option === undefined
@@ -630,7 +661,17 @@ export function reply(
       : item.options.find((entry) => entry.id === input.option);
   const refuse = (what: string) =>
     served ? notOffered(item, what) : notServed(carnet, session, item, what);
-  if (input.option !== undefined && !chosen) throw refuse(`option ${input.option}`);
+  if (input.option !== undefined && !chosen) {
+    const approves = input.option.startsWith(APPROVE_OPTION);
+    // Approved at the version it shows, the plan has nothing left to approve.
+    if (approves && item.version !== undefined && input.option !== APPROVE_OPTION + item.version) {
+      throw new RucherError(
+        'PLAN_CHANGED',
+        `The plan changed: it is now at version ${item.version}`,
+      );
+    }
+    throw refuse(`option ${input.option}`);
+  }
   const text = input.text?.trim() || undefined;
   if (!chosen && text !== undefined && item.freeText === null) throw refuse('text');
   if (!chosen && text === undefined && !(input.answers && item.type === 'session-question')) {

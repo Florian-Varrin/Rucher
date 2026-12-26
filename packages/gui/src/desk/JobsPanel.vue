@@ -120,7 +120,9 @@ function row(agent: AgentView) {
       : '⚠️'
     : item?.type === 'permission'
       ? '⏸'
-      : statusEmoji(agent.blocked ? 'blocked' : agent.status);
+      : agent.planApproved
+        ? '✅'
+        : statusEmoji(agent.blocked ? 'blocked' : agent.status);
   return {
     mark,
     // A running status outlives its runner; only the runner says a turn is on.

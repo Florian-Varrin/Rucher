@@ -107,6 +107,8 @@ export interface Brief {
   replacesEarlier?: boolean | undefined;
   // Set when the mission is the one of this former kind.
   missionOf?: string | undefined;
+  // Its work is the plan it wrote: its former mission is left out.
+  fromPlan?: boolean | undefined;
   // The agent is a loop step of its workflow run, looping with this target.
   loop?: { target: string | null } | undefined;
   parts: BriefPart[];
@@ -527,10 +529,12 @@ function goalOf(
   ctx: Ctx,
   agent: Agent,
   { goal, formerGoal, why, done, formerDone }: AgentTaskBrief,
-): Pick<Brief, 'mission' | 'missionOf' | 'why' | 'done' | 'formerDone'> {
+): Pick<Brief, 'mission' | 'missionOf' | 'fromPlan' | 'why' | 'done' | 'formerDone'> {
   if (goal !== undefined) return { mission: withMission(goal, agent.mission), why, done };
   const asked = { mission: agent.mission, why, done, formerDone };
-  if (formerGoal === undefined) return { ...asked, ...formerMissionOf(ctx, agent) };
+  const former = formerMissionOf(ctx, agent);
+  // The plan is the implementer's work: its former goal is not handed on.
+  if (formerGoal === undefined || former.fromPlan) return { ...asked, ...former };
   // A cold agent given a new mission has its new goal.
   const renewed = agent.context === 'cold' && !promotionOf(ctx, agent.id)?.missionKept;
   if (renewed || !agent.promotedFrom) return asked;
@@ -541,9 +545,15 @@ function goalOf(
   };
 }
 
-function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {
-  if (agent.context !== 'cold' || !agent.promotedFrom) return {};
-  return promotionOf(ctx, agent.id)?.missionKept ? { missionOf: agent.promotedFrom } : {};
+function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf' | 'fromPlan'> {
+  if (!agent.promotedFrom) return {};
+  const promotion = promotionOf(ctx, agent.id);
+  // A new mission only replaces a cold agent's.
+  const kept = agent.context !== 'cold' || promotion?.missionKept;
+  if (promotion?.fromPlan && kept && kindDefOf(agent).access.includes('isolated')) {
+    return { missionOf: agent.promotedFrom, fromPlan: true };
+  }
+  return agent.context === 'cold' && kept ? { missionOf: agent.promotedFrom } : {};
 }
 
 function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {

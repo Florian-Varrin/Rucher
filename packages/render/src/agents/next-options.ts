@@ -54,6 +54,35 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
   }
 }
 
+/** What the supervisor confirms before one agent gets a plan of several steps. */
+export function wholePlanConfirm(steps: number): string {
+  return `One agent gets all ${steps} steps of the plan, not one agent per step.`;
+}
+
+/** The mission of the agent that takes over to carry out a plan. */
+export function planWorkMission(agent: string): string {
+  return `Carry out the plan of ${agent}, attached below.`;
+}
+
+export const approveStepsLabel = (steps: number): string =>
+  `Approve the ${steps === 1 ? 'step' : `${steps} steps`}`;
+
+export function planApprovedText(steps: number): string {
+  return `Plan approved: ${steps === 1 ? '1 step' : `${steps} steps`} in the job.`;
+}
+
+export function loopLimitLine(loop: { step: string; back: string; rounds: number }): string {
+  return `${loop.step} sends back to ${loop.back} at most ${loop.rounds} times.`;
+}
+
+export function overlapLine(overlap: { first: string; second: string; repos: string[] }): string {
+  return `${overlap.first} and ${overlap.second} can run at the same time on ${overlap.repos.join(', ')}.`;
+}
+
+export function chainLeavesLine(kinds: readonly string[]): string {
+  return `Not started, leaving the job with the launch's chain: ${kinds.join(', ')}.`;
+}
+
 export function applyMessage(agent: string): string {
   return `Apply ${agent}.`;
 }

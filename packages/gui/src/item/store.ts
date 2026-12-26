@@ -46,6 +46,8 @@ export interface SeriesOptions {
   chat: Pick<Chat, 'keepUnsent'>;
   // What waits in a session, as the server lists it.
   items: (session: string) => readonly PendingItem[];
+  // What opens by id but waits on nobody, so no series walks into it.
+  aside?: (session: string) => readonly PendingItem[];
   // Which of them are one gesture; without it, each is its own.
   entries?: (session: string) => readonly PendingEntry[];
   now?: () => number;
@@ -60,6 +62,7 @@ export function createSeries({
   desk,
   chat,
   items,
+  aside = () => [],
   entries = () => [],
   now = Date.now,
 }: SeriesOptions) {
@@ -90,7 +93,7 @@ export function createSeries({
 
   const key = (item: string): string => `${state.session}/${item}`;
   const listed = (): Map<string, PendingItem> =>
-    new Map(items(state.session!).map((item) => [item.id, item]));
+    new Map([...items(state.session!), ...aside(state.session!)].map((item) => [item.id, item]));
   const typedFor = (item: string): Typed =>
     (state.typed[key(item)] ??= { text: '', fields: {}, picks: {}, free: {} });
 
@@ -151,9 +154,10 @@ export function createSeries({
     keep();
   }
 
-  function collect(waiting: ReadonlyMap<string, PendingItem>): void {
+  function collect(): void {
     remember();
-    state.ids.push(...[...waiting.keys()].filter((id) => !state.ids.includes(id)));
+    const waiting = items(state.session!).map((item) => item.id);
+    state.ids.push(...waiting.filter((id) => !state.ids.includes(id)));
   }
 
   // Moves on from the item on screen, which leaves the series when it no longer waits.
@@ -171,7 +175,7 @@ export function createSeries({
   // Goes on to `next`, else to what arrived meanwhile; with neither, the composer comes back.
   function advance(next: string | null): void {
     const waiting = listed();
-    collect(waiting);
+    collect();
     const open = (id: string) => waiting.has(id) && !answered.has(id);
     moveTo(next && open(next) ? next : state.ids.find((id) => open(id) && !visited.has(id)));
     state.armedAt = now() + ARM_MS;
@@ -193,7 +197,7 @@ export function createSeries({
     if (state.session === null || state.busy) return;
     const waiting = listed();
     if (state.item) {
-      collect(waiting);
+      collect();
       const current = state.item.id;
       const item = waiting.get(current);
       if (!item) state.frozen = 'gone';
@@ -249,13 +253,13 @@ export function createSeries({
     },
     open(session: string, id?: string): void {
       const waiting = items(session);
-      const target = waiting.find((each) => each.id === id) ?? waiting[0];
+      const target = [...waiting, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
       if (!target) return;
       if (!state.item || state.session !== session) {
         leave();
         state.session = session;
         remember();
-        state.ids = waiting.map((each) => each.id);
+        state.ids = [...new Set([...waiting.map((each) => each.id), target.id])];
         answered.clear();
         visited.clear();
         show(target);
@@ -268,7 +272,7 @@ export function createSeries({
       if (!state.item) return;
       if (state.frozen === 'changed') return moveTo(state.item.id);
       const waiting = listed();
-      collect(waiting);
+      collect();
       const current = state.item.id;
       const next = skipped(state.ids, current, new Set(waiting.keys()));
       if (next) moveTo(next);

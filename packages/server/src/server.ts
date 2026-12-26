@@ -76,6 +76,7 @@ import {
   workflowsListData,
   workflowsShowData,
   type DirectLine,
+  APPROVE_OPTION,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -549,6 +550,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { carnet, session } = runners.resolve(params.session);
     runners.refuseWhileClosing(session);
     const { session: _session, ...input } = params;
+    // Approving checks and keeps the models the steps name.
+    if (input.option?.startsWith(APPROVE_OPTION)) await runners.readModels();
     const outcome = carnet.supervisor.reply(session.id, input, {
       ...runners.launchHost(session),
       permissions: runners.asked(session.id),
@@ -1512,6 +1515,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         session.id,
         params.content,
         runners.launchHost(session),
+        params.agent,
       );
       return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
     },

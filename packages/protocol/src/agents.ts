@@ -205,6 +205,8 @@ export const NextOptionSchema = z.object({
   after: z.string().optional(),
   // send-back, back: the round of the loop this gesture is, out of its rounds.
   round: z.object({ used: count, rounds: count }).optional(),
+  // What the supervisor confirms before it starts.
+  confirm: z.string().optional(),
 });
 export type NextOptionData = z.infer<typeof NextOptionSchema>;
 

@@ -179,3 +179,26 @@ test('a chain refuses a then on a workflow, and writes steps instead of a run', 
   expect(steps()).toHaveLength(2);
   expect(carnet.runs.list(SESSION)).toEqual([]);
 });
+
+test('the plan of an agent launched with a then hands in s1 and s2 and is approved', async () => {
+  const then = [{ kind: 'implement', via: 'promote' }];
+  const started = await call('agent_start', { name: 'csv', task: 't', kind: 'plan', then });
+  expect(started.isError).toBe(false);
+  const brief = 'brief: { goal: g, why: w, done: d }';
+  const block = ['s1', 's2']
+    .map((id) => `  - { id: ${id}, title: t, kind: implement, ${brief} }`)
+    .join('\n');
+  const path = report(
+    'csv',
+    `## Understanding\n\nu\n\n## Plan\n\n\`\`\`yaml\nsteps:\n${block}\n\`\`\`\n`,
+  );
+  const done = await call('agent_done', { name: 'csv', report_path: path });
+  expect(done.text).not.toContain('cannot be approved');
+
+  expect(carnet.plans.approve(SESSION, 'csv', 1, { forkUnavailable: null }).steps).toBe(2);
+  expect(carnet.steps.list(agent('csv').job!).map(({ step }) => step.id)).toEqual([
+    'then-1',
+    's1',
+    's2',
+  ]);
+});

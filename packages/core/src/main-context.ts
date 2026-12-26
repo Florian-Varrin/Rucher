@@ -28,6 +28,7 @@ import {
   type ModifiedLine,
   type PromotedLine,
   type AppliedLine,
+  type PlanApprovedLine,
   type PlanEditedLine,
   type ProposalLine,
   type TriagedLine,
@@ -125,6 +126,11 @@ export function applyContext(agentId: number, data: AppliedLine): EnqueueMainCon
 export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {
   const data: PlanEditedLine = { name: agent.name, version };
   return { kind: 'plan.edited', agentId: agent.id, data };
+}
+
+export function planApprovedContext(agent: Agent, steps: number): EnqueueMainContextInput {
+  const data: PlanApprovedLine = { name: agent.name, steps };
+  return { kind: 'plan.approved', agentId: agent.id, data };
 }
 
 export function injectedContext(result: InjectResult): EnqueueMainContextInput {

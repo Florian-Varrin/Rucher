@@ -385,6 +385,8 @@ export const PendingListResultSchema = z.object({
   items: z.array(PendingItemSchema),
   // Absent on an older server.
   entries: z.array(PendingEntrySchema).optional(),
+  // What can still be answered on agents that ask nothing.
+  aside: z.array(PendingItemSchema).optional(),
 });
 
 export const PendingReplyParamsSchema = z.object({
@@ -561,6 +563,7 @@ export const PendingChangedEventSchema = z.object({
   ...fromSession,
   items: z.array(PendingItemSchema),
   entries: z.array(PendingEntrySchema).optional(),
+  aside: z.array(PendingItemSchema).optional(),
 });
 // A new or updated line, under the same `id`.
 export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });

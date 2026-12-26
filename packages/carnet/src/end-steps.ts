@@ -28,7 +28,7 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
   apply: 'apply',
 };
 
-type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
+export type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
   Partial<
     Pick<Agent, 'role' | 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>
   >;
@@ -258,6 +258,10 @@ export interface ThenContext {
   // A target that can still take sent work back.
   canResumeSource: boolean;
   planSteps: number;
+  // The steps of its plan's block.
+  blockSteps: number;
+  // Its plan holds steps that are not approved yet.
+  approvable: boolean;
   // A workflow run's steps, put first in this order, and the one its agent already took.
   first?: readonly string[] | undefined;
   drop?: string | undefined;
@@ -289,7 +293,7 @@ export function applicableThen(
       case 'resume source':
         return context.canResumeSource;
       case 'waves':
-        return deliverablesOf(agent).includes('plan') && context.planSteps >= 2;
+        return deliverablesOf(agent).includes('plan') && context.approvable;
       case 'promote':
       case 'spawn':
         return context.kinds.resolved.has(step.kind!);

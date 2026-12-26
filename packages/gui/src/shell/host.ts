@@ -97,11 +97,18 @@ export function createHost(context: HostContext) {
     void nextTick(() => context.chatView()?.focusItem());
   }
 
+  // Those waiting, and those of an approved plan, which still take actions.
+  function actionable(): AgentView[] {
+    const view = context.session()?.view;
+    const approved = view?.agents.filter((agent) => agent.planApproved) ?? [];
+    return [...(view?.waiting ?? []), ...approved];
+  }
+
   // The agent a typed name means, `@` or not, or why it cannot be acted on.
   function waitingAgent(typed: string): { session: string; agent: AgentView } | string {
     const name = bare(typed);
     const session = context.session();
-    const agent = session?.view?.waiting.find((item) => item.name === name);
+    const agent = actionable().find((item) => item.name === name);
     return session && agent ? { session: session.id, agent } : `${name} does not wait on you.`;
   }
 
@@ -338,7 +345,10 @@ export function createHost(context: HostContext) {
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       const { session, agent } = found;
-      const item = context.session()?.pending.find((one) => one.agent === agent.name);
+      const current = context.session();
+      const item = [...(current?.pending ?? []), ...(current?.view?.aside ?? [])].find(
+        (one) => one.agent === agent.name,
+      );
       if (!action) {
         if (!item) return `${agent.name} has nothing to answer.`;
         open(item.id);
@@ -354,7 +364,7 @@ export function createHost(context: HostContext) {
       notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
       return null;
     },
-    waitingAgents: () => (context.session()?.view?.waiting ?? []).map(agentValue),
+    waitingAgents: () => actionable().map(agentValue),
     async nextOptions(typed) {
       const found = waitingAgent(typed);
       if (typeof found === 'string') return [];

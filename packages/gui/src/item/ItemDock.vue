@@ -133,7 +133,7 @@ function pick(index: number): void {
   active.value = index;
   if (waits(row.option)) return;
   if (row.option.role === 'edit') emit('edit', props.item);
-  else if (row.option.ask.length > 0) {
+  else if (row.option.ask.length > 0 || row.option.confirm) {
     asking.value = row.option;
     void nextTick(() => {
       const first = root.value?.querySelector<HTMLElement>('[data-ask]');
@@ -397,6 +397,7 @@ defineExpose({ focus });
       />
       <form v-else-if="asking" class="ask" data-testid="item-ask" @submit.prevent="sendAsked">
         <p>{{ asking.label }}</p>
+        <p v-if="asking.confirm" data-testid="item-confirm">{{ asking.confirm }}</p>
         <label v-for="ask in asking.ask" :key="ask.field">
           <span>{{ ask.label }}</span>
           <select
@@ -425,7 +426,14 @@ defineExpose({ focus });
           </div>
         </label>
         <div class="buttons">
-          <button type="submit" data-testid="ask-send" :disabled="locked || !asked">Send</button>
+          <button
+            type="submit"
+            data-testid="ask-send"
+            :data-ask="asking.ask.length === 0 || undefined"
+            :disabled="locked || !asked"
+          >
+            Send
+          </button>
           <button type="button" data-testid="ask-back" @click="back">Back</button>
         </div>
       </form>

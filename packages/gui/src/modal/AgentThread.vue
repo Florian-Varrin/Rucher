@@ -19,12 +19,14 @@ const props = defineProps<{
   session: TreeSession;
   name: string;
 }>();
-const emit = defineEmits<{ plan: []; report: []; close: [] }>();
+const emit = defineEmits<{ plan: []; report: []; item: [id: string]; close: [] }>();
 const state = props.desk.state;
 const target = { session: props.session.id, agent: props.name };
 
 const agent = computed(() => props.session.view?.agents.find((item) => item.name === props.name));
 const served = computed(() => props.session.served === true);
+// What an agent that asks nothing still takes.
+const actions = computed(() => props.session.aside?.find((item) => item.agent === props.name));
 const thread = computed(() => props.chat.threads[threadKey(target)]);
 const runner = computed(() => runnerOf(state, target.session, target.agent));
 const running = computed(() => targetRuns(state, target.session, target.agent));
@@ -180,6 +182,14 @@ defineExpose({
           @click="toggleBrief"
         >
           Brief
+        </button>
+        <button
+          v-if="actions"
+          type="button"
+          data-testid="agent-actions"
+          @click="emit('item', actions.id)"
+        >
+          Actions
         </button>
         <button v-if="hasPlan" type="button" data-testid="agent-plan" @click="emit('plan')">
           Plan

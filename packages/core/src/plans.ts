@@ -1,14 +1,26 @@
-import { type Agent, deliverablesOf, type PlanAuthor, type PlanVersion } from '@rucher/carnet';
-import { type MethodResult, RucherError } from '@rucher/protocol';
-import { planEditedMessage, planRefusedMessage } from '@rucher/render';
+import {
+  type Agent,
+  deliverablesOf,
+  type PlanAuthor,
+  type PlanJobStep,
+  type PlanVersion,
+} from '@rucher/carnet';
+import {
+  type JobStepView,
+  type MethodResult,
+  RucherError,
+  type Step,
+  type StepProblem,
+} from '@rucher/protocol';
+import { planEditedMessage, planRefusedMessage, plannedRunTag } from '@rucher/render';
 import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
-import { checkPlan } from './plan-check.ts';
+import { checkPlan, resolvePlan } from './plan-check.ts';
 import type { PlanSteps } from './plan-steps.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
-import type { StepRunHost } from './step-run.ts';
+import { frozenStepRun, type StepRunHost } from './step-run.ts';
 
 const reportPlan = (agent: Agent) => {
   if (!deliverablesOf(agent).includes('plan')) return undefined;
@@ -56,9 +68,10 @@ export function checkHandIn(
   const written = report === undefined ? undefined : planContent(report);
   if (written !== undefined && same(written, latest)) {
     const sections = onlySections(report!, [['understanding'], PLAN_SECTIONS]);
-    return checkPlan(carnet, agent.session, sections, host);
+    return checkPlan(carnet, agent.session, sections, host, agent);
   }
-  return { ...checkPlan(carnet, agent.session, latest.content, host), savedVersion: latest.n };
+  const checked = checkPlan(carnet, agent.session, latest.content, host, agent);
+  return { ...checked, savedVersion: latest.n };
 }
 
 /** The edit a hand-in would cover without its agent having read it. */
@@ -100,6 +113,8 @@ function firstVersion(carnet: Carnet, agent: Agent): PlanVersion | undefined {
 
 /** Freezes a plan, refused while its steps have an error; one already approved stays so. */
 export function approvePlan(carnet: Carnet, agent: Agent, host: StepRunHost): void {
+  // Work on a plan whose steps are in the job amends nothing: only its own approval does.
+  if (carnet.steps.ofPlan(agent.id).length) return;
   const latest = carnet.plans.latest(agent.id);
   const content = latest?.content ?? reportPlan(agent);
   if (content === undefined) return;
@@ -111,6 +126,72 @@ export function approvePlan(carnet: Carnet, agent: Agent, host: StepRunHost): vo
   }
   firstVersion(carnet, agent);
   carnet.plans.freeze(agent.id);
+}
+
+export interface PlanApproval {
+  version: number;
+  steps: number;
+  // The loops of the steps, with the most rounds each may send back.
+  loops: { step: string; back: string; rounds: number }[];
+  warnings: StepProblem[];
+  // The kinds of the launch's chain steps the plan's steps take the place of.
+  replaced: string[];
+}
+
+/**
+ * The supervisor's approval of a plan's steps: writes them to the plan's job, as they would run now.
+ * A version already approved adds nothing.
+ */
+export function approveSteps(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  version: number,
+  host: StepRunHost,
+): PlanApproval {
+  const agent = carnet.agents.require(session, name);
+  const latest = carnet.plans.latest(agent.id);
+  const content = latest?.content ?? reportPlan(agent);
+  if (content === undefined) throw noPlan(name);
+  const current = latest?.n ?? 0;
+  if (version !== current) {
+    throw new RucherError(
+      'PLAN_CHANGED',
+      `The plan changed: it is now at version ${current}`,
+      undefined,
+      { version: current, content },
+    );
+  }
+  const approved = (
+    steps: readonly Step[],
+    warnings: StepProblem[] = [],
+    replaced: string[] = [],
+  ): PlanApproval => ({
+    replaced,
+    version: carnet.plans.latest(agent.id)!.n,
+    steps: steps.length,
+    loops: steps.flatMap(({ id, loop }) =>
+      loop ? [{ step: id, back: loop.back, rounds: loop.rounds! }] : [],
+    ),
+    warnings,
+  });
+  const held = carnet.steps.ofPlan(agent.id);
+  if (latest?.frozenAt && held.length) return approved(held.map(({ step }) => step));
+  const { result, steps } = resolvePlan(carnet, session, content, host, agent);
+  if (result.problems) {
+    throw new RucherError('INVALID_INPUT', planRefusedMessage(name, result.problems));
+  }
+  if (!steps.length)
+    throw new RucherError('INVALID_INPUT', `The plan of ${name} has no steps block`);
+  const { replaced } = carnet.steps.besidePlan(agent.job!, agent.id);
+  carnet.steps.setPlan(session, agent.job!, agent.id, steps);
+  firstVersion(carnet, agent);
+  carnet.plans.freeze(agent.id);
+  return approved(
+    carnet.steps.ofPlan(agent.id).map(({ step }) => step),
+    result.warnings,
+    replaced.map(({ step }) => step.kind!),
+  );
 }
 
 /** An agent's report with its plan read from the latest version, which may have been edited. */
@@ -153,14 +234,43 @@ export function showPlan(
   }
   const content = shown?.content ?? reportPlan(agent);
   if (content === undefined) throw noPlan(name);
+  const held = carnet.steps.ofPlan(agent.id);
   return {
     version: shown?.n ?? 0,
     author: shown?.author ?? 'agent',
     content,
-    frozen: !!shown?.frozenAt,
+    // Steps in the job leave the approved plan open to amendments.
+    frozen: !!shown?.frozenAt && !held.length,
     versions: versions.map(({ n, author, createdAt }) => ({ n, author, at: createdAt })),
-    ...checkPlan(carnet, session, content, host),
+    // What was approved is read as stored, whatever the definitions and settings say now.
+    ...(shown && held.length && shown.n === versions.findLast((one) => one.frozenAt)?.n
+      ? { steps: approvedSteps(carnet, session, held) }
+      : checkPlan(carnet, session, content, host, agent)),
   };
+}
+
+function approvedSteps(
+  carnet: Carnet,
+  session: string,
+  held: readonly PlanJobStep[],
+): JobStepView[] {
+  const frozen = new Map(held.map((one) => [one.step.id, one]));
+  return carnet.steps.views(session, held[0]!.job).flatMap((view) => {
+    const found = frozen.get(view.step.id);
+    if (!found) return [];
+    const { step, kindDef } = found;
+    const run = frozenStepRun(found);
+    const context = step.continue === undefined ? run.mode : 'promote';
+    return [
+      {
+        ...view,
+        ...(step.loop ? { rounds: step.loop.rounds! } : {}),
+        abbr: kindDef.abbr,
+        runTag: plannedRunTag({ ...run, context }),
+        level: step.level!,
+      },
+    ];
+  });
 }
 
 export interface PlanEdit {
@@ -188,7 +298,7 @@ export function editPlan(
   }
   const agent = carnet.agents.require(session, name);
   const latest = carnet.plans.latest(agent.id);
-  if (latest?.frozenAt) {
+  if (latest?.frozenAt && !carnet.steps.ofPlan(agent.id).length) {
     throw new RucherError('PLAN_FROZEN', `The plan is approved at version ${latest.n}`);
   }
   if (agent.status === 'closed') {

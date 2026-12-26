@@ -63,7 +63,7 @@ export const AgentViewSchema = z.object({
   kind: z.string(),
   abbr: z.string(),
   status: z.string(),
-  // What it is doing now, whatever its status; absent once closed.
+  // What it is doing now, whatever its status; absent once closed or its plan approved.
   state: z.enum(AGENT_STATES).optional(),
   // Set while it is down or paused.
   stopped: z.object({ cause: z.string(), since: z.string() }).optional(),
@@ -90,6 +90,8 @@ export const AgentViewSchema = z.object({
   laterAfter: z.string().nullable(),
   // Back from a Later after an agent: at the head of waiting on the user.
   recalled: z.boolean(),
+  // Its plan is approved and nothing else is asked: in none of waiting, blocked and running.
+  planApproved: z.boolean().optional(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
   reportPath: z.string().nullable(),
@@ -243,6 +245,8 @@ export const SessionViewSchema = z.object({
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),
+  // What can still be answered on agents that ask nothing; neither listed nor counted as waiting.
+  aside: z.array(PendingItemSchema).optional(),
   // Absent on an older server.
   entries: z.array(PendingEntrySchema).optional(),
   jobs: z.array(JobViewSchema),

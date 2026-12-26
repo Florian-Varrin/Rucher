@@ -494,3 +494,21 @@ test('a row opened again is still gone through before the next one', () => {
   });
   expect(seen).toEqual(['b', 'c', 'd']);
 });
+
+test('what waits on nobody opens by its id, and no series walks into it', () => {
+  const listed = [item('a'), item('b')];
+  const series = createSeries({
+    desk: { request: (async () => ({})) as never, refresh: () => Promise.resolve() },
+    chat: { keepUnsent: async () => {} },
+    items: () => listed,
+    aside: () => [item('approved')],
+  });
+  series.open('s1');
+  expect(series.state.ids).toEqual(['a', 'b']);
+  series.open('s1', 'approved');
+  series.sync();
+  expect([series.state.item?.id, series.state.frozen]).toEqual(['approved', null]);
+  series.skip();
+  series.skip();
+  expect(series.state.item?.id).not.toBe('approved');
+});

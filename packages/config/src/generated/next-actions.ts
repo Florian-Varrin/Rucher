@@ -179,7 +179,7 @@ Record each route: \`sent\`, \`fixed\` (in main), \`promoted\` (the reviewer kee
     promote_server: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`: the server continues it in {{target}}'s worktree, and its brief lists the findings it kept.`,
   },
   waves: {
-    option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
+    option: `- **Waves:** the plan's steps are approved by the human, from what waits on them: no call to make.`,
   },
   workflow: {
     alternatives: `Alternatives, off the workflow, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its run:`,

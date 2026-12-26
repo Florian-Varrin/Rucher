@@ -35,7 +35,7 @@ import {
   type AgentRole,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { statusWhenDone, thenOf } from './end-steps.ts';
+import { deliverablesOf, type EndAgent, statusWhenDone, thenOf } from './end-steps.ts';
 import { requireJob, requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
@@ -1358,7 +1358,16 @@ export interface Promotion {
   formerTarget: string | undefined;
   // The mission is still the former kind's.
   missionKept: boolean;
+  // The former kind handed in a plan.
+  fromPlan: boolean;
   untold: boolean;
+}
+
+// From the contract and declaration a promotion kept of the former kind.
+function handedPlan(payload: Record<string, unknown> | null | undefined): boolean {
+  const { kind_def: kindDef, produced } = payload ?? {};
+  if (!kindDef) return false;
+  return deliverablesOf({ kindDef, produced: produced ?? null } as EndAgent).includes('plan');
 }
 
 /** The last promotion an agent went on from. */
@@ -1374,6 +1383,7 @@ export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
   return {
     formerTarget: typeof payload?.former_target === 'string' ? payload.former_target : undefined,
     missionKept: payload?.mission_kept === true,
+    fromPlan: handedPlan(payload),
     untold: payload?.untold === true && at === rows.length - 1,
   };
 }

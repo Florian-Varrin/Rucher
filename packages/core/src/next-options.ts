@@ -1,6 +1,11 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
-import { type Agent, outdatedByAnswers, resumesWithAnswers } from '@rucher/carnet';
-import { optionLabel, type OptionLabelInput, runThen } from '@rucher/render';
+import {
+  type Agent,
+  outdatedByAnswers,
+  resumesWithAnswers,
+  type ThenContext,
+} from '@rucher/carnet';
+import { optionLabel, type OptionLabelInput, runThen, wholePlanConfirm } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
 import { waitingApply } from './apply-choices.ts';
@@ -33,20 +38,25 @@ function thenOptions(
   agent: Agent,
   step: RunStep | undefined,
   text: string,
-  planSteps: number,
+  { planSteps, blockSteps }: Pick<ThenContext, 'planSteps' | 'blockSteps'>,
 ): NextOptionData[] {
   const parsed = parseThen(text);
   switch (parsed?.primitive) {
     case 'inject':
       return [option('inject'), option('summarize')];
-    case 'promote':
+    case 'promote': {
+      const wholePlan = isWholePlan(parsed.kind, planSteps);
       return [
         option(
           'promote',
-          { kind: parsed.kind, wholePlan: isWholePlan(parsed.kind, planSteps) },
-          { kind: parsed.kind! },
+          { kind: parsed.kind, wholePlan },
+          {
+            kind: parsed.kind!,
+            ...(wholePlan && blockSteps ? { confirm: wholePlanConfirm(blockSteps) } : {}),
+          },
         ),
       ];
+    }
     case 'spawn': {
       // A step chain is named by the job, which the launch proposal carries.
       const run =
@@ -146,9 +156,9 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
     return recommendFirst([...lead, option('triage'), ...laterOptions(carnet, session, agent)]);
   }
   const held = heldBy(carnet, session, agent.name) !== undefined;
-  const { planSteps } = thenContext(carnet, session, agent, step);
+  const context = thenContext(carnet, session, agent, step);
   const then = nextThen(carnet, session, agent);
-  const steps = then.flatMap((text) => thenOptions(agent, step, text, planSteps));
+  const steps = then.flatMap((text) => thenOptions(agent, step, text, context));
   if (agent.status === 'apply' && !held && !steps.some((item) => item.type === 'apply')) {
     steps.unshift(option('apply'));
   }

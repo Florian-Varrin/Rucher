@@ -11,15 +11,23 @@ import {
   type Step,
 } from '@rucher/protocol';
 import { type Agent, kindWord, listAgents, originOf } from '../agents.ts';
-import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
+import {
+  actionWord,
+  deliverablesOf,
+  deliverOf,
+  gesturesOf,
+  gestureWord,
+  mayProduce,
+} from '../end-steps.ts';
 import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { listJobSteps } from '../job-steps.ts';
+import { listJobSteps, listPlanSteps } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
 import { stepHolds, stepPlaceOf } from '../step-runs.ts';
 import { stepViews } from '../step-state.ts';
 import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
+import { latestPlan } from '../plan-versions.ts';
 import { listQuestions } from '../questions.ts';
 import {
   type AttachedTo,
@@ -98,6 +106,8 @@ export interface AgentView {
   model: string | null;
   effort: string | null;
   context: string | null;
+  // Set while its plan is approved and nothing else is asked of the human.
+  planApproved?: true;
   step: AgentRunStep | null;
   job: number | null;
   compactions: number;
@@ -212,6 +222,17 @@ interface OpenAgents {
   warned: ReadonlySet<number>;
 }
 
+// Its latest version's steps are in the job, and nothing else was asked since.
+function hasApprovedPlan(ctx: Ctx, agent: Agent): boolean {
+  return (
+    (agent.status === 'review' || agent.status === 'answer') &&
+    deliverablesOf(agent).includes('plan') &&
+    !!latestPlan(ctx, agent.id)?.frozenAt &&
+    listPlanSteps(ctx, agent.id).length > 0 &&
+    listQuestions(ctx, agent.session, agent.name, true).length === 0
+  );
+}
+
 // Deferring every finding is the human's choice to move on.
 function allDeferred(ctx: Ctx, agent: Agent): boolean {
   const pending = listFindings(ctx, agent.session, agent.name, 'open');
@@ -309,7 +330,9 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   const loopAwaited = isUserActionStatus(agent.status) ? loopHeld : undefined;
   const awaited = blocker ? undefined : (reviewed ?? loopAwaited);
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
-  const action = actionWord(agent, committed);
+  const blocked = blocker || awaited !== undefined || laterWaiting;
+  const approved = !blocked && hasApprovedPlan(ctx, agent);
+  const action = approved ? 'plan approved' : actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
   return {
     id: agent.id,
@@ -318,7 +341,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     kind: kindWord(agent),
     abbr: abbrOf(agent),
     status: agent.status,
-    ...stateOf(agent),
+    ...(approved ? { planApproved: true as const } : stateOf(agent)),
     level: agent.level,
     ...(agent.waitingForRoomSince ? { waitingForRoom: { since: agent.waitingForRoomSince } } : {}),
     gesture: gestureWord(agent),
@@ -328,7 +351,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     blockedOn: awaited ?? (laterWaiting && !blocker ? agent.laterAfter : agent.blockedOn),
     awaiting: awaited ?? null,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
-    blocked: blocker || awaited !== undefined || laterWaiting,
+    blocked,
     blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
@@ -403,7 +426,12 @@ interface Built {
 }
 
 function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean {
-  return isUserActionStatus(view.status) && !view.blocked && !tableIsAbout(main, view.name);
+  return (
+    isUserActionStatus(view.status) &&
+    !view.planApproved &&
+    !view.blocked &&
+    !tableIsAbout(main, view.name)
+  );
 }
 
 // One pass, with no workflow step: only the count is wanted.
@@ -443,7 +471,8 @@ function shown(step: Step): Step {
   return { ...step, loop: loop as NonNullable<Step['loop']> };
 }
 
-function stepsOf(ctx: Ctx, job: number, agents: readonly Agent[]): JobView['steps'] {
+/** The steps of a job as a client reads them; undefined when it has none. */
+export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): JobView['steps'] {
   const rows = listJobSteps(ctx, job);
   if (rows.length === 0) return undefined;
   const open = new Set(agents.filter((a) => a.status !== 'closed').map((a) => a.name));
@@ -471,7 +500,7 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
   const all = listAgents(ctx, session, { includeClosed: true });
   const agents = all.filter((agent) => !kind || agent.kind === kind);
   return jobs.map(({ id, title, owner, state, summary, deliver }) => {
-    const steps = stepsOf(ctx, id, all);
+    const steps = jobStepViews(ctx, id, all);
     const own = agents.filter((agent) => agent.job === id);
     return {
       id,
@@ -546,8 +575,11 @@ function buildSession(
       waiting,
       // Whatever its status, even one registered as running before its launch.
       blocked: agents.filter((view) => view.blocked),
-      // Running also takes any open agent no other section shows, so none drops off the board.
-      running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
+      // Running also takes any open agent no other section shows, so none drops off the board. An
+      // approved plan's agent is in no section: nothing runs and nothing waits.
+      running: agents.filter(
+        (view) => !view.blocked && !view.planApproved && !waitingIds.has(view.id),
+      ),
       proposals: proposals.map(launchProposalView),
       reported: all
         .filter((agent) => agent.reportPath)
@@ -560,7 +592,7 @@ function buildSession(
 function kindsOnScreen(sessions: readonly SessionView[]): KindInUse[] {
   const byName = new Map<string, string>();
   for (const session of sessions) {
-    for (const view of [...session.waiting, ...session.blocked, ...session.running]) {
+    for (const view of session.agents) {
       byName.set(view.kind, view.abbr);
     }
   }

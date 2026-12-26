@@ -14,7 +14,7 @@ import TriageView from './TriageView.vue';
 // The one dialog over the session: what is in it reads, the decision stays in the thread.
 const props = defineProps<{ desk: Desk; chat: Chat; modal: Modal }>();
 // The element the focus came from is gone.
-const emit = defineEmits<{ returned: [] }>();
+const emit = defineEmits<{ returned: []; item: [id: string] }>();
 const view = computed(() => props.modal.state.view);
 const session = computed(() =>
   treeOf(props.desk.state)
@@ -60,6 +60,11 @@ const title = computed(() => {
   const more = `${version ? ` · version ${version}` : ''}${editing ? ' · editing' : ''}`;
   return `${name} · ${TITLES[shown.type]}${more}`;
 });
+
+function openItem(id: string): void {
+  close();
+  emit('item', id);
+}
 
 // Its content mounts before the dialog opens, and opening it focuses its first button.
 function enter(): void {
@@ -207,6 +212,7 @@ const outside = clickOutside(escape);
         :name="view.agent"
         @plan="switchTo('plan')"
         @report="switchTo('report')"
+        @item="openItem"
         @close="close"
       />
     </template>

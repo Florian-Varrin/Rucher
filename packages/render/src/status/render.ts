@@ -99,6 +99,8 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+export const APPROVED_MARK = '✅';
+
 /** An agent's open findings in a word or two. */
 export function findingsCount(pending: number, deferred: number, blocking = 0): string | null {
   const allDeferred = deferred > 0 && deferred === pending;
@@ -207,6 +209,10 @@ function labelOf(agent: AgentView, tag: string | null): string {
   return tag ? `${agent.name} ${tag}` : agent.name;
 }
 
+export function agentMark(agent: AgentView): string {
+  return agent.planApproved && !agent.stopped ? APPROVED_MARK : agentEmoji(agent);
+}
+
 export function renderAgentLine(
   agent: AgentView,
   nameWidth = 0,
@@ -214,7 +220,7 @@ export function renderAgentLine(
   tag: string | null = null,
 ): string {
   const label = labelOf(agent, tag);
-  const head = `${agentEmoji(agent)} ${kindTag(agent.abbr)} ${label}`;
+  const head = `${agentMark(agent)} ${kindTag(agent.abbr)} ${label}`;
   const shown = [stopText(agent), text].filter(Boolean).join(' · ');
   const action = shown ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${shown}` : '';
   const note = noteBeside(agent);
@@ -296,7 +302,8 @@ export function renderReportHeader(agent: AgentView): string {
 }
 
 export function renderAgentListLine(agent: AgentView): string {
-  const action = agent.status === 'running' ? '' : ` → ${agent.gesture}`;
+  const next = agent.planApproved ? agent.action : `→ ${agent.gesture}`;
+  const action = agent.status === 'running' ? '' : ` ${next}`;
   const target = agent.target ? ` on ${agent.target}` : '';
   const blocked = agent.blockedOn
     ? ` blocked on ${agent.blockedOn}`
@@ -311,5 +318,5 @@ export function renderAgentListLine(agent: AgentView): string {
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
   const state = stopText(agent) ?? agent.status;
-  return `${agentEmoji(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
+  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

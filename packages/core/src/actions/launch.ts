@@ -20,6 +20,7 @@ import {
   type AgentOrigin,
   agentAccess,
   agentMode,
+  deliverablesOf,
   keptLevel,
   KIND_REQUIRED,
   mayProduce,
@@ -69,7 +70,7 @@ import { providerData } from '../code/provider-data.ts';
 import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { baseCommitOf, type EffortReport, taskLabel } from '@rucher/render';
+import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -592,6 +593,7 @@ export function promote(
   const newName = startsNew
     ? given.newName?.trim() || carnet.agents.successorName(session, name)
     : name;
+  const givesPlan = givesPlanAway(current, definition);
   const asked = carnet.agents.taskBrief(current);
   if (
     startsNew &&
@@ -635,6 +637,7 @@ export function promote(
         })
       : undefined;
   return withWorkspace(made, () => {
+    if (givesPlan) carnet.steps.dropPlan(current.id);
     const placed = made ? { ...input, isolated: made.path, providerData: made.data } : input;
     const result = startsNew
       ? promoteAsNew(
@@ -659,6 +662,11 @@ export function promote(
     const close = server ? [{ type: 'close' as const, agent: dropped.id }] : [];
     return { ...result, handedOver: dropped.name, effects: [...close, ...result.effects] };
   });
+}
+
+/** Whether a promotion gives the agent's whole plan to one agent that writes code. */
+export function givesPlanAway(current: Agent, definition: KindDefinition | undefined): boolean {
+  return !!definition?.access.includes('isolated') && deliverablesOf(current).includes('plan');
 }
 
 // A reviewer promoted to an isolated kind fixes its findings where the reviewed agent's work is.
@@ -857,9 +865,14 @@ function promoteAsNew(
   const isolatedSpace = input.isolated || current.isolatedSpace || undefined;
   const asked = carnet.agents.taskBrief(current);
   const goal = asked.goal ?? asked.formerGoal;
+  // A plan's own mission holds limits its implementer must not take: the plan is its work.
   const mission =
     input.mission?.trim() ||
-    (goal ? withMission(goal, current.mission) : (current.mission ?? undefined));
+    (givesPlanAway(current, definition)
+      ? planWorkMission(current.name)
+      : goal
+        ? withMission(goal, current.mission)
+        : (current.mission ?? undefined));
   const moved = movesSpace(current, input);
   const keptData = providerData(
     moved ? input.providerData : { ...current.providerData, ...input.providerData },

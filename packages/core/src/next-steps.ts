@@ -12,6 +12,7 @@ import {
 import { delivery } from './code/deliver.ts';
 import { allInterfaces } from './harnesses/registry.ts';
 import { reportWithPlan } from './plans.ts';
+import { readPlanSteps } from './plan-steps.ts';
 import { extractSection, planSteps } from './report.ts';
 import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
@@ -38,6 +39,7 @@ export function thenContext(
   const plan = deliverablesOf(agent).includes('plan')
     ? extractSection(report ?? '', ['plan'])
     : undefined;
+  const blockSteps = plan ? (readPlanSteps(plan)?.drafts.length ?? 0) : 0;
   return {
     kinds: carnet.kinds(),
     // A server lists the sessions of interfaces it does not ship too.
@@ -45,7 +47,10 @@ export function thenContext(
       allInterfaces().find((iface) => iface.id === carnet.sessions.require(session).interface)
         ?.thenPrimitives ?? [],
     canResumeSource: canSendBack(carnet, session, agent.target) && !loopSpent(step),
-    planSteps: planSteps(plan).length,
+    // The steps of its block, else what its text counts.
+    planSteps: blockSteps || planSteps(plan).length,
+    blockSteps,
+    approvable: blockSteps > 0 && !carnet.plans.latest(agent.id)?.frozenAt,
     ...runThen(step),
   };
 }
@@ -104,6 +109,7 @@ function nextStepsInput(
     agent,
     step,
     wholePlan: isWholePlan('implement', context.planSteps),
+    blockSteps: context.blockSteps,
     awaitingReview: view.awaiting ?? undefined,
     awaitingKind: awaited && !mayProduce(awaited, 'findings') ? kindWord(awaited) : undefined,
     discussions: carnet.discussions.openOf(agent.id),

@@ -239,7 +239,7 @@ function onStep(mission: string | undefined, cold: boolean, launched: LaunchBrie
 }
 
 for (const mission of ['OWN', undefined]) {
-  test(`a new agent keeps the plan step of the one it takes over, mission ${mission}`, () => {
+  test(`a new agent gets the plan rather than its author's step goal, mission ${mission}`, () => {
     const carnet = onStep(mission, !!mission);
     const { agent } = carnet.agents.promoteWith(SESSION, 'redis', {
       kind: 'implement',
@@ -248,7 +248,7 @@ for (const mission of ['OWN', undefined]) {
     });
     expect(agent.name).not.toBe('redis');
     const brief = carnet.brief(SESSION, agent.name);
-    expect(brief.mission).toBe(mission ? `STEP GOAL\n\n${mission}` : 'STEP GOAL');
+    expect(brief.mission).toBe('Carry out the plan of redis, attached below.');
     expect(brief.why).toBe('STEP WHY');
     expect(brief.done).toBeUndefined();
     expect(brief.parts.find((part) => part.title === 'notes.txt')?.text).toBe('the notes');
@@ -276,8 +276,7 @@ test('a promotion on a running step is heard over the step', () => {
   });
   const text = renderBrief(carnet.brief(SESSION, 'redis'));
   expect(text).toContain('Now, as implement: carry out your plan.');
-  expect(text).toContain('### Former goal, as plan: already done\n\nSTEP GOAL');
-  expect(text).toContain('Done when, then: STEP DONE');
+  expect(text).not.toContain('STEP GOAL');
   expect(text).toContain('## Why\n\nNEW WHY\n\n## Done when\n\nNEW DONE');
 });
 

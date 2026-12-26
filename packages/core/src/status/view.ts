@@ -61,6 +61,7 @@ export type EnrichedSessionView = Omit<
   can: SessionCan;
   holder: SessionHolder;
   pending: PendingItem[];
+  aside: PendingItem[];
   entries: PendingEntry[];
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
@@ -235,7 +236,11 @@ export function enrichAgent(
 export function enrichStatusView(
   view: StatusView,
   capabilities: ViewCapabilities,
-  pendingOf?: (session: string) => { items: PendingItem[]; entries: PendingEntry[] },
+  pendingOf?: (session: string) => {
+    items: PendingItem[];
+    entries: PendingEntry[];
+    aside: PendingItem[];
+  },
   contextTokens?: ContextTokens,
   efforts?: ObservedEfforts,
   sessionTokens?: SessionContextTokens,
@@ -287,6 +292,7 @@ export function enrichStatusView(
         contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
         pending: pending ?? [],
         entries: list?.entries ?? [],
+        aside: list?.aside ?? [],
         waitingCount: list?.entries.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),

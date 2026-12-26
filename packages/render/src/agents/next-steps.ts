@@ -9,7 +9,7 @@ import {
   resumesWithAnswers,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
-import { WHOLE_PLAN_LABEL } from './next-options.ts';
+import { WHOLE_PLAN_LABEL, wholePlanConfirm } from './next-options.ts';
 import { NEXT_ACTIONS } from '@rucher/config';
 import { type RunStep, runTitle, runThen } from './run-step.ts';
 
@@ -179,6 +179,9 @@ function optionsBlock(
     if (!option) continue;
     if (input.wholePlan && text === 'promote implement') {
       option = option.replace('**Implement next', `**${WHOLE_PLAN_LABEL}`);
+      if (input.blockSteps) {
+        option += ` ${wholePlanConfirm(input.blockSteps)} Ask the human to confirm that first.`;
+      }
     }
     if (text === recommended) lead.push(recommend(option));
     else options.push(option);
@@ -247,6 +250,8 @@ export interface NextStepsInput {
   agent: Agent;
   // Its plan has several steps.
   wholePlan?: boolean | undefined;
+  // The number of steps of its plan's block.
+  blockSteps?: number | undefined;
   step?: RunStep | undefined;
   // Its open discussions.
   discussions: readonly Discussion[];

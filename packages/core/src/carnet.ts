@@ -71,6 +71,12 @@ import {
   bindStep,
   handSteps,
   listJobSteps,
+  listPlanSteps,
+  stepsBesidePlan,
+  jobStepViews,
+  setPlanSteps,
+  dropPlanSteps,
+  type FrozenStep,
   moveSteps,
   pendingStepFor,
   sendStepRound,
@@ -247,7 +253,14 @@ import {
 } from './actions/reply.ts';
 import type { AskedPermission } from './pending.ts';
 import { checkPlan } from './plan-check.ts';
-import { checkHandIn, editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
+import {
+  approveSteps,
+  checkHandIn,
+  editPlan,
+  type PlanEdit,
+  planUpdate,
+  showPlan,
+} from './plans.ts';
 import type { StepRunHost } from './step-run.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
@@ -533,6 +546,13 @@ export class Carnet {
   // A job's steps.
   readonly steps = {
     list: (job: number) => listJobSteps(this.ctx, job),
+    ofPlan: (agentId: number) => listPlanSteps(this.ctx, agentId),
+    besidePlan: (job: number, agentId: number) => stepsBesidePlan(this.ctx, job, agentId),
+    views: (session: string, job: number) =>
+      jobStepViews(this.ctx, job, listAgents(this.ctx, session, { includeClosed: true })) ?? [],
+    setPlan: (session: string, job: number, agentId: number, steps: readonly FrozenStep[]) =>
+      this.write(() => setPlanSteps(this.ctx, session, job, agentId, steps)),
+    dropPlan: (agentId: number) => this.write(() => dropPlanSteps(this.ctx, agentId)),
     placeOf: (agent: Agent) => stepPlaceOf(this.ctx, agent),
     pending: (session: string, job: number, kind: string, target: string | undefined) =>
       pendingStepFor(this.ctx, session, job, kind, target),
@@ -682,10 +702,18 @@ export class Carnet {
     save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
       this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
     freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
+    approve: (session: string, agent: string, version: number, host: StepRunHost) =>
+      this.write(() => approveSteps(this, session, agent, version, host)),
     show: (session: string, agent: string, version?: number, host?: StepRunHost) =>
       showPlan(this, session, agent, version, host),
-    check: (session: string, content: string, host?: StepRunHost) =>
-      checkPlan(this, session, content, host),
+    check: (session: string, content: string, host?: StepRunHost, agent?: string) =>
+      checkPlan(
+        this,
+        session,
+        content,
+        host,
+        agent === undefined ? undefined : this.agents.require(session, agent),
+      ),
     checkHandIn: (agent: Agent, reportPath: string, host: StepRunHost) =>
       checkHandIn(this, agent, reportPath, host),
     edit: (session: string, agent: string, edit: PlanEdit) =>

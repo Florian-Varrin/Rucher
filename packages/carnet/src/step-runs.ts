@@ -1,8 +1,8 @@
-import { type Step, type StepStatus, type WorkflowStep } from '@rucher/protocol';
+import { chainStepId, type Step, type StepStatus, type WorkflowStep } from '@rucher/protocol';
 import type { Agent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
-import { type JobStep, listJobSteps, updateJobStep } from './job-steps.ts';
+import { chainOf, type JobStep, listJobSteps, updateJobStep } from './job-steps.ts';
 import type { WorkflowRun } from './workflow-runs.ts';
 
 /** A chain of a job's steps, read as a run; its id is the job's number. */
@@ -21,26 +21,6 @@ export interface StepPlace {
 }
 
 const SETTLED: ReadonlySet<StepStatus> = new Set(['done', 'skipped']);
-
-const linked = (step: Step): string[] =>
-  [step.target, step.continue, step.loop?.back, ...(step.deps ?? [])].filter(
-    (id) => id !== undefined,
-  );
-
-// The steps tied to one, in the job's order.
-function chainOf(rows: readonly JobStep[], id: string): JobStep[] {
-  const ids = new Set([id]);
-  let size = 0;
-  while (size < ids.size) {
-    size = ids.size;
-    for (const { step } of rows) {
-      const ties = linked(step);
-      if (ids.has(step.id)) for (const tie of ties) ids.add(tie);
-      else if (ties.some((tie) => ids.has(tie))) ids.add(step.id);
-    }
-  }
-  return rows.filter(({ step }) => ids.has(step.id));
-}
 
 const NAMED_KINDS = 2;
 
@@ -263,7 +243,7 @@ export function addChain(
   const taken = new Set(listJobSteps(ctx, job).map(({ step }) => step.id));
   const ids: string[] = [];
   for (let n = 1; ids.length < count; n += 1) {
-    if (!taken.has(`s${n}`)) ids.push(`s${n}`);
+    if (!taken.has(chainStepId(n))) ids.push(chainStepId(n));
   }
   const insert = ctx.db.prepare(
     `INSERT INTO job_steps (job, id, position, definition, updated_at) VALUES (?, ?, ?, ?, ?)`,

@@ -63,6 +63,7 @@ const series = createSeries({
   desk,
   chat,
   items: (session) => sessionOf(session)?.pending ?? [],
+  aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],
 });
 const layout = createLayout();
@@ -260,7 +261,7 @@ function editProposal(item: PendingItem): void {
 }
 
 watch(
-  () => JSON.stringify(selectedSession.value?.pending),
+  () => JSON.stringify([selectedSession.value?.pending, selectedSession.value?.aside]),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
   },
@@ -519,7 +520,7 @@ onUnmounted(() => {
       @ask="askSession"
     />
     <ContextMenu :platform="desk.platform" @error="fail" />
-    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
+    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" @item="open" />
     <Palette
       :open="paletteOpen"
       :registry="registry"

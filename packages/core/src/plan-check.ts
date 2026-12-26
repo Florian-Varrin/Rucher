@@ -1,9 +1,19 @@
-import { loopProblems } from '@rucher/carnet';
 import {
+  type Agent,
+  deliverablesOf,
+  type FrozenStep,
+  keptSteps,
+  loopProblems,
+  type PlanJobStep,
+  sharedRepos,
+} from '@rucher/carnet';
+import {
+  CHAIN_STEP_PREFIX,
   DeliverSchema,
   deliverProblem,
   type JobStepView,
   type KindDefinition,
+  type LaunchSources,
   parseThen,
   type Step,
   type StepProblem,
@@ -12,6 +22,7 @@ import { plannedSteps } from '@rucher/carnet';
 import { plannedRunTag } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { definitions } from './config.ts';
+import { launchPreset, presetMode, presetSnapshot } from './launch-preset.ts';
 import {
   type DraftStep,
   draftSteps,
@@ -23,7 +34,7 @@ import {
   readPlanSteps,
   withLines,
 } from './plan-steps.ts';
-import { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
+import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 import { loopRounds } from './workflow-steps.ts';
 
 interface Checked {
@@ -31,6 +42,8 @@ interface Checked {
   run: StepRun;
   // Undefined when the kind or the preset is at fault.
   definition?: KindDefinition | undefined;
+  // Set for a step an amendment leaves as written: it is checked against what was approved.
+  frozen?: PlanJobStep | undefined;
 }
 
 interface Found {
@@ -203,6 +216,42 @@ function kindProblems(
   return problems;
 }
 
+// The ids of the plan taken in the job by steps that stay beside it, or by an earlier plan there.
+function takenIds(carnet: Carnet, agent: Agent): Map<string, string> {
+  const taken = new Map<string, string>();
+  const { job } = agent;
+  if (job === null) return taken;
+  if (!carnet.steps.ofPlan(agent.id).length) {
+    const since = (id: number) => carnet.plans.versions(id)[0]?.createdAt;
+    const own = since(agent.id);
+    for (const other of carnet.agents.list(agent.session)) {
+      if (other.job !== job || other.id === agent.id || other.status === 'closed') continue;
+      if (!deliverablesOf(other).includes('plan') || carnet.steps.ofPlan(other.id).length) continue;
+      const latest = carnet.plans.latest(other.id);
+      // Approved by the launch of an agent on it: it writes no step.
+      if (!latest || latest.frozenAt) continue;
+      const first = since(other.id);
+      const earlier =
+        first !== undefined &&
+        (own === undefined || first < own || (first === own && other.id < agent.id));
+      if (!earlier) continue;
+      const read = readPlanSteps(latest.content);
+      for (const { label } of read?.drafts ?? []) taken.set(label, `the plan of ${other.name}`);
+    }
+  }
+  for (const { step, agentId } of carnet.steps.besidePlan(job, agent.id).others) {
+    const doer = agentId === null ? undefined : carnet.agents.byId(agentId);
+    taken.set(step.id, doer ? `the step of ${doer.name}` : `a ${step.kind} step`);
+  }
+  return taken;
+}
+
+function freeId(id: string, used: ReadonlySet<string>): string {
+  let n = 2;
+  while (used.has(`${id}-${n}`)) n += 1;
+  return `${id}-${n}`;
+}
+
 // What each step would run on, and the rounds its loop may take.
 function withRuns(
   carnet: Carnet,
@@ -217,7 +266,7 @@ function withRuns(
     const { loop } = view.step;
     return {
       ...view,
-      ...(loop ? { rounds: loopRounds(carnet, view.step) } : {}),
+      ...(loop ? { rounds: found.frozen?.step.loop?.rounds ?? loopRounds(carnet, view.step) } : {}),
       ...(definition ? { abbr: definition.abbr, runTag: plannedRunTag({ ...run, context }) } : {}),
       ...(run.level ? { level: run.level } : {}),
     };
@@ -230,9 +279,21 @@ export function checkPlan(
   session: string,
   content: string,
   host: StepRunHost = {},
+  agent?: Agent,
 ): PlanSteps {
+  return resolvePlan(carnet, session, content, host, agent).result;
+}
+
+/** The check, with each step's choice when the block can be approved. */
+export function resolvePlan(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  host: StepRunHost = {},
+  agent?: Agent,
+): { result: PlanSteps; steps: FrozenStep[] } {
   const read: ReadPlan | undefined = readPlanSteps(content);
-  if (!read) return {};
+  if (!read) return { result: {}, steps: [] };
   const { drafts } = read;
   const offered = { ...host, models: host.models?.length ? host.models : undefined };
   const found: Found = { problems: [], warnings: [] };
@@ -240,6 +301,10 @@ export function checkPlan(
   const byId = new Map<string, DraftStep>();
   for (const draft of drafts) if (!byId.has(draft.label)) byId.set(draft.label, draft);
   const checked = new Map<DraftStep, Checked | null>();
+  const kept = keptSteps(
+    agent ? carnet.steps.ofPlan(agent.id) : [],
+    drafts.map(({ fields }) => fields as Step),
+  );
   const continuedBy = (draft: DraftStep) => {
     const from = draft.fields.continue;
     const before = from === undefined ? undefined : byId.get(from);
@@ -251,12 +316,18 @@ export function checkPlan(
     if (known !== undefined) return known ?? undefined;
     checked.set(draft, null);
     const { fields } = draft;
+    const frozen = kept.get(draft.label);
+    if (frozen) {
+      const result = { draft, run: frozenStepRun(frozen), definition: frozen.kindDef, frozen };
+      checked.set(draft, result);
+      return result;
+    }
     if (fields.kind === undefined && fields.preset === undefined) return undefined;
     const continued = continuedBy(draft);
     const step = { ...UNFINISHED, ...fields, id: draft.label };
     const { harness, model, effort } = continued?.run ?? {};
-    const agent = continued && { harness, model, effort };
-    const run = chooseStepRun(carnet, session, step, offered, agent);
+    const taken = continued && { harness, model, effort };
+    const run = chooseStepRun(carnet, session, step, offered, taken);
     let definition: KindDefinition | undefined;
     if (!run.issues.some(({ type }) => type === 'definition')) {
       definition = carnet.kindDefinition(run.kind!);
@@ -274,8 +345,12 @@ export function checkPlan(
   for (const one of all) {
     const continued = continuedBy(one.draft);
     const own: Found = { problems: [], warnings: [] };
-    runProblems(carnet, one, offered, continued, own);
-    own.problems.push(...kindProblems(carnet, one, continued, changing));
+    if (!one.frozen) runProblems(carnet, one, offered, continued, own);
+    const kinds = kindProblems(carnet, one, continued, changing);
+    // Only the other steps can put a kept one at fault.
+    own.problems.push(
+      ...(one.frozen ? kinds.filter(({ field }) => field === 'deliver.target') : kinds),
+    );
     const { index } = one.draft;
     for (const problem of own.problems) found.problems.push({ ...problem, index });
     for (const warning of own.warnings) found.warnings.push({ ...warning, index });
@@ -302,11 +377,40 @@ export function checkPlan(
     found.problems.push({ step, field, message: problem!, fix, index: byId.get(step!)!.index });
   }
 
+  for (const [id, { index }] of byId) {
+    if (!id.startsWith(CHAIN_STEP_PREFIX)) continue;
+    const message = `starts with ${CHAIN_STEP_PREFIX}, kept for the steps a launch writes`;
+    const fix = 'write another id, here and in the steps that name it';
+    found.problems.push({ step: id, index, field: 'id', message, fix });
+  }
+
+  if (agent) {
+    const taken = takenIds(carnet, agent);
+    const used = new Set([...taken.keys(), ...byId.keys()]);
+    for (const [id, { index }] of byId) {
+      const by = taken.get(id);
+      if (by === undefined) continue;
+      const fix = `write id: ${freeId(id, used)}, here and in the steps that name it`;
+      const message = `is already used in the job by ${by}`;
+      found.problems.push({ step: id, index, field: 'id', message, fix });
+    }
+  }
+
   if (drafts.length > 0 && !offered.models) {
     found.warnings.push({
       step: null,
       field: 'steps',
       message: 'the model list could not be read: the models of the steps are not checked',
+    });
+  }
+
+  for (const { first, second, repos } of sharedRepos(written)) {
+    found.warnings.push({
+      step: second,
+      index: byId.get(second)!.index,
+      field: 'repos',
+      message: `can run at the same time as ${first}, on ${repos.join(', ')}: their changes may collide`,
+      fix: `add deps: [${first}] if they must not`,
     });
   }
 
@@ -320,13 +424,69 @@ export function checkPlan(
   for (const one of all) {
     if (!byLabel.has(one.draft.label)) byLabel.set(one.draft.label, one);
   }
-  if (result.steps) return { ...result, steps: withRuns(carnet, result.steps, byLabel) };
-  if (!result.problems) return result;
+  if (result.steps) {
+    return {
+      result: { ...result, steps: withRuns(carnet, result.steps, byLabel) },
+      steps: drafts.map((draft) => freeze(carnet, checked.get(draft)!, offered)),
+    };
+  }
+  if (!result.problems) return { result, steps: [] };
   const draft = draftSteps(read);
   const undrawn = undrawnSteps(read, problems, warnings);
   return {
-    ...result,
-    ...(draft.length > 0 ? { draft: withRuns(carnet, plannedSteps(draft), byLabel) } : {}),
-    ...(undrawn.length > 0 ? { undrawn } : {}),
+    result: {
+      ...result,
+      ...(draft.length > 0 ? { draft: withRuns(carnet, plannedSteps(draft), byLabel) } : {}),
+      ...(undrawn.length > 0 ? { undrawn } : {}),
+    },
+    steps: [],
+  };
+}
+
+// The step with everything its run depends on written in, and the definitions it comes from.
+function freeze(
+  carnet: Carnet,
+  { draft, run, definition, frozen }: Checked,
+  host: StepRunHost,
+): FrozenStep {
+  if (frozen) return frozen;
+  const written = draft.fields as Step;
+  const { preset: presetName, ...rest } = written;
+  const preset = presetName === undefined ? undefined : launchPreset(carnet, presetName);
+  const chosen = {
+    ...(run.harness ? { harness: run.harness } : {}),
+    ...(run.model ? { model: run.model } : {}),
+    // An effort the model does not take is set aside, as at launch.
+    ...(run.effort && !run.issues.some(({ type }) => type === 'untaken-effort')
+      ? { effort: run.effort }
+      : {}),
+  };
+  const step: Step = {
+    ...rest,
+    kind: run.kind!,
+    run: chosen,
+    level: run.level!,
+    ...(run.mode ? { mode: run.mode } : {}),
+    ...(written.loop ? { loop: { ...written.loop, rounds: loopRounds(carnet, written) } } : {}),
+  };
+  const snapshot =
+    preset &&
+    presetSnapshot(preset, {
+      ...(run.sources as LaunchSources),
+      mode: presetMode({
+        preset,
+        kind: run.kind!,
+        kindMode: definition!.mode,
+        step: written.mode,
+        noFork: host.forkUnavailable,
+      }),
+    });
+  const left = (['model', 'effort'] as const).filter((key) => chosen[key] === undefined);
+  return {
+    step,
+    written,
+    kindDef: definition!,
+    ...(snapshot ? { preset: snapshot } : {}),
+    ...(left.length ? { left } : {}),
   };
 }
