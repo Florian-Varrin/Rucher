@@ -286,6 +286,33 @@ test('without words the commit waits for the user', async () => {
   expect(s.commits()).toEqual(['Add alpha']);
 });
 
+test('no commit is asked of the user when nothing is left to commit', async () => {
+  const s = await boot();
+  await s.shortJob();
+  await s.client().request('apply.commit', { session: s.id });
+  await expect.poll(() => s.commits(), soon).toEqual(['Add alpha']);
+
+  const answer = await s.call('job_done', { summary: 'Carts expire', commit: true });
+
+  expect(answer).toContain('Job 1 is done');
+  expect((await s.pending()).filter((item) => item.id.startsWith('gesture:'))).toEqual([]);
+});
+
+test('words typed to launch an agent are not told to a session that leads the job', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const db = new DatabaseSync(databasePath(s.host.env), { timeout: 5_000 });
+  db.exec(
+    `UPDATE jobs SET owner = 'session', handover = '{"words":"typed at launch","source":"mission"}'`,
+  );
+  db.close();
+
+  const answer = await s.call('job_done', { summary: 'x', job: 1 }, 'main');
+
+  expect(answer).toContain('not committed');
+  expect(answer).not.toContain('typed at launch');
+});
+
 test('applied work ends the job only once said whether it is committed', async () => {
   const s = await boot();
   await s.shortJob();

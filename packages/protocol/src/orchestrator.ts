@@ -29,7 +29,7 @@ export const AuthorisationSchema = z
 export type Authorisation = z.infer<typeof AuthorisationSchema>;
 
 // Where the words that hand a job over come from: a message of the session, an answer to an item,
-// or the mission a session was started with.
+// or what the person typed to launch the job's first agent.
 export const HANDOVER_SOURCES = ['message', 'reply', 'mission'] as const;
 export const HandoverSchema = z.strictObject({
   words: z.string().min(1),

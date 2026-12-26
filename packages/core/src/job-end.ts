@@ -30,7 +30,7 @@ import { reviewTargetDirectory, rm } from '@rucher/system';
 import { createHash } from 'node:crypto';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
-import { heldGestures, withdrawHeld } from './gestures.ts';
+import { heardWords, heldGestures, withdrawHeld } from './gestures.ts';
 import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
 
 // What the server knows of a job's end, all read from Carnet. Whether the work is worth calling
@@ -277,8 +277,7 @@ export function commitOf(
 export function commitUnsaid(carnet: Carnet, session: string, job: number): string | undefined {
   const work = uncommitted(carnet, session, job);
   if (!work.commits.length && !work.applies.length) return undefined;
-  const { handover } = carnet.jobs.require(session, job);
-  return jobCommitUnsaid(job, work, handover?.words);
+  return jobCommitUnsaid(job, work, heardWords(carnet.jobs.require(session, job)));
 }
 
 /** The question a client asks when `commit` has to be said. */
@@ -334,6 +333,21 @@ export function commitMissing(carnet: Carnet, session: string, job: number): Job
     return agent.status === 'closed' ? [{ ...JOB_MISSING.dropped(name), agent: name }] : [];
   });
   return [...new Map(missing.map((point) => [point.text, point])).values()];
+}
+
+/** What refuses a job's end, a commit of it included when `commit`; none once it is recorded. */
+export function jobEndBlocks(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  commit: boolean | undefined,
+): JobPoint[] {
+  const over = jobEnded(carnet, session, job) && !(commit && commitDue(carnet, session, job));
+  if (over) return [];
+  return [
+    ...jobMissing(carnet, session, job),
+    ...(commit ? commitMissing(carnet, session, job) : []),
+  ];
 }
 
 /** Whether a commit of the job's end still has something to do. */

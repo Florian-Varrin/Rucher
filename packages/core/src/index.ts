@@ -552,6 +552,7 @@ export {
   commitAsk,
   commitDue,
   commitMissing,
+  jobEndBlocks,
   commitOf,
   commitUnsaid,
   dropJobPatches,

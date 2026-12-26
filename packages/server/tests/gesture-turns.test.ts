@@ -157,7 +157,7 @@ test('a turn a pass-on woke the session for carries no words of the user', async
     mission: 'Look.',
   });
   expect(created).toContain(WAITS);
-  expect(await s.call(s.main(), 'agent_apply', { agents: ['look'] })).toContain(WAITS);
+  expect(await drop(s)).toContain(WAITS);
 }, 45_000);
 
 test('a wake a restart left in the queue opens a woken turn', async () => {

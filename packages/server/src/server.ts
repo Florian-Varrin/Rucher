@@ -1557,6 +1557,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             : null;
         const mode = params.mode ?? stored?.mode;
         const cold = mode === 'cold' || forkUnavailable !== null;
+        // A proposal's text was written for the person: in doubt, none of it is theirs.
+        const words = params.proposal === undefined ? params.typed?.trim() : undefined;
+        const jobs = new Set(carnet.jobs.list(session.id).map(({ id }) => id));
         const result = carnet.agents.create(session.id, {
           name: params.name,
           task: params.task,
@@ -1591,6 +1594,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           cleared: params.cleared,
           proposalVersion: params.proposalVersion,
         });
+        // A job that was there already was not asked for by these words.
+        const { job } = result.agent;
+        if (words && job !== null && !jobs.has(job)) {
+          carnet.jobs.claim(session.id, job, { words, source: 'mission' });
+        }
         tellMain(connection, carnet, session.id, [
           launchedContext(result.agent, result.cold, result.preset?.name),
         ]);

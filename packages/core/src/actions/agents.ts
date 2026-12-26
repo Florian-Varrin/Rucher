@@ -493,9 +493,43 @@ export function laterAgent(carnet: Carnet, session: string, name: string, after?
   return carnet.agents.setLater(agent.id, 'after', after);
 }
 
+/** What refuses a step whatever its agent does next. */
+export function requireStep(carnet: Carnet, session: string, input: StepAgentInput): Agent {
+  const { name, commit, link } = input;
+  const agent = requireOpenAgent(carnet, session, name);
+  if (APPLY_STEPS.includes(input.step)) {
+    requireNotHeld(carnet, session, name, `${input.step}: it is applied once its loop ends`);
+  }
+  if (input.step === 'applying') {
+    if (agentAccess(agent) !== 'isolated') {
+      throw new RucherError(
+        'INVALID_KIND',
+        `${name} is ${kindWord(agent)}: only an agent working in an isolated space is applied`,
+      );
+    }
+    if (skipsApply(agent)) {
+      const deliver = deliverOf(agent)!;
+      throw new RucherError(
+        'DELIVER_INVALID',
+        `${name} delivers ${deliverText(deliver)}: its changes are never applied in the main repo`,
+      );
+    }
+  }
+  if (input.step === 'committed' && !commit) {
+    throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
+  }
+  if (input.step === 'pushed' || input.step === 'pr') {
+    requirePullRequest(carnet, agent, input.step);
+  }
+  if (input.step === 'pr' && !link) {
+    throw new RucherError('LINK_REQUIRED', 'The pr step needs the PR link');
+  }
+  return agent;
+}
+
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
   const { name, commit, link, note } = input;
-  const agent = requireOpenAgent(carnet, session, name);
+  const agent = requireStep(carnet, session, input);
   const server = runsAgents(carnet, session);
   const result = (
     current: Agent | ClosedAgent,
@@ -510,9 +544,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     effects: server ? stepEffects(agent, current, input, looping) : [],
     ...extra,
   });
-  if (APPLY_STEPS.includes(input.step)) {
-    requireNotHeld(carnet, session, name, `${input.step}: it is applied once its loop ends`);
-  }
   switch (input.step) {
     case 'sent_back': {
       const sent = sendBackRound(carnet, session, name, note);
@@ -529,19 +560,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { laterAfter: after });
     }
     case 'applying': {
-      if (agentAccess(agent) !== 'isolated') {
-        throw new RucherError(
-          'INVALID_KIND',
-          `${name} is ${kindWord(agent)}: only an agent working in an isolated space is applied`,
-        );
-      }
-      if (skipsApply(agent)) {
-        const deliver = deliverOf(agent)!;
-        throw new RucherError(
-          'DELIVER_INVALID',
-          `${name} delivers ${deliverText(deliver)}: its changes are never applied in the main repo`,
-        );
-      }
       carnet.table.set(session, { text: `${name} applying` });
       const updated = carnet.agents.update(session, name, {
         status: agent.status,
@@ -555,7 +573,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { untriaged });
     }
     case 'committed': {
-      if (!commit) throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
       // Committed by hand: what the server applied leaves its stack.
       for (const entry of carnet.applies.ofAgent(agent.id)) {
@@ -576,7 +593,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(closed, { commit, released: WORKSPACE_PROVIDER.release(carnet, closed) });
     }
     case 'pushed': {
-      requirePullRequest(carnet, agent, 'pushed');
       carnet.events.log(session, { type: 'pushed', agent: name, note });
       const updated = carnet.agents.update(session, name, {
         status: 'apply',
@@ -587,8 +603,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated);
     }
     case 'pr': {
-      requirePullRequest(carnet, agent, 'pr');
-      if (!link) throw new RucherError('LINK_REQUIRED', 'The pr step needs the PR link');
       carnet.events.log(session, { type: 'pr', agent: name, link, note });
       const closed = carnet.agents.drop(session, name, `pr ${link}`);
       clearTableOf(carnet, session, name);

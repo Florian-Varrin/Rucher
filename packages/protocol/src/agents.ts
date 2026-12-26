@@ -303,6 +303,9 @@ export const AgentCreateParamsSchema = z.object({
   proposal: z.number().int().positive().optional(),
   // The proposal's `version` as read; the launch is refused when it has changed since.
   proposalVersion: z.string().optional(),
+  // Text the person typed or edited, never one a model wrote: it becomes the words of a job this
+  // launch opens. Not read under a proposal.
+  typed: z.string().optional(),
   // Not taken from the proposal; one also given here wins.
   cleared: z.array(z.enum(CLEARABLE_LAUNCH_FIELDS)).optional(),
   ...launchFields,

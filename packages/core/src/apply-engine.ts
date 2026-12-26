@@ -191,6 +191,41 @@ const leftLines = (repo: string, left: string[]) => [
 
 const tagOf = (id: number) => `${id}-${Math.random().toString(36).slice(2, 8)}`;
 
+function requireQueueable(carnet: Carnet, session: string, name: string): Agent {
+  const agent = carnet.agents.require(session, name);
+  if (!appliesToMain(agent)) {
+    throw new RucherError('APPLY_STATE', `${name} has nothing that goes into the main checkout`);
+  }
+  refuseOutsideCopy(copyRefusal(carnet, agent));
+  requireApplicable(carnet, session, agent);
+  return agent;
+}
+
+/** Why each agent that cannot be queued is refused, as far as Carnet tells. */
+export function applyRefusals(
+  carnet: Carnet,
+  session: string,
+  names: readonly string[],
+): Map<string, string> {
+  const refused = new Map<string, string>();
+  for (const name of names) {
+    try {
+      const agent = requireQueueable(carnet, session, name);
+      const waiting = waitingApply(carnet, agent.id);
+      if (waiting) refused.set(name, `its apply is already ${waiting.state}`);
+      else if (reviewToCome(carnet, agent)) {
+        refused.set(name, 'its review comes first: apply it once it has handed in');
+      } else if (agent.status === 'test') {
+        refused.set(name, 'it is applied already: test it, then commit');
+      }
+    } catch (error) {
+      if (!(error instanceof RucherError)) throw error;
+      refused.set(name, error.message);
+    }
+  }
+  return refused;
+}
+
 /**
  * Applies one agent's work to its target, all of it or nothing. No database transaction is open
  * while the provider or the check runs.
@@ -223,21 +258,14 @@ export class ApplyEngine {
     return entries;
   }
 
-  /** Why each agent that cannot be queued is refused. */
+  /** Why each agent that cannot be queued is refused, the state of its repos included. */
   async refusals(session: string, names: readonly string[]): Promise<Map<string, string>> {
     const carnet = this.store.forSession(session);
-    const refused = new Map<string, string>();
+    const refused = applyRefusals(carnet, session, names);
     for (const name of names) {
+      if (refused.has(name)) continue;
       try {
-        const { agentId } = await this.queueable(carnet, session, name);
-        const waiting = waitingApply(carnet, agentId);
-        const agent = carnet.agents.byId(agentId)!;
-        if (waiting) refused.set(name, `its apply is already ${waiting.state}`);
-        else if (reviewToCome(carnet, agent)) {
-          refused.set(name, 'its review comes first: apply it once it has handed in');
-        } else if (agent.status === 'test') {
-          refused.set(name, 'it is applied already: test it, then commit');
-        }
+        await this.queueable(carnet, session, name);
       } catch (error) {
         if (!(error instanceof RucherError)) throw error;
         refused.set(name, error.message);
@@ -247,12 +275,7 @@ export class ApplyEngine {
   }
 
   private async queueable(carnet: Carnet, session: string, name: string) {
-    const agent = carnet.agents.require(session, name);
-    if (!appliesToMain(agent)) {
-      throw new RucherError('APPLY_STATE', `${name} has nothing that goes into the main checkout`);
-    }
-    refuseOutsideCopy(copyRefusal(carnet, agent));
-    requireApplicable(carnet, session, agent);
+    const agent = requireQueueable(carnet, session, name);
     const repos = await this.reposOf(carnet, agent);
     refuseOutsideCopy(this.outside(carnet, agent, repos));
     return { agentId: agent.id, repos };

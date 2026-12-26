@@ -46,6 +46,7 @@ import {
   JOB_MISSING,
   STEP_LABELS,
   HELD_LABELS,
+  heldWhat,
   heldText,
   heldTitle,
   STOPPED_JOB_TITLE,
@@ -732,12 +733,13 @@ function heldEntries(scope: Scope): Entry[] {
               .views(session, held.job)
               .filter((view) => view.agent !== null && agents.includes(view.agent))
               .map((view) => view.step.id);
+      const what = heldWhat(held.act, held.subjects);
       return {
         later: false,
         item: {
           id: `gesture:${held.id}`,
           type: 'blocked' as const,
-          what: 'gesture',
+          what,
           author: 'server' as const,
           agent: null,
           job: jobOf(scope, held.job),
@@ -745,7 +747,7 @@ function heldEntries(scope: Scope): Entry[] {
           text: heldText({ ...held, agents: held.subjects, steps }),
           note: null,
           options: [
-            option(HELD_OPTION.run, HELD_LABELS.run, { recommended: true }),
+            option(HELD_OPTION.run, HELD_LABELS.run(what), { recommended: true }),
             option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
           ],
           freeText: null,

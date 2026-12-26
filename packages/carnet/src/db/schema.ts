@@ -18,6 +18,7 @@ import {
 import { V51_JOB_STEPS } from './v51-job-steps.ts';
 import { V56_ORCHESTRATOR } from './v56-orchestrator.ts';
 import { V58_NO_RUNS } from './v58-no-runs.ts';
+import { V59_TYPED_WORDS } from './v59-typed-words.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1428,6 +1429,7 @@ CREATE TABLE room_queue (
 ALTER TABLE agent_lines ADD COLUMN gesture TEXT;
 `,
   V58_NO_RUNS,
+  V59_TYPED_WORDS,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

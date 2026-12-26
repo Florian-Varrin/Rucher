@@ -67,16 +67,28 @@ export function heldText(held: {
   return `${asked}${where.length ? ` (${where.join(', ')})` : ''}: ${held.why}.${lost}`;
 }
 
-export const HELD_LABELS = { run: 'Run it', refuse: "Don't" };
+export function heldNumbers(noun: string, list: unknown): string {
+  const numbers = (list as { n: number }[]).map(({ n }) => n);
+  return `${noun}${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}`;
+}
+
+export const heldSubject = (agent: string, detail: string | undefined) =>
+  detail ? `${agent} (${detail})` : agent;
+
+/** What a waiting gesture is about, as its row and its yes name it. */
+export const heldWhat = (act: GestureAct, subjects: readonly string[]) =>
+  `${ACT_WORDS[act]} ${subject(subjects)}`.trim();
+
+export const HELD_LABELS = { run: (what: string) => `Run: ${what}`, refuse: "Don't" };
 
 /** What the tool says at once when a gesture waits. */
 export function heldAnswer(act: GestureAct, agents: readonly string[], why: string): string {
-  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  const what = heldWhat(act, agents);
   return `Waiting on the user, not done: ${what} (${why}). Do not wait for the answer: go on with the rest.`;
 }
 
 export function heldWithdrawn(act: GestureAct, agents: readonly string[]): string {
-  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  const what = heldWhat(act, agents);
   return `The request to ${what} was withdrawn: ${subject(agents) || 'its subject'} was reworked or closed meanwhile.`;
 }
 
@@ -86,7 +98,7 @@ export function heldOutcome(
   outcome: 'run' | 'refused' | 'failed',
   detail?: string,
 ): string {
-  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  const what = heldWhat(act, agents);
   if (outcome === 'refused') return `The user refused to ${what}.`;
   if (outcome === 'failed') return `The user agreed to ${what}, but it failed: ${detail}`;
   return `The user agreed to ${what}: done${detail ? `\n${detail}` : '.'}`;

@@ -25,6 +25,7 @@ export const ACTION_SCHEMAS = {
     session: true,
     mode: true,
     isolated: true,
+    typed: true,
   }).extend({
     isolated,
     sandbox: z.union([z.string(), z.literal(true)]).optional(),

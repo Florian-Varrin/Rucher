@@ -1,20 +1,33 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type CarnetEvent, sanitizeNote } from '@rucher/carnet';
+import { type CarnetEvent, type Job, sanitizeNote } from '@rucher/carnet';
 import type { ResolvedConfig } from '@rucher/config';
 import { type PendingItem, RucherError } from '@rucher/protocol';
 import {
   GESTURE_REASONS,
   type GestureAct,
+  applyRefusedText,
   gestureNote,
   heldAnswer,
   heldOutcome,
+  heldNumbers,
+  heldSubject,
   heldWithdrawn,
+  jobMissingText,
   type Owner,
 } from '@rucher/render';
-import type { AgentStep } from './actions/agents.ts';
+import { type AgentStep, requireStep, type StepAgentInput } from './actions/agents.ts';
 import { waitingApply } from './apply-choices.ts';
 import { resolvedConfig } from './config.ts';
-import { commitContents, commitOf, endsLoop, JOB_DONE_TOOL } from './job-end.ts';
+import { applyRefusals } from './apply-engine.ts';
+import {
+  commitContents,
+  commitDue,
+  commitOf,
+  endsLoop,
+  jobEndBlocks,
+  JOB_DONE_TOOL,
+  requireSteps,
+} from './job-end.ts';
 import { findJob } from './jobs.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
@@ -134,6 +147,12 @@ const ACT_OF_ITEM: Partial<Record<PendingItem['type'], GestureAct>> = {
   commit: 'commit',
 };
 
+/** The job's words its owner may rely on: what was typed to launch an agent is an orchestrator's. */
+export const heardWords = ({ handover, owner }: Job): string | undefined =>
+  handover && (handover.source !== 'mission' || owner === 'orchestrator')
+    ? handover.words
+    : undefined;
+
 /** What the job's owner gets when it is asked to make a gesture itself. */
 function judgedByOwner(
   carnet: Carnet,
@@ -148,7 +167,7 @@ function judgedByOwner(
     job,
     owner,
     setting: oncePerRead(carnet, `setting:${act}`, () => gestureSetting(carnet, act)),
-    handover: carnet.jobs.require(session, job).handover !== null,
+    handover: heardWords(carnet.jobs.require(session, job)) !== undefined,
     judging: true,
   });
 }
@@ -261,6 +280,8 @@ interface Call {
   agents: string[];
   // What it acts on when no agent says it.
   subject?: string;
+  // What tells it from another such gesture on the same agent.
+  detail?: string | undefined;
 }
 
 const named = (value: unknown): string[] =>
@@ -291,10 +312,19 @@ const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | un
   agent_apply: (args) => ({ act: 'apply', agents: (args.agents as string[]).map(sanitizeNote) }),
   agent_step: (args) => {
     const act = stepAct(args.step as AgentStep, args.next);
-    return act && { act, agents: named(args.name) };
+    const detail = act === 'apply' || act === 'commit' ? (args.step as string) : undefined;
+    return act && { act, agents: named(args.name), detail };
   },
-  agent_answer: (args) => ({ act: 'answer', agents: named(args.name) }),
-  review_decide: (args) => ({ act: 'triage', agents: named(args.name) }),
+  agent_answer: (args) => ({
+    act: 'answer',
+    agents: named(args.name),
+    detail: heldNumbers('question', args.answers),
+  }),
+  review_decide: (args) => ({
+    act: 'triage',
+    agents: named(args.name),
+    detail: heldNumbers('finding', args.decisions),
+  }),
   agent_modify: (args) => ({ act: 'send_back', agents: named(args.name) }),
   agent_create: (args) => ({ act: 'launch', agents: named(args.name) }),
   agent_promote: (args) => ({ act: 'promote', agents: named(args.name) }),
@@ -364,6 +394,16 @@ export function gateTool(
       args.commit = true;
     }
   }
+  // A commit of nothing is no gesture: said as none, so that none is made unasked either.
+  if (
+    tool.name === JOB_DONE_TOOL &&
+    args.commit === true &&
+    args.job !== undefined &&
+    !commitDue(carnet, session, args.job as number)
+  ) {
+    requireEndable(carnet, session, args.job as number, true);
+    args.commit = false;
+  }
   const call = Object.hasOwn(TOOL_GESTURES, tool.name)
     ? TOOL_GESTURES[tool.name]!(args)
     : undefined;
@@ -374,8 +414,9 @@ export function gateTool(
     }
     return;
   }
-  const { act, agents, subject } = call;
-  const subjects = subject === undefined ? agents : [subject];
+  const { act, agents, subject, detail } = call;
+  const subjects =
+    subject === undefined ? agents.map((name) => heldSubject(name, detail)) : [subject];
   const known = agents.flatMap((name) => carnet.agents.get(session, name) ?? []);
   const numbered = typeof args.job === 'number' ? args.job : null;
   const job = lead ? lead.job : (known[0]?.job ?? numbered);
@@ -389,6 +430,7 @@ export function gateTool(
     record(carnet, session, agents, { act, by: maker, words, why: decision.reason });
     return;
   }
+  requirePossible(carnet, session, tool.name, act, args);
   hold(carnet, session, {
     act,
     tool: tool.name,
@@ -407,6 +449,31 @@ export function gateTool(
     seen: written(carnet, session, tool.name, args),
   });
   return { waits: heldAnswer(act, subjects, decision.reason) };
+}
+
+function requireEndable(carnet: Carnet, session: string, job: number, commit: boolean): void {
+  requireSteps(carnet, session, job);
+  const missing = jobEndBlocks(carnet, session, job, commit);
+  if (!missing.length) return;
+  const points = missing.map((point) => point.text);
+  throw new RucherError('INVALID_STATUS', jobMissingText(job, points));
+}
+
+// What could only fail once agreed to is refused to its caller instead of asked of the user.
+function requirePossible(
+  carnet: Carnet,
+  session: string,
+  tool: string,
+  act: GestureAct,
+  args: Record<string, unknown>,
+): void {
+  if (tool === JOB_DONE_TOOL) requireEndable(carnet, session, args.job as number, true);
+  if (tool === 'agent_step') requireStep(carnet, session, args as unknown as StepAgentInput);
+  if (tool === 'agent_apply') {
+    const agents = [...new Set(args.agents as string[])];
+    const refused = applyRefusals(carnet, session, agents);
+    if (refused.size) throw new RucherError('APPLY_STATE', applyRefusedText(agents, refused));
+  }
 }
 
 function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): void {

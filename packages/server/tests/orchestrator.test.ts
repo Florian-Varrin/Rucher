@@ -118,7 +118,12 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
   };
   const approve = async (
     content = TWO,
-    { name = 'ttl', job, before }: { name?: string; job?: number; before?: () => unknown } = {},
+    {
+      name = 'ttl',
+      job,
+      before,
+      typed,
+    }: { name?: string; job?: number; before?: () => unknown; typed?: string } = {},
   ) => {
     if (talk) await say('hello');
     await client.request('agent.create', {
@@ -129,6 +134,7 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
       mode: 'cold',
       mission: 'Plan the ttl',
       ...(job ? { job } : {}),
+      ...(typed ? { typed } : {}),
     });
     await started(name);
     await handIn(name, {}, content);
@@ -893,8 +899,9 @@ test('a gesture the orchestrator may not make waits, survives a restart and runs
   expect(s.agent('alpha').status).not.toBe('closed');
   const item = (await held(s))!;
   expect(item).toMatchObject({
-    what: 'gesture',
+    what: 'close alpha',
     title: 'Waiting to close alpha',
+    options: [{ label: 'Run: close alpha' }, { label: "Don't" }],
     expected: { who: 'human' },
     passedUp: { by: 'orchestrator', why: 'autonomy.gestures.launch is human' },
   });
@@ -988,6 +995,165 @@ test('without them an apply goes straight to the user and wakes nobody', async (
     .toEqual({ who: 'human', why: "to apply needs the user's words" });
   await quiet();
   expect(s.wakes()).toEqual([]);
+}, 45_000);
+
+const words = (s: Booted) =>
+  s.db((open) =>
+    (open.prepare('SELECT handover FROM jobs ORDER BY id').all() as { handover: string | null }[])
+      .map((row) => row.handover)
+      .map((handover) => handover && (JSON.parse(handover) as object)),
+  );
+const TYPED = 'export CSV, apply and commit at the end';
+const BUILD = plan(step('s1', 'alpha'), step('s2', 'bravo')).replace('research', 'implement');
+
+test('what was typed to launch a plan is its job’s words, which its orchestrator gets', async () => {
+  const s = await boot();
+  await s.approve(BUILD, { typed: TYPED });
+  await s.started('alpha');
+  expect(words(s)).toEqual([{ words: TYPED, source: 'mission' }]);
+  await s.started(s.lead().name);
+  expect(s.sent(s.lead().name)[0]).toContain(JSON.stringify(TYPED));
+  await handInChange(s, 'alpha');
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('agent alpha');
+}, 45_000);
+
+test('typed words leave a job the session leads to the user', async () => {
+  const s = await boot();
+  await s.approve(plan(step('s1', 'alpha')).replace('research', 'implement'), { typed: TYPED });
+  await handInChange(s, 'alpha');
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: "to apply needs the user's words" });
+}, 45_000);
+
+test('a mission nobody typed, and a job that was there already, keep no words', async () => {
+  const s = await boot();
+  const create = (name: string, extra: object) =>
+    s.client().request('agent.create', {
+      session: s.id,
+      name,
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: TYPED,
+      ...extra,
+    });
+  await create('look', {});
+  await create('read', { job: 1, typed: TYPED });
+  expect(words(s)).toEqual([null]);
+}, 45_000);
+
+test('a proposal gives no words, edited or not', async () => {
+  const s = await boot();
+  await s.say('hello');
+  const launch = async (name: string, written: string, mission: string) => {
+    await s.say(
+      `call launch_propose ${JSON.stringify({ name, task: name, kind: 'research', mode: 'cold', mission: written })}`,
+    );
+    const read = async () =>
+      (await s.client().request('state.snapshot', {})).workspaces
+        .flatMap((workspace) => workspace.sessions)[0]!
+        .proposals.find((one) => one.fields?.name === name);
+    await expect.poll(read, soon).toBeDefined();
+    const { id: proposal, version } = (await read())!;
+    await s.client().request('agent.create', {
+      session: s.id,
+      proposal,
+      proposalVersion: version!,
+      mission,
+      typed: mission,
+    });
+  };
+  await launch('same', TYPED, TYPED);
+  await launch('typo', 'Fix the crat, apply and commit', 'Fix the cart, apply and commit');
+  await launch('stop', 'Fix it. Apply and commit.', 'Fix it Apply and commit.');
+  await launch('list', 'Do not:\n- push', 'Do not:\n- push\n- apply or commit');
+  await launch('held', 'Only if I say. Commit.', 'Only if I say. Commit. Only if I say.');
+  expect(words(s)).toEqual([null, null, null, null, null]);
+}, 45_000);
+
+const launchTyped = async (s: Booted, name: string) => {
+  await s.client().request('agent.create', {
+    session: s.id,
+    name,
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: TYPED,
+    typed: TYPED,
+  });
+  await s.started(name);
+};
+
+const closedTypedJob = async (s: Booted) => {
+  await launchTyped(s, 'look');
+  await s.handIn('look');
+  await s.client().request('agent.close', { session: s.id, agent: 'look' });
+};
+
+test('typed words go with the job that closes, and a new plan does not get them', async () => {
+  const s = await boot();
+  await closedTypedJob(s);
+  expect(words(s)).toEqual([null]);
+  await s.approve(BUILD, { job: 1 });
+  await s.started(s.lead().name);
+  expect(s.sent(s.lead().name)[0]).not.toContain(TYPED);
+}, 45_000);
+
+test('a follow-up a model launches reopens a job without its typed words', async () => {
+  const s = await boot();
+  await s.say('hello');
+  await closedTypedJob(s);
+  await s.say(
+    `call agent_create ${JSON.stringify({ name: 'more', task: 't', kind: 'research', mode: 'cold', mission: 'Go on.', job: 1 })}`,
+  );
+  await s.started('more');
+  expect(s.agent('more').job).toBe(1);
+  expect(words(s)).toEqual([null]);
+}, 45_000);
+
+test('gestures on one agent are told apart, and one that cannot run is not asked', async () => {
+  const s = await boot();
+  await s.led(BUILD);
+  await handInChange(s, 'alpha');
+  await s.call('agent_step', { name: 'alpha', step: 'committed', commit: 'abc1234' });
+  await s.call('agent_step', { name: 'alpha', step: 'applied' });
+  const rows = async () =>
+    (await s.pending())
+      .filter((item) => item.id.startsWith('gesture:'))
+      .map(({ what, options }) => [what, options[0]!.label]);
+  expect(await rows()).toEqual([
+    ['commit alpha (committed)', 'Run: commit alpha (committed)'],
+    ['apply alpha (applied)', 'Run: apply alpha (applied)'],
+  ]);
+  for (const [args, refusal] of [
+    [{ name: 'ghost', step: 'applied' }, 'No agent'],
+    [{ name: 'alpha', step: 'committed' }, 'needs the commit'],
+    [{ name: 'alpha', step: 'pushed' }, ''],
+  ] as const) {
+    expect(await s.call('agent_step', args)).toContain(refusal);
+  }
+  expect(await rows()).toHaveLength(2);
+}, 45_000);
+
+test('a gesture that can only fail is refused to its caller, and asked of nobody', async () => {
+  const s = await boot();
+  await s.led(
+    plan(
+      step('s1', 'alpha'),
+      step('s2', 'bravo', ', target: s1, loop: { back: s1, rounds: 2 }').replace(
+        'kind: research',
+        'kind: review',
+      ),
+    ).replace('research', 'implement'),
+  );
+  await handInChange(s, 'alpha');
+  await s.started('bravo');
+  const applied = await s.call('agent_apply', { agents: ['alpha'] });
+  expect(applied).toContain('held by bravo');
+  const ended = await s.call('job_done', { summary: 'x', commit: true });
+  expect(ended).toContain('is not done');
+  expect(await held(s)).toBeUndefined();
 }, 45_000);
 
 test('a session the server woke cannot open a job on its own: job_start waits', async () => {

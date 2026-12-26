@@ -12,6 +12,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **The main's context is the multiplier.** Every fork inherits it on every turn, so procedures and contracts live in Carnet and arrive when needed: `agent_report` ends with the next-action steps for the agent's state, a plan inject is an outline (steps and files), a fork gets its contract from the `SubagentStart` hook and `agent_brief`, never pasted in its prompt. `/rucher:next` is a thin skill, and the `rucher` skill leaves reference tables to the docs. Steps are generated from `docs/actions/*.md` and contracts from `docs/kinds/*.md` into `packages/config/src/generated/`.
 - **Carnet is always faithful.** "Main working" comes from hooks (turn start and main tool use set it, Stop clears it), never from a model-driven flag, which goes stale when a call is forgotten.
 - **No commit, apply or orchestration kind for forks.** Applying stays the main agent's step, one fork at a time.
+- **Only text the person typed speaks for them.** A launch keeps as a job's words what was typed for it, never a mission a model wrote, even launched with a click; in doubt there are no words. A launch proposal gives none, even edited: comparing texts lets a small edit make a model's words, or a half of its prohibition, the person's. They end with their job (schema v59). Reason: the words let applies and commits run with no question (`docs/server.md`, "Who decides").
 
 ## Workspaces and sessions
 

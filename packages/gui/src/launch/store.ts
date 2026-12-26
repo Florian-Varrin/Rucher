@@ -374,11 +374,14 @@ export function createLauncher(): Launcher {
       state.busy = true;
       const sent = typing ? state.form.task : null;
       const proposal = state.proposal;
+      const params = createParams(session, state.form, suggestion, proposal, prepared ?? undefined);
+      // Their instruction, unless they changed the mission: what they took out of it is not asked for.
+      const typed = typing ? (state.missionEdited ? params.mission : sent?.trim()) : undefined;
       try {
-        const result = await client.request(
-          'agent.create',
-          createParams(session, state.form, suggestion, state.proposal, prepared ?? undefined),
-        );
+        const result = await client.request('agent.create', {
+          ...params,
+          ...(typed ? { typed } : {}),
+        });
         if (sent !== null) forget(session, sent);
         if (proposal !== null) edits.delete(`${session}/${proposal}`);
         if (sending === opening) state.session = null;

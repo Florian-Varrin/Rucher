@@ -56,7 +56,10 @@ test('picking a kind asks launch.suggest, the proposal shows the line, and launc
   expect(html).toContain('research · fork');
 
   const result = await launcher.launch();
-  expect(request.mock.calls.map((call) => call[0])).toContain('agent.create');
+  expect(request).toHaveBeenCalledWith(
+    'agent.create',
+    expect.objectContaining({ typed: 'Audit the TTLs' }),
+  );
   expect(result?.agent.kind).toBe('research');
 });
 
@@ -127,6 +130,7 @@ test('asking the main shows a ready proposal that launches with its id', async (
   expect(sent).not.toHaveProperty('why');
   expect(sent).not.toHaveProperty('done');
   expect(sent).not.toHaveProperty('budget');
+  expect(sent).not.toHaveProperty('typed');
   expect(result?.agent.kind).toBe('research');
   expect(await proposals()).toEqual([]);
 });
@@ -348,4 +352,25 @@ test('a preset proposal is edited and launched with its preset, the mode left to
   expect(created[1]).toMatchObject({ proposal: 3, preset: 'study', model: 'opus' });
   expect(created[1]).not.toHaveProperty('mode');
   expect(created[1]).not.toHaveProperty('kind');
+});
+
+test('a direct launch whose mission was edited sends the mission, never the instruction', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const request = vi.spyOn(rpc, 'request');
+  const launcher = createLauncher();
+  launcher.attach(rpc);
+  await launcher.open(SESSION, 'shop', {
+    task: 'Audit the TTLs. Commit at the end.',
+    pick: 'research',
+  });
+  launcher.state.form.mode = 'cold';
+  await launcher.direct();
+  launcher.setMission('Audit the TTLs.');
+  await launcher.launch();
+
+  const [, sent] = request.mock.calls.find((call) => call[0] === 'agent.create')!;
+  expect(sent).toMatchObject({ mission: 'Audit the TTLs.', typed: 'Audit the TTLs.' });
 });

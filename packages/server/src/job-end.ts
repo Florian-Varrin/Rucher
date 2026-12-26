@@ -4,7 +4,6 @@ import {
   type CarnetStore,
   commitAsk,
   commitDue,
-  commitMissing,
   commitOf,
   jobDoneStamp,
   jobWorkChangedText,
@@ -16,8 +15,8 @@ import {
   type JobDoneRequest,
   type JobEnd,
   jobDoneNotice,
+  jobEndBlocks,
   jobEnded,
-  jobMissing,
   jobMissingText,
   type JobPoint,
   requireSteps,
@@ -101,10 +100,7 @@ export function jobEnds(options: JobEndsOptions) {
       throw refused(text, { missing: shown, stamp: stamp() });
     };
     if (!over()) {
-      const missing = () => [
-        ...jobMissing(carnet, session, job),
-        ...(commit ? commitMissing(carnet, session, job) : []),
-      ];
+      const missing = () => jobEndBlocks(carnet, session, job, commit);
       refuse(missing());
       const unsaid = commit === undefined ? commitUnsaid(carnet, session, job) : undefined;
       if (unsaid) throw refused(unsaid, { ask: commitAsk(carnet, session, job)!, stamp: stamp() });
