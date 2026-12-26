@@ -20,6 +20,7 @@ import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system'
 import { type MainChannel, startServer } from '../src/index.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -69,6 +70,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     aliveMs: 30,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),

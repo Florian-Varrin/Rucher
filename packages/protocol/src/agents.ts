@@ -379,12 +379,17 @@ export const AgentResumeParamsSchema = z
     agents: z.array(agent).min(1).optional(),
     // Starts nothing: says what resuming all would take.
     preview: z.boolean().optional(),
+    // Starts the agents named even without room, but never in an emergency.
+    force: z.boolean().optional(),
   })
   .refine((params) => params.agents === undefined || params.session !== undefined, {
     message: 'agents are named within a session',
   })
   .refine((params) => !params.preview || params.agents === undefined, {
     message: 'a preview is of resuming all',
+  })
+  .refine((params) => !params.force || params.agents !== undefined, {
+    message: 'only agents named can be forced',
   });
 export const AgentResumeResultSchema = z.object({
   agents: z.array(
@@ -394,6 +399,10 @@ export const AgentResumeResultSchema = z.object({
       started: z.boolean(),
       // Why it did not start.
       reason: z.string().optional(),
+      // It starts by itself once there is room.
+      waiting: z.boolean().optional(),
+      // Why forcing it was a risk.
+      warning: z.string().optional(),
     }),
   ),
   // Resuming all: the other agents down, counted by why they are left out.

@@ -8,6 +8,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -43,6 +44,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });

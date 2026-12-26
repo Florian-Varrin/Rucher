@@ -21,6 +21,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -69,6 +70,7 @@ function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
   };
 }
 

@@ -17,6 +17,7 @@ import {
   type InjectedLine,
   type JobRenamedLine,
   type MessagedLine,
+  type WaitingLine,
   type PutOffLine,
   type LaunchedLine,
   type ModifiedLine,
@@ -79,6 +80,11 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
 export function failedContext(agent: Agent, cause: string): EnqueueMainContextInput {
   const data: FailedLine = { name: agent.name, cause };
   return { kind: 'agent.failed', agentId: agent.id, data };
+}
+
+export function waitingContext(agent: Agent, reason: string): EnqueueMainContextInput {
+  const data: WaitingLine = { name: agent.name, reason };
+  return { kind: 'agent.waiting', agentId: agent.id, data };
 }
 
 export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {

@@ -6,6 +6,7 @@ import { createWorkspace } from '@rucher/core';
 import { rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 // What exists before a client connects: a workspace, a kind of the user's, and a server on a fake
 // harness.
@@ -47,6 +48,7 @@ export async function bootHost() {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });

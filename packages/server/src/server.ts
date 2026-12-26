@@ -15,6 +15,7 @@ import {
   applyEffects,
   type Carnet,
   type CarnetStore,
+  type Decider,
   closedContext,
   dataStatus,
   decideResultData,
@@ -117,6 +118,7 @@ import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
 import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
+import { Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
@@ -141,6 +143,8 @@ export interface ServerOptions {
   harnessStatus?: HarnessStatus;
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
+  // What chooses who starts, the plain rule unless said.
+  decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
 }
@@ -259,6 +263,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
   let runners: Runners;
+  const room = new Room({
+    env,
+    machine,
+    log: (line) => log.write(line),
+    ...(options.decider ? { decider: options.decider } : {}),
+  });
   let relay: Relay;
   let harness: Harness;
   let applies: ApplyEngine | undefined;
@@ -600,7 +610,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const resumeAgents = agentResumer({
     store: () => store!,
     resolve: (reference) => runners.resolve(reference),
-    resume: (agent, cut, refusal) => runners.resumeAgent(agent, cut, refusal),
+    resume: (agent, cut, options) => runners.resumeAgent(agent, cut, options),
   });
 
   const handlers: { [M in MethodName]?: Handler } = {
@@ -1473,7 +1483,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Their runners died with the previous server.
       try {
         // A deferred fork still starts when its session is opened.
-        stopRunningAgents(carnetFor(store, id), id, causes.server, { keepDeferred: true });
+        stopRunningAgents(carnetFor(store, id), id, causes.server, {
+          keepDeferred: true,
+          keepWaiting: true,
+        });
       } catch (error) {
         log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
       }
@@ -1484,6 +1497,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       env,
       log: (line) => log.write(line),
       changed: (session, repo) => broadcast('apply.changed', { session, repo }, true),
+      room: ({ id, session, agent }, signal, run) => {
+        let note: string | null = null;
+        return room.check(`check:${id}`, signal, run, (reason) => {
+          try {
+            const carnet = carnetFor(store!, session);
+            const found = carnet.agents.get(session, agent);
+            if (!found) return;
+            if (reason === undefined) carnet.agents.moveStatus(found.id, found.status, note);
+            else {
+              const waiting = `check waits for room: ${reason}`.slice(0, 60);
+              if (!found.note?.startsWith('check waits')) note = found.note;
+              carnet.agents.moveStatus(found.id, found.status, waiting);
+              log.write(`apply ${id} ${waiting}`);
+            }
+            relay.poll((event, payload) => broadcast(event, payload, false));
+          } catch (error) {
+            log.write(`apply ${id} wait not noted: ${(error as Error).message}`);
+          }
+        });
+      },
       blocked: (session, agent, id, blocked) =>
         broadcast('apply.blocked', { session, agent, id, blocked }, true),
       resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || ran === harness.id),
@@ -1520,6 +1553,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         relay.settle(session, (event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
+      room,
       wakeDelayMs: options.wakeDelayMs,
       history: options.history,
     });
@@ -1566,9 +1600,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
   machine.start();
+  for (const { id, session, entry } of store!.workspace(null).agents.roomEntries()) {
+    try {
+      const carnet = carnetFor(store!, session);
+      const agent = carnet.agents.byId(id)!;
+      const { archivedAt } = carnet.sessions.require(session);
+      if (!archivedAt && runsAgents(carnet, session)) runners.restoreQueued(agent, entry);
+      else {
+        carnet.agents.leaveRoom(id);
+        carnet.agents.keepRoomEntry(id, null);
+      }
+    } catch (error) {
+      log.write(`agent ${id} of ${session} not queued again: ${(error as Error).message}`);
+    }
+  }
 
   const alive = setInterval(() => {
     noteAlive();
+    // A limit that lifts and a wait that grows old change who may start.
+    room.pump();
     try {
       // A running server saw every terminal it finds closed.
       const found = markStoppedAgents(store!, causes, {
@@ -1585,7 +1635,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const idleLimit = (options.idleMinutes ?? configuredIdleMinutes(env)) * 60_000;
   const idle = setInterval(
     () => {
-      const busy = runners.size > 0 || [...connections].some((connection) => connection.client);
+      const busy =
+        runners.size + runners.waitingForRoom > 0 ||
+        [...connections].some((connection) => connection.client);
       if (busy) lastActivity = Date.now();
       else if (idleLimit > 0 && Date.now() - lastActivity >= idleLimit) {
         log.write('idle: stopping');
@@ -1613,6 +1665,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(idle);
       clearInterval(alive);
       machine.stop();
+      room.stop();
       runners.shuttingDown();
       await applies?.stop();
       await runners.closeAll();

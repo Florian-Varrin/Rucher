@@ -33,6 +33,7 @@ import {
   prepareServerResume,
   prepareServerTakeOver,
   type ServerStart,
+  type RoomEntry,
   type Session,
   type SessionView,
   type SessionKind,
@@ -73,7 +74,8 @@ import {
   type MethodResult,
   type ModelInfo,
 } from '@rucher/protocol';
-import { AgentRunners, type MainState } from './agent-runners.ts';
+import { AgentRunners, type MainState, type Resumed } from './agent-runners.ts';
+import type { Room } from './room.ts';
 import { TERMINAL_CLOSED_CAUSE } from './agent-stops.ts';
 import { harnessInfo } from './harness-info.ts';
 import {
@@ -152,6 +154,7 @@ export interface RunnersOptions {
   settle: (session: string) => void;
   log: (line: string) => void;
   history: HistoryReader;
+  room: Room;
   closeTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
   wakeDelayMs?: number | undefined;
@@ -412,9 +415,18 @@ export class Runners {
   resumeAgent(
     agent: number,
     cut: () => string,
-    refusal?: () => string | undefined,
-  ): Promise<string | undefined> {
-    return this.agents.resume(agent, cut, refusal);
+    options?: { refusal?: (() => string | undefined) | undefined; force?: boolean },
+  ): Promise<Resumed> {
+    return this.agents.resume(agent, cut, options);
+  }
+
+  /** Back in the queue: an agent a previous server left in it. */
+  restoreQueued(agent: Agent, entry: RoomEntry): void {
+    this.agents.restore(agent, entry);
+  }
+
+  get waitingForRoom(): number {
+    return this.agents.waitingForRoom;
   }
 
   /** From now on nothing opens or starts for an agent. */

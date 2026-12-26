@@ -8,6 +8,7 @@ import type { Client, MethodParams, RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -46,6 +47,7 @@ async function serve({ root, env } = home(), transcript: string[] = []) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
   });
   let stopped: Promise<void> | undefined;
   const stop = () => (stopped ??= server.stop());

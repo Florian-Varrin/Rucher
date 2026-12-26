@@ -1412,6 +1412,14 @@ WHERE status = 'running' AND pending_status IS NULL AND note IN ('stopped: serve
 ALTER TABLE agents ADD COLUMN level INTEGER CHECK (level BETWEEN 1 AND 4);
 ALTER TABLE agents ADD COLUMN waiting_for_room_since TEXT;
 `,
+  `
+ALTER TABLE agents ADD COLUMN queued_waits_since TEXT;
+-- Apart from agents: an entry may hold images, and every read of an agent would load them.
+CREATE TABLE room_queue (
+  agent_id INTEGER PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+  entry TEXT NOT NULL
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

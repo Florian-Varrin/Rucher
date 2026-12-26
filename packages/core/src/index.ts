@@ -320,6 +320,7 @@ export {
   planEditedContext,
   takeMainContext,
   triagedContexts,
+  waitingContext,
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {
@@ -424,6 +425,7 @@ export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
 export * from './resume-all.ts';
+export * from './room.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';

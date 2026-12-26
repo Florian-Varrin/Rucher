@@ -36,6 +36,9 @@ import {
   clearAgentStop,
   clearAgentWaitingForRoom,
   markAgentWaitingForRoom,
+  keepRoomEntry,
+  listRoomEntries,
+  type RoomEntry,
   markAgentStopped,
   moveAgentStatus,
   startAgent,
@@ -933,6 +936,8 @@ export class Carnet {
     clearStop: (id: number) => this.write(() => clearAgentStop(this.ctx, id)),
     waitForRoom: (id: number) => this.write(() => markAgentWaitingForRoom(this.ctx, id)),
     leaveRoom: (id: number) => this.write(() => clearAgentWaitingForRoom(this.ctx, id)),
+    keepRoomEntry: (id: number, entry: RoomEntry | null) =>
+      this.write(() => keepRoomEntry(this.ctx, id, entry)),
     moveStatus: (id: number, status: AgentStatus, note: string | null) =>
       this.write(() => moveAgentStatus(this.ctx, id, status, note)),
     finish: (session: string, name: string, input: FinishAgentInput) =>
@@ -997,6 +1002,7 @@ export class Carnet {
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     atWork: () => listAgentsAtWork(this.ctx),
+    roomEntries: () => listRoomEntries(this.ctx),
     isolated: () => isolatedAgents(this.ctx),
     recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>

@@ -36,6 +36,8 @@ import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import type { CarnetStore } from './store.ts';
 
 export interface ApplyEngineOptions {
+  // Holds `apply.check` until the machine has room for it.
+  room?: <T>(entry: ApplyEntry, signal: AbortSignal, run: () => Promise<T>) => Promise<T>;
   // What git and `apply.check` run with.
   env: NodeJS.ProcessEnv;
   log?: ((line: string) => void) | undefined;
@@ -1358,7 +1360,10 @@ export class ApplyEngine {
       for (const part of written) this.mark(carnet, part, 'check');
       const failed: ApplyBlock[] = [];
       for (const { repo, files } of written) {
-        const lines = await this.check(check, repo);
+        const run = () => this.check(check, repo);
+        const lines = this.options.room
+          ? await this.options.room(entry, this.stopping.signal, run)
+          : await run();
         if (lines) failed.push(block(repo, 'check', lines, files));
       }
       if (failed.length) return void carnet.applies.move(id, 'blocked', { blocked: failed });

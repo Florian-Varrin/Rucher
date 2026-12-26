@@ -1,0 +1,90 @@
+import type { MachineMonitor, MachineReading } from '@rucher/system';
+import { expect, test } from 'vite-plus/test';
+import { limitPassed, PATIENCE_MS, plainDecider, type RoomState } from '../src/index.ts';
+
+const state = (over: Partial<RoomState>): RoomState => ({
+  free: 8,
+  close: undefined,
+  bootSlots: 2,
+  now: PATIENCE_MS * 2,
+  waiting: [],
+  ...over,
+});
+
+const waiting = (key: string, cost: number, waited = 0, boot = false) => ({
+  key,
+  cost,
+  since: PATIENCE_MS * 2 - waited,
+  boot,
+});
+
+test('a light one passes a heavy one only while that one has not waited too long', () => {
+  const passed = plainDecider(
+    state({ free: 2, waiting: [waiting('big', 4), waiting('small', 1)] }),
+  );
+  expect(passed.start).toEqual(['small']);
+  expect(passed.held.get('big')).toBe('the room is full');
+
+  const stuck = plainDecider(
+    state({ free: 2, waiting: [waiting('big', 4, PATIENCE_MS), waiting('small', 1)] }),
+  );
+  expect(stuck.start).toEqual([]);
+  expect(stuck.held.get('small')).toBe('an older agent waits for its room');
+
+  // What it waited for freed, the old one goes first.
+  const freed = plainDecider(
+    state({ free: 4, waiting: [waiting('big', 4, PATIENCE_MS), waiting('small', 1)] }),
+  );
+  expect(freed.start).toEqual(['big']);
+});
+
+test('nothing starts while a limit is close', () => {
+  const choices = plainDecider(state({ close: 'memory is low', waiting: [waiting('one', 1)] }));
+  expect(choices.start).toEqual([]);
+  expect(choices.held.get('one')).toBe('memory is low');
+});
+
+test('one that only waits for a boot slot keeps its points and is not told it waits', () => {
+  const choices = plainDecider(
+    state({
+      free: 2,
+      bootSlots: 0,
+      waiting: [waiting('resumed', 2, 0, true), waiting('launched', 1)],
+    }),
+  );
+  expect(choices.start).toEqual([]);
+  expect([...choices.held.keys()]).toEqual(['launched']);
+});
+
+function monitor(reading: Partial<MachineReading>, nearFor = 0, heldFor = 0): MachineMonitor {
+  const full: MachineReading = {
+    at: 0,
+    processors: 8,
+    memory: { total: 100, available: 50 },
+    sensors: [],
+    ...reading,
+  };
+  return {
+    start: () => undefined,
+    stop: () => undefined,
+    sample: () => Promise.resolve(),
+    reading: () => full,
+    heldFor: () => heldFor,
+    nearFor: () => nearFor,
+    track: () => undefined,
+    usage: () => [],
+  };
+}
+
+test('a limit is passed by memory at once, by heat and processors once they last', () => {
+  const limit = { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 };
+  const hot = { sensors: [{ id: 'z', name: 'acpitz', temperature: 97, critical: 103 }] };
+  expect(limitPassed(monitor({ memory: { total: 100, available: 10 } }), limit, [])).toBe(
+    'memory is low',
+  );
+  expect(limitPassed(monitor(hot, 30_000), limit, [])).toBeUndefined();
+  expect(limitPassed(monitor(hot, 60_000), limit, [])).toBe('acpitz is too hot');
+  expect(limitPassed(monitor(hot, 60_000), limit, ['acpitz'])).toBeUndefined();
+  expect(limitPassed(monitor({ cpu: 0.9 }, 0, 60_000), limit, [])).toBe('the processors are busy');
+  expect(limitPassed(monitor({ cpu: 0.5 }, 0, 60_000), limit, [])).toBeUndefined();
+});

@@ -7,6 +7,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const DELAY = 150;
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -43,6 +44,7 @@ async function serve({ root, env }: ReturnType<typeof home>) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     wakeDelayMs: DELAY,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),

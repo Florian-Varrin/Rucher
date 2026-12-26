@@ -17,6 +17,7 @@ import {
 } from '../../core/tests/apply-fixture.ts';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -35,6 +36,7 @@ async function serverStart(f: Fixture): Promise<void> {
     history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(f.root, 'run', 'server.sock'),
     idleMinutes: 0,
+    decider: roomy,
     log: { path: join(f.root, 'server.log'), write: () => undefined },
   });
   await server.stop();

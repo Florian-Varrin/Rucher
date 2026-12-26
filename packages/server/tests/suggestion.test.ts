@@ -8,6 +8,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => unknown)[] = [];
 
@@ -43,6 +44,7 @@ async function boot({ enabled = true, capable = true } = {}) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
   });
   stops.push(() => server.stop());
   const connect = async () => {

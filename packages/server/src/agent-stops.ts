@@ -11,7 +11,7 @@ import {
 } from '@rucher/core';
 import { type AgentResumeData, type MethodResult, RucherError } from '@rucher/protocol';
 import { type AliveMark, processAlive } from '@rucher/system';
-import { ALREADY_RUNNING } from './agent-runners.ts';
+import { ALREADY_RUNNING, type Resumed } from './agent-runners.ts';
 
 const SAME_BOOT_MS = 60_000;
 const HOT_MARGIN = 8;
@@ -127,7 +127,7 @@ export function markStoppedAgents(
       if (agent.stopped) {
         cause = server ? causes.instead(agent) : undefined;
         if (cause !== undefined) carnet.agents.clearStop(agent.id);
-      } else if (server) cause = startup ? causes.server : undefined;
+      } else if (server) cause = startup && !agent.waitingForRoomSince ? causes.server : undefined;
       else if (!inTerminal(carnet, session, agent, causes.since)) cause = causes.terminal(agent);
       if (cause === undefined) continue;
       carnet.agents.markStopped(agent.id, { kind: 'down', cause });
@@ -151,12 +151,12 @@ export interface AgentResumerOptions {
   resume: (
     agent: number,
     cut: () => string,
-    refusal?: () => string | undefined,
-  ) => Promise<string | undefined>;
+    options: { refusal?: (() => string | undefined) | undefined; force?: boolean },
+  ) => Promise<Resumed>;
 }
 
 export function agentResumer({ store, resolve, resume }: AgentResumerOptions) {
-  async function one(found: Agent, all: boolean): Promise<AgentResumeData> {
+  async function one(found: Agent, all: boolean, force = false): Promise<AgentResumeData> {
     const result = { session: found.session, agent: found.name };
     const refused = (reason: string) => ({ ...result, started: false, reason });
     try {
@@ -166,14 +166,15 @@ export function agentResumer({ store, resolve, resume }: AgentResumerOptions) {
           found.stopped ? 'its session runs in a terminal: resume it there' : 'already running',
         );
       }
-      const reason = await resume(
+      const { reason, waiting, warning } = await resume(
         found.id,
         () => cutMessage(carnet.agents.byId(found.id) ?? found),
-        all ? () => resumeRefusal(carnet, found.id) : undefined,
+        { refusal: all ? () => resumeRefusal(carnet, found.id) : undefined, force },
       );
       // Resume all counted it down: opening its session may have started it already.
       const started = reason === undefined || (all && reason === ALREADY_RUNNING);
-      return started ? { ...result, started } : refused(reason);
+      if (started) return { ...result, started, ...(warning ? { warning } : {}) };
+      return { ...refused(reason), ...(waiting ? { waiting } : {}) };
     } catch (error) {
       return refused((error as Error).message);
     }
@@ -183,16 +184,18 @@ export function agentResumer({ store, resolve, resume }: AgentResumerOptions) {
     session,
     agents,
     preview,
+    force,
   }: {
     session?: string | undefined;
     agents?: string[] | undefined;
     preview?: boolean | undefined;
+    force?: boolean | undefined;
   }): Promise<MethodResult<'agent.resume'>> => {
     const id = session === undefined ? undefined : resolve(session).session.id;
     if (agents) {
       const { carnet } = resolve(id!);
       const found = agents.map((name) => carnet.agents.require(id!, name));
-      return { agents: await Promise.all(found.map((agent) => one(agent, false))) };
+      return { agents: await Promise.all(found.map((agent) => one(agent, false, force))) };
     }
     const { take, leftOut } = resumeAll(store(), id);
     if (preview) {

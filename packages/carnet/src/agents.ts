@@ -296,6 +296,7 @@ export interface AgentRow {
   effort: string | null;
   level: Level | null;
   waiting_for_room_since: string | null;
+  queued_waits_since: string | null;
   deferred: number;
   nothing_to_apply: number;
   answered?: number;
@@ -370,7 +371,7 @@ export function toAgent(row: AgentRow): Agent {
         : { kind: row.stop_kind, cause: row.stop_cause!, since: row.stopped_at! },
     level: row.level ?? defaultLevel(access),
     ownLevel: row.level,
-    waitingForRoomSince: row.waiting_for_room_since,
+    waitingForRoomSince: row.waiting_for_room_since ?? row.queued_waits_since ?? null,
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
@@ -379,6 +380,44 @@ export function toAgent(row: AgentRow): Agent {
     committed: row.committed === 1,
     job: row.job === null ? null : Number(row.job),
   };
+}
+
+/** An agent's place in the queue for room; its owner adds what it starts from. */
+export interface RoomEntry {
+  // Set once the agent has to wait.
+  waitsSince?: string | undefined;
+}
+
+export function keepRoomEntry(ctx: Ctx, id: number, entry: RoomEntry | null): void {
+  // A status change ends the wait noted on the row, not the one of the place in the queue.
+  ctx.db
+    .prepare('UPDATE agents SET queued_waits_since = ? WHERE id = ?')
+    .run(entry?.waitsSince ?? null, id);
+  if (entry === null) ctx.db.prepare('DELETE FROM room_queue WHERE agent_id = ?').run(id);
+  else {
+    ctx.db
+      .prepare(
+        `INSERT INTO room_queue (agent_id, entry) VALUES (?, ?)
+         ON CONFLICT (agent_id) DO UPDATE SET entry = excluded.entry`,
+      )
+      .run(id, JSON.stringify(entry));
+  }
+}
+
+/** In every workspace: the places kept for agents not closed, oldest agent first. */
+export function listRoomEntries(ctx: Ctx): { id: number; session: string; entry: RoomEntry }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT agents.id, agents.session, room_queue.entry FROM room_queue
+       JOIN agents ON agents.id = room_queue.agent_id
+       WHERE agents.status != 'closed' ORDER BY agents.id`,
+    )
+    .all() as unknown as { id: number; session: string; entry: string }[];
+  return rows.map(({ id, session, entry }) => ({
+    id,
+    session,
+    entry: JSON.parse(entry) as RoomEntry,
+  }));
 }
 
 export const REPORTING_NOTE = 'reporting';
@@ -449,7 +488,7 @@ export function markAgentStopped(
 ): Agent {
   ctx.db
     .prepare(
-      `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?
+      `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?, ${CLEAR_WAIT_SET}
        WHERE id = ? AND status = 'running' AND pending_status IS NULL AND stop_kind IS NOT ?`,
     )
     .run(kind, sanitizeNote(cause), nowIso(ctx), id, kind);

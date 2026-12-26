@@ -32,6 +32,7 @@ test('migrates an in-memory database to the latest version', () => {
     'reference_docs',
     'reply_lines',
     'review_findings',
+    'room_queue',
     'search_docs',
     'search_index',
     'search_index_config',
