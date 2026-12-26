@@ -623,13 +623,16 @@ export function serveMock(
     if (agent) setAgentActivity(session, agent, 'working');
     else setTurn(session, 'working');
     const steps = turn(agent ? { session, agent } : { session }, text, ++turns);
-    steps.forEach(([method, params], index) => {
+    // Late timers of different delays can fire out of order: each plays the next step.
+    let played = 0;
+    steps.forEach((_, index) => {
       const timer = setTimeout(
         () => {
           timers.delete(timer);
+          const [method, params] = steps[played++]!;
           emit(method, params);
           if (method === 'chat.tool' && params.status !== 'started') readWaiting(session, agent);
-          if (index < steps.length - 1) return;
+          if (played < steps.length) return;
           playing.delete(key);
           if (dispatch(session, agent)) return;
           if (agent) setAgentActivity(session, agent, 'idle');
