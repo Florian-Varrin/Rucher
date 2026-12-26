@@ -280,6 +280,22 @@ export function checkPlan(
     for (const problem of own.problems) found.problems.push({ ...problem, index });
     for (const warning of own.warnings) found.warnings.push({ ...warning, index });
   }
+  const specs = carnet.specs.open(session);
+  for (const { fields, label, index } of drafts) {
+    const refs: unknown = fields.brief?.refs;
+    if (!Array.isArray(refs)) continue;
+    refs.forEach((ref: unknown, at) => {
+      const problem = typeof ref === 'string' && specs.problem(ref);
+      if (!problem) return;
+      found.problems.push({
+        step: label,
+        field: `brief.refs.${at}`,
+        message: problem.replaceAll('\n', ' '),
+        fix: 'write an id or id#start of a title, or the absolute path of a file',
+        index,
+      });
+    });
+  }
   const written = [...byId].map(([id, { fields }]) => ({ ...UNFINISHED, ...fields, id }));
   for (const { step, field, message } of loopProblems(written)) {
     const [problem, fix] = message.split(/: (.*)/);

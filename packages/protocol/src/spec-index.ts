@@ -60,3 +60,55 @@ export const SpecIndexSchema = SpecIndexFileSchema.extend({
 });
 export type SpecIndex = z.infer<typeof SpecIndexSchema>;
 export type SpecEntry = SpecIndex['entries'][number];
+
+const specWorkspace = z.string().min(1);
+
+export const SpecListParamsSchema = z.object({ workspace: specWorkspace });
+
+export const SpecReaderSchema = z.object({
+  session: z.string(),
+  agent: z.string().nullable(),
+  job: z.string().nullable(),
+  revision: z.string().nullable(),
+  readAt: z.string(),
+});
+
+export const SpecFolderViewSchema = z.object({
+  level: z.enum(['workspace', 'session', 'agent']),
+  path: z.string(),
+  indexFile: z.string(),
+  problem: z.string().optional(),
+  revision: z.string().nullable(),
+  entries: z.array(z.object({ id: z.string(), path: z.string(), description: z.string() })),
+  // What a session or an agent read and is no longer what it was.
+  changed: z.array(
+    z.object({
+      ref: z.string(),
+      entry: z.string(),
+      change: z.enum(['modified', 'removed']),
+      readers: z.array(SpecReaderSchema),
+    }),
+  ),
+  // Entries whose file changed since their description was written.
+  outdated: z.array(z.string()),
+  unlisted: z.array(z.string()),
+  problems: z.array(z.string()),
+  // The message that asks a session's agent to redo the index.
+  request: z.string().optional(),
+});
+export type SpecFolderView = z.infer<typeof SpecFolderViewSchema>;
+
+export const SpecListResultSchema = z.object({ folders: z.array(SpecFolderViewSchema) });
+
+export const SpecReadParamsSchema = z.object({
+  workspace: specWorkspace,
+  folder: z.string().min(1),
+  index: z.string().min(1),
+  entry: SpecIdSchema,
+});
+
+export const SpecReadResultSchema = z.object({
+  file: z.string(),
+  text: z.string(),
+  revision: z.string().nullable(),
+});

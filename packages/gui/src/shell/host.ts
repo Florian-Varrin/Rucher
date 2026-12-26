@@ -55,6 +55,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
+  specs: () => { readonly shown: boolean; open(): void } | null;
   tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
@@ -169,12 +170,20 @@ export function createHost(context: HostContext) {
       return context.readable() !== undefined;
     },
     get modalOpen() {
-      return modal.state.view !== null || context.chatView()?.referencesOpen === true;
+      return (
+        modal.state.view !== null ||
+        context.chatView()?.referencesOpen === true ||
+        context.specs()?.shown === true
+      );
     },
     get hasThread() {
       return shownThread() !== null;
     },
     jumpInThread,
+    get canShowSpecs() {
+      return context.workspace() !== null;
+    },
+    showSpecs: () => context.specs()?.open(),
     get canReference() {
       return context.session() !== undefined;
     },

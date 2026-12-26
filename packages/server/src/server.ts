@@ -776,6 +776,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log: (line) => log.write(line),
   });
 
+  // What a workspace's specs are seen with: its folders and those of its sessions not archived.
+  const specScope = (workspace: string) => {
+    const carnet = store!.workspace(workspace);
+    const sessions = carnet.sessions.list({ includeTemp: true }).map((session) => session.id);
+    return { carnet, sessions };
+  };
+
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
       connection.client = params.client;
@@ -1444,6 +1451,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!/^\d+$/.test(params.ref)) absolutePath(params.ref);
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
+    },
+    'spec.list': (params: { workspace: string }) => {
+      const { carnet, sessions } = specScope(params.workspace);
+      return { folders: carnet.specs.panel(sessions) };
+    },
+    'spec.read': ({ workspace, ...asked }: ParsedMethodParams<'spec.read'>) => {
+      const { carnet, sessions } = specScope(workspace);
+      return carnet.specs.show(sessions, asked);
     },
     'apply.resolve': async ({ session, ...input }: ParsedMethodParams<'apply.resolve'>) => {
       const { session: found } = runners.resolve(session);

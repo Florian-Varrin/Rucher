@@ -1110,6 +1110,8 @@ export class AgentRunners {
           );
         }
         await this.sendTo(live, input);
+        // The first one of a start is its brief, which a resume never sends.
+        if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
         live.unsent = false;
       }

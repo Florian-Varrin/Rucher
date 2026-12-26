@@ -17,8 +17,12 @@ export interface AgentTaskBrief extends KeptBrief {
 /** What an agent was asked for: its plan step's brief, else what its launch and promotions said. */
 export function taskBriefOf(ctx: Ctx, agent: Agent): AgentTaskBrief {
   const held = stepOfAgent(ctx, agent.id);
-  if (!held) return launchBriefOf(ctx, agent.id);
-  const { goal, why, done, budget, refs } = held.step.brief;
+  const launched = launchBriefOf(ctx, agent.id);
+  if (!held) return launched;
+  const { goal, why, done, budget } = held.step.brief;
+  // What this launch names adds to what the step names.
+  const named = [...(held.step.brief.refs ?? []), ...(launched.refs ?? [])];
+  const refs = named.length > 0 ? [...new Set(named)] : undefined;
   if (!promotedOnStep(ctx, agent.id, held.job, held.step.id)) {
     return { goal, why, done, budget, refs };
   }

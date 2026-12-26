@@ -219,6 +219,8 @@ export interface AgentStart {
   systemAppend: string;
   // A cold brief shows the resources the agent starts with.
   firstMessage(live?: AgentLiveResources): string;
+  // To call once that message has gone to the agent.
+  delivered?(): void;
   reportPath: string;
   // The throwaway folder made for this start, to remove once it is empty.
   temporary?: string | undefined;
@@ -288,9 +290,11 @@ export function prepareAgentStart(
     temporary,
   };
   if (mode === 'cold') {
-    const brief = { ...carnet.brief(agent.session, agent.name), contract: undefined };
+    const toSend = carnet.briefToSend(agent.session, agent.name);
+    const brief = { ...toSend.brief, contract: undefined };
     return {
       ...base,
+      delivered: toSend.delivered,
       systemAppend: coldSystemAppend({
         kind: kindWord(agent),
         contract: contractText(agent),

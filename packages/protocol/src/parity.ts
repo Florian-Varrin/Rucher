@@ -149,6 +149,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'ref.add': { action: 'references.add', tool: 'ref_add' },
   'ref.list': { action: 'references.list', tool: 'ref_list' },
   'ref.remove': { action: 'references.remove', tool: 'ref_remove' },
+  'spec.list': {
+    action: 'specs.panel',
+    tool: null,
+    reason: "The user's view of the spec folders; a main has their map and spec_read",
+  },
+  'spec.read': {
+    action: 'specs.show',
+    tool: null,
+    reason: 'Notes no read; a main reads with spec_read',
+  },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.

@@ -98,11 +98,21 @@ import {
   type ProviderData,
   takeApplyLock,
 } from '@rucher/carnet';
-import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
+import {
+  addReference,
+  getReference,
+  listReferences,
+  listSpecReads,
+  removeReference,
+} from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
 import {
   attachSpecFolder,
   detachSpecFolder,
+  openSpecs,
+  type OpenSpecs,
+  showSpecEntry,
+  specPanel,
   readSpecPiece,
   readSpecs,
   specChanges,
@@ -115,6 +125,7 @@ import {
   staleSpecReads,
 } from './specs.ts';
 import { specMap } from './spec-map.ts';
+import type { SpecRefs } from './brief.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
@@ -1337,7 +1348,21 @@ export class Carnet {
       staleSpecReads(this.specOwner(session, options.agent)),
     staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecDescriptions(this.specOwner(session, options.agent)),
+    // Read once for all the refs of one launch, brief or plan check.
+    open: (session: string, options: { agent?: string | undefined } = {}) =>
+      openSpecs(this.specOwner(session, options.agent)),
+    // Every folder of the workspace and of these sessions, for the user.
+    panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
+    show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>
+      showSpecEntry(this.specOwner(''), sessions, asked),
   };
+
+  private specRefs(session: string, name: string, specs: OpenSpecs): SpecRefs {
+    const refs = this.agents.taskBrief(this.agents.require(session, name)).refs ?? [];
+    return new Map(
+      refs.flatMap((ref) => (specs.isRef(ref) ? [[ref, specs.lookUp(ref)] as const] : [])),
+    );
+  }
 
   readonly references = {
     // With an agent, the document goes into that open agent's brief only.
@@ -1380,14 +1405,51 @@ export class Carnet {
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
-    const specs = specMap(this, session, name);
-    const brief = this.write(() => receiveBrief(this, this.ctx, session, name));
-    return specs ? { ...brief, specs } : brief;
+    const { brief, delivered } = this.briefToSend(session, name);
+    delivered();
+    return brief;
+  }
+
+  /** A brief that is yet to reach its agent: `delivered` notes the spec pieces it carries. */
+  briefToSend(session: string, name: string): { brief: BriefResult; delivered: () => void } {
+    const agent = this.agents.require(session, name);
+    const open = this.specs.open(session, { agent: agent.name });
+    const map = specMap(this, session, agent.name, undefined, open);
+    const refs = this.specRefs(session, name, open);
+    const brief = this.write(() => receiveBrief(this, this.ctx, session, name, refs));
+    return {
+      brief: map ? { ...brief, specs: map } : brief,
+      // Only what the brief carries was read.
+      delivered: () => {
+        for (const { specRef, text } of brief.parts) {
+          if (specRef && text !== undefined) refs.get(specRef)?.note?.();
+        }
+      },
+    };
   }
 
   // What the agent was given, without marking the brief received.
   loaded(session: string, name: string): Brief {
-    return buildBrief(this.ctx, this.agents.require(session, name).id, this);
+    const agent = this.agents.require(session, name);
+    const open = this.specs.open(session, { agent: agent.name });
+    const refs = new Map(this.specRefs(session, name, open));
+    const asked = new Set(this.agents.taskBrief(agent).refs);
+    // The revision it was given, where the spec has moved since.
+    for (const read of listSpecReads(this.ctx, session, agent.id)) {
+      const ref = read.section === null ? read.entry : `${read.entry}#${read.section}`;
+      if (!asked.has(ref)) continue;
+      const lookup = refs.get(ref);
+      refs.set(
+        ref,
+        lookup?.piece
+          ? { ...lookup, piece: { ...lookup.piece, revision: read.revision } }
+          : {
+              ...(lookup ?? { problem: 'no longer attached', absent: true }),
+              given: { revision: read.revision },
+            },
+      );
+    }
+    return buildBrief(this.ctx, agent.id, this, refs);
   }
 
   readonly search = {

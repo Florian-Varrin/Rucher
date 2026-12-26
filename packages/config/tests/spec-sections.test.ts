@@ -21,6 +21,7 @@ Order text.
 test('a section runs to the next heading of the same or a higher level', () => {
   expect(specSection(SPEC, '9.1')).toEqual({
     text: '## 9.1 Cart\nCart text.\n\n### Totals\nSums.\n',
+    heading: '9.1 Cart',
     from: 4,
     to: 8,
   });
@@ -34,6 +35,13 @@ test('of two headings starting alike, the first is taken', () => {
   const text = '## Cart rules\none\n## Cart rules\ntwo\n## Cart\nthree\n';
 
   expect(specSection(text, 'Cart')?.text).toBe('## Cart rules\none\n');
+});
+
+test('a title ending on a word boundary wins over one going on', () => {
+  const text = '## 9.10 Refunds\nten\n## 9.1 Cart\none\n';
+
+  expect(specSection(text, '9.1')?.heading).toBe('9.1 Cart');
+  expect(specSection(text, '9.')?.heading).toBe('9.10 Refunds');
 });
 
 test('a section keeps its text when another is added after it', () => {

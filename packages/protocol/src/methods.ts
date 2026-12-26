@@ -52,6 +52,12 @@ import {
   RefRemoveParamsSchema,
 } from './agents.ts';
 import {
+  SpecListParamsSchema,
+  SpecListResultSchema,
+  SpecReadParamsSchema,
+  SpecReadResultSchema,
+} from './spec-index.ts';
+import {
   ApplyCommitParamsSchema,
   ApplyCommitResultSchema,
   ApplyEnqueueParamsSchema,
@@ -290,6 +296,8 @@ export const METHODS = {
   'ref.add': finalMethod(RefAddParamsSchema, ReferenceResultSchema),
   'ref.list': finalMethod(RefListParamsSchema, RefListResultSchema),
   'ref.remove': finalMethod(RefRemoveParamsSchema, ReferenceResultSchema),
+  'spec.list': finalMethod(SpecListParamsSchema, SpecListResultSchema),
+  'spec.read': finalMethod(SpecReadParamsSchema, SpecReadResultSchema),
   'context.files': draft('context-files'),
 
   find: finalMethod(FindParamsSchema, FindResultSchema),

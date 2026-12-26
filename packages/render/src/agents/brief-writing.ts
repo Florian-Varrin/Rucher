@@ -4,6 +4,6 @@ export const BRIEF_WRITING_RULE = [
   '- why: the reason, and the constraints and choices settled in the discussion;',
   '- done: how one sees it is finished;',
   '- budget, only when one was set: the tokens and time the agent may spend;',
-  '- refs: what it needs to work, by reference, never copied.',
+  "- refs: what it needs to work, by reference, never copied: a file by its absolute path, or a piece of an attached spec as `id` or `id#start of its title` (at a launch, as a doc attachment's path).",
   'Say the goal, why and done, not steps to follow: the agent chooses its path. Give the load level with the launch or on the step, not in the brief.',
 ].join('\n');

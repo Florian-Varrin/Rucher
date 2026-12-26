@@ -19,6 +19,7 @@ import { getReference, getRun, listReferences, stepPlaceOf } from '@rucher/carne
 import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
+import type { SpecRefLookup } from './specs.ts';
 import {
   agentTag,
   baseCommitOf,
@@ -63,7 +64,16 @@ export interface BriefPart {
   lines?: string | undefined;
   // The file ends before them.
   pastEnd?: boolean | undefined;
+  // A piece of a spec, as `id` or `id#start of a title`.
+  specRef?: string | undefined;
+  // Why that piece is not given here.
+  problem?: string | undefined;
+  // The whole title of its section.
+  heading?: string | undefined;
 }
+
+/** The pieces a brief's refs name, read before it is built. */
+export type SpecRefs = ReadonlyMap<string, SpecRefLookup>;
 
 export interface Brief {
   agentId: number;
@@ -333,6 +343,38 @@ function referencePart(excerpt: Excerpt, room: number): BriefPart {
   };
 }
 
+function specPart(ref: string, lookup: SpecRefLookup, room: number): BriefPart {
+  const type = 'reference';
+  const titled = (revision: string | null) =>
+    revision === null ? `Spec ${ref}` : `Spec ${ref} · revision ${revision}`;
+  if (!lookup.piece) {
+    const { given, ambiguous, absent } = lookup;
+    const title = titled(given?.revision ?? null);
+    if (given && absent) {
+      const problem = 'gone since it was read';
+      return { type, title: `${title} (gone since)`, specRef: ref, missing: true, problem };
+    }
+    if (ambiguous) {
+      const [id] = ref.split('#');
+      const problem = `several spec folders hold ${id}: read it with \`spec_read\` (ref \`${ref}\`), its \`folder\` one of ${ambiguous.join(', ')}`;
+      return { type, title, specRef: ref, problem };
+    }
+    const [first = ''] = lookup.problem.split('\n');
+    const problem = first.replace(/, which has:$/, '');
+    return { type, title, specRef: ref, missing: true, problem };
+  }
+  const { revision, text, heading } = lookup.piece;
+  const bytes = Buffer.byteLength(text);
+  return {
+    type,
+    title: titled(revision),
+    specRef: ref,
+    bytes,
+    ...(heading !== null && { heading }),
+    ...(bytes <= Math.min(PASTE_FILE_BYTES, room) ? { text: text.trimEnd() } : {}),
+  };
+}
+
 // A plan step names a document by its path, with `:10-40` for chosen lines; else it is kept as is.
 function stepReference(ctx: Ctx, ref: string): Excerpt | BriefPart {
   const [, path = ref, lines] = /^(.*?)(?::(\d+(?:-\d+)?))?$/.exec(ref) ?? [];
@@ -348,12 +390,21 @@ function stepReference(ctx: Ctx, ref: string): Excerpt | BriefPart {
   };
 }
 
-function referenceParts(ctx: Ctx, agent: Agent, task: AgentTaskBrief): BriefPart[] {
+function referenceParts(
+  ctx: Ctx,
+  agent: Agent,
+  task: AgentTaskBrief,
+  specs: SpecRefs,
+): BriefPart[] {
   const attached = (agent.attachments ?? []).flatMap((attachment) =>
     attachment.type === 'ref' ? [attachment] : [],
   );
   const ids = attached.map((attachment) => attachment.id);
-  const wanted: (Excerpt | BriefPart)[] = listReferences(ctx, agent.session, { ids })
+  const wanted: (Excerpt | BriefPart | [string, SpecRefLookup])[] = listReferences(
+    ctx,
+    agent.session,
+    { ids },
+  )
     .filter((reference) => !reference.removedAt)
     .flatMap((reference) => {
       const named = attached.filter((attachment) => attachment.id === reference.id);
@@ -370,11 +421,16 @@ function referenceParts(ctx: Ctx, agent: Agent, task: AgentTaskBrief): BriefPart
         attached: named.length > 0,
       }));
     });
-  wanted.push(...(task.refs ?? []).map((ref) => stepReference(ctx, ref)));
+  wanted.push(
+    ...[...new Set(task.refs)].map((ref) => {
+      const spec = specs.get(ref);
+      return spec ? ([ref, spec] as [string, SpecRefLookup]) : stepReference(ctx, ref);
+    }),
+  );
   let room = PASTE_TOTAL_BYTES;
   const parts = wanted.map((item) => {
-    if (!('attached' in item)) return item;
-    const part = referencePart(item, room);
+    if (!Array.isArray(item) && !('attached' in item)) return item;
+    const part = Array.isArray(item) ? specPart(...item, room) : referencePart(item, room);
     room -= Buffer.byteLength(part.text ?? '');
     return part;
   });
@@ -399,7 +455,12 @@ function reportOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'repor
 
 type BriefHost = Pick<Carnet, 'workspace' | 'env' | 'sessions'>;
 
-export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
+export function buildBrief(
+  ctx: Ctx,
+  agentId: number,
+  host?: BriefHost,
+  specs: SpecRefs = new Map(),
+): Brief {
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
@@ -421,7 +482,7 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     parts.push(...targetPlanPart(ctx, agent));
   }
   const task = taskBriefOf(ctx, agent);
-  parts.push(...referenceParts(ctx, agent, task));
+  parts.push(...referenceParts(ctx, agent, task, specs));
   for (const attachment of agent.attachments ?? []) {
     if (attachment.type === 'deliverable') parts.push(deliverablePart(ctx, agent, attachment));
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));

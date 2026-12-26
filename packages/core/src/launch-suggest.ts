@@ -1,4 +1,5 @@
-import { isAbsolute, relative } from 'node:path';
+import { exists } from '@rucher/system';
+import { isAbsolute, relative, resolve } from 'node:path';
 import {
   type AgentMode,
   DEFAULT_HARNESS,
@@ -24,6 +25,7 @@ import { chooseRun, type Harness, kindBases, requireRun } from '@rucher/config';
 import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
+import type { OpenSpecs } from './specs.ts';
 import { configLevels } from './config.ts';
 import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS, textProblem } from './documents.ts';
@@ -104,6 +106,17 @@ function documentLabel(path: string, cwd: string | null): string {
   return rest && !rest.startsWith('..') && !isAbsolute(rest) ? rest : path;
 }
 
+/** A launch's document: a piece of a spec, else the file it names. */
+export function launchDocument(
+  specs: OpenSpecs,
+  path: string,
+): { ref: string; file?: undefined } | { ref?: undefined; file: string } {
+  if (specs.holdsEntry(path)) return { ref: path };
+  if (exists(resolve(path))) return { file: path };
+  if (specs.isRef(path)) return { ref: path };
+  return { file: specs.repoFile(path) ?? path };
+}
+
 // Each attachment named for the mission, or why agent.create would refuse it; a read never stores
 // the documents it is given.
 export function missionAttachments(
@@ -119,12 +132,19 @@ export function missionAttachments(
     problems.push(`No agent ${String(agent)} in this session`);
     return undefined;
   };
+  const specs = carnet.specs.open(session.id);
   return inputs.flatMap((input): MissionAttachment[] => {
     switch (input.type) {
       case 'doc': {
-        const problem = documentProblem(input.path);
+        const { ref, file } = launchDocument(specs, input.path);
+        if (ref !== undefined) {
+          const problem = specs.problem(ref);
+          if (problem) problems.push(problem);
+          return problem ? [] : [{ type: 'doc', label: ref }];
+        }
+        const problem = documentProblem(file);
         if (problem) problems.push(problem);
-        return problem ? [] : [{ type: 'doc', label: documentLabel(input.path, session.cwd) }];
+        return problem ? [] : [{ type: 'doc', label: documentLabel(file, session.cwd) }];
       }
       case 'ref': {
         const reference = carnet.references.get(session.id, input.id);

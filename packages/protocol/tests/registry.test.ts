@@ -97,6 +97,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'ref.add',
     'ref.list',
     'ref.remove',
+    'spec.list',
+    'spec.read',
     'find',
     'plan.show',
     'plan.save',

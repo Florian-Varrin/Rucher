@@ -14,6 +14,7 @@ import {
   PROTOCOL_VERSION,
   RucherError,
   success,
+  type SpecFolderView,
   type Transport,
 } from '@rucher/protocol';
 import { numbersOf } from '../chat/marks.ts';
@@ -352,6 +353,39 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
     ],
   ];
 }
+
+const SPEC_FOLDERS: SpecFolderView[] = [
+  {
+    level: 'workspace',
+    path: '/home/dev/src/shop-api/specs',
+    indexFile: 'rucher-index.yaml',
+    revision: '45',
+    entries: [
+      { id: 'overview', path: 'overview.md', description: 'Framing of the shop' },
+      { id: 'checkout', path: 'checkout.md', description: 'Checkout in the web shop' },
+    ],
+    changed: [
+      {
+        ref: 'checkout#9.2',
+        entry: 'checkout',
+        change: 'modified',
+        readers: [
+          {
+            session: 'shop-cache',
+            agent: 'cache',
+            job: 'cache layer',
+            revision: '44',
+            readAt: '2026-12-20T09:00:00.000Z',
+          },
+        ],
+      },
+    ],
+    outdated: ['checkout'],
+    unlisted: ['draft.md'],
+    problems: [],
+    request: 'Launch a cold implement agent to update the spec index.',
+  },
+];
 
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
@@ -1073,6 +1107,14 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
+      case 'spec.list':
+        return { folders: structuredClone(SPEC_FOLDERS) };
+      case 'spec.read':
+        return {
+          file: `${String(params.folder)}/${String(params.entry)}.md`,
+          text: `# ${String(params.entry)}\n\n## 9.2 Cart or order\n\nAn open cart is not an order.\n`,
+          revision: '45',
+        };
       case 'ref.list':
         return { references: references.filter((reference) => !reference.removedAt) };
       case 'ref.add': {

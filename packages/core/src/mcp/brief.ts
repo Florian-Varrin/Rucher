@@ -16,7 +16,19 @@ function fenced(text: string): string[] {
   return [fence, text, fence];
 }
 
-function referenceLines(part: BriefPart): string[] {
+function specLines(part: BriefPart, agent: string): string[] {
+  const { title, text, problem, specRef, heading, missing } = part;
+  if (problem) return [`- ${title}${missing ? ' (missing)' : ''}: ${problem}`];
+  const section = heading === undefined ? '' : ` · section "${heading}"`;
+  const size = `${formatBytes(part.bytes ?? null)}${section}`;
+  if (text !== undefined) return [`- ${title} · ${size}, pasted here`, ...fenced(text)];
+  return [
+    `- ${title} · ${size}: read it with \`spec_read\` (ref \`${specRef}\`, agent \`${agent}\`)`,
+  ];
+}
+
+function referenceLines(part: BriefPart, agent: string): string[] {
+  if (part.specRef) return specLines(part, agent);
   const missing = part.missing ? ' (missing)' : '';
   if (!part.path) return [`- ${part.title}${missing}`];
   const size = formatBytes(part.bytes ?? null);
@@ -27,9 +39,9 @@ function referenceLines(part: BriefPart): string[] {
   return [line, ...(part.text === undefined ? [] : fenced(part.text))];
 }
 
-function partLines(part: BriefPart): string[] {
+function partLines(part: BriefPart, agent: string): string[] {
   const missing = part.missing ? ' (missing)' : '';
-  if (part.type === 'reference') return referenceLines(part);
+  if (part.type === 'reference') return referenceLines(part, agent);
   const lines = [`## ${part.title}${missing}`];
   if (part.path)
     lines.push(`file: ${part.path}${part.bytes != null ? ` · ${formatBytes(part.bytes)}` : ''}`);
@@ -87,10 +99,15 @@ export function renderBrief(brief: Brief, resources?: string): string {
   if (brief.specs) lines.push('## Specs', '', brief.specs, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
-    lines.push('## Documents to read', '', ...references.flatMap(partLines), '');
+    lines.push(
+      '## Documents to read',
+      '',
+      ...references.flatMap((part) => partLines(part, brief.name)),
+      '',
+    );
   }
   for (const part of brief.parts.filter((item) => item.type !== 'reference')) {
-    lines.push(...partLines(part));
+    lines.push(...partLines(part, brief.name));
   }
   return lines.join('\n').trimEnd();
 }

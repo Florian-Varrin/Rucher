@@ -133,6 +133,56 @@ function runnerOf(harness: ReturnType<typeof fakeHarness>, agent: number): FakeR
   return harness.runners.findLast((runner) => runner.opts.agent?.id === agent);
 }
 
+test('a resume, which sends no brief, notes no spec piece as read', async () => {
+  const { client, session, harness, report, env, root } = await boot();
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const write = (name: string, text: string) => writeFileSync(join(folder, name), text);
+  write('cart.md', '# Cart\n\n## 1 Rules\nOld rules.\n');
+  write(
+    'rucher-index.yaml',
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  const specs = <T>(run: (carnet: Carnet) => T): T => {
+    const store = openCarnetStore({ env });
+    try {
+      return run(store.workspace('shop'));
+    } finally {
+      store.close();
+    }
+  };
+  specs((carnet) => carnet.specs.add(session.id, { path: folder }));
+  const stale = () =>
+    specs((carnet) => carnet.specs.stale(session.id, { agent: 'look' }).map((read) => read.ref));
+
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    attachments: [{ type: 'doc', path: 'cart#1' }],
+  });
+  const first = runnerOf(harness, agent.id)!;
+  await until(() => first.sent.length > 0, 'the brief');
+  expect(first.sent[0]!.text).toContain('Old rules.');
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look'), has_questions: true }),
+  });
+  await done;
+  await until(() => first.closed, 'the runner to close');
+  expect(stale()).toEqual([]);
+
+  write('cart.md', '# Cart\n\n## 1 Rules\nNew rules.\n');
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Go on' });
+  expect(runnerOf(harness, agent.id)!.resumed).toBe(first.id);
+  expect(stale()).toEqual(['cart#1']);
+});
+
 test('a cold agent from a client starts with its brief, ends with agent_done, and its runner closes', async () => {
   const { client, session, harness, report } = await boot();
   const created = await client.request('agent.create', {

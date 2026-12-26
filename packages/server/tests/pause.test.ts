@@ -983,7 +983,10 @@ linux('a paused agent started by hand is left alone while the limit stays close'
   expect((await force()).agents[0]).toMatchObject({ started: false });
 
   close();
-  expect(await offered()).toContain('paused to protect this computer: acpitz');
+  // The other one runs again a few readings later.
+  await expect
+    .poll(() => (machine.read(), offered()))
+    .toContain('paused to protect this computer: acpitz');
   expect((await force()).agents[0]).toMatchObject({
     started: true,
     warning: expect.stringContaining('without room'),

@@ -19,6 +19,8 @@ import { createSeries } from './item/store.ts';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
+import SpecsWindow from './specs/Specs.vue';
+import { createSpecs } from './specs/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import ContextMenu from './ui/ContextMenu.vue';
@@ -41,12 +43,14 @@ const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
 const presets = createPresets();
+const specs = createSpecs();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
     presets.attach(client);
+    specs.attach(client);
   },
 });
 const modal = createModal();
@@ -69,7 +73,12 @@ const paletteQuery = ref('');
 const paletteRecents = ref<string[]>([]);
 provide(
   OPEN_WINDOWS,
-  openWindows(modal, paletteOpen, launcher, () => chatView.value?.referencesOpen === true),
+  openWindows(
+    modal,
+    paletteOpen,
+    launcher,
+    () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
+  ),
 );
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
@@ -115,6 +124,7 @@ function openFound(session: string, report?: string): void {
 }
 const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
+const specsView = ref<InstanceType<typeof SpecsWindow> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
 
 const selectedSession = computed(() =>
@@ -183,6 +193,7 @@ const { host, open } = createHost({
     },
   },
   chatView: () => chatView.value,
+  specs: () => specsView.value,
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
@@ -270,6 +281,13 @@ watch(
     }
   },
 );
+
+// The request comes worded: it goes to the session's main.
+function askSession(text: string): void {
+  const session = selectedSession.value?.id;
+  if (!session) return;
+  void chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
+}
 
 function openAgent(name: string): void {
   const session = state.selected?.session;
@@ -361,6 +379,15 @@ onUnmounted(() => {
         <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
+        <button
+          type="button"
+          class="bar-button"
+          data-testid="open-specs"
+          :disabled="!workspace"
+          @click="specsView?.open()"
+        >
+          Specs
+        </button>
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
@@ -484,6 +511,13 @@ onUnmounted(() => {
         />
       </div>
     </div>
+    <SpecsWindow
+      ref="specsView"
+      :specs="specs"
+      :workspace="workspace"
+      :can-ask="selectedSession?.can.message === true"
+      @ask="askSession"
+    />
     <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
@@ -618,6 +652,18 @@ dialog::backdrop {
   padding: 0.3rem 1rem;
   color: var(--warning);
   font-size: var(--fs);
+}
+.bar-button {
+  align-self: center;
+  padding: 3px 10px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+.bar-button:hover:enabled {
+  background: var(--selected);
+  color: var(--fg-strong);
 }
 .panels {
   flex: 1;

@@ -196,6 +196,8 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
 // What the commands need from the app: state they test and effects they run.
 export interface CommandHost {
   readonly canLaunch: boolean;
+  readonly canShowSpecs: boolean;
+  showSpecs(): void;
   readonly canMessage: boolean;
   // The message field holds the focus.
   readonly composing: boolean;
@@ -628,6 +630,14 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     why: 'No job has an agent at work.',
     when: (host) => host.stoppableJobs().length > 0,
     run: (host, args) => host.stopJob(args),
+  },
+  {
+    id: 'specs',
+    namespace: 'gui',
+    name: 'specs',
+    explain: 'show the specs of the workspace',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs(),
   },
   {
     id: 'ref-add',

@@ -28,6 +28,8 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     canCreateSession: true,
     canSearch: true,
     canReference: true,
+    canShowSpecs: true,
+    showSpecs: record('specs'),
     canRenameSession: true,
     references: (path) => Promise.resolve(record('ref')(path) ?? null),
     documents: () => Promise.resolve([{ value: '3', label: 'spec', detail: '/tmp/spec.md' }]),

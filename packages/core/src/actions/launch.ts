@@ -38,7 +38,7 @@ import {
   presetSnapshot,
   runPreset,
 } from '../launch-preset.ts';
-import { suggestAgentName } from '../launch-suggest.ts';
+import { launchDocument, suggestAgentName } from '../launch-suggest.ts';
 import { configLevels } from '../config.ts';
 import { chooseRun, requireRun, type RunChoice } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -155,6 +155,30 @@ function givenBrief(input: {
   const limits = budget?.tokens !== undefined || budget?.timeout !== undefined;
   if (!why && !done && !limits) return undefined;
   return { why, done, ...(limits ? { budget } : {}) };
+}
+
+// A document that names a piece of a spec is one of the brief's refs.
+function splitSpecRefs(
+  carnet: Carnet,
+  session: string,
+  inputs: CreateAgentInput['attachments'],
+): { attachments: CreateAgentInput['attachments']; specRefs: string[] } {
+  const specRefs: string[] = [];
+  const problems: string[] = [];
+  const specs = carnet.specs.open(session);
+  const attachments = inputs?.flatMap((input): NonNullable<typeof inputs> => {
+    if (input.type !== 'doc') return [input];
+    const { ref, file } = launchDocument(specs, input.path);
+    if (ref === undefined) return [{ ...input, path: file }];
+    const problem = input.lines
+      ? `${ref} is a piece of a spec, which takes no lines`
+      : specs.problem(ref);
+    if (problem) problems.push(problem);
+    else specRefs.push(ref);
+    return [];
+  });
+  if (problems.length > 0) throw new RucherError('SPEC_NOT_FOUND', problems.join('\n'));
+  return { attachments, specRefs };
 }
 
 // A workspace the server made for a launch that then failed goes with it.
@@ -307,6 +331,8 @@ function createAgent(
 ): CreateResult {
   const workspace = carnet.workspace;
   const { kind, definition, runStart, preset } = resolved;
+  const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
+  const refs = [...(resolved.refs ?? []), ...specRefs];
   refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
   const step = runStart?.workflow.steps[runStart.index];
   const kindDef = withDeliver(
@@ -399,7 +425,7 @@ function createAgent(
     target,
     // The step's job, whatever the launch says.
     ...(runStart?.chain && 'job' in runStart.chain ? { job: runStart.chain.job } : {}),
-    attachments: input.attachments,
+    attachments,
   });
   const agent = carnet.agents.startWith(
     session,
@@ -418,15 +444,13 @@ function createAgent(
       effort,
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
-      brief: resolved.refs?.length
-        ? { ...givenBrief(input), refs: [...resolved.refs] }
-        : givenBrief(input),
+      brief: refs.length ? { ...givenBrief(input), refs } : givenBrief(input),
       origin: input.origin,
       preset: presetSources ? presetSnapshot(preset, presetSources) : resolved.carried,
       sources: presetSources || sources,
       level: input.level ?? preset?.level,
     },
-    input.attachments,
+    attachments,
     runStart,
   );
   approveSources(carnet, session, agent, stepHost(input));
