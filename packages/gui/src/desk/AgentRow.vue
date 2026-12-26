@@ -9,6 +9,8 @@ const props = defineProps<{
   // What it does or waits for.
   what: string;
   waits: boolean;
+  // Why nothing runs it.
+  cause: string | null;
   running: boolean;
   context: string | null;
   warning: string | null;
@@ -27,12 +29,14 @@ const tag = computed(() => {
 </script>
 
 <template>
-  <li :data-testid="`agent-${agent.name}`" :data-status="agent.status">
+  <li :data-testid="`agent-${agent.name}`" :data-status="agent.status" :data-state="agent.state">
     <button
       type="button"
       class="row agent"
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
-      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${
+      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
+        cause ? `${what}: ${cause}` : agent.status
+      }${
         agent.compactionsText ? `, ${agent.compactionsText}` : ''
       }${agent.contextHint ? `, ${agent.contextHint}` : ''}${unread ? ', unread' : ''}`"
       :title="title"
@@ -72,6 +76,7 @@ const tag = computed(() => {
           :title="agent.contextHint ?? undefined"
           >{{ context }}</span
         >
+        <span v-if="cause" class="cause" :data-testid="`cause-${agent.name}`">{{ cause }}</span>
       </span>
     </button>
   </li>
@@ -201,6 +206,11 @@ const tag = computed(() => {
 .compactions,
 .context {
   flex: none;
+}
+.cause {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--warning);
 }
 .warn {
   color: var(--warning);

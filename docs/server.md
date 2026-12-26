@@ -79,6 +79,8 @@ An agent marked as working that nothing runs is marked down, with the cause and 
 
 **Resume all** takes the agents that are down, can come back and were not stopped on purpose. It leaves out those of a session you closed (their cause is then `session closed`, and stays so until they are resumed by name), of an archived session or of a terminal session, those whose folder is gone, and on a [copy of your data](reference/files-and-env.md#copies-of-your-data) those that were there before the copy or work outside it. The answer counts them once per reason in `leftOut`. With `preview`, nothing starts: `agents` lists what would be taken, so a client shows the same number.
 
+The app shows an agent that is down or paused as such on its row in the right panel, with the cause. While agents can be resumed, in any session, "Waiting on you" opens with one line, `5 agents stopped. Resume all?`, with **Resume all**, **Choose…** (one button per agent, and why the others are left out) and **Later**, which hides the line until another agent stops or the app is opened again.
+
 ## Levels
 
 Every agent has a level, the load it is expected to put on the machine. Each takes points of the machine's room, at most all of it: an agent that costs more than the room still starts, alone.

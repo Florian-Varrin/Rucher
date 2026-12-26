@@ -868,6 +868,30 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(session.id));
         return { session };
       }
+      case 'agent.resume': {
+        const only = params.agents as string[] | undefined;
+        const down = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .filter((view) => params.session === undefined || view.id === params.session)
+          .flatMap((view) =>
+            view.agents
+              .filter((agent) => agent.state === 'down' && (!only || only.includes(agent.name)))
+              .map((agent) => ({ session: view.id, agent })),
+          );
+        const taken = down.map(({ session, agent }) => ({
+          session,
+          agent: agent.name,
+          started: !params.preview,
+        }));
+        if (!params.preview) {
+          for (const { session, agent } of down) {
+            agent.state = 'working';
+            delete agent.stopped;
+            queueMicrotask(() => changed(session));
+          }
+        }
+        return { agents: taken, leftOut: [] };
+      }
       case 'chat.compact':
         compact(
           String(params.session),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -18,6 +18,7 @@ import type { TreeSession } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import { jobGroups, waitingLines, waitingRows } from './jobs.ts';
+import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
 
@@ -47,6 +48,29 @@ const waiting = computed(() =>
     };
   }),
 );
+const stops = computed(() => (state.connection === 'open' ? stopsLine(state.stops) : null));
+// A line that only reports a resume under way asks nothing.
+const offers = computed(() => (stops.value?.count ?? 0) > 0);
+const waitingCount = computed(() => waiting.value.length + (offers.value ? 1 : 0));
+const choosing = ref(false);
+const choices = computed(() =>
+  state.stops.agents.map((item) => ({
+    ...item,
+    resuming: isResuming(state.stops, item),
+    where: state.sessions.find((session) => session.id === item.session)?.name ?? item.session,
+  })),
+);
+
+const listed = computed(() => choosing.value && choices.value.length > 0);
+
+async function resume(one?: StoppedAgent): Promise<void> {
+  try {
+    const failed = await props.desk.stops.resume(one);
+    if (failed.length > 0) props.notice?.show(failed.join(' · '));
+  } catch (error) {
+    props.notice?.show((error as Error).message);
+  }
+}
 const jobs = computed(() => jobGroups(view.value));
 const requested = computed(() => requestedProposals(view.value));
 const root = ref<HTMLElement | null>(null);
@@ -59,9 +83,10 @@ function row(agent: AgentView) {
   const session = props.session!.id;
   const item = itemOf(agent.name);
   const thread = props.chat.threads[threadKey({ session, agent: agent.name })];
-  const compacting = isCompacting(state, session, agent.name);
+  const stopped = agent.stopped ? agent.state : undefined;
+  const compacting = !stopped && isCompacting(state, session, agent.name);
   const live =
-    agent.status === 'running' || compacting || item?.type === 'permission'
+    !stopped && (agent.status === 'running' || compacting || item?.type === 'permission')
       ? activityLine(
           thread,
           agentWorks(state, session, agent.name),
@@ -72,8 +97,13 @@ function row(agent: AgentView) {
   const gauge = contextOf(state, session, agent.name);
   const tokens = agent.contextTokens ?? gauge?.tokens;
   const warning = gauge && contextGauge(gauge, !agentWorks(state, session, agent.name)).warning;
-  const mark =
-    item?.type === 'permission' ? '⏸' : statusEmoji(agent.blocked ? 'blocked' : agent.status);
+  const mark = stopped
+    ? stopped === 'paused'
+      ? '⏸'
+      : '⚠️'
+    : item?.type === 'permission'
+      ? '⏸'
+      : statusEmoji(agent.blocked ? 'blocked' : agent.status);
   return {
     mark,
     // A running status outlives its runner; only the runner says a turn is on.
@@ -81,12 +111,22 @@ function row(agent: AgentView) {
       state.connection === 'open' &&
       mark === statusEmoji('running') &&
       agentActivity(state, session, agent.name) === 'working',
-    what: compacting ? COMPACTING : (agent.doing ?? agent.status),
-    running: agent.status === 'running' && !agent.blocked,
-    waits: item !== undefined,
+    what: stopped ?? (compacting ? COMPACTING : (agent.doing ?? agent.status)),
+    cause: agent.stopped?.cause ?? null,
+    running: !stopped && agent.status === 'running' && !agent.blocked,
+    waits: !stopped && item !== undefined,
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
     warning: warning ?? null,
-    title: [agent.kind, agent.runTag, stepLabel(agent), agent.actionText, agent.note, live, warning]
+    title: [
+      agent.kind,
+      agent.runTag,
+      stepLabel(agent),
+      stopped && `${stopped}: ${agent.stopped!.cause}`,
+      agent.actionText,
+      agent.note,
+      live,
+      warning,
+    ]
       .filter(Boolean)
       .join(' · '),
     unread: props.chat.seen.unread(threadKey({ session, agent: agent.name })),
@@ -94,8 +134,30 @@ function row(agent: AgentView) {
   };
 }
 
+function buttons(selector: string): HTMLElement[] {
+  return [...(root.value?.querySelectorAll<HTMLElement>(selector) ?? [])];
+}
+
 function rows(): HTMLElement[] {
-  return [...(root.value?.querySelectorAll<HTMLElement>('button.row') ?? [])];
+  return buttons('.choices button, button.row');
+}
+
+// A gesture of the stopped line may remove the button it came from, at once or once it ends.
+async function keepFocus(gesture: () => unknown): Promise<void> {
+  const from = document.activeElement as HTMLElement;
+  const held = root.value?.querySelector('[data-testid="stopped"]')?.contains(from);
+  const at = buttons('.stopped button.row').indexOf(from);
+  async function restore(): Promise<void> {
+    await nextTick();
+    const active = document.activeElement;
+    if (!held || from.isConnected || (active && active !== document.body)) return;
+    const left = buttons('.stopped button.row');
+    (left[Math.min(at, left.length - 1)] ?? rows()[0] ?? root.value)?.focus();
+  }
+  const done = gesture();
+  await restore();
+  await done;
+  await restore();
 }
 
 // A job with no open agent has no row to take the focus.
@@ -128,14 +190,64 @@ function move(event: KeyboardEvent): void {
     <p v-if="notice?.state.text" class="notice" role="status" data-testid="desk-notice">
       {{ notice.state.text }}
     </p>
-    <template v-if="session">
+    <template v-if="session || stops">
       <section aria-labelledby="waiting-title">
-        <h2 id="waiting-title" :class="{ waits: waiting.length > 0 }">
+        <h2 id="waiting-title" :class="{ waits: waitingCount > 0 }">
           <span data-testid="waiting-title">{{
-            pending.length > 0 ? 'Waiting on you' : 'Nothing waiting'
+            pending.length > 0 || offers ? 'Waiting on you' : 'Nothing waiting'
           }}</span>
-          <span v-if="waiting.length > 0" data-testid="waiting-count">{{ waiting.length }}</span>
+          <span v-if="waitingCount > 0" data-testid="waiting-count">{{ waitingCount }}</span>
         </h2>
+        <div v-if="stops" class="stopped" data-testid="stopped">
+          <p data-testid="stopped-line">{{ stops.text }}</p>
+          <p v-if="stops.count > 0 || listed" class="choices">
+            <button
+              type="button"
+              data-testid="resume-all"
+              :aria-disabled="stops.count === 0"
+              @click="keepFocus(() => resume())"
+            >
+              {{ stops.count === 1 ? 'Resume' : 'Resume all' }}
+            </button>
+            <button
+              type="button"
+              data-testid="resume-choose"
+              :aria-expanded="choosing"
+              @click="choosing = !choosing"
+            >
+              Choose…
+            </button>
+            <button
+              type="button"
+              data-testid="resume-later"
+              :aria-disabled="stops.count === 0"
+              @click="keepFocus(() => desk.stops.putOff())"
+            >
+              Later
+            </button>
+          </p>
+          <template v-if="listed">
+            <ul data-testid="resume-choices">
+              <li v-for="choice in choices" :key="`${choice.session}/${choice.agent}`">
+                <button
+                  type="button"
+                  class="row"
+                  :data-testid="`resume-${choice.agent}`"
+                  :aria-disabled="choice.resuming"
+                  @click="keepFocus(() => resume(choice))"
+                >
+                  <span class="work">{{ choice.agent }}</span>
+                  <span class="what"
+                    >{{ choice.where }} · {{ choice.resuming ? 'Resuming…' : 'Resume' }}</span
+                  >
+                </button>
+              </li>
+            </ul>
+            <p v-for="out in state.stops.leftOut" :key="out.reason" class="left-out">
+              {{ out.count }} left out: {{ out.reason }}
+            </p>
+          </template>
+        </div>
         <ul data-testid="waiting">
           <li v-for="{ key, item, current: open, lines } in waiting" :key="key">
             <button
@@ -309,6 +421,41 @@ h3 {
 }
 .name {
   font-weight: 500;
+}
+.stopped {
+  margin-bottom: 4px;
+}
+.stopped p {
+  margin: 0;
+  padding: 4px 10px;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.choices button {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: none;
+}
+.choices button:hover {
+  background: var(--hover);
+}
+.choices button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.stopped ul {
+  padding-left: 12px;
+}
+.stopped button[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+.left-out {
+  color: var(--muted);
+  font-size: var(--fs);
 }
 .requested,
 .notice {

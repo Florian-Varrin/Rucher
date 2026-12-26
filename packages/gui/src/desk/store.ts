@@ -14,10 +14,12 @@ import {
   PROTOCOL_VERSION,
   protocolMismatch,
   type ProtocolMismatchData,
+  type RequestOptions,
   type SessionSummary,
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import { createStops, type Stops, type StopsState } from './resume.ts';
 import { createUpdates, type Updates, type UpdateView } from './update.ts';
 
 export type Snapshot = MethodResult<'state.snapshot'>;
@@ -52,6 +54,7 @@ export interface DeskState {
   contexts: Record<string, ContextGaugeView>;
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
+  stops: StopsState;
   // By session: the suggested message typed over, until the server says another.
   ignoredSuggestions: Record<string, string>;
   // The session in view. An agent is never the current chat.
@@ -110,8 +113,13 @@ export interface Desk {
   restartServer(): Promise<void>;
   declineRestart(): void;
   readonly updates: Updates;
+  readonly stops: Stops;
   // A gesture's request; it throws, for the view that made it to show the error.
-  request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+  request<M extends MethodName>(
+    method: M,
+    params: MethodParams<M>,
+    options?: RequestOptions,
+  ): Promise<MethodResult<M>>;
 }
 
 // A busy session first, a server one first among equals; dormant and archived ones never.
@@ -151,6 +159,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     activities: {},
     contexts: {},
     compactions: {},
+    stops: { agents: [], leftOut: [], resuming: [], later: [] },
     ignoredSuggestions: {},
     selected: null,
     opening: null,
@@ -196,9 +205,14 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     return client;
   }
 
+  const stops = createStops(state.stops, (method, params, options) =>
+    connected().request(method, params, options),
+  );
+
   const refresh = coalesced(async () => {
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
+    await stops.read();
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
     const viewed = new Set(
@@ -641,12 +655,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     restartServer,
     updates,
+    stops,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },
-    async request(method, params) {
+    async request(method, params, options) {
       if (!client) throw new Error('Not connected to a Rucher server');
-      return client.request(method, params);
+      return client.request(method, params, options);
     },
   };
 }

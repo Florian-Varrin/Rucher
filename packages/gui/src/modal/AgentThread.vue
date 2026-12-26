@@ -46,6 +46,12 @@ const confirmDrop = ref(false);
 const error = ref<string | null>(null);
 const root = ref<HTMLElement | null>(null);
 
+const doing = computed(() => {
+  const told = agent.value;
+  if (!told) return '';
+  return told.stopped ? `${told.state}: ${told.stopped.cause}` : (told.actionText ?? told.status);
+});
+
 function focus(): void {
   root.value?.querySelector<HTMLElement>('[data-testid="thread"]')?.focus();
 }
@@ -162,7 +168,7 @@ defineExpose({
       <div class="tools">
         <span class="meta">
           <template v-if="agent">
-            {{ agent.kind }} · {{ agent.actionText ?? agent.status }}
+            {{ agent.kind }} · {{ doing }}
             <template v-if="agent.runTag"> · {{ agent.runLabel ?? agent.runTag }}</template>
           </template>
           <template v-else>No longer listed</template>

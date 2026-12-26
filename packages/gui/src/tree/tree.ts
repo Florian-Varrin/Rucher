@@ -164,6 +164,11 @@ export function rowState(
   return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
 }
 
+// A stored `running` status outlives what ran it.
+export function runningAgents({ view }: Pick<TreeSession, 'view'>): SessionView['running'] {
+  return view?.running.filter((agent) => !agent.stopped) ?? [];
+}
+
 export type SessionFilter = 'all' | 'waiting' | 'running';
 
 export const SESSION_FILTERS: readonly { id: SessionFilter; label: string }[] = [
@@ -191,7 +196,7 @@ export function groupSessions(
     (!needle || session.name.toLowerCase().includes(needle)) &&
     (show === 'all' ||
       rowState(session).tone === show ||
-      (show === 'running' && (session.view?.running.length ?? 0) > 0));
+      (show === 'running' && runningAgents(session).length > 0));
   const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
   return {
     recent: sessions.filter(
