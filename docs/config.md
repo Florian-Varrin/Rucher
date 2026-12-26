@@ -6,7 +6,7 @@ Which harness, model and effort each agent runs on, and the autonomy settings th
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
-- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or a workflow step's `run`.
+- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or the `run` of a step [fixed at launch](agents.md#steps-fixed-at-launch).
 
 Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
 
@@ -37,7 +37,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomy.gestures.<gesture>`                                            | `auto` or `human`, for `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`.                                                                                                                                                                                                                             |
 | `autonomy.permissions`                                                   | `default` or `auto`: the Claude Code permission mode of a server runner, set by the profile (`off`, `assist` → `default`; `auto`, `bot` → `auto`) and read when each runner starts. `autonomy.gestures.permission` and `decide.decisions.permission` are obsolete: ignored, with a warning from `config check` and `profiles check` |
-| `autonomy.budget`                                                        | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them                                                   |
+| `autonomy.budget`                                                        | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [loop](agents.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them                                                               |
 | `decide.fallback`, `decide.decisions.<usage>`                            | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                                                                                                                                                                    |
 | `context.coldAbove`                                                      | context size over which a cold agent is suggested (`180k` by default)                                                                                                                                                                                                                                                               |
 | `context.compactAbove`                                                   | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/session:compact` between two steps and a server agent is [told to update its notes](agents.md#notes); a terminal agent is told the same past that percent of an estimated threshold (`80` by default)                          |
@@ -128,7 +128,7 @@ For each key, the last value written wins:
 Every way an agent is launched settles the three values the same way, each on its own. The first of these that sets one wins:
 
 1. what you say for this launch (a flag, `agent_create`, a launch proposal);
-2. the step (of a workflow or a plan);
+2. the step (of a chain or a plan);
 3. the [preset](presets.md);
 4. the config, for a cold agent; for a fork the main's run, for a promotion the agent's.
 
@@ -176,4 +176,4 @@ The claude-code interface runs the `claude-code` harness only. A cold agent reso
 - `apply.target`, replaced by `deliver`;
 - a decider whose provider is neither built in nor declared under `providers`;
 - an unknown or invalid profile, with the [profile checks](profiles.md#checks).
-- an invalid kind or workflow, with the [kind checks](agents.md#kind-definitions) and the [workflow checks](workflows.md#format).
+- an invalid kind, with the [kind checks](agents.md#kind-definitions).

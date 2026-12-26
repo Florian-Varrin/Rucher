@@ -1,4 +1,4 @@
-# Multi-agent workflow
+# Multi-agent rules
 
 <!-- skill:skip start -->
 
@@ -22,17 +22,18 @@ The system prompt carries these as the [core rules](#core-rules), so the skill l
 
 Every agent has a kind: it sets what the agent may do, what it hands in and its next action.
 
-| Kind        | Role                                    | Writes code                  | Runs as                     | Next action           |
-| ----------- | --------------------------------------- | ---------------------------- | --------------------------- | --------------------- |
-| `research`  | answers one question                    | no                           | fork, or cold with `--cold` | inject                |
-| `plan`      | plans a task, asks its open questions   | no                           | fork                        | validate              |
-| `implement` | implements a task in its own worktree   | yes                          | fork with a worktree        | apply                 |
-| `review`    | reviews an implement agent or main      | no                           | cold, fork with `--fork`    | triage                |
-| `free`      | does its task, declares its deliverable | in a worktree given at start | fork                        | from what it declares |
+| Kind        | Role                               | Writes code         | Runs as                  | Next action    |
+| ----------- | ---------------------------------- | ------------------- | ------------------------ | -------------- |
+| `research`  | answers one question               | no                  | fork, `--cold` for cold  | inject         |
+| `plan`      | plans a task, asks open questions  | no                  | fork                     | validate       |
+| `implement` | implements a task in a worktree    | yes                 | fork with a worktree     | apply          |
+| `review`    | reviews an implement agent or main | no                  | cold, fork with `--fork` | triage         |
+| `verify`    | checks the work by running it      | small fixes         | cold, isolated           | triage, apply  |
+| `free`      | does any task, declares its output | in a given worktree | fork                     | as it declares |
 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
-- **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
+- **Launch:** `/rucher:start <kind> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line; the contract comes from Carnet, not the prompt.
 - **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on the user". When the agent meant is unclear, ask back.
 
 <!-- skill:skip start -->
@@ -71,7 +72,7 @@ Update statuses before and after each piece of work, not at the end of the turn,
 
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
-- A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
+- Offer first, over `agent_report`'s recommendation, the next step the human or plan set: review, send back, review anew (3 send-backs unless said), then promote that reviewer to implement; apply.
 - Only an isolated kind gets a worktree, when the human allows worktrees; `ISOLATION_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
@@ -155,8 +156,8 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 ## Where the rules live
 
 - **System prompt:** a session started with `rucher` gets the core rules below appended to its system prompt. Forks inherit it, and a fork paired with its agent gets its kind's contract from the `SubagentStart` hook, which reaches the fork without entering the main's context; named sub-agents (`Explore`, `general-purpose`, your own agents) get the sub-agent rules from that hook instead.
-- **Skills:** the workflow above, without its reference tables, is the plugin's `rucher` skill. The next-action steps are generated from [actions/](actions/) and each kind's contract from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
-- **Server instructions:** the Rucher MCP server tells every session which tool to use when; no workflow rules there.
+- **Skills:** the rules above, without its reference tables, is the plugin's `rucher` skill. The next-action steps are generated from [actions/](actions/) and each kind's contract from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
+- **Server instructions:** the Rucher MCP server tells every session which tool to use when; none of these rules there.
 
 Each rule section is a generic block, then a code block with what only the code domain knows (applying, committing, pushing): a session gets both, the generic lines first. `~/.config/rucher/prompt.md` replaces the core rules, generic and code, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.
 
@@ -170,7 +171,7 @@ Each rule section is a generic block, then a code block with what only the code 
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
 - Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
-- The rucher skill holds the workflow: load it to launch agents or handle their results.
+- The rucher skill holds the rules: load it to launch agents or handle their results.
 
 <!-- prompt:core end -->
 

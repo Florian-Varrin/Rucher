@@ -13,6 +13,6 @@ export const BUILT_IN_PRESETS: readonly BuiltInPreset[] = [
 - the plan does its own research: no research step before it;
 - implement: cold;
 - review: cold, in a loop with the implement, 3 rounds at most;
-- when findings are still open after the 3rd review, the reviewer is promoted to implement and finishes the fixes.`,
+- when findings are still open after 3 rounds sent back, the reviewer is promoted to implement and finishes the fixes.`,
   },
 ];

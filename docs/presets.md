@@ -1,6 +1,6 @@
 # Presets
 
-A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there. A preset is checked and shown from the command line, and launched in a [server session](server.md).
+A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there (it replaces [former workflows](agents.md#former-workflows)). A preset is checked and shown from the command line, and launched in a [server session](server.md).
 
 ## Format
 

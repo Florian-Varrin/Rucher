@@ -1,6 +1,6 @@
 # Overview
 
-Rucher is a set of components and workflows for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
+Rucher is a set of components for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
 
 ## Parts
 
@@ -13,7 +13,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 | MCP server `rucher` over stdio                                                                                  | `packages/mcp`                                                                                            | `docs/reference/mcp.md`                                    |
 | CLI `rucher`: workspaces, sessions, status pane, hooks entry, MCP entry; bundles the private packages           | `packages/cli`                                                                                            | `docs/reference/cli.md`                                    |
 | Claude Code plugin: hooks, skills (`rucher`, `start`, `next`), cold agents, status line mod; shipped in the CLI | `plugins/claude-code`                                                                                     | `plugins/claude-code/README.md`, `docs/getting-started.md` |
-| Workflow rules the main agent follows                                                                           | `docs/workflow.md`                                                                                        | source of the plugin's `rucher` skill                      |
+| Rules the main agent follows                                                                                    | `docs/workflow.md`                                                                                        | source of the plugin's `rucher` skill                      |
 | Agent kinds: built-in ones (research, plan, implement, review, verify, free), then yours and the workspace's    | `docs/kinds/*.md`, `packages/config/src/kind-registry.ts`                                                 | `docs/agents.md`                                           |
 | Configuration and definition files                                                                              | `packages/config`                                                                                         | `docs/config.md`                                           |
 | Workspaces (definition + run directory)                                                                         | `packages/core/src/workspace`, `packages/carnet/src/workspace/model.ts`                                   | `docs/workspaces.md`, `docs/reference/files-and-env.md`    |
