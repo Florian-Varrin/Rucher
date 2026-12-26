@@ -75,6 +75,11 @@ export const SessionCreateParamsSchema = z.object({
 
 export const SessionRefParamsSchema = z.object({ session });
 
+// confirmed: go on although a turn or agents are running.
+export const SessionDetachParamsSchema = SessionRefParamsSchema.extend({
+  confirmed: z.boolean().optional(),
+});
+
 export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
   purge: z.boolean().optional(),
 });

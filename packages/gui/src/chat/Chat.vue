@@ -205,7 +205,7 @@ defineExpose({
       <p v-if="interactive" class="detached" data-testid="chat-interactive">
         <template v-if="!session.can.takeOver">In a terminal · read-only</template>
         <template v-else>
-          Detached from its terminal · a message moves it here for good
+          Detached · a message moves it here
           <template v-if="state.connection === 'open'">
             ·
             <button

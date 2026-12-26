@@ -396,7 +396,7 @@ export interface TakeOverOptions {
   probe?: ProcessProbe | undefined;
 }
 
-// A detached terminal session moves to the server for good: same conversation, now the server's.
+// A detached terminal session moves to the server: same conversation.
 export function prepareServerTakeOver(
   carnet: Carnet,
   session: Session,

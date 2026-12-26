@@ -466,6 +466,8 @@ import {
 // A data-access function's arguments after its context.
 type Rest<F> = F extends (ctx: Ctx, ...args: infer A) => unknown ? A : never;
 
+const DETACHED_CAUSE = 'its session was detached';
+
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
@@ -915,8 +917,12 @@ export class Carnet {
     recordRun: (id: string, run: ObservedRun) =>
       this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.
-    detachServer: (id: string) =>
+    // to: the interface it is left in, in the same write, so nothing finds it freed without it.
+    detachServer: (id: string, to?: { interface: InterfaceId; harness: string | null }) =>
       this.write(() => {
+        if (to && requireSession(this.ctx, id).attachedTo?.kind === 'server') {
+          setSessionInterface(this.ctx, id, to.interface, to.harness);
+        }
         const session = detachSession(this.ctx, id, (holder) => holder.kind === 'server');
         endTurn(this.ctx, id);
         return session.status === 'running' ? releaseSession(this.ctx, id) : session;
@@ -929,6 +935,22 @@ export class Carnet {
           (holder) => holder.kind === 'interactive' && holder.pid === pid,
         ),
       ),
+    // Once a terminal's process is gone; another holder by now is answered, and nothing changes.
+    freeDetached: (id: string, gone: { pid: number; pidStart: string }) =>
+      this.write(() => {
+        const held = requireSession(this.ctx, id).attachedTo;
+        const same =
+          held?.kind === 'interactive' && held.pid === gone.pid && held.pidStart === gone.pidStart;
+        if (held && !same) return held;
+        detachSession(this.ctx, id, () => true);
+        endTurn(this.ctx, id);
+        releaseSession(this.ctx, id);
+        for (const agent of this.agents.list(id)) {
+          if (agent.status !== 'running' || agent.stopped) continue;
+          this.agents.markStopped(agent.id, { kind: 'down', cause: DETACHED_CAUSE });
+        }
+        return null;
+      }),
     rename: (id: string, name: string) => this.write(() => renameSession(this.ctx, id, name)),
     done: (id: string, overlay?: ActivityOverlay) =>
       this.write(() => doneSession(this.ctx, id, this.ageThresholds(), overlay)),

@@ -46,6 +46,14 @@ import {
   agentFence,
   type Agent,
   sessionLeaders,
+  DETACH_WAIT_MS,
+  detachConfirmation,
+  detachFacts,
+  detachHolder,
+  detachStuck,
+  detachTerminal,
+  localProcesses,
+  terminalInterface,
 } from '@rucher/core';
 import {
   type Effort,
@@ -128,6 +136,8 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   activity: RunnerInfo['activity'];
   // Set from the close request until the runner has stopped: its late events are dropped.
   closing?: Promise<Session>;
+  // Told to close for a detach: held until it has.
+  detaching?: boolean;
   // A new session that has done and received nothing: it is removed if its runner dies now.
   unstarted: boolean;
   // Its conversation exists on the harness: an agent can fork it.
@@ -230,7 +240,11 @@ function closingError(session: Session): ProtocolError {
 }
 
 function refuseClosing(live: Live, session: Session): void {
-  if (live.closing) throw closingError(session);
+  if (live.closing || live.detaching) throw closingError(session);
+}
+
+function leftIn(session: Session) {
+  return { interface: terminalInterface(session), harness: session.harness };
 }
 
 // The sessions this server drives: one runner per session for its main, and one per working agent.
@@ -238,6 +252,7 @@ export class Runners {
   private readonly live = new Map<string, Live>();
   // Until the main has stopped too: an agent started meanwhile would outlive its session.
   private readonly closings = new Map<string, Promise<SessionSummary>>();
+  private readonly detaching = new Map<string, Promise<SessionSummary>>();
   private stopping = false;
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
@@ -298,7 +313,7 @@ export class Runners {
       outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
-      closing: (session) => this.closings.has(session),
+      closing: (session) => this.leaving(session),
       openMain: (session) => {
         if (this.stopping || session.mode !== 'server') return;
         // Work given to an agent is work of the session, held or not.
@@ -353,7 +368,7 @@ export class Runners {
   /** Whether the session runs here: one that is not starts nothing. */
   isOpen(session: string): boolean {
     const live = this.live.get(session);
-    return !!live && !live.closing && !this.closings.has(session) && !this.stopping;
+    return !!live && !live.closing && !this.leaving(session) && !this.stopping;
   }
 
   agentStarting(agent: number): boolean {
@@ -372,7 +387,7 @@ export class Runners {
       const busy =
         this.live.get(session) !== live ||
         live.closing !== undefined ||
-        this.closings.has(session) ||
+        this.leaving(session) ||
         live.activity !== 'idle' ||
         live.queue.held ||
         live.sending !== undefined ||
@@ -677,14 +692,18 @@ export class Runners {
   acting(carnet: Carnet, session: string): string[] {
     const live = this.live.get(session);
     if (!live) return [];
-    const follows = live.activity !== 'idle' && !live.queue.held;
-    return [...live.acting, ...(follows ? carnet.queue.list(session).map((row) => row.text) : [])];
+    if (live.activity === 'idle' || live.queue.held) return [...live.acting];
+    // What opened a turn and is not read yet follows nothing: its turn runs, or was cut.
+    const following = carnet.queue
+      .list(session)
+      .filter((row) => row.id === live.sending || this.queue.opener(row.id) === undefined);
+    return [...live.acting, ...following.map((row) => row.text)];
   }
 
   withdrawServerText(session: string, text: string): void {
     const { carnet } = this.resolve(session);
     for (const row of carnet.queue.list(session)) {
-      if (row.kind === 'server' && row.text === text) {
+      if (row.kind === 'server' && row.text === text && this.queue.opener(row.id) === undefined) {
         this.queue.remove(carnet, row, 'withdrawn');
       }
     }
@@ -781,8 +800,12 @@ export class Runners {
     return this.start(carnet, start, true);
   }
 
-  // takeOver moves a detached terminal session to the server first.
-  resume(reference: string, options: { takeOver?: boolean | undefined } = {}): SessionSummary {
+  // takeOver moves a detached terminal session to the server first, and what waited there goes out,
+  // unless `waiting` is false.
+  resume(
+    reference: string,
+    options: { takeOver?: boolean | undefined; waiting?: boolean } = {},
+  ): SessionSummary {
     const { carnet, session } = this.resolve(reference);
     const live = this.live.get(session.id);
     if (live) {
@@ -801,9 +824,10 @@ export class Runners {
       });
       const summary = this.start(carnet, start, false);
       this.leftByTerminal(carnet, session.id);
+      if (options.waiting !== false) this.sendWaiting(carnet, session.id);
       return summary;
     } catch (error) {
-      // The move is for good only once the server runs it: the terminal keeps it otherwise.
+      // The move holds only once the server runs it: the terminal keeps it otherwise.
       try {
         carnet.sessions.setInterface(session.id, session.interface as InterfaceId, session.harness);
       } catch (restore) {
@@ -814,6 +838,23 @@ export class Runners {
       this.options.changed();
       throw error;
     }
+  }
+
+  private sendWaiting(carnet: Carnet, session: string): void {
+    const live = this.live.get(session);
+    void live?.reconciled
+      .then(() => {
+        const free =
+          this.live.get(session) === live &&
+          !this.leaving(session) &&
+          live.activity === 'idle' &&
+          !live.queue.held &&
+          !this.outbox.unread({ session });
+        if (free) this.dispatch(carnet, live);
+      })
+      .catch((error: unknown) => {
+        this.options.log(`session ${session} queue not sent: ${(error as Error).message}`);
+      });
   }
 
   // Agents of a terminal session ran in its process, which is gone once the server takes it over.
@@ -920,11 +961,11 @@ export class Runners {
     return reconciling;
   }
 
-  // What the transcript holds was read; the rest waits again, first.
+  // What the transcript holds was read; the rest waits again, first. The transcript is read
+  // before anything moves: a row put back first would be sent again if this stopped midway.
   private async settleForced(carnet: Carnet, session: Session): Promise<void> {
-    const forced = this.queue.forced(carnet, session.id);
+    const forced = this.queue.unread(carnet, session.id);
     if (forced.length === 0) return;
-    for (const row of forced.toReversed()) carnet.queue.requeueFirst(row.id);
     let read = new Set<string>();
     try {
       if (session.cwd) {
@@ -935,7 +976,13 @@ export class Runners {
     } catch (error) {
       this.options.log(`session ${session.id} transcript not read: ${(error as Error).message}`);
     }
-    for (const row of forced) {
+    const left = forced.filter((row) => carnet.queue.get(row.id)?.state === 'forced');
+    for (const row of left.toReversed()) {
+      if (read.has(row.id)) continue;
+      this.queue.unhand(row.id);
+      carnet.queue.requeueFirst(row.id);
+    }
+    for (const row of left) {
       if (read.has(row.id)) this.queue.read(carnet, session.id, row.id);
       else this.queue.announce(carnet, row.id);
     }
@@ -947,7 +994,11 @@ export class Runners {
     try {
       for await (const event of live.runner.events()) {
         if (!isStartupOrDeath(event)) live.unstarted = false;
-        if (live.closing) continue;
+        if (live.closing || live.detaching) {
+          // What it read before it went must not wait again.
+          if (event.type === 'delivered') this.delivered(carnet, live, event.id);
+          continue;
+        }
         // A turn the harness opens on its own may only show through its output.
         if (isModelOutput(event) || event.type === 'progress') this.outdate(live);
         if (isModelOutput(event)) {
@@ -1026,14 +1077,15 @@ export class Runners {
             endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
             this.outbox.turnEnded({ session });
+            // As the outbox does: a turn that ends well has read what opened it.
+            if (event.reason === 'done') this.readOpeners(carnet, live);
             if (!live.closing) await this.afterTurn(carnet, live, event.reason);
             break;
           case 'delivered':
             live.goesOn = false;
             this.received(live, event.id);
             if (live.sending === event.id) delete live.sending;
-            if (this.queue.waiting(carnet, session, event.id)) this.readRow(carnet, live, event.id);
-            else this.outbox.read({ session }, event.id);
+            this.delivered(carnet, live, event.id);
             this.readAhead(carnet, live, event.id);
             break;
         }
@@ -1041,14 +1093,14 @@ export class Runners {
     } catch (error) {
       this.options.log(`session ${session} runner failed: ${(error as Error).message}`);
     }
-    if (live.closing || this.live.get(session) !== live) return;
+    if (live.closing || live.detaching || this.live.get(session) !== live) return;
     try {
       const discard =
         live.unstarted &&
         carnet.agents.list(session, { includeClosed: true }).length === 0 &&
         carnet.references.list(session, { all: true }).length === 0;
       if (discard) this.options.log(`session ${session} never started: removed`);
-      this.release(carnet, live, discard);
+      this.release(carnet, live, { discard });
     } catch (error) {
       this.options.log(`session ${session} release failed: ${(error as Error).message}`);
     }
@@ -1069,17 +1121,31 @@ export class Runners {
     setSuggestion(this.options.emit, live, live.session, null);
   }
 
-  private readRow(carnet: Carnet, live: Live, id: string): void {
+  private delivered(carnet: Carnet, live: Live, id: string): void {
+    const { session } = live;
+    if (this.queue.waiting(carnet, session, id)) this.readRow(carnet, live, id);
+    // One sent to an idle main has no row left to read, or had one for this alone.
+    this.outbox.read({ session }, id);
+  }
+
+  private readRow(carnet: Carnet, live: Live, id: string, options?: { kept: boolean }): void {
     const row = this.queue.waiting(carnet, live.session, id);
-    if (row?.kind === 'server') live.acting.add(row.text);
-    const context = live.queue.contexts.get(id);
-    live.queue.contexts.delete(id);
+    // One already shown was added as its turn began, which may be over.
+    if (row?.kind === 'server' && this.queue.opener(id) !== false) live.acting.add(row.text);
+    const context = options?.kept ? undefined : live.queue.contexts.get(id);
+    if (context) live.queue.contexts.delete(id);
     // A steered message is read here; one that opens a turn has its receipt awaiting.
-    if (context) {
+    if (context && this.queue.opener(id) === undefined) {
       this.tellContext(live.session, context, id);
       this.tellReceived(live.session, context);
     }
-    this.queue.read(carnet, live.session, id);
+    this.queue.read(carnet, live.session, id, options);
+  }
+
+  private readOpeners(carnet: Carnet, live: Live): void {
+    for (const row of this.queue.unread(carnet, live.session)) {
+      if (this.queue.opener(row.id) !== undefined) this.readRow(carnet, live, row.id);
+    }
   }
 
   private async afterTurn(
@@ -1144,18 +1210,30 @@ export class Runners {
     if (context) this.tellContext(live.session, context, row.id);
     this.expect(live, row.id, row.text, context);
     const input = rowInput(row);
+    const { delivery } = this.options.harness.capabilities;
+    if (delivery) {
+      this.queue.hand(carnet, row.id, true);
+      if (context) live.queue.contexts.set(row.id, context);
+    }
     live.runner
       .send({ ...input, text: context ? `${context.text}\n\n${input.text}` : input.text })
       .then(() => {
         if (live.sending === row.id) delete live.sending;
-        if (this.queue.waiting(carnet, live.session, row.id)) this.readRow(carnet, live, row.id);
-        if (!this.options.harness.capabilities.delivery) this.received(live, row.id);
+        if (this.queue.waiting(carnet, live.session, row.id)) {
+          this.readRow(carnet, live, row.id, { kept: delivery });
+        }
+        if (!delivery) this.received(live, row.id);
       })
       .catch((error: unknown) => {
         if (live.sending === row.id) delete live.sending;
         live.receipts.delete(row.id);
         this.options.log(`session ${live.session} message not sent: ${(error as Error).message}`);
+        live.queue.contexts.delete(row.id);
         if (context) carnet.mainContext.restore(live.session, context.ids);
+        if (delivery) {
+          this.queue.unhand(row.id);
+          if (carnet.queue.get(row.id)?.state === 'forced') carnet.queue.requeueFirst(row.id);
+        }
         // Its lines ride on the next message: sent again, it would only repeat them.
         if (isEndsWake(row.text)) this.queue.remove(carnet, row, 'failed');
         if (this.live.get(live.session) !== live) return;
@@ -1244,7 +1322,8 @@ export class Runners {
     if (!failed) void this.wakeForEnds(live.session);
   }
 
-  private release(carnet: Carnet, live: Live, discard = false): Session {
+  // alive: its process may still write, so the next start settles what it was handed.
+  private release(carnet: Carnet, live: Live, { discard = false, alive = false } = {}): Session {
     this.live.delete(live.session);
     this.wakes.forget(live.session);
     endProgress(this.options.emit, live);
@@ -1257,13 +1336,21 @@ export class Runners {
     this.options.tokens.revoke(live.token);
     this.permissions.forget(live.runner);
     this.agents.mainIdle(live.session);
-    const released = carnet.sessions.detachServer(live.session);
+    // Whoever frees a session being detached leaves it to the terminal: a close, a server stop.
+    const to = live.detaching ? leftIn(carnet.sessions.require(live.session)) : undefined;
+    const released = carnet.sessions.detachServer(live.session, to);
     try {
       if (discard) carnet.sessions.discard(live.session);
     } catch (error) {
       this.options.log(`session ${live.session} not removed: ${(error as Error).message}`);
     }
     this.options.changed();
+    // A stopping server leaves it to the next one, which reads the transcript at the resume.
+    if (!discard && !alive && !this.stopping) {
+      void this.reconcile(carnet, released).catch((error: unknown) => {
+        this.options.log(`session ${live.session} not settled: ${(error as Error).message}`);
+      });
+    }
     return released;
   }
 
@@ -1409,18 +1496,21 @@ export class Runners {
       this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
     }
     try {
-      if (!this.live.has(session.id) && !this.closings.has(session.id)) this.resume(session.id);
+      if (!this.live.has(session.id) && !this.leaving(session.id)) this.resume(session.id);
       const live = this.live.get(session.id);
       await live?.reconciled;
       const free =
         live &&
         !live.closing &&
+        !this.leaving(session.id) &&
         live.activity === 'idle' &&
         !live.queue.held &&
         !this.outbox.unread({ session: session.id });
-      if (free && this.queue.head(carnet, session.id)?.id === row.id) {
-        this.dispatch(carnet, live);
-        return;
+      // A message left by a close goes first: this one follows at the end of its turn.
+      const first = free ? this.queue.head(carnet, session.id) : undefined;
+      if (live && first) {
+        this.dispatch(carnet, live, first);
+        if (first.id === row.id) return;
       }
     } catch (error) {
       this.options.log(`session ${session.id} not woken: ${(error as Error).message}`);
@@ -1509,6 +1599,13 @@ export class Runners {
     this.working(carnet, live);
     const context = this.contextFor(session.id, message.text);
     if (context) this.tellContext(session.id, context, message.id);
+    const kept = this.options.harness.capabilities.delivery && !carnet.queue.get(message.id);
+    if (kept) {
+      const kind = server ? 'server' : 'message';
+      this.queue.add(carnet, session.id, message, kind, server?.label);
+      this.queue.hand(carnet, message.id, false);
+      if (context) live.queue.contexts.set(message.id, context);
+    }
     this.expect(live, message.id, message.text, context);
     if (server) {
       live.acting.add(message.text);
@@ -1535,6 +1632,11 @@ export class Runners {
     } catch (error) {
       live.receipts.delete(message.id);
       this.outbox.remove(conversation, message.id, 'failed');
+      if (kept) {
+        this.queue.unhand(message.id);
+        carnet.queue.move(message.id, 'withdrawn');
+      }
+      live.queue.contexts.delete(message.id);
       if (context) carnet.mainContext.restore(session.id, context.ids);
       if (this.live.get(session.id) === live) {
         live.queue.held = true;
@@ -1568,6 +1670,7 @@ export class Runners {
     await (live ? live.reconciled : this.reconcile(carnet, session));
     const row = this.queue.waiting(carnet, session.id, messageId);
     if (!row) return false;
+    if (this.queue.opener(messageId) !== undefined) return false;
     if (row.state === 'forced' && !(await live?.runner.withdraw?.(messageId))) return false;
     if (!this.queue.remove(carnet, row, 'withdrawn')) return false;
     if (live) {
@@ -1673,7 +1776,9 @@ export class Runners {
         ? 'The model has already read this message'
         : 'That message no longer waits in the queue';
     if (!this.queue.waiting(carnet, session.id, id)) return gone();
-    if (moment === 'now' && !this.live.has(session.id)) this.resume(session.id);
+    if (moment === 'now' && !this.live.has(session.id)) {
+      this.resume(session.id, { takeOver: true, waiting: false });
+    }
     const live = this.live.get(session.id);
     if (live) refuseClosing(live, session);
     await (live ? live.reconciled : this.reconcile(carnet, session));
@@ -1924,7 +2029,133 @@ export class Runners {
 
   /** Refuses what would start an agent of a session that is closing. */
   refuseWhileClosing(session: Session): void {
+    if (this.leaving(session.id)) throw closingError(session);
+  }
+
+  // Closing, or being detached: nothing of it may start.
+  private leaving(session: string): boolean {
+    return (
+      this.closings.has(session) ||
+      this.detaching.has(session) ||
+      this.live.get(session)?.detaching === true
+    );
+  }
+
+  /** Lets a session go so that a terminal, or the server again, can resume it. */
+  async detach(
+    reference: string,
+    confirmed = false,
+  ): Promise<{ session: SessionSummary; confirm?: string }> {
+    const { carnet, session } = this.resolve(reference);
+    const running = this.detaching.get(session.id);
+    if (running) return { session: await running };
     if (this.closings.has(session.id)) throw closingError(session);
+    const probe = localProcesses(this.options.env);
+    const holder = detachHolder(session, probe);
+    const served = holder?.kind === 'server';
+    if (served) terminalInterface(session);
+    if (holder && !confirmed) {
+      const facts = detachFacts(carnet, session);
+      if (served) {
+        const live = this.live.get(session.id);
+        facts.turn = live !== undefined && live.activity !== 'idle';
+        const inTurn = carnet.agents
+          .list(session.id)
+          .filter((agent) => this.agents.inTurn(agent.id))
+          .map((agent) => agent.name);
+        facts.agents = [...new Set([...facts.agents, ...inTurn])];
+        facts.lost = carnet.agents.list(session.id).flatMap(({ name: agent }) => {
+          const unread = this.outbox.unreadTexts({ session: session.id, agent });
+          return unread.map((text) => ({ agent, text }));
+        });
+      }
+      const confirm = detachConfirmation(session, facts);
+      if (confirm) return { session: this.summarize(carnet, session), confirm };
+    }
+    let done: Promise<void>;
+    if (served) done = this.detachServed(carnet, session);
+    else if (holder) {
+      done = detachTerminal(carnet, session, holder, {
+        probe,
+        waitMs: this.options.closeTimeoutMs,
+      });
+    } else {
+      // Its holder died: only the row is left to free.
+      const gone = session.attachedTo!;
+      done = Promise.resolve();
+      if (gone.kind === 'server') {
+        carnet.sessions.detachServer(session.id, leftIn(session));
+      } else carnet.sessions.freeDetached(session.id, gone);
+    }
+    return { session: await this.detachingUntil(carnet, session.id, done) };
+  }
+
+  private detachingUntil(
+    carnet: Carnet,
+    session: string,
+    done: Promise<void>,
+  ): Promise<SessionSummary> {
+    const detached = done
+      .then(() => {
+        this.options.changed();
+        return this.summarize(carnet, carnet.sessions.require(session));
+      })
+      .finally(() => this.detaching.delete(session));
+    this.detaching.set(session, detached);
+    return detached;
+  }
+
+  // Unlike a close, a runner that does not stop keeps the session.
+  private async detachServed(carnet: Carnet, session: Session): Promise<void> {
+    const live = this.live.get(session.id);
+    if (!live) return this.letGo(carnet, session, live);
+    if (live.closing) throw closingError(session);
+    this.outdate(live);
+    live.detaching = true;
+    // Nothing more goes out: a Now being made stops here.
+    this.hold(live);
+    const stopped = live.runner.close().then(
+      () => true,
+      (error: unknown) => {
+        this.options.log(`session ${session.id} close failed: ${(error as Error).message}`);
+        return false;
+      },
+    );
+    const limit = this.options.closeTimeoutMs ?? DETACH_WAIT_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([
+      stopped,
+      new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), limit);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (outcome === true) return this.letGo(carnet, session, live);
+    if (outcome === false) throw detachStuck(session, 'its process failed to close');
+    // Freed once it does go: it was asked to.
+    void stopped
+      .then(async (closed) => {
+        if (!closed || this.live.get(session.id) !== live || this.detaching.has(session.id)) return;
+        await this.detachingUntil(carnet, session.id, this.letGo(carnet, session, live));
+      })
+      .catch((error: unknown) => {
+        this.options.log(`session ${session.id} not detached: ${(error as Error).message}`);
+      });
+    const seconds = Math.round(limit / 1000);
+    throw detachStuck(session, `its process did not close within ${seconds} s`);
+  }
+
+  private async letGo(carnet: Carnet, session: Session, live: Live | undefined): Promise<void> {
+    await this.agents.closeSession(carnet, session.id);
+    // A close may have released it meanwhile.
+    if (this.live.get(session.id) !== live) return;
+    // The process is gone: what the transcript does not hold waits again.
+    await live?.reconciled;
+    await this.reconcile(carnet, session);
+    if (this.live.get(session.id) !== live) return;
+    if (live) this.release(carnet, live);
+    else carnet.sessions.detachServer(session.id, leftIn(session));
+    this.options.log(`session ${session.id} detached`);
   }
 
   async close(reference: string): Promise<SessionSummary> {
@@ -1944,11 +2175,11 @@ export class Runners {
       return this.summarize(carnet, carnet.sessions.require(session.id));
     }
     this.outdate(live);
+    // Together, under one limit: a session takes as long as its slowest process.
     live.closing ??= (async () => {
-      await this.agents.closeSession(carnet, session.id);
       const limit = this.options.closeTimeoutMs ?? 10_000;
       let timer: NodeJS.Timeout | undefined;
-      const stopped = await Promise.race([
+      const main = Promise.race([
         live.runner.close().then(
           () => true,
           (error: unknown) => {
@@ -1960,11 +2191,12 @@ export class Runners {
           timer = setTimeout(() => resolve(false), limit);
         }),
       ]);
+      const [stopped] = await Promise.all([main, this.agents.closeSession(carnet, session.id)]);
       clearTimeout(timer);
       // A runner that never stops must not keep the session from being sent to or resumed.
       if (!stopped) this.options.log(`session ${session.id} did not stop in ${limit} ms`);
       this.options.log(`session ${session.id} closed`);
-      return this.release(carnet, live);
+      return this.release(carnet, live, { alive: !stopped });
     })();
     return this.summarize(carnet, await live.closing);
   }
@@ -2105,7 +2337,6 @@ export class Runners {
 
   async closeAll(): Promise<void> {
     this.shuttingDown();
-    for (const id of this.ids()) await this.close(id);
-    await this.agents.closeAll();
+    await Promise.all([...this.ids().map((id) => this.close(id)), this.agents.closeAll()]);
   }
 }

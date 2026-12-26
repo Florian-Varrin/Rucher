@@ -1085,6 +1085,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       carnet.launchProposals.dismissOpen(session.id);
       return { session: closed };
     },
+    'session.detach': (params: { session: string; confirmed?: boolean }) =>
+      runners.detach(params.session, params.confirmed),
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),

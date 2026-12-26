@@ -437,6 +437,7 @@ export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
+export * from './detach.ts';
 export * from './resume-all.ts';
 export * from './room.ts';
 export { withoutSessionEnv } from './session-env.ts';

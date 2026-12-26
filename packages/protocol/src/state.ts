@@ -207,10 +207,12 @@ export type SessionHolder = z.infer<typeof SessionHolderSchema>;
 export const SessionCanSchema = z.object({
   // A server session no process holds.
   resume: z.boolean(),
-  // A detached terminal session the server can take over for good.
+  // A detached terminal session the server can take over.
   takeOver: z.boolean(),
   // The server holds it and its runners can close.
   close: z.boolean(),
+  // A process holds it and can be asked to let go. Absent on an older server.
+  detach: z.boolean().optional(),
   archive: z.boolean(),
   // An idle recent session becomes past. Absent on an older server.
   done: z.boolean().optional(),

@@ -16,6 +16,7 @@ test('a server session no process holds can resume, and a message reopens it', (
     resume: true,
     takeOver: false,
     close: false,
+    detach: false,
     archive: true,
     done: true,
     hide: false,
@@ -53,7 +54,7 @@ test('a detached terminal session can be taken over, a held one cannot', () => {
     rename: true,
   });
   const attached = sessionCan({ ...terminal, attachedTo: holder }, { compact: true });
-  expect(attached).toMatchObject({ takeOver: false, rename: false });
+  expect(attached).toMatchObject({ takeOver: false, rename: false, detach: true });
 });
 
 test('an archived session can do nothing', () => {

@@ -207,6 +207,7 @@ export const completionConfig = {
     new: { options: { interface: interfaces, ...workspace } },
     tmp: { options: { interface: interfaces, ...workspace } },
     resume: { args: { session: sessions }, options: workspace },
+    detach: { args: { session: sessions }, options: workspace },
     fork: { args: { session: sessions }, options: workspace },
     sessions: {
       options: workspace,

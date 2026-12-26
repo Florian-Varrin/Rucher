@@ -77,3 +77,37 @@ unix('a missing working folder is said to be missing', async () => {
   const { error } = await run('exit 0', (root) => join(root, 'removed'));
   expect(error).toMatch(/working directory does not exist: .*removed$/);
 });
+
+test('a close answers only once the process is gone', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'spawn-'));
+  folders.push(root);
+  const claude = join(root, 'claude');
+  const gone = join(root, 'gone');
+  // Takes its time to leave once its input ends.
+  writeFileSync(claude, `#!/bin/sh\ncat >/dev/null\nsleep 0.5\ntouch '${gone}'\n`);
+  chmodSync(claude, 0o755);
+  const harness = claudeCodeHarness({
+    path: claude,
+    env: { PATH: process.env.PATH, HOME: root, CLAUDE_CONFIG_DIR: root },
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  });
+  const runner = harness.start({
+    cwd: root,
+    dirs: [],
+    systemAppend: '',
+    env: {},
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: [root],
+    permissionMode: 'default',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await runner.close();
+  expect(existsSync(gone)).toBe(true);
+});

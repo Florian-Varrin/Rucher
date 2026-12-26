@@ -93,9 +93,11 @@ export interface Desk {
   // A server session, like `rucher new` or `rucher tmp` with `--interface rucher`, then selected; it
   // throws, for the view that asked to show the error.
   createSession(workspace: string, name: string, temp?: boolean): Promise<SessionSummary>;
-  // takeOver: a detached terminal session moves to the server for good.
+  // takeOver: a detached terminal session moves to the server.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
+  // Answers what it would interrupt, having done nothing, until confirmed.
+  detachSession(session: string, confirmed?: boolean): Promise<string | undefined>;
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
   renameSession(session: string, name: string): Promise<void>;
@@ -624,6 +626,15 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('session.close', { session });
       await Promise.all([refresh(), refreshSessions()]);
+    },
+    async detachSession(session, confirmed) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      const { confirm } = await client.request('session.detach', {
+        session,
+        ...(confirmed ? { confirmed } : {}),
+      });
+      if (confirm === undefined) await Promise.all([refresh(), refreshSessions()]);
+      return confirm;
     },
     async archiveSession(session) {
       if (!client) throw new Error('Not connected to a Rucher server');

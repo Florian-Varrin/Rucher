@@ -150,12 +150,12 @@ export function sessionUnread(
   return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
 }
 
-export type SessionAction = 'done' | 'hide' | 'rename' | 'archive';
+export type SessionAction = 'done' | 'hide' | 'rename' | 'detach' | 'archive';
 
 // What the server offers on a session, in menu order, Done also when it says why not; an older one
 // says nothing of Done and Hide.
 export function sessionActions(can: SessionCan): SessionAction[] {
-  return (['done', 'hide', 'rename', 'archive'] as const).filter(
+  return (['done', 'hide', 'rename', 'detach', 'archive'] as const).filter(
     (action) => can[action] === true || (action === 'done' && can.doneBlocked !== undefined),
   );
 }

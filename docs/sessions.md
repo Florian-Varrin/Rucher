@@ -127,7 +127,24 @@ rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--act
 
 `rucher resume <name|id>` looks the session up and runs its harness's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. A dormant session resumes normally and is recent again; an archived one cannot be resumed (`SESSION_ARCHIVED`). Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
 
-A session is attached to the process `rucher` launched for it: `rucher new`, `tmp`, `resume` and `fork` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. There is no detach command. A session of the [Rucher server](server.md) is attached to the server while it runs there, and the server's lock (its pid and start time) tells whether it still lives; a new server releases the sessions a dead one left.
+A session is attached to the process `rucher` launched for it: `rucher new`, `tmp`, `resume` and `fork` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. A session of the [Rucher server](server.md) is attached to the server while it runs there, and the server's lock (its pid and start time) tells whether it still lives; a new server releases the sessions a dead one left.
+
+## Detach it
+
+```bash
+rucher detach shop-auth            # --yes to interrupt what runs without being asked
+```
+
+A session is held by one process at a time. `rucher detach`, or **Detach** in the app's session menu, lets it go, and whoever resumes it next holds it: `rucher resume` in a terminal, or a message or **Attach** in the app. Both continue the same conversation.
+
+- **Held by a terminal:** Rucher asks the Claude Code process it recorded (same pid and same start time) to end, with `SIGTERM`, and waits 10 seconds. It is never killed. Claude Code restores the terminal and keeps the conversation; what it was still writing when asked is lost, as with an interrupt. Not available on Windows, where that signal would kill the process: quit Claude Code there.
+- **Held by the Rucher server:** the server closes its runner and waits for the process to be gone. The session then belongs to the `claude-code` interface, so `rucher resume` opens it in the terminal.
+- **With a turn or agents running**, you are first told what will be interrupted, the agents by name, and nothing happens until you confirm. Those agents are marked down, `its session was detached` or `session closed`, and keep their work.
+- **Messages:** one waiting in the session's queue, or sent to the session and not read yet, stays. A terminal does not send it, so you are told before; it goes out as soon as the app holds the session again. One an agent has not read cannot be kept: it is named as lost before you confirm.
+- **If the process does not end**, the session stays attached and the reason is shown (`DETACH_REFUSED`). The server frees it later if it does end.
+- A session you opened with plain `claude` is not attached by Rucher, so it cannot be detached: quit it in its terminal.
+
+## Before a resume
 
 Before resuming, `rucher resume` asks the harness whether the session is still live (`claude agents --json` for Claude Code, given 3 seconds; any failure resumes as usual). A session running in the background is attached instead (`claude attach <id>`), and one open in another terminal is refused with a pointer to `rucher fork`. Neither counts as a launch, so the live session is never marked ended.
 

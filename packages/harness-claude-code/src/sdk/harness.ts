@@ -719,6 +719,7 @@ export class ClaudeCodeRunner implements Runner {
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
   private explain: ((message: string) => Promise<string>) | undefined;
+  private exited: () => Promise<void> = () => Promise.resolve();
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
   private effort: string | undefined;
@@ -762,13 +763,16 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   private reported(hooks: ClaudeCodeHooks, opts: StartOpts, env: Options['env']): Partial<Options> {
-    if (!hooks.processStarted) return {};
     const mark = randomUUID();
     const spawner = spawnReporting((pid) =>
       hooks.processStarted?.(opts.agent?.session ?? this.id, opts.agent?.id, pid, mark),
     );
     this.explain = spawner.explain;
-    return { env: { ...env, [PROCESS_MARK]: mark }, spawnClaudeCodeProcess: spawner.spawn };
+    this.exited = spawner.exited;
+    return {
+      ...(hooks.processStarted ? { env: { ...env, [PROCESS_MARK]: mark } } : {}),
+      spawnClaudeCodeProcess: spawner.spawn,
+    };
   }
 
   private async readModels(catalogue: ModelCatalogue): Promise<void> {
@@ -968,7 +972,7 @@ export class ClaudeCodeRunner implements Runner {
     }
     this.input.close();
     this.query.close();
-    return Promise.resolve();
+    return this.exited();
   }
 
   events(): AsyncIterable<RunnerEvent> {

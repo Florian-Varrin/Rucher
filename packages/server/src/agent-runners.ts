@@ -1980,9 +1980,11 @@ export class AgentRunners {
       ...[...this.deferred.values()].map((waiting) => waiting.session),
       ...[...this.queued.values()].map((queued) => queued.session),
     ]);
-    for (const session of sessions) {
-      await this.closeSession(this.options.store.forSession(session), session);
-    }
+    await Promise.all(
+      [...sessions].map((session) =>
+        this.closeSession(this.options.store.forSession(session), session),
+      ),
+    );
   }
 
   private stop(id: number, { keepThread = false } = {}): Promise<void> {

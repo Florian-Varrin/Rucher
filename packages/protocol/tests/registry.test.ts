@@ -40,6 +40,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.create',
     'session.resume',
     'session.close',
+    'session.detach',
     'session.archive',
     'session.rename',
     'session.done',

@@ -340,6 +340,8 @@ type FakeHarness = Harness & {
   usageGate?: Promise<void> | undefined;
   // The highest image number each conversation's record holds.
   recordedImages?: Record<string, number>;
+  // Mains still starting: what they are sent is held, unread.
+  bootsSlowly?: boolean;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -349,6 +351,7 @@ export function fakeHarness(): FakeHarness {
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
     if (harness.slowBoot && opts.agent) runner.booting = [];
+    if (harness.bootsSlowly && !opts.agent) runner.booting = [];
     if (harness.holdAgents && opts.agent) runner.holding = true;
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;

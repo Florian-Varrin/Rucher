@@ -120,6 +120,7 @@ export function sessionCan(
     resume: served && !held && live,
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
+    detach: held && live,
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
     done: session.activity === 'idle' && session.age === 'recent',

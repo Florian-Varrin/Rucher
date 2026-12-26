@@ -19,6 +19,7 @@ import {
   userPromptSubmit,
 } from './commands/hook.ts';
 import { configCheck, configPath, configShow } from './commands/config.ts';
+import { sessionDetach } from './commands/detach.ts';
 import { findOnce } from './commands/find.ts';
 import { kindsCheck, kindsList, kindsShow } from './commands/kinds.ts';
 import { presetsCheck, presetsList, presetsShow } from './commands/presets.ts';
@@ -926,6 +927,42 @@ const resumeCommand = defineCommand({
   },
 });
 
+const detachCommand = defineCommand({
+  meta: {
+    name: 'detach',
+    description: 'Let a session go, so that a terminal or the app can resume it',
+  },
+  args: {
+    session: {
+      type: 'positional',
+      description: 'Session name, id or id prefix',
+      required: true,
+    },
+    yes: {
+      type: 'boolean',
+      default: false,
+      description: 'Interrupt what runs without asking',
+    },
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  async run({ args }) {
+    const io = processIo();
+    try {
+      const carnet = openCliCarnet(io, args.ws);
+      await sessionDetach(carnet, io, args.session, {
+        yes: args.yes,
+        confirm: process.stdin.isTTY
+          ? (question) => askNo(`${question} Detach? [y/N] `)
+          : undefined,
+      });
+      carnet.close();
+    } catch (error) {
+      fail(io, error);
+    }
+  },
+});
+
 const forkCommand = defineCommand({
   meta: {
     name: 'fork',
@@ -1717,6 +1754,7 @@ export const main = defineCommand({
     new: newCommand,
     tmp: tmpCommand,
     resume: resumeCommand,
+    detach: detachCommand,
     fork: forkCommand,
     sessions: sessionsCommand,
     ref: refCommand,

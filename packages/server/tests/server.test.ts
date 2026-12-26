@@ -1290,7 +1290,8 @@ test("a message sent during the main's turn is queued, and told where the main r
   await send('ask again', randomUUID());
   await send('unread', randomUUID());
   await client.request('session.close', { session: 'queue' });
-  expect(await waiting()).toEqual(['unread']);
+  // The runner holds both: neither was read.
+  await vi.waitFor(async () => expect(await waiting()).toEqual(['ask again', 'unread']));
 });
 
 test('a turn that waits on a message taken back ends with it', async () => {

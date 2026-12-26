@@ -126,6 +126,7 @@ import {
   SessionListResultSchema,
   SessionRefParamsSchema,
   SessionArchiveParamsSchema,
+  SessionDetachParamsSchema,
   SessionRenameParamsSchema,
   JobRenameParamsSchema,
   JobRenameResultSchema,
@@ -234,6 +235,11 @@ export const METHODS = {
   'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
   'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
+  // confirm: what it would interrupt; present, nothing was done.
+  'session.detach': finalMethod(
+    SessionDetachParamsSchema,
+    sessionResult.extend({ confirm: z.string().optional() }),
+  ),
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
   'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
   'session.done': finalMethod(SessionRefParamsSchema, sessionResult),

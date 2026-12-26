@@ -20,7 +20,7 @@ export interface QueueState {
   now?: string | undefined;
   // Its turn is still to be cut, once the one the harness holds is read.
   owed?: boolean | undefined;
-  // The context sent with a forced message, given back when the message is never read.
+  // The context sent with an unread message, given back when the message is never read.
   contexts: Map<string, MainContextDelivery>;
 }
 
@@ -50,6 +50,9 @@ function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedM
 
 /** The messages a session has not read, kept in Carnet, and how clients hear of them. */
 export class SessionQueue {
+  // Rows that opened a turn, until the model is said to have read them. True: clients show them.
+  private readonly openers = new Map<string, boolean>();
+
   constructor(
     private readonly emit: Emit,
     private readonly unsent: (session: string, messageId: string) => void,
@@ -57,11 +60,35 @@ export class SessionQueue {
   ) {}
 
   views(carnet: Carnet, session: string): QueuedMessage[] {
-    return wakeLast(carnet.queue.list(session)).map((row) => this.view(carnet, row));
+    return wakeLast(carnet.queue.list(session))
+      .filter((row) => this.openers.get(row.id) !== false)
+      .map((row) => this.view(carnet, row));
   }
 
+  /** The rows slipped into a turn and not read. */
   forced(carnet: Carnet, session: string): Row[] {
+    return this.unread(carnet, session).filter((row) => !this.openers.has(row.id));
+  }
+
+  /** Those, and the ones that opened a turn. */
+  unread(carnet: Carnet, session: string): Row[] {
     return carnet.queue.list(session).filter((row) => row.state === 'forced');
+  }
+
+  /** A row given to a runner as a turn: it waits, so it outlives the process, until read. */
+  hand(carnet: Carnet, id: string, shown: boolean): void {
+    carnet.queue.move(id, 'forced');
+    this.openers.set(id, shown);
+  }
+
+  /** Whether the opener is shown; undefined for any other message. */
+  opener(id: string): boolean | undefined {
+    return this.openers.get(id);
+  }
+
+  /** It opens no turn any more: read, or waiting again. */
+  unhand(id: string): void {
+    this.openers.delete(id);
   }
 
   /** The row of this session, while it waits. */
@@ -96,12 +123,17 @@ export class SessionQueue {
   // What can be chosen for a message follows what the session does.
   announceAll(carnet: Carnet, session: string, except?: string): void {
     for (const row of carnet.queue.list(session)) {
-      if (row.id !== except) this.announce(carnet, row.id);
+      if (row.id !== except && this.openers.get(row.id) !== false) this.announce(carnet, row.id);
     }
   }
 
   private view(carnet: Carnet, row: Row): QueuedMessage {
-    return { ...view(row), timing: this.timing(carnet, row) };
+    const shown = view(row);
+    return {
+      ...shown,
+      ...(this.openers.has(row.id) ? { state: 'queued' as const } : {}),
+      timing: this.timing(carnet, row),
+    };
   }
 
   /**
@@ -123,10 +155,18 @@ export class SessionQueue {
     });
   }
 
-  /** False when the message no longer waited. */
-  read(carnet: Carnet, session: string, id: string): boolean {
+  /**
+   * False when the message no longer waited. `kept`: an opener enters the conversation as it is
+   * handed over, and its row stays, hidden, until the model has read it.
+   */
+  read(carnet: Carnet, session: string, id: string, { kept = false } = {}): boolean {
     const row = this.waiting(carnet, session, id);
-    if (!row || !carnet.queue.move(id, 'read')) return false;
+    if (!row) return false;
+    const shown = this.openers.get(id) === false;
+    if (kept) this.openers.set(id, false);
+    else if (!carnet.queue.move(id, 'read')) return false;
+    else this.openers.delete(id);
+    if (shown) return true;
     this.show(session, rowInput(row), row.label ?? undefined);
     return true;
   }

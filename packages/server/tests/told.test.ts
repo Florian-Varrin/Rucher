@@ -366,7 +366,7 @@ test('an agent the supervisor never wrote to wakes nobody', async () => {
   expect(queued).toEqual([]);
 });
 
-test('a pass-on that joins a wake left by a closed session sends it', async () => {
+test('a pass-on that joins a wake left by a closed session sends it, after an unread message', async () => {
   const { client, id, say, main, launch, passOn } = await boot();
   await launch('api');
   await say('hello');
@@ -378,8 +378,9 @@ test('a pass-on that joins a wake left by a closed session sends it', async () =
   expect(main().sent).toEqual([]);
   await passOn('api', 'Rename the route.');
   await expect.poll(() => main().sent.at(-1)?.text ?? '').toContain('Rename the route.');
-  expect(main().sent).toHaveLength(1);
-  expect(main().sent[0]!.text).toContain('Drop the cron.');
+  expect(main().sent).toHaveLength(2);
+  expect(main().sent[0]!.text).toContain('wait');
+  expect(main().sent[1]!.text).toContain('Drop the cron.');
 });
 
 test('what a hook hands over is marked once the model writes, never for a cut turn', async () => {

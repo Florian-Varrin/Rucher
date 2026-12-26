@@ -672,7 +672,7 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   return requireSession(ctx, id);
 }
 
-// The session moves to another interface for good: its mode follows, and so does its harness.
+// The session moves to another interface: its mode follows, and so does its harness.
 export function setSessionInterface(
   ctx: Ctx,
   id: string,

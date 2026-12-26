@@ -119,6 +119,7 @@ function withCan(session: Session): Session {
     resume: served && !held && live,
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
+    detach: held && live,
     archive: live && (session.activity === 'idle' || !held),
     done: session.activity === 'idle' && session.age === 'recent',
     ...(session.activity !== 'idle' &&
@@ -960,6 +961,23 @@ export function serveMock(
         const session = sessions.find((item) => item.id === params.session);
         if (!session) throw new Error(`No session ${String(params.session)}`);
         session.attachedTo = null;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.detach': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.activity !== 'idle' && params.confirmed !== true) {
+          return {
+            session,
+            confirm: `Detaching ${session.name} interrupts the running turn.`,
+          };
+        }
+        session.mode = 'interactive';
+        session.interface = 'claude-code';
+        session.attachedTo = null;
+        session.activity = 'idle';
         withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };

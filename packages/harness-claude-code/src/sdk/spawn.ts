@@ -14,6 +14,7 @@ export function spawnReporting(started: (pid: number) => void) {
   let tail = '';
   let folderGone: string | undefined;
   let ended: Promise<void> | undefined;
+  let exited = Promise.resolve();
   return {
     spawn: ({ command, args, cwd, env, signal }: SpawnOptions) => {
       const child = spawn(command, args, {
@@ -24,6 +25,13 @@ export function spawnReporting(started: (pid: number) => void) {
         windowsHide: true,
       });
       let over = false;
+      exited = new Promise((resolve) => {
+        child.once('exit', () => resolve());
+        // Without a pid it never started; a kill that fails leaves it running.
+        child.on('error', () => {
+          if (child.pid === undefined) resolve();
+        });
+      });
       ended = new Promise((resolve) => {
         const end = () => {
           over = true;
@@ -52,6 +60,8 @@ export function spawnReporting(started: (pid: number) => void) {
       if (child.pid !== undefined) started(child.pid);
       return child;
     },
+    /** Once the process it spawned is gone; at once when it spawned none. */
+    exited: () => exited,
     /** The SDK's error message, with what it could not know. */
     explain: async (message: string): Promise<string> => {
       if (folderGone) {

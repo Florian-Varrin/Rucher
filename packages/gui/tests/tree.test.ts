@@ -13,6 +13,7 @@ import {
   isOpen,
   rowState,
   readGroups,
+  sessionActions,
   sessionUnread,
   timeLabel,
   treeOf,
@@ -329,4 +330,11 @@ test('each session says where it runs, once the server tells it', () => {
   expect(text('none', { takeOver: true })).toBe('detached');
   expect(text('none')).toBeUndefined();
   expect(text(null)).toBeUndefined();
+});
+
+test('a held session offers Detach, which an older server does not', () => {
+  const can = { resume: false, takeOver: false, close: false, archive: true };
+  const held = { ...can, message: true, compact: false, rename: true };
+  expect(sessionActions({ ...held, detach: true })).toEqual(['rename', 'detach', 'archive']);
+  expect(sessionActions(held)).toEqual(['rename', 'archive']);
 });
