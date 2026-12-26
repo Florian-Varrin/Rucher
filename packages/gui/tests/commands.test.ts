@@ -90,6 +90,7 @@ test('every key of the scheme runs its command', () => {
     ['KeyN', { altKey: true }, 'pending'],
     ['KeyS', { altKey: true }, 'sessions-panel'],
     ['KeyV', { altKey: true }, 'vim'],
+    ['KeyH', { altKey: true }, 'times'],
   ];
   for (const [code, init, call] of cases) {
     const target = host();

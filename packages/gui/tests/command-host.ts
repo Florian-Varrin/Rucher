@@ -72,6 +72,7 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     modify: (args) => Promise.resolve(record('modify')(args) ?? null),
     toggleStream: record('stream'),
     toggleVim: record('vim'),
+    toggleTimes: record('times'),
     stop: record('stop'),
     compact: record('compact'),
     resume: record('resume'),

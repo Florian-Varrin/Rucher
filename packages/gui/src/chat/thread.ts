@@ -28,6 +28,10 @@ export interface MessageItem {
   ref?: string;
   // The transcript's time, else when the final live message came.
   at?: string;
+  // When it happened, without that: for showing only, never for order.
+  time?: string;
+  // When it was sent, for one that waited to be read.
+  sentAt?: string;
   // Only on a line sent from this client: history has the marks in the text, not the images.
   images?: ChatImage[];
 }
@@ -37,12 +41,15 @@ export interface ToolsItem {
   kind: 'tools';
   id: string;
   tools: ToolCall[];
+  // When the latest call began.
+  time?: string;
 }
 
 export interface NoticeItem {
   kind: 'notice';
   id: string;
   text: string;
+  time?: string;
 }
 
 // Lines the server gave the main without making it answer (`<rucher-context>`), shown folded.
@@ -53,6 +60,7 @@ export interface ContextItem {
   via: EventPayload<'main.context'>['via'];
   // The message it came with, else when it came.
   ref: string;
+  time?: string;
 }
 
 // What the session read about a line.
@@ -66,6 +74,7 @@ export interface EventItem {
   kind: 'event';
   id: string;
   at?: string;
+  sentAt?: string;
   text: string;
   received?: Received | undefined;
 }
@@ -104,9 +113,23 @@ export interface WorkItem {
   // The message of each thought.
   refs: string[];
   tools: ToolCall[];
+  // Its latest thought or call.
+  time?: string;
 }
 
 export type ViewItem = ThreadItem | WorkItem;
+
+// When a row happened, in milliseconds: a job line says its latest event.
+export function timeOf(item: ViewItem): number | null {
+  const at =
+    item.kind === 'job'
+      ? (item.line.events.at(-1)?.at ?? item.at)
+      : (('sentAt' in item ? item.sentAt : undefined) ??
+        ('at' in item ? item.at : undefined) ??
+        ('time' in item ? item.time : undefined));
+  const time = Date.parse(at ?? '');
+  return Number.isNaN(time) ? null : time;
+}
 
 export type HistoryPage = MethodResult<'chat.history'>;
 type HistoryEntry = HistoryPage['messages'][number];
@@ -124,6 +147,8 @@ export interface QueuedMessage {
   firstImage?: number | undefined;
   // forced: it goes into the running turn.
   state: 'queued' | 'forced';
+  // When it was sent.
+  at?: string;
   // The line of a text the server sent on its own.
   label?: string;
 }
@@ -256,7 +281,7 @@ function findTool(thread: Thread, id: string): ToolCall | undefined {
 }
 
 // A result carries no raw input: the started call keeps its own.
-export function mergeTool(thread: Thread, call: ToolCall): void {
+export function mergeTool(thread: Thread, call: ToolCall, at?: string): void {
   const known = findTool(thread, call.id);
   if (known) {
     if (call.live) known.live = true;
@@ -274,8 +299,11 @@ export function mergeTool(thread: Thread, call: ToolCall): void {
   }
   if (thread.asked?.[call.id]) delete call.since;
   const last = thread.items.at(-1);
-  if (last?.kind === 'tools') last.tools.push(call);
-  else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
+  const time = at ? { time: at } : {};
+  if (last?.kind === 'tools') {
+    last.tools.push(call);
+    Object.assign(last, time);
+  } else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call], ...time });
 }
 
 function queuedOf({
@@ -285,12 +313,13 @@ function queuedOf({
   label,
   images,
   firstImage,
+  at,
 }: Pick<
   EventPayload<'chat.queued'>,
-  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage'
+  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage' | 'at'
 >): QueuedMessage {
   // `imageCount` is always set: a rewritten message may have lost its images.
-  const row = { id: messageId, text, state, imageCount: images, firstImage };
+  const row = { id: messageId, text, state, at, imageCount: images, firstImage };
   return label === undefined ? row : { ...row, label };
 }
 
@@ -337,6 +366,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     case 'message': {
       taken(thread, event);
       if (event.kind === 'event') {
+        const waited = thread.queued.find((each) => each.id === event.messageId)?.at;
         thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
         if (thread.items.some((item) => item.id === event.messageId)) break;
         thread.items.push({
@@ -344,6 +374,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
           id: event.messageId,
           text: event.text,
           ...(at ? { at } : {}),
+          ...(waited ? { sentAt: waited } : {}),
         });
         break;
       }
@@ -353,7 +384,9 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       if (at) item.at = at;
       const sent = thread.queued.findIndex((each) => each.id === event.messageId);
       if (sent >= 0) {
-        if (thread.queued[sent]!.state === 'forced') item.during = true;
+        const waited = thread.queued[sent]!;
+        if (waited.state === 'forced') item.during = true;
+        if (waited.at) item.sentAt = waited.at;
         thread.queued.splice(sent, 1);
       }
       break;
@@ -397,23 +430,28 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
                 : (item.reasoning.durationMs ?? 0) + (duration ?? 0),
           }
         : { text: event.text, durationMs: duration };
+      if (at) item.time ??= at;
       break;
     }
     case 'tool':
-      mergeTool(thread, {
-        live: true,
-        ...(event.status === 'started' ? { since: Date.now() } : {}),
-        id: event.id,
-        name: event.name,
-        line: event.line,
-        category: event.category,
-        ...(event.target === undefined ? {} : { target: event.target }),
-        ...(event.act ? { act: event.act } : {}),
-        ...(event.args === undefined ? {} : { args: event.args }),
-        raw: event.raw,
-        status: event.status,
-        ...(event.output === undefined ? {} : { output: event.output }),
-      });
+      mergeTool(
+        thread,
+        {
+          live: true,
+          ...(event.status === 'started' ? { since: Date.now() } : {}),
+          id: event.id,
+          name: event.name,
+          line: event.line,
+          category: event.category,
+          ...(event.target === undefined ? {} : { target: event.target }),
+          ...(event.act ? { act: event.act } : {}),
+          ...(event.args === undefined ? {} : { args: event.args }),
+          raw: event.raw,
+          status: event.status,
+          ...(event.output === undefined ? {} : { output: event.output }),
+        },
+        at,
+      );
       break;
     case 'progress':
       thread.progress = event.doing
@@ -542,6 +580,7 @@ export function addUserMessage(
     text,
     streaming: false,
     reasoning: null,
+    time: new Date().toISOString(),
     ...(images.length > 0 ? { images } : {}),
   });
 }
@@ -553,7 +592,7 @@ export function showSent(thread: Thread, id: string, text: string, images: ChatI
 }
 
 export function addNotice(thread: Thread, id: string, text: string): void {
-  thread.items.push({ kind: 'notice', id, text });
+  thread.items.push({ kind: 'notice', id, text, time: new Date().toISOString() });
 }
 
 export function addContext(
@@ -562,8 +601,9 @@ export function addContext(
   lines: string[],
   via: ContextItem['via'],
   ref: string = id,
+  at?: string,
 ): void {
-  thread.items.push({ kind: 'context', id, lines, via, ref });
+  thread.items.push({ kind: 'context', id, lines, via, ref, ...(at ? { time: at } : {}) });
 }
 
 interface EntryItems {
@@ -581,7 +621,10 @@ function pageEntries(page: HistoryPage): EntryItems[] {
 
 function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): EntryItems {
   const text = entry.text;
-  const time = entry.at ? { at: entry.at } : {};
+  const time = {
+    ...(entry.at ? { at: entry.at } : {}),
+    ...(entry.sentAt ? { sentAt: entry.sentAt } : {}),
+  };
   const key = `${entry.role}\n${text}`;
   const received = entry.received ? { received: entry.received } : {};
   if (entry.kind === 'reply') {
@@ -611,6 +654,7 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
       lines: entry.context,
       via: 'prompt',
       ref: entry.id,
+      ...(entry.at ? { time: entry.at } : {}),
     });
   }
   if (text !== '' || entry.reasoning) {
@@ -631,6 +675,7 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
     items.push({
       kind: 'tools',
       id: `tools-${entry.tools[0]!.id}`,
+      ...(entry.at ? { time: entry.at } : {}),
       tools: entry.tools.map((tool): ToolCall => ({
         id: tool.id,
         name: tool.name,
@@ -854,7 +899,7 @@ export function appendHistory(thread: Thread, page: HistoryPage): void {
   for (const { entry, items } of freshEntries) {
     const following = page.messages.slice(page.messages.indexOf(entry) + 1);
     for (const item of items) {
-      if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call);
+      if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call, item.time);
       else if (entry.kind === undefined) thread.items.push(item);
       else insert(thread, item, following);
     }
@@ -896,17 +941,23 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
     }
     return run;
   };
+  const timed = (work: WorkItem, time: string | undefined): void => {
+    if (time && !(work.time && work.time > time)) work.time = time;
+  };
   const think = (message: MessageItem): void => {
     if (!message.reasoning) return;
     const work = open(message.id);
     const ref = message.ref ?? message.id;
     work.thoughts.push(message.reasoning);
+    timed(work, message.time ?? message.at);
     // Thinking after its message's own text is another line.
     work.refs.push(said.has(ref) ? `${ref}+` : ref);
   };
   for (const item of items) {
     if (item.kind === 'tools') {
-      open(item.id).tools.push(...item.tools);
+      const work = open(item.id);
+      work.tools.push(...item.tools);
+      timed(work, item.time);
     } else if (item.kind === 'message' && item.role === 'assistant' && !hasText(item)) {
       think(item);
     } else {
@@ -933,6 +984,7 @@ export function keepRows(rows: ViewItem[], before: ViewItem[] | undefined): View
     if (row.kind !== 'work') return row;
     const old = works.get(row.id);
     return old &&
+      old.time === row.time &&
       sameList(old.thoughts, row.thoughts) &&
       sameList(old.refs, row.refs) &&
       sameList(old.tools, row.tools)

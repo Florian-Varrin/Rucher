@@ -1188,7 +1188,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         query,
         HISTORY_MAX,
       );
-      return { ...page, messages, jobs, ...waiting(), nextImage: runners.nextImage(session.id) };
+      const sent = messages.map((message) => {
+        const row = message.role === 'user' ? carnet.queue.get(message.id) : undefined;
+        return row?.session === session.id ? { ...message, sentAt: row.createdAt } : message;
+      });
+      return {
+        ...page,
+        messages: sent,
+        jobs,
+        ...waiting(),
+        nextImage: runners.nextImage(session.id),
+      };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);

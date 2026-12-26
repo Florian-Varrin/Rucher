@@ -116,6 +116,19 @@ test('a queued message waits for the turn to end, and one goes out per turn in o
   expect(await waiting()).toEqual([]);
 });
 
+test('the history says when a message that waited was sent', async () => {
+  const messageId = randomUUID();
+  const served = await serve(home(), [messageId, 'direct']);
+  const { send } = await working(served);
+  const before = new Date().toISOString();
+  await send('second', { messageId });
+  const after = new Date().toISOString();
+  const { messages } = await served.client.request('chat.history', { session: SESSION });
+  const sent = messages.find((message) => message.id === messageId)?.sentAt;
+  expect(sent && sent >= before && sent <= after).toBe(true);
+  expect(messages.find((message) => message.id === 'direct')).not.toHaveProperty('sentAt');
+});
+
 test('a queued message is edited, forced and withdrawn; a read one no longer is', async () => {
   const { client, send, waiting, runner, events } = await working(await serve());
   const messageId = randomUUID();

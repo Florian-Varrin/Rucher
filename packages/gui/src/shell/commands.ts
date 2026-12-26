@@ -267,6 +267,7 @@ export interface CommandHost {
   stopJob(job: string): Ran;
   toggleStream(): void;
   toggleVim(): void;
+  toggleTimes(): void;
   stop(): void;
   compact(focus?: string): void;
   resume(): void;
@@ -428,6 +429,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     explain: 'show or hide the jobs panel',
     keys: [alt('KeyD')],
     run: (host) => host.toggleJobs(),
+  },
+  {
+    id: 'gui-times',
+    namespace: 'gui',
+    name: 'times',
+    explain: 'show or hide the time of every item',
+    keys: [alt('KeyH')],
+    modal: true,
+    run: (host) => host.toggleTimes(),
   },
   {
     id: 'session-new',

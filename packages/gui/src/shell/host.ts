@@ -24,6 +24,7 @@ import { createReport } from '../report/store.ts';
 import { typedForm, typedOption } from '../report/typed.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
+import { times } from '../chat/times.ts';
 import type { Workspaces } from '../workspaces/store.ts';
 import type { Value } from './actions.ts';
 import { type CommandHost, step } from './commands.ts';
@@ -450,6 +451,7 @@ export function createHost(context: HostContext) {
       if (target && current) chat.setMode(target, current.mode === 'full' ? 'messages' : 'full');
     },
     toggleVim: () => vimStore.toggle(),
+    toggleTimes: () => times.toggle(),
     stop() {
       if (state.selected) void chat.interrupt(state.selected);
     },

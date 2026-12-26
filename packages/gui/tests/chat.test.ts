@@ -1108,7 +1108,7 @@ test('a message rewritten by another client shows the text of the server', async
   expect(chat.thread(main).queued).toMatchObject([{ text: 'mine', images: [image] }]);
   queued('theirs\n[image]');
   expect(chat.thread(main).queued).toEqual([
-    { id: '0-0-0-0-own', text: 'theirs\n[image]', state: 'queued' },
+    { id: '0-0-0-0-own', text: 'theirs\n[image]', state: 'queued', at: '' },
   ]);
 });
 

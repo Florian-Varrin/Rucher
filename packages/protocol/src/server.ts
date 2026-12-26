@@ -253,6 +253,8 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
+  // When it was sent, for one that waited in the session's queue: `at` is when it was read.
+  sentAt: z.string().optional(),
   // `event`: a line the harness injected. `job`: the place of a job's line, told whole in `jobs`
   // under the same id. `reply`: what a reply of the supervisor did, in `reply`. The last two are
   // merged in by time on the main's history.

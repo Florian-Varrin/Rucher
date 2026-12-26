@@ -309,3 +309,8 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **No link of a copy leads out of it** (`gui/dev/clone-home.ts` walks the tree itself): a copied link writes through to the real file. A link that stays in the copied tree is made again, relative, since following it copies an installed workspace exponentially.
 - **A gesture that would set an agent outside a copy back to work is refused in core before any write**, not at the wake, which comes after the commit.
 - A new write outside `RUCHER_HOME` (worktree, checkout, sandbox, report, transcript) asks `outsideCopy` or `copyRefusal` first.
+
+## Times in the thread
+
+- A row's time is drawn in the gap above it, out of the flow: showing times never moves a row or covers text, at any width. A side column was ruled out: a narrow window has no room for one.
+- Times come from what the client already has (the transcript's time, a line's own, else when the live event arrived), except `sentAt`, optional, which `chat.history` fills from the session's queue: a message says when it was sent, not read. The times only shown (`time` in `gui/src/chat/thread.ts`) stay apart from `at`, which orders lines and places the unread separator.

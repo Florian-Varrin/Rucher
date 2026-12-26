@@ -42,6 +42,7 @@ import {
   workItems,
 } from './thread.ts';
 import ThreadItem from './ThreadItem.vue';
+import { times } from './times.ts';
 import { SAID_BELOW, type ToolCall } from './tools.ts';
 import { useUnread } from './unread.ts';
 
@@ -118,6 +119,8 @@ provide(
   SAID_BELOW,
   () => props.served && props.running && permissions.value.length === 0 && !props.compacting,
 );
+
+onUnmounted(times.watch());
 
 // A step shorter than this shows no time.
 const TIMED_FROM = 2;
@@ -482,9 +485,15 @@ defineExpose({
       >
     </li>
     <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-    <template v-for="item in items" :key="item.id">
+    <template v-for="(item, index) in items" :key="item.id">
       <NewMarker v-if="marker?.id === item.id" :ref="keepMarker" :fading="fading" />
-      <ThreadItem :item="item" :waiting="waitingOn" :cut="cut" :received-of="received" />
+      <ThreadItem
+        :item="item"
+        :waiting="waitingOn"
+        :cut="cut"
+        :received-of="received"
+        :last="index === items.length - 1"
+      />
     </template>
     <li
       v-if="served && workRow && (!saidAtCall || (running && !agent))"
@@ -532,7 +541,7 @@ ol.thread:not(.column) {
   padding-right: 10px;
 }
 .thread.column {
-  padding: 8px max(var(--column-pad), (100% - var(--column) + 2 * var(--column-pad)) / 2) 16px;
+  padding: 14px max(var(--column-pad), (100% - var(--column) + 2 * var(--column-pad)) / 2) 16px;
 }
 .new-marker {
   margin: -7px 0;
