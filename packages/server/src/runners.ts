@@ -2386,6 +2386,10 @@ export class Runners {
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */
+  atWork(agent: number): boolean {
+    return this.agents.atWork(agent);
+  }
+
   async stopJob(
     reference: string,
     job: number,

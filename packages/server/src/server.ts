@@ -22,6 +22,9 @@ import {
   ApplyEngine,
   applyLine,
   applyRefusedText,
+  jobCommittedAnswer,
+  jobDoneAnswer,
+  jobEndedAlready,
   blockedCauses,
   blockedText,
   commitUnderWayText,
@@ -93,6 +96,8 @@ import {
   APPROVE_OPTION,
   type AgentAction,
   resumeOutcomes,
+  type AgentRuntime,
+  type JobDoneRequest,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -159,6 +164,7 @@ import { Chooser } from './chooser.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { SensorNotes } from './sensor-notes.ts';
+import { jobEnds } from './job-end.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
@@ -297,6 +303,7 @@ const ANSWERS: ReadonlySet<string> = new Set([
   'discussion.settle',
   'agent.create',
   'plan.save',
+  'job.done',
 ]);
 
 // A result with what the connection gets right after it.
@@ -649,6 +656,34 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }
 
+  const endJobs = jobEnds({
+    applying,
+    atWork: (agent) => runners.atWork(agent),
+    carryOut: (effects) => carryOut(effects),
+    notDone: (result) => notDone(result),
+    notify: (notice) => broadcast('attention', { ...notice, reason: 'waiting' }, false),
+    log: (line) => log.write(line),
+  });
+
+  // What `job_done` answers.
+  async function endJob(session: string, request: JobDoneRequest): Promise<PendingAnswer> {
+    const done = await endJobs.done(session, request);
+    advanceApplies();
+    const { job } = request;
+    const already = done.committed.length
+      ? jobCommittedAnswer(job, done.committed, done.summary)
+      : jobEndedAlready(job, done.summary);
+    const text = done.first ? jobDoneAnswer(job, done.summary) : already;
+    return { text };
+  }
+
+  // What a tool runs with here.
+  const toolRuntime = (): AgentRuntime => ({
+    ...runners.runtime,
+    apply: applyList,
+    endJob,
+  });
+
   const notDone = (result: {
     busy?: true;
     waiting?: { reason?: string | undefined };
@@ -764,7 +799,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (outcome.held) {
       try {
-        await runHeld(carnet, session.id, outcome.held, runners.runtime);
+        await runHeld(carnet, session.id, outcome.held, toolRuntime());
         runners.lead(session.id);
       } catch (error) {
         failReply(carnet, outcome.line);
@@ -1108,6 +1143,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (since !== undefined && relay.missed(since)) {
         return new Reply({ seq: relay.position, resync: true }, () => {
           connection.subscribed = true;
+          endJobs.tellUntold();
         });
       }
       // The backlog follows the result, up to where the feed is then, and live batches after it.
@@ -1119,6 +1155,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         }
         connection.subscribed = true;
+        endJobs.tellUntold();
       });
     },
     'workspace.list': () => ({
@@ -1232,6 +1269,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
         throw error;
       }
+    },
+    'job.done': async (params: MethodParams<'job.done'>) => {
+      const { session, job, summary, commit } = params;
+      const done = await endJobs.done(session, {
+        job,
+        summary: summary?.trim() || 'Closed by the user',
+        ...(commit === undefined ? {} : { commit }),
+      });
+      advanceApplies();
+      return { summary: done.summary };
     },
     'job.step': (params: MethodParams<'job.step'>) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -2168,6 +2215,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const workspace of listWorkspaces(env)) REVIEW_TARGETS.removeStaging(workspace);
     // Not awaited: nothing waits for references to go.
     void applies.sweepReviewRefs().catch((error: Error) => log.write(error.message));
+    endJobs.recover(store, applies);
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     store.workspace(null).agentLines.purge();
@@ -2229,8 +2277,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tokens,
       (line) => log.write(line),
       {
-        ...runners.runtime,
-        apply: applyList,
+        ...toolRuntime(),
         resume: (session, agents) =>
           resumeAgents({ session, agents }, { within: RESUME_ANSWER_MS }),
       },

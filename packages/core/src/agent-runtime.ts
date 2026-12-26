@@ -41,6 +41,12 @@ export interface PendingAnswer {
   answered?: (() => void) | undefined;
 }
 
+export interface JobDoneRequest {
+  job: number;
+  summary: string;
+  commit?: boolean | undefined;
+}
+
 export interface PassOn {
   session: string;
   from: string;
@@ -79,6 +85,7 @@ export interface AgentRuntime {
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;

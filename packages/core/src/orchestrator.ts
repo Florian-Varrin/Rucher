@@ -16,6 +16,7 @@ const SESSION_LINES: ReadonlySet<string> = new Set([
   'job.launched',
   'job.step',
   'job.ended',
+  'job.done',
 ]);
 
 // What makes it take a turn; the other lines wait for that turn.
@@ -28,6 +29,7 @@ const WAKING = new Set([
   'step.blocked',
   'lead.answered',
   'gesture.answered',
+  'job.ready',
 ]);
 
 const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);

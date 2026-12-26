@@ -101,12 +101,16 @@ export type CommitResult =
 export interface CommitInput {
   // Their entries of the stack; every entry of the session without it.
   agents?: readonly string[] | undefined;
+  // Exactly these entries of the stack, in place of `agents`.
+  ids?: readonly number[] | undefined;
   // Their entries of the stack that this entry's agent has, in place of `agents`.
   id?: number | undefined;
   // One commit with it; without, one per entry with its report's message.
   message?: string | undefined;
   // The user committed already: the entries leave the stack, nothing is committed.
   byHand?: boolean | undefined;
+  // Only passes `apply.check` on the stack: nothing is committed.
+  checkOnly?: boolean | undefined;
 }
 
 // A commit whose check has yet to pass, and what it was asked to commit.
@@ -1032,14 +1036,26 @@ export class ApplyEngine {
       const why = wanted ? 'Name either agents or an apply' : `There is no apply ${input.id}`;
       throw new RucherError('APPLY_STATE', why);
     }
+    const stack = this.stackOf(carnet, session);
+    // A name is reused once its agent is gone: it means the latest one with work here.
+    const latest = new Map<string, number>();
+    for (const { id, agent } of stack.flatMap(({ entries }) => entries)) {
+      latest.set(agent, Math.max(carnet.applies.agentId(id)!, latest.get(agent) ?? 0));
+    }
+    const listed = input.ids && new Set(input.ids);
     // A dropped agent's work is committed only when named.
     const taken = (entry: ApplyEntry) => {
+      if (listed) return listed.has(entry.id);
       if (owner !== undefined) return carnet.applies.agentId(entry.id) === owner;
-      if (wanted) return wanted.has(entry.agent);
+      if (wanted) {
+        return (
+          wanted.has(entry.agent) && latest.get(entry.agent) === carnet.applies.agentId(entry.id)
+        );
+      }
       const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
       return input.byHand === true || agent.status !== 'closed';
     };
-    const stacks = this.stackOf(carnet, session)
+    const stacks = stack
       .map(({ repo, entries }) => ({ repo, entries: entries.filter(taken) }))
       .filter(({ entries }) => entries.length);
     const chosen = new Map<number, ApplyEntry>();
@@ -1072,7 +1088,7 @@ export class ApplyEngine {
             | string
             | undefined);
     const messages = new Map<number, string>();
-    if (!input.byHand && input.message === undefined) {
+    if (!input.byHand && !input.checkOnly && input.message === undefined) {
       for (const id of ids) messages.set(id, this.messageOf(carnet, id, chosen.get(id)!.agent));
     }
     if (!carnet.applies.lock({ repos, operation: 'commit' })) return { done: false, busy: true };
@@ -1080,6 +1096,12 @@ export class ApplyEngine {
     // Once marked, only what follows the commits frees the locks.
     let marked = false;
     try {
+      if (input.checkOnly) {
+        if (check && !(await this.passed(carnet, check, stacks))) {
+          return { command: check, stacks, ids };
+        }
+        return { done: true, entries: [], kept: [], effects: [] };
+      }
       if (input.byHand) {
         for (const repo of repos) this.markCommit(carnet, repo, {}, ids, 'made');
         marked = true;

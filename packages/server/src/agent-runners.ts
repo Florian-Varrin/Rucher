@@ -603,7 +603,8 @@ export class AgentRunners {
   // For a start that broke: one somebody stopped corrects no line.
   private failStarts(carnet: Carnet, id: number, cause: string): void {
     const agent = carnet.agents.byId(id);
-    if (!agent || agent.stopped || this.deferred.has(id) || this.queued.has(id)) return;
+    if (!agent || agent.status === 'closed' || agent.stopped) return;
+    if (this.deferred.has(id) || this.queued.has(id)) return;
     carnet.agentLines.failStarts(agent.session, agent.name, cause);
   }
 

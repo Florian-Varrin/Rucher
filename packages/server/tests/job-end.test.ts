@@ -1,0 +1,719 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import type { EventPayload } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { databasePath, rucherPaths } from '@rucher/system';
+import { bootHost } from './bare-host.ts';
+
+// Real repos and processes: slow beside the other suites.
+vi.setConfig({ testTimeout: 60_000 });
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const soon = { timeout: 15_000 };
+const WORDS = 'apply and commit at the end';
+
+const implement = (id: string, title: string) => ({
+  id,
+  title,
+  kind: 'implement',
+  brief: { goal: 'g', why: 'w', done: 'd' },
+});
+const research = (id: string, title: string, deps: string[]) => ({
+  ...implement(id, title),
+  kind: 'research',
+  deps,
+});
+const review = (id: string, title: string, back: string) => ({
+  ...implement(id, title),
+  kind: 'review',
+  target: back,
+  loop: { back, rounds: 2 },
+});
+
+const report = (title: string) => `## Done\n\n- ${title}\n\n## Commit message\n\n${title}\n`;
+
+async function boot(global: object = {}) {
+  const host = await bootHost(
+    { waves: { launch: 'auto' }, ...global },
+    { wakeDelayMs: 100, closeTimeoutMs: 1_000 },
+  );
+  cleanups.push(() => host.stop());
+  host.harness.capabilities.fork = true;
+  const repo = join(host.root, 'repos', 'shop-api');
+  const git = (...args: string[]) =>
+    String(execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  const commits = () => git('log', '--format=%s').split('\n').reverse().slice(1);
+
+  let client: Awaited<ReturnType<typeof connectOrSpawn>>;
+  const notices: EventPayload<'attention'>[] = [];
+  const connect = async () => {
+    client = await connectOrSpawn({ socketPath: host.socketPath, clientInfo: { name: 'test' } });
+    client.on('attention', (notice) => {
+      if (notice.title === 'Job done') notices.push(notice);
+    });
+    await client.request('state.subscribe', {});
+  };
+  await connect();
+  cleanups.unshift(() => client.close());
+  const { session } = await client!.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const id = session.id;
+  const rows = <T>(sql: string) => {
+    const db = new DatabaseSync(databasePath(host.env), { timeout: 5_000 });
+    try {
+      return db.prepare(sql).all() as unknown as T[];
+    } finally {
+      db.close();
+    }
+  };
+  interface Row {
+    id: number;
+    name: string;
+    status: string;
+    isolated_space: string;
+  }
+  const agent = (name: string) =>
+    rows<Row>(`SELECT * FROM agents WHERE name = '${name}' ORDER BY id`).at(-1)!;
+  const lead = () => rows<Row>("SELECT * FROM agents WHERE role = 'orchestrator'").at(-1)!;
+  const stepStates = () =>
+    rows<{ status: string }>('SELECT status FROM job_steps ORDER BY position').map(
+      (row) => row.status,
+    );
+  const ends = () => rows("SELECT * FROM events WHERE type = 'job_done'").length;
+  const runnersOf = (name: string) =>
+    host.harness.runners.filter((runner) => runner.opts.agent?.id === agent(name)?.id);
+  const sent = (name: string) =>
+    runnersOf(name).flatMap((runner) => runner.sent.map((input) => input.text));
+  const main = () => host.harness.runners.findLast((runner) => !runner.opts.agent)!;
+  const say = (text: string, name?: string) =>
+    client.request('chat.send', {
+      session: id,
+      target: name ? { to: 'agent', name } : { to: 'main' },
+      text,
+    });
+  const pending = async () => (await client.request('pending.list', { session: id })).items;
+  const failedLines = async () =>
+    (await client.request('chat.history', { session: id })).actions!.filter((line) => line.failed);
+
+  // Runs a tool as the orchestrator, or as the session, and answers what it read.
+  const call = async (name: string, args: object, caller: 'lead' | 'main' = 'lead') => {
+    const replies: string[] = [];
+    const who = caller === 'lead' ? lead().name : undefined;
+    const off = client.on('chat.message', (message) => {
+      if (message.agent === who && message.role === 'assistant') replies.push(message.text);
+    });
+    await say(`call ${name} ${JSON.stringify(args)}`, who);
+    await expect.poll(() => replies.length, soon).toBeGreaterThan(0);
+    off();
+    return replies.join('\n');
+  };
+
+  const start = async (steps: object[], title = 'Carts') => {
+    const leads = () => rows("SELECT id FROM agents WHERE role = 'orchestrator'").length;
+    const before = leads();
+    await say(`call job_start ${JSON.stringify({ title, steps, words: WORDS })}`);
+    await expect.poll(leads, soon).toBeGreaterThan(before);
+    await expect.poll(() => runnersOf(lead().name)[0]?.closed, soon).toBe(true);
+  };
+  const atWork = async (name: string) => {
+    await expect.poll(() => agent(name)?.status, soon).toBe('running');
+    await expect.poll(() => runnersOf(name).length, soon).toBeGreaterThan(0);
+  };
+  const handIn = async (name: string, extra: object = {}) => {
+    const path = host.write(name, report(`Add ${name}`));
+    await say(`call agent_done ${JSON.stringify({ name, report_path: path, ...extra })}`, name);
+    await expect.poll(() => agent(name).status, soon).not.toBe('running');
+  };
+  const change = async (name: string, text = name) => {
+    await atWork(name);
+    writeFileSync(join(agent(name).isolated_space, `${name}.txt`), `${text}\n`);
+    await handIn(name);
+  };
+  const applied = async (...names: string[]) => {
+    await call('agent_apply', { agents: names, words: WORDS });
+    for (const name of names) await expect.poll(() => agent(name).status, soon).toBe('test');
+  };
+  // One change to apply and one report: the shortest job with an orchestrator.
+  const shortJob = async (first: object = {}) => {
+    await start([{ ...implement('s1', 'alpha'), ...first }, research('s2', 'bravo', ['s1'])]);
+    await change('alpha');
+    await applied('alpha');
+    await atWork('bravo');
+    await handIn('bravo');
+  };
+  const restart = async () => {
+    client.close();
+    await host.restart();
+    await connect();
+    await client.request('session.resume', { session: id });
+  };
+  return {
+    client: () => client,
+    connect,
+    host,
+    id,
+    repo,
+    git,
+    commits,
+    rows,
+    agent,
+    lead,
+    stepStates,
+    ends,
+    runnersOf,
+    sent,
+    main,
+    say,
+    pending,
+    failedLines,
+    call,
+    start,
+    atWork,
+    handIn,
+    change,
+    applied,
+    shortJob,
+    restart,
+    notices,
+  };
+}
+
+test('a job of five steps in three waves with two loops ends on its commits', async () => {
+  const s = await boot();
+  await s.start([
+    implement('s1', 'alpha'),
+    implement('s2', 'bravo'),
+    review('s3', 'charlie', 's1'),
+    review('s4', 'delta', 's2'),
+    research('s5', 'echo', ['s3', 's4']),
+  ]);
+  await s.change('alpha');
+  await s.change('bravo');
+  for (const [reviewer, target] of [
+    ['charlie', 'alpha'],
+    ['delta', 'bravo'],
+  ] as const) {
+    await s.atWork(reviewer);
+    await s.handIn(reviewer, { findings: [{ severity: 'to_fix', text: 'more' }] });
+    const early = await s.call('job_done', { summary: 'too soon' });
+    expect(early).toContain('is not done');
+    expect(early).toContain('Step s5 has not started.');
+    await s.call('review_decide', { name: reviewer, decisions: [{ n: 1, decision: 'sent' }] });
+    await s.change(target, `${target} again`);
+    await s.call('agent_modify', { name: reviewer, text: 'check' });
+    await s.atWork(reviewer);
+    await s.handIn(reviewer);
+    await s.call('agent_drop', { name: reviewer, reason: 'clean' });
+  }
+  await s.applied('alpha', 'bravo');
+  await s.atWork('echo');
+  await s.handIn('echo');
+
+  await expect
+    .poll(() => s.sent(s.lead().name).join('\n'), soon)
+    .toContain('every step of job 1 is finished');
+  expect(s.commits()).toEqual([]);
+  const answer = await s.call('job_done', {
+    summary: 'Carts expire',
+    commit: true,
+    words: WORDS,
+  });
+
+  expect(answer).toContain('Job 1 is done · Carts expire');
+  expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
+  // The implement steps are committed: they stay as applied.
+  expect(s.stepStates()).toEqual(['applied', 'applied', 'done', 'done', 'done']);
+  expect(s.ends()).toBe(1);
+  expect(s.rows('SELECT state, summary, owner FROM jobs')).toEqual([
+    { state: 'closed', summary: 'Carts expire', owner: 'session' },
+  ]);
+  expect(s.lead().status).toBe('closed');
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  await expect.poll(() => s.notices.map((notice) => notice.body), soon).toEqual(['job 1 "Carts"']);
+  expect(await s.failedLines()).toEqual([]);
+  await s.say('how did it go');
+  await expect
+    .poll(
+      () =>
+        s
+          .main()
+          .sent.map((input) => input.text)
+          .join('\n'),
+      soon,
+    )
+    .toContain('job 1 "Carts" done · Carts expire');
+
+  // Said again, after a restart too: one end and one commit each.
+  await s.restart();
+  const again = await s.client().request('job.done', { session: s.id, job: 1, commit: true });
+  expect(again.summary).toBe('Carts expire');
+  expect(s.ends()).toBe(1);
+  expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
+});
+
+test('without words the commit waits for the user', async () => {
+  const s = await boot();
+  await s.shortJob();
+
+  const answer = await s.call('job_done', { summary: 'Carts expire', commit: true });
+
+  expect(answer).toContain('Waiting on the user, not done: commit job 1');
+  expect(s.commits()).toEqual([]);
+  expect(s.ends()).toBe(0);
+  const item = (await s.pending()).find((entry) => entry.id.startsWith('gesture:'))!;
+  await s
+    .client()
+    .request('pending.reply', { session: s.id, item: item.id, option: 'gesture:run' });
+  await expect.poll(() => s.ends(), soon).toBe(1);
+  expect(s.commits()).toEqual(['Add alpha']);
+});
+
+test('applied work ends the job only once said whether it is committed', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const unsaid =
+    'Job 1 has applied work not committed (alpha): call job_done with commit: true or false';
+
+  const quoted = await s.call('job_done', { summary: 'Carts expire' });
+  expect(quoted).toContain(`${unsaid}; the job's words: "${WORDS}".`);
+  expect(quoted).not.toContain('is not done');
+  const db = new DatabaseSync(databasePath(s.host.env), { timeout: 5_000 });
+  db.exec('UPDATE jobs SET handover = NULL');
+  db.close();
+  await expect(s.client().request('job.done', { session: s.id, job: 1 })).rejects.toMatchObject({
+    message: `${unsaid}.`,
+  });
+  expect(s.ends()).toBe(0);
+
+  const answer = await s.call('job_done', { summary: 'Carts expire', commit: false });
+
+  expect(answer).toContain('applied, not committed: alpha');
+  expect(s.commits()).toEqual([]);
+  expect(s.agent('alpha').status).toBe('test');
+  expect(s.agent('bravo').status).toBe('closed');
+  expect(await s.failedLines()).toEqual([]);
+});
+
+test('a plan that delivers a commit counts as commit true', async () => {
+  const s = await boot();
+  await s.shortJob({ deliver: 'commit' });
+
+  const answer = await s.call('job_done', { summary: 'Carts expire', words: WORDS });
+
+  expect(answer).toContain('Job 1 is done · Carts expire');
+  expect(answer).not.toContain('commit: false');
+  expect(s.commits()).toEqual(['Add alpha']);
+});
+
+test('the user ending such a job without saying commits it', async () => {
+  const s = await boot();
+  await s.shortJob({ deliver: 'commit' });
+
+  await s.client().request('job.done', { session: s.id, job: 1 });
+
+  expect(s.commits()).toEqual(['Add alpha']);
+  expect(s.ends()).toBe(1);
+});
+
+test('a plan that commits only some of the work asks which', async () => {
+  const s = await boot();
+  await s.start([{ ...implement('s1', 'alpha'), deliver: 'commit' }, implement('s2', 'bravo')]);
+  await s.change('alpha');
+  await s.change('bravo');
+  await s.applied('alpha', 'bravo');
+  const unsaid =
+    'Job 1 has applied work not committed, which the plan commits for alpha and only applies for ' +
+    `bravo: call job_done with commit: true or false; the job's words: "${WORDS}".`;
+
+  expect(await s.call('job_done', { summary: 'Carts expire', words: WORDS })).toContain(unsaid);
+  await expect(s.client().request('job.done', { session: s.id, job: 1 })).rejects.toMatchObject({
+    message: unsaid,
+  });
+  expect(s.commits()).toEqual([]);
+  expect(s.ends()).toBe(0);
+
+  await s.call('job_done', { summary: 'Carts expire', commit: true, words: WORDS });
+
+  expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
+});
+
+test('commit false against a plan that delivers a commit is told in the summary', async () => {
+  const s = await boot();
+  await s.shortJob({ deliver: 'commit' });
+
+  const answer = await s.call('job_done', { summary: 'Carts expire', commit: false });
+
+  expect(answer).toContain(
+    'Job 1 is done · Carts expire · commit: false given though the plan delivers a commit: alpha',
+  );
+  expect(s.commits()).toEqual([]);
+  const again = await s.client().request('job.done', { session: s.id, job: 1 });
+  expect(again.summary).toContain('commit: false given');
+  expect(s.commits()).toEqual([]);
+});
+
+test('a red check at the end leaves the job open', async () => {
+  const s = await boot({ apply: { check: 'test ! -e red' } });
+  await s.shortJob();
+  writeFileSync(join(s.repo, 'red'), 'x\n');
+
+  for (const commit of [false, true]) {
+    const answer = await s.call('job_done', {
+      summary: 'Carts expire',
+      commit,
+      ...(commit ? { words: WORDS } : {}),
+    });
+    expect(answer).toContain('is not done');
+    expect(answer).toContain('apply.check');
+  }
+  expect(s.commits()).toEqual([]);
+  expect(s.ends()).toBe(0);
+  expect(s.lead().status).not.toBe('closed');
+
+  rmSync(join(s.repo, 'red'));
+  await s.call('job_done', { summary: 'Carts expire', commit: true, words: WORDS });
+  expect(s.commits()).toEqual(['Add alpha']);
+});
+
+test('a hook that refuses the commit leaves the job open, with no commit', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const hook = join(s.repo, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\necho no commit today\nexit 1\n');
+  chmodSync(hook, 0o755);
+
+  const answer = await s.call('job_done', { summary: 'x', commit: true, words: WORDS });
+
+  expect(answer).toContain('is not done');
+  expect(answer).toContain('no commit today');
+  expect(s.commits()).toEqual([]);
+  expect(s.ends()).toBe(0);
+  expect(existsSync(join(s.repo, 'alpha.txt'))).toBe(true);
+  rmSync(hook);
+  await s.call('job_done', { summary: 'x', commit: true, words: WORDS });
+  expect(s.commits()).toEqual(['Add alpha']);
+});
+
+test('the user ends a job with a skipped step, named, and two calls at once give one end', async () => {
+  const s = await boot();
+  await s.start([implement('s1', 'alpha'), research('s2', 'bravo', ['s1'])]);
+  await s.change('alpha');
+  await s.client().request('job.step', { session: s.id, job: 1, step: 's2', action: 'skip' });
+  const end = () =>
+    s.client().request('job.done', { session: s.id, job: 1, summary: 'Half', commit: true });
+  await expect(end()).rejects.toMatchObject({
+    message: expect.stringContaining('alpha is not applied.'),
+  });
+  await s.client().request('apply.enqueue', { session: s.id, agents: ['alpha'] });
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('test');
+
+  const both = await Promise.all([end(), end()]);
+
+  expect(both.map((done) => done.summary)).toEqual(['Half · skipped: s2', 'Half · skipped: s2']);
+  expect(s.commits()).toEqual(['Add alpha']);
+  expect(s.ends()).toBe(1);
+  await expect.poll(() => s.notices.length, soon).toBe(1);
+  expect(await s.failedLines()).toEqual([]);
+});
+
+test.each(['job_done', 'apply.commit'])(
+  '%s leaves the work of a dropped agent whose name a second job reused',
+  async (way) => {
+    const s = await boot();
+    await s.shortJob();
+    await s.call('agent_drop', { name: 'alpha', reason: 'no' }, 'main');
+    await s.start([implement('s1', 'alpha'), research('s2', 'zulu', ['s1'])], 'Second');
+    await expect
+      .poll(() => s.rows("SELECT 1 FROM agents WHERE name = 'alpha'").length, soon)
+      .toBe(2);
+    await s.atWork('alpha');
+    writeFileSync(join(s.agent('alpha').isolated_space, 'second.txt'), 'x\n');
+    await s.handIn('alpha');
+    await s.applied('alpha');
+    await s.atWork('zulu');
+    await s.handIn('zulu');
+
+    if (way === 'job_done') {
+      await s.call('job_done', { summary: 'second', commit: true, words: WORDS });
+    } else await s.client().request('apply.commit', { session: s.id, agents: ['alpha'] });
+
+    expect(s.commits()).toEqual(['Add alpha']);
+    expect(s.git('show', '--name-only', '--format=', 'HEAD')).toBe('second.txt');
+    expect(s.git('status', '--short')).toContain('alpha.txt');
+  },
+);
+
+const closing = (s: Awaited<ReturnType<typeof boot>>) =>
+  s.call('agent_drop', { name: 'charlie', reason: 'clean' });
+const HELD = 'Waiting on the user, not done: close charlie';
+
+// One step to change and its reviewer, which the scheduler starts on the first hand-in.
+async function looped() {
+  const s = await boot();
+  await s.start([implement('s1', 'alpha'), review('s2', 'charlie', 's1')]);
+  await s.change('alpha');
+  await s.atWork('charlie');
+  return s;
+}
+
+const rework = async (s: Awaited<ReturnType<typeof boot>>, text: string) => {
+  await s.call('agent_modify', { name: 'alpha', text });
+  await s.change('alpha', text);
+};
+
+test('a clean review of the rework closes the reviewer without the user', async () => {
+  const s = await looped();
+  await s.handIn('charlie', { findings: [{ severity: 'to_fix', text: 'more' }] });
+  await s.call('review_decide', { name: 'charlie', decisions: [{ n: 1, decision: 'sent' }] });
+  await s.change('alpha', 'reworked');
+  await s.call('agent_modify', { name: 'charlie', text: 'check' });
+  await s.atWork('charlie');
+  await s.handIn('charlie');
+
+  expect(await closing(s)).not.toContain(HELD);
+  expect(s.agent('charlie').status).toBe('closed');
+});
+
+test('a target taken up again after the review keeps its reviewer open', async () => {
+  const s = await looped();
+  await s.handIn('charlie');
+  await s.call('agent_modify', { name: 'alpha', text: 'more' });
+  await s.atWork('alpha');
+
+  expect(await closing(s)).toContain(HELD);
+  await s.change('alpha', 'never reviewed');
+  expect(await closing(s)).toContain(HELD);
+  expect(s.agent('charlie').status).toBe('review');
+});
+
+test('a rework handed in during the review the scheduler started is not seen by it', async () => {
+  const s = await looped();
+  await rework(s, 'under its feet');
+  // A message to the review under way starts no other.
+  await s.call('agent_modify', { name: 'charlie', text: 'hurry' });
+  await s.handIn('charlie');
+
+  expect(await closing(s)).toContain(HELD);
+  expect(s.agent('charlie').status).toBe('review');
+});
+
+test('a rework handed in during a review started by agent_modify is not seen by it', async () => {
+  const s = await looped();
+  await s.handIn('charlie');
+  await s.call('agent_modify', { name: 'charlie', text: 'again' });
+  await s.atWork('charlie');
+  await rework(s, 'under its feet');
+  await s.call('agent_modify', { name: 'charlie', text: 'hurry' });
+  await s.handIn('charlie');
+
+  expect(await closing(s)).toContain(HELD);
+  expect(s.agent('charlie').status).toBe('review');
+});
+
+test('work marked applied by hand is not passed over', async () => {
+  const s = await boot();
+  await s.start([implement('s1', 'alpha'), research('s2', 'bravo', [])]);
+  await s.change('alpha');
+  await s.atWork('bravo');
+  await s.handIn('bravo');
+  await s.call('agent_step', { name: 'alpha', step: 'applied' }, 'main');
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('test');
+
+  expect(await s.call('job_done', { summary: 'x' })).toContain('not committed (alpha)');
+  expect(await s.call('job_done', { summary: 'x', commit: true, words: WORDS })).toContain(
+    'alpha was marked applied by hand',
+  );
+  expect(s.ends()).toBe(0);
+  expect(await s.call('job_done', { summary: 'x', commit: false })).toContain(
+    'x · applied, not committed: alpha',
+  );
+});
+
+test('a held commit of the job goes with its end', async () => {
+  const s = await boot();
+  await s.shortJob();
+  await s.call('job_done', { summary: 'x', commit: true });
+  const held = async () => (await s.pending()).filter((item) => item.id.startsWith('gesture:'));
+  expect(await held()).toHaveLength(1);
+
+  await s.call('job_done', { summary: 'x', commit: false });
+
+  expect(await held()).toEqual([]);
+});
+
+test('a held commit of the job goes when the work it was about changes', async () => {
+  const s = await boot();
+  await s.shortJob();
+  await s.call('job_done', { summary: 'x', commit: true });
+  const held = async () => (await s.pending()).filter((item) => item.id.startsWith('gesture:'));
+  expect(await held()).toHaveLength(1);
+
+  await s.call('agent_modify', { name: 'alpha', text: 'more' }, 'main');
+  await s.change('alpha', 'reworked');
+  await s.client().request('apply.enqueue', { session: s.id, agents: ['alpha'] });
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('test');
+
+  await expect.poll(held, soon).toEqual([]);
+  expect(s.commits()).toEqual([]);
+});
+
+test('a commit after an end without one corrects what the end said', async () => {
+  const s = await boot();
+  await s.shortJob();
+  await s.call('job_done', { summary: 'x', commit: false });
+
+  const answer = await s.call(
+    'job_done',
+    { job: 1, summary: 'y', commit: true, words: WORDS },
+    'main',
+  );
+
+  expect(answer).toContain('Job 1 is done already · x\nCommitted now: alpha');
+  expect(s.commits()).toEqual(['Add alpha']);
+  expect(s.rows('SELECT summary FROM jobs')).toEqual([{ summary: 'x' }]);
+  expect(s.ends()).toBe(1);
+  await expect.poll(() => s.notices.length, soon).toBe(1);
+});
+
+test('two ends at once that ask different things both have their turn', async () => {
+  const s = await boot({ apply: { check: 'sleep 1' } });
+  await s.shortJob();
+  const end = (commit: boolean) =>
+    s.client().request('job.done', { session: s.id, job: 1, summary: 'x', commit });
+
+  const [kept, committed] = await Promise.all([end(false), end(true)]);
+
+  expect(kept.summary).toBe('x · applied, not committed: alpha');
+  expect(committed.summary).toBe('x');
+  expect(s.commits()).toEqual(['Add alpha']);
+  expect(s.ends()).toBe(1);
+});
+
+test('the orchestrator is told again once a rework is finished', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const told = () =>
+    s.sent(s.lead().name).filter((text) => text.includes('every step of job 1 is finished')).length;
+  await expect.poll(told, soon).toBe(1);
+
+  await s.call('agent_modify', { name: 'alpha', text: 'more' });
+  await s.change('alpha', 'again');
+  await s.client().request('apply.enqueue', { session: s.id, agents: ['alpha'] });
+
+  await expect.poll(told, soon).toBe(2);
+});
+
+test('a verify that holds the end names its findings and the way out', async () => {
+  const s = await boot();
+  // The built-in Verify, not the research one of this host.
+  rmSync(join(rucherPaths(s.host.env).config, 'kinds', 'verify.md'));
+  await s.start([
+    implement('s1', 'alpha'),
+    { ...implement('s2', 'victor'), kind: 'verify', deps: ['s1'] },
+  ]);
+  await s.change('alpha');
+  await s.applied('alpha');
+  await s.atWork('victor');
+  await s.handIn('victor', { findings: [{ severity: 'to_fix', text: 'more' }] });
+  await s.call('review_decide', { name: 'victor', decisions: [{ n: 1, decision: 'sent' }] });
+
+  expect(await s.call('job_done', { summary: 'x', commit: false })).toContain(
+    'The verify of victor has not passed, held by finding 1: once dealt with, mark it fixed or ignored with review_decide and override.',
+  );
+});
+
+test('the summary tells what a commit left open', async () => {
+  const s = await boot();
+  await s.shortJob();
+  writeFileSync(join(s.agent('alpha').isolated_space, 'more.txt'), 'later\n');
+
+  const done = await s.client().request('job.done', { session: s.id, job: 1, commit: true });
+
+  expect(done.summary).toContain('alpha: kept, as its worktree holds more than what was committed');
+});
+
+const child = fileURLToPath(new URL('./job-end-crash-child.ts', import.meta.url));
+
+test.each([
+  ['committing', 1],
+  ['recorded', 1],
+  ['told', 0],
+] as const)(
+  'a server killed while %s leaves one end, its patches gone and no second notification',
+  async (point, owed) => {
+    const s = await boot();
+    await s.start([
+      implement('s1', 'alpha'),
+      implement('s2', 'bravo'),
+      { ...implement('s3', 'golf'), kind: 'review', target: 'job', deps: ['s1', 's2'] },
+    ]);
+    await s.change('alpha');
+    await s.change('bravo');
+    await s.applied('alpha', 'bravo');
+    await s.atWork('golf');
+    await s.handIn('golf');
+    const patches = () =>
+      execFileSync(
+        'find',
+        [s.host.root, '-path', '*/repos/*', '-prune', '-o', '-name', '*.patch', '-print'],
+        { encoding: 'utf8' },
+      ).trim();
+    expect(patches()).not.toBe('');
+    const pid = join(s.host.root, 'pid');
+    const hook = join(s.repo, '.git', 'hooks', 'post-commit');
+    if (point === 'committing') {
+      writeFileSync(hook, `#!/bin/sh\nkill -9 $(cat ${pid})\n`);
+      chmodSync(hook, 0o755);
+    }
+
+    s.client().close();
+    await s.host.restart(() => {
+      const run = spawnSync(
+        process.execPath,
+        [
+          '--experimental-transform-types',
+          '--conditions=development',
+          child,
+          s.host.root,
+          s.id,
+          point,
+          pid,
+        ],
+        { env: { ...process.env, ...s.host.env }, encoding: 'utf8', timeout: 40_000 },
+      );
+      expect([run.signal, run.stderr]).toEqual(['SIGKILL', expect.anything()]);
+    });
+    rmSync(hook, { force: true });
+    await s.connect();
+    await s.client().request('session.resume', { session: s.id });
+    // Nothing recorded an end yet: it is asked again.
+    if (point === 'committing') {
+      await s
+        .client()
+        .request('job.done', { session: s.id, job: 1, summary: 'Whole', commit: true });
+    }
+
+    await expect.poll(patches, soon).toBe('');
+    await expect.poll(() => s.notices.length, soon).toBe(owed);
+    expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
+    expect(s.ends()).toBe(1);
+
+    await s.restart();
+    await s.client().request('job.done', { session: s.id, job: 1, commit: true });
+    expect(s.notices).toHaveLength(owed);
+    expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
+  },
+);

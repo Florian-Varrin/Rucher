@@ -148,6 +148,7 @@ test('what the server records of a job by itself leaves the age and the active d
   at('2026-01-05T12:00:00.000Z');
   keepJobSeen(ctx, 'a', { job: 1, ended: true, snapshot: '{}' });
   logJobMove(ctx, 'a', { job: 1, text: 'ended' });
+  logEvent(ctx, 'a', { type: 'job_notified', payload: { job: 1 } });
   expect(sessionState(ctx, old).age).toBe('past');
   expect(activeDays(ctx)).not.toContain('2026-01-05');
 });

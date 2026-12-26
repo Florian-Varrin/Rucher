@@ -58,6 +58,10 @@ import {
   listPassedUp,
   dropPassedUp,
   heldGestures,
+  lastJobEnd,
+  lastSetToWork,
+  recordedJobEnds,
+  updateJob,
   handJobToOrchestrator,
   noteHandover,
   startOrchestrator,
@@ -69,6 +73,7 @@ import { type SchedulerHost, startPlanStep } from './actions/plan-step.ts';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
+import { endJob, type JobEndInput } from './job-end.ts';
 import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
@@ -193,6 +198,7 @@ import {
   type FindingInput,
   checkSpawnLink,
   linkSpawned,
+  listAgentFindings,
   listFindings,
   replaceFindings,
   findingsDecidedAfter,
@@ -676,6 +682,9 @@ export class Carnet {
   };
 
   readonly jobs = {
+    update: (session: string, id: number, update: Parameters<typeof updateJob>[3]) =>
+      this.write(() => updateJob(this.ctx, session, id, update)),
+    end: (session: string, input: JobEndInput) => this.write(() => endJob(this, session, input)),
     handToOrchestrator: (session: string, id: number, handover?: Handover) =>
       this.write(() => handJobToOrchestrator(this.ctx, session, id, handover)),
     startOrchestrator: (session: string, input: StartOrchestratorInput) =>
@@ -1394,6 +1403,8 @@ export class Carnet {
   readonly findings = {
     list: (session: string, agent: string, filter?: FindingFilter) =>
       listFindings(this.ctx, session, agent, filter),
+    ofAgent: (agentId: number, filter?: FindingFilter) =>
+      listAgentFindings(this.ctx, agentId, filter),
     // routes: those of the agent as stored, unless it is handing in a new deliverable.
     replace: (
       session: string,
@@ -1463,6 +1474,9 @@ export class Carnet {
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
     held: (session: string) => heldGestures(this.ctx, session),
+    lastJobEnd: (session: string, job: number) => lastJobEnd(this.ctx, session, job),
+    jobEnds: () => recordedJobEnds(this.ctx),
+    lastSetToWork: (agentId: number) => lastSetToWork(this.ctx, agentId),
     compacted: (agent: Agent, compactions: readonly CompactionRecord[]) =>
       this.write(() => {
         for (const compaction of compactions) logCompaction(this.ctx, agent, compaction);

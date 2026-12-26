@@ -157,3 +157,93 @@ export function jobEventText(event: JobEventText): string {
       return `${event.agent} answered: ${event.answer}`;
   }
 }
+
+export interface JobDoneLine {
+  job: number;
+  title: string;
+  summary: string;
+}
+
+export const jobDoneText = (data: JobDoneLine): string => `${named(data)} done · ${data.summary}`;
+
+export interface JobReadyLine {
+  job: number;
+  missing: string[];
+  // The steps as they were finished, so that the same end is told once.
+  key: string;
+}
+
+export function jobReadyText({ job, missing }: JobReadyLine): string {
+  const left = missing.length ? ` Missing: ${missing.join(' ')}` : '';
+  return `every step of job ${job} is finished: declare it with job_done, saying commit: true or false if work is applied.${left}`;
+}
+
+export function jobCommitUnsaid(
+  job: number,
+  { commits, applies }: { commits: readonly string[]; applies: readonly string[] },
+  words?: string,
+): string {
+  const work =
+    commits.length && applies.length
+      ? `, which the plan commits for ${commits.join(', ')} and only applies for ${applies.join(', ')}`
+      : ` (${[...commits, ...applies].join(', ')})`;
+  const quoted = words?.replace(/\s+/g, ' ').trim();
+  const said = quoted ? `; the job's words: "${quoted}"` : '';
+  return `Job ${job} has applied work not committed${work}: call job_done with commit: true or false${said}.`;
+}
+
+export const jobMissingText = (job: number, missing: readonly string[]): string =>
+  [`Job ${job} is not done:`, ...missing.map((point) => `- ${point}`)].join('\n');
+
+export const JOB_MISSING = {
+  notStarted: (step: string) => `Step ${step} has not started.`,
+  blockedStep: (step: string) => `Step ${step} is blocked: it takes a restart or a skip.`,
+  working: (agent: string) => `${agent} is still at work.`,
+  blocked: (agent: string) => `${agent} is blocked.`,
+  waits: (agent: string) => `${agent} waits for an answer.`,
+  questions: (agent: string, count: number) =>
+    `${agent} has ${plural(count, 'unanswered question')}.`,
+  findings: (agent: string, count: number) =>
+    `${plural(count, 'finding')} of ${agent} not triaged.`,
+  verify: (agent: string, findings: readonly number[]) =>
+    `The verify of ${agent} has not passed, held by finding ${findings.join(', ')}: once dealt with, mark it fixed or ignored with review_decide and override.`,
+  notApplied: (agent: string) => `${agent} is not applied.`,
+  apply: (agent: string, state: string) => `The apply of ${agent} is ${state}.`,
+  held: (what: string) => `Waiting on the user to ${what}.`,
+  byHand: (agent: string) =>
+    `${agent} was marked applied by hand, so the server cannot commit it: commit it yourself or call with commit: false.`,
+  dropped: (agent: string) =>
+    `The work of ${agent}, closed, is applied and not committed: commit or unapply it.`,
+};
+
+export function jobSummaryText(input: {
+  summary: string;
+  skipped: readonly string[];
+  uncommitted: readonly string[];
+  declined: readonly string[];
+  unpublished: readonly string[];
+  kept: readonly string[];
+}): string {
+  const { summary, skipped, uncommitted, declined, unpublished, kept } = input;
+  return [
+    summary.replace(/\s+/g, ' ').trim(),
+    ...(skipped.length ? [`skipped: ${skipped.join(', ')}`] : []),
+    ...(uncommitted.length ? [`applied, not committed: ${uncommitted.join(', ')}`] : []),
+    ...(declined.length
+      ? [`commit: false given though the plan delivers a commit: ${declined.join(', ')}`]
+      : []),
+    ...(unpublished.length
+      ? [`push and pull request not done here: ${unpublished.join(', ')}`]
+      : []),
+    ...kept,
+  ].join(' · ');
+}
+
+export const jobEndedAlready = (job: number, summary: string): string =>
+  `Job ${job} is done already · ${summary}`;
+export const jobDoneAnswer = (job: number, summary: string): string =>
+  `Job ${job} is done · ${summary}`;
+export const jobCommittedAnswer = (job: number, agents: readonly string[], summary: string) =>
+  `${jobEndedAlready(job, summary)}\nCommitted now: ${agents.join(', ')}`;
+export const jobNoStepsText = (job: number) =>
+  `Job ${job} has no approved steps: it ends with its agents`;

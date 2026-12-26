@@ -94,6 +94,13 @@ export const JobRenameResultSchema = z.object({
   job: z.object({ id: z.number().int().positive(), title: z.string() }),
 });
 export const JobStopParamsSchema = z.object(jobRef);
+export const JobDoneParamsSchema = z.object({
+  ...jobRef,
+  summary: z.string().optional(),
+  commit: z.boolean().optional(),
+});
+// Refused with what is missing; this is the end as recorded.
+export const JobDoneResultSchema = z.object({ summary: z.string() });
 export const JobStopResultSchema = z.object({
   // The agents whose turn was interrupted: they stay open.
   interrupted: z.array(z.string()),

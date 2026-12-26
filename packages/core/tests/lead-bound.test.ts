@@ -149,6 +149,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
     ['log_event', 'agent', { type: 'note', agent: 'apart' }],
     ['spec_read', 'agent', { ref: 'r', agent: 'apart' }],
     ['job_rename', 'job', { job: other, title: 'x y' }],
+    ['job_done', 'job', { job: other, summary: 'x' }],
   ];
 }
 
@@ -156,9 +157,8 @@ function outside(other: number): [tool: string, param: string, args: object][] {
 const FREE = new Set(
   `task kind from then base_commit cold fork model harness effort level mission why done budget
   deliver repo preset mode text content base status note pass_up reason step commit link next words
-  session section full echo answers all override ref folder index type limit path title focus pick`.split(
-    /\s+/,
-  ),
+  session section full echo answers all override ref folder index type limit path title focus pick
+  summary commit`.split(/\s+/),
 );
 // Acts on a run or a report file: its own test below.
 const APART = new Set(['workflow_run', 'report_path']);

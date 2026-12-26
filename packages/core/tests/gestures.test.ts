@@ -51,6 +51,13 @@ describe('who decides a gesture', () => {
     },
   );
 
+  test('closing a loop’s clean reviewer is covered by the approval, as a send back', () => {
+    expect(result({ act: 'close', loopDone: true })).toBe('run');
+    expect(result({ act: 'close', loopDone: true, setting: CHOSEN })).toBe('human');
+    expect(result({ act: 'close', loopDone: true, job: null })).toBe('human');
+    expect(result({ act: 'launch', loopDone: true })).toBe('human');
+  });
+
   test.each(['apply', 'commit'] as const)('%s needs words or an auto setting', (act) => {
     for (const by of [{ maker: 'orchestrator' }, { maker: 'main', woken: true }] as const) {
       expect(result({ act, ...by })).toBe('human');

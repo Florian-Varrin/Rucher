@@ -1,6 +1,10 @@
 import type { MainContextItem } from '@rucher/carnet';
 import {
+  type JobDoneLine,
+  jobDoneText,
   type JobEndedLine,
+  type JobReadyLine,
+  jobReadyText,
   jobEndedText,
   jobLaunchedText,
   type JobLaunchedLine,
@@ -334,6 +338,8 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'job.step': (data: JobStepLine) => ({ line: jobStepText(data) }),
   'job.ended': (data: JobEndedLine) => ({ line: jobEndedText(data) }),
+  'job.ready': (data: JobReadyLine) => ({ line: jobReadyText(data) }),
+  'job.done': (data: JobDoneLine) => ({ line: jobDoneText(data) }),
   'plan.edited': (data: PlanEditedLine, actor) => ({
     line: `plan edited${by(actor)} · version ${data.version}`,
   }),
@@ -358,7 +364,8 @@ const proposal = (data: ProposalLine) =>
 const WAITS = ' · waits on the human';
 
 /** A result of a job, told once: never dropped for room. */
-export const isJobResult = (kind: string): boolean => kind === 'job.step' || kind === 'job.ended';
+export const isJobResult = (kind: string): boolean =>
+  kind === 'job.step' || kind === 'job.ended' || kind === 'job.done';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
 function lineOf(fragments: readonly Fragment[], waits: string): string {

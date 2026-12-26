@@ -14,6 +14,8 @@ import {
 import type { AgentStep } from './actions/agents.ts';
 import { waitingApply } from './apply-choices.ts';
 import { resolvedConfig } from './config.ts';
+import { commitContents, commitOf, endsLoop, JOB_DONE_TOOL } from './job-end.ts';
+import { findJob } from './jobs.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
@@ -41,6 +43,8 @@ export interface GestureRequest {
   // Nobody made it yet: who is to settle what waits.
   judging?: boolean | undefined;
   owner: Owner;
+  // It closes a loop's reviewer that ended clean.
+  loopDone?: boolean | undefined;
 }
 
 export interface GestureDecision {
@@ -83,7 +87,7 @@ export function decideGesture(request: GestureRequest): GestureDecision {
       ? human(GESTURE_REASONS.needsWords(act))
       : run(GESTURE_REASONS.words);
   }
-  if (COVERED.has(act) && job !== null) {
+  if ((COVERED.has(act) || (act === 'close' && request.loopDone)) && job !== null) {
     return setting.value !== 'auto' && setting.chosen
       ? human(bySetting)
       : run(GESTURE_REASONS.approved);
@@ -197,6 +201,7 @@ function written(
   tool: string,
   args: Record<string, unknown>,
 ): [number, string | null][] {
+  if (tool === JOB_DONE_TOOL) return commitContents(carnet, session, args.job as number);
   const [name] = named(args.name);
   if (name === undefined || !carnet.agents.get(session, name)) return [];
   const numbers = (list: unknown) => new Set((list as { n: number }[]).map(({ n }) => n));
@@ -280,6 +285,10 @@ const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | un
   agent_promote: (args) => ({ act: 'promote', agents: named(args.name) }),
   agent_drop: (args) => ({ act: 'close', agents: named(args.name) }),
   plan_save: (args) => ({ act: 'amend', agents: named(args.name) }),
+  job_done: (args) =>
+    args.commit === true
+      ? { act: 'commit', agents: [], subject: `job ${args.job as number}` }
+      : undefined,
   job_start: (args) => ({
     act: 'launch',
     agents: [],
@@ -333,11 +342,19 @@ export function gateTool(
   const maker = lead?.role === 'orchestrator' ? 'orchestrator' : 'main';
   const words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
+  if (tool.name === JOB_DONE_TOOL && args.job !== undefined) {
+    // What a held one is compared by.
+    args.job = findJob(carnet, session, args.job as number | string);
+    if (args.commit === undefined && commitOf(carnet, session, args.job as number, undefined)) {
+      args.commit = true;
+    }
+  }
   const call = Object.hasOwn(TOOL_GESTURES, tool.name)
     ? TOOL_GESTURES[tool.name]!(args)
     : undefined;
   if (!call) {
-    if (words !== undefined) {
+    // A job_done that does not commit is refused or records an end: its words are not an error.
+    if (words !== undefined && tool.name !== 'job_done') {
       throw new RucherError('INVALID_INPUT', 'words is for a gesture');
     }
     return;
@@ -345,12 +362,14 @@ export function gateTool(
   const { act, agents, subject } = call;
   const subjects = subject === undefined ? agents : [subject];
   const known = agents.flatMap((name) => carnet.agents.get(session, name) ?? []);
-  const job = lead ? lead.job : (known[0]?.job ?? null);
+  const numbered = typeof args.job === 'number' ? args.job : null;
+  const job = lead ? lead.job : (known[0]?.job ?? numbered);
   // A closed one is no subject that can change: a launch may reuse its name.
   const open = known.filter((agent) => agent.status !== 'closed');
   const owner = jobOwner(carnet, session, job);
   const setting = gestureSetting(carnet, act);
-  const decision = decideGesture({ act, maker, job, words, owner, setting, woken });
+  const loopDone = open.length > 0 && open.every((agent) => endsLoop(carnet, agent));
+  const decision = decideGesture({ act, maker, job, words, owner, setting, woken, loopDone });
   if (decision.result === 'run') {
     record(carnet, session, agents, { act, by: maker, words, why: decision.reason });
     return;
@@ -404,18 +423,20 @@ function tellOwner(carnet: Carnet, session: string, held: HeldGesture, text: str
 /** Takes back the held gestures whose subject changed, with a line to whoever asked. */
 export function withdrawOutdated(carnet: Carnet, session: string): void {
   for (const held of heldGestures(carnet, session)) {
-    if (!outdated(carnet, session, held)) continue;
-    const names = held.agents.map((agent) => agent.name);
-    const text = heldWithdrawn(held.act, held.subjects);
-    carnet.events.log(session, {
-      type: 'gesture',
-      agent: names[0],
-      note: text,
-      payload: { act: held.act, held: held.id },
-    });
-    carnet.passedUp.drop(session, `gesture:${held.id}`);
-    tellOwner(carnet, session, held, text);
+    if (outdated(carnet, session, held)) withdrawHeld(carnet, session, held);
   }
+}
+
+export function withdrawHeld(carnet: Carnet, session: string, held: HeldGesture): void {
+  const text = heldWithdrawn(held.act, held.subjects);
+  carnet.events.log(session, {
+    type: 'gesture',
+    agent: held.agents[0]?.name,
+    note: text,
+    payload: { act: held.act, held: held.id },
+  });
+  carnet.passedUp.drop(session, `gesture:${held.id}`);
+  tellOwner(carnet, session, held, text);
 }
 
 /** The user's answer to a held gesture; a yes is handed back to be run. */
@@ -519,6 +540,7 @@ const METHOD_ACTS: Record<string, GestureAct> = {
   'agent.close': 'close',
   'agent.create': 'launch',
   'plan.save': 'amend',
+  'job.done': 'commit',
 };
 
 function repliedAct(item: string, option: string | undefined): GestureAct | undefined {
@@ -561,6 +583,10 @@ export function userGesture(
     agents = agent ? [agent.name] : [];
   }
   if (!act) return;
+  if (method === 'job.done') {
+    const { job, commit } = params as { job: number; commit?: boolean };
+    if (!commitOf(carnet, session, job, commit)) return;
+  }
   const { reason } = decideGesture({
     act,
     maker: 'human',

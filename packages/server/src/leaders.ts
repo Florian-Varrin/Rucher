@@ -7,6 +7,7 @@ import {
   leadStays,
   leadWake,
   moveLead,
+  noteJobReady,
   runsAgents,
   sessionLeaders,
 } from '@rucher/core';
@@ -65,6 +66,7 @@ export class Leaders {
         if (leadStays(lead)) continue;
         if (lead.stopped) moveLead(carnet, lead.id, { to: 'reopen' });
         if (this.busy.has(lead.id)) continue;
+        if (!agents.atWork(lead.id)) noteJobReady(carnet, session, lead.job!);
         if (!lead.harnessRef) {
           if (!agents.runs(lead.id)) void this.launch(lead.id);
         } else if (!agents.atWork(lead.id) && leadWake(carnet, lead)) {

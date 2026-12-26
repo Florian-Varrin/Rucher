@@ -126,8 +126,15 @@ export function listFindings(
   filter: FindingFilter = 'all',
 ): Finding[] {
   const id = agentIdOf(ctx, session, agent);
-  if (id === undefined) return [];
-  const all = findingsOf(ctx, id);
+  return id === undefined ? [] : listAgentFindings(ctx, id, filter);
+}
+
+export function listAgentFindings(
+  ctx: Ctx,
+  agentId: number,
+  filter: FindingFilter = 'all',
+): Finding[] {
+  const all = findingsOf(ctx, agentId);
   if (filter === 'all') return all;
   if (filter === 'undecided') return all.filter((finding) => finding.decision === null);
   return all

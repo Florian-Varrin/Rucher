@@ -318,7 +318,12 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   if (agent.status === 'closed') {
     throw new RucherError('INVALID_STATUS', `${name} is closed: start a new agent instead`);
   }
-  carnet.events.log(session, { type: 'answered', agent: name, note: text });
+  carnet.events.log(session, {
+    type: 'answered',
+    agent: name,
+    note: text,
+    ...(agent.status === 'running' ? {} : { payload: { resumed: true } }),
+  });
   // Read before the write: the loop shows in what the agent waits on.
   const runStep = runStepOf(carnet, agent);
   const looping = runStep?.current === true && runStep.run.status === 'looping';
@@ -593,7 +598,12 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       if (next === 'running' && agent.status !== 'running') {
         refuseOutsideCopy(copyRefusal(carnet, agent));
       }
-      carnet.events.log(session, { type: input.step, agent: name, note });
+      carnet.events.log(session, {
+        type: input.step,
+        agent: name,
+        note,
+        ...(next === 'running' && agent.status !== 'running' ? { payload: { resumed: true } } : {}),
+      });
       const runStep = runStepOf(carnet, agent);
       const out = runStep?.current === true && runStep.run.status === 'looping';
       // A step means the human is handling the agent, so it no longer waits on another one, but

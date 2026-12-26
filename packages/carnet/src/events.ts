@@ -35,6 +35,8 @@ export const EVENT_TYPES = [
   'gesture_held',
   'job_move',
   'job_seen',
+  'job_done',
+  'job_notified',
 ] as const;
 
 const SERVER_EVENT_TYPES = [
@@ -57,6 +59,8 @@ const SERVER_EVENT_TYPES = [
   'gesture_held',
   'job_move',
   'job_seen',
+  'job_done',
+  'job_notified',
 ] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
@@ -241,6 +245,51 @@ export function heldGestures(ctx: Ctx, session: string): CarnetEvent[] {
     const event = toEvent(row);
     return started ? { ...event, payload: { ...(event.payload as object), started: true } } : event;
   });
+}
+
+/** The last time a job was declared done. */
+export function lastJobEnd(ctx: Ctx, session: string, job: number): CarnetEvent | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT * FROM events WHERE session = ? AND type = 'job_done'
+         AND json_extract(payload, '$.job') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(session, job) as EventRow | undefined;
+  return row && toEvent(row);
+}
+
+/**
+ * When the agent was last set to work: its start, or what took it up again. A message added to work
+ * under way is not one.
+ */
+export function lastSetToWork(ctx: Ctx, agentId: number): string | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT max(at) AS at FROM events WHERE agent_id = ?
+         AND (type IN ('started', 'launched', 'promoted') OR json_extract(payload, '$.resumed'))`,
+    )
+    .get(agentId) as { at: string | null };
+  return row.at ?? undefined;
+}
+
+/** Each job that was declared done, and whether its last end was told to the user. */
+export function recordedJobEnds(ctx: Ctx): { session: string; job: number; notified: boolean }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT d.session, json_extract(d.payload, '$.job') AS job, EXISTS (
+         SELECT 1 FROM events n WHERE n.type = 'job_notified' AND n.session = d.session
+           AND json_extract(n.payload, '$.job') = json_extract(d.payload, '$.job') AND n.id > d.id
+       ) AS notified
+       FROM events d WHERE d.id IN (
+         SELECT max(id) FROM events WHERE type = 'job_done'
+         GROUP BY session, json_extract(payload, '$.job'))`,
+    )
+    .all() as unknown as { session: string; job: number; notified: number }[];
+  return rows.map((row) => ({
+    session: row.session,
+    job: Number(row.job),
+    notified: !!row.notified,
+  }));
 }
 
 /** A compaction of an agent's conversation; `uuid` is its boundary's in the harness's transcript. */

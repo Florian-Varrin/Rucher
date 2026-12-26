@@ -294,6 +294,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   ref_list: { params: { name: selfOrAgent } },
   ref_add: { params: { path: free, name: agent }, call: named },
   job_rename: { params: { job, title: free }, call: inJob },
+  job_done: { params: { job, summary: free, commit: free, words: free }, call: inJob },
 };
 
 /**

@@ -131,6 +131,8 @@ import {
   JobRenameParamsSchema,
   JobRenameResultSchema,
   JobStopParamsSchema,
+  JobDoneParamsSchema,
+  JobDoneResultSchema,
   JobStopResultSchema,
   JobStepParamsSchema,
   JobStepResultSchema,
@@ -246,6 +248,7 @@ export const METHODS = {
   'session.hide': finalMethod(SessionRefParamsSchema, sessionResult),
   'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
   'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
+  'job.done': finalMethod(JobDoneParamsSchema, JobDoneResultSchema),
   'job.step': finalMethod(JobStepParamsSchema, JobStepResultSchema),
   'job.resume': finalMethod(JobResumeParamsSchema, JobResumeResultSchema),
 

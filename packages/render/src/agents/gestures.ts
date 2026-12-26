@@ -11,7 +11,7 @@ export const GESTURE_ACTS = [
 ] as const;
 export type GestureAct = (typeof GESTURE_ACTS)[number];
 
-const ACT_WORDS: Record<GestureAct, string> = {
+export const ACT_WORDS: Record<GestureAct, string> = {
   answer: 'answer',
   triage: 'triage',
   send_back: 'send back',

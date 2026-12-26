@@ -5,6 +5,8 @@ export const ORCHESTRATOR_CONTRACT = [
   '- Do not leave the approved steps unless one is blocked or the human tells you to; say why when you do.',
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
   '- Apply and commit need words of the human, said in the discussion you inherited or to you. Without them, pass it up. Give the words you rely on in `words`.',
+  '- A review that ends clean holds its target until you close it with `agent_drop`.',
+  '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
   '- Pass up what you cannot decide: `agent_update` with the agent and `pass_up` (why), your own name for what the steps wait for.',
   '- The server starts the steps and wakes you; between wakes, end your turn. Never wait, poll or call `agent_done`.',
   '- Lines of a `<rucher-wake>` or `<rucher-context>` block are the server’s: act on them, never answer them.',

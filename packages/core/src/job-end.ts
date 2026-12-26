@@ -1,0 +1,414 @@
+import {
+  type Agent,
+  type CarnetEvent,
+  deliverOf,
+  isOpen,
+  isVerify,
+  type JobStep,
+  JOB_TARGET,
+} from '@rucher/carnet';
+import { type ApplyEntry, RucherError } from '@rucher/protocol';
+import {
+  ACT_WORDS,
+  JOB_MISSING,
+  jobCommitUnsaid,
+  jobNoStepsText,
+  type JobReadyLine,
+  jobSummaryText,
+} from '@rucher/render';
+import { reviewTargetDirectory, rm } from '@rucher/system';
+import { waitingApply } from './apply-choices.ts';
+import type { Carnet } from './carnet.ts';
+import { heldGestures, withdrawHeld } from './gestures.ts';
+import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
+
+// What the server knows of a job's end, all read from Carnet. Whether the work is worth calling
+// done is for whoever declares it.
+
+export const JOB_DONE_TOOL = 'job_done';
+
+const SETTLED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
+
+export interface JobEndInput {
+  job: number;
+  summary: string;
+  commit?: boolean | undefined;
+  // The agents this call committed, and what their commit left behind.
+  committed?: readonly string[] | undefined;
+  kept?: readonly string[] | undefined;
+}
+
+export interface JobEnd {
+  summary: string;
+  // This call recorded it.
+  first: boolean;
+  // Closed by this call, with a process to stop.
+  closed: number[];
+}
+
+interface Payload {
+  job: number;
+  // As its declarer wrote it.
+  said: string;
+  summary: string;
+  lastAgent: number;
+}
+
+const agentsOf = (carnet: Carnet, session: string, job: number): Agent[] =>
+  carnet.agents
+    .list(session, { includeClosed: true })
+    .filter((agent) => agent.job === job && agent.role !== 'orchestrator');
+
+const statusOf = (agent: Agent) => agent.pendingStatus ?? agent.status;
+
+const agentOf = (carnet: Carnet, entry: ApplyEntry) =>
+  carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+
+/** The job's applies that are in the checkout and not committed. */
+export function uncommittedApplies(carnet: Carnet, session: string, job: number): ApplyEntry[] {
+  return carnet.applies.ofJob(session, job).filter(({ state }) => state === 'applied');
+}
+
+/** Whether what the job was approved to deliver goes as far as a commit. */
+const planCommits = (agent: Agent) => {
+  const level = deliverOf(agent)?.level;
+  return level === 'commit' || level === 'pr';
+};
+
+// Whether a finding sent back has had no hand-in of its reviewer since.
+const unchecked = (agent: Agent, deliveredAt: string | null) =>
+  deliveredAt === null || deliveredAt >= (agent.doneAt ?? '');
+
+// A verify passes once each finding is fixed, set aside, or was sent back and checked again.
+function verifyFailed(carnet: Carnet, agent: Agent): boolean {
+  return isVerify(agent) && verifyHolding(carnet, agent).length > 0;
+}
+
+/** The findings that keep a verify from passing, by number. */
+function verifyHolding(carnet: Carnet, agent: Agent): number[] {
+  return carnet.findings.ofAgent(agent.id).flatMap(({ n, decision, deliveredAt }) => {
+    if (decision === 'fixed' || decision === 'ignored') return [];
+    return decision !== 'sent' || unchecked(agent, deliveredAt) ? [n] : [];
+  });
+}
+
+// What an open agent still keeps the job waiting for.
+function agentMissing(carnet: Carnet, agent: Agent): string | undefined {
+  const { name, session } = agent;
+  const status = statusOf(agent);
+  if (status === 'running') return JOB_MISSING.working(name);
+  if (status === 'blocked') return JOB_MISSING.blocked(name);
+  if (status === 'answer' || status === 'discussing') return JOB_MISSING.waits(name);
+  const questions = carnet.questions.list(session, name, true).length;
+  if (questions) return JOB_MISSING.questions(name, questions);
+  const findings = carnet.findings.ofAgent(agent.id).filter(isOpen).length;
+  if (findings) return JOB_MISSING.findings(name, findings);
+  const unapplied =
+    status === 'apply' ||
+    (status === 'review' &&
+      !!agent.isolatedSpace &&
+      !carnet.applies
+        .ofAgent(agent.id)
+        .some(({ state }) => state === 'applied' || state === 'committed'));
+  if (unapplied && !agent.nothingToApply && !waitingApply(carnet, agent.id)) {
+    return JOB_MISSING.notApplied(name);
+  }
+  return undefined;
+}
+
+// Whether the agent took up its work after the last hand-in of its loop's target, now at rest.
+function sawLastWork(carnet: Carnet, agent: Agent, target: number | null | undefined): boolean {
+  const worker = target ? carnet.agents.byId(target) : undefined;
+  const since = carnet.events.lastSetToWork(agent.id);
+  if (!worker?.doneAt || !since) return false;
+  const busy = ['running', 'blocked', 'answer', 'discussing'].includes(statusOf(worker));
+  return !busy && worker.doneAt < since;
+}
+
+/** The reviewer of an approved loop that checked the last rework and has nothing left to say. */
+export function endsLoop(carnet: Carnet, agent: Agent): boolean {
+  const { job } = agent;
+  if (job === null || statusOf(agent) !== 'review') return false;
+  const rows = carnet.steps.list(job);
+  const back = rows.find((row) => row.agentId === agent.id && row.step.loop)?.step.loop!.back;
+  if (back === undefined) return false;
+  return (
+    sawLastWork(carnet, agent, rows.find((row) => row.step.id === back)?.agentId) &&
+    !agentMissing(carnet, agent) &&
+    !verifyFailed(carnet, agent) &&
+    !carnet.findings
+      .ofAgent(agent.id)
+      .some((one) => one.decision === 'sent' && unchecked(agent, one.deliveredAt))
+  );
+}
+
+function stepMissing(carnet: Carnet, session: string, job: number): string[] {
+  const agents = new Map(agentsOf(carnet, session, job).map((agent) => [agent.id, agent]));
+  return carnet.steps.views(session, job).flatMap(({ step, state }) => {
+    if (SETTLED.has(state)) return [];
+    if (state === 'blocked') {
+      const row = carnet.steps.list(job).find((one) => one.step.id === step.id)!;
+      const agent = row.agentId === null ? undefined : agents.get(row.agentId);
+      // An open agent says it itself.
+      return agent && agent.status !== 'closed' ? [] : [JOB_MISSING.blockedStep(step.id)];
+    }
+    return state === 'waiting' || state === 'ready' ? [JOB_MISSING.notStarted(step.id)] : [];
+  });
+}
+
+function workMissing(carnet: Carnet, session: string, job: number): string[] {
+  const agents = agentsOf(carnet, session, job);
+  const own = agents.flatMap((agent) => {
+    const open = agent.status === 'closed' ? undefined : agentMissing(carnet, agent);
+    return [
+      ...(open ? [open] : []),
+      ...(verifyFailed(carnet, agent)
+        ? [JOB_MISSING.verify(agent.name, verifyHolding(carnet, agent))]
+        : []),
+    ];
+  });
+  const applies = carnet.applies
+    .ofJob(session, job)
+    .filter((entry) => {
+      const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+      return waitingApply(carnet, agent.id)?.id === entry.id && agent.status !== 'closed';
+    })
+    .map((entry) => JOB_MISSING.apply(entry.agent, entry.state));
+  return [...stepMissing(carnet, session, job), ...own, ...applies];
+}
+
+/** One sentence per thing that keeps the job from being done; none when it can be declared. */
+export function jobMissing(carnet: Carnet, session: string, job: number): string[] {
+  const held = heldGestures(carnet, session)
+    .filter((gesture) => gesture.job === job && gesture.tool !== JOB_DONE_TOOL)
+    .map((gesture) =>
+      JOB_MISSING.held(`${ACT_WORDS[gesture.act]} ${gesture.subjects.join(', ')}`.trim()),
+    );
+  return [...workMissing(carnet, session, job), ...held];
+}
+
+interface Uncommitted {
+  agent: Agent;
+  // Marked applied with no apply of the server: nothing it can commit.
+  byHand: boolean;
+}
+
+/** The job's work that is in the checkout and not committed. */
+function uncommittedWork(carnet: Carnet, session: string, job: number): Uncommitted[] {
+  const applied = uncommittedApplies(carnet, session, job).map((entry) => ({
+    agent: agentOf(carnet, entry),
+    byHand: false,
+  }));
+  const byHand = agentsOf(carnet, session, job)
+    .filter(
+      (agent) =>
+        agent.status !== 'closed' &&
+        statusOf(agent) === 'test' &&
+        !carnet.applies
+          .ofAgent(agent.id)
+          .some(({ state }) => state === 'applied' || state === 'committed'),
+    )
+    .map((agent) => ({ agent, byHand: true }));
+  return [...applied, ...byHand];
+}
+
+const namesOf = (work: readonly Uncommitted[]) => [...new Set(work.map(({ agent }) => agent.name))];
+
+/** The agents whose work is not committed, by whether the plan approved a commit. */
+function uncommitted(carnet: Carnet, session: string, job: number) {
+  const work = uncommittedWork(carnet, session, job);
+  return {
+    commits: namesOf(work.filter(({ agent }) => planCommits(agent))),
+    applies: namesOf(work.filter(({ agent }) => !planCommits(agent))),
+  };
+}
+
+/** Whether the job's end commits: as said, else as planned; undefined while neither tells. */
+export function commitOf(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  asked: boolean | undefined,
+): boolean | undefined {
+  if (asked !== undefined || jobEnded(carnet, session, job)) return asked;
+  const { commits, applies } = uncommitted(carnet, session, job);
+  return commits.length && !applies.length ? true : undefined;
+}
+
+/** The refusal of an end that leaves it open whether applied work is committed. */
+export function commitUnsaid(carnet: Carnet, session: string, job: number): string | undefined {
+  const work = uncommitted(carnet, session, job);
+  if (!work.commits.length && !work.applies.length) return undefined;
+  const { handover } = carnet.jobs.require(session, job);
+  return jobCommitUnsaid(job, work, handover?.words);
+}
+
+/** The uncommitted work a commit cannot reach. */
+export function commitMissing(carnet: Carnet, session: string, job: number): string[] {
+  const missing = uncommittedWork(carnet, session, job).flatMap(({ agent, byHand }) => {
+    if (byHand) return [JOB_MISSING.byHand(agent.name)];
+    return agent.status === 'closed' ? [JOB_MISSING.dropped(agent.name)] : [];
+  });
+  return [...new Set(missing)];
+}
+
+/** Whether a commit of the job's end still has something to do. */
+export const commitDue = (carnet: Carnet, session: string, job: number) =>
+  uncommittedWork(carnet, session, job).length > 0;
+
+/** What a commit of the job would take, to tell whether that changed. */
+export const commitContents = (
+  carnet: Carnet,
+  session: string,
+  job: number,
+): [number, string | null][] =>
+  uncommittedApplies(carnet, session, job).map((entry) => [
+    entry.id,
+    agentOf(carnet, entry).doneAt,
+  ]);
+
+/** The job's end as declared, unless work was taken up again since. */
+export function jobEnded(
+  carnet: Carnet,
+  session: string,
+  job: number,
+): { said: string; summary: string } | undefined {
+  const event: CarnetEvent | undefined = carnet.events.lastJobEnd(session, job);
+  if (!event) return undefined;
+  const { said, summary, lastAgent } = event.payload as Payload;
+  const again =
+    carnet.steps.list(job).some(({ status }) => !SETTLED.has(status)) ||
+    agentsOf(carnet, session, job).some(
+      (agent) =>
+        agent.id > lastAgent || (agent.status !== 'closed' && statusOf(agent) === 'running'),
+    );
+  return again
+    ? undefined
+    : { said, summary: carnet.jobs.require(session, job).summary ?? summary };
+}
+
+/** The summary as declared, with what the server knows of the work. */
+function fullSummary(carnet: Carnet, session: string, said: string, input: JobEndInput): string {
+  const { job, commit, kept = [] } = input;
+  const work = uncommittedWork(carnet, session, job);
+  const declined = commit === false ? work.filter(({ agent }) => planCommits(agent)) : [];
+  const ids = new Set(declined.map(({ agent }) => agent.id));
+  return jobSummaryText({
+    summary: said,
+    skipped: carnet.steps
+      .list(job)
+      .flatMap(({ status, step }) => (status === 'skipped' ? [step.id] : [])),
+    uncommitted: namesOf(work.filter(({ agent }) => !ids.has(agent.id))),
+    declined: namesOf(declined),
+    unpublished: agentsOf(carnet, session, job)
+      .filter((agent) => deliverOf(agent)?.level === 'pr')
+      .map(({ name }) => name),
+    kept,
+  });
+}
+
+/** A job a plan or `job_start` gave steps; another one ends with its agents. */
+export function requireSteps(carnet: Carnet, session: string, job: number): JobStep[] {
+  carnet.jobs.require(session, job);
+  if (carnet.steps.frozen(job).length === 0) {
+    throw new RucherError('INVALID_INPUT', jobNoStepsText(job));
+  }
+  return carnet.steps.list(job);
+}
+
+/**
+ * Records the end of a job: its orchestrator and the agents whose report was all they had to give
+ * are closed. A second call records nothing and answers the first.
+ */
+export function endJob(carnet: Carnet, session: string, input: JobEndInput): JobEnd {
+  const { job, summary } = input;
+  const known = jobEnded(carnet, session, job);
+  if (known) {
+    let told = known.summary;
+    // A commit made after the end makes what it said of the work false.
+    if (input.committed?.length) {
+      told = fullSummary(carnet, session, known.said, input);
+      carnet.jobs.update(session, job, { summary: told });
+    }
+    return { summary: told, first: false, closed: [] };
+  }
+  requireSteps(carnet, session, job);
+  const agents = agentsOf(carnet, session, job);
+  const open = agents.filter((agent) => agent.status !== 'closed');
+  const full = fullSummary(carnet, session, summary, input);
+  const lead = jobLeader(carnet, session, job);
+  const closed: number[] = [];
+  // Applied work waits for the user's test and commit: it stays open.
+  for (const agent of open) {
+    if (statusOf(agent) === 'test') continue;
+    carnet.agents.drop(session, agent.name, 'job done');
+    closed.push(agent.id);
+  }
+  // Before the lead's lines are dropped, which the withdrawal adds to.
+  for (const held of heldGestures(carnet, session)) {
+    if (held.job === job && held.tool === JOB_DONE_TOOL && !held.started) {
+      withdrawHeld(carnet, session, held);
+    }
+  }
+  if (lead && lead.status !== 'closed') {
+    // What it read is dealt with, and what it has not read is about a job that is over.
+    leadDealtWith(carnet, lead);
+    for (const item of carnet.mainContext.pending(session)) {
+      if (ledJob(carnet, session, item) === job) carnet.mainContext.drop(session, item.id);
+    }
+    carnet.agents.drop(session, lead.name, 'job done');
+    closed.push(lead.id);
+  }
+  const { title } = carnet.jobs.require(session, job);
+  carnet.jobs.update(session, job, { summary: full });
+  carnet.events.log(session, {
+    type: 'job_done',
+    note: full,
+    payload: {
+      job,
+      said: summary,
+      summary: full,
+      lastAgent: Math.max(0, ...agents.map(({ id }) => id)),
+    } satisfies Payload,
+  });
+  carnet.mainContext.enqueue(session, { kind: 'job.done', data: { job, title, summary: full } });
+  return { summary: full, first: true, closed };
+}
+
+/** Removes the patches written for the reviews of the whole job, which no one reads any more. */
+export function dropJobPatches(carnet: Carnet, session: string, job: number): void {
+  const { workspace } = carnet;
+  if (!workspace) return;
+  for (const agent of agentsOf(carnet, session, job)) {
+    if (agent.status !== 'closed' || agent.target !== JOB_TARGET) continue;
+    rm(reviewTargetDirectory(workspace, agent.id), { recursive: true, force: true });
+  }
+}
+
+/** Tells the orchestrator once that every step of its job is finished. */
+export function noteJobReady(carnet: Carnet, session: string, job: number): void {
+  const rows = carnet.steps.list(job);
+  if (carnet.steps.frozen(job).length === 0 || workMissing(carnet, session, job).length) return;
+  if (jobEnded(carnet, session, job)) return;
+  // A rework hands in again: each finish is told once.
+  const key = JSON.stringify(
+    rows.map(({ step, agentId, round }) => [
+      step.id,
+      agentId,
+      round,
+      agentId === null ? null : carnet.agents.byId(agentId)?.doneAt,
+    ]),
+  );
+  const told = carnet.mainContext
+    .list(session, { kinds: ['job.ready'] })
+    .find((item) => (item.data as JobReadyLine).job === job);
+  if (told && (told.data as JobReadyLine).key === key) return;
+  const commit = commitOf(carnet, session, job, undefined);
+  const unsaid = commit === undefined ? commitUnsaid(carnet, session, job) : undefined;
+  const missing = [
+    ...jobMissing(carnet, session, job),
+    ...(commit ? commitMissing(carnet, session, job) : []),
+    ...(unsaid ? [unsaid] : []),
+  ];
+  carnet.mainContext.enqueue(session, { kind: 'job.ready', data: { job, key, missing } });
+}

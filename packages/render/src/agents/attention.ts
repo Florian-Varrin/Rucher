@@ -16,3 +16,8 @@ const TITLES: Record<AttentionReason, string> = {
 export function attentionNotice(reason: AttentionReason, subject: string): AttentionNotice {
   return { title: TITLES[reason], body: subject };
 }
+
+export const jobDoneNotice = (job: number, title: string): AttentionNotice => ({
+  title: 'Job done',
+  body: `job ${job} "${title}"`,
+});

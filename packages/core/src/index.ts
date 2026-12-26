@@ -44,6 +44,13 @@ export { applyChoices } from './apply-choices.ts';
 export { REVIEW_TARGETS } from './domains.ts';
 export type { PreparedTarget } from './review-target.ts';
 export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
+export {
+  jobCommittedAnswer,
+  jobDoneAnswer,
+  jobDoneNotice,
+  jobEndedAlready,
+  jobMissingText,
+} from '@rucher/render';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
@@ -294,6 +301,7 @@ export {
   type AgentLiveResources,
   type AgentRuntime,
   type ActionNote,
+  type JobDoneRequest,
   type PendingAnswer,
   type AgentStart,
   applyEffects,
@@ -545,3 +553,16 @@ export {
   type Maker,
 } from './gestures.ts';
 export { type ToolNoting, toolNoting } from './tool-noting.ts';
+export {
+  commitDue,
+  commitMissing,
+  commitOf,
+  commitUnsaid,
+  dropJobPatches,
+  type JobEnd,
+  jobEnded,
+  jobMissing,
+  noteJobReady,
+  requireSteps,
+  uncommittedApplies,
+} from './job-end.ts';
