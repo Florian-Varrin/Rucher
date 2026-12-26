@@ -10,6 +10,7 @@ export class SessionWakes {
   private readonly waiting = new Map<string, Waiting>();
   // By session then agent: ends whose agent was at work again when the wake was due.
   private readonly deferred = new Map<string, Map<number, number[]>>();
+  private stopping = false;
 
   constructor(
     private readonly delayMs: number,
@@ -18,6 +19,7 @@ export class SessionWakes {
 
   // Ends arriving while the first one waits go with it.
   add(session: string, line: number): void {
+    if (this.stopping) return;
     const known = this.waiting.get(session);
     if (known) {
       known.lines.add(line);
@@ -54,6 +56,13 @@ export class SessionWakes {
   settle(session: string): void {
     clearTimeout(this.waiting.get(session)?.timer);
     this.waiting.delete(session);
+  }
+
+  /** Nothing is woken from now on. */
+  stop(): void {
+    this.stopping = true;
+    for (const session of this.waiting.keys()) this.settle(session);
+    this.deferred.clear();
   }
 
   forget(session: string): void {

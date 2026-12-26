@@ -27,7 +27,7 @@ import {
   type PassOn,
   replyLineView,
   type MainContextDelivery,
-  type MainContextVia,
+  type SessionVia,
   type QueuedMessage as QueuedRow,
   prepareServerNew,
   prepareServerResume,
@@ -45,6 +45,7 @@ import {
   wakeLabel,
   agentFence,
   type Agent,
+  sessionLeaders,
 } from '@rucher/core';
 import {
   type Effort,
@@ -96,6 +97,7 @@ import {
   type SuggestionState,
 } from './runner-events.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
+import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
@@ -247,6 +249,7 @@ export class Runners {
   // Outlives the runner; `tokens` is null when the transcript had none.
   private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
   private readonly wakes: SessionWakes;
+  private readonly leaders: Leaders;
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -269,14 +272,22 @@ export class Runners {
     this.queue = new SessionQueue(options.emit, (session, id) =>
       this.numbering.forget(conversationKey(session), id),
     );
-    this.wakes = new SessionWakes(
-      options.wakeDelayMs ?? WAKE_DELAY_MS,
-      (session) => void this.wakeForEnds(session),
-    );
+    this.wakes = new SessionWakes(options.wakeDelayMs ?? WAKE_DELAY_MS, (key) => {
+      const lead = Leaders.keyed(key);
+      if (lead === undefined) void this.wakeForEnds(key);
+      else this.leaders.wake(lead);
+    });
     this.agents = new AgentRunners({
       ...options,
       ended: (agent, line) => this.agentEnded(agent, line),
-      stopped: (session, agent) => this.wakes.stopped(session, agent),
+      stopped: (session, agent) => {
+        this.wakes.stopped(session, agent);
+        // Not from within the stop: what was to be read goes once its runner is gone.
+        setImmediate(() => this.lead(session));
+      },
+      leadTurnEnded: (carnet, agent) => this.leaders.turnEnded(carnet, agent),
+      leadFailed: (agent) => this.leaders.failed(agent),
+      leadLaunch: (id) => this.leaders.launch(id),
       outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
@@ -295,13 +306,40 @@ export class Runners {
         }
       },
     });
+    this.leaders = new Leaders({
+      store: options.store,
+      agents: this.agents,
+      wakes: this.wakes,
+      isOpen: (session) => this.isOpen(session),
+      changed: options.changed,
+      log: options.log,
+    });
+  }
+
+  /** Starts or wakes the orchestrators of a session that have something to read. */
+  lead(session: string): void {
+    if (this.stopping) return;
+    try {
+      this.leaders.run(session);
+    } catch (error) {
+      this.options.log(`session ${session} orchestrators not run: ${(error as Error).message}`);
+    }
   }
 
   // Who an agent's end wakes is chosen here: its session, when it is open.
   private agentEnded(agent: Agent, line: number): void {
     if (!this.isOpen(agent.session)) return;
+    const carnet = this.options.store.forSession(agent.session);
+    // Its job's orchestrator reads that end, not the session.
+    if (
+      agent.job !== null &&
+      carnet.jobs.require(agent.session, agent.job).owner === 'orchestrator'
+    ) {
+      this.lead(agent.session);
+      return;
+    }
     // A step of an approved plan is told with the next turn: nothing here wakes the model.
-    if (this.options.store.forSession(agent.session).steps.planned(agent.id)) return;
+    if (carnet.steps.planned(agent.id)) return;
     this.wakes.add(agent.session, line);
   }
 
@@ -413,7 +451,7 @@ export class Runners {
     wake: (agent, message) => this.agents.wake(agent, message),
     restart: (agent, message) => this.agents.restart(agent, message),
     close: (agent) => this.agents.close(agent),
-    interrupt: (agent) => this.agents.interrupt(agent),
+    interrupt: (agent, options) => this.agents.interrupt(agent, options),
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
     blocked: (agent, blocked) => this.agents.blocked(agent, blocked),
@@ -454,6 +492,8 @@ export class Runners {
   /** From now on nothing opens or starts for an agent. */
   shuttingDown(): void {
     this.stopping = true;
+    this.wakes.stop();
+    this.leaders.stop();
     this.agents.shuttingDown();
   }
 
@@ -463,6 +503,7 @@ export class Runners {
     handedIn: (agent) => this.agents.handedIn(agent),
     waiting: () => this.agents.queuedIds,
     pause: (agent, cause, emergency) => this.agents.pause(agent, cause, emergency),
+    exempt: (agent) => this.agents.exempt(agent),
   };
 
   isQueued(agent: number): boolean {
@@ -534,7 +575,7 @@ export class Runners {
    * The main's queued context, marked delivered, for a route that reaches it anyway: never a
    * message of its own, which would make it answer.
    */
-  mainContext(session: string, via: MainContextVia): string | undefined {
+  mainContext(session: string, via: SessionVia): string | undefined {
     const delivery = this.takeContext(session, via);
     if (delivery) {
       this.tellContext(session, delivery);
@@ -587,7 +628,7 @@ export class Runners {
     receipt?.();
   }
 
-  private takeContext(session: string, via: MainContextVia): MainContextDelivery | undefined {
+  private takeContext(session: string, via: SessionVia): MainContextDelivery | undefined {
     try {
       this.options.settle(session);
       return takeMainContext(this.options.store.forSession(session), session, via);
@@ -1596,7 +1637,13 @@ export class Runners {
       case 'agent':
         return this.agents.interrupt(carnet.agents.require(session.id, target.name).id);
       case 'all': {
-        let interrupted = this.live.has(session.id) && (await this.interruptMain(session));
+        // Orchestrators first, at rest too: the end of a turn cut here must wake none.
+        let interrupted = false;
+        for (const lead of sessionLeaders(carnet, session.id)) {
+          interrupted = (await this.agents.interrupt(lead.id)) || interrupted;
+        }
+        interrupted =
+          (this.live.has(session.id) && (await this.interruptMain(session))) || interrupted;
         for (const id of this.agents.working(session.id)) {
           interrupted = (await this.agents.interrupt(id)) || interrupted;
         }
@@ -1835,8 +1882,14 @@ export class Runners {
     carnet.jobs.require(session.id, job);
     // Before the turns are cut: their end must start nothing.
     if (carnet.steps.frozen(job).length) carnet.steps.hold(session.id, job, true);
-    const own = carnet.agents.list(session.id).filter((agent) => agent.job === job);
-    const waiting = own.filter((agent) => agent.status === 'running' && agent.deferred);
+    // The orchestrator first, at rest too: the end of a turn cut here must not wake it.
+    const own = carnet.agents
+      .list(session.id)
+      .filter((agent) => agent.job === job)
+      .toSorted((a, b) => Number(b.role === 'orchestrator') - Number(a.role === 'orchestrator'));
+    const waiting = own.filter(
+      (agent) => agent.status === 'running' && agent.deferred && agent.role !== 'orchestrator',
+    );
     const interrupted: string[] = [];
     const goesOn: string[] = [];
     for (const agent of own) {

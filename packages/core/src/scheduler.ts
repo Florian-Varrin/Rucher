@@ -220,7 +220,7 @@ export function setStepAside(
   const holds = jobSchedule(carnet, session, job)!.blocked.find((one) => one.step === step)?.holds;
   carnet.mainContext.enqueue(session, {
     kind: 'step.blocked',
-    data: { step, reason, holds: holds ?? [] },
+    data: { job, step, reason, holds: holds ?? [] },
   });
 }
 

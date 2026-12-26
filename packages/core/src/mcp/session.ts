@@ -2,6 +2,7 @@ import { RucherError } from '@rucher/protocol';
 import { type Agent, sanitizeNote } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { DEFAULT_INTERFACE, type Interface, interfaceById } from '../harnesses/registry.ts';
+import { bindLead } from './lead.ts';
 import type { ToolDefinition } from './tools.ts';
 
 const FULL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,6 +65,7 @@ export function createSessionResolver({
       }
       return;
     }
+    if (bound.role === 'orchestrator') return bindLead(carnet, bound, tool, args);
     if (tool.caller === 'main') {
       throw new RucherError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
     }

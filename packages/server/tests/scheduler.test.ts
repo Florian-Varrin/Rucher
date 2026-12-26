@@ -61,9 +61,11 @@ async function boot(global?: object) {
     );
   const named = () =>
     db((open) =>
-      (open.prepare('SELECT name FROM agents ORDER BY id').all() as { name: string }[]).map(
-        (row) => row.name,
-      ),
+      (
+        open.prepare("SELECT name FROM agents WHERE role = 'agent' ORDER BY id").all() as {
+          name: string;
+        }[]
+      ).map((row) => row.name),
     );
   const job = () =>
     db((open) => Number((open.prepare('SELECT job FROM job_steps').get() as { job: number }).job));
@@ -257,7 +259,15 @@ test('two loops run at once in one job, each with its rounds', async () => {
   await s.say('what now');
   const main = s.host.harness.runners.find((runner) => !runner.opts.agent);
   const read = (main?.sent ?? []).map((input) => input.text).join('\n');
-  expect(read).toContain('agent alpha step s1 started');
+  // They are the orchestrator's to read, not the session's.
+  expect(read).not.toContain('step s1 started');
+  const lead = () =>
+    s.host.harness.runners
+      .flatMap((runner) => runner.sent)
+      .filter((input) => input.text.startsWith('<rucher-wake job='))
+      .map((input) => input.text)
+      .join('\n');
+  await expect.poll(lead, { timeout: 8_000 }).toContain('agent alpha step s1 started');
   expect(read).not.toMatch(/<rucher-wake ends="[^"]*(alpha|bravo|charlie|delta|echo)/);
 }, 30_000);
 

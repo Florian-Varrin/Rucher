@@ -20,6 +20,7 @@ export * from './status/symbols.ts';
 export * from './agents/plan-steps.ts';
 export * from './agents/brief-writing.ts';
 export * from './agents/wake.ts';
+export * from './agents/orchestrator.ts';
 export * from './agents/pending.ts';
 export * from './agents/reply.ts';
 export * from './main-context.ts';

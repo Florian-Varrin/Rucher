@@ -3,8 +3,8 @@ import { type Ctx, nowIso } from './context.ts';
 import { checkAgentInSession } from './agents.ts';
 
 // How a delivery reached the main: ahead of the human's message, with a tool result, or after a
-// compaction.
-export const MAIN_CONTEXT_VIA = ['message', 'tool', 'compaction'] as const;
+// compaction. `lead`: the job's orchestrator read it in its place.
+export const MAIN_CONTEXT_VIA = ['message', 'tool', 'compaction', 'lead'] as const;
 export type MainContextVia = (typeof MAIN_CONTEXT_VIA)[number];
 
 // Raw data only: the line is rendered from kind and data, so Carnet holds no wording.

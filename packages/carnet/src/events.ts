@@ -30,6 +30,8 @@ export const EVENT_TYPES = [
   'job_held',
   'job_resumed',
   'unapplied',
+  'lead_turn',
+  'claimed',
 ] as const;
 
 const SERVER_EVENT_TYPES = [
@@ -47,6 +49,8 @@ const SERVER_EVENT_TYPES = [
   'job_held',
   'job_resumed',
   'unapplied',
+  'lead_turn',
+  'claimed',
 ] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
@@ -195,7 +199,7 @@ export function readEvents(
 ): CarnetEvent[] {
   const filters = [
     // Frequent, and they would push out what a short read is for.
-    "AND type NOT IN ('session.active', 'compacted', 'context_warned', 'launched')",
+    "AND type NOT IN ('session.active', 'compacted', 'context_warned', 'launched', 'lead_turn')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'

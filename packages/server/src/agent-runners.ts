@@ -12,6 +12,8 @@ import {
   type Discussion,
   endedContext,
   failedContext,
+  leadStays,
+  moveLead,
   pausedContext,
   prepareAgentStart,
   refuseOutsideCopy,
@@ -124,6 +126,12 @@ interface AgentLive extends CompactionState, ProgressState {
   closing?: Promise<void>;
   // A new conversation that has received nothing: there is none to resume.
   unsent: boolean;
+  // Its last turn was interrupted.
+  interrupted?: boolean;
+  // Whoever leads its job stopped it, so it is not told.
+  untold?: boolean | undefined;
+  // A job's orchestrator: it rests between turns.
+  lead: boolean;
   // How it started, what its process said of a failure, and whether a turn of it ended.
   how: How;
   failure?: string | undefined;
@@ -205,6 +213,10 @@ interface SendOptions {
   silent?: boolean;
   // Read after something else; worked out when it is sent if absent.
   waits?: boolean | undefined;
+  // Once the agent has read it.
+  onRead?: (() => void) | undefined;
+  // Sent by the server by itself, no person behind it.
+  automatic?: boolean;
 }
 
 export interface AgentRunnersOptions {
@@ -236,6 +248,10 @@ export interface AgentRunnersOptions {
   ended: (agent: Agent, line: number) => void;
   // Its runner is gone.
   stopped: (session: string, agent: number) => void;
+  // An orchestrator's turn ended well, or failed.
+  leadTurnEnded: (carnet: Carnet, agent: Agent) => void;
+  leadFailed: (agent: Agent) => void;
+  leadLaunch: (id: number) => Promise<void>;
 }
 
 type How = 'fork' | 'cold' | 'resume';
@@ -295,6 +311,8 @@ export function stopRunningAgents(
       const after = carnet.agents.turnEnded(agent.id);
       if (after) ended.push(after);
     } else if (agent.status !== 'running' || (keepWaiting && agent.waitingForRoomSince)) continue;
+    // Stopped for a person to lift: a close of the session does not change why.
+    else if (agent.role === 'orchestrator' && leadStays(agent)) continue;
     else {
       const { stopped, deferred } = agent;
       if (cause === SESSION_CLOSED_CAUSE && stopped?.kind === 'down' && stopped.cause !== cause) {
@@ -303,7 +321,8 @@ export function stopRunningAgents(
         else carnet.agents.recause(agent.id, cause);
       }
       if (deferred && !keepDeferred) carnet.agents.setDeferred(agent.id, false);
-      carnet.agents.markStopped(agent.id, { kind: 'down', cause });
+      if (agent.role === 'orchestrator') moveLead(carnet, agent.id, { to: 'close', cause });
+      else carnet.agents.markStopped(agent.id, { kind: 'down', cause });
       continue;
     }
     if (agent.deferred && !keepDeferred) carnet.agents.setDeferred(agent.id, false);
@@ -560,7 +579,9 @@ export class AgentRunners {
 
   private markDown(carnet: Carnet, id: number, cause: string): void {
     if (this.live.has(id) || this.deferred.has(id) || this.queued.has(id)) return;
-    carnet.agents.markStopped(id, { kind: 'down', cause });
+    if (carnet.agents.byId(id)?.role === 'orchestrator') {
+      moveLead(carnet, id, { to: 'close', cause });
+    } else carnet.agents.markStopped(id, { kind: 'down', cause });
   }
 
   /** Whether something runs it, or is about to. */
@@ -605,6 +626,15 @@ export class AgentRunners {
     };
     const refused = check();
     if (refused !== undefined) return { reason: refused };
+    // Nothing to tell it: it is woken with what it missed.
+    const { carnet, agent } = this.locate(id);
+    if (agent.role === 'orchestrator') {
+      // As for any resume, its session opens.
+      this.options.openMain(carnet.sessions.require(agent.session));
+      moveLead(carnet, id, { to: 'resume' });
+      this.options.changed();
+      return {};
+    }
     if (force) return this.force(id, cut());
     const held = this.queued.get(id);
     if (held) {
@@ -793,7 +823,7 @@ export class AgentRunners {
           const main = carnet.sessions.require(agent.session);
           await this.start(carnet, agent, main, 'resume', messages);
         } else {
-          await this.begin(carnet, agent, messages);
+          await this.place(carnet, agent, messages);
         }
         reached = true;
       } catch (error) {
@@ -892,11 +922,18 @@ export class AgentRunners {
   }
 
   launch(id: number): Promise<void> {
+    // An orchestrator starts through its own limit.
+    if (this.locate(id).agent.role === 'orchestrator') return this.options.leadLaunch(id);
+    return this.begin(id);
+  }
+
+  /** Starts it now, on a conversation of its own. */
+  begin(id: number): Promise<void> {
     return this.guarded(id, 'did not start', async () => {
       const { carnet, agent } = this.locate(id);
       if (agent.status === 'closed' || this.live.has(id)) return;
       if (this.deferred.has(id) || this.queued.has(id)) return;
-      await this.begin(carnet, agent, []);
+      await this.place(carnet, agent, []);
     });
   }
 
@@ -910,7 +947,7 @@ export class AgentRunners {
   }
 
   // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
-  private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
+  private async place(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
     this.refuseClosing(carnet, agent);
     refuseOutsideCopy(copyRefusal(carnet, agent));
     const main = carnet.sessions.require(agent.session);
@@ -928,6 +965,7 @@ export class AgentRunners {
 
   // May this start? Asked right before its process is made.
   private admits(agent: Agent): boolean {
+    if (agent.role === 'orchestrator') return true;
     return this.admitted.delete(agent.id) || this.options.room.fits(agent.level);
   }
 
@@ -938,8 +976,10 @@ export class AgentRunners {
       if (agent.status !== 'running' || !agent.deferred) continue;
       // The start that opened the session lists its runner first.
       queueMicrotask(() => {
+        // An orchestrator never waits for room.
+        if (agent.role === 'orchestrator') void this.launch(agent.id);
         // One already asked to resume keeps its own place.
-        if (!this.queued.has(agent.id)) {
+        else if (!this.queued.has(agent.id)) {
           this.options.room.request(this.deferredTicket(carnet, agent.id));
         }
       });
@@ -986,7 +1026,9 @@ export class AgentRunners {
         const { carnet, agent } = this.locate(id);
         if (agent.status === 'closed') return;
         try {
-          await this.begin(carnet, agent, waiting.messages);
+          // Through its own limit, unless a message waits for its start.
+          if (agent.role === 'orchestrator' && waiting.messages.length === 0) await this.launch(id);
+          else await this.place(carnet, agent, waiting.messages);
         } catch (error) {
           this.options.outbox.stopped({ session, agent: agent.name });
           throw error;
@@ -1018,6 +1060,9 @@ export class AgentRunners {
       );
     }
     if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
+    if (agent.role === 'orchestrator' && !moveLead(carnet, agent.id, { to: 'reopen' })) {
+      throw new RucherError('INVALID_STATUS', `${agent.name} is stopped`);
+    }
     // Opening the main resumes its conversation.
     refuseOutsideCopy(copyRefusal(carnet, agent));
     this.options.openMain(main);
@@ -1072,6 +1117,7 @@ export class AgentRunners {
       unsent: sessionId !== undefined,
       goesOn: false,
       compactions: 0,
+      lead: agent.role === 'orchestrator',
       how,
       booted: settleable(),
       startedAt: Date.now(),
@@ -1158,7 +1204,8 @@ export class AgentRunners {
     const live = this.live.get(agent.id);
     if (live && !live.closing) return live.activity !== 'idle' || live.briefing !== undefined;
     // Held for room, it is read once its agent starts.
-    return !agent.harnessRef || !this.options.room.fits(agent.level);
+    if (!agent.harnessRef) return true;
+    return agent.role !== 'orchestrator' && !this.options.room.fits(agent.level);
   }
 
   // A message with an id is followed until the agent reads it.
@@ -1167,7 +1214,7 @@ export class AgentRunners {
     input: RunnerInput,
     thread: number | undefined,
     send: () => Promise<void>,
-    { silent = false, waits, onRead }: SendOptions & { onRead?: (() => void) | undefined } = {},
+    { silent = false, waits, onRead }: SendOptions = {},
   ): Promise<void> {
     if (input.id === undefined) return send();
     const conversation = { session: agent.session, agent: agent.name };
@@ -1201,6 +1248,11 @@ export class AgentRunners {
       await (live.pausing ?? live.closing);
     }
     const { carnet, agent } = this.locate(id);
+    if (agent.role === 'orchestrator') {
+      // What the server sends never lifts a stop only a person lifts.
+      if (!options.automatic) moveLead(carnet, id, { to: 'resume' });
+      else if (leadStays(agent)) return;
+    }
     const conversation = { session: agent.session, agent: agent.name };
     // What the agent has not read of its plan goes ahead of the message, once. A command must
     // stay at the head of its own.
@@ -1209,7 +1261,13 @@ export class AgentRunners {
         ? undefined
         : carnet.plans.update(agent);
     const sent = update ? { ...input, text: `${update.text}\n\n${input.text}` } : input;
-    const read = update && (() => this.planRead(carnet, agent, update.version));
+    const read =
+      update || options.onRead
+        ? () => {
+            if (update) this.planRead(carnet, agent, update.version);
+            options.onRead?.();
+          }
+        : undefined;
     if (input.id === undefined) {
       await this.forward(id, sent);
       read?.();
@@ -1349,7 +1407,7 @@ export class AgentRunners {
     }
     this.refuseClosing(carnet, agent);
     if (!agent.harnessRef) {
-      await this.begin(carnet, agent, [input]);
+      await this.place(carnet, agent, [input]);
       return;
     }
     if (!this.admits(agent)) return this.hold(agent, { messages: [input] });
@@ -1570,6 +1628,17 @@ export class AgentRunners {
     await this.stop(id);
   }
 
+  hasProcess(id: number): boolean {
+    const live = this.live.get(id);
+    return live !== undefined && !live.closing;
+  }
+
+  /** Resolves once its process is up, gone or too long to come up. */
+  async booted(id: number): Promise<void> {
+    const live = this.live.get(id);
+    if (live) await booting(live);
+  }
+
   inTurn(id: number): boolean {
     const live = this.live.get(id);
     return live !== undefined && !live.closing && live.activity !== 'idle';
@@ -1581,9 +1650,23 @@ export class AgentRunners {
     return this.options.outbox.waits({ session: agent.session, agent: agent.name });
   }
 
-  async interrupt(id: number): Promise<boolean> {
+  // Stopping an orchestrator holds it until a person lets it go on.
+  private async stopLead(id: number): Promise<boolean> {
+    const { carnet } = this.locate(id);
+    if (!moveLead(carnet, id, { to: 'stop' })) return false;
+    this.deferred.delete(id);
+    carnet.agents.setDeferred(id, false);
+    await this.stop(id);
+    this.options.changed();
+    return true;
+  }
+
+  async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
+    if (this.exempt(id)) return this.stopLead(id);
     if (!this.inTurn(id)) return false;
-    await this.live.get(id)!.runner.interrupt();
+    const live = this.live.get(id)!;
+    live.untold = options.untold;
+    await live.runner.interrupt();
     return true;
   }
 
@@ -1605,11 +1688,17 @@ export class AgentRunners {
     return this.live.get(id)?.pausing !== undefined;
   }
 
+  /** Whether the machine's limits leave it alone. */
+  exempt(id: number): boolean {
+    return this.options.store.workspace(null).agents.byId(id)?.role === 'orchestrator';
+  }
+
   /**
    * Stops an agent for the machine's sake: the tool call in progress ends, its turn and its runner
    * stop, what it left running is ended, and it waits in the queue to go on.
    */
   pause(id: number, cause: string, emergency: boolean): Promise<void> {
+    if (this.exempt(id)) return Promise.resolve();
     const live = this.live.get(id);
     if (!live) return this.endLeftovers(id, cause, emergency);
     live.urgent = emergency || (live.pausing !== undefined && live.urgent === true);
@@ -1931,6 +2020,7 @@ export class AgentRunners {
     setCompacting(this.options.emit, live, live.session, live.name, false);
     this.options.outbox.stopped({ session: live.session, agent: live.name }, live.carried);
     if (live.unsent) this.forgetConversation(live);
+    if (live.lead && live.usage) this.noteLeadTurns(live);
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
@@ -1945,6 +2035,20 @@ export class AgentRunners {
     this.options.stopped(live.session, live.id);
     // Its room is free: not from within the stop that freed it.
     setImmediate(() => this.options.room.pump());
+  }
+
+  // It never hands in, so its turns are counted as its runners stop.
+  private noteLeadTurns(live: AgentLive): void {
+    try {
+      this.locate(live.id).carnet.events.log(live.session, {
+        type: 'lead_turn',
+        agent: live.name,
+        agentId: live.id,
+        payload: { usage: live.usage },
+      });
+    } catch (error) {
+      this.options.log(`agent ${live.name} turns not counted: ${(error as Error).message}`);
+    }
   }
 
   private forgetConversation(live: AgentLive): void {
@@ -2015,6 +2119,7 @@ export class AgentRunners {
     if (this.stopping) return;
     if (this.options.closing(agent.session) || this.closingSessions.has(agent.session)) return;
     try {
+      if (agent.role === 'orchestrator') return this.options.leadFailed(agent);
       const carnet = this.options.store.forSession(agent.session);
       // A line still unread stands for this failure too, which wakes anew, unless a resume follows it.
       const last = carnet.mainContext
@@ -2095,12 +2200,41 @@ export class AgentRunners {
       void this.deliver(live.id, this.takeHeld(live.id));
       return;
     }
+    if (live.lead) return this.leadRests(carnet, live, failed);
     try {
       this.turnEnded(carnet, live);
+      if (live.interrupted && !live.untold) this.stoppedShort(carnet, live);
+      live.untold = false;
       if (failed) this.runnerFailed(live, carnet.agents.byId(live.id), 'its turn failed');
     } catch (error) {
       this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
     }
+  }
+
+  // Nothing hands in for it: whoever leads its job has to judge.
+  private stoppedShort(carnet: Carnet, live: AgentLive): void {
+    const agent = carnet.agents.byId(live.id);
+    if (!agent || agent.status !== 'running' || agent.job === null) return;
+    if (carnet.jobs.require(agent.session, agent.job).owner !== 'orchestrator') return;
+    carnet.mainContext.enqueue(agent.session, {
+      kind: 'agent.stopped',
+      agentId: agent.id,
+      data: { name: agent.name },
+    });
+    this.options.changed();
+  }
+
+  // At rest it has no process: a wake resumes its conversation.
+  private leadRests(carnet: Carnet, live: AgentLive, failed: boolean): void {
+    try {
+      const agent = carnet.agents.byId(live.id);
+      if (agent && failed) this.runnerFailed(live, agent, 'its turn failed');
+      else if (agent) this.options.leadTurnEnded(carnet, agent);
+    } catch (error) {
+      this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
+    }
+    void this.stop(live.id);
+    this.options.changed();
   }
 
   private async consume(carnet: Carnet, live: AgentLive): Promise<void> {
@@ -2173,6 +2307,7 @@ export class AgentRunners {
               live.turned = true;
               this.noteTold(carnet, live);
             }
+            live.interrupted = event.reason === 'interrupted';
             const conversation = { session: live.session, agent: live.name };
             endProgress(emit, live);
             setCompacting(emit, live, live.session, live.name, false);

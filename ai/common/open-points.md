@@ -18,3 +18,5 @@ Not settled or not built yet. A resolved point is deleted; its reason moves to `
 - **The GUI has no screen for kinds, workflows or config**, and its palette no Settings category, until they are designed again.
 - **Search cannot jump to a message**: the index holds no position inside a thread, so a text hit opens its session.
 - **A launch proposal has no decider pre-fill and no task templates yet**: spec §10 lets a decider (§12) or a template open a proposal without a main turn; only the main (`launch_prepare`, `launch_propose`) and Launch direct (`launch.suggest`) produce one today. The proposal storage takes a ready proposal from either later.
+- **A job's orchestrator keeps its job open** until it is closed: the job's end is not built.
+- **An answer the session gives with its own tools to a passed up item does not wake the orchestrator**: only the clients' methods do. A passed up mark on a step or wave item is not cleared when the item goes, so the same id coming back still carries it.

@@ -64,6 +64,8 @@ import {
   resolvedConfig,
   runStepData,
   runsAgents,
+  jobLeader,
+  moveLead,
   sensorContext,
   triagedContexts,
   replyLineView,
@@ -257,6 +259,25 @@ const PENDING_EVENTS: ReadonlySet<EventName> = new Set([
 
 type Handler = (params: never, connection: Connection) => unknown;
 
+// The gestures of a person that may settle a waiting item.
+const ANSWERS: ReadonlySet<string> = new Set([
+  'pending.reply',
+  'questions.answer',
+  'findings.decide',
+  'agent.next',
+  'agent.modify',
+  'apply.enqueue',
+  'apply.resolve',
+  'apply.commit',
+  'job.step',
+  'job.resume',
+  'agent.promote',
+  'agent.later',
+  'agent.inject',
+  'agent.close',
+  'discussion.settle',
+]);
+
 // A result with what the connection gets right after it.
 class Reply {
   constructor(
@@ -377,6 +398,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       } catch (error) {
         log.write(`session ${id} steps not started: ${(error as Error).message}`);
       }
+      runners?.lead(id);
       try {
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
@@ -404,6 +426,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       } catch (error) {
         log.write(`session ${id} steps not started: ${(error as Error).message}`);
       }
+      runners?.lead(id);
     }
   }
 
@@ -1043,6 +1066,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       runners.refuseWhileClosing(session);
       carnet.jobs.require(session.id, params.job);
       carnet.steps.hold(session.id, params.job, false);
+      const lead = jobLeader(carnet, session.id, params.job);
+      if (lead) moveLead(carnet, lead.id, { to: 'resume' });
       relay.poll((event, payload) => broadcast(event, payload, false));
       return {};
     },
@@ -1676,6 +1701,34 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ...definitionHandlers(env),
   };
 
+  // What an orchestrator passed up and still waits, by item id.
+  function passedUp(session: string): Map<string, { job: number; title: string }> {
+    const { carnet, session: row } = runners.resolve(session);
+    const marked = carnet.passedUp.list(row.id);
+    if (marked.size === 0) return new Map();
+    return new Map(
+      runners
+        .waiting(carnet, row)
+        .items.flatMap((item) =>
+          item.job && item.passedUp ? [[item.id, { job: item.job.id, title: item.title }]] : [],
+        ),
+    );
+  }
+
+  // An answer that settles what was passed up is for the orchestrator to go on with.
+  async function answering(session: string, run: () => unknown): Promise<unknown> {
+    const before = passedUp(session);
+    const result = await run();
+    if (before.size === 0) return result;
+    const { carnet, session: row } = runners.resolve(session);
+    const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
+    for (const [id, data] of before) {
+      if (!waits.has(id)) carnet.mainContext.enqueue(row.id, { kind: 'lead.answered', data });
+    }
+    runners.lead(row.id);
+    return result;
+  }
+
   async function dispatch(request: Request, connection: Connection): Promise<unknown> {
     const name = request.method;
     if (!isMethodName(name)) {
@@ -1712,7 +1765,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         );
       }
     }
-    return await handler(parsed.data as never, connection);
+    const run = () => handler(parsed.data as never, connection);
+    if (!ANSWERS.has(name)) return await run();
+    return await answering((parsed.data as { session: string }).session, run);
   }
 
   function answer(connection: Connection, id: Id | null, run: () => Promise<unknown>): void {

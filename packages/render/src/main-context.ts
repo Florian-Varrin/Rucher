@@ -51,6 +51,12 @@ export interface WaitingLine {
   reason: string;
 }
 
+export interface AnsweredUpLine {
+  name?: string | undefined;
+  job: number;
+  title: string;
+}
+
 export interface PlanApprovedLine {
   name: string;
   steps: number;
@@ -232,11 +238,16 @@ interface Fragment {
 
 export interface StepLine {
   step: string;
+  job?: number | undefined;
   reason?: string | undefined;
   holds?: string[] | undefined;
 }
 
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
+  'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
+  'lead.answered': (data: AnsweredUpLine) => ({
+    line: `the human answered what was passed up: ${short(data.title, TASK_LIMIT)}`,
+  }),
   'step.started': (data: StepLine) => ({ line: `step ${data.step} started` }),
   'step.blocked': (data: StepLine) => ({
     line: `step ${data.step} blocked: ${short(data.reason ?? '', TASK_LIMIT)}${data.holds?.length ? ` · holds ${data.holds.join(', ')}` : ''}`,
@@ -315,10 +326,10 @@ const proposal = (data: ProposalLine) =>
 const WAITS = ' · waits on the human';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
-function lineOf(fragments: readonly Fragment[]): string {
+function lineOf(fragments: readonly Fragment[], waits: string): string {
   const last = fragments.findLastIndex((part) => part.waits !== undefined);
   return fragments
-    .map((part, index) => (part.waits && index === last ? `${part.line}${WAITS}` : part.line))
+    .map((part, index) => (part.waits && index === last ? `${part.line}${waits}` : part.line))
     .join('; then ');
 }
 
@@ -346,6 +357,7 @@ export interface MainContextText {
 export function renderMainContext(
   items: readonly MainContextItem[],
   limit = MAIN_CONTEXT_LIMIT,
+  waits = WAITS,
 ): MainContextText {
   const groups: { name: string | undefined; items: MainContextItem[] }[] = [];
   const byAgent = new Map<number, (typeof groups)[number]>();
@@ -362,7 +374,7 @@ export function renderMainContext(
   const shown = groups.slice(0, limit);
   const lines = shown.map((group) => {
     const fragments = group.items.map(fragment);
-    const line = lineOf(fragments);
+    const line = lineOf(fragments, waits);
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });

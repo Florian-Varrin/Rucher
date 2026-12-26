@@ -3,6 +3,7 @@ import {
   type Carnet,
   type CarnetStore,
   localProcesses,
+  moveLead,
   holderAlive,
   resumeAll,
   resumeRefusal,
@@ -130,7 +131,8 @@ export function markStoppedAgents(
       else if (server) cause = startup && !agent.waitingForRoomSince ? causes.server : undefined;
       else if (!inTerminal(carnet, session, agent, causes.since)) cause = causes.terminal(agent);
       if (cause === undefined) continue;
-      if (agent.stopped) carnet.agents.recause(agent.id, cause);
+      if (agent.role === 'orchestrator') moveLead(carnet, agent.id, { to: 'close', cause });
+      else if (agent.stopped) carnet.agents.recause(agent.id, cause);
       else carnet.agents.markStopped(agent.id, { kind: 'down', cause });
       log(`agent ${agent.name} of ${agent.session} down: ${cause}`);
       marked = true;

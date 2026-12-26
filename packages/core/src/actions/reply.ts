@@ -35,12 +35,14 @@ import {
   RESUMING,
   SESSION_TARGET,
   WITH_THE_OTHERS,
+  LEAD_REPLY,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { acceptableStep, jobSchedule } from '../scheduler.ts';
 import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
 import type { ServerGesture } from './next.ts';
+import { jobLeader, startLeader } from '../orchestrator.ts';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -59,6 +61,7 @@ import {
   APPLY_OPTION,
   APPROVE_OPTION,
   RESUME_OPTION,
+  LEAD_OPTION,
   STEP_OPTION,
   type AskedPermission,
   nextOptionId,
@@ -504,6 +507,7 @@ function approveReply(call: Call, agent: Agent, option: string): Done {
       text: [planApprovedText(approval.steps), ...notes].join(' '),
     },
     contexts: [planApprovedContext(agent, approval.steps)],
+    ...(approval.leader ? { effects: [{ type: 'launch', agent: approval.leader }] } : {}),
   };
 }
 
@@ -649,7 +653,21 @@ function stepReply({ carnet, session, item, chosen }: Call): Done {
   return { line: { to: toServer, text: chosen!.label } };
 }
 
+function leadReply({ carnet, session, item, chosen }: Call): Done {
+  const job = Number(item.id.split(':')[1]);
+  const old = jobLeader(carnet, session, job)!;
+  const replace = chosen!.id === LEAD_OPTION.replace;
+  carnet.agents.drop(session, old.name, chosen!.label);
+  const effects: AgentEffect[] = [{ type: 'close', agent: old.id }];
+  if (replace) effects.push({ type: 'launch', agent: startLeader(carnet, session, job).id });
+  return {
+    line: { to: toServer, text: replace ? LEAD_REPLY.replace : LEAD_REPLY.session },
+    effects,
+  };
+}
+
 function handle(call: Call): Done {
+  if (call.item.id.startsWith('lead:')) return leadReply(call);
   if (/^(step|wave|job):/.test(call.item.id)) return stepReply(call);
   switch (call.item.type) {
     case 'permission':

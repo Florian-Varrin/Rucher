@@ -63,12 +63,16 @@ import {
   routeLabel,
   SESSION_SPEAKER,
   taskLabel,
+  LEAD_ITEM_TITLE,
+  LEAD_LABELS,
+  leadItemText,
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
+import { leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
 import { findingsView } from './kinds.ts';
@@ -667,6 +671,37 @@ function stepEntries(scope: Scope): Entry[] {
   });
 }
 
+export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
+
+// A job whose orchestrator stays stopped.
+function leadEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return sessionLeaders(carnet, session)
+    .filter((lead) => leadStays(lead))
+    .map((lead) => ({
+      later: false,
+      item: {
+        id: `lead:${lead.job}`,
+        type: 'blocked' as const,
+        what: 'orchestrator',
+        author: 'server' as const,
+        agent: null,
+        job: jobOf(scope, lead.job!),
+        title: LEAD_ITEM_TITLE,
+        text: leadItemText(lead.name, lead.stopped!.cause),
+        note: null,
+        options: [
+          option(LEAD_OPTION.replace, LEAD_LABELS.replace, { recommended: true }),
+          option(LEAD_OPTION.session, LEAD_LABELS.session, { role: 'close' }),
+        ],
+        freeText: null,
+        detail: null,
+        at: lead.stopped!.since,
+      },
+    }));
+}
+
 export interface PendingHost extends LaunchHost {
   // Nothing runs the session now.
   closed?: boolean | undefined;
@@ -696,6 +731,7 @@ export function pendingList(
     ),
     ...proposalEntries(scope),
     ...stepEntries(scope),
+    ...leadEntries(scope),
   ];
   const items = [
     ...asked,

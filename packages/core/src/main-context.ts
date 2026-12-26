@@ -39,6 +39,7 @@ import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
+import { ledJob } from './orchestrator.ts';
 
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
 // events are queued: what the main did itself, its tool's answer already told it.
@@ -247,13 +248,16 @@ export function queueForMain(
 }
 
 // The protocol's names for how a delivery reached the main.
+// How a line reaches the session's main.
+export type SessionVia = Exclude<MainContextVia, 'lead'>;
+
 const EVENT_VIA = { message: 'prompt', tool: 'tool-result', compaction: 'compaction' } as const;
 
 export interface MainContextDelivery {
   ids: number[];
   text: string;
   lines: string[];
-  via: (typeof EVENT_VIA)[MainContextVia];
+  via: (typeof EVENT_VIA)[SessionVia];
   at: string;
   // What each row is read as, and the reply or agent line it belongs to.
   read: { id: number; line: string | null; text: string }[];
@@ -282,10 +286,12 @@ function dropOutdated(carnet: Carnet, session: string): void {
 export function takeMainContext(
   carnet: Carnet,
   session: string,
-  via: MainContextVia,
+  via: SessionVia,
 ): MainContextDelivery | undefined {
   dropOutdated(carnet, session);
-  const pending = carnet.mainContext.pending(session);
+  const pending = carnet.mainContext
+    .pending(session)
+    .filter((item) => ledJob(carnet, session, item) === undefined);
   if (pending.length === 0) return undefined;
   const built = renderMainContext(pending);
   const marked = carnet.mainContext.deliver(

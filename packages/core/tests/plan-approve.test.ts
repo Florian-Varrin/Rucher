@@ -140,7 +140,8 @@ describe('approving the steps of a plan', () => {
     expect(reply.line).toMatchObject({ to: { type: 'server' }, state: 'done' });
     expect(reply.line!.text).toContain('r1 sends back to s1 at most 3 times.');
     expect(reply.toSession).toEqual([]);
-    expect(reply.effects).toEqual([]);
+    // Several steps: the job gets its orchestrator.
+    expect(reply.effects).toEqual([{ type: 'launch', agent: expect.any(Number) }]);
     expect(reply.contexts).toMatchObject([{ kind: 'plan.approved' }]);
 
     expect(frozen().map(({ step }) => step)).toMatchObject([
@@ -251,12 +252,17 @@ describe('an approved plan and what waits on the supervisor', () => {
     approve();
 
     expect(waiting()).toEqual([]);
-    expect(view()).toMatchObject({ waitingCount: 0, running: [], blocked: [] });
+    expect(view()).toMatchObject({
+      waitingCount: 0,
+      running: [{ role: 'orchestrator' }],
+      blocked: [],
+    });
     expect(view().agents).toMatchObject([
       { name: 'csv', planApproved: true, action: 'plan approved' },
+      { role: 'orchestrator' },
     ]);
     expect(view().agents[0]!.state).toBeUndefined();
-    expect(view().jobs[0]!.agents).toEqual(['csv']);
+    expect(view().jobs[0]!.agents).toEqual(['csv', expect.stringMatching(/^lead-/)]);
     expect(item()).toBeUndefined();
     const { aside, entries } = pendingList(carnet, session, [], HOST);
     expect(entries).toEqual([]);

@@ -31,6 +31,7 @@ import {
 } from '../kinds.ts';
 import {
   injectText,
+  passUpText,
   PLAN_FIX_RULE,
   planStepsText,
   planUnreadMessage,
@@ -44,11 +45,17 @@ import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
 import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
+import { leadState, leadBriefText, passUpItems } from '../orchestrator.ts';
 import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
-import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@rucher/carnet';
+import {
+  type Agent,
+  type AgentStatus,
+  OPEN_AGENT_STATUSES,
+  USER_ACTION_STATUSES,
+} from '@rucher/carnet';
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
 import { AGENT_STEPS } from '../steps.ts';
@@ -108,6 +115,35 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
     caller?: number,
   ) => ToolOutput;
 }
+
+// The job an orchestrator calls for, or undefined for any other caller.
+function ledBy(carnet: Carnet, caller: number | undefined): Agent | undefined {
+  const agent = caller === undefined ? undefined : carnet.agents.byId(caller);
+  return agent?.role === 'orchestrator' ? agent : undefined;
+}
+
+// The person's words an orchestrator claims for a gesture, kept as claimed.
+function noteWords(
+  carnet: Carnet,
+  caller: number | undefined,
+  agents: readonly string[],
+  gesture: string,
+  words: string | undefined,
+): void {
+  if (words === undefined) return;
+  const lead = ledBy(carnet, caller);
+  if (!lead) throw new RucherError('INVALID_INPUT', 'words is for a job’s orchestrator');
+  for (const agent of agents) {
+    carnet.events.log(lead.session, {
+      type: 'claimed',
+      agent,
+      note: gesture,
+      authorisation: { by: 'orchestrator', words },
+    });
+  }
+}
+
+const words = z.string().min(1).optional().describe('Orchestrator: human’s words');
 
 function defineTool<Schema extends z.ZodObject>(
   definition: ToolDefinition<Schema>,
@@ -476,7 +512,10 @@ const agentUpdate = defineTool({
     "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on.",
   schema: z.object({
     name: agentName,
-    status: z.enum(OPEN_AGENT_STATUSES).describe('Next action; running while the fork works'),
+    status: z
+      .enum(OPEN_AGENT_STATUSES)
+      .optional()
+      .describe('Next action; running while the fork works'),
     note: z.string().optional().describe('Under 60 characters, no paths, no backticks'),
     report_path: z.string().optional().describe('New absolute path of a moved report'),
     blocked_on: z
@@ -484,8 +523,15 @@ const agentUpdate = defineTool({
       .nullable()
       .optional()
       .describe('Open agent waited on until it closes; null clears'),
+    pass_up: z.string().min(1).optional().describe('Orchestrator: why'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime, caller) => {
+    if (args.pass_up !== undefined) {
+      const lead = ledBy(carnet, caller);
+      if (!lead) throw new RucherError('INVALID_INPUT', 'pass_up is for a job’s orchestrator');
+      return { text: passUpText(args.name, passUpItems(carnet, lead, args.name, args.pass_up)) };
+    }
+    if (args.status === undefined) throw new RucherError('INVALID_INPUT', 'Give a status');
     const agent = carnet.agents.update(sessionId, args.name, {
       status: args.status,
       note: args.note,
@@ -664,9 +710,12 @@ const agentList = defineTool({
     kind: z.string().min(1).optional().describe('Only agents of this kind'),
     session,
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, _runtime, caller) => {
     const [view] = carnet.status.view({ session: sessionId, kind: args.kind }).sessions;
-    const lines = (view?.agents ?? []).map(renderAgentListLine);
+    const lead = ledBy(carnet, caller);
+    const lines = (view?.agents ?? [])
+      .filter((agent) => !lead || carnet.agents.byId(agent.id)?.job === lead.job)
+      .map(renderAgentListLine);
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
 });
@@ -897,7 +946,9 @@ const agentBrief = defineTool({
   description:
     'Your brief, read first when your prompt says so: goal, contract, documents, what was attached.',
   schema: z.object({ name: agentName }),
-  run: (carnet, sessionId, args, _currentId, runtime) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
+    const lead = ledBy(carnet, caller);
+    if (lead) return { text: leadBriefText(carnet, lead) };
     const brief = carnet.brief(sessionId, args.name);
     const agent = carnet.agents.get(sessionId, args.name);
     return {
@@ -1021,9 +1072,10 @@ const agentApply = defineTool({
   modes: SERVER_ONLY,
   domain: 'code',
   description: 'Main only, when asked. Apply agents to the main checkout, in order.',
-  schema: z.object({ agents: z.array(agentName).min(1) }),
-  run: (_carnet, sessionId, args, _currentId, runtime) => {
+  schema: z.object({ agents: z.array(agentName).min(1), words }),
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     if (!runtime?.apply) throw new RucherError('APPLY_STATE', 'Nothing here applies agents');
+    noteWords(carnet, caller, args.agents, 'apply', args.words);
     return { text: '', pending: runtime.apply(sessionId, [...new Set(args.agents)]) };
   },
 });
@@ -1168,8 +1220,17 @@ const logRead = defineTool({
     limit: z.number().int().min(1).max(200).optional().describe('Default 20'),
     session,
   }),
-  run: (carnet, sessionId, args) => {
-    const events = carnet.events.read(sessionId, args.limit ?? 20);
+  run: (carnet, sessionId, args, _currentId, _runtime, caller) => {
+    const lead = ledBy(carnet, caller);
+    const limit = args.limit ?? 20;
+    const events = lead
+      ? carnet.events
+          .read(sessionId, 1000)
+          .filter(
+            (one) => one.agentId !== null && carnet.agents.byId(one.agentId)?.job === lead.job,
+          )
+          .slice(-limit)
+      : carnet.events.read(sessionId, limit);
     return {
       text: events.length ? events.map(formatEventLine).join('\n') : 'no events yet',
     };
@@ -1230,7 +1291,7 @@ const agentInterrupt = defineTool({
   description:
     "Main only, when the supervisor asks to stop or pause. Interrupts an agent's turn, a job's, or every running agent's; they stay open, agent_modify sends them on.",
   schema: z.object({ name: agentName.optional(), job: jobRef.optional() }),
-  run: (carnet, sessionId, args, _currentId, runtime) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     if (args.name !== undefined && args.job !== undefined) {
       throw new RucherError('INVALID_INPUT', 'Give an agent or a job, not both');
     }
@@ -1238,9 +1299,20 @@ const agentInterrupt = defineTool({
     const named = args.name === undefined ? undefined : carnet.agents.require(sessionId, args.name);
     const asked = named
       ? [named]
-      : carnet.agents.list(sessionId).filter((agent) => job === undefined || agent.job === job);
-    const running = asked.filter((agent) => runtime?.inTurn?.(agent.id) ?? false);
-    const waiting = asked.filter((agent) => agent.status === 'running' && agent.deferred);
+      : carnet.agents
+          .list(sessionId)
+          .filter((agent) => agent.id !== caller && (job === undefined || agent.job === job));
+    const isLead = (agent: (typeof asked)[number]) => agent.role === 'orchestrator';
+    // An orchestrator stops first and at rest too: the end of a turn cut here must not wake it.
+    const leads = named ? [] : asked.filter((one) => isLead(one) && leadState(one) !== 'stopped');
+    const running = [
+      ...leads,
+      ...asked.filter((agent) => !isLead(agent) && (runtime?.inTurn?.(agent.id) ?? false)),
+    ];
+    const waiting = asked.filter(
+      (agent) => !isLead(agent) && agent.status === 'running' && agent.deferred,
+    );
+    const byLead = !!ledBy(carnet, caller);
     const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
     // Stopping a job, or all of them, stops its steps from starting too.
     const stopped = named
@@ -1270,6 +1342,7 @@ const agentInterrupt = defineTool({
       effects: (named ? [named] : running).map((agent) => ({
         type: 'interrupt',
         agent: agent.id,
+        ...(byLead ? { untold: true } : {}),
       })),
     };
   },

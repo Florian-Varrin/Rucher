@@ -1,0 +1,605 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { databasePath } from '@rucher/system';
+import { bootHost } from './bare-host.ts';
+import type { FakeRunner } from './fake-harness.ts';
+
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const step = (id: string, title: string, more = '') =>
+  `  - { id: ${id}, title: ${title}, kind: research, brief: { goal: g, why: w, done: d }${more} }`;
+const plan = (...steps: string[]) =>
+  `## Understanding\n\nu\n\n## Plan\n\n\`\`\`yaml\nsteps:\n${steps.join('\n')}\n\`\`\`\n`;
+const TWO = plan(step('s1', 'alpha'), step('s2', 'bravo'));
+
+const soon = { timeout: 8_000 };
+const quiet = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+interface Row {
+  id: number;
+  name: string;
+  job: number;
+  status: string;
+  harness_ref: string | null;
+  stop_cause: string | null;
+}
+
+async function boot({ talk = true, fork = true } = {}) {
+  const host = await bootHost({ waves: { launch: 'auto' } }, { wakeDelayMs: 250 });
+  cleanups.push(() => host.stop());
+  host.harness.capabilities.fork = fork;
+  let client: Awaited<ReturnType<typeof connectOrSpawn>>;
+  const connect = async () => {
+    client = await connectOrSpawn({
+      socketPath: host.socketPath,
+      clientInfo: { name: 'test' },
+    });
+  };
+  await connect();
+  cleanups.unshift(() => client.close());
+  const { session } = await client!.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const id = session.id;
+  const db = <T>(run: (db: DatabaseSync) => T): T => {
+    const open = new DatabaseSync(databasePath(host.env), { timeout: 5_000 });
+    try {
+      return run(open);
+    } finally {
+      open.close();
+    }
+  };
+  const rows = (where: string) =>
+    db((open) => open.prepare(`SELECT * FROM agents WHERE ${where}`).all() as unknown as Row[]);
+  const leads = () => rows("role = 'orchestrator' ORDER BY id");
+  const lead = () => leads().at(-1)!;
+  const agent = (name: string) => rows(`name = '${name}'`).at(-1)!;
+  const owner = () =>
+    db((open) => (open.prepare('SELECT owner FROM jobs').get() as { owner: string }).owner);
+  const runnersOf = (name: string) => {
+    const found = agent(name)?.id;
+    return host.harness.runners.filter((runner) => runner.opts.agent?.id === found);
+  };
+  const sent = (name: string) =>
+    runnersOf(name).flatMap((runner) => runner.sent.map((input) => input.text));
+  const wakes = () => sent(lead().name).filter((text) => text.startsWith('<rucher-wake'));
+  const main = () => host.harness.runners.find((runner) => !runner.opts.agent)!;
+  const say = (text: string, name?: string) =>
+    client.request('chat.send', {
+      session: id,
+      target: name ? { to: 'agent', name } : { to: 'main' },
+      text,
+    });
+  const pending = async () => (await client.request('pending.list', { session: id })).items;
+  const reply = (item: string, option: string) =>
+    client.request('pending.reply', { session: id, item, option });
+  const started = (name: string) =>
+    expect.poll(() => runnersOf(name).length, soon).toBeGreaterThan(0);
+  const handIn = async (name: string, extra: object = {}, report = 'Done.\n') => {
+    const path = host.write(name, report);
+    await say(`call agent_done ${JSON.stringify({ name, report_path: path, ...extra })}`, name);
+    await expect.poll(() => agent(name).status, soon).not.toBe('running');
+  };
+  const approve = async (
+    content = TWO,
+    { name = 'ttl', job, before }: { name?: string; job?: number; before?: () => unknown } = {},
+  ) => {
+    if (talk) await say('hello');
+    await client.request('agent.create', {
+      session: id,
+      name,
+      task: 'Plan the ttl',
+      kind: 'plan',
+      mode: 'cold',
+      mission: 'Plan the ttl',
+      ...(job ? { job } : {}),
+    });
+    await started(name);
+    await handIn(name, {}, content);
+    await before?.();
+    const item = (await pending()).find((entry) => entry.agent === name)!;
+    await reply(item.id, 'approve:1');
+  };
+  // The orchestrator has had its first turn and rests.
+  const led = async (content = TWO) => {
+    await approve(content);
+    await expect.poll(() => runnersOf(lead().name)[0]?.closed, soon).toBe(true);
+    await started('alpha');
+  };
+  const restart = async () => {
+    client.close();
+    await host.restart();
+    await connect();
+    await client.request('session.resume', { session: id });
+  };
+  // Runs tools as the orchestrator and answers what it read.
+  const call = async (name: string, args: object) => {
+    const replies: string[] = [];
+    const off = client.on('chat.message', (message) => {
+      if (message.agent === lead().name && message.role === 'assistant') replies.push(message.text);
+    });
+    await say(`call ${name} ${JSON.stringify(args)}`, lead().name);
+    await expect.poll(() => replies.length, soon).toBeGreaterThan(0);
+    off();
+    return replies.join('\n');
+  };
+  return {
+    client: () => client,
+    host,
+    id,
+    db,
+    leads,
+    lead,
+    agent,
+    owner,
+    runnersOf,
+    sent,
+    wakes,
+    main,
+    say,
+    pending,
+    reply,
+    started,
+    handIn,
+    approve,
+    led,
+    restart,
+    call,
+  };
+}
+
+test('approving several steps gives the job one orchestrator, a fork of the session', async () => {
+  const s = await boot();
+  await s.led();
+  expect(s.leads()).toHaveLength(1);
+  expect(s.owner()).toBe('orchestrator');
+  const [runner] = s.runnersOf(s.lead().name);
+  expect(runner!.forkedFrom).toBeDefined();
+  expect(runner!.sent[0]!.text).toContain('the orchestrator of job');
+  expect(runner!.sent[0]!.text).toContain('- s2 (research');
+  await quiet();
+  // What the scheduler does alone wakes nobody.
+  expect(s.wakes()).toEqual([]);
+  expect((await s.pending()).filter((item) => item.agent === s.lead().name)).toEqual([]);
+}, 30_000);
+
+test('a harness that cannot fork starts it cold with a written brief', async () => {
+  const s = await boot({ fork: false });
+  await s.led();
+  const [runner] = s.runnersOf(s.lead().name);
+  expect(runner!.forkedFrom).toBeUndefined();
+  expect(runner!.sent[0]!.text).toContain('read the plan before you decide anything');
+  expect(runner!.sent[0]!.text).toMatch(/Plan: \S+\.md/);
+}, 30_000);
+
+test('a plan of one step stays with the session', async () => {
+  const s = await boot();
+  await s.approve(plan(step('s1', 'alpha')));
+  await s.started('alpha');
+  expect(s.leads()).toEqual([]);
+  expect(s.owner()).toBe('session');
+}, 30_000);
+
+test('two ends close together give one wake, and the session is told nothing', async () => {
+  const s = await boot();
+  await s.led();
+  await s.started('bravo');
+  await Promise.all([s.handIn('alpha'), s.handIn('bravo')]);
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(s.wakes()[0]).toContain('agent alpha');
+  expect(s.wakes()[0]).toContain('agent bravo');
+  await quiet();
+  expect(s.wakes()).toHaveLength(1);
+  await s.say('what now');
+  const read = s
+    .main()
+    .sent.map((input) => input.text)
+    .join('\n');
+  expect(read).not.toMatch(/agent (alpha|bravo)/);
+  // Its turns are counted.
+  expect(
+    s.db(
+      (open) =>
+        (
+          open.prepare("SELECT count(*) AS n FROM events WHERE type = 'lead_turn'").get() as {
+            n: number;
+          }
+        ).n,
+    ),
+  ).toBeGreaterThan(0);
+}, 30_000);
+
+// A turn that stays open until its permission is answered.
+async function busy(s: Awaited<ReturnType<typeof boot>>): Promise<FakeRunner> {
+  await s.say('ask hold on', s.lead().name);
+  await expect
+    .poll(() => s.runnersOf(s.lead().name).at(-1)!.sent.at(-1)!.text, soon)
+    .toContain('hold on');
+  return s.runnersOf(s.lead().name).at(-1)!;
+}
+
+const release = (s: Awaited<ReturnType<typeof boot>>) =>
+  s
+    .client()
+    .request('pending.list', { session: s.id })
+    .then(async ({ items }) => {
+      const item = items.find((entry) => entry.type === 'permission')!;
+      await s.reply(item.id, item.options[0]!.id);
+    });
+
+test('an end during its turn waits for the end of the turn', async () => {
+  const s = await boot();
+  await s.led();
+  await busy(s);
+  await s.handIn('alpha');
+  await quiet();
+  expect(s.wakes()).toEqual([]);
+  await release(s);
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(s.wakes()[0]).toContain('agent alpha');
+}, 30_000);
+
+test('a call outside its job is refused', async () => {
+  const s = await boot();
+  await s.led();
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'apart',
+    task: 'Look apart',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look',
+  });
+  await s.started('apart');
+  const refused = async (tool: string, args: object, words: RegExp) =>
+    expect(await s.call(tool, args)).toMatch(words);
+  await refused('agent_modify', { name: 'apart', text: 'x' }, /agent apart is not of it/);
+  await refused('agent_report', { name: 'ttl-none' }, /ttl-none/);
+  await refused('session_new', { name: 'other' }, /session_new is the session’s/);
+  await refused('session_list', {}, /is the session’s/);
+  await refused('job_rename', { job: 999, title: 'x' }, /job 999 is not of it/);
+  await refused('agent_update', { name: s.lead().name, status: 'answer' }, /never waits/);
+  await refused('agent_done', { name: s.lead().name, report_path: '/x' }, /is the session’s/);
+  const listed = await s.call('agent_list', {});
+  expect(listed).toContain('alpha');
+  expect(listed).not.toContain('apart');
+  expect(await s.call('agent_report', { name: 'alpha' })).toContain('alpha');
+}, 45_000);
+
+test('what it passes up is marked, and the answer wakes it', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  expect(await s.call('agent_update', { name: 'alpha', pass_up: 'your call' })).toContain(
+    '1 item passed up',
+  );
+  const item = (await s.pending()).find((entry) => entry.agent === 'alpha')!;
+  expect(item.passedUp).toMatchObject({ by: 'orchestrator', why: 'your call' });
+  const close = item.options.find((option) => option.role === 'close')!;
+  await s.reply(item.id, close.id);
+  await expect.poll(() => s.wakes().length, soon).toBe(2);
+  expect(s.wakes()[1]).toContain('the human answered what was passed up');
+}, 45_000);
+
+test('a restart of the server starts it again with what it missed, once', async () => {
+  const s = await boot();
+  await s.led();
+  await busy(s);
+  await s.handIn('alpha');
+  await s.restart();
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(s.wakes()[0]).toContain('agent alpha');
+  await quiet();
+  await s.restart();
+  await quiet();
+  expect(s.wakes()).toHaveLength(1);
+  expect(s.leads()).toHaveLength(1);
+}, 45_000);
+
+test('a process that dies is restarted once, then the job says nobody leads it', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  const die = async () => {
+    const runner = await busy(s);
+    (runner as unknown as { output: { close(): void } }).output.close();
+  };
+  await die();
+  await quiet();
+  expect(s.lead().stop_cause).toBeNull();
+  await die();
+  await expect.poll(() => s.lead().stop_cause, soon).toContain('failed again');
+  const item = (await s.pending()).find((entry) => entry.id.startsWith('lead:'))!;
+  expect(item.title).toBe('Nobody leads this job');
+}, 45_000);
+
+test('stopped by hand it stays stopped until resumed, and leaves the agents alone', async () => {
+  const s = await boot();
+  await s.led();
+  const name = s.lead().name;
+  await s.client().request('chat.interrupt', { session: s.id, target: { to: 'agent', name } });
+  await s.handIn('alpha');
+  await quiet();
+  expect(s.wakes()).toEqual([]);
+  expect(s.agent('bravo')).toMatchObject({ status: 'running', stop_cause: null });
+  await s.restart();
+  await quiet();
+  expect(s.lead().stop_cause).toBe('stopped by hand');
+  expect((await s.pending()).some((entry) => entry.id.startsWith('lead:'))).toBe(true);
+  await s.client().request('agent.resume', { session: s.id, agents: [name] });
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(s.wakes()[0]).toContain('agent alpha');
+}, 45_000);
+
+test('the human gives the job to a new orchestrator, or to the session', async () => {
+  const s = await boot();
+  await s.led();
+  const stop = () =>
+    s.client().request('chat.interrupt', {
+      session: s.id,
+      target: { to: 'agent', name: s.lead().name },
+    });
+  const item = async () => (await s.pending()).find((entry) => entry.id.startsWith('lead:'))!;
+  await stop();
+  await s.reply((await item()).id, 'lead:new');
+  await expect.poll(() => s.leads().length).toBe(2);
+  await expect.poll(() => s.runnersOf(s.lead().name)[0]?.closed, soon).toBe(true);
+  expect(s.owner()).toBe('orchestrator');
+  await stop();
+  await s.reply((await item()).id, 'lead:session');
+  await expect.poll(() => s.owner()).toBe('session');
+  await s.handIn('alpha');
+  await s.say('what now');
+  expect(
+    s
+      .main()
+      .sent.map((input) => input.text)
+      .join('\n'),
+  ).toContain('agent alpha');
+}, 45_000);
+
+test('an agent stopped short wakes it, and the words it claims are kept', async () => {
+  const s = await boot();
+  await s.led();
+  await s.say('ask hold on', 'alpha');
+  await expect.poll(() => s.sent('alpha').at(-1), soon).toContain('hold on');
+  await s.client().request('chat.interrupt', {
+    session: s.id,
+    target: { to: 'agent', name: 'alpha' },
+  });
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  expect(s.wakes()[0]).toContain('was stopped before it handed in');
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  await s.call('agent_apply', { agents: ['alpha'], words: 'put it in' });
+  expect(
+    s.db((open) =>
+      open
+        .prepare("SELECT agent, authorised_by, authorised_words FROM events WHERE type = 'claimed'")
+        .all(),
+    ),
+  ).toEqual([{ agent: 'alpha', authorised_by: 'orchestrator', authorised_words: 'put it in' }]);
+}, 45_000);
+
+type Booted = Awaited<ReturnType<typeof boot>>;
+
+const stopIt = (s: Booted) =>
+  s.client().request('chat.interrupt', {
+    session: s.id,
+    target: { to: 'agent', name: s.lead().name },
+  });
+
+const resumeIt = (s: Booted) =>
+  s.client().request('agent.resume', { session: s.id, agents: [s.lead().name] });
+
+const read = (s: Booted) =>
+  s
+    .main()
+    .sent.map((input) => input.text)
+    .join('\n');
+
+// Both agents in a turn that stays open, the orchestrator at rest.
+async function atWork(s: Booted) {
+  await s.led();
+  await s.started('bravo');
+  for (const name of ['alpha', 'bravo']) {
+    await s.say('ask hold on', name);
+    await expect.poll(() => s.sent(name).at(-1), soon).toContain('hold on');
+  }
+}
+
+async function stoppedWithoutAWake(s: Booted) {
+  await expect.poll(() => s.lead().stop_cause, soon).toBe('stopped by hand');
+  await quiet();
+  expect(s.wakes()).toEqual([]);
+  expect(s.lead().stop_cause).toBe('stopped by hand');
+}
+
+test('stopping everything stops the orchestrator at rest, and wakes nobody', async () => {
+  const s = await boot();
+  await atWork(s);
+  await s.client().request('chat.interrupt', { session: s.id, target: { to: 'all' } });
+  await stoppedWithoutAWake(s);
+}, 45_000);
+
+test('the session stopping the job stops the orchestrator too', async () => {
+  const s = await boot();
+  await atWork(s);
+  await s.say(`call agent_interrupt ${JSON.stringify({ job: s.lead().job })}`);
+  await stoppedWithoutAWake(s);
+}, 45_000);
+
+test('what it stops itself is not told back to it', async () => {
+  const s = await boot();
+  await atWork(s);
+  expect(await s.call('agent_interrupt', { name: 'alpha' })).toContain('alpha');
+  await quiet();
+  expect(s.wakes()).toEqual([]);
+}, 45_000);
+
+test('what it read in a turn that never ended goes back to the session with the job', async () => {
+  const s = await boot();
+  await s.led();
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  s.host.harness.holdAgents = true;
+  const before = s.runnersOf(s.lead().name).length;
+  const path = s.host.write('alpha', 'Done.\n');
+  await s.say('hold on');
+  s.host.harness.holdAgents = false;
+  await s.client().request('chat.send', {
+    session: s.id,
+    target: { to: 'agent', name: 'bravo' },
+    text: `call agent_done ${JSON.stringify({ name: 'bravo', report_path: path })}`,
+  });
+  s.host.harness.holdAgents = true;
+  await expect.poll(() => s.runnersOf(s.lead().name).length, soon).toBeGreaterThan(before);
+  s.host.harness.holdAgents = false;
+  const runner = s.runnersOf(s.lead().name).at(-1)!;
+  await expect.poll(() => runner.unread.length, soon).toBe(1);
+  await runner.read('mid-turn');
+  await quiet();
+  await s.client().request('agent.close', { session: s.id, agent: s.lead().name });
+  await expect.poll(() => s.owner()).toBe('session');
+  await s.say('what now');
+  expect(read(s)).toContain('agent bravo');
+}, 45_000);
+
+test('stopped before its first turn, resumed, stopped and resumed again, it starts', async () => {
+  const s = await boot();
+  await s.approve(TWO, { before: () => s.say('ask busy') });
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  for (let round = 0; round < 2; round++) {
+    await stopIt(s);
+    await resumeIt(s);
+  }
+  const permission = (await s.pending()).find((entry) => entry.type === 'permission')!;
+  await s.reply(permission.id, permission.options[0]!.id);
+  await s.started(s.lead().name);
+}, 45_000);
+
+test('a wake waiting for its process to close does not lift a stop', async () => {
+  const s = await boot();
+  await s.led();
+  const runner = await busy(s);
+  let open = () => {};
+  runner.closeGate = new Promise<void>((resolve) => (open = resolve));
+  await release(s);
+  await expect.poll(() => runner.closed, soon).toBe(true);
+  await s.handIn('alpha');
+  await quiet();
+  const stopped = stopIt(s);
+  await expect.poll(() => s.lead().stop_cause, soon).toBe('stopped by hand');
+  open();
+  await stopped;
+  await quiet();
+  expect(s.lead().stop_cause).toBe('stopped by hand');
+  expect(s.wakes()).toEqual([]);
+}, 45_000);
+
+for (const way of ['resume', 'job.resume', 'lead:new'] as const) {
+  test(`brought back by ${way} after a restart, it is told which agents are down`, async () => {
+    const s = await boot();
+    await atWork(s);
+    await stopIt(s);
+    await s.restart();
+    await quiet();
+    if (way === 'resume') await resumeIt(s);
+    else if (way === 'job.resume') {
+      await s.client().request('job.resume', { session: s.id, job: s.lead().job });
+    } else {
+      const item = (await s.pending()).find((entry) => entry.id.startsWith('lead:'))!;
+      await s.reply(item.id, 'lead:new');
+    }
+    await expect.poll(() => s.wakes().join('\n'), soon).toContain('agent alpha');
+    expect(s.wakes().join('\n')).toContain('agent bravo');
+  }, 45_000);
+}
+
+test('a closed session starts no orchestrator until it is opened', async () => {
+  const s = await boot();
+  await s.approve(TWO, {
+    before: () => s.client().request('session.close', { session: s.id }),
+  });
+  await quiet();
+  expect(s.leads()).toHaveLength(1);
+  expect(s.runnersOf(s.lead().name)).toEqual([]);
+  await s.client().request('session.resume', { session: s.id });
+  await s.started(s.lead().name);
+}, 45_000);
+
+test('resuming it in a closed session opens the session', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await stopIt(s);
+  await s.client().request('session.close', { session: s.id });
+  const runners = s.runnersOf(s.lead().name).length;
+  await s.handIn('bravo').catch(() => {});
+  await resumeIt(s);
+  await expect.poll(() => s.runnersOf(s.lead().name).length, soon).toBeGreaterThan(runners);
+}, 45_000);
+
+test('a step started again by hand wakes it about what it passed up', async () => {
+  const s = await boot();
+  await s.led();
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  await s.call('agent_update', { name: s.lead().name, pass_up: 'your call' });
+  await s
+    .client()
+    .request('job.step', { session: s.id, job: s.lead().job, step: 's1', action: 'start' });
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('the human answered');
+}, 45_000);
+
+test('no new plan brings an orchestrator back to a job led from the session', async () => {
+  const s = await boot();
+  await s.led();
+  await stopIt(s);
+  const item = (await s.pending()).find((entry) => entry.id.startsWith('lead:'))!;
+  await s.reply(item.id, 'lead:session');
+  await expect.poll(() => s.owner()).toBe('session');
+  const job = s.leads()[0]!.job;
+  await s.approve(plan(step('s3', 'charlie'), step('s4', 'delta')), { name: 'more', job });
+  await s.started('charlie');
+  expect(s.leads()).toHaveLength(1);
+  expect(s.owner()).toBe('session');
+}, 45_000);
+
+test('orchestrators start two at a time', async () => {
+  const s = await boot();
+  const names = [
+    ['ttl', 'alpha', 'bravo'],
+    ['csv', 'charlie', 'delta'],
+    ['pdf', 'echo', 'golf'],
+  ];
+  for (const [name, first, second] of names) {
+    await s.approve(plan(step('s1', first!), step('s2', second!)), { name: name! });
+    await s.started(first!);
+    await s.started(second!);
+    await expect.poll(() => s.runnersOf(s.lead().name)[0]?.closed, soon).toBe(true);
+  }
+  const all = () =>
+    s.host.harness.runners.filter((runner) =>
+      s.leads().some((lead) => lead.id === runner.opts.agent?.id),
+    );
+  const before = all().length;
+  s.host.harness.slowBoot = true;
+  await s.restart();
+  await expect.poll(() => all().length - before, soon).toBe(2);
+  await quiet();
+  expect(all().length - before).toBe(2);
+  await all()[before]!.boot();
+  await expect.poll(() => all().length - before, soon).toBe(3);
+}, 60_000);

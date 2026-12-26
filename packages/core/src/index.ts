@@ -326,6 +326,7 @@ export {
   unresumedContext,
   planEditedContext,
   applyContext,
+  type SessionVia,
   takeMainContext,
   triagedContexts,
   waitingContext,
@@ -494,3 +495,21 @@ export {
   refuseOutsideCopy,
 } from './data-home.ts';
 export * from './scheduler.ts';
+export {
+  jobLeader,
+  LEAD_CRASHED,
+  LEAD_STOPPED,
+  leadBriefText,
+  leadDealtWith,
+  type LeadWake,
+  leadWake,
+  leadStays,
+  leadState,
+  type LeadMove,
+  type LeadState,
+  moveLead,
+  passUpItems,
+  ledJob,
+  sessionLeaders,
+  startLeader,
+} from './orchestrator.ts';

@@ -29,6 +29,7 @@ import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.
 import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
 import { confirmFirstWave } from './scheduler.ts';
+import { startLeader } from './orchestrator.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
 import { frozenStepRun, type StepRunHost } from './step-run.ts';
 
@@ -146,6 +147,8 @@ export interface PlanApproval {
   warnings: StepProblem[];
   // The kinds of the launch's chain steps the plan's steps take the place of.
   replaced: string[];
+  // The orchestrator this approval created.
+  leader?: number | undefined;
 }
 
 /**
@@ -198,11 +201,21 @@ export function approveSteps(
   firstVersion(carnet, agent);
   carnet.plans.freeze(agent.id);
   confirmFirstWave(carnet, session, agent.job!);
-  return approved(
-    carnet.steps.ofPlan(agent.id).map(({ step }) => step),
-    result.warnings,
-    replaced.map(({ step }) => step.kind!),
-  );
+  // Once, when the job first gets several steps: one the human gave up is not made again.
+  const hadLeader = () =>
+    carnet.agents
+      .list(session, { includeClosed: true })
+      .some((one) => one.role === 'orchestrator' && one.job === agent.job);
+  const leads = held.length <= 1 && steps.length > 1 && runsAgents(carnet, session) && !hadLeader();
+  const leader = leads ? startLeader(carnet, session, agent.job!) : undefined;
+  return {
+    ...approved(
+      carnet.steps.ofPlan(agent.id).map(({ step }) => step),
+      result.warnings,
+      replaced.map(({ step }) => step.kind!),
+    ),
+    ...(leader ? { leader: leader.id } : {}),
+  };
 }
 
 /** An agent's report with its plan read from the latest version, which may have been edited. */

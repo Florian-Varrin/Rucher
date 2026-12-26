@@ -487,6 +487,16 @@ function statusChangeArgs(next: string, at: string): string[] {
 const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
   later_after = NULL, blocked_on = NULL, ${CLEAR_STOP_SET}, ${CLEAR_WAIT_SET}, status_since = ?, updated_at = ?`;
 
+// What an orchestrator read in a turn that never ended has been read by nobody.
+function restoreUnread(db: DatabaseSync, session: string, job: number): void {
+  db.prepare(
+    `UPDATE main_context SET delivered_at = NULL, via = NULL
+     WHERE session = ? AND via = 'lead' AND text IS NULL
+       AND (agent_id IN (SELECT id FROM agents WHERE session = ? AND job = ?)
+         OR json_extract(data, '$.job') = ?)`,
+  ).run(session, session, job, job);
+}
+
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
   db: DatabaseSync,
@@ -496,13 +506,21 @@ export function closeAgentsWhere(
 ): number {
   return transaction(db, () => {
     const closing = db
-      .prepare(`SELECT id FROM agents WHERE status != 'closed' AND (${where})`)
-      .all(...params) as unknown as { id: number }[];
+      .prepare(`SELECT id, session, job, role FROM agents WHERE status != 'closed' AND (${where})`)
+      .all(...params) as unknown as {
+      id: number;
+      session: string;
+      job: number | null;
+      role: string;
+    }[];
     const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
       .run(at, at, ...params).changes;
     leaveRunsOf(db, where, params, at);
     for (const { id } of closing) recordSteps(db, Number(id), at);
+    for (const { session, job, role } of closing) {
+      if (role === 'orchestrator' && job !== null) restoreUnread(db, session, Number(job));
+    }
     return Number(closed);
   });
 }
@@ -1134,6 +1152,9 @@ export function closeAgent(
     .run(nowIso(ctx), nowIso(ctx), agent.id);
   endRunsOf(ctx, agent.id);
   recordSteps(ctx.db, agent.id, nowIso(ctx));
+  if (agent.role === 'orchestrator' && agent.job !== null) {
+    restoreUnread(ctx.db, session, agent.job);
+  }
   logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
   return agentById(ctx, agent.id);
 }

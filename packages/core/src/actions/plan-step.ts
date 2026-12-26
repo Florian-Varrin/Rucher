@@ -208,7 +208,7 @@ function continued(
   carnet.mainContext.enqueue(session, {
     kind: 'step.started',
     agentId: next.id,
-    data: { step: step.id, name: next.name },
+    data: { job, step: step.id, name: next.name },
   });
   return effects;
 }
@@ -295,7 +295,7 @@ export function startPlanStep(
     carnet.mainContext.enqueue(session, {
       kind: 'step.started',
       agentId: agent.id,
-      data: { step: step.id, name: agent.name },
+      data: { job, step: step.id, name: agent.name },
     });
     return [{ type: 'launch', agent: agent.id }];
   } catch (error) {

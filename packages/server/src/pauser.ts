@@ -42,6 +42,8 @@ export interface PausableAgents {
   // Those waiting for room.
   waiting(): number[];
   pause(agent: number, cause: string, emergency: boolean): Promise<void>;
+  // Never paused nor frozen.
+  exempt?(agent: number): boolean;
 }
 
 export interface PauserTimes {
@@ -306,7 +308,7 @@ export class Pauser {
     const costs = new Map<number, Costing>();
     for (const { owner, cpu = 0, memory } of this.options.machine.usage()) {
       const { agent } = owner;
-      if (agent === undefined) continue;
+      if (agent === undefined || this.options.agents.exempt?.(agent)) continue;
       costs.set(agent, {
         agent,
         cpu,
@@ -324,6 +326,7 @@ export class Pauser {
     for (const { owner, processes } of this.options.machine.usage()) {
       const { agent } = owner;
       if (agent === undefined || agent === this.escalation?.current) continue;
+      if (this.options.agents.exempt?.(agent)) continue;
       const stopped = freezeProcesses(processes);
       if (stopped.length === 0) continue;
       const held = this.frozen.get(agent);

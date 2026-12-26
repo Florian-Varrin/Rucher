@@ -14,12 +14,15 @@ import {
   coldLaunchMessage,
   coldSystemAppend,
   forkLaunchMessage,
+  leadFirstMessage,
+  ORCHESTRATOR_CONTRACT,
   promotedMessage,
   type ResumedInput,
   resourcesText,
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { leadBriefText } from './orchestrator.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
@@ -57,7 +60,8 @@ export type AgentEffect =
   | { type: 'wake'; agent: number; message: string }
   | { type: 'restart'; agent: number; message: string }
   | { type: 'close'; agent: number }
-  | { type: 'interrupt'; agent: number }
+  // Untold: whoever asked knows, so nothing says the agent stopped short.
+  | { type: 'interrupt'; agent: number; untold?: boolean | undefined }
   | { type: 'compact'; agent: number; focus?: string | undefined }
   // An agent set its own status: its session hears of a block.
   | { type: 'blocked'; agent: number; blocked: boolean }
@@ -72,7 +76,7 @@ export interface AgentRuntime {
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
-  interrupt(agent: number): Promise<unknown>;
+  interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
   blocked(agent: number, blocked: boolean): Promise<void>;
@@ -125,7 +129,9 @@ export async function applyEffects(
         break;
       case 'interrupt':
         // One agent that fails to stop must not leave the next ones running.
-        await runtime.interrupt(effect.agent).catch((error: unknown) => failures.push(error));
+        await runtime
+          .interrupt(effect.agent, { untold: effect.untold })
+          .catch((error: unknown) => failures.push(error));
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);
@@ -251,7 +257,7 @@ function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
 }
 
 function contractText(agent: Agent): string | undefined {
-  if (agent.role === 'orchestrator') return undefined;
+  if (agent.role === 'orchestrator') return ORCHESTRATOR_CONTRACT;
   return kindDefOf(agent).contract || undefined;
 }
 
@@ -289,6 +295,21 @@ export function prepareAgentStart(
     reportPath: fence.reportPath,
     temporary,
   };
+  if (agent.role === 'orchestrator') {
+    const firstMessage = () => leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold');
+    return mode === 'cold'
+      ? {
+          ...base,
+          systemAppend: coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+          firstMessage,
+        }
+      : {
+          ...base,
+          systemAppend: assemblePrompt(workspace, main, carnet.env).text,
+          firstMessage,
+          forkOf: main.harnessRef ?? main.id,
+        };
+  }
   if (mode === 'cold') {
     const toSend = carnet.briefToSend(agent.session, agent.name);
     const brief = { ...toSend.brief, contract: undefined };

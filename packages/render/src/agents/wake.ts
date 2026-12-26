@@ -1,4 +1,5 @@
 import type { Finding } from '@rucher/carnet';
+import { leadWakeLabel } from './orchestrator.ts';
 import { ENVIRONMENT_RULE } from './texts.ts';
 
 // What the server sends an agent it runs, where an interactive main would send it a message.
@@ -239,6 +240,8 @@ export function isEndsWake(text: string): boolean {
 
 /** The line a client shows for a message that woke the session; undefined for any other text. */
 export function wakeLabel(text: string): string | undefined {
+  const lead = leadWakeLabel(text);
+  if (lead !== undefined) return lead;
   const passed = PASS_ON.exec(text)?.[1];
   if (passed !== undefined) {
     return `Session woken up · ${listed(passed.split(','))} passed your message on`;

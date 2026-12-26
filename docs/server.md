@@ -240,6 +240,7 @@ A step that cannot run as frozen is `blocked` with why: its harness is not the s
 | `wave:<job>:<wave>` | `waves.launch` is `confirm` and a new wave is ready   | `wave:start`                                      |
 | `closed:<job>`      | steps are ready and the session is not open           | none: resume the session                          |
 | `job:<job>`         | the job was stopped by hand and has steps not started | `job:resume`                                      |
+| `lead:<job>`        | the job's orchestrator stays stopped                  | `lead:new`, `lead:session`                        |
 
 An invalid configuration asks as `confirm` does. With `confirm`, approving (a first plan or an amendment) counts as the yes for the wave that comes first and for what is ready then. `job.step {session, job, step, action}` does the same as the item of a blocked step (`start`), and `skip` also sets aside a step that waits: the steps after it go on. It is refused for a finished step, and for one whose agent is open. `job.stop` also stops a job's steps from starting, and so does an `agent_interrupt` of a job or of all agents, until `job.resume {session, job}`. A closed session starts nothing; its steps are kept and go on when it opens again. Archiving skips the steps not started: an archived session is never resumed. What there is to start is read from Carnet, so after a restart of the server the job goes on where it was once its session is resumed; an agent that was at work when it stopped waits to be [resumed](#stopped-agents) as any other.
 
@@ -249,7 +250,29 @@ A step the user launches by hand (its kind, in its job) is that step, and counts
 
 **Renaming and stopping.** `session.rename {session, name}` names a session, running or not, and makes a temporary one active; `SESSION_NAME_TAKEN` when another session has the name. A terminal session is renamed only once it has ended (`SESSION_RUNNING` before), since its harness keeps its own title, and an archived one never. `job.rename {session, job, title}` follows the same rule and refuses a title that is empty, over 40 characters, made of digits alone (`INVALID_INPUT`) or borne by another open job, case aside (`JOB_TITLE_TAKEN`); the main of a server session is told the new name (until it has read it, the old one still gives this job), an open launch proposal that named the job by its old title takes its number, and the job's line comes again as `job.changed`. `job.stop {session, job}` stops the job's [steps](#starting-the-steps) from starting and interrupts the job's agents that are in a turn and returns their names in `interrupted`: they stay open, and as with `chat.interrupt` a queued message still goes: `goesOn` names those agents, and `waiting` the job's forks that start when the main's turn ends, which are not cancelled. A server without these methods answers `METHOD_NOT_FOUND`, and its views carry neither `can.rename` nor a job's `can`, so a client hides the actions.
 
-**Orchestrator.** A job may be led by an orchestrator, an agent with `role: 'orchestrator'`; the server does not start one yet. It has no kind: its view still carries `kind: 'orchestrator'` and `abbr: 'orc'`, so a client that does not read `role` shows it as it is. A job's `lead` is `session` (also when absent) or `orchestrator`; `owner` is always `session`. A pending item passed up to the human carries `passedUp {by, why, at}`. `job.event {session, id, job, step?, agent?, text, at}` tells what happened in a job, for a client's thread; the session's model never reads it, and the server does not send it yet.
+**Orchestrator.** Approving a plan of several steps gives its job an orchestrator: an agent with `role: 'orchestrator'`, a fork of the session as it is then (started cold with a written brief when the harness cannot fork). A job has one at most, and a plan of one step, a single agent or a chain stay with the session. It has no kind: its view still carries `kind: 'orchestrator'` and `abbr: 'orc'`, so a client that does not read `role` shows it as it is. A job's `lead` is `session` (also when absent) or `orchestrator`; `owner` is always `session`.
+
+The server wakes it when an agent of its job hands in, fails, is closed by hand or has its turn interrupted, when a step is blocked, and when a client's method settles an item it passed up. It is not told what it did itself. Events close together make one wake, one line each, and none is sent during a turn. Between wakes it has no process; it takes no room, is never paused and counts as light. The session is told nothing of these events.
+
+Its tools are those of the session, within its job: a call that acts on another job or another session, by name or through what it names (the target of a review it sends back, promotes or decides as `sent`), a gesture of the session, or a tool or parameter it has no rule for, is refused. `agent_update` with `pass_up` marks what an agent waits on (under its own name, what the steps wait for) as passed up: the pending item then carries `passedUp {by, why, at}`. The words of the person it gives to `agent_apply` (`words`) are recorded as claimed, never checked.
+
+It is written to, read and resumed like an agent. It is in one of these states, and these are its only moves:
+
+| State          | Meaning                                  | Leaves it by                                                              |
+| -------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| not started    | no conversation yet                      | the server starting it, a stop, the session closing                       |
+| at rest        | no turn, no process                      | a wake or a message, a stop, the session closing                          |
+| at work        | in a turn                                | the turn ending, a stop, a failure, the session closing                   |
+| session closed | its session closed or the server stopped | by itself once the session is open, a stop                                |
+| stopped        | by hand                                  | a person only: `agent.resume`, a message, `job.resume`                    |
+| failed         | failed again right after its restart     | a person only, as above; a stop                                           |
+| given back     | closed, its job led by the session       | nothing: only `lead:new` on the item, before it closes, gives another one |
+
+Interrupting it, its job or everything (`chat.interrupt`, `job.stop`, `agent_interrupt`) stops it, at rest too, before the agents' turns are cut. One that fails is restarted once. Every way back tells it what it missed and which agents of its job are down. At most two start at once. A closed session starts none; `agent.resume` on one opens its session.
+
+While it stays stopped, `pending.list` carries `lead:<job>`, "Nobody leads this job", answered with `lead:new` (a new orchestrator) or `lead:session`. Giving the job back, by that answer or by closing it, returns to the session what it had read in a turn that never ended, and no later plan of the job brings an orchestrator back. Its job stays open as long as it is.
+
+`job.event {session, id, job, step?, agent?, text, at}` tells what happened in a job, for a client's thread; the session's model never reads it, and the server does not send it yet.
 
 ### Applying
 
