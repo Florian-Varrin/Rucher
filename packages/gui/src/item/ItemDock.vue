@@ -128,7 +128,7 @@ const waits = (option: PendingOption): boolean =>
 
 function pick(index: number): void {
   const row = rows.value[index];
-  if (!row || locked.value || Date.now() < state.armedAt) return;
+  if (!row || row.option.unavailable || locked.value || Date.now() < state.armedAt) return;
   onFree.value = false;
   active.value = index;
   if (waits(row.option)) return;

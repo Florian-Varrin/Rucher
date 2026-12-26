@@ -1501,7 +1501,7 @@ test('agent_report ends with the gesture of the agent state, then its then optio
     [
       action('question', 'questions'),
       action('plan', 'ask'),
-      [recommended(implementNext), ...closeLater].join('\n'),
+      [implementNext, ...closeLater].join('\n'),
       modify,
     ].join('\n\n'),
   );
@@ -1570,7 +1570,7 @@ test('a plan never shows waves on Claude Code, whatever its steps', async () => 
   });
   const next = (await nextOf('design')) ?? '';
   expect(next).not.toContain('Waves');
-  expect(next).toContain('**Implement the whole plan with one agent (Recommended):**');
+  expect(next).toContain('**Implement the whole plan with one agent:**');
 });
 
 test('a recommended next step shows as Recommended; one that does not apply is ignored', async () => {
@@ -1626,7 +1626,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   expect(text).toContain('Plan, 2 steps:');
   const next = text.split('\n\nNext:\n')[1] ?? '';
   expect(next.startsWith(action('plan', 'ask'))).toBe(true);
-  expect(next).toContain('**Implement the whole plan with one agent (Recommended):**');
+  expect(next).toContain('**Implement the whole plan with one agent:**');
   expect(next).not.toContain('**Plan next');
   expect(next).not.toContain('**Review next');
   expect((await call('agent_list', { kind: 'free' })).text).toContain(

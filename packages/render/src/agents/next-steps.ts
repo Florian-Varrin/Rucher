@@ -129,6 +129,22 @@ export function orderedThen(applicable: readonly string[], leading: string | und
   return leading ? [leading, ...applicable.filter((text) => text !== leading)] : [...applicable];
 }
 
+// How a plan of several steps gets an agent each.
+function approvalLine(agent: string, approval: Approval): string {
+  if ('steps' in approval) {
+    const text = part('plan', 'approve', true) ?? '';
+    return recommend(text.replace('{{steps}}', String(approval.steps)));
+  }
+  const { message } = approval;
+  const text = fill(part('plan', message ? 'split' : 'unsplit', true) ?? '', { agent });
+  if (!message) return text;
+  // A function, so that a `$` in the message is kept.
+  return recommend(text.replace('{{message}}', () => message.replaceAll('\n', '\n  ')));
+}
+
+// Its steps left to approve, else the message that has them written; none for an agent gone for good.
+export type Approval = { steps: number } | { message?: string | undefined };
+
 /**
  * The options of an agent's then, its recommended step first, then every agent's own. In a
  * workflow run, the run's step leads and the other then steps follow as alternatives.
@@ -146,10 +162,13 @@ function optionsBlock(
   const back = step?.backTo;
   const leading = leadingThen(agent, applicable, step);
   const { workflowStep } = leading;
-  const recommended = own ? undefined : leading.recommended;
+  const { approval } = input;
+  // One agent is never what to recommend for several steps.
+  const oneForAll = input.wholePlan && leading.recommended === 'promote implement';
+  const recommended = own || approval || oneForAll ? undefined : leading.recommended;
   const demoted = own?.outdated && applicable.includes('apply') ? 'apply' : undefined;
   const ordered = orderedThen(applicable, recommended ?? workflowStep ?? demoted);
-  const lead: string[] = own ? [recommend(own.option)] : [];
+  const lead: string[] = own ? [approval ? own.option : recommend(own.option)] : [];
   const options: string[] = [];
   const steps: string[] = own ? [own.steps] : [];
   if (back && step) {
@@ -157,7 +176,7 @@ function optionsBlock(
     const rounds = step.loop?.rounds ?? (loopStep ? input.nextLoopRounds : undefined);
     const round = step.loop?.used ?? step.run.reviewRounds;
     const line = loopBackLine(back.name, round, rounds, server);
-    if (line) lead.push(own ? line : recommend(line));
+    if (line) lead.push(own || approval ? line : recommend(line));
   }
   // A round of a loop with no findings is counted by the send-back step, not by a plain resume.
   const loop = step?.current ? step.loop : undefined;
@@ -188,6 +207,7 @@ function optionsBlock(
     const extra = stepText(text, 'steps', agent, server);
     if (extra) steps.push(extra);
   }
+  if (approval) lead.unshift(approvalLine(agent.name, approval));
   if (own?.instead) options.splice(workflowStep ? 1 : 0, 0, own.instead);
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
@@ -252,6 +272,8 @@ export interface NextStepsInput {
   wholePlan?: boolean | undefined;
   // The number of steps of its plan's block.
   blockSteps?: number | undefined;
+  // Set in a server session for a plan that several agents can take.
+  approval?: Approval | undefined;
   step?: RunStep | undefined;
   // Its open discussions.
   discussions: readonly Discussion[];

@@ -5,7 +5,13 @@ import {
   resumesWithAnswers,
   type ThenContext,
 } from '@rucher/carnet';
-import { optionLabel, type OptionLabelInput, runThen, wholePlanConfirm } from '@rucher/render';
+import {
+  optionLabel,
+  type OptionLabelInput,
+  runThen,
+  WHOLE_PLAN_LABEL,
+  wholePlanConfirm,
+} from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
 import { waitingApply } from './apply-choices.ts';
@@ -174,5 +180,8 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   if (!options.some((item) => item.type === 'close')) options.push(option('close'));
   const later = laterOptions(carnet, session, agent);
   // Waiting for its apply is not a reason to recommend closing it.
-  return recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
+  const ordered = recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
+  return ordered.map((item) =>
+    item.label === WHOLE_PLAN_LABEL ? { ...item, recommended: false } : item,
+  );
 }

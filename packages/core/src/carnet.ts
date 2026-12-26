@@ -1227,7 +1227,8 @@ export class Carnet {
       host: LaunchHost,
     ): NextOutcome => this.write(() => nextAction(this, session, name, pick, text, host)),
     // A read: the report preview and the next steps.
-    summary: (session: string, name: string): ReportSummary => summarizeReport(this, session, name),
+    summary: (session: string, name: string, host?: StepRunHost): ReportSummary =>
+      summarizeReport(this, session, name, host),
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),

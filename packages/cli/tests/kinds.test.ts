@@ -92,7 +92,7 @@ test('Config holds every next step and contract, generated from docs/actions and
     later: ['option', 'after'],
     modify: ['option', 'option_server'],
     more: ['option', 'page'],
-    plan: ['ask'],
+    plan: ['approve', 'split', 'unsplit', 'ask'],
     promote: ['option', 'option_server', 'workflow', 'workflow_server', 'route'],
     question: ['questions'],
     read: ['ask'],

@@ -1,4 +1,5 @@
-import type { NextType } from '@rucher/protocol';
+import type { NextType, StepProblem } from '@rucher/protocol';
+import { problemLine } from './plan-steps.ts';
 
 // The wording of what a waiting agent offers the supervisor, and of what the server then says on
 // the supervisor's behalf to the main.
@@ -66,6 +67,27 @@ export function planWorkMission(agent: string): string {
 
 export const approveStepsLabel = (steps: number): string =>
   `Approve the ${steps === 1 ? 'step' : `${steps} steps`}`;
+
+export const SPLIT_LABEL = 'Split it into steps, one agent each';
+export const splitUnavailableLabel = (agent: string): string =>
+  `Cannot split it into steps: ${agent} cannot be resumed`;
+
+export const splitNote = (problems: readonly unknown[]): string =>
+  problems.length
+    ? 'Its steps block has errors: it cannot be approved step by step.'
+    : 'It has no steps block: it cannot be approved step by step.';
+
+/** What a plan agent is told so that each step of its plan can have an agent. */
+export function splitMessage(problems: readonly StepProblem[]): string {
+  const ask = problems.length
+    ? 'Fix the `steps` block of your plan, so that it can be approved step by step.'
+    : 'Split your plan into steps, one agent each: add the `steps` block your instructions describe to its `## Plan` section.';
+  return [
+    `${ask} A plan that is really one step gets a block of one step. Then hand in the plan again. The questions already answered stay answered: do not ask them again.`,
+    // Their lines are those of the saved plan, not of the report to edit.
+    ...problems.map(({ line: _line, ...problem }) => problemLine(problem)),
+  ].join('\n');
+}
 
 export function planApprovedText(steps: number): string {
   return `Plan approved: ${steps === 1 ? '1 step' : `${steps} steps`} in the job.`;

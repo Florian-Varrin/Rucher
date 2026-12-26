@@ -40,6 +40,8 @@ export const PendingOptionSchema = z.object({
   ),
   // What the client shows, and has confirmed, before it sends the choice.
   confirm: z.string().optional(),
+  // Shown to say why, never to be sent.
+  unavailable: z.boolean().optional(),
 });
 export type PendingOption = z.infer<typeof PendingOptionSchema>;
 

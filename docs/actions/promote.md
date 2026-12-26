@@ -4,7 +4,7 @@ An agent continues as another kind. In a [server session](../server.md) it stays
 
 A new agent of a read-only kind takes over the old agent's sandbox; of an isolated kind, the sandbox files don't survive: the old agent closes and its sandbox is removed.
 
-When the plan has several steps, the promotion to implement reads "Implement the whole plan with one agent"; with a `steps` block, it also gives the number of steps to confirm first.
+When the plan has several steps, the promotion to implement reads "Implement the whole plan with one agent"; with a `steps` block, it also gives the number of steps to confirm first. It is never the recommended choice: in a server session [the plan's steps](plan.md) are approved, or the plan split into steps, one agent each.
 
 <!-- next:option -->
 

@@ -12,6 +12,8 @@ import {
   prepareServerNew,
 } from '../src/index.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
+import { summarizeReport } from '../src/kinds.ts';
+import { endedContext } from '../src/main-context.ts';
 import { pendingItems, pendingList } from '../src/pending.ts';
 import { tempDirectory } from './helpers.ts';
 
@@ -241,6 +243,167 @@ describe('approving the steps of a plan', () => {
       'Implement the whole plan with one agent',
     );
     expect(steps()).toEqual([]);
+  });
+});
+
+const TEXT_PLAN = '## Plan\n\n1. Add it.\n2. Test it.\n';
+const WHOLE = 'Implement the whole plan with one agent';
+
+describe('the choices of a plan that waits', () => {
+  function served() {
+    const set = setup();
+    const { carnet, session } = set;
+    const resumable = () =>
+      carnet.agents.setHarnessRef(carnet.agents.require(session, 'csv').id, 'conversation-1');
+    const handInWith = (content: string) => {
+      writeFileSync(set.reportPath, content);
+      carnet.agents.finishWith(session, 'csv', {
+        reportPath: set.reportPath,
+        recommendedThen: { then: 'promote implement', reason: 'one agent is enough' },
+      });
+    };
+    const options = () => set.item().options;
+    const recommended = () =>
+      options()
+        .filter((option) => option.recommended)
+        .map(({ label }) => label);
+    const report = () => summarizeReport(carnet, session, 'csv');
+    return { ...set, resumable, handInWith, options, recommended, report };
+  }
+
+  test('recommends approving several steps, never one agent for them', () => {
+    const { handInWith, options, recommended, item, report, carnet, session } = served();
+    handInWith(plan(S1, S2));
+    expect(options()[0]!.label).toBe('Approve the 2 steps');
+    expect(recommended()).toEqual(['Approve the 2 steps']);
+    expect(options().find(({ label }) => label === WHOLE)).toMatchObject({
+      recommended: false,
+      confirm: expect.stringContaining('all 2 steps'),
+    });
+    expect(item().note).not.toContain('one agent is enough');
+
+    const summary = report();
+    expect(summary.next).toContain('**Approve the 2 steps (Recommended):**');
+    expect(summary.next).not.toContain(`${WHOLE} (Recommended)`);
+    expect(summary.options.filter((option) => option.recommended)).toEqual([]);
+    expect(summary.recommendedThen).toBeUndefined();
+
+    carnet.supervisor.reply(session, { item: item().id, option: options()[0]!.id }, HOST);
+    const [approved] = pendingList(carnet, session, [], HOST).aside;
+    expect(approved!.options.filter((option) => option.recommended)).toEqual([]);
+  });
+
+  test.each([
+    ['no steps block', TEXT_PLAN, 'add the `steps` block'],
+    ['a block with errors', plan(S1, step('id: s2, kind: nope')), 'No kind named nope'],
+    [
+      'a block that does not parse',
+      '## Plan\n\n```yaml\nsteps:\n  - { id: s1, title: t\n  - { id: s2 }\n```\n',
+      'Fix the `steps`',
+    ],
+  ])('has several steps split first, with %s', (_name, content, told) => {
+    const { handInWith, resumable, options, recommended, item, report, carnet, session, approve } =
+      served();
+    handInWith(content);
+    resumable();
+    const split = 'Split it into steps, one agent each';
+    expect(options()[0]).toMatchObject({ id: 'plan:split', label: split });
+    expect(recommended()).toEqual([split]);
+    expect(options().map(({ id }) => id)).toContain('next:promote:implement');
+    expect(report().next).toContain(`**${split} (Recommended):** \`agent_modify\` csv`);
+    expect(report().next).toContain(told);
+
+    const reply = carnet.supervisor.reply(session, { item: item().id, option: 'plan:split' }, HOST);
+    expect(reply.line!.sent).toContain(told);
+    expect(reply.effects).toMatchObject([{ type: 'wake', message: reply.line!.sent }]);
+    expect(carnet.agents.require(session, 'csv').status).toBe('running');
+
+    handInWith(plan(S1, S2));
+    carnet.agents.turnEnded(carnet.agents.require(session, 'csv').id);
+    expect(carnet.plans.latest(carnet.agents.require(session, 'csv').id)!.n).toBe(2);
+    approve();
+  });
+
+  test('leaves one agent out of the line the session reads for several steps', () => {
+    const { handInWith, carnet, session } = served();
+    const line = () => endedContext(carnet, carnet.agents.require(session, 'csv')).data;
+    handInWith(plan(S1));
+    expect(line()).toMatchObject({ recommendedThen: 'promote implement' });
+    handInWith(plan(S1, S2));
+    expect(line()).not.toHaveProperty('recommendedThen');
+  });
+
+  test('checks the models for agent_report as for the card', () => {
+    const { handInWith, resumable, carnet, session } = served();
+    handInWith(plan(S1, step('id: s2, kind: implement, run: { model: nope }')));
+    resumable();
+    const next = summarizeReport(carnet, session, 'csv', HOST).next;
+    expect(next).toContain('Split it into steps, one agent each (Recommended)');
+    expect(next).not.toContain('Approve the 2 steps');
+  });
+
+  test('never recommends two options of one item', () => {
+    const { handInWith, resumable, carnet, session, reportPath } = served();
+    const twice = () =>
+      pendingItems(carnet, session, [], HOST).filter(
+        (entry) => entry.options.filter((option) => option.recommended).length > 1,
+      );
+    const contents = [plan(S1), plan(S1, S2), plan(S1, step('id: s2, kind: nope')), TEXT_PLAN];
+    for (const content of contents) {
+      handInWith(content);
+      expect(twice()).toEqual([]);
+    }
+    resumable();
+    expect(twice()).toEqual([]);
+    carnet.agents.modify(session, 'csv', 'Ask me.');
+    carnet.agents.finishWith(session, 'csv', {
+      reportPath,
+      questions: [{ text: 'Which?', recommendation: 'sonnet' }],
+    });
+    carnet.agents.turnEnded(carnet.agents.require(session, 'csv').id);
+    expect(twice()).toEqual([]);
+  });
+
+  test('keeps the answers given when the plan is split', () => {
+    const { resumable, item, carnet, session, reportPath } = served();
+    writeFileSync(reportPath, TEXT_PLAN);
+    carnet.agents.finishWith(session, 'csv', {
+      reportPath,
+      questions: [{ text: 'Which?', recommendation: 'sonnet' }],
+    });
+    resumable();
+    carnet.supervisor.reply(session, { item: item().id, text: 'opus' }, HOST);
+    carnet.supervisor.reply(session, { item: item().id, option: 'plan:split' }, HOST);
+    expect(carnet.questions.list(session, 'csv')).toMatchObject([{ answer: 'opus' }]);
+  });
+
+  test('says when the agent cannot be resumed to split it', () => {
+    const { handInWith, options, recommended, item, report, carnet, session } = served();
+    handInWith(TEXT_PLAN);
+    expect(options()[0]).toMatchObject({
+      label: 'Cannot split it into steps: csv cannot be resumed',
+      unavailable: true,
+    });
+    expect(recommended()).toEqual([]);
+    expect(report().next).toContain('csv cannot be resumed');
+    expect(report().next).not.toContain('(Recommended)');
+    expect(() =>
+      carnet.supervisor.reply(session, { item: item().id, option: 'plan:split' }, HOST),
+    ).toThrow(expect.objectContaining({ code: 'OPTION_NOT_OFFERED' }));
+  });
+
+  test.each([
+    ['one step', plan(S1), ['Implement next', 'Approve the step']],
+    ['no step', '## Plan\n\nRename it.\n', ['Approve and launch']],
+  ])('is left as it was with %s', (_name, content, first) => {
+    const { handInWith, resumable, options, recommended } = served();
+    handInWith(content);
+    resumable();
+    const labels = options().map(({ label }) => label);
+    expect(labels).toEqual(expect.arrayContaining(first));
+    expect(labels).not.toContain('Split it into steps, one agent each');
+    expect(recommended()).toHaveLength(1);
+    expect(recommended()[0]).not.toBe('Approve the step');
   });
 });
 

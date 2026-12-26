@@ -33,7 +33,7 @@ const item: PendingItem = {
   at: '2026-12-02T00:00:00.000Z',
 };
 
-test('a choice to confirm sends nothing until it is confirmed', async () => {
+function mount(shown: PendingItem) {
   const sent: object[] = [];
   const series = createSeries({
     desk: {
@@ -44,7 +44,7 @@ test('a choice to confirm sends nothing until it is confirmed', async () => {
       refresh: () => Promise.resolve(),
     },
     chat: { keepUnsent: async () => {} },
-    items: () => [item],
+    items: () => [shown],
   });
   series.open('s1');
   const element = document.createElement('div');
@@ -54,10 +54,20 @@ test('a choice to confirm sends nothing until it is confirmed', async () => {
     chat: createChat(),
     series,
     session: 's1',
-    item,
+    item: shown,
   });
   app.mount(element);
   const find = (id: string) => element.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+  const close = () => {
+    app.unmount();
+    element.remove();
+  };
+  return { sent, find, close };
+}
+
+test('a choice to confirm sends nothing until it is confirmed', async () => {
+  const { sent, find, close } = mount(item);
 
   expect(find('item-confirm')).toBeNull();
   find(`option-${item.options[0]!.id}`)!.click();
@@ -68,6 +78,17 @@ test('a choice to confirm sends nothing until it is confirmed', async () => {
   find('ask-send')!.click();
   await nextTick();
   expect(sent).toMatchObject([{ item: 'agent:1', option: 'next:promote:implement' }]);
-  app.unmount();
-  element.remove();
+  close();
+});
+
+test('a choice the server says is unavailable sends nothing', async () => {
+  const option = { ...item.options[0]!, confirm: undefined, unavailable: true };
+  const { sent, find, close } = mount({ ...item, options: [option] });
+  const button = find(`option-${option.id}`)!;
+
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  button.click();
+  await nextTick();
+  expect(sent).toEqual([]);
+  close();
 });

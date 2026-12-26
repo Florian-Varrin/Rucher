@@ -23,7 +23,15 @@ import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, answeredPlan, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
-import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
+import {
+  applicableRoutes,
+  nextSteps,
+  nextThen,
+  planApproval,
+  runAfterClose,
+} from './next-steps.ts';
+import { recommendedThenOf } from './plan-choice.ts';
+import type { StepRunHost } from './step-run.ts';
 import { nextOptions } from './next-options.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
@@ -232,6 +240,7 @@ export function summarizeReport(
   carnet: Carnet,
   session: string,
   name: string,
+  host?: StepRunHost,
 ): EnrichedReportSummary {
   const agent = requireAgent(carnet, session, name);
   const report = reportWithPlan(carnet, agent);
@@ -244,10 +253,14 @@ export function summarizeReport(
     agent: carnet.status.agent(agent),
     reportPath: agent.reportPath,
     step: runStepOf(carnet, agent),
-    recommendedThen: agent.recommendedThen ?? undefined,
-    next: nextSteps(carnet, session, agent),
+    recommendedThen: recommendedThenOf(carnet, agent) ?? undefined,
+    next: nextSteps(carnet, session, agent, host),
     options: nextOptions(carnet, session, agent),
   };
+  // One agent is never what to recommend for several steps.
+  if (planApproval(carnet, session, agent, host)) {
+    summary.options = summary.options.map((option) => ({ ...option, recommended: false }));
+  }
   const then = nextThen(carnet, session, agent);
   if (then.length > 0) summary.then = then;
   // Its deliverable was never made: what stopped it is all there is to read.

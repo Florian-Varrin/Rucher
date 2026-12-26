@@ -8,12 +8,15 @@ import {
   orderedThen,
   runAfterCloseText,
   runThen,
+  splitMessage,
 } from '@rucher/render';
 import { delivery } from './code/deliver.ts';
 import { allInterfaces } from './harnesses/registry.ts';
+import { canSplit, planChoice } from './plan-choice.ts';
 import { reportWithPlan } from './plans.ts';
+import type { StepRunHost } from './step-run.ts';
 import { readPlanSteps } from './plan-steps.ts';
-import { extractSection, planSteps } from './report.ts';
+import { extractSection, stepCount } from './report.ts';
 import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 
@@ -48,8 +51,7 @@ export function thenContext(
       allInterfaces().find((iface) => iface.id === carnet.sessions.require(session).interface)
         ?.thenPrimitives ?? [],
     canResumeSource: canSendBack(carnet, session, agent.target) && !loopSpent(step),
-    // The steps of its block, else what its text counts.
-    planSteps: blockSteps || planSteps(plan).length,
+    planSteps: stepCount(plan),
     blockSteps,
     approvable: blockSteps > 0 && !carnet.plans.latest(agent.id)?.frozenAt,
     ...runThen(step),
@@ -133,9 +135,30 @@ function nextStepsInput(
   };
 }
 
-export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
+export function nextSteps(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  host?: StepRunHost,
+): string | undefined {
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
-  return nextStepsText(nextStepsInput(carnet, session, agent));
+  const approval = planApproval(carnet, session, agent, host);
+  return nextStepsText({ ...nextStepsInput(carnet, session, agent), approval });
+}
+
+/** What gives each step of a waiting plan its own agent, where a server can start them. */
+export function planApproval(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  host?: StepRunHost,
+): NextStepsInput['approval'] {
+  if (!runsAgents(carnet, session) || !deliverablesOf(agent).includes('plan')) return undefined;
+  if (['closed', 'running', 'blocked'].includes(agent.status)) return undefined;
+  const { several, approvable, split } = planChoice(carnet, session, agent, host);
+  if (!several) return undefined;
+  if (approvable) return { steps: approvable.steps };
+  return canSplit(agent) ? { message: splitMessage(split!.problems) } : {};
 }
 
 /** The then steps a waiting agent's options offer, the one they lead with first. */

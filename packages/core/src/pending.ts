@@ -4,8 +4,6 @@ import {
   DISCUSS,
   type Discussion,
   type SessionView,
-  keptSteps,
-  sharedRepos,
 } from '@rucher/carnet';
 import {
   LATER,
@@ -14,7 +12,6 @@ import {
   type PendingItem,
   type PendingOption,
   type PendingPermission,
-  type Step,
 } from '@rucher/protocol';
 import {
   APPLY_LABELS,
@@ -36,6 +33,9 @@ import {
   permissionTitle,
   PLAN_QUESTION,
   approveStepsLabel,
+  SPLIT_LABEL,
+  splitNote,
+  splitUnavailableLabel,
   acceptStepLabel,
   closedSessionText,
   CLOSED_SESSION_TITLE,
@@ -46,9 +46,6 @@ import {
   stoppedJobText,
   waveText,
   waveTitle,
-  chainLeavesLine,
-  loopLimitLine,
-  overlapLine,
   planApprovedText,
   FREE_TEXT,
   grantsLine,
@@ -78,9 +75,8 @@ import { findingRows } from './finding-routes.ts';
 import { findingsView } from './kinds.ts';
 import type { LaunchHost } from './launch-suggest.ts';
 import { nextOptions } from './next-options.ts';
+import { canSplit, type PlanChoice, planChoice, recommendedThenOf } from './plan-choice.ts';
 import { questionOptions } from './question-options.ts';
-import { readPlanSteps } from './plan-steps.ts';
-import { loopRounds } from './workflow-steps.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
@@ -357,21 +353,45 @@ function excerpt(carnet: Carnet, agent: Agent, type: HandedType): string {
         ? ['done']
         : FOR_MAIN_SECTIONS;
   const section = report === undefined ? undefined : extractSection(report, names);
-  return unheaded(firstLines(section, EXCERPT_LINES)).join('\n') || (agent.task ?? '');
+  return plain(firstLines(section, EXCERPT_LINES)).join('\n') || (agent.task ?? '');
 }
 
-// Drops the heading marks, which a fenced line keeps: there a '#' is code.
-function unheaded(lines: readonly string[]): string[] {
+// Drops the Markdown marks, which fenced lines keep: there they are code.
+function plain(lines: readonly string[]): string[] {
   let fence: string | undefined;
-  return lines.map((line) => {
+  return lines.flatMap((line) => {
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
-      if (mark?.startsWith(fence)) fence = undefined;
-      return line;
+      if (!mark?.startsWith(fence)) return [line];
+      fence = undefined;
+      return [];
     }
     fence = mark;
-    return line.replace(/^#{1,6}\s+/, '');
+    return mark ? [] : [plainMarks(line.replace(/^#{1,6}\s+/, ''))];
   });
+}
+
+// A link or an image, its address holding at most one level of parentheses.
+const LINK = /!?\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g;
+
+function unmarked(text: string): string {
+  return text
+    .replace(LINK, '$1')
+    .replace(/\*\*(?=\S)(.*?\S)\*\*/g, '$1')
+    .replace(/(?<![\w.])__(?=\S)((?:(?!__).)*?\S)__(?![\w(]|\.\w)/g, '$1')
+    .replace(/(^|[^\w*/])\*(?=[^\s*/.])([^*]*?[^\s*/])\*(?![\w*])/g, '$1$2');
+}
+
+// Code spans and escaped characters are kept as written, without what marks them.
+function plainMarks(line: string): string {
+  const kept: string[] = [];
+  const hidden = line.replace(
+    /(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)|\\([\\`*_[\]()#+.!|-])/g,
+    (_, _ticks, code: string | undefined, escaped: string | undefined) =>
+      `\0${kept.push(code?.trim() ?? escaped!) - 1}\0`,
+  );
+  // oxlint-disable-next-line no-control-regex
+  return unmarked(hidden).replace(/\0(\d+)\0/g, (_, index: string) => kept[Number(index)]!);
 }
 
 function handedType(agent: Agent, options: readonly NextOptionData[]): HandedType {
@@ -381,30 +401,21 @@ function handedType(agent: Agent, options: readonly NextOptionData[]): HandedTyp
   return deliverablesOf(agent).includes('plan') ? 'plan' : 'report';
 }
 
-// Where a plan's steps stand: left to approve, or in the job.
-function planState(carnet: Carnet, agent: Agent) {
-  const latest = carnet.plans.latest(agent.id);
-  const version = latest?.n ?? 0;
-  const held = carnet.steps.ofPlan(agent.id).length;
-  if (latest?.frozenAt) return { version, approved: held || undefined };
-  const report = latest ? undefined : reportWithPlan(carnet, agent);
-  const read = readPlanSteps(latest?.content ?? report ?? '');
-  const steps = read?.drafts.map(({ fields }) => fields) ?? [];
-  if (!steps.length) return { version };
-  const complete = steps.filter((step): step is Step => step.id !== undefined);
-  // A step left as written keeps the rounds approved for it.
-  const kept = keptSteps(carnet.steps.ofPlan(agent.id), complete);
-  const replaced = agent.job === null ? [] : carnet.steps.besidePlan(agent.job, agent.id).replaced;
-  const notes = [
-    ...complete.flatMap(({ id, loop }) => {
-      if (!loop) return [];
-      const rounds = kept.get(id)?.step.loop?.rounds ?? loopRounds(carnet, { loop });
-      return [loopLimitLine({ step: id, back: loop.back, rounds })];
-    }),
-    ...sharedRepos(complete).map(overlapLine),
-    ...(replaced.length ? [chainLeavesLine(replaced.map(({ step }) => step.kind!))] : []),
-  ].join('\n');
-  return { version, approvable: { steps: steps.length, notes } };
+// The gesture that gives each step its own agent: approving them, else having them written.
+function planOption(
+  agent: Agent,
+  plan: PlanChoice,
+  offered: readonly PendingOption[],
+): PendingOption | undefined {
+  if (plan.approvable) {
+    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+      recommended: plan.several || !offered.some((entry) => entry.recommended),
+    });
+  }
+  if (!plan.split) return undefined;
+  return canSplit(agent)
+    ? option(SPLIT_OPTION, SPLIT_LABEL, { recommended: true })
+    : option(SPLIT_OPTION, splitUnavailableLabel(agent.name), { unavailable: true });
 }
 
 function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
@@ -413,35 +424,31 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   const queued = agent.status === 'apply' && waitingApply(scope.carnet, agent.id) !== undefined;
   const type = queued ? 'apply' : handedType(agent, options);
   const promotions = options.filter((item) => item.type === 'promote');
-  const plan = type === 'plan' ? planState(scope.carnet, agent) : undefined;
+  const plan =
+    type === 'plan' ? planChoice(scope.carnet, scope.session, agent, scope.host) : undefined;
   // With steps to approve on their own, a promotion does not stand for the approval.
   const approve =
-    type === 'plan' && !plan?.approvable && !plan?.approved
+    type === 'plan' && !plan?.approvable && !plan?.approved && !plan?.split
       ? { several: promotions.length > 1 }
       : undefined;
+  const served = runsAgents(scope.carnet, scope.session);
   const accepts =
-    runsAgents(scope.carnet, scope.session) && !scope.host.closed
-      ? acceptableStep(scope.carnet, scope.session, agent)
-      : undefined;
+    served && !scope.host.closed ? acceptableStep(scope.carnet, scope.session, agent) : undefined;
   const offered = options
     .map((next) => nextPendingOption(scope, agent, next, approve))
-    .map((entry) => (accepts ? { ...entry, recommended: false } : entry));
+    .map((entry) => (accepts || plan?.several ? { ...entry, recommended: false } : entry));
   if (accepts) {
     offered.unshift(
-      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: true }),
+      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: !plan?.several }),
     );
   }
-  const steps = plan?.approvable
-    ? option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
-        recommended: !offered.some((entry) => entry.recommended),
-      })
-    : undefined;
+  const steps = plan && planOption(agent, plan, offered);
   const text = excerpt(scope.carnet, agent, type);
   const reason = holder
     ? waitsText(holder)
     : agent.nothingToApply
       ? NOTHING_TO_APPLY
-      : (agent.recommendedThen?.reason ?? null);
+      : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
   return {
     id: `agent:${agent.id}`,
     type,
@@ -453,7 +460,14 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     text: type !== 'plan' ? text : plan?.approved ? planApprovedText(plan.approved) : PLAN_QUESTION,
     note:
       type === 'plan'
-        ? [text, plan?.approvable?.notes, reason].filter(Boolean).join('\n\n') || null
+        ? [
+            text,
+            plan?.approvable?.notes,
+            served && plan?.split && splitNote(plan.split.problems),
+            reason,
+          ]
+            .filter(Boolean)
+            .join('\n\n') || null
         : reason,
     options: steps ? [steps, ...offered] : offered,
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
@@ -468,6 +482,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
 export const APPLY_OPTION = 'apply:';
 // Followed by the version of the plan it approves.
 export const APPROVE_OPTION = 'approve:';
+export const SPLIT_OPTION = 'plan:split';
 
 // A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
 function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {

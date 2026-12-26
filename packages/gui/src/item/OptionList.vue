@@ -23,7 +23,7 @@ defineExpose({ focus: () => void nextTick(() => current()?.focus()), reveal });
         :aria-current="index === active ? 'true' : undefined"
         :aria-keyshortcuts="index < 9 ? String(index + 1) : undefined"
         :data-testid="`option-${row.id}`"
-        :aria-disabled="disabled ? 'true' : undefined"
+        :aria-disabled="disabled || row.option.unavailable ? 'true' : undefined"
         @focus="emit('select', index)"
         @click="emit('pick', index)"
       >

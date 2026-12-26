@@ -784,10 +784,15 @@ const agentReport = defineTool({
     name: z.string().min(1).optional().describe('Name or its start; omit for the first waiting'),
     session,
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const name = nextAgent(carnet, sessionId, args.name);
     if (!name) return { text: 'Nothing waiting on the user.' };
-    return { text: renderReportSummary(carnet.agents.summary(sessionId, name)) };
+    // The models, so that a plan's steps are checked as the waiting item checks them.
+    const host = {
+      models: runtime?.models?.(),
+      ...(runtime?.efforts ? { efforts: (model: string) => runtime.efforts!(model) } : {}),
+    };
+    return { text: renderReportSummary(carnet.agents.summary(sessionId, name, host)) };
   },
 });
 

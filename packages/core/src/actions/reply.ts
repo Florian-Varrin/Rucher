@@ -22,6 +22,7 @@ import {
   loopLimitLine,
   chainLeavesLine,
   planApprovedText,
+  splitMessage,
   applyOutcome,
   commitMessage,
   committingText,
@@ -60,6 +61,7 @@ import { nextOptions } from '../next-options.ts';
 import {
   APPLY_OPTION,
   APPROVE_OPTION,
+  SPLIT_OPTION,
   RESUME_OPTION,
   LEAD_OPTION,
   STEP_OPTION,
@@ -67,6 +69,7 @@ import {
   nextOptionId,
   pendingList,
 } from '../pending.ts';
+import { planChoice } from '../plan-choice.ts';
 import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
 import type { TriageInput } from './findings.ts';
@@ -490,6 +493,24 @@ function applyReply(call: Call, agent: Agent): Done {
   };
 }
 
+// The plan goes back to its agent, to come back as a new version.
+function splitReply({ carnet, session, host, chosen }: Call, agent: Agent): Done {
+  const { split } = planChoice(carnet, session, agent, host);
+  const words = splitMessage(split!.problems);
+  const result = carnet.agents.modify(session, agent.name, words);
+  return {
+    line: {
+      to: toAgent(agent.name),
+      agent,
+      text: replyText(chosen!.label, agent.name, RESUMING),
+      sent: words,
+      open: true,
+    },
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, words)],
+  };
+}
+
 // The server's own gesture: nothing is sent to the agent nor to the session.
 function approveReply(call: Call, agent: Agent, option: string): Done {
   const { carnet, session, host } = call;
@@ -527,6 +548,7 @@ function agentReply(call: Call): Done {
   }
   const { name } = agent;
   if (chosen?.id.startsWith(APPROVE_OPTION)) return approveReply(call, agent, chosen.id);
+  if (chosen?.id === SPLIT_OPTION) return splitReply(call, agent);
   if (chosen?.id === STEP_OPTION.accept) {
     const found = acceptableStep(carnet, session, agent)!;
     carnet.steps.accept(session, found.job, found.step);
@@ -722,6 +744,7 @@ export function reply(
     }
     throw refuse(`option ${input.option}`);
   }
+  if (chosen?.unavailable) throw refuse(chosen.label);
   const text = input.text?.trim() || undefined;
   if (!chosen && text !== undefined && item.freeText === null) throw refuse('text');
   if (!chosen && text === undefined && !(input.answers && item.type === 'session-question')) {

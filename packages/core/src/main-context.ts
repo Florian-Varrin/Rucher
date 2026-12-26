@@ -42,6 +42,7 @@ import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
+import { recommendedThenOf } from './plan-choice.ts';
 
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
 // events are queued: what the main did itself, its tool's answer already told it.
@@ -70,6 +71,7 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
     (agent.status === 'blocked'
       ? (agent.note ?? (agent.blockedOn && `waits on ${agent.blockedOn}`))
       : null);
+  const then = recommendedThenOf(carnet, agent);
   const data: EndedLine = {
     name: agent.name,
     status: agent.status,
@@ -81,7 +83,7 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
           blocking: findings.filter((finding) => finding.severity === 'blocking').length,
         }
       : {}),
-    ...(agent.recommendedThen ? { recommendedThen: agent.recommendedThen.then } : {}),
+    ...(then ? { recommendedThen: then.then } : {}),
     ...(cause ? { blockedCause: cause } : {}),
   };
   return { kind: 'agent.ended', agentId: agent.id, data };
