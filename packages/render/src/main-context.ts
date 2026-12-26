@@ -1,3 +1,4 @@
+import { WORKFLOWS_REMOVED } from '@rucher/protocol';
 import type { MainContextItem } from '@rucher/carnet';
 import {
   type JobDoneLine,
@@ -269,8 +270,25 @@ export interface StepLine {
   holds?: string[] | undefined;
 }
 
+export type RemovedWorkflowsLine =
+  | { text: string }
+  | { runs: { id: number; name: string; agents: string[]; next: string[] }[] };
+
+function leftRuns(runs: Extract<RemovedWorkflowsLine, { runs: unknown }>['runs']): string {
+  const lines = runs.map(({ id, name, agents, next }) => {
+    const open = agents.length
+      ? `${agents.join(', ')} ${agents.length > 1 ? 'stay' : 'stays'} open`
+      : 'no agent is left open';
+    const rest = next.length ? `not started: ${next.join(', then ')}` : 'nothing left to start';
+    return `- ${name} (run ${id}): ${open}; ${rest}`;
+  });
+  return `${WORKFLOWS_REMOVED}. These were under way, and nothing starts their next steps any more. Tell the user:\n${lines.join('\n')}`;
+}
+
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
-  'workflows.removed': (data: { text: string }) => ({ line: data.text }),
+  'workflows.removed': (data: RemovedWorkflowsLine) => ({
+    line: 'text' in data ? data.text : leftRuns(data.runs),
+  }),
   'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
   'gesture.answered': (data: GestureLine) => ({ line: data.text }),
   'lead.answered': (data: AnsweredUpLine) => ({

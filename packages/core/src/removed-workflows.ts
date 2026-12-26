@@ -4,8 +4,8 @@ import {
   type OldWorkflows,
   oldWorkflows,
   oldWorkflowsWarning,
-  WORKFLOWS_REMOVED,
 } from '@rucher/config';
+import { renderMainContext } from '@rucher/render';
 import { exists, mkdir, readFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
@@ -62,30 +62,21 @@ export function takeOldWorkflowsWarning(
   return oldWorkflowsWarning(unseen);
 }
 
-/** What the runs under way when workflows were removed had yet to start, said once. */
-export function takeLeftRunsNotice(carnet: Carnet, session: string): string | undefined {
-  const runs = carnet.takeLeftRuns(session);
-  if (!runs.length) return undefined;
-  const lines = runs.map(({ id, name, agents, next }) => {
-    const open = agents.length
-      ? `${agents.join(', ')} ${agents.length > 1 ? 'stay' : 'stays'} open`
-      : 'no agent is left open';
-    const rest = next.length ? `not started: ${next.join(', then ')}` : 'nothing left to start';
-    return `- ${name} (run ${id}): ${open}; ${rest}`;
-  });
-  return `${WORKFLOWS_REMOVED}. These were under way, and nothing starts their next steps any more. Tell the user:\n${lines.join('\n')}`;
-}
-
-/** Queues the left runs for a main the server runs, which reads it with its next message. */
-export function queueLeftRunsNotice(carnet: Carnet, session: string): void {
-  if (!runsAgents(carnet, session)) return;
-  carnet.atomically(() => queue(carnet, session, takeLeftRunsNotice(carnet, session)));
+/** The runs that went with workflows, for a main the server does not run: it reads them now. */
+export function takeRemovedRunsNotice(carnet: Carnet, session: string): string | undefined {
+  if (runsAgents(carnet, session)) return undefined;
+  const pending = carnet.mainContext
+    .pending(session)
+    .filter((item) => item.kind === 'workflows.removed');
+  if (!pending.length) return undefined;
+  const ids = pending.map((item) => item.id);
+  const due = carnet.mainContext.deliver(session, 'message', ids);
+  return due.length ? renderMainContext(due).text : undefined;
 }
 
 /** All a server's main is told of the removed workflows when its session opens. */
 export function queueRemovedWorkflows(carnet: Carnet, session: string): void {
   if (!runsAgents(carnet, session)) return;
-  queueLeftRunsNotice(carnet, session);
   const workspaces = carnet.workspace ? [carnet.workspace] : [];
   queue(carnet, session, takeOldWorkflowsWarning(carnet.env, 'session', workspaces));
 }

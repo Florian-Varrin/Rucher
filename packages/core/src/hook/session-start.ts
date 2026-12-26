@@ -4,7 +4,7 @@ import { RULES_UPDATED_NOTICE, rulesVersion } from '../prompt/prompt.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
-import { takeLeftRunsNotice, takeOldWorkflowsWarning } from '../removed-workflows.ts';
+import { takeOldWorkflowsWarning, takeRemovedRunsNotice } from '../removed-workflows.ts';
 import { specMap } from '../spec-map.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
@@ -137,7 +137,7 @@ export function handleSessionStart(
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
   contextParts.push(...sessionContext(carnet, session, source));
-  const left = takeLeftRunsNotice(carnet, session.id);
+  const left = takeRemovedRunsNotice(carnet, session.id);
   if (left) contextParts.push(left);
   if (
     session.promptVersion &&

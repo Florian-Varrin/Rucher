@@ -1,17 +1,30 @@
 import { loadGlobalConfig, loadKinds, loadPresets } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { backupsDirectory, databasePath, rucherPaths } from '@rucher/system';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vite-plus/test';
 import {
+  Carnet,
   createWorkspace,
   findOldWorkflows,
+  handleSessionStart,
   listWorkspaces,
+  migrate,
+  schemaVersion,
+  takeMainContext,
   takeOldWorkflowsWarning,
 } from '../src/index.ts';
-import { takeLeftRunsNotice } from '../src/removed-workflows.ts';
+import { openCarnetFile } from '../src/carnet-file.ts';
 import { workspaceFilePath } from '../src/workspace/workspace.ts';
-import { SESSION, testHome, withSession } from './helpers.ts';
+import {
+  builtInDef,
+  SESSION,
+  tempDirectory,
+  testHome,
+  testWorkspace,
+  withSession,
+} from './helpers.ts';
 
 function userFile(env: NodeJS.ProcessEnv, folder: string, file: string, text: string): string {
   const directory = join(rucherPaths(env).config, folder);
@@ -78,51 +91,80 @@ test('a launch or a preset naming a workflow is refused with a sentence that say
   );
 });
 
-test('a run under way is named once, its agents stay open and leave it, its row is not written', () => {
-  const { carnet } = withSession();
-  const create = (name: string, target?: string) =>
-    carnet.agents.create(SESSION, {
-      name,
-      task: 't',
-      kind: target ? 'review' : 'implement',
-      mission: 'm',
-      ...(target ? { target } : { isolated: `/wt/${name}` }),
-    }).agent;
-  const cart = create('cart');
-  carnet.agents.finish(SESSION, 'cart', { reportPath: '/tmp/cart.md', hasQuestions: false });
-  const check = create('cart-check', 'cart');
-  const snapshot = JSON.stringify({
-    steps: [{ kind: 'implement' }, { kind: 'review' }, { kind: 'implement' }],
-  });
+// A terminal session left by the previous version, a run of it looping.
+function previousVersion(mode: 'interactive' | 'server') {
+  const env = testHome();
+  const path = databasePath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  migrate(db, 57);
   const at = '2026-12-06T00:00:00.000Z';
-  const run = Number(
-    carnet.db
-      .prepare(
-        `INSERT INTO workflow_runs
-           (session, name, snapshot, step_index, agent_id, status, started_at, updated_at)
-         VALUES (?, 'feature', ?, 1, ?, 'looping', ?, ?)`,
-      )
-      .run(SESSION, snapshot, check.id, at, at).lastInsertRowid,
+  const interfaceId = mode === 'server' ? 'rucher' : 'claude-code';
+  db.prepare(
+    `INSERT INTO sessions (id, workspace, kind, status, interface, mode, created_at, last_active_at)
+     VALUES (?, 'shop', 'temp', 'idle', ?, ?, ?, ?)`,
+  ).run(SESSION, interfaceId, mode, at, at);
+  const run = db
+    .prepare(
+      `INSERT INTO workflow_runs
+         (session, name, snapshot, step_index, status, started_at, updated_at)
+       VALUES (?, 'feature', ?, 1, 'looping', ?, ?)`,
+    )
+    .run(
+      SESSION,
+      JSON.stringify({ steps: [{ kind: 'implement' }, { kind: 'review' }, { kind: 'implement' }] }),
+      at,
+      at,
+    ).lastInsertRowid;
+  const insert = db.prepare(
+    `INSERT INTO agents (session, name, task, status, kind, kind_def, target, blocked_on,
+       workflow_run, started_at, updated_at)
+     VALUES (?, ?, 't', 'running', 'implement', ?, ?, ?, ?, ?, ?)`,
   );
-  const join = carnet.db.prepare(
-    'UPDATE agents SET workflow_run = ?, step_index = ?, blocked_on = ? WHERE id = ?',
-  );
-  join.run(run, 0, null, cart.id);
-  join.run(run, 1, 'cart', check.id);
-  const row = () => carnet.db.prepare('SELECT * FROM workflow_runs').get();
-  const before = row();
+  const kind = JSON.stringify(builtInDef('implement'));
+  insert.run(SESSION, 'cart', kind, null, null, run, at, at);
+  insert.run(SESSION, 'cart-check', kind, 'cart', 'cart', run, at, at);
+  db.close();
+  const root = tempDirectory();
+  const open = () =>
+    new Carnet(openCarnetFile(path, env, true), testWorkspace(root, 'shop'), { env });
+  return { env, path, root, open };
+}
 
-  const notice = takeLeftRunsNotice(carnet, SESSION)!;
-  expect(notice).toContain('cart, cart-check stay open; not started: implement');
-  expect(takeLeftRunsNotice(carnet, SESSION)).toBeUndefined();
-  expect(row()).toEqual(before);
-  expect(carnet.agents.require(SESSION, 'cart-check')).toMatchObject({
-    status: 'running',
-    blockedOn: null,
-  });
-  expect(
-    carnet.db.prepare('SELECT COUNT(*) AS total FROM agents WHERE workflow_run IS NOT NULL').get(),
-  ).toEqual({ total: 0 });
+test('a terminal session is told once of a run under way, at its start after the update', () => {
+  const { env, root, open } = previousVersion('interactive');
+  const carnet = open();
+  const start = (source: string) =>
+    handleSessionStart(carnet, { session_id: SESSION, cwd: root, source }, env).additionalContext ??
+    '';
+
+  expect(start('resume')).toContain(
+    'feature (run 1): cart, cart-check stay open; not started: implement',
+  );
+  expect(start('resume')).not.toContain('run 1');
+  expect(carnet.agents.require(SESSION, 'cart-check')).toMatchObject({ blockedOn: null });
+  const copies = readdirSync(backupsDirectory(env));
+  expect(copies).toHaveLength(1);
+  const copy = new DatabaseSync(join(backupsDirectory(env), copies[0]!, 'carnet.db'));
+  expect(schemaVersion(copy)).toBe(57);
+  copy.close();
+  carnet.close();
+});
+
+test('a server main reads it with its next message, not from its hooks', () => {
+  const { env, root, open } = previousVersion('server');
+  const carnet = open();
+  const started = handleSessionStart(
+    carnet,
+    { session_id: SESSION, cwd: root, source: 'resume' },
+    env,
+  );
+  expect(started.additionalContext ?? '').not.toContain('run 1');
+  expect(takeMainContext(carnet, SESSION, 'message')!.text).toContain(
+    'feature (run 1): cart, cart-check stay open',
+  );
+  expect(takeMainContext(carnet, SESSION, 'message')).toBeUndefined();
+  carnet.close();
 });
 
 test('a proposal saved with only a workflow run says why it cannot launch', () => {

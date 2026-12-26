@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { createWorkspace, openWorkspaceCarnet, prepareServerNew } from '@rucher/core';
-import { rucherPaths } from '@rucher/system';
+import {
+  Carnet,
+  createWorkspace,
+  listWorkspaces,
+  migrate,
+  openWorkspaceCarnet,
+  prepareServerNew,
+} from '@rucher/core';
+import { databasePath, rucherPaths } from '@rucher/system';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
@@ -36,7 +44,11 @@ function updated() {
   writeFileSync(join(repo, 'README.md'), 'shop\n');
   git('add', '.');
   git('commit', '-q', '-m', 'first');
-  const carnet = openWorkspaceCarnet(createWorkspace('shop', { repos: [repo], env }), { env });
+  const path = databasePath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  migrate(db, 57);
+  const carnet = new Carnet(db, createWorkspace('shop', { repos: [repo], env }), { env });
   const session = prepareServerNew(carnet, {
     kind: 'active',
     name: 'cart',
@@ -84,7 +96,8 @@ function updated() {
   const workflows = join(rucherPaths(env).config, 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'spike.md'), '');
-  return { root, env, carnet, session };
+  carnet.close();
+  return { root, env, session };
 }
 
 async function boot({ root, env }: { root: string; env: NodeJS.ProcessEnv }) {
@@ -114,17 +127,19 @@ async function boot({ root, env }: { root: string; env: NodeJS.ProcessEnv }) {
 
 test('a server session is told once of a run under way and of old files, nothing started', async () => {
   const before = updated();
-  const { carnet, session } = before;
+  const { env, session } = before;
+  const first = await boot(before);
+  cleanups.unshift(first.stop);
+  const carnet = openWorkspaceCarnet(listWorkspaces(env)[0]!, { env });
+  cleanups.unshift(() => carnet.close());
   const told = () =>
     carnet.mainContext
       .pending(session)
       .filter((line) => line.kind === 'workflows.removed')
-      .map((line) => (line.data as { text: string }).text);
-  const first = await boot(before);
-  cleanups.unshift(first.stop);
+      .map((line) => JSON.stringify(line.data));
 
-  expect(told()).toEqual([expect.stringContaining('cart, cart-check stay open')]);
-  expect(told()[0]).toContain('not started: implement');
+  const runs = expect.stringContaining('"agents":["cart","cart-check"],"next":["implement"]');
+  expect(told()).toEqual([runs]);
   expect(first.harness.runners).toEqual([]);
   expect(carnet.agents.require(session, 'cart-check')).toMatchObject({
     status: 'review',
@@ -136,17 +151,14 @@ test('a server session is told once of a run under way and of old files, nothing
   });
 
   await first.client.request('session.resume', { session });
-  expect(told()).toEqual([
-    expect.stringContaining('cart, cart-check stay open'),
-    expect.stringContaining('spike.md'),
-  ]);
+  expect(told()).toEqual([runs, expect.stringContaining('spike.md')]);
   expect(first.harness.runners.flatMap((runner) => runner.sent)).toEqual([]);
 
   await first.client.request('chat.send', { session, target: { to: 'main' }, text: 'hello' });
   await expect.poll(() => told()).toEqual([]);
   const read = first.harness.runners.flatMap((runner) => runner.sent);
   expect(JSON.stringify(read)).toContain('spike.md');
-  expect(JSON.stringify(read)).toContain('cart, cart-check stay open');
+  expect(JSON.stringify(read)).toContain('cart, cart-check stay open; not started: implement');
 
   await first.client.request('session.close', { session });
   await first.client.request('session.resume', { session });

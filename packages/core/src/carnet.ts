@@ -75,7 +75,6 @@ import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { proposalsNaming } from './jobs.ts';
 import { endJob, type JobEndInput } from './job-end.ts';
 import { resolvedConfig } from './config.ts';
-import { type LeftRun, sessionsWithLeftRuns, takeLeftRuns } from '@rucher/carnet';
 import {
   addChain,
   blockStep,
@@ -687,14 +686,6 @@ export class Carnet {
     hand: (from: number, to: number) =>
       this.write(() => handSteps(this.ctx.db, from, to, this.ctx.now().toISOString())),
   };
-  sessionsWithLeftRuns(): string[] {
-    return sessionsWithLeftRuns(this.ctx);
-  }
-
-  takeLeftRuns(session: string): LeftRun[] {
-    return this.write(() => takeLeftRuns(this.ctx, session));
-  }
-
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }

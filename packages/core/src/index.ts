@@ -560,7 +560,6 @@ export {
 } from './job-end.ts';
 export {
   findOldWorkflows,
-  queueLeftRunsNotice,
   queueRemovedWorkflows,
   takeOldWorkflowsWarning,
 } from './removed-workflows.ts';

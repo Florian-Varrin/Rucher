@@ -143,19 +143,15 @@ function jobStates(db: ReturnType<typeof databaseAt>): string[] {
     .map((row) => String(row.state));
 }
 
-test('a job closes with its last agent and run, and reopens with a new one', () => {
+test('a job closes with its last agent, and reopens with a new one', () => {
   const db = databaseAt();
   addSession(db, 's1');
   const ctx = testContext(db);
   const job = openJob(ctx, 's1', 'Cache the cart').id;
-  const run = addRun(db, 's1');
-  db.prepare('UPDATE workflow_runs SET job = ?').run(job);
-  const first = addAgent(db, 's1', 'cart', { run });
+  const first = addAgent(db, 's1', 'cart');
   db.prepare('UPDATE agents SET job = ? WHERE id = ?').run(job, first);
 
   db.prepare("UPDATE agents SET status = 'closed'").run();
-  expect(jobStates(db)).toEqual(['open']);
-  db.prepare("UPDATE workflow_runs SET status = 'done'").run();
   expect(jobStates(db)).toEqual(['closed']);
 
   db.prepare(

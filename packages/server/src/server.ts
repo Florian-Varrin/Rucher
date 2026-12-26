@@ -90,7 +90,6 @@ import {
   type PendingList,
   type StoredReplyLine,
   withoutSessionEnv,
-  queueLeftRunsNotice,
   takeOldWorkflowsWarning,
   type DirectLine,
   APPROVE_OPTION,
@@ -2168,15 +2167,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
       } catch (error) {
         log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
-      }
-    }
-    // An open session is told without being opened again.
-    for (const id of store.workspace(null).sessionsWithLeftRuns()) {
-      try {
-        const carnet = carnetFor(store, id);
-        if (!carnet.sessions.require(id).archivedAt) queueLeftRunsNotice(carnet, id);
-      } catch (error) {
-        log.write(`session ${id} not told of removed workflows: ${(error as Error).message}`);
       }
     }
     markStoppedAgents(store, causes, { startup: true, log: (line) => log.write(line) });

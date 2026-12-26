@@ -47,7 +47,6 @@ test('migrates an in-memory database to the latest version', () => {
     'spec_snapshots',
     'sqlite_sequence',
     'table_items',
-    'workflow_runs',
   ]);
   db.close();
 });

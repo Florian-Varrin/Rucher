@@ -16,7 +16,6 @@ export const CHANGE_ENTITIES = [
   'table',
   'event',
   'reference',
-  'workflow_run',
   'question',
   'finding',
   'discussion',
@@ -81,7 +80,7 @@ export const PASSED_UP_CHANGE_SOURCE: ChangeSource = {
 };
 
 const CHANGE_SOURCES: readonly ChangeSource[] = [
-  ...V22_CHANGE_SOURCES.filter((source) => source.entity !== 'note'),
+  ...V22_CHANGE_SOURCES.filter((source) => !['note', 'workflow_run'].includes(source.entity)),
   DISCUSSION_CHANGE_SOURCE,
   LAUNCH_PROPOSAL_CHANGE_SOURCE,
   JOB_CHANGE_SOURCE,

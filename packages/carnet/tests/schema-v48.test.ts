@@ -176,14 +176,11 @@ test('v48 rewrites the kept kind definitions, which stay readable', () => {
 });
 
 test('v48 leaves the agents of a running loop usable', () => {
-  const { db, run, cart } = populated();
+  const { db, cart } = populated();
 
   migrate(db);
 
   const ctx = testContext(db);
-  expect(db.prepare('SELECT status FROM workflow_runs WHERE id = ?').get(run)).toEqual({
-    status: 'looping',
-  });
   updateAgent(ctx, 's1', 'cart', { status: 'apply' });
   expect(getAgentById(ctx, cart)).toMatchObject({
     status: 'apply',
