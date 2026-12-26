@@ -13,6 +13,7 @@ import { holdsSnapshot, mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
   branchPrefix,
+  integratedRequired,
   worktreePlaceFor,
   worktreeRequired,
   worktreeCommandFor,
@@ -279,6 +280,18 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
       discard: () => removeAgentWorktree(worktree),
     };
   },
-  required: (carnet, session, input) =>
-    worktreeRequired(input.kind, worktreeCommandFor(carnet, session, input.name, input.base)),
+  required: (carnet, session, input) => {
+    const command = (base: string | undefined) =>
+      worktreeCommandFor(carnet, session, input.name, base);
+    if (carnet.kindDefinition(input.kind).root !== 'verify') {
+      return worktreeRequired(input.kind, command(input.base));
+    }
+    const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
+    try {
+      const base = input.base ?? integratedCommit(repo, carnet.env);
+      return integratedRequired(input.kind, command(base), base);
+    } catch (error) {
+      failed(error);
+    }
+  },
 };

@@ -52,6 +52,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
     'agents/plan.md',
     'agents/research.md',
     'agents/review.md',
+    'agents/verify.md',
     'skills/next/SKILL.md',
     'skills/start/SKILL.md',
   ]);

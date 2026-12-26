@@ -15,7 +15,7 @@ import {
 } from '../../core/tests/apply-fixture.ts';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
-import { roomy } from './roomy.ts';
+import { roomy, toggled } from './roomy.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -44,7 +44,7 @@ function setup(...names: string[]) {
   return { f, carnet, spaces, state };
 }
 
-async function serve({ f }: ReturnType<typeof setup>) {
+async function serve({ f }: ReturnType<typeof setup>, decider = roomy) {
   const socketPath = join(f.root, 'run', 'server.sock');
   const harness = fakeHarness();
   const server = await startServer({
@@ -54,7 +54,7 @@ async function serve({ f }: ReturnType<typeof setup>) {
     history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath,
     idleMinutes: 0,
-    decider: roomy,
+    decider,
     log: { path: join(f.root, 'server.log'), write: () => undefined },
   });
   const client = await connectOrSpawn({ socketPath, clientInfo: { name: 'gui' } });
@@ -232,6 +232,35 @@ test('a commit takes the message the caller gives', async () => {
   await served.client.request('apply.commit', { session: SESSION, message: 'Mine' });
 
   expect(git(made.f.repo, 'log', '-1', '--format=%s').trim()).toBe('Mine');
+});
+
+test('a commit whose check waits for room says so, and goes on once there is some', async () => {
+  const made = setup('one');
+  made.f.check('true');
+  const room = toggled();
+  const served = await serve(made, (state) => room.decider(state));
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('applied'));
+  put(made.f.repo, 'since.txt', 'changed since the check\n');
+  room.full = true;
+  const notes = async () =>
+    (await served.client.request('apply.status', { session: SESSION })).repos.flatMap(({ stack }) =>
+      stack.map(({ note }) => note),
+    );
+
+  const commit = served.client.request('apply.commit', { session: SESSION });
+  await vi.waitFor(async () =>
+    expect(await notes()).toEqual([expect.stringContaining('commit waiting for room')]),
+  );
+  await expect(served.client.request('apply.commit', { session: SESSION })).rejects.toMatchObject({
+    message: expect.stringContaining('Already under way'),
+  });
+  expect(made.state('one')).toBe('applied');
+
+  room.full = false;
+  await commit;
+  expect(made.state('one')).toBe('committed');
+  expect(status(made.f.repo)).toContain('since.txt');
 });
 
 test('a server started with two queued applies both in order', async () => {

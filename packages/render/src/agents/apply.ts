@@ -1,5 +1,6 @@
 // The wording of an apply that waits for a choice.
 import type { ApplyBlock, ApplyChoice, ApplyEntry } from '@rucher/protocol';
+import { WAITING_NOTE } from './machine.ts';
 
 export const APPLY_LABELS: Record<ApplyChoice, string> = {
   'send-back': 'Send back to the agent',
@@ -27,6 +28,18 @@ export function blockedText(blocked: readonly ApplyBlock[] | undefined): string 
   if (!blocked) return 'Send it back again, or cancel the apply.';
   return blocked.flatMap((block) => [`${block.repo}:`, ...block.lines]).join('\n');
 }
+
+export const commitWaitNote = (reason: string | undefined, level: number) =>
+  reason ? `commit ${WAITING_NOTE} (level ${level}): ${reason}` : 'commit runs apply.check';
+
+export const commitUnderWayText = (reason: string | undefined, level: number) =>
+  `Already under way, the ${commitWaitNote(reason, level)}. It goes on by itself: do not ask again`;
+
+export const commitRefusedLines = (lines: readonly string[]) => [
+  ...lines,
+  'apply.check ran on the whole checkout, any other uncommitted work included',
+  'Nothing was committed and the work stays applied: commit again once it passes, or commit by hand',
+];
 
 export const waitsText = (holder: string) => `Waits for the apply of ${holder}`;
 

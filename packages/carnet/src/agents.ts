@@ -35,7 +35,14 @@ import {
   type AgentRole,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { deliverablesOf, type EndAgent, statusWhenDone, thenOf } from './end-steps.ts';
+import {
+  deliverablesOf,
+  type EndAgent,
+  isVerify,
+  onlyCloses,
+  statusWhenDone,
+  thenOf,
+} from './end-steps.ts';
 import { requireJob, requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
@@ -225,6 +232,8 @@ export interface Agent {
   // One of those answers is not the recommendation it was asked with.
   answerDiffers: boolean;
   committed: boolean;
+  // Some finding is still to decide, or put off.
+  openFindings: boolean;
   job: number | null;
 }
 
@@ -342,6 +351,7 @@ export interface AgentRow {
   answered?: number;
   answers_since_end?: string;
   committed?: number;
+  open_findings?: number;
   job: number | null;
 }
 
@@ -361,9 +371,13 @@ function differs(answers: string | undefined): boolean {
 }
 
 /** The level a promoted agent keeps of its own: only one above its new kind's. */
-export function keptLevel(agent: Agent, access: readonly KindAccess[]): Level | undefined {
+export function keptLevel(
+  agent: Agent,
+  access: readonly KindAccess[],
+  kindLevel?: Level,
+): Level | undefined {
   const own = agent.ownLevel;
-  return own !== null && own > defaultLevel(access) ? own : undefined;
+  return own !== null && own > defaultLevel(access, kindLevel) ? own : undefined;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -410,7 +424,7 @@ export function toAgent(row: AgentRow): Agent {
       row.stop_kind === null
         ? null
         : { kind: row.stop_kind, cause: row.stop_cause!, since: row.stopped_at! },
-    level: row.level ?? defaultLevel(access),
+    level: row.level ?? defaultLevel(access, kindDef?.['level'] as Level | undefined),
     ownLevel: row.level,
     waitingForRoomSince: row.waiting_for_room_since ?? row.queued_waits_since ?? null,
     effort: row.effort ?? null,
@@ -419,6 +433,7 @@ export function toAgent(row: AgentRow): Agent {
     answered: row.answered === 1,
     answerDiffers: differs(row.answers_since_end),
     committed: row.committed === 1,
+    openFindings: row.open_findings === 1,
     job: row.job === null ? null : Number(row.job),
   };
 }
@@ -581,7 +596,12 @@ export function clearAgentWaitingForRoom(ctx: Ctx, id: number): void {
   ctx.db.prepare(`UPDATE agents SET ${CLEAR_WAIT_SET} WHERE id = ?`).run(id);
 }
 
-export function publishPending(ctx: Ctx, id: number, payload?: Record<string, unknown>): void {
+export function publishPending(
+  ctx: Ctx,
+  id: number,
+  payload?: Record<string, unknown>,
+  keepOpen = false,
+): void {
   const row = ctx.db
     .prepare('SELECT session, name, pending_status, report_path FROM agents WHERE id = ?')
     .get(id) as Pick<AgentRow, 'session' | 'name' | 'pending_status' | 'report_path'> | undefined;
@@ -600,6 +620,18 @@ export function publishPending(ctx: Ctx, id: number, payload?: Record<string, un
     agentId: id,
     link: row.report_path ?? undefined,
     payload,
+  });
+  if (!keepOpen) closeCleanVerify(ctx, id);
+}
+
+// A verification with nothing to triage or to apply waits for nobody.
+function closeCleanVerify(ctx: Ctx, id: number): void {
+  const agent = agentById(ctx, id);
+  if (agent.status !== 'review' || !isVerify(agent) || !onlyCloses(agent)) return;
+  closeAgent(ctx, agent.session, agent.name, {
+    type: 'triaged',
+    note: 'nothing to triage or apply',
+    link: agent.reportPath ?? undefined,
   });
 }
 
@@ -628,7 +660,10 @@ const AGENT_COLUMNS = `agents.*, (
     WHERE agent_id = agents.id AND answered_at >= agents.done_at
   ) AS answers_since_end, EXISTS (
     SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed'
-  ) AS committed`;
+  ) AS committed, EXISTS (
+    SELECT 1 FROM review_findings WHERE agent_id = agents.id
+      AND (decision IS NULL OR decision IN ('fix', 'deferred'))
+  ) AS open_findings`;
 
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
 export const AGENT_BY_NAME_SQL = `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? AND name = ?
@@ -1073,7 +1108,7 @@ export function updateAgent(
     blockedOn = input.blockedOn === null ? null : sanitizeNote(input.blockedOn);
     if (blockedOn) checkBlocker(ctx, session, name, blockedOn);
   }
-  if (current.pendingStatus) publishPending(ctx, current.id);
+  if (current.pendingStatus) publishPending(ctx, current.id, undefined, true);
   ctx.db
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
@@ -1380,7 +1415,7 @@ export function promoteAgent(
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
-      input.level ?? keptLevel(agent, targetDef.access) ?? null,
+      input.level ?? keptLevel(agent, targetDef.access, targetDef.level) ?? null,
       input.stepIndex ?? null,
       input.stepIndex ?? null,
       agent.id,

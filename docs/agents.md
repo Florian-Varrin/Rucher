@@ -4,13 +4,14 @@ The main agent of a session hands work to agents: forks that see the conversatio
 
 ## The built-in kinds
 
-| Kind        | Tag    | Role                                                    | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
-| ----------- | ------ | ------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
-| `research`  | `[rs]` | answers one question from the code, the docs or the web | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
-| `plan`      | `[pl]` | plans a task and asks its open questions                | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
-| `implement` | `[im]` | implements a task in its own worktree                   | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
-| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
-| `free`      | `[fr]` | does its task and declares what it hands in             | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
+| Kind        | Tag    | Role                                                     | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
+| ----------- | ------ | -------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
+| `research`  | `[rs]` | answers one question from the code, the docs or the web  | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
+| `plan`      | `[pl]` | plans a task and asks its open questions                 | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
+| `implement` | `[im]` | implements a task in its own worktree                    | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
+| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo      | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
+| `verify`    | `[vf]` | runs the full tests and the application, fixes the small | in its own worktree          | cold                        | 👀, 📥, or closes itself   | triage what it hands back, then apply its fixes                                |
+| `free`      | `[fr]` | does its task and declares what it hands in              | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
@@ -30,6 +31,7 @@ produces: [findings] # a fixed list, { declared: [report, plan] } or { declared:
 supervisor: [triage] # gestures awaited, in order: read, question, plan, apply, triage
 then: [resume source, inject, none] # next steps, the first is the default
 deliver: { level: apply, target: main } # isolated kinds: how far the code goes
+level: 3 # 1 to 4: the load of its agents, else 1 read-only and 2 isolated
 ---
 
 You review the worktree for security: injections, secrets, authorization…
@@ -48,7 +50,7 @@ Kinds load in layers, each replacing a same name below it: the built-in ones, yo
 - a kind never extends one whose deliverable is `{ declared: all }`;
 - a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's, and a kind with `mode: cold` needs such a built-in.
 
-When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives is its definition's body, else the nearest one up its `extends` chain.
+When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only; your own kind named `verify` is such a kind, unless it says `extends: verify`. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives is its definition's body, else the nearest one up its `extends` chain.
 
 ## How an agent ends
 
@@ -66,6 +68,12 @@ After the gesture comes one of the kind's **`then`** steps, alternatives in orde
 - A review's `then` steps are the routes of its findings: `resume source` is send back, `inject` is in main, `spawn <kind>` a new agent, `promote <kind>` the reviewer itself, which keeps the finding and fixes it once promoted (a review promoted to implement works in the worktree of the agent it reviewed, which is dropped; in an interactive session, a cold review is replaced by a new implement agent). Each finding gets the reviewer's route while it still applies, else the first that applies.
 
 Every agent also offers **Modify** (send it changes, as the question's free text), **Close** and **Later**; `none` shows as Close. A question holds four options: the recommended step, Close, Later, then **More options (e)** when others remain. Later also works per item: a finding deferred, or a question answered `later`, stays open for the next time.
+
+### Verify
+
+A `verify` agent checks by running what a review only reads. It is cold, at level 3, in a worktree that starts from what the checkout holds, applied and uncommitted work included, so the configured `deliver` does not move it (`deliver` at launch still does). Started by hand in a terminal session, Carnet gives the commit to create that worktree from. It runs the build, the checks and the full test suite, opens the application when that helps, fixes what it judges small and says why, and hands in a report, findings for what is big, and its fixes as changes.
+
+Findings are triaged first, then the changes applied: triaging does not close an agent whose changes still wait, and a deferred finding holds them until decided. With no finding, its changes go straight to 📥 apply. With neither findings nor changes it closes by itself, its report kept.
 
 `free` is the general case: read-only by default, in a worktree when started with one, its deliverable declared at the end and its next steps from it. No kind extends it.
 

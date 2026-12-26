@@ -45,6 +45,8 @@ export interface CommitPlan {
   // Enough to undo the commits, or to finish what follows them, after a crash.
   data: ProviderData;
   conflict?: { files: string[]; lines: string[] } | undefined;
+  // Nothing is left to commit.
+  empty?: boolean;
 }
 
 export interface Restored {
@@ -119,6 +121,8 @@ export interface ApplyProvider {
   syncIndex(repo: string, plan: ProviderData): Promise<void>;
   /** The repo's current commit. */
   head(repo: string): Promise<string>;
+  /** What the checkout holds now: the same again as long as nothing changed in it. */
+  state(repo: string): Promise<string>;
   /** Whether the agent's space of `data` holds nothing but what that apply took. */
   holdsOnly(data: ProviderData): Promise<boolean>;
   /** Drops what was kept in the repo for `data`. */

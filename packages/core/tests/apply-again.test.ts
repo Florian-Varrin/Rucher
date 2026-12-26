@@ -173,6 +173,7 @@ describe('an earlier apply taken back', () => {
     await f.engine.unapply(SESSION, 'one', first!.id);
     await f.engine.resolve(SESSION, { agent: 'one', choice: 'apply-anyway' });
     carnetOf(f).agents.update(SESSION, 'one', { status: 'test' });
+    f.check('true');
 
     const result = await f.engine.commit(SESSION, { agents: ['one'] });
 

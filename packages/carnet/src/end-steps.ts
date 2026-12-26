@@ -30,7 +30,16 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 
 export type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
   Partial<
-    Pick<Agent, 'role' | 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>
+    Pick<
+      Agent,
+      | 'role'
+      | 'nothingToApply'
+      | 'answered'
+      | 'answerDiffers'
+      | 'committed'
+      | 'status'
+      | 'openFindings'
+    >
   >;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>;
 
@@ -71,7 +80,16 @@ export function gesturesOf(agent: EndAgent): readonly SupervisorGesture[] {
   const gestures =
     kindDefOf(agent).supervisor ??
     GESTURE_ORDER.filter((gesture) => produced.includes(GESTURE_DELIVERABLE[gesture]));
-  return agent.nothingToApply ? gestures.filter((gesture) => gesture !== 'apply') : gestures;
+  // A verification that found nothing to decide goes straight to its changes.
+  const decided = isVerify(agent) && agent.openFindings === false;
+  return gestures.filter(
+    (gesture) =>
+      !(gesture === 'apply' && agent.nothingToApply) && !(gesture === 'triage' && decided),
+  );
+}
+
+export function isVerify(agent: EndAgent): boolean {
+  return agent.role !== 'orchestrator' && kindDefOf(agent).root === 'verify';
 }
 
 /** The gesture the agent waits for once its questions are answered. */

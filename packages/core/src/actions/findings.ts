@@ -2,7 +2,14 @@ import { RucherError } from '@rucher/protocol';
 import { type Agent, agentTarget, JOB_TARGET, kindWord } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
-import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
+import {
+  gesturesOf,
+  isVerify,
+  mayProduce,
+  promotionsOf,
+  statusAfterAnswers,
+  statusWhenDone,
+} from '@rucher/carnet';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
 import { type RunStep, runStepOf } from '../workflow-steps.ts';
@@ -45,6 +52,8 @@ export interface DecideResult {
   promoteTo?: string | undefined;
   // The closing note, when the reviewer closed.
   note?: string | undefined;
+  // Triaged, and it stays open for its own changes to be applied.
+  applies?: boolean | undefined;
   step?: RunStep | undefined;
   effects: AgentEffect[];
 }
@@ -64,6 +73,11 @@ function sendBack(
     stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
   }
   return [{ type: 'wake', agent: target.id, message: findingsSentMessage(review.name, sent) }];
+}
+
+function hasChangesLeft(carnet: Carnet, id: number): boolean {
+  const agent = carnet.agents.byId(id)!;
+  return isVerify(agent) && agent.status !== 'test' && gesturesOf(agent).includes('apply');
 }
 
 export function decideAndClose(
@@ -170,6 +184,7 @@ export function decideAndClose(
   let note: string | undefined;
   let round: DecideResult['round'];
   let promoteTo: string | undefined;
+  let applies = false;
   if (sendsBack && step?.loop && agent.status !== 'closed') {
     round = openRound(carnet, session, agent, step);
     outcome = 'looping';
@@ -180,6 +195,12 @@ export function decideAndClose(
     outcome = 'deferred';
   } else if (agent.status === 'closed') {
     outcome = 'corrected';
+  } else if (hasChangesLeft(carnet, agent.id)) {
+    // Its own changes still wait: deciding its findings does not close it.
+    outcome = 'deferred';
+    applies = true;
+    carnet.agents.moveStatus(agent.id, statusAfterAnswers(carnet.agents.byId(agent.id)!), null);
+    carnet.events.log(session, { type: 'triaged', agent: name, agentId: agent.id });
   } else {
     const spawned = count('spawned');
     note = `${count('sent')} sent, ${count('fixed')} fixed, ${spawned > 0 ? `${spawned} spawned, ` : ''}${count('ignored')} ignored`;
@@ -206,6 +227,7 @@ export function decideAndClose(
     round,
     promoteTo,
     note,
+    ...(applies ? { applies } : {}),
     step: step?.current && !sendsBack && !promoteTo ? step : undefined,
     effects,
   };

@@ -307,7 +307,7 @@ export function suggestLaunch(
     harness,
     model,
     effort,
-    level: input.level ?? preset?.level ?? defaultLevel(kindDef.access),
+    level: input.level ?? preset?.level ?? defaultLevel(kindDef.access, kindDef.level),
     levels: configuredLevels(carnet.env),
     ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
     runSource: sources ? (sources.model ?? sources.harness) : 'unresolved',

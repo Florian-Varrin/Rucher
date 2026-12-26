@@ -973,7 +973,7 @@ function promoteAsNew(
       efforts: input.efforts,
       models: input.models,
       forkUnavailable: input.forkUnavailable,
-      level: input.level ?? keptLevel(current, definition.access),
+      level: input.level ?? keptLevel(current, definition.access, definition.level),
       attachments,
       origin: { kind: kindWord(current), agent: current.name },
     },

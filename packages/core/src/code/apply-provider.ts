@@ -401,7 +401,8 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
         commit = next.commit;
         staged = index.commit;
       }
-      return { data };
+      const tree = (of: string) => git.text(['rev-parse', `${of}^{tree}`]);
+      return { data, empty: (await tree(commit)) === (await tree(head)) };
     },
 
     async commit(repo, raw, step, message, started) {
@@ -517,6 +518,11 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
 
     head(repo) {
       return open(repo).text(['rev-parse', '--verify', 'HEAD^{commit}']);
+    },
+
+    async state(repo) {
+      const git = open(repo);
+      return git.text(['rev-parse', `${await git.snapshot()}^{tree}`]);
     },
 
     async holdsOnly(raw) {

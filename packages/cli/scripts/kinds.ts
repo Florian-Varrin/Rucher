@@ -20,7 +20,7 @@ export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
 export const SPEC_SKILL_SOURCE = `${repositoryRoot}docs/spec-skill/SKILL.md`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
-export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
+export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'verify', 'free'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
@@ -124,7 +124,7 @@ export function renderStartSkill(body: string): string {
   return `${frontmatter({
     name: 'start',
     description:
-      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; free, a custom kind, or a workflow (feature, bugfix…). Only when the human asks for an agent.',
+      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; verify runs the full tests and the app, and fixes what is small; free, a custom kind, or a workflow (feature, bugfix…). Only when the human asks for an agent.',
     'argument-hint': START_ARGUMENTS,
   })}
 ${GENERATED('docs/kinds/README.md')}

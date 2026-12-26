@@ -15,9 +15,9 @@ export function levelCost(level: Level, points: number): number {
   return Math.min(LEVEL_POINTS[level], points);
 }
 
-/** The level of an agent nothing else gives one: a kind that may change code costs more. */
-export function defaultLevel(access: readonly KindAccess[]): Level {
-  return access.includes('isolated') ? 2 : 1;
+/** The level of an agent nothing else gives one: its kind's, else more when it may change code. */
+export function defaultLevel(access: readonly KindAccess[], kindLevel?: Level): Level {
+  return kindLevel ?? (access.includes('isolated') ? 2 : 1);
 }
 
 export const LevelDescriptionSchema = z.object({

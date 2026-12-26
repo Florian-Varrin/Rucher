@@ -246,6 +246,7 @@ export function triagedContexts(result: DecideResult): EnqueueMainContextInput[]
     toRoute: result.toRoute,
     deferred: result.deferred,
     outcome: result.outcome,
+    ...(result.applies ? { applies: true } : {}),
     sent: result.sent.length,
     ...(result.note ? { note: result.note } : {}),
     ...(result.agent.target ? { target: result.agent.target } : {}),

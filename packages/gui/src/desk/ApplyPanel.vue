@@ -237,6 +237,7 @@ onUpdated(() => {
               <p v-if="unwritten(entry).length > 0" class="blocked">
                 Left out: {{ unwritten(entry).join(', ') }}
               </p>
+              <p v-if="entry.note" class="state" role="status">{{ entry.note }}</p>
               <template v-if="asking === `${repo.repo} ${entry.id}`">
                 <p :data-testid="`unapply-question-${entry.id}`">
                   Take back what {{ entry.agent }} changed in these files?

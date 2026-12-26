@@ -129,3 +129,11 @@ test('a triage still pending waits on the human; a sent-back round stays open', 
     ]).lines,
   ).toEqual(['agent check triaged · round 1 of 3 sent back, stays open · 1 finding sent to cache']);
 });
+
+test('an agent that closed as it ended waits on nobody', () => {
+  const rendered = renderMainContext([
+    item('agent.ended', 1, { name: 'check', status: 'closed', produced: ['report'] }),
+  ]);
+  expect(rendered.text).toContain('agent check ended, nothing to triage or apply, closed · report');
+  expect(rendered.text).not.toContain('waits on');
+});

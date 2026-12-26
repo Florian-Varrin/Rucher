@@ -595,6 +595,8 @@ export const DecideResultSchema = z.object({
   // Delivered to the target by this call.
   sent: z.array(itemNumber),
   outcome: z.enum(DECIDE_OUTCOMES),
+  // Triaged, and it stays open for its own changes to be applied: told with outcome `deferred`.
+  applies: z.boolean().optional(),
   round: z.object({ used: count, rounds: count }).optional(),
   // The closing note, when the reviewer closed.
   note: z.string().optional(),

@@ -292,7 +292,12 @@ export function createSeries({
     reply(input: ReplyInput): Promise<void> {
       return run(async (session, item) => {
         const written = state.typed[key(item)]?.text;
-        const result = await desk.request('pending.reply', { session, item, ...input });
+        // A reply may commit, which runs a check and the user's hooks.
+        const result = await desk.request(
+          'pending.reply',
+          { session, item, ...input },
+          { timeoutMs: 10 * 60_000 },
+        );
         const typed = state.typed[key(item)];
         if (typed) {
           if (input.text !== undefined && typed.text === written) typed.text = '';

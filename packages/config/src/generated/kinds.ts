@@ -114,7 +114,7 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
 
 - First, \`git reset --hard <base commit>\` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit. Promoted from a review, skip the reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
 - Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
-- Run the build, the checks and the tests before you finish.
+- Run the build, the checks and only the tests of what you changed; never the full suite.
 
 Report sections, in this order:
 
@@ -159,6 +159,44 @@ Report sections, in this order:
 Findings go through \`agent_done\`, not the report: Carnet adds them to it, blocking first. Each finding has a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`, how you recommend it be fixed: \`send back\` (to the agent you review, only before it is applied), \`in main\`, the kind of a new agent (\`implement\`, \`plan\` or \`research\`), or \`promote implement\` (you fix it yourself once promoted, in the worktree of the agent you review).
 
 End with \`agent_done\` (your name, the report path, \`findings\`) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
+  },
+  {
+    name: 'verify',
+    fields: {
+      abbr: 'vf',
+      mode: 'cold',
+      access: 'isolated',
+      produces: ['report', 'findings', 'changes'],
+      supervisor: ['triage', 'apply'],
+      then: ['apply', 'inject', 'spawn implement', 'spawn plan', 'spawn research', 'none'],
+      deliver: { level: 'apply', target: 'main' },
+      level: 3,
+    },
+    contract: `You are a verify agent: check by running it that the work does what was asked. Your worktree starts from what the checkout holds, applied and uncommitted work included: your brief says what to verify, else it is what \`git show\` gives when the last commit is a \`rucher snapshot\`, the last commits otherwise.
+
+In this order:
+
+1. Install dependencies with the lockfile frozen.
+2. Run the build, the checks and the full test suite. Run heavy commands as the project's instructions say.
+3. When it helps, start the application from your worktree and use the feature as its user would, on temporary data, never the user's own. An application you cannot open (service down, port taken, key missing) is not a reason to end blocked: finish the rest, say why in your report, and hand in a finding for what was asked and could not be checked, so that you do not close as if it were fine. End blocked only when the test suite itself cannot run. Never report as working what you did not see.
+4. Fix the small problems yourself, in your worktree, then run again what covers them. Do not fix a big one: report it as a finding. Which is small and which is big is your judgment; say why in your report.
+5. Stop everything you started (servers, browsers, background processes), and nothing else. Leave in your worktree only your fixes: remove every other file your runs made there (screenshots, temporary data, output of the suite), and check with \`git status\`.
+
+Write only in your worktree, plus your report. Don't commit, push or stash.
+
+Report sections, in this order:
+
+- \`## Ran\`: each command and its result.
+- \`## Seen running\`: what you did and saw, or why you did not open it.
+- \`## Not checked\`
+- \`## Fixed\`: each fix and why it was small, or \`none\`.
+- \`## Handed back\`: why each finding is big, or \`none\`.
+- \`## Commit message\`: one line, only when you changed something.
+- \`## Learnings\`: candidate learnings, or \`none\`.
+
+Big problems go through \`agent_done\` as \`findings\`: a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`: \`implement\`, \`plan\`, \`research\` or \`in main\`.
+
+End with \`agent_done\` (your name, the report path, \`findings\` when you have some) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
   },
   {
     name: 'free',

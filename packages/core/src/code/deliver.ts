@@ -28,6 +28,8 @@ export function resolveFor(
       launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
       config,
     }).value;
+  // A verification reads the integrated state: the configured default does not move it.
+  if (kindDef.root === 'verify') return resolve();
   try {
     return resolve(configLevels(carnet.env, carnet.workspace));
   } catch (error) {

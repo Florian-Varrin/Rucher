@@ -88,10 +88,14 @@ function isDeclaredAll(fields: KindFields | undefined): boolean {
   return produces !== undefined && !Array.isArray(produces) && produces.declared === 'all';
 }
 
+// Built-in names a user's kind may have had first: it is the built-in one only by extending it.
+const ADDED_LATER: ReadonlySet<string> = new Set(['verify']);
+
 /** The built-in whose cold agent runs this kind: the end of its extends chain, when it names one. */
 export function kindRoot(resolved: Resolved<KindFields>): string | undefined {
-  const last = resolved.chain.at(-1)?.name;
-  return last && builtInKind(last) ? last : undefined;
+  const last = resolved.chain.at(-1);
+  if (!last || !builtInKind(last.name)) return undefined;
+  return last.layer === 'built-in' || !ADDED_LATER.has(last.name) ? last.name : undefined;
 }
 
 function kindProblemsOf(
@@ -263,6 +267,7 @@ export function kindSnapshot(resolved: Resolved<KindFields>): KindDefinition {
     ...(fields.supervisor ? { supervisor: fields.supervisor } : {}),
     ...(fields.then ? { then: fields.then } : {}),
     ...(fields.deliver ? { deliver: fields.deliver } : {}),
+    ...(fields.level ? { level: fields.level } : {}),
     contract: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
 }
@@ -280,6 +285,7 @@ export function kindMerged(resolved: Resolved<KindFields>): KindDraftDefinition 
     supervisor: fields.supervisor,
     then: fields.then,
     deliver: fields.deliver,
+    level: fields.level,
   };
   return {
     name: resolved.name,

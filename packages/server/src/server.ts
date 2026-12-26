@@ -21,6 +21,8 @@ import {
   applyRefusedText,
   blockedCauses,
   blockedText,
+  commitUnderWayText,
+  commitWaitNote,
   type CommitInput,
   type ResolveInput,
   applyEffects,
@@ -144,7 +146,7 @@ import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
-import { Room } from './room.ts';
+import { CHECK_LEVEL, Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { SensorNotes } from './sensor-notes.ts';
 import { Runners } from './runners.ts';
@@ -529,10 +531,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         .filter((entry) => entry.flags?.includes('conflicts') && !closed(entry))
         .map((entry) => entry.session),
     );
-    const stack = repo.stack.map((entry) => ({
-      ...entry,
-      commitsAll: !closed(entry) && !refused.has(entry.session),
-    }));
+    const stack = repo.stack.map((entry) => {
+      const waiting = applies?.waitingOn(entry.id);
+      return {
+        ...entry,
+        commitsAll: !closed(entry) && !refused.has(entry.session),
+        ...(waiting ? { note: commitWaitNote(waiting.reason, CHECK_LEVEL) } : {}),
+      };
+    });
     return { ...repo, queue, stack };
   }
 
@@ -588,12 +594,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }
 
-  const notDone = (result: { busy?: true; blocked?: readonly ApplyBlock[] | undefined }) =>
+  const notDone = (result: {
+    busy?: true;
+    waiting?: { reason?: string | undefined };
+    blocked?: readonly ApplyBlock[] | undefined;
+  }) =>
     new RucherError(
       'APPLY_STATE',
-      result.busy
-        ? 'Another write holds the repo: try again once it ends'
-        : blockedText(result.blocked),
+      result.waiting
+        ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
+        : result.busy
+          ? 'Another write holds the repo: try again once it ends'
+          : blockedText(result.blocked),
     );
 
   async function unapply(connection: Connection, reference: string, agent: string, entry?: number) {
@@ -1926,9 +1938,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // A repo set free may let a step start.
         setImmediate(scheduleAll);
       },
-      room: ({ id, session, agent }, signal, run) => {
+      room: ({ id, session, agent }, signal, run, waits) => {
         let note: string | null = null;
         return room.check(`check:${id}`, signal, run, (reason) => {
+          waits?.(reason);
           try {
             const carnet = carnetFor(store!, session);
             const found = carnet.agents.get(session, agent);

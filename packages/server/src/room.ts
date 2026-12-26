@@ -15,7 +15,7 @@ import type { MachineMonitor } from '@rucher/system';
 // How many processes resume at once.
 const BOOT_SLOTS = 2;
 // A build or a test suite.
-const CHECK_LEVEL: Level = 3;
+export const CHECK_LEVEL: Level = 3;
 const CANDIDATE = 'candidate';
 
 export interface Ticket {

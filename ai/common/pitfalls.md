@@ -171,3 +171,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`git apply` is not atomic on a write error**, and run from a subfolder it silently skips files outside it: run it at the top level and check what it left.
 - **`add -A` skips what the index is told to skip** (assume-unchanged, skip-worktree): a snapshot clears those marks in its own index copy first.
 - **A test that kills its parent from a wrapped `git` must restore `PATH` before the test process runs git again** (`server/tests/apply-recovery.test.ts`).
+
+## Kinds
+
+- A built-in kind added after a release can take the name of a user's kind, which would then run as the built-in: `ADDED_LATER` in `config/src/kind-registry.ts` keeps it the user's own unless it extends the built-in. A new built-in kind goes there too.

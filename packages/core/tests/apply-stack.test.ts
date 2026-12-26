@@ -586,3 +586,147 @@ test('a commit by entry takes its agent only, not a dropped one of the same name
     done: true,
   });
 });
+
+describe('apply.check before a commit', () => {
+  // Each run is counted; it fails while `red` is there.
+  function counted(f: Fixture) {
+    f.check(`echo run >> '${f.root}/runs'; test ! -e '${f.root}/red'`);
+    return () => read(f.root, 'runs').split('\n').length - 1;
+  }
+
+  test('does not run again when nothing changed since it passed', async () => {
+    const f = fixture();
+    const runs = counted(f);
+    await stacked(f);
+    expect(runs()).toBe(2);
+
+    expect(await f.engine.commit(SESSION, { agents: ['two'] })).toMatchObject({ done: true });
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: true });
+
+    expect(runs()).toBe(2);
+  });
+
+  test('runs again after a change, and a red one commits nothing', async () => {
+    const f = fixture();
+    const runs = counted(f);
+    await stacked(f);
+    mark(f.repo, 'other.txt', 2, 'SINCE');
+    put(f.root, 'red', '');
+    const unchanged = state(f.repo);
+
+    const result = await f.engine.commit(SESSION);
+
+    expect(result).toMatchObject({ done: false, blocked: [{ repo: f.repo, cause: 'check' }] });
+    expect(!result.done && result.blocked![0]!.lines.join('\n')).toContain('failed with 1');
+    unchanged();
+    expect(stack(f)).toEqual(['one', 'two']);
+    expect(carnetOf(f).applies.locks()).toEqual([]);
+    expect(await f.engine.commit(SESSION, { byHand: true })).toMatchObject({ done: true });
+    expect(runs()).toBe(3);
+  });
+
+  test('a green one at the commit is kept for the next', async () => {
+    const f = fixture();
+    const runs = counted(f);
+    await stacked(f);
+    mark(f.repo, 'other.txt', 2, 'SINCE');
+
+    expect(await f.engine.commit(SESSION, { agents: ['one'] })).toMatchObject({ done: true });
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: true });
+
+    expect(runs()).toBe(3);
+  });
+
+  test('is not asked of work committed by hand, so a commit after a red one clears it', async () => {
+    const f = fixture();
+    const runs = counted(f);
+    await stacked(f);
+    mark(f.repo, 'other.txt', 2, 'SINCE');
+    put(f.root, 'red', '');
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: false });
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-qm', 'by hand');
+
+    expect(await f.engine.commit(SESSION)).toMatchObject({ done: true });
+
+    expect(stack(f)).toEqual([]);
+    expect(subjects(f.repo)[0]).toBe('by hand');
+    expect(runs()).toBe(3);
+  });
+
+  test('holds nothing while it waits for room, and lets byHand through', async () => {
+    const f = fixture();
+    counted(f);
+    await stacked(f);
+    mark(f.repo, 'other.txt', 2, 'SINCE');
+    // No room until the check is given up.
+    const engine = f.newEngine({
+      room: (_entry, signal, run, waits) => {
+        waits?.('the machine is full');
+        return new Promise((resolve) => signal.addEventListener('abort', () => resolve(run())));
+      },
+    });
+    const commit = engine.commit(SESSION);
+    await vi.waitFor(() => {
+      const [entry] = carnetOf(f).applies.repo(f.repo).stack;
+      expect(engine.waitingOn(entry!.id)).toMatchObject({ reason: 'the machine is full' });
+    });
+    expect(carnetOf(f).applies.locks()).toEqual([]);
+    expect(await engine.commit(SESSION)).toMatchObject({
+      done: false,
+      busy: true,
+      waiting: { reason: 'the machine is full' },
+    });
+
+    expect(await engine.commit(SESSION, { byHand: true })).toMatchObject({ done: true });
+
+    expect(await commit).toMatchObject({
+      done: false,
+      blocked: [
+        { lines: ['Given up for a commit by hand: commit again if its work is still applied'] },
+      ],
+    });
+    expect(stack(f)).toEqual([]);
+  });
+
+  test('commits once there is room, but not a stack that changed meanwhile', async () => {
+    const f = fixture();
+    counted(f);
+    await stacked(f);
+    mark(f.repo, 'other.txt', 2, 'SINCE');
+    let go: (() => void) | undefined;
+    const engine = f.newEngine({
+      room: (_entry, _signal, run) => new Promise((resolve) => (go = () => resolve(run()))),
+    });
+
+    const commit = engine.commit(SESSION);
+    await vi.waitFor(() => expect(go).toBeDefined());
+    expect(await f.engine.unapply(SESSION, 'two')).toMatchObject({ done: true });
+    go!();
+    expect(await commit).toMatchObject({ done: false, blocked: [{ cause: 'target' }] });
+    expect(subjects(f.repo)).toEqual(['base']);
+
+    // What the check passed on is still there, so no room is asked again.
+    expect(await engine.commit(SESSION)).toMatchObject({ done: true });
+  });
+});
+
+test('a verification started by hand is told to start from the uncommitted work', () => {
+  const f = fixture();
+  put(f.repo, 'loose.txt', 'loose\n');
+  let said = '';
+  try {
+    carnetOf(f).agents.create(SESSION, {
+      name: 'check',
+      task: 't',
+      kind: 'verify',
+      mission: 'Check the cart',
+    });
+  } catch (error) {
+    said = (error as Error).message;
+  }
+
+  const base = /base_commit: ([0-9a-f]{40})/.exec(said)![1]!;
+  expect(said).toContain(` ${base})`);
+  expect(git(f.repo, 'show', `${base}:loose.txt`)).toBe('loose\n');
+});

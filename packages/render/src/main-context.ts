@@ -168,6 +168,7 @@ export interface TriagedLine {
   toRoute: number;
   deferred: number;
   outcome: string;
+  applies?: boolean | undefined;
   note?: string | undefined;
   sent: number;
   target?: string | null | undefined;
@@ -184,7 +185,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 function ended(data: EndedLine): string {
   if (data.status === 'blocked')
     return `blocked${data.blockedCause ? `: ${data.blockedCause}` : ''}`;
-  const parts = [`ended · ${data.status}`];
+  const closed = data.status === 'closed';
+  const parts = [closed ? 'ended, nothing to triage or apply, closed' : `ended · ${data.status}`];
   if (data.produced.length > 0) parts.push(data.produced.join(', '));
   if (data.questions) parts.push(plural(data.questions, 'question'));
   if (data.findings) {
@@ -234,6 +236,7 @@ function triaged(data: TriagedLine, actor: string | null): Fragment {
   if (data.outcome === 'looping' && data.round) {
     parts.push(`round ${data.round.used} of ${data.round.rounds} sent back, stays open`);
   } else if (data.outcome === 'promoting') parts.push('kept to fix once promoted, stays open');
+  else if (data.applies) parts.push('its changes wait to be applied');
   else if (data.outcome === 'deferred') parts.push(`${data.deferred} deferred, stays open`);
   else if (data.outcome === 'corrected') parts.push('corrected, already closed');
   else parts.push(data.note ? `${short(data.note, TASK_LIMIT)}, closed` : 'closed');
@@ -271,7 +274,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'agent.launched': (data: LaunchedLine, actor) => ({
     line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.preset ? ` · preset ${data.preset}` : ''}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
   }),
-  'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: true }),
+  'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: data.status !== 'closed' }),
   'agent.failed': (data: FailedLine) => ({
     line: `failed: ${short(data.cause, TASK_LIMIT)}`,
     waits: true,

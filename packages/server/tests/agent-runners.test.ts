@@ -1924,3 +1924,27 @@ test('an agent whose message fails or whose process dies is not left at work', a
   await runner.close();
   await vi.waitFor(async () => expect(await activity()).toBeUndefined());
 });
+
+test('a verification with nothing to triage or apply closes itself, and its end is told', async () => {
+  const { client, session, harness, report } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'check',
+    task: 't',
+    kind: 'verify',
+    mode: 'cold',
+    mission: 'Check the cart.',
+  });
+  expect(created.agent).toMatchObject({ kind: 'verify', abbr: 'vf' });
+  const runner = runnerOf(harness, created.agent.id)!;
+
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'check' },
+    text: call('agent_done', { name: 'check', report_path: report('check') }),
+  });
+
+  expect(await done).toMatchObject({ agent: 'check', status: 'closed' });
+  await until(() => runner.closed, 'the runner to close');
+});

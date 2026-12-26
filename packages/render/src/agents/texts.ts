@@ -581,6 +581,7 @@ export interface DecideTextInput {
   round?: { used: number; rounds: number } | undefined;
   promoteTo?: string | undefined;
   note?: string | undefined;
+  applies?: boolean | undefined;
   // The server sent the findings itself.
   server?: boolean | undefined;
 }
@@ -607,6 +608,8 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
       `${name}: keeps ${kept.map((finding) => finding.n).join(', ')} to fix itself${where}, stays open`,
       promotingText(agent, kind, result.server),
     );
+  } else if (result.applies) {
+    lines.push(`${name} triaged: its changes wait to be applied`);
   } else if (result.outcome === 'deferred') {
     lines.push(`${name}: ${result.deferred} deferred, stays open`);
   } else if (result.outcome === 'corrected') {

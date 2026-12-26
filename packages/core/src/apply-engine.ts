@@ -11,7 +11,7 @@ import type {
 import { type Agent, JOB_TARGET, kindWord, type ProviderData } from '@rucher/carnet';
 import type { AgentEffect } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
-import { resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
+import { commitRefusedLines, resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
 import { modify } from './actions/agents.ts';
 import { create } from './actions/launch.ts';
 import {
@@ -42,7 +42,12 @@ import type { CarnetStore } from './store.ts';
 
 export interface ApplyEngineOptions {
   // Holds `apply.check` until the machine has room for it.
-  room?: <T>(entry: ApplyEntry, signal: AbortSignal, run: () => Promise<T>) => Promise<T>;
+  room?: <T>(
+    entry: ApplyEntry,
+    signal: AbortSignal,
+    run: () => Promise<T>,
+    waits?: (reason: string | undefined) => void,
+  ) => Promise<T>;
   // What git and `apply.check` run with.
   env: NodeJS.ProcessEnv;
   log?: ((line: string) => void) | undefined;
@@ -74,8 +79,12 @@ interface Anyway {
   afterCheck: boolean;
 }
 
-// `busy`: another write holds a repo.
-type Refused = { done: false; busy?: true; blocked?: ApplyBlock[] };
+// `busy`: another write holds a repo. `waiting`: it is a commit that has its check to run.
+type Refused = { done: false; busy?: true; waiting?: Waiting; blocked?: ApplyBlock[] };
+export interface Waiting {
+  // Why there is no room yet; absent once the check runs.
+  reason?: string | undefined;
+}
 export type RevertResult = { done: true } | Refused;
 export type UnapplyResult = { done: true; entry: ApplyEntry } | Refused;
 export type CommitResult =
@@ -98,6 +107,20 @@ export interface CommitInput {
   message?: string | undefined;
   // The user committed already: the entries leave the stack, nothing is committed.
   byHand?: boolean | undefined;
+}
+
+// A commit whose check has yet to pass, and what it was asked to commit.
+interface Unchecked {
+  command: string;
+  stacks: { repo: string; entries: ApplyEntry[] }[];
+  ids: number[];
+}
+
+interface CommitWait extends Waiting {
+  repos: string[];
+  ids: number[];
+  giveUp: AbortController;
+  ended: Promise<void>;
 }
 
 // What a commit's lock keeps: `made` once every commit is there.
@@ -145,6 +168,12 @@ function reviewToCome(carnet: Carnet, agent: Agent): boolean {
   return !!at?.current && !!at.run.workflow.steps[at.index + 1]?.loop;
 }
 
+// A check that passed, on a checkout in that state.
+interface Green {
+  command: string;
+  state: string;
+}
+
 const messageLines = (error: unknown) =>
   error instanceof ApplyRefusal ? error.lines : [(error as Error).message];
 
@@ -167,7 +196,8 @@ export class ApplyEngine {
   private readonly stopping = new AbortController();
   private readonly running = new Set<Promise<unknown>>();
   private readonly reverting = new Set<number>();
-  private committing = false;
+  private committing: Promise<unknown> | undefined;
+  private readonly waits = new Set<CommitWait>();
   // Applies whose choice is being carried out.
   private readonly resolving = new Set<number>();
   private advancing: Promise<AgentEffect[]> = Promise.resolve([]);
@@ -663,14 +693,94 @@ export class ApplyEngine {
    */
   commit(session: string, input: CommitInput = {}): Promise<CommitResult> {
     return this.track(async () => {
-      if (this.committing) return { done: false, busy: true };
-      this.committing = true;
-      try {
-        return await this.commitStack(session, input);
-      } finally {
-        this.committing = false;
+      const here = this.waitsOn(session);
+      if (input.byHand) {
+        // It runs no check, so none under way may hold it up.
+        for (const wait of here) wait.giveUp.abort();
+        await Promise.all(here.map((wait) => wait.ended));
+        while (this.committing) await this.committing;
+      } else if (here.length) {
+        return { done: false, busy: true, waiting: { reason: here[0]!.reason } };
       }
+      const result = await this.alone(() => this.commitStack(session, input));
+      return 'command' in result ? this.commitOnceRoom(session, input, result) : result;
     });
+  }
+
+  /** The commit holding this entry until its check has run, if one is. */
+  waitingOn(id: number): Waiting | undefined {
+    return [...this.waits].find((wait) => wait.ids.includes(id));
+  }
+
+  private waitsOn(session: string): CommitWait[] {
+    if (!this.waits.size) return [];
+    const repos = this.stackOf(this.store.forSession(session), session).map(({ repo }) => repo);
+    return [...this.waits].filter((wait) => wait.repos.some((repo) => repos.includes(repo)));
+  }
+
+  // One commit at a time.
+  private async alone<T>(work: () => Promise<T>): Promise<T | { done: false; busy: true }> {
+    if (this.committing) return { done: false, busy: true };
+    const done = work().finally(() => (this.committing = undefined));
+    this.committing = done.catch(() => undefined);
+    return done;
+  }
+
+  // Nothing is held while there is no room: the stack is read again once there is.
+  private async commitOnceRoom(
+    session: string,
+    input: CommitInput,
+    { command, stacks, ids }: Unchecked,
+  ): Promise<CommitResult> {
+    const carnet = this.store.forSession(session);
+    const repos = stacks.map(({ repo }) => repo);
+    const giveUp = new AbortController();
+    const signal = AbortSignal.any([this.stopping.signal, giveUp.signal]);
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const wait: CommitWait = { repos, ids, giveUp, ended };
+    const tell = () => {
+      for (const id of ids) this.tell(carnet, carnet.applies.get(id)!);
+    };
+    const givenUp = (): CommitResult => {
+      const why = this.stopping.signal.aborted
+        ? 'The server stopped before the stack was committed'
+        : 'Given up for a commit by hand: commit again if its work is still applied';
+      return { done: false, blocked: repos.map((repo) => block(repo, 'check', [why])) };
+    };
+    const run = async (): Promise<CommitResult> => {
+      if (signal.aborted) return givenUp();
+      wait.reason = undefined;
+      tell();
+      if (!carnet.applies.lock({ repos, operation: 'commit' })) return { done: false, busy: true };
+      let red: ApplyBlock[];
+      try {
+        red = await this.redBeforeCommit(carnet, command, stacks, signal);
+      } finally {
+        carnet.applies.release(repos);
+      }
+      if (signal.aborted) return givenUp();
+      if (red.length) return { done: false, blocked: red };
+      while (this.committing) await this.committing;
+      const result = await this.alone(() => this.commitStack(session, input, ids));
+      // With the entries it was given, it asks for no other check.
+      return result as CommitResult;
+    };
+
+    this.waits.add(wait);
+    try {
+      tell();
+      const room = this.options.room;
+      if (!room) return await run();
+      return await room(stacks[0]!.entries[0]!, signal, run, (reason) => {
+        wait.reason = reason;
+        tell();
+      });
+    } finally {
+      this.waits.delete(wait);
+      end();
+      tell();
+    }
   }
 
   private async revertAlone(
@@ -905,7 +1015,12 @@ export class ApplyEngine {
     });
   }
 
-  private async commitStack(session: string, input: CommitInput): Promise<CommitResult> {
+  // `checked`: the entries the check just passed for; without it, an unchecked stack is given back.
+  private async commitStack(
+    session: string,
+    input: CommitInput,
+    checked?: readonly number[],
+  ): Promise<CommitResult | Unchecked> {
     const carnet = this.store.forSession(session);
     // A commit whose end could not be done is finished first.
     await this.recoverCommits(true);
@@ -942,7 +1057,18 @@ export class ApplyEngine {
     }
     const ids = [...chosen.keys()].sort((a, b) => a - b);
     const repos = stacks.map(({ repo }) => repo);
+    if (checked && checked.join() !== ids.join()) {
+      const line = 'The stack changed while the commit waited: nothing was committed, commit again';
+      return { done: false, blocked: repos.map((repo) => block(repo, 'target', [line])) };
+    }
     for (const id of ids) refuseOutsideCopy(this.refusedFor(carnet, id, repos));
+    // Read before locking: with a broken config, the check would not be known.
+    const check =
+      input.byHand || checked
+        ? undefined
+        : (resolvedConfig(this.options.env, carnet.workspace).values.get('apply.check') as
+            | string
+            | undefined);
     const messages = new Map<number, string>();
     if (!input.byHand && input.message === undefined) {
       for (const id of ids) messages.set(id, this.messageOf(carnet, id, chosen.get(id)!.agent));
@@ -982,24 +1108,30 @@ export class ApplyEngine {
       const conflicted = [...chosen.values()]
         .filter((entry) => entry.flags?.includes('conflicts'))
         .map((entry) => entry.agent);
+      if (conflicted.length) {
+        const line = `${conflicted.join(', ')} was applied with conflict markers: commit by hand`;
+        return { done: false, blocked: repos.map((repo) => block(repo, 'target', [line])) };
+      }
       const plans = new Map<string, ProviderData>();
       const blocked: ApplyBlock[] = [];
+      // Where something is left to commit, for the check to prove.
+      const left = new Set<string>();
       for (const { repo, commits } of work) {
-        if (conflicted.length) {
-          const line = `${conflicted.join(', ')} was applied with conflict markers: commit by hand`;
-          blocked.push(block(repo, 'target', [line]));
-          continue;
-        }
         try {
           const steps = commits.map(({ step }) => step);
-          const { data, conflict } = await this.provider.planCommit(repo, steps);
+          const { data, conflict, empty } = await this.provider.planCommit(repo, steps);
           plans.set(repo, data);
+          if (!empty) left.add(repo);
           if (conflict) blocked.push(block(repo, 'conflict', conflict.lines, conflict.files));
         } catch (error) {
           blocked.push(refusal(repo, error));
         }
       }
       if (blocked.length) return { done: false, blocked };
+      if (check) {
+        const due = stacks.filter(({ repo }) => left.has(repo));
+        if (!(await this.passed(carnet, check, due))) return { command: check, stacks, ids };
+      }
 
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
@@ -1539,11 +1671,9 @@ export class ApplyEngine {
       for (const part of written) this.mark(carnet, part, 'check');
       const failed: ApplyBlock[] = [];
       for (const { repo, files } of written) {
-        const run = () => this.check(check, repo);
-        const lines = this.options.room
-          ? await this.options.room(entry, this.stopping.signal, run)
-          : await run();
+        const { lines, state } = await this.checkWithRoom(entry, check, repo);
         if (lines) failed.push(block(repo, 'check', lines, files));
+        else if (state) this.keepGreen(carnet, repo, id, { command: check, state });
       }
       if (failed.length) return void carnet.applies.move(id, 'blocked', { blocked: failed });
     }
@@ -1563,13 +1693,79 @@ export class ApplyEngine {
     }
   }
 
+  // `state` is what the checkout held when the command started.
+  private checkWithRoom(entry: ApplyEntry, command: string, repo: string) {
+    const run = async () => {
+      const state = await this.provider.state(repo).catch(() => undefined);
+      return { state, lines: await this.check(command, repo) };
+    };
+    return this.options.room ? this.options.room(entry, this.stopping.signal, run) : run();
+  }
+
+  // On every entry of the stack, as any of them may be the last to stay in it.
+  private keepGreen(carnet: Carnet, repo: string, id: number, checked: Green): void {
+    for (const each of new Set([id, ...this.stacked(carnet, repo).map((entry) => entry.id)])) {
+      const data = carnet.applies.providerData(each, repo);
+      if (data) carnet.applies.record(each, repo, { providerData: { ...data, checked } });
+    }
+  }
+
+  private stacked(carnet: Carnet, repo: string): ApplyEntry[] {
+    return carnet.applies.status().find((one) => one.repo === repo)?.stack ?? [];
+  }
+
+  // Whether it passed there, and nothing changed since.
+  private async green(carnet: Carnet, command: string, repo: string) {
+    const state = await this.provider.state(repo);
+    const known = this.stacked(carnet, repo).some(({ id }) => {
+      const checked = carnet.applies.providerData(id, repo)?.checked as Green | undefined;
+      return checked?.command === command && checked.state === state;
+    });
+    return { state, known };
+  }
+
+  private async passed(carnet: Carnet, command: string, stacks: readonly { repo: string }[]) {
+    for (const { repo } of stacks) {
+      // A repo that cannot be read is refused by the run.
+      const { known } = await this.green(carnet, command, repo).catch(() => ({ known: false }));
+      if (!known) return false;
+    }
+    return true;
+  }
+
+  private async redBeforeCommit(
+    carnet: Carnet,
+    command: string,
+    stacks: Unchecked['stacks'],
+    signal: AbortSignal,
+  ): Promise<ApplyBlock[]> {
+    const red: ApplyBlock[] = [];
+    for (const { repo, entries } of stacks) {
+      if (signal.aborted) break;
+      try {
+        const { state, known } = await this.green(carnet, command, repo);
+        if (known) continue;
+        const lines = await this.check(command, repo, signal);
+        if (lines) red.push(block(repo, 'check', commitRefusedLines(lines)));
+        else this.keepGreen(carnet, repo, entries[0]!.id, { command, state });
+      } catch (error) {
+        red.push(refusal(repo, error));
+      }
+    }
+    return red;
+  }
+
   // What to show when it fails.
-  private async check(command: string, repo: string): Promise<string[] | undefined> {
+  private async check(
+    command: string,
+    repo: string,
+    signal = this.stopping.signal,
+  ): Promise<string[] | undefined> {
     const result = await runAsync(command, [], {
       cwd: repo,
       env: this.options.env,
       shell: true,
-      signal: this.stopping.signal,
+      signal,
       keep: 16_000,
     });
     if (result.status === 0) return undefined;

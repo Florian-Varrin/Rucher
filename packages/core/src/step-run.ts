@@ -77,7 +77,7 @@ export function chooseStepRun(
     const source = field === 'preset' || step.kind === undefined ? `preset ${step.preset}` : 'step';
     return { issues: [failed('definition', field, source, error)] };
   }
-  const level = step.level ?? preset?.level ?? defaultLevel(kindDef.access);
+  const level = step.level ?? preset?.level ?? defaultLevel(kindDef.access, kindDef.level);
   try {
     // A step starts cold on its brief, when its kind has an agent for that.
     const wanted = step.mode ?? preset?.mode ?? (kindDef.root ? 'cold' : kindDef.mode);

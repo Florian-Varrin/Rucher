@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { type Gesture, GestureSchema } from './autonomy.ts';
+import { LevelSchema } from './level.ts';
 import { RunPairSchema } from './run.ts';
 import { RucherError } from './rucher-error.ts';
 
@@ -190,6 +191,7 @@ export const KindFieldsSchema = z
     supervisor: z.array(SupervisorGestureSchema).refine(unique, noRepeat).optional(),
     then: z.array(ThenSchema).min(1).refine(unique, noRepeat).optional(),
     deliver: DeliverSchema.optional(),
+    level: LevelSchema.optional(),
   })
   .strict();
 export type KindFields = z.infer<typeof KindFieldsSchema>;
@@ -208,6 +210,7 @@ export const KindDefinitionSchema = z.object({
   then: z.array(ThenSchema).optional(),
   // Resolved at launch for an agent with an isolated space; absent otherwise.
   deliver: ResolvedDeliverSchema.optional(),
+  level: LevelSchema.optional(),
   contract: z.string(),
 });
 export type KindDefinition = z.infer<typeof KindDefinitionSchema>;
