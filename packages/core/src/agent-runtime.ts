@@ -15,6 +15,7 @@ import {
   coldSystemAppend,
   forkLaunchMessage,
   promotedMessage,
+  type ResumedInput,
   resourcesText,
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
@@ -69,6 +70,8 @@ export interface AgentRuntime {
   blocked(agent: number, blocked: boolean): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
+  // Starts the named agents again, or every one down, and says what became of each.
+  resume?(session: string, names?: readonly string[]): Promise<ResumedInput>;
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.

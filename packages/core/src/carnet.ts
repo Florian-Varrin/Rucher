@@ -164,7 +164,7 @@ import {
   discussionTurns,
   settleDiscussions,
 } from '@rucher/carnet';
-import { discussionReminder } from '@rucher/render';
+import { discussionReminder, type DownLine, type PausedLine } from '@rucher/render';
 import {
   type AnswerInput,
   addQuestions,
@@ -453,6 +453,33 @@ export class Carnet {
   // Every write method is one action: it commits whole or not at all.
   private write<T>(run: () => T): T {
     return transaction(this.ctx.db, run);
+  }
+
+  // The unread "down" lines of its current stop: a resume the main has yet to read ends the last.
+  private unreadDown(session: string, agent: number): number[] {
+    const lines = pendingMainContext(this.ctx, session).filter((item) => item.agentId === agent);
+    const resumed = lines.findLast((item) => item.kind === 'agent.resumed')?.id ?? 0;
+    return lines
+      .filter((item) => item.kind === 'agent.down' && item.id > resumed)
+      .map((item) => item.id);
+  }
+
+  // Its pause line already said that it stopped and does not go on by itself.
+  private toldPausedForGood({ id, session, stopped }: Agent): boolean {
+    if (stopped?.kind !== 'paused') return false;
+    const line = listMainContext(this.ctx, session).find(
+      (item) =>
+        item.kind === 'agent.paused' && item.agentId === id && item.createdAt >= stopped.since,
+    );
+    return line !== undefined && !(line.data as PausedLine).resumes;
+  }
+
+  // Told to the main with its next turn. A deferred fork starts by itself once its session opens.
+  private tellDown({ id, session, name, stopped, deferred }: Agent): void {
+    if (deferred || getSession(this.ctx, session)?.mode !== 'server') return;
+    for (const line of this.unreadDown(session, id)) dropMainContext(this.ctx, session, line);
+    const data: DownLine = { name, cause: stopped!.cause };
+    enqueueMainContext(this.ctx, session, { kind: 'agent.down', agentId: id, data });
   }
 
   kinds(): KindRegistry {
@@ -977,7 +1004,32 @@ export class Carnet {
     update: (session: string, name: string, input: UpdateAgentInput) =>
       this.write(() => updateAgent(this.ctx, session, name, input)),
     markStopped: (id: number, stop: { kind: AgentStopKind; cause: string }) =>
-      this.write(() => markAgentStopped(this.ctx, id, stop)),
+      this.write(() => {
+        const before = getAgentById(this.ctx, id);
+        const agent = markAgentStopped(this.ctx, id, stop);
+        const told = before?.stopped?.kind === 'down' || (before && this.toldPausedForGood(before));
+        if (!told && agent.stopped?.kind === 'down') this.tellDown(agent);
+        return agent;
+      }),
+    // Another cause for a stop already there: it only rewords a line not read yet.
+    recause: (id: number, cause: string) =>
+      this.write(() => {
+        clearAgentStop(this.ctx, id);
+        const agent = markAgentStopped(this.ctx, id, { kind: 'down', cause });
+        if (this.unreadDown(agent.session, id).length > 0) this.tellDown(agent);
+        return agent;
+      }),
+    // For a stop marked while no main could be told.
+    tellDown: (id: number) =>
+      this.write(() => {
+        const agent = getAgentById(this.ctx, id);
+        if (agent?.stopped?.kind !== 'down') return;
+        const { since } = agent.stopped;
+        const told = listMainContext(this.ctx, agent.session).some(
+          (item) => item.kind === 'agent.down' && item.agentId === id && item.createdAt >= since,
+        );
+        if (!told) this.tellDown(agent);
+      }),
     // It runs again.
     clearStop: (id: number) => this.write(() => clearAgentStop(this.ctx, id)),
     waitForRoom: (id: number) => this.write(() => markAgentWaitingForRoom(this.ctx, id)),
@@ -1359,6 +1411,11 @@ export class Carnet {
     enqueue: (session: string, input: EnqueueMainContextInput) =>
       this.write(() => enqueueMainContext(this.ctx, session, input)),
     pending: (session: string) => pendingMainContext(this.ctx, session),
+    // For a stop another line tells.
+    dropDown: (session: string, agent: number) =>
+      this.write(() => {
+        for (const id of this.unreadDown(session, agent)) dropMainContext(this.ctx, session, id);
+      }),
     deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
       this.write(() => deliverMainContext(this.ctx, session, via, ids)),
     restore: (session: string, ids: readonly number[]) =>

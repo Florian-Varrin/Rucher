@@ -756,6 +756,8 @@ export class Runners {
     for (const agent of carnet.agents.list(session)) {
       if (agent.status !== 'running' || agent.deferred || this.agents.runs(agent.id)) continue;
       carnet.agents.markStopped(agent.id, { kind: 'down', cause: TERMINAL_CLOSED_CAUSE });
+      // One the check found closed before this take-over keeps its cause and is told now.
+      carnet.agents.tellDown(agent.id);
     }
     this.options.changed();
   }

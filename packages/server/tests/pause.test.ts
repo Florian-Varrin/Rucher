@@ -9,6 +9,7 @@ import {
   createWorkspace,
   globalConfigPath,
   openCarnetStore,
+  pausedContext,
   prepareServerNew,
 } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -666,6 +667,32 @@ linux('a paused agent with no place in the queue is marked down at start', async
   await serve({}, where).catch(() => undefined);
   expect(first.agent('one').stopped?.kind).toBe('down');
 });
+
+linux(
+  'a stop after a pause is told only when the pause line said it goes on by itself',
+  async () => {
+    const where = home();
+    const first = await serve({}, where);
+    await first.launch('final');
+    await first.launch('back');
+    await first.server.stop();
+    inCarnet(where.env, (carnet) => {
+      for (const name of ['final', 'back']) {
+        const agent = carnet.agents.require(first.session, name);
+        carnet.agents.clearStop(agent.id);
+        carnet.mainContext.dropDown(first.session, agent.id);
+        carnet.agents.markStopped(agent.id, { kind: 'paused', cause: 'memory is low' });
+        carnet.mainContext.enqueue(
+          first.session,
+          pausedContext(agent, 'memory is low', name === 'back'),
+        );
+      }
+    });
+    await serve({}, where).catch(() => undefined);
+    expect(first.agent('final').stopped?.kind).toBe('down');
+    expect(first.lines('agent.down').map((line) => line.data)).toMatchObject([{ name: 'back' }]);
+  },
+);
 
 linux('an emergency that ends during a tool call releases the others at once', async () => {
   const { machine, launch, agent } = await serve({ calmMs: 60_000 });

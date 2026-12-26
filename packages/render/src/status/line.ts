@@ -1,6 +1,6 @@
 import { type AgentView, type SessionView } from '@rucher/carnet';
 import { EMOJI, kindTag } from './symbols.ts';
-import { agentAction, statusEmoji } from './render.ts';
+import { agentAction, atWorkCounts, statusEmoji, STOPPED_EMOJI } from './render.ts';
 
 export const STATUS_LINE_LABEL = 'rucher';
 
@@ -31,7 +31,9 @@ export function renderStatusLine(view: SessionView): string {
     parts.push(`next: ${statusEmoji(next.status)} ${kindTag(next.abbr)} ${next.name}${action}`);
     parts.push(counts(view.waiting));
   }
-  if (view.running.length > 0) parts.push(`${EMOJI.running}${view.running.length}`);
+  const { running, down, paused } = atWorkCounts(view.running);
+  if (running > 0) parts.push(`${EMOJI.running}${running}`);
+  if (down + paused > 0) parts.push(`${STOPPED_EMOJI}${down + paused}`);
   if (view.blocked.length > 0) parts.push(`⛓${view.blocked.length}`);
   return parts.join(' · ');
 }

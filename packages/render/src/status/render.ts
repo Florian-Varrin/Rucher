@@ -147,10 +147,23 @@ const RUNNING_VERBS: Record<string, string> = {
   research: 'researching',
 };
 
+export const STOPPED_EMOJI = '⏹';
+
+/** Agents at work counted by whether something runs them. */
+export function atWorkCounts(agents: readonly AgentView[]) {
+  const stopped = (kind: 'down' | 'paused') =>
+    agents.filter((agent) => agent.state === kind).length;
+  const down = stopped('down');
+  const paused = stopped('paused');
+  return { running: agents.length - down - paused, down, paused };
+}
+
 /** An agent's state for a client with no room for the next action: `2 questions`, `planning`. */
 export function agentDoing(agent: AgentView): string {
   if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
-  if (agent.status === 'running') return RUNNING_VERBS[agent.kind] ?? 'working';
+  if (agent.status === 'running') {
+    return agent.stopped ? agent.state! : (RUNNING_VERBS[agent.kind] ?? 'working');
+  }
   const { questions = 0, findings } = agent.detail;
   if (agent.action === 'validate' || agent.action === 'answer') {
     if (questions > 0) return plural(questions, 'question');
@@ -161,6 +174,14 @@ export function agentDoing(agent: AgentView): string {
     return findingsCount(findings.pending, findings.deferred)!;
   }
   return agent.action;
+}
+
+function agentEmoji(agent: AgentView): string {
+  return agent.stopped ? STOPPED_EMOJI : statusEmoji(agent.status);
+}
+
+function stopText(agent: AgentView): string | null {
+  return agent.stopped ? `${agent.state}: ${agent.stopped.cause}` : null;
 }
 
 function labelOf(agent: AgentView, tag: string | null): string {
@@ -174,8 +195,9 @@ export function renderAgentLine(
   tag: string | null = null,
 ): string {
   const label = labelOf(agent, tag);
-  const head = `${statusEmoji(agent.status)} ${kindTag(agent.abbr)} ${label}`;
-  const action = text ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${text}` : '';
+  const head = `${agentEmoji(agent)} ${kindTag(agent.abbr)} ${label}`;
+  const shown = [stopText(agent), text].filter(Boolean).join(' · ');
+  const action = shown ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${shown}` : '';
   return agent.note ? `${head}${action} — ${agent.note}` : `${head}${action}`;
 }
 
@@ -241,6 +263,9 @@ export function renderStatus(view: StatusView): string {
     '',
     ...(kinds ? [kinds] : []),
     forModel(LEGEND),
+    ...(view.sessions.some((session) => session.agents.some((agent) => agent.stopped))
+      ? [`${STOPPED_EMOJI} down or paused`]
+      : []),
   ].join('\n');
 }
 
@@ -262,5 +287,6 @@ export function renderAgentListLine(agent: AgentView): string {
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}${job}`;
+  const state = stopText(agent) ?? agent.status;
+  return `${agentEmoji(agent)} ${agent.name} ${agent.kind}${target} [${state}]${blocked}${action}${note}${report}${sandbox}${job}`;
 }

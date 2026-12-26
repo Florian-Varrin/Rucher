@@ -31,6 +31,20 @@ export interface FailedLine {
   cause: string;
 }
 
+export interface DownLine {
+  name: string;
+  cause: string;
+}
+
+export interface ResumedLine {
+  name: string;
+}
+
+export interface UnresumedLine {
+  name: string;
+  reason: string;
+}
+
 export interface WaitingLine {
   name: string;
   reason: string;
@@ -195,6 +209,11 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'agent.failed': (data: FailedLine) => ({
     line: `failed: ${short(data.cause, TASK_LIMIT)}`,
     waits: true,
+  }),
+  'agent.down': (data: DownLine) => ({ line: `down: ${short(data.cause, TASK_LIMIT)}` }),
+  'agent.resumed': (_data: ResumedLine, actor) => ({ line: `resumed${by(actor)}` }),
+  'agent.unresumed': (data: UnresumedLine) => ({
+    line: `not resumed: ${short(data.reason, TASK_LIMIT)}`,
   }),
   'agent.waiting': (data: WaitingLine) => ({
     line: `waits for room on this computer and starts by itself: ${data.reason}`,

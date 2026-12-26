@@ -50,6 +50,7 @@ import {
   putOffAgent,
   withAsk,
   queueForMain,
+  resumedContext,
   receivedLines,
   resolvedConfig,
   runStepData,
@@ -126,6 +127,8 @@ import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
 const HISTORY_CHUNK = 50;
+// What the main's agent_resume waits for the starts, before it answers without them.
+const RESUME_ANSWER_MS = 45_000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -620,6 +623,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     store: () => store!,
     resolve: (reference) => runners.resolve(reference),
     resume: (agent, cut, options) => runners.resumeAgent(agent, cut, options),
+    log: (line) => log.write(line),
   });
 
   const handlers: { [M in MethodName]?: Handler } = {
@@ -1094,8 +1098,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
-    'agent.resume': async (params: MethodParams<'agent.resume'>) => {
-      const result = await resumeAgents(params);
+    'agent.resume': async (params: MethodParams<'agent.resume'>, connection) => {
+      const result = await resumeAgents(params, {
+        onStarted: (carnet, agent) =>
+          tellMain(connection, carnet, agent.session, [resumedContext(agent)]),
+      });
       for (const session of new Set(result.agents.map((entry) => entry.session))) {
         const started = result.agents.filter((entry) => entry.session === session && entry.started);
         if (started.length === 0) continue;
@@ -1580,7 +1587,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       store,
       tokens,
       (line) => log.write(line),
-      runners.runtime,
+      {
+        ...runners.runtime,
+        resume: (session, agents) =>
+          resumeAgents({ session, agents }, { within: RESUME_ANSWER_MS }),
+      },
       () => {
         relay.poll((event, payload) => broadcast(event, payload, false));
         advanceApplies();

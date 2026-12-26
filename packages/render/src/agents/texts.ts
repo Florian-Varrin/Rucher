@@ -616,3 +616,32 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
   lines.push(...discussing);
   return lines.join('\n');
 }
+
+// The reason of a start the answer did not wait for.
+export const STILL_STARTING = 'still starting';
+
+export interface ResumedInput {
+  agents: readonly {
+    agent: string;
+    started: boolean;
+    reason?: string | undefined;
+    waiting?: boolean | undefined;
+    warning?: string | undefined;
+  }[];
+  leftOut?: readonly { reason: string; count: number }[] | undefined;
+}
+
+export function resumedText({ agents, leftOut = [] }: ResumedInput): string {
+  const started = agents.filter((entry) => entry.started).map((entry) => entry.agent);
+  const lines = [
+    ...(started.length ? [`Resumed: ${started.join(', ')}`] : []),
+    ...agents.flatMap(({ agent, started, reason, waiting, warning }) => {
+      if (started) return warning ? [`${agent}: ${warning}`] : [];
+      if (!waiting) return [`${agent} not resumed: ${reason}`];
+      const then = reason === STILL_STARTING ? 'you are told if it fails' : 'starts by itself';
+      return [`${agent}: ${reason}; ${then}`];
+    }),
+    ...leftOut.map(({ reason, count }) => `${count} left down: ${reason}`),
+  ];
+  return lines.length ? lines.join('\n') : 'No agent is down';
+}

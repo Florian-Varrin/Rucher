@@ -36,6 +36,7 @@ import {
   planUnreadMessage,
   promoteResultText,
   renderReportSummary,
+  resumedText,
   sandboxRemovedSuffix,
 } from '@rucher/render';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
@@ -58,6 +59,8 @@ export interface ToolOutput {
   text: string;
   // What the server carries out once the write is done, in a session whose agents it runs.
   effects?: readonly AgentEffect[] | undefined;
+  // The answer, when it is only known once the server has acted.
+  later?: Promise<string> | undefined;
 }
 
 export type ToolAccess = 'read' | 'write';
@@ -1235,6 +1238,27 @@ const agentInterrupt = defineTool({
   },
 });
 
+const agentResume = defineTool({
+  name: 'agent_resume',
+  act: said('resumed agents', 'resuming agents', 'resumed agents {n} times'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: 'Default: all',
+  schema: z.object({ names: z.array(z.string()).optional() }),
+  run: (_carnet, sessionId, args, _currentId, runtime) => {
+    if (!runtime?.resume) {
+      throw new RucherError('INVALID_STATUS', 'No server runs these agents');
+    }
+    return {
+      text: '',
+      later: runtime
+        .resume(sessionId, args.names?.length ? args.names : undefined)
+        .then(resumedText),
+    };
+  },
+});
+
 const agentCompact = defineTool({
   name: 'agent_compact',
   act: counted(
@@ -1370,6 +1394,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   passToSession,
   jobRename,
   agentInterrupt,
+  agentResume,
   agentCompact,
   launchDismiss,
   refAdd,

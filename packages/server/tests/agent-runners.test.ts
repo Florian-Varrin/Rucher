@@ -1271,7 +1271,7 @@ test('the context an agent held is still told after a restart, read once from it
     const { agents } = await client.request('agent.list', { session: session.id });
     return agents[0];
   };
-  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'researching' });
+  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'down' });
   rmSync(transcript);
   expect(await told()).toMatchObject({ contextTokens: 42_000 });
 });

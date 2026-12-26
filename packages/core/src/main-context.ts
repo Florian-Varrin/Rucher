@@ -22,6 +22,8 @@ import {
   type SensorLine,
   type WaitingLine,
   type PutOffLine,
+  type ResumedLine,
+  type UnresumedLine,
   type LaunchedLine,
   type ModifiedLine,
   type PromotedLine,
@@ -83,6 +85,16 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
 export function failedContext(agent: Agent, cause: string): EnqueueMainContextInput {
   const data: FailedLine = { name: agent.name, cause };
   return { kind: 'agent.failed', agentId: agent.id, data };
+}
+
+export function resumedContext(agent: Agent): EnqueueMainContextInput {
+  const data: ResumedLine = { name: agent.name };
+  return { kind: 'agent.resumed', agentId: agent.id, data };
+}
+
+export function unresumedContext(agent: Agent, reason: string): EnqueueMainContextInput {
+  const data: UnresumedLine = { name: agent.name, reason };
+  return { kind: 'agent.unresumed', agentId: agent.id, data };
 }
 
 export function waitingContext(agent: Agent, reason: string): EnqueueMainContextInput {
@@ -236,6 +248,22 @@ export interface MainContextDelivery {
   read: { id: number; line: string | null; text: string }[];
 }
 
+// A line that says an agent is down is not told once it runs again, unless a later one says how.
+function dropOutdated(carnet: Carnet, session: string): void {
+  const pending = carnet.mainContext.pending(session);
+  for (const { id, kind, agentId } of pending) {
+    if (kind !== 'agent.down' && kind !== 'agent.unresumed') continue;
+    if (agentId === null || carnet.agents.byId(agentId)?.stopped?.kind === 'down') continue;
+    const explained = pending.some(
+      (later) =>
+        later.id > id &&
+        later.agentId === agentId &&
+        (later.kind === 'agent.resumed' || later.kind === 'agent.closed'),
+    );
+    if (!explained) carnet.mainContext.drop(session, id);
+  }
+}
+
 /**
  * The session's pending lines as the block the main reads, marked delivered once built: a line
  * leaves the queue once, whatever the route.
@@ -245,6 +273,7 @@ export function takeMainContext(
   session: string,
   via: MainContextVia,
 ): MainContextDelivery | undefined {
+  dropOutdated(carnet, session);
   const pending = carnet.mainContext.pending(session);
   if (pending.length === 0) return undefined;
   const built = renderMainContext(pending);

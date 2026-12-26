@@ -317,6 +317,8 @@ export {
   promotedContext,
   type MainContextDelivery,
   queueForMain,
+  resumedContext,
+  unresumedContext,
   planEditedContext,
   takeMainContext,
   triagedContexts,

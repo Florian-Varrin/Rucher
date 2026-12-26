@@ -138,8 +138,8 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           }
           const caller = resolver.boundAgent()?.id;
           const out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
+          let text = out.later ? await out.later : out.text;
           if (write) options.afterTool?.(carnet, sessionId);
-          let text = out.text;
           if (out.effects?.length && options.runtime) {
             // The write is done: an error here would tell the model it was not.
             try {

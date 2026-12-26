@@ -260,7 +260,7 @@ test('a line leaves the queue once, whatever the route, even across a server res
   const again = await serve(root, env);
   const after = again.channel.context(session.id, 'compaction')!;
   expect(after).toContain('agent second launched');
-  expect(after).not.toContain('first');
+  expect(after).not.toContain('agent first launched');
   expect(again.channel.context(session.id, 'compaction')).toBeUndefined();
 });
 

@@ -10,6 +10,8 @@ import {
   interactiveHolder,
   openCarnetStore,
   prepareServerNew,
+  renderMainContext,
+  renderStatusLine,
 } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
@@ -20,6 +22,7 @@ import {
   readAliveMark,
   writeAliveMark,
 } from '@rucher/system';
+import { agentResumer } from '../src/agent-stops.ts';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -595,4 +598,214 @@ test('an agent resumed by name does not reopen the session closed while it waite
   ]);
   expect(agentRunners(harness)).toHaveLength(2);
   expect(inCarnet(env, (carnet) => carnet.sessions.require(second).attachedTo)).toBeNull();
+});
+
+test('the main is told once which agents went down and which came back, and resumes the rest', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one', 'two', 'three']);
+  writeAliveMark(env, { ...bootedAt(), at: Date.now(), clean: false });
+  const { harness, client } = await serve(root, env);
+  await client.request('agent.resume', { session, agents: ['one'] });
+  expect(
+    inCarnet(env, (carnet) =>
+      renderStatusLine(carnet.status.session(carnet.sessions.require(session))),
+    ),
+  ).toContain('⏳1 · ⏹2');
+  const say = (text: string) =>
+    client.request('chat.send', { session, target: { to: 'main' }, text });
+  await say('what went down and why?');
+  const main = () => harness.runners.find((runner) => !runner.opts.agent)!;
+  await until(() => (main()?.sent.length ?? 0) === 1, 'the first message');
+  expect(main().sent[0]!.text).toContain(
+    'agent one down: server crashed; then resumed by the human (test)\n' +
+      'agent two down: server crashed\n' +
+      'agent three down: server crashed\n',
+  );
+
+  const mcp = await main()['connect']();
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await mcp.callTool({ name, arguments: args });
+    return (result.content as { text: string }[])[0]!.text;
+  };
+  const listed = await call('agent_list');
+  expect(listed).toContain('⏹ two research [down: server crashed]');
+  expect(listed).toContain('⏳ one research [running]');
+  expect(await call('session_resume_info')).toContain('down: server crashed');
+  // An empty list is no list.
+  expect(await call('agent_resume', { names: [] })).toBe('Resumed: two, three');
+  expect(await call('agent_resume')).toBe('No agent is down');
+  await say('thanks');
+  await until(() => main().sent.length === 2, 'the second message');
+  expect(main().sent[1]!.text).toBe('thanks');
+});
+
+test('a start that takes too long is answered as still on its way', async () => {
+  const { env } = home();
+  const session = left(env, ['one']);
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const carnet = store.workspace('shop');
+  const resume = agentResumer({
+    log: () => undefined,
+    store: () => store,
+    resolve: () => ({ carnet, session: carnet.sessions.require(session) }),
+    resume: () => new Promise(() => undefined),
+  });
+  expect(await resume({ session, agents: ['one'] }, { within: 10 })).toEqual({
+    agents: [{ session, agent: 'one', started: false, reason: 'still starting', waiting: true }],
+  });
+});
+
+// Every line queued for the main, read or not.
+const toldOf = (env: NodeJS.ProcessEnv, session: string) =>
+  inCarnet(env, (carnet) => renderMainContext(carnet.mainContext.list(session).toReversed()).lines);
+
+test('a start that fails after the answer is told, unless the runner told it', async () => {
+  const { env } = home();
+  const session = left(env, ['refused', 'thrown', 'told', 'waits', 'runs']);
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const carnet = store.workspace('shop');
+  const agents = carnet.agents.list(session);
+  const ends = new Map<number, () => void>();
+  const resume = agentResumer({
+    log: () => undefined,
+    store: () => store,
+    resolve: () => ({ carnet, session: carnet.sessions.require(session) }),
+    resume: (id) =>
+      new Promise((resolve, reject) => {
+        const { name } = agents.find((agent) => agent.id === id)!;
+        ends.set(id, () => {
+          if (name === 'thrown') return reject(new Error('no runner'));
+          if (name === 'told') {
+            carnet.mainContext.enqueue(session, {
+              kind: 'agent.failed',
+              agentId: id,
+              data: { name, cause: 'died' },
+            });
+          }
+          if (name === 'waits') return resolve({ reason: 'no room', waiting: true });
+          resolve(name === 'runs' ? {} : { reason: 'boom' });
+        });
+      }),
+  });
+  const answer = await resume(
+    { session, agents: agents.map((agent) => agent.name) },
+    { within: 10 },
+  );
+  expect(answer.agents.every((entry) => entry.reason === 'still starting')).toBe(true);
+  expect(toldOf(env, session)).toEqual([]);
+
+  for (const end of ends.values()) end();
+  await pause(20);
+  expect(toldOf(env, session).toSorted()).toEqual([
+    'agent refused not resumed: boom',
+    'agent thrown not resumed: no runner',
+    'agent told failed: died · waits on the human',
+  ]);
+});
+
+test('a deferred fork that starts by itself is never told down', async () => {
+  const { root, env } = home();
+  const session = left(env, ['fork', 'other']);
+  inCarnet(env, (carnet) =>
+    carnet.agents.setDeferred(carnet.agents.require(session, 'fork').id, true),
+  );
+  const { harness, client } = await serve(root, env);
+  await client.request('chat.send', { session, target: { to: 'main' }, text: 'hi' });
+  const main = () => harness.runners.find((runner) => !runner.opts.agent);
+  await until(() => (main()?.sent.length ?? 0) === 1, 'the message');
+  expect(main()!.sent[0]!.text).toContain('agent other down: server restarted');
+  expect(main()!.sent[0]!.text).not.toContain('agent fork');
+});
+
+test('a take-over tells the agents the check had already marked down', async () => {
+  const { root, env } = home();
+  const session = inCarnet(env, (carnet) => {
+    const id = randomUUID();
+    carnet.sessions.create({
+      id,
+      cwd: carnet.workspace!.runDirectory,
+      kind: 'active',
+      name: 'moved',
+    });
+    carnet.sessions.setInterface(id, 'claude-code', 'claude-code');
+    carnet.sessions.setStatus(id, 'idle');
+    carnet.agents.create(id, { name: 'sub', task: 't', kind: 'research' });
+    return id;
+  });
+  const { client } = await serve(root, env);
+  await until(() => agentsOf(env, session)[0]!.stopped !== null, 'the mark');
+  expect(toldOf(env, session)).toEqual([]);
+  await client.request('session.resume', { session, takeOver: true });
+  expect(toldOf(env, session)).toEqual(['agent sub down: its terminal session closed']);
+});
+
+test('a runner that fails tells it once', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one', 'two']);
+  const { harness, client } = await serve(root, env);
+  harness.slowBoot = true;
+  const answer = client.request('agent.resume', {});
+  await until(() => agentRunners(harness).length === 2, 'two starts');
+  await agentRunners(harness)[0]!.boot('No conversation found');
+  await agentRunners(harness)[1]!.boot();
+  await answer;
+  await agentRunners(harness)[1]!.close();
+  await until(() => agentsOf(env, session)[1]!.stopped !== null, 'the death');
+  await pause();
+  const [one, two] = toldOf(env, session).toSorted();
+  expect(one).toBe('agent one failed: No conversation found · waits on the human');
+  expect(two).toBe(
+    'agent two down: server restarted; then resumed by the human (test); then failed: its process stopped · waits on the human',
+  );
+});
+
+test('a new cause for a stop already read adds no line', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one']);
+  const unread = left(env, ['two'], 'other');
+  const { client } = await serve(root, env);
+  inCarnet(env, (carnet) => carnet.mainContext.deliver(session, 'message'));
+  await client.request('session.close', { session });
+  await client.request('session.close', { session: unread });
+  expect(agentsOf(env, session)[0]!.stopped?.cause).toBe('session closed');
+  expect(toldOf(env, session)).toEqual(['agent one down: server restarted']);
+  expect(toldOf(env, unread)).toEqual(['agent two down: session closed']);
+});
+
+test('each resume is told as it starts, before what happens to the agent next', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one', 'two']);
+  const { harness, client } = await serve(root, env);
+  harness.slowBoot = true;
+  const answer = client.request('agent.resume', {});
+  await until(() => agentRunners(harness).length === 2, 'two starts');
+  await agentRunners(harness)[0]!.boot();
+  await until(() => toldOf(env, session).some((line) => line.includes('resumed')), 'the line');
+  await client.request('agent.close', { session, agent: 'one' });
+  await agentRunners(harness)[1]!.boot();
+  await answer;
+  expect(toldOf(env, session).find((line) => line.startsWith('agent one'))).toBe(
+    'agent one down: server restarted; then resumed by the human (test); then closed by the human (test)',
+  );
+});
+
+test('a second death after a resume is told, the first one still unread', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one']);
+  const { harness, client } = await serve(root, env);
+  const die = async () => {
+    await client.request('agent.resume', { session, agents: ['one'] });
+    await agentRunners(harness).at(-1)!.close();
+    await until(() => agentsOf(env, session)[0]!.stopped !== null, 'the death');
+    await pause();
+  };
+  await die();
+  await die();
+  const failed = 'failed: its process stopped';
+  const resumed = 'resumed by the human (test)';
+  expect(toldOf(env, session)).toEqual([
+    `agent one down: server restarted; then ${resumed}; then ${failed}; then ${resumed}; then ${failed} · waits on the human`,
+  ]);
 });

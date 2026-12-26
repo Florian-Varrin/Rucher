@@ -290,11 +290,15 @@ export function stopRunningAgents(
       if (after) ended.push(after);
     } else if (agent.status !== 'running' || (keepWaiting && agent.waitingForRoomSince)) continue;
     else {
-      const { stopped } = agent;
+      const { stopped, deferred } = agent;
       if (cause === SESSION_CLOSED_CAUSE && stopped?.kind === 'down' && stopped.cause !== cause) {
-        carnet.agents.clearStop(agent.id);
+        // A deferred one was never told: it no longer starts by itself.
+        if (deferred) carnet.agents.clearStop(agent.id);
+        else carnet.agents.recause(agent.id, cause);
       }
+      if (deferred && !keepDeferred) carnet.agents.setDeferred(agent.id, false);
       carnet.agents.markStopped(agent.id, { kind: 'down', cause });
+      continue;
     }
     if (agent.deferred && !keepDeferred) carnet.agents.setDeferred(agent.id, false);
   }
@@ -1983,16 +1987,30 @@ export class AgentRunners {
     if (this.options.closing(agent.session) || this.closingSessions.has(agent.session)) return;
     try {
       const carnet = this.options.store.forSession(agent.session);
-      // A line still unread stands for this failure too, which wakes anew.
+      // A line still unread stands for this failure too, which wakes anew, unless a resume follows it.
+      const last = carnet.mainContext
+        .pending(agent.session)
+        .findLast(
+          (item) =>
+            item.agentId === agent.id &&
+            (item.kind === 'agent.failed' || item.kind === 'agent.resumed'),
+        );
       const line =
-        carnet.mainContext
-          .pending(agent.session)
-          .find((item) => item.kind === 'agent.failed' && item.agentId === agent.id) ??
-        carnet.mainContext.enqueue(agent.session, failedContext(agent, cause));
+        last?.kind === 'agent.failed'
+          ? last
+          : carnet.mainContext.enqueue(agent.session, failedContext(agent, cause));
+      carnet.mainContext.dropDown(agent.session, agent.id);
       this.options.ended(agent, line.id);
     } catch (error) {
       this.options.log(`agent ${agent.name} failure not queued: ${(error as Error).message}`);
     }
+  }
+
+  // The line of its failure tells the stop too.
+  private dropDown(carnet: Carnet, live: AgentLive): void {
+    if (!live.toldFailure || this.stopping) return;
+    if (this.options.closing(live.session) || this.closingSessions.has(live.session)) return;
+    carnet.mainContext.dropDown(live.session, live.id);
   }
 
   // Once per runner: a failed turn is often followed by the death of its process.
@@ -2168,6 +2186,7 @@ export class AgentRunners {
           this.markDown(carnet, live.id, cause);
         }
         this.runnerFailed(live, after ?? before, 'its process stopped');
+        this.dropDown(carnet, live);
       }
       this.options.changed();
     } catch (error) {
