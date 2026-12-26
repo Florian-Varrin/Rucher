@@ -497,20 +497,30 @@ export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): J
 const FINISHED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
 
 // Counted over the steps of the approved plan when there is one, those its graph shows.
+export function countSteps(
+  ctx: Ctx,
+  job: number,
+  steps: NonNullable<JobView['steps']>,
+  agents: readonly Agent[],
+): { done: number; total: number; plan?: string | undefined } {
+  const planned = listPlannedIds(ctx, job);
+  const plan = agents.find((agent) => agent.id === planned.at(-1)?.plan)?.name;
+  const counted = plan
+    ? steps.filter(({ step }) => planned.some((one) => one.id === step.id))
+    : steps;
+  const done = counted.filter(({ state }) => FINISHED.has(state)).length;
+  return { done, total: counted.length, plan };
+}
+
 function progressOf(
   ctx: Ctx,
   job: number,
   steps: NonNullable<JobView['steps']>,
   agents: readonly Agent[],
 ): JobView['progress'] {
-  const planned = listPlannedIds(ctx, job);
-  const plan = agents.find((agent) => agent.id === planned.at(-1)?.plan)?.name;
-  const counted = plan
-    ? steps.filter(({ step }) => planned.some((one) => one.id === step.id))
-    : steps;
-  if (counted.length < 2) return undefined;
-  const done = counted.filter(({ state }) => FINISHED.has(state)).length;
-  return { text: `${done} of ${counted.length} steps`, ...(plan ? { plan } : {}) };
+  const { done, total, plan } = countSteps(ctx, job, steps, agents);
+  if (total < 2) return undefined;
+  return { text: `${done} of ${total} steps`, ...(plan ? { plan } : {}) };
 }
 
 function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
@@ -532,7 +542,13 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
       ...(deliver === null ? {} : { deliver }),
       ...(steps ? { steps } : {}),
       ...(progress ? { progress } : {}),
-      agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
+      agents: own
+        .filter((agent) => agent.status !== 'closed')
+        .toSorted(
+          (left, right) =>
+            Number(right.role === 'orchestrator') - Number(left.role === 'orchestrator'),
+        )
+        .map((agent) => agent.name),
       finished: own
         .filter((agent) => agent.status === 'closed')
         .map((agent) => ({ name: agent.name, abbr: abbrOf(agent) })),

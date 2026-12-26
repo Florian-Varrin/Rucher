@@ -13,6 +13,7 @@ import {
   endedContext,
   failedContext,
   leadStays,
+  noteAnswer,
   moveLead,
   pausedContext,
   prepareAgentStart,
@@ -128,6 +129,8 @@ interface AgentLive extends CompactionState, ProgressState {
   turnTokens?: number | undefined;
   // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
   goesOn: boolean;
+  // The last thing it said.
+  said?: string;
   context?: ContextGaugeView;
   compactions: number;
   // The gauge predates the last compaction.
@@ -367,6 +370,8 @@ export class AgentRunners {
   private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
   // The thread an agent's turn answers, until that turn ends.
   private readonly threads = new Map<number, number>();
+  // Orchestrators the user wrote to, until a turn of theirs ends.
+  private readonly awaited = new Set<number>();
   // Where the turn of that thread began, to take it back if its message never reaches the agent.
   private readonly turns = new Map<number, string>();
   // The last message of that thread, as sent to the agent.
@@ -2218,6 +2223,16 @@ export class AgentRunners {
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
 
+  /** The user wrote to it: an orchestrator's next answer is a line of its job's block. */
+  awaitAnswer(id: number): void {
+    this.awaited.add(id);
+  }
+
+  private noteReply(carnet: Carnet, live: AgentLive): void {
+    if (!this.awaited.delete(live.id) || !live.said) return;
+    if (noteAnswer(carnet, live.session, live.id, live.said)) this.options.changed();
+  }
+
   worked(id: number): boolean {
     return this.live.get(id)?.worked ?? false;
   }
@@ -2317,6 +2332,7 @@ export class AgentRunners {
           live.usage = addUsage(live.usage, event);
           live.turnTokens = undefined;
         }
+        if (event.type === 'message' && event.role === 'assistant') live.said = event.text;
         if (forwardStream(emit, live.session, live.name, event, this.threads.get(live.id)))
           continue;
         switch (event.type) {
@@ -2381,7 +2397,10 @@ export class AgentRunners {
             setCompacting(emit, live, live.session, live.name, false);
             this.options.outbox.turnEnded(conversation);
             if (this.options.outbox.waits(conversation)) live.goesOn = true;
-            else this.endTurn(carnet, live, event.reason === 'failed');
+            else {
+              if (event.reason !== 'failed') this.noteReply(carnet, live);
+              this.endTurn(carnet, live, event.reason === 'failed');
+            }
             break;
           }
           case 'delivered':

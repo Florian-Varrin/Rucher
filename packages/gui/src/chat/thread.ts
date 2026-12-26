@@ -136,7 +136,7 @@ export type ViewItem = ThreadItem | WorkItem;
 export function timeOf(item: ViewItem): number | null {
   const at =
     item.kind === 'job'
-      ? (item.line.events.at(-1)?.at ?? item.at)
+      ? lastEventAt(item.line) || item.at
       : (('sentAt' in item ? item.sentAt : undefined) ??
         ('at' in item ? item.at : undefined) ??
         ('time' in item ? item.time : undefined));
@@ -561,7 +561,10 @@ export function applyJob(thread: Thread, line: JobLine): void {
   }
 }
 
-const lastEventAt = (line: JobLine): string => line.events.at(-1)?.at ?? '';
+function lastEventAt(line: JobLine): string {
+  const moves = line.block?.groups.map((group) => group.lines.at(-1)!.at) ?? [];
+  return [line.events.at(-1)?.at ?? '', ...moves].toSorted().at(-1)!;
+}
 
 // What an action line tells is left out: the calls it stands for, a job line that only repeats it.
 export function withoutReplaced(

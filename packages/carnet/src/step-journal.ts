@@ -54,6 +54,98 @@ export function confirmSteps(
   logEvent(ctx, session, { type: 'steps_confirmed', payload: { job, steps } });
 }
 
+/** What moved in a job, as its thread tells it. */
+export interface JobMove {
+  job: number;
+  step?: string | undefined;
+  agent?: string | undefined;
+  text: string;
+}
+
+export type StoredJobMove = JobMove & { id: string; at: string };
+
+// Kept without the agent's columns: what reads an agent's events is about its work.
+export function logJobMove(ctx: Ctx, session: string, move: JobMove): StoredJobMove {
+  const { id, at } = logEvent(ctx, session, { type: 'job_move', payload: move });
+  return { ...move, id: `move-${id}`, at };
+}
+
+/** A session's moves, oldest first. */
+export function listJobMoves(ctx: Ctx, session: string): StoredJobMove[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT id, at, payload FROM events WHERE session = ? AND type = 'job_move' ORDER BY id`,
+    )
+    .all(session) as unknown as { id: number; at: string; payload: string }[];
+  return rows.map(({ id, at, payload }) => ({
+    ...(JSON.parse(payload) as JobMove),
+    id: `move-${id}`,
+    at,
+  }));
+}
+
+export function lastJobMoves(ctx: Ctx, session: string): Map<number, number> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT json_extract(payload, '$.job') AS job, MAX(id) AS id FROM events
+       WHERE session = ? AND type = 'job_move' GROUP BY job`,
+    )
+    .all(session) as unknown as { job: number; id: number }[];
+  return new Map(rows.map(({ job, id }) => [Number(job), Number(id)]));
+}
+
+/** The jobs of a session that hold steps, whoever wrote them. */
+export function listSteppedJobs(ctx: Ctx, session: string): number[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT id FROM jobs WHERE session = ?
+         AND EXISTS (SELECT 1 FROM job_steps WHERE job = jobs.id) ORDER BY id`,
+    )
+    .all(session) as unknown as { id: number }[];
+  return rows.map(({ id }) => Number(id));
+}
+
+export function listSteppedSessions(ctx: Ctx): string[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT DISTINCT session FROM jobs
+       WHERE EXISTS (SELECT 1 FROM job_steps WHERE job = jobs.id)`,
+    )
+    .all() as unknown as { session: string }[];
+  return rows.map(({ session }) => session);
+}
+
+/** How a job was last looked at: what moves next is told against it. */
+export interface JobSeen {
+  job: number;
+  // The job had ended: nothing more of it is told.
+  ended: boolean;
+  snapshot: string;
+}
+
+export function listJobsSeen(ctx: Ctx, session: string): Map<number, JobSeen & { at: string }> {
+  const rows = ctx.db
+    .prepare(`SELECT at, payload FROM events WHERE session = ? AND type = 'job_seen'`)
+    .all(session) as unknown as { at: string; payload: string }[];
+  return new Map(
+    rows.map(({ at, payload }) => {
+      const seen = JSON.parse(payload) as JobSeen;
+      return [seen.job, { ...seen, at }];
+    }),
+  );
+}
+
+// One row per job, written over.
+export function keepJobSeen(ctx: Ctx, session: string, seen: JobSeen): void {
+  const { changes } = ctx.db
+    .prepare(
+      `UPDATE events SET at = ?, payload = ?
+       WHERE session = ? AND type = 'job_seen' AND json_extract(payload, '$.job') = ?`,
+    )
+    .run(nowIso(ctx), JSON.stringify(seen), session, seen.job);
+  if (!changes) logEvent(ctx, session, { type: 'job_seen', payload: seen });
+}
+
 /** Why a step could not start, as last said. */
 export function stepHoldReason(
   ctx: Ctx,

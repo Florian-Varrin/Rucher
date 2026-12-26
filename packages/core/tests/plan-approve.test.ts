@@ -425,7 +425,7 @@ describe('an approved plan and what waits on the supervisor', () => {
       { role: 'orchestrator' },
     ]);
     expect(view().agents[0]!.state).toBeUndefined();
-    expect(view().jobs[0]!.agents).toEqual(['csv', expect.stringMatching(/^lead-/)]);
+    expect(view().jobs[0]!.agents).toEqual([expect.stringMatching(/^lead-/), 'csv']);
     expect(item()).toBeUndefined();
     const { aside, entries } = pendingList(carnet, session, [], HOST);
     expect(entries).toEqual([]);

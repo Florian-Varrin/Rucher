@@ -44,7 +44,7 @@ export function activeDays(ctx: Ctx): string[] {
     .prepare(
       `SELECT DISTINCT date(events.at, 'localtime') AS day FROM events
        JOIN sessions ON sessions.id = events.session
-       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived')
+       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived', 'job_seen', 'job_move')
        ORDER BY day DESC`,
     )
     .all(ctx.workspace) as { day: string }[];
@@ -57,7 +57,7 @@ export function idleSince(ctx: Ctx, session: Session): string {
       `SELECT MAX(
          last_active_at,
          COALESCE((SELECT MAX(at) FROM events
-           WHERE session = sessions.id AND type != 'session.ended'), ''),
+           WHERE session = sessions.id AND type NOT IN ('session.ended', 'job_seen', 'job_move')), ''),
          COALESCE((SELECT MAX(updated_at) FROM agents WHERE session = sessions.id), '')
        ) AS at FROM sessions WHERE id = ?`,
     )

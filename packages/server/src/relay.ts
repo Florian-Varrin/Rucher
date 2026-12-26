@@ -91,7 +91,8 @@ export class Relay {
   private publish({ lines, attention }: FeedOutput, notify: Notify): void {
     for (const session of new Set(lines.map((line) => line.session))) {
       const moved = new Set(lines.map((line) => line.id));
-      for (const line of jobLines(this.store.forSession(session), session)) {
+      const jobs = lines.flatMap((line) => (line.session === session ? (line.job ?? []) : []));
+      for (const line of jobLines(this.store.forSession(session), session, new Set(jobs))) {
         if (!line.events.some((event) => moved.has(event.id))) continue;
         notify('job.changed', { session, line });
       }
@@ -110,7 +111,8 @@ export class Relay {
       }
     } else if (change.entity === 'job' && change.op === 'update') {
       // A renamed job's line in the thread has no new agent line to bring it.
-      const lines = jobLines(this.store.forSession(change.session), change.session);
+      const carnet = this.store.forSession(change.session);
+      const lines = jobLines(carnet, change.session, new Set([Number(change.id)]));
       const line = lines.find((entry) => entry.job === Number(change.id));
       if (line) notify('job.changed', { session: change.session, line });
     } else if (change.entity === 'event' && change.op === 'insert') {

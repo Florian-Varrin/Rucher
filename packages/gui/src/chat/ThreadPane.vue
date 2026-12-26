@@ -637,6 +637,32 @@ watch(
   },
 );
 
+// The first line the reader sees: inside an unfolded block, what stays put is that line.
+function readAt(element: HTMLElement): Anchor | null {
+  const row = takeAnchor(element, rows());
+  if (!row) return null;
+  const lines = (row.element as HTMLElement).querySelectorAll<HTMLElement>(
+    '[data-testid="line-detail"] :is(li, p, .event)',
+  );
+  return takeAnchor(element, [...lines]) ?? row;
+}
+
+// A job's block changes in place, maybe above what is read. A line is replaced by each update.
+watch(
+  () => items.value.flatMap((item) => (item.kind === 'job' && item.line.block ? [item.line] : [])),
+  async (now, before) => {
+    if (now.length === before.length && now.every((line, at) => line === before[at])) return;
+    const element = scroller.value;
+    if (!element || isPlacing()) return;
+    const follows = follow.follows();
+    const anchor = follows ? null : readAt(element);
+    await nextTick();
+    if (follows) return toBottom();
+    holdAnchor(element, anchor);
+    follow.placed(element);
+  },
+);
+
 defineExpose({ followBottom: followEnd });
 </script>
 

@@ -523,6 +523,7 @@ export {
   sessionLeaders,
   startLeader,
 } from './orchestrator.ts';
+export * from './job-block.ts';
 export * from './job-events.ts';
 export {
   answerHeld,

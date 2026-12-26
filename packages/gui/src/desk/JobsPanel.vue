@@ -20,7 +20,7 @@ import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
-import { jobGroups, waitingLines, waitingRows } from './jobs.ts';
+import { type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
@@ -120,7 +120,18 @@ function itemOf(agent: string): PendingItem | undefined {
   return pending.value.find((item) => item.agent === agent);
 }
 
-function row(agent: AgentView) {
+async function resumeLead(job: number): Promise<void> {
+  try {
+    await props.desk.resumeJob(props.session!.id, job);
+  } catch (error) {
+    props.notice?.show((error as Error).message);
+  }
+}
+
+// The waiting item that asks who leads a job.
+const leadItem = (job: number) => pending.value.find((item) => item.id === `lead:${job}`);
+
+function row(agent: AgentView, job: JobGroup) {
   const session = props.session!.id;
   const item = itemOf(agent.name);
   const thread = props.chat.threads[threadKey({ session, agent: agent.name })];
@@ -154,7 +165,10 @@ function row(agent: AgentView) {
       state.connection === 'open' &&
       mark === statusEmoji('running') &&
       agentActivity(state, session, agent.name) === 'working',
-    what: stopped ?? (compacting ? COMPACTING : (agent.doing ?? agent.status)),
+    what:
+      job.leader?.name === agent.name
+        ? job.leader.state
+        : (stopped ?? (compacting ? COMPACTING : (agent.doing ?? agent.status))),
     cause: agent.stopped?.cause ?? null,
     running: !stopped && agent.status === 'running' && !agent.blocked,
     waits: !stopped && item !== undefined,
@@ -183,7 +197,7 @@ function buttons(selector: string): HTMLElement[] {
 
 function rows(): HTMLElement[] {
   return buttons(
-    '.choices button, button.row, button.progress, .applies button:not(:disabled), .reports button',
+    '.choices button, button.row, button.progress, .lead button, .applies button:not(:disabled), .reports button',
   );
 }
 
@@ -203,6 +217,15 @@ async function keepFocus(gesture: () => unknown): Promise<void> {
   await restore();
   await done;
   await restore();
+}
+
+// The button goes once the orchestrator is back.
+async function keepLead(job: string, gesture: () => Promise<void>): Promise<void> {
+  const from = document.activeElement as HTMLElement;
+  await gesture();
+  await nextTick();
+  const active = document.activeElement;
+  if (!from.isConnected && (!active || active === document.body)) focus(job);
 }
 
 // A job with no open agent has no row to take the focus.
@@ -361,16 +384,43 @@ function move(event: KeyboardEvent): void {
           <p v-else-if="job.progress" class="progress" data-testid="job-progress">
             {{ job.progress.text }}
           </p>
+          <p
+            v-if="job.leader && !job.agents.some((agent) => agent.name === job.leader!.name)"
+            class="nobody"
+            data-testid="job-leader"
+          >
+            {{ job.leader.state }}
+          </p>
           <ul>
             <AgentRow
               v-for="agent in job.agents"
               :key="agent.id"
               :agent="agent"
-              v-bind="row(agent)"
+              v-bind="row(agent, job)"
               @open="emit('agent', agent.name)"
               :starting="starting.has(`${session!.id}/${agent.name}`)"
               @start="startNow(agent.name)"
             />
+            <li v-if="job.leader && (job.leader.resume || leadItem(job.id!))" class="lead">
+              <button
+                v-if="job.leader.resume"
+                type="button"
+                data-testid="lead-resume"
+                :aria-label="`Resume the orchestrator of ${job.title}`"
+                @click="keepLead(job.key, () => resumeLead(job.id!))"
+              >
+                Resume
+              </button>
+              <button
+                v-if="leadItem(job.id!)"
+                type="button"
+                data-testid="lead-decide"
+                :aria-label="`Decide who leads ${job.title}`"
+                @click="emit('open', leadItem(job.id!)!)"
+              >
+                Lead it from the session…
+              </button>
+            </li>
             <li
               v-for="done in job.finished"
               :key="done.name"
@@ -509,6 +559,30 @@ button.progress:focus-visible {
   flex-direction: column;
   gap: 2px;
   margin: 0 -8px;
+}
+.lead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px 4px 34px;
+}
+.lead button {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: none;
+  font-size: var(--fs);
+}
+.lead button:hover {
+  background: var(--hover);
+}
+.lead button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.nobody {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-l);
 }
 .finished {
   display: flex;

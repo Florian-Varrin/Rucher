@@ -345,6 +345,25 @@ export const ChatHistoryParamsSchema = z
     message: 'agent and thread are exclusive',
     path: ['thread'],
   });
+// A job of several steps or with an orchestrator, as its line shows it: worded by the server.
+export const JobBlockSchema = z.object({
+  // The folded line.
+  head: z.string(),
+  // What happened, by step, oldest first.
+  groups: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      lines: z.array(z.object({ id: z.string(), text: z.string(), at: z.string() })),
+    }),
+  ),
+  // Says how many lines before those of `groups` are left out.
+  earlier: z.string().optional(),
+  // What the job gave back once finished.
+  summary: z.string().optional(),
+});
+export type JobBlock = z.infer<typeof JobBlockSchema>;
+
 // What happened to the agents of one job, as one line of the main's chat. An agent without a job
 // has its own.
 export const JobLineSchema = z.object({
@@ -357,6 +376,7 @@ export const JobLineSchema = z.object({
   at: z.string(),
   // It only says what an action line already says: nothing to show.
   quiet: z.literal(true).optional(),
+  block: JobBlockSchema.optional(),
   // Oldest first. `received`: what the session read about one; `pending`: it goes to the session
   // with the next message. Most events have neither: they are never sent.
   events: z.array(

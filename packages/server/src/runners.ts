@@ -1512,6 +1512,7 @@ export class Runners {
         const { carnet, session } = this.resolve(reference);
         const agent = carnet.agents.require(session.id, target.name);
         this.agents.refuseDuringThread(agent);
+        if (agent.role === 'orchestrator') this.agents.awaitAnswer(agent.id);
         await this.agents.send(agent.id, input);
         return state();
       }

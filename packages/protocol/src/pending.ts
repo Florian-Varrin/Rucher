@@ -127,8 +127,17 @@ export const JobViewSchema = z.object({
   // Absent: the session.
   lead: JobLeadSchema.optional(),
   state: z.enum(['open', 'closed']),
-  // Its open agents, by name.
+  // Its open agents, by name, the orchestrator first.
   agents: z.array(z.string()),
+  // Of a job an orchestrator leads; without `name`, nobody does.
+  leader: z
+    .object({
+      name: z.string().optional(),
+      state: z.string(),
+      // `job.resume` puts it back to work.
+      resume: z.literal(true).optional(),
+    })
+    .optional(),
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
   // Absent on an older server. stop: one of its agents is in a turn.
   can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),

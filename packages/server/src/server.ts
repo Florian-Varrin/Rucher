@@ -16,9 +16,8 @@ import {
   answerResultData,
   applyChoices,
   applyContext,
-  jobEvents,
-  jobsSnapshot,
-  type JobsSnapshot,
+  baselineJobMoves,
+  recordJobMoves,
   type PendingAnswer,
   ApplyEngine,
   applyLine,
@@ -429,22 +428,30 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const session of sessions) moved.add(session);
   }
 
-  // By session: what its jobs' blocks were last told.
-  const jobsSeen = new Map<string, JobsSnapshot>();
-
   function tellJobEvents(session: string): void {
-    const { carnet } = runners.resolve(session);
-    const now = jobsSnapshot(carnet, session, jobsSeen.get(session));
-    const before = jobsSeen.get(session);
-    jobsSeen.set(session, now);
-    // The first look only takes note: nothing is told again after a restart.
-    if (!before) return;
-    for (const event of jobEvents(before, now)) {
-      broadcast(
-        'job.event',
-        { session, id: randomUUID(), at: new Date().toISOString(), ...event },
-        true,
-      );
+    const carnet = store!.forSession(session);
+    const { events, changed } = recordJobMoves(carnet, session);
+    for (const event of events) {
+      const { id, job, step, agent, text, at } = event;
+      broadcast('job.event', { session, id, job, step, agent, text, at }, true);
+    }
+    if (changed.size === 0) return;
+    for (const line of jobLines(carnet, session, changed)) {
+      if (line.job !== null && changed.has(line.job)) {
+        broadcast('job.changed', { session, line }, false);
+      }
+    }
+  }
+
+  // Before anything can move: what did while no server ran is told now.
+  function catchUpJobs(): void {
+    for (const session of store!.workspace(null).jobs.steppedSessions()) {
+      try {
+        baselineJobMoves(store!.forSession(session), session);
+        tellJobEvents(session);
+      } catch (error) {
+        log.write(`session ${session} jobs not read: ${(error as Error).message}`);
+      }
     }
   }
 
@@ -2101,6 +2108,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   try {
     store = openCarnetStore({ env });
+    catchUpJobs();
     // The lock is held, so a session still held by a server was left by a dead one.
     for (const id of store.releaseServerSessions()) {
       log.write(`session ${id} released`);

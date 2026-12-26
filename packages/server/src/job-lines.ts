@@ -1,4 +1,4 @@
-import { type Carnet, jobText, receivedLines, tellsStart } from '@rucher/core';
+import { type Carnet, jobBlocks, jobText, receivedLines, tellsStart } from '@rucher/core';
 import type { JobLine } from '@rucher/protocol';
 
 const AGENT_LINES = 2000;
@@ -8,11 +8,18 @@ export const RECEIVED_LINES = 2000;
 const SAME_GESTURE_MILLISECONDS = 60_000;
 
 /** The job lines of a session, from the lines of its agents' log: oldest first. */
-export function jobLines(carnet: Carnet, session: string): JobLine[] {
+export function jobLines(
+  carnet: Carnet,
+  session: string,
+  // The jobs whose block is wanted; all of them without it.
+  blocksFor?: ReadonlySet<number>,
+): JobLine[] {
   const received = receivedLines(carnet, session, RECEIVED_LINES);
   const pending = new Set(carnet.mainContext.pending(session).map((item) => item.line));
   // Old events are purged: only the job itself keeps its line in place.
-  const opened = new Map(carnet.jobs.list(session).map((job) => [job.id, job.createdAt]));
+  const jobs = carnet.jobs.list(session);
+  const opened = new Map(jobs.map((job) => [job.id, job.createdAt]));
+  const blocks = jobBlocks(carnet, session, blocksFor);
   const started = carnet.agentLines
     .gestures(session)
     .filter((one) => !one.failed && one.action !== 'stop' && one.action !== 'pause');
@@ -36,6 +43,11 @@ export function jobLines(carnet: Carnet, session: string): JobLine[] {
       ...(pending.has(id) ? { pending: true as const } : {}),
     });
   }
+  for (const { id, title } of jobs) {
+    const key = `job-${id}`;
+    if (!blocks.has(id) || lines.has(key)) continue;
+    lines.set(key, { id: key, job: id, title, text: '', at: opened.get(id)!, events: [] });
+  }
   const repeats = ({ agent, text, at, received, pending }: JobLine['events'][number]) =>
     !received &&
     !pending &&
@@ -46,10 +58,12 @@ export function jobLines(carnet: Carnet, session: string): JobLine[] {
         Math.abs(Date.parse(one.at) - Date.parse(at)) <= SAME_GESTURE_MILLISECONDS,
     );
   return [...lines.values()]
-    .map((line) => ({
-      ...line,
-      text: jobText(line.events),
-      ...(line.events.every(repeats) ? { quiet: true as const } : {}),
-    }))
+    .map((line) => {
+      const block = line.job === null ? undefined : blocks.get(line.job);
+      // A block stands for its job even when its events only repeat action lines.
+      if (block) return { ...line, text: block.head, block };
+      const quiet = line.events.every(repeats) ? { quiet: true as const } : {};
+      return { ...line, text: jobText(line.events), ...quiet };
+    })
     .toSorted((left, right) => left.at.localeCompare(right.at));
 }

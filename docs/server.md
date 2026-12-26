@@ -324,7 +324,9 @@ The journal keeps, for each gesture, who made it, the words claimed and what let
 
 An answer to a question that differs from the recommendation, once none is left open, sends the agent back to work with the answers; one that confirms it does not. An agent already at work receives each answer as a message and keeps its status.
 
-`job.event {session, id, job, step?, agent?, text, at}` tells what happened in a job with approved steps, for a client's thread: an agent ended (with its open findings), a loop round sent back, the job stopped or going on, a step blocked or skipped. The session's model never reads it, and it is not kept: a client that was not connected does not get it again.
+`job.event {session, id, job, step?, agent?, text, at}` tells what happened in a job with steps, for a client's thread: a step started (unless the start or promotion of its agent has its own line), its work applied or committed, an agent ended (with its open findings), a loop round sent back, the job stopped or going on, a step blocked or skipped; `step` is also set for an agent that ended. The session's model never reads it. Each one is kept in the session's journal (hidden from `log_read`), so it is in the job's block after a reconnect or a restart; what moved while the server was stopped is recorded when it starts again.
+
+**Job block.** A job with a recorded line, and several steps or an orchestrator, has a `block` on its line in `chat.history` (`jobs`) and in `job.changed`: `head`, the folded line (the last thing that happened and `done of total steps`), `groups` of `lines` by step, oldest first (the last 100 lines at most, `earlier` then saying how many are left out), and `summary` once the job gave one back. An orchestrator's answer to a message from a client is one of those lines. In `state.snapshot`, a job an orchestrator leads has `leader {name?, state, resume?}`: `at rest`, `at work`, `stopped` or `nobody leads`; `resume` says `job.resume` puts it back to work. Its orchestrator is listed first in `agents`.
 
 ### Applying
 

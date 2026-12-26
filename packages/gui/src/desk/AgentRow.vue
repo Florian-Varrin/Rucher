@@ -66,7 +66,7 @@ const tag = computed(() => {
       class="row agent"
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
-        cause ? `${what}: ${cause}` : agent.waitingForRoom ? what : agent.status
+        cause ? `${what}: ${cause}` : agent.waitingForRoom || agent.role ? what : agent.status
       }${
         agent.compactionsText ? `, ${agent.compactionsText}` : ''
       }${agent.contextHint ? `, ${agent.contextHint}` : ''}${unread ? ', unread' : ''}`"

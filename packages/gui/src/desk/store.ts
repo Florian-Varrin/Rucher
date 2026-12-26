@@ -107,6 +107,8 @@ export interface Desk {
   hideSession(session: string): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
+  // Lets a stopped job go on, its orchestrator with it.
+  resumeJob(session: string, job: number): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
@@ -666,6 +668,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async closeAgent(session, agent) {
       await connected().request('agent.close', { session, agent });
+    },
+    async resumeJob(session, job) {
+      await connected().request('job.resume', { session, job });
+      await refresh();
     },
     async agentContext(session, agent) {
       return connected().request('agent.context', { session, agent });

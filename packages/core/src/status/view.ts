@@ -7,6 +7,7 @@ import {
   type SessionState,
 } from '@rucher/carnet';
 import type {
+  JobView,
   Attachable,
   PendingEntry,
   PendingItem,
@@ -29,6 +30,7 @@ import {
   sessionTitle,
   taskLabel,
 } from '@rucher/render';
+import { LEAD_CRASHED } from '../orchestrator.ts';
 import { proposalVersion } from '../proposal-version.ts';
 
 export interface ViewCapabilities {
@@ -252,6 +254,35 @@ export function enrichAgent(
   };
 }
 
+const LEADER_STATES = {
+  stopped: 'stopped',
+  none: 'nobody leads',
+  working: 'at work',
+  resting: 'at rest',
+};
+
+function withLeader(
+  job: JobView,
+  agents: readonly {
+    id: number;
+    name: string;
+    job?: number | null;
+    role?: string;
+    stopped?: { cause: string } | null;
+  }[],
+  inTurn: ((agent: number) => boolean) | undefined,
+): JobView {
+  if (job.lead !== 'orchestrator') return job;
+  const lead = agents.find((agent) => agent.job === job.id && agent.role === 'orchestrator');
+  if (!lead || lead.stopped?.cause === LEAD_CRASHED) {
+    const name = lead ? { name: lead.name } : {};
+    return { ...job, leader: { ...name, state: LEADER_STATES.none } };
+  }
+  const state = lead.stopped ? 'stopped' : inTurn?.(lead.id) ? 'working' : 'resting';
+  const resume = state === 'stopped' ? { resume: true as const } : {};
+  return { ...job, leader: { name: lead.name, state: LEADER_STATES[state], ...resume } };
+}
+
 // What a client shows as it is, so none rebuilds a line or a rule from the raw view.
 export function enrichStatusView(
   view: StatusView,
@@ -292,15 +323,16 @@ export function enrichStatusView(
         doneBlockers(session, asked ?? [], capabilities.inTurn),
       );
       const { inTurn } = capabilities;
+      const led = session.jobs.map((job) => withLeader(job, session.agents, inTurn));
       const jobs = inTurn
-        ? session.jobs.map((job) => ({
+        ? led.map((job) => ({
             ...job,
             can: {
               rename: can.rename!,
               stop: session.agents.some((agent) => agent.job === job.id && inTurn(agent.id)),
             },
           }))
-        : session.jobs;
+        : led;
       return {
         ...session,
         jobs,

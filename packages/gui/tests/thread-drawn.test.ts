@@ -2,9 +2,10 @@
 import { createApp, h, nextTick, reactive, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 import { TAIL } from '../src/chat/drawn.ts';
+import { threadFolds } from '../src/chat/folds.ts';
 import { createSeen, localSeenStore } from '../src/chat/seen.ts';
-import { createChat } from '../src/chat/store.ts';
-import { loadHistory, newThread, type Thread } from '../src/chat/thread.ts';
+import { createChat, threadKey } from '../src/chat/store.ts';
+import { applyJob, loadHistory, newThread, type Thread } from '../src/chat/thread.ts';
 import ThreadPane from '../src/chat/ThreadPane.vue';
 import { createDesk } from '../src/desk/store.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -26,7 +27,8 @@ const isThread = (element: Element): boolean => element.classList.contains('thre
 const heightOf = (element: Element): number => {
   if (element.classList.contains('spacer'))
     return Number.parseFloat((element as HTMLElement).style.height);
-  return element.classList.contains('row') ? ROW : 0;
+  // A job's unfolded block grows its row by a line each.
+  return element.classList.contains('row') ? ROW + element.querySelectorAll('li').length * 20 : 0;
 };
 const contentOf = (thread: Element): number =>
   [...thread.children].reduce((total, child) => total + heightOf(child), 0);
@@ -75,6 +77,11 @@ beforeEach(() => {
   vi.spyOn(prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (isThread(this)) return new DOMRect(0, 0, 800, VIEW);
     const parent = this.parentElement;
+    const row = this.matches('li:not(.row)') ? this.closest<HTMLElement>('.row') : null;
+    if (row) {
+      const index = [...row.querySelectorAll('li')].indexOf(this as HTMLLIElement);
+      return new DOMRect(0, row.getBoundingClientRect().top + ROW + index * 20, 800, 20);
+    }
     if (!parent || !isThread(parent)) return new DOMRect();
     const before = [...parent.children].slice(0, [...parent.children].indexOf(this));
     const top = before.reduce((total, child) => total + heightOf(child), 0) - parent.scrollTop;
@@ -321,4 +328,83 @@ describe.each([500, 2000])('in a view %ipx high', (height) => {
     const view = await pane(undefined, count);
     expect(view.thread().getAttribute('aria-live')).toBe('polite');
   });
+});
+
+const block = (lines: number, launched: number) => ({
+  id: 'job-1',
+  job: 1,
+  title: 'Cache',
+  text: `${lines} moves`,
+  at: at(launched),
+  events: [],
+  block: {
+    head: `${lines} moves`,
+    groups: [
+      {
+        key: 's1',
+        title: 's1',
+        lines: Array.from({ length: lines }, (_, index) => ({
+          id: `move-${index}`,
+          text: `move ${index}`,
+          at: at(launched),
+        })),
+      },
+    ],
+  },
+});
+
+// Launched above the rows drawn at the end, and among them.
+test.each([
+  ['drawn', 75],
+  ['not drawn', 10],
+])('a block %s that grows above what is read moves nothing', async (_, launched) => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  VIEW = 500;
+  threadFolds(threadKey({ session: 's1', agent: null })).add('job:job-1');
+  const view = await pane();
+  applyJob(view.threads.s1, block(1, launched));
+  await view.wait();
+  await view.scroll(view.thread().scrollTop - 200);
+  const read = view.inView();
+  const top = read.getBoundingClientRect().top;
+  expect(view.ids()).toContain(launched === 75 ? 'job-1' : 'a99');
+  expect(view.ids().includes('job-1')).toBe(launched === 75);
+
+  applyJob(view.threads.s1, block(6, launched));
+  await view.wait();
+  expect(read.getBoundingClientRect().top).toBe(top);
+  if (launched === 75) {
+    expect(view.thread().querySelectorAll('[data-id="job-1"] li')).toHaveLength(6);
+  }
+});
+
+test('lines added to an earlier step do not move the line being read in a later one', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  VIEW = 500;
+  threadFolds(threadKey({ session: 's1', agent: null })).add('job:job-1');
+  const view = await pane();
+  const group = (key: string, lines: number) => ({
+    key,
+    title: key,
+    lines: Array.from({ length: lines }, (_, index) => ({
+      id: `${key}-${index}`,
+      text: `${key} ${index}`,
+      at: at(95),
+    })),
+  });
+  const shown = (first: number) => {
+    const line = block(0, 95);
+    return { ...line, block: { head: `${first}`, groups: [group('s1', first), group('r2', 40)] } };
+  };
+  applyJob(view.threads.s1, shown(3));
+  await view.wait();
+  const lines = () => [...view.thread().querySelectorAll<HTMLElement>('[data-id="job-1"] li')];
+  const read = lines()[10]!;
+  await view.scroll(view.thread().scrollTop + read.getBoundingClientRect().top);
+  expect(view.inView().dataset.id).toBe('job-1');
+  const top = read.getBoundingClientRect().top;
+  applyJob(view.threads.s1, shown(8));
+  await view.wait();
+  expect(lines()).toHaveLength(48);
+  expect(read.getBoundingClientRect().top).toBe(top);
 });

@@ -1,5 +1,12 @@
 import { expect, test } from 'vite-plus/test';
-import { createWorkspace, openWorkspaceCarnet, prepareServerNew } from '../src/index.ts';
+import {
+  baselineJobMoves,
+  createWorkspace,
+  jobBlocks,
+  recordJobMoves,
+  openWorkspaceCarnet,
+  prepareServerNew,
+} from '../src/index.ts';
 import { takeMainContext } from '../src/main-context.ts';
 import { resolvePlan } from '../src/plan-check.ts';
 import { startReadySteps } from '../src/scheduler.ts';
@@ -81,10 +88,10 @@ test('a session in a terminal is told it needs the server', () => {
 
 const ids = (count: number) => Array.from({ length: count }, (_, at) => `s${at + 1}`);
 
-function open(steps: string[]) {
+function open(steps: string[], start = true) {
   const made = server();
   made.carnet.jobs.start(made.session, request(steps.map((id) => step(id, id))));
-  startReadySteps(made.carnet, made.session, host);
+  if (start) startReadySteps(made.carnet, made.session, host);
   const { carnet, session, root } = made;
   const read = () => takeMainContext(carnet, session, 'message')?.lines ?? [];
   const handIn = (name: string) =>
@@ -232,4 +239,58 @@ test('a plan approved before job lines named their job is followed', () => {
   expect(takeMainContext(carnet, session, 'message')!.lines).toContain(
     'job 1 "Old" · s1 "alpha" done',
   );
+});
+
+test('a step tells its start, once applied and once committed', () => {
+  const s = open(['alpha', 'bravo'], false);
+  baselineJobMoves(s.carnet, s.session);
+  const told = () => recordJobMoves(s.carnet, s.session).events.map(({ text }) => text);
+  s.carnet.agentLines.gesture(s.session, ['bravo'], { action: 'start', by: 'user' });
+  startReadySteps(s.carnet, s.session, host);
+  // `bravo` has a line of its own for its start.
+  expect(told()).toEqual(['step alpha started · alpha']);
+  s.handIn('alpha');
+  told();
+  s.applied('alpha', 'applied');
+  expect(told()).toContain('step alpha applied');
+  expect(told()).toEqual([]);
+  s.applied('alpha', 'committed');
+  expect(told()).toContain('step alpha committed');
+});
+
+test('a move and the look that found it are stored together or not at all', () => {
+  const s = open(['alpha'], false);
+  baselineJobMoves(s.carnet, s.session);
+  startReadySteps(s.carnet, s.session, host);
+  const keep = s.carnet.jobs.keepSeen;
+  s.carnet.jobs.keepSeen = () => {
+    throw new Error('killed');
+  };
+  expect(() => recordJobMoves(s.carnet, s.session)).toThrow('killed');
+  expect(s.carnet.jobs.moves(s.session)).toEqual([]);
+  s.carnet.jobs.keepSeen = keep;
+  expect(recordJobMoves(s.carnet, s.session).events).toHaveLength(1);
+  expect(recordJobMoves(s.carnet, s.session).events).toHaveLength(0);
+  expect(s.carnet.jobs.moves(s.session)).toHaveLength(1);
+});
+
+test('a block holds the last 100 moves and says how many came before', () => {
+  const s = open(['alpha', 'bravo']);
+  for (let at = 1; at <= 130; at++) {
+    s.carnet.jobs.move(s.session, { job: 1, step: 'alpha', text: `move ${at}` });
+  }
+  const block = jobBlocks(s.carnet, s.session).get(1)!;
+  expect(block.earlier).toBe('30 earlier moves');
+  const lines = block.groups.flatMap((group) => group.lines);
+  expect(lines).toHaveLength(100);
+  expect(lines[0]!.text).toBe('move 31');
+});
+
+test('a job with no stored move has no block, so its line stays as it was', () => {
+  const s = open(['alpha', 'bravo']);
+  s.handIn('alpha');
+  s.carnet.agents.drop(s.session, 'alpha');
+  baselineJobMoves(s.carnet, s.session);
+  expect(recordJobMoves(s.carnet, s.session).events).toEqual([]);
+  expect(jobBlocks(s.carnet, s.session).size).toBe(0);
 });

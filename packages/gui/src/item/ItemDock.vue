@@ -506,7 +506,7 @@ defineExpose({ focus });
       <template v-else-if="writing">Enter to send · Shift+Enter for a new line ·</template>
       <template v-else-if="onFree">Enter to write ·</template>
       <template v-else-if="hasFree">Enter to select · i to write ·</template>
-      <template v-else>Enter to select ·</template>
+      <template v-else-if="item.options.length > 0">Enter to select ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
         {{ ' ' }}
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">

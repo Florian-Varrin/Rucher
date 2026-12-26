@@ -142,10 +142,14 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
     await expect.poll(() => runnersOf(lead().name)[0]?.closed, soon).toBe(true);
     await started('alpha');
   };
-  const restart = async () => {
+  // The session stays closed; `between` changes Carnet while no server runs.
+  const reboot = async (between?: () => void) => {
     client.close();
-    await host.restart();
+    await host.restart(between);
     await connect();
+  };
+  const restart = async () => {
+    await reboot();
     await client.request('session.resume', { session: id });
   };
   // Runs tools as the orchestrator and answers what it read.
@@ -180,6 +184,7 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
     approve,
     led,
     restart,
+    reboot,
     call,
   };
 }
@@ -687,6 +692,8 @@ test('a job of five steps and two loops tells the session its steps and end, in 
       research('s3', 'charlie', { deps: ['r1', 'r2'] }),
     ],
   };
+  const events: string[] = [];
+  s.client().on('job.event', (event) => events.push(event.text));
   const start = `call job_start ${JSON.stringify(args)}`;
   await s.say(start);
   await expect.poll(() => s.leads().length, soon).toBe(1);
@@ -698,8 +705,6 @@ test('a job of five steps and two loops tells the session its steps and end, in 
   expect(s.owner()).toBe('orchestrator');
   expect(s.db((open) => open.prepare('SELECT count(*) AS n FROM jobs').get())).toEqual({ n: 1 });
 
-  const events: string[] = [];
-  s.client().on('job.event', (event) => events.push(event.text));
   const named = (step: string) =>
     s.db(
       (open) =>
@@ -743,7 +748,48 @@ test('a job of five steps and two loops tells the session its steps and end, in 
   ]);
   expect(s.main().sent).toHaveLength(3);
   expect(events).toContain('alpha ended · review');
+  expect(events.filter((text) => text.startsWith('step s1 started · '))).toHaveLength(1);
+
+  const block = async () => (await jobLine(s))!.block!;
+  const kept = await block();
+  expect(kept.head).toMatch(/ · ended · 5 of 5 steps$/);
+  expect(kept.groups.map((group) => group.title)).toContain('s1 · alpha');
+  const listed = kept.groups.flatMap((group) => group.lines.map((line) => line.text));
+  expect(listed.toSorted()).toEqual(events.toSorted());
+  // The same in a second window and after a restart.
+  await s.restart();
+  expect(await block()).toEqual(kept);
 }, 60_000);
+
+const jobLine = async (s: Booted) =>
+  (await s.client().request('chat.history', { session: s.id })).jobs?.find((line) => line.block);
+
+test('an orchestrator’s answer to the user is one line of its block, told live', async () => {
+  const s = await boot();
+  await s.led();
+  const name = s.lead().name;
+  const heads: string[] = [];
+  await s.client().request('state.subscribe', {});
+  s.client().on('job.changed', ({ line }) => line.block && heads.push(line.block.head));
+  const leader = async () =>
+    (await s.client().request('state.snapshot', {})).workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((session) => session.id === s.id)!.jobs[0]!;
+  const listed = await leader();
+  expect(listed.agents[0]).toBe(name);
+  expect(listed.leader).toMatchObject({ name });
+  await s.say('where are you?', name);
+  await expect.poll(() => heads.at(-1), soon).toContain(`${name} answered: echo: where are you?`);
+  expect(heads.at(-1)).toContain('0 of 2 steps');
+  await s.client().request('chat.interrupt', { session: s.id, target: { to: 'agent', name } });
+  await expect
+    .poll(async () => (await leader()).leader, soon)
+    .toEqual({
+      name,
+      state: 'stopped',
+      resume: true,
+    });
+}, 45_000);
 
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
@@ -965,3 +1011,64 @@ test('room that frees up is the orchestrator’s to give', async () => {
   expect(s.runnersOf('bravo')).toEqual([]);
   expect(questions()).toHaveLength(1);
 }, 30_000);
+
+const listedMoves = async (s: Booted) =>
+  (await jobLine(s))?.block!.groups.flatMap((group) => group.lines.map((line) => line.text)) ?? [];
+
+const skipStep = (s: Booted, step: string) =>
+  s.client().request('job.step', { session: s.id, job: 1, step, action: 'skip' });
+
+const THREE = plan(step('s1', 'alpha'), step('s2', 'bravo'), step('s3', 'charlie', ', deps: [s1]'));
+
+test('a step skipped after a restart, the session not reopened, is in the block', async () => {
+  const s = await boot();
+  await s.led(THREE);
+  await s.reboot();
+  await skipStep(s, 's3');
+  await expect.poll(() => listedMoves(s), soon).toContain('step s3 skipped');
+}, 45_000);
+
+test('what changed just before the server was killed is told once at the next start', async () => {
+  const s = await boot();
+  await s.led(THREE);
+  await s.reboot(() =>
+    s.db((open) => open.exec("UPDATE job_steps SET status = 'skipped' WHERE id = 's3'")),
+  );
+  const skips = async () =>
+    (await listedMoves(s)).filter((text) => text === 'step s3 skipped').length;
+  await expect.poll(skips, soon).toBe(1);
+  await s.reboot();
+  await quiet();
+  expect(await skips()).toBe(1);
+}, 45_000);
+
+test('a job that ended before moves were kept shows its agents’ lines', async () => {
+  const s = await boot();
+  await s.led(THREE);
+  await s.handIn('alpha');
+  await s.reboot(() =>
+    s.db((open) => open.exec("DELETE FROM events WHERE type IN ('job_move', 'job_seen')")),
+  );
+  await quiet();
+  const [line] = (await s.client().request('chat.history', { session: s.id })).jobs!;
+  expect(line!.block).toBeUndefined();
+  expect(line!.events.length).toBeGreaterThan(0);
+}, 45_000);
+
+test('the steps a launch adds with `then` have their moves too', async () => {
+  const s = await boot();
+  await s.say('hello');
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'survey',
+    task: 'Survey the cache',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Survey the cache',
+    then: [{ kind: 'verify', via: 'spawn', loop: { rounds: 2 } }],
+  });
+  await s.started('survey');
+  await s.handIn('survey');
+  await expect.poll(() => listedMoves(s), soon).not.toEqual([]);
+  expect((await jobLine(s))!.block!.head).toContain('of 2 steps');
+}, 45_000);

@@ -86,8 +86,39 @@ export function jobStartedText(
 export const jobNeedsServerText =
   'job_start needs the Rucher server: this session runs in the terminal. Launch the steps one by one with agent_start.';
 
+export const jobMovesTitle = 'Job';
+
+export const jobBlockStepTitle = (step: string, title: string | undefined): string =>
+  title ? `${step} · ${title}` : step;
+
+export const jobBlockEarlier = (count: number): string => `${plural(count, 'earlier move')}`;
+
+export function jobBlockHead(data: {
+  last: string | undefined;
+  done: number;
+  total: number;
+  ended: boolean;
+}): string {
+  return [
+    ...(data.last ? [data.last] : []),
+    ...(data.ended ? ['ended'] : []),
+    `${data.done} of ${plural(data.total, 'step')}`,
+  ].join(' · ');
+}
+
 export interface JobEventText {
-  what: 'ended' | 'sent-back' | 'held' | 'resumed' | 'blocked' | 'skipped';
+  what:
+    | 'ended'
+    | 'sent-back'
+    | 'held'
+    | 'resumed'
+    | 'blocked'
+    | 'skipped'
+    | 'answered'
+    | 'started'
+    | 'applied'
+    | 'committed';
+  answer?: string | undefined;
   agent?: string | undefined;
   step?: string | undefined;
   status?: string | undefined;
@@ -116,5 +147,13 @@ export function jobEventText(event: JobEventText): string {
       return `step ${event.step} blocked${event.reason ? `: ${event.reason}` : ''}`;
     case 'skipped':
       return `step ${event.step} skipped`;
+    case 'started':
+      return `step ${event.step} started · ${event.agent}`;
+    case 'applied':
+      return `step ${event.step} applied`;
+    case 'committed':
+      return `step ${event.step} committed`;
+    case 'answered':
+      return `${event.agent} answered: ${event.answer}`;
   }
 }

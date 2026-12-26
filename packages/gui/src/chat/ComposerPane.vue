@@ -83,6 +83,17 @@ const canWrite = computed(
 const failed = computed(() => session.value?.view?.turn === 'failed' && !running.value);
 const failureSeen = ref(false);
 watch([failed, () => session.value?.id], () => (failureSeen.value = false));
+// An orchestrator goes with its job's title: two jobs are not mixed up.
+const choices = computed(() => {
+  const view = session.value?.view;
+  return (view?.agents ?? []).map((agent) => ({
+    ...agent,
+    leads:
+      agent.role === 'orchestrator'
+        ? view!.jobs.find((job) => job.agents.includes(agent.name))?.title
+        : undefined,
+  }));
+});
 const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
 const working = computed(() =>
   (state.snapshot?.runners ?? []).flatMap((item) =>
@@ -400,7 +411,7 @@ const suggestFor = (text: string) =>
     commands: props.actions?.commands ?? [],
     host: props.actions?.host as CommandHost,
     presets: props.actions?.presets?.list ?? [],
-    agents: served.value ? (session.value?.view?.agents ?? []) : [],
+    agents: served.value ? choices.value : [],
   });
 
 const queued = computed(() => thread.value?.queued ?? []);

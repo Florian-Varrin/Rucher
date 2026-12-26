@@ -92,6 +92,16 @@ import {
   listPlanSteps,
   stepsBesidePlan,
   jobStepViews,
+  countSteps,
+  type JobMove,
+  listJobMoves,
+  lastJobMoves,
+  listJobsSeen,
+  keepJobSeen,
+  listSteppedJobs,
+  listSteppedSessions,
+  type JobSeen,
+  logJobMove,
   setPlanSteps,
   dropPlanSteps,
   type FrozenStep,
@@ -511,6 +521,11 @@ export class Carnet {
   }
 
   // Every write method is one action: it commits whole or not at all.
+  /** All of `run` is written, or none of it. */
+  atomically<T>(run: () => T): T {
+    return this.write(run);
+  }
+
   private write<T>(run: () => T): T {
     return transaction(this.ctx.db, run);
   }
@@ -671,6 +686,20 @@ export class Carnet {
     start: (session: string, request: JobStartRequest) =>
       this.write(() => startJob(this, session, request)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
+    move: (session: string, move: JobMove) => this.write(() => logJobMove(this.ctx, session, move)),
+    moves: (session: string) => listJobMoves(this.ctx, session),
+    lastMoves: (session: string) => lastJobMoves(this.ctx, session),
+    seen: (session: string) => listJobsSeen(this.ctx, session),
+    keepSeen: (session: string, seen: JobSeen) =>
+      this.write(() => keepJobSeen(this.ctx, session, seen)),
+    stepped: (session: string) => listSteppedJobs(this.ctx, session),
+    // Of every workspace, from an unscoped Carnet.
+    steppedSessions: () => listSteppedSessions(this.ctx),
+    progress: (
+      job: number,
+      views: NonNullable<ReturnType<typeof jobStepViews>>,
+      agents: readonly Agent[],
+    ) => countSteps(this.ctx, job, views, agents),
     // Open proposals that named it by its old title follow, or their launch would open a second job.
     rename: (session: string, id: number, title: string) =>
       this.write(() => {

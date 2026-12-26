@@ -34,7 +34,7 @@ const agentOf = (carnet: Carnet, row: JobStep): Agent | undefined =>
   row.agentId === null ? undefined : carnet.agents.byId(row.agentId);
 
 // What the agent did while the step was its own: a promotion starts its next one.
-function changesOf(carnet: Carnet, rows: readonly JobStep[], row: JobStep): Changes {
+export function changesOf(carnet: Carnet, rows: readonly JobStep[], row: JobStep): Changes {
   const agent = agentOf(carnet, row);
   if (!agent) return undefined;
   const own = rows.filter((one) => one.agentId === agent.id);

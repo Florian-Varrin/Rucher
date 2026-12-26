@@ -436,7 +436,9 @@ export function serveMock(
 
   const gestures = mockGestures(state, changed);
   const job = liveJob
-    ? mockLiveJob(state.workspaces[0]!.sessions[0]!, changed, stepMs * 20)
+    ? mockLiveJob(state.workspaces[0]!.sessions[0]!, changed, stepMs * 20, (line) =>
+        emit('job.changed', { session: sessions[0]!.id, line }),
+      )
     : undefined;
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
@@ -851,7 +853,21 @@ export function serveMock(
         if (params.session !== sessions[0]!.id) {
           return { messages: [], start: 0, total: 0, nextImage: 1 };
         }
-        const page = pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
+        const played = params.agent === undefined ? job?.line() : undefined;
+        const main = played
+          ? [
+              ...MAIN_HISTORY,
+              {
+                id: played.id,
+                at: played.at,
+                text: played.text,
+                role: 'assistant' as const,
+                kind: 'job' as const,
+                context: [],
+              },
+            ]
+          : MAIN_HISTORY;
+        const page = pageHistory(params.agent === undefined ? main : AGENT_HISTORY, {
           ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
           ...(typeof params.before === 'string' ? { before: params.before } : {}),
           ...(typeof params.after === 'string' ? { after: params.after } : {}),
@@ -870,7 +886,8 @@ export function serveMock(
           ...(agent ? {} : { timing: timing(sent) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
-        return { ...page, ...actions, queued, nextImage };
+        const jobs = played ? { jobs: [played] } : {};
+        return { ...page, ...actions, ...jobs, queued, nextImage };
       }
       case 'session.list': {
         const views = new Map(

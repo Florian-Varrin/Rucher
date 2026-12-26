@@ -1,9 +1,17 @@
-import { type JobStepView, RucherError, type StepLive, type StepState } from '@rucher/protocol';
+import {
+  type JobLine,
+  type JobStepView,
+  RucherError,
+  type StepLive,
+  type StepState,
+} from '@rucher/protocol';
 import type { Snapshot } from '../desk/store.ts';
 import { NOT_HANDLED } from './gestures.ts';
 
 export const LIVE_PLAN = 'cache-planner';
+export const LIVE_LEAD = 'lead-90';
 const JOB = 90;
+const TITLE = 'Cache layer';
 
 type Session = Snapshot['workspaces'][number]['sessions'][number];
 
@@ -103,7 +111,25 @@ const FRAMES: Record<string, At>[] = [
   { s1: applied, r1: accepted, s2: applied, r2: accepted, s3: work, m4: BLOCKED },
 ];
 
-export function mockLiveJob(session: Session, changed: (session: string) => void, tickMs: number) {
+// What the block says of each moment.
+const MOVES: [step: string, text: string][][] = [
+  [],
+  [],
+  [['s1', 'cache-s1 ended · review']],
+  [
+    ['r1', 'cache-r1 ended · review · 3 findings, 1 blocking'],
+    ['r1', 'step r1 sent back, round 2 of 3'],
+    ['r2', 'step r2 sent back, round 2 of 3'],
+  ],
+  [['m4', 'step m4 blocked: measure-hits was closed without delivering']],
+];
+
+export function mockLiveJob(
+  session: Session,
+  changed: (session: string) => void,
+  tickMs: number,
+  told: (line: JobLine) => void = () => {},
+) {
   const now: Record<string, At> = {};
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -143,10 +169,33 @@ export function mockLiveJob(session: Session, changed: (session: string) => void
     });
 
   let played: Session['jobs'][number] | undefined;
+  const openedAt = new Date().toISOString();
+  const groups: NonNullable<JobLine['block']>['groups'] = [];
+  let moves = 0;
+  let head = '';
+
+  const line = (): JobLine => ({
+    id: `job-${JOB}`,
+    job: JOB,
+    title: TITLE,
+    text: head,
+    at: openedAt,
+    events: [],
+    block: { head, groups: structuredClone(groups) },
+  });
+
+  function move(step: string, text: string): void {
+    let group = groups.find((one) => one.key === step);
+    if (!group) {
+      const title = ROWS.find(([id]) => id === step)![1];
+      groups.push((group = { key: step, title: `${step} · ${title}`, lines: [] }));
+    }
+    group.lines.push({ id: `move-${++moves}`, text, at: new Date().toISOString() });
+  }
   // The session as listed, the played job holding its own agents.
   const listed = (view: Session): Session => {
     if (view.id !== session.id || !played) return view;
-    const own = new Set([LIVE_PLAN, ...played.agents]);
+    const own = new Set(played.agents);
     const others = view.jobs.map((job) => ({
       ...job,
       agents: job.agents.filter((name) => !own.has(name)),
@@ -159,7 +208,7 @@ export function mockLiveJob(session: Session, changed: (session: string) => void
     const steps = views();
     const done = steps.filter((one) => ['applied', 'done', 'skipped'].includes(one.state)).length;
     const names = steps.flatMap((one) => one.agent ?? []);
-    for (const name of [LIVE_PLAN, ...names]) {
+    for (const name of [LIVE_LEAD, LIVE_PLAN, ...names]) {
       if (session.agents.some((agent) => agent.name === name)) continue;
       const agent: Session['agents'][number] = {
         ...structuredClone(template),
@@ -169,20 +218,30 @@ export function mockLiveJob(session: Session, changed: (session: string) => void
       };
       delete agent.planApproved;
       agent.blocked = false;
+      if (name === LIVE_LEAD) {
+        Object.assign(agent, { role: 'orchestrator', kind: 'orchestrator', abbr: 'orc' });
+      }
       if (name === LIVE_PLAN) agent.planApproved = true;
       session.agents.push(agent);
     }
     const job = {
       id: JOB,
-      title: 'Cache layer',
+      title: TITLE,
       owner: 'session' as const,
+      lead: 'orchestrator' as const,
+      leader: { name: LIVE_LEAD, state: 'at rest' },
       state: 'open' as const,
-      agents: [LIVE_PLAN, ...names],
+      agents: [LIVE_LEAD, LIVE_PLAN, ...names],
       finished: [],
       steps,
       progress: { text: `${done} of ${steps.length} steps`, plan: LIVE_PLAN },
     };
     played = job;
+    const last = groups
+      .flatMap((group) => group.lines)
+      .toSorted((left, right) => Number(left.id.slice(5)) - Number(right.id.slice(5)))
+      .at(-1)?.text;
+    head = [last, `${done} of ${steps.length} steps`].filter(Boolean).join(' · ');
   }
 
   function show(next: Record<string, At>): void {
@@ -196,8 +255,10 @@ export function mockLiveJob(session: Session, changed: (session: string) => void
     if (timer !== undefined || frame === FRAMES.length - 1) return;
     timer = setTimeout(() => {
       timer = undefined;
-      show(FRAMES[++frame]!);
+      for (const [step, text] of MOVES[++frame]!) move(step, text);
+      show(FRAMES[frame]!);
       changed(session.id);
+      told(line());
       play();
     }, tickMs);
   }
@@ -229,5 +290,5 @@ export function mockLiveJob(session: Session, changed: (session: string) => void
     };
   }
 
-  return { handle, listed };
+  return { handle, listed, line };
 }
