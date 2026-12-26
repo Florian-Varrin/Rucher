@@ -68,6 +68,8 @@ export const ApplyEntrySchema = z.object({
   commitsAll: z.boolean().optional(),
   // On the stack: what the commit holding it waits for. Given as `choices` is.
   note: z.string().optional(),
+  // On the stack: the server cannot commit it, so it takes `apply.commit` with `byHand`.
+  byHand: z.boolean().optional(),
 });
 export type ApplyEntry = z.infer<typeof ApplyEntrySchema>;
 

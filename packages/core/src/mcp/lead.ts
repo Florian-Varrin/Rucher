@@ -209,6 +209,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
       note: free,
       next: free,
       after: agent,
+      words: free,
     },
     call: (args, bound) => (args.step === 'sent_back' ? namedAndReviewed : named)(args, bound),
   },

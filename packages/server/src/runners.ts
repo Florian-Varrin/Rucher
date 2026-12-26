@@ -54,6 +54,8 @@ import {
   detachTerminal,
   localProcesses,
   terminalInterface,
+  passUpUndecided,
+  pendingItems,
 } from '@rucher/core';
 import {
   type Effort,
@@ -125,6 +127,9 @@ interface SendOptions {
   server?: { label: string } | undefined;
 }
 
+// Only what woke the session is not the user's: their own messages and the requests they click are.
+const originOf = (row: QueuedRow) => (row.kind === 'wake' ? 'server' : 'user');
+
 interface Live extends CompactionState, ProgressState, SuggestionState {
   // The harness was asked for suggestions when the runner started.
   suggests: boolean;
@@ -147,6 +152,10 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   queue: QueueState;
   // The server's texts the running turn has read.
   acting: Set<string>;
+  // Whether the turn under way was opened by a message of the user; none opened it when absent.
+  origin?: 'user' | 'server';
+  // By agent, when the end it was woken for was written, until that turn ends.
+  given: Map<string, string>;
   // A queued message whose send has not settled: it stays queued until then.
   sending?: string;
   // What to tell once the model reads the message of that id.
@@ -245,6 +254,12 @@ function refuseClosing(live: Live, session: Session): void {
 
 function leftIn(session: Session) {
   return { interface: terminalInterface(session), harness: session.harness };
+}
+
+function ownerExpected(carnet: Carnet, agent: Agent): boolean {
+  return pendingItems(carnet, agent.session, []).some(
+    (item) => item.agent === agent.name && item.expected?.who === 'owner',
+  );
 }
 
 // The sessions this server drives: one runner per session for its main, and one per working agent.
@@ -360,8 +375,8 @@ export class Runners {
       this.lead(agent.session);
       return;
     }
-    // A step of an approved plan is told with the next turn: nothing here wakes the model.
-    if (carnet.steps.planned(agent.id)) return;
+    // A step of an approved plan is told with the next turn, unless the session is to judge it.
+    if (carnet.steps.planned(agent.id) && !ownerExpected(carnet, agent)) return;
     this.wakes.add(agent.session, line);
   }
 
@@ -400,6 +415,7 @@ export class Runners {
       this.wakes.settle(session);
       if (ends.length === 0) return;
       this.queue.add(carnet, session, { id: randomUUID(), text: endsWakeText(ends) }, 'wake');
+      for (const { name, at } of ends) live.given.set(name, at);
       live.unstarted = false;
       this.dispatch(carnet, live);
     } catch (error) {
@@ -408,12 +424,16 @@ export class Runners {
   }
 
   // An end already read, or whose agent was closed or set back to work, wakes nobody.
-  private endsToTell(carnet: Carnet, live: Live, lines: ReadonlySet<number>): AgentEnd[] {
+  private endsToTell(
+    carnet: Carnet,
+    live: Live,
+    lines: ReadonlySet<number>,
+  ): (AgentEnd & { at: string })[] {
     // What a compaction gave is read only once the model writes after it.
     const unread = new Set(
       live.hooked.flatMap((delivery) => (delivery.via === 'compaction' ? delivery.ids : [])),
     );
-    const ends = new Map<string, AgentEnd>();
+    const ends = new Map<string, AgentEnd & { at: string }>();
     for (const item of carnet.mainContext.list(live.session).toReversed()) {
       if (!lines.has(item.id) || item.agentId === null) continue;
       if (item.deliveredAt !== null && !unread.has(item.id)) continue;
@@ -433,7 +453,7 @@ export class Runners {
         continue;
       }
       const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
-      ends.set(agent.name, { name: agent.name, how });
+      ends.set(agent.name, { name: agent.name, how, at: item.createdAt });
     }
     return [...ends.values()];
   }
@@ -469,6 +489,10 @@ export class Runners {
 
   // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
   readonly runtime: AgentRuntime = {
+    woken: (session) => {
+      const live = this.live.get(session);
+      return live !== undefined && live.origin !== 'user';
+    },
     launch: (agent) => this.agents.launch(agent),
     wake: (agent, message) => this.agents.wake(agent, message),
     restart: (agent, message) => this.agents.restart(agent, message),
@@ -932,6 +956,7 @@ export class Runners {
       goesOn: false,
       queue: queueState(),
       acting: new Set(),
+      given: new Map(),
       receipts: new Map(),
       hooked: [],
       reconciled: Promise.resolve(),
@@ -1153,6 +1178,7 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
+    this.closeTurn(carnet, live);
     if (reason === 'failed') {
       this.hold(live);
       await this.unforce(carnet, live);
@@ -1160,7 +1186,9 @@ export class Runners {
       return;
     }
     // The harness still holds it and opens the next turn with it: sending it again would double it.
-    if (this.queue.forced(carnet, live.session).length > 0) {
+    const [next] = this.queue.forced(carnet, live.session);
+    if (next) {
+      live.origin = originOf(next);
       live.goesOn = true;
       live.activity = 'working';
       return;
@@ -1205,6 +1233,7 @@ export class Runners {
     if (!row) return false;
     live.goesOn = false;
     live.sending = row.id;
+    live.origin = originOf(row);
     this.working(carnet, live);
     const context = this.contextFor(live.session, row.text);
     if (context) this.tellContext(live.session, context, row.id);
@@ -1317,9 +1346,23 @@ export class Runners {
     if (failed) carnet.turn.fail(live.session);
     else carnet.turn.end(live.session);
     this.queue.announceAll(carnet, live.session);
+    this.closeTurn(carnet, live);
     this.options.changed();
     this.agents.mainIdle(live.session);
     if (!failed) void this.wakeForEnds(live.session);
+  }
+
+  // What it was woken to judge and left waiting becomes the user's.
+  private closeTurn(carnet: Carnet, live: Live): void {
+    delete live.origin;
+    if (live.given.size === 0) return;
+    try {
+      const items = pendingItems(carnet, live.session, []);
+      passUpUndecided(carnet, live.session, items, live.given, 'session');
+      live.given.clear();
+    } catch (error) {
+      this.options.log(`session ${live.session} items not passed up: ${(error as Error).message}`);
+    }
   }
 
   // alive: its process may still write, so the next start settles what it was handed.
@@ -1596,6 +1639,7 @@ export class Runners {
       this.queue.announce(carnet, row.id);
       return 'queued';
     }
+    live.origin = 'user';
     this.working(carnet, live);
     const context = this.contextFor(session.id, message.text);
     if (context) this.tellContext(session.id, context, message.id);

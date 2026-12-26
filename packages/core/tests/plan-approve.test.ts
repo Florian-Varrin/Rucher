@@ -372,9 +372,9 @@ describe('the choices of a plan that waits', () => {
       questions: [{ text: 'Which?', recommendation: 'sonnet' }],
     });
     resumable();
-    carnet.supervisor.reply(session, { item: item().id, text: 'opus' }, HOST);
+    carnet.supervisor.reply(session, { item: item().id, text: 'sonnet' }, HOST);
     carnet.supervisor.reply(session, { item: item().id, option: 'plan:split' }, HOST);
-    expect(carnet.questions.list(session, 'csv')).toMatchObject([{ answer: 'opus' }]);
+    expect(carnet.questions.list(session, 'csv')).toMatchObject([{ answer: 'sonnet' }]);
   });
 
   test('says when the agent cannot be resumed to split it', () => {

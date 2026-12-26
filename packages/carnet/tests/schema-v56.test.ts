@@ -124,7 +124,7 @@ test('a job passes from the session to its orchestrator and stays the same job',
   expect(listJobs(ctx, 's1')[0]).toMatchObject({ owner: 'session', handover: null });
 });
 
-test('a gesture keeps what authorised it, with the words only an orchestrator claims', () => {
+test('a gesture keeps what authorised it, with the words only an orchestrator or a session claims', () => {
   const db = populated();
   migrate(db);
   const ctx = testContext(db);

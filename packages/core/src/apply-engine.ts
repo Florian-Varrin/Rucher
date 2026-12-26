@@ -292,6 +292,7 @@ export class ApplyEngine {
     const done = carnet.applies.get(id)!;
     this.tell(carnet, done);
     if (done.state === 'blocked') {
+      carnet.passedUp.drop(done.session, `agent:${carnet.applies.agentId(done.id)}`);
       this.options.blocked?.(done.session, done.agent, done.id, done.blocked!);
     }
     if (done.state === 'applied' || done.state === 'blocked') this.options.settled?.(done);
@@ -382,6 +383,7 @@ export class ApplyEngine {
           await this.handBack(id);
         }
         this.keepReason(carnet, id, blocked, feedback);
+        carnet.passedUp.drop(session, `agent:${agent.id}`);
         if (blocked) carnet.applies.move(id, 'sent-back');
         return this.deliver(carnet, session, agent, id, this.sentBackWords(carnet, id));
       }

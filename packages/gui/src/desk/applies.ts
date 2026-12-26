@@ -34,7 +34,7 @@ type Request = <M extends MethodName>(
 export interface Applies {
   read(session: string | null): Promise<void>;
   // `session` is the one in view, which keeps what came of it. Without an entry, all it has applied.
-  commit(session: string, entry?: ApplyEntry): Promise<void>;
+  commit(session: string, entry?: ApplyEntry, byHand?: boolean): Promise<void>;
   unapply(session: string, entry: ApplyEntry): Promise<void>;
   resolve(session: string, entry: ApplyEntry, choice: ApplyChoice): Promise<void>;
   dismiss(session: string, key: string): void;
@@ -86,10 +86,12 @@ export function createApplies(
 
   return {
     dismiss,
-    commit(session, entry) {
+    commit(session, entry, byHand) {
       const title = entry ? `Commit ${entry.agent}` : 'Commit all';
       return run(session, gestureKey('commit', entry), title, async () => {
-        const params = entry ? { session: entry.session, id: entry.id } : { session };
+        const params = entry
+          ? { session: entry.session, id: entry.id, ...(byHand ? { byHand } : {}) }
+          : { session };
         return (await request('apply.commit', params, GESTURE)).kept;
       });
     },

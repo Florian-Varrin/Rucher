@@ -31,7 +31,8 @@ export const EVENT_TYPES = [
   'job_resumed',
   'unapplied',
   'lead_turn',
-  'claimed',
+  'gesture',
+  'gesture_held',
 ] as const;
 
 const SERVER_EVENT_TYPES = [
@@ -50,7 +51,8 @@ const SERVER_EVENT_TYPES = [
   'job_resumed',
   'unapplied',
   'lead_turn',
-  'claimed',
+  'gesture',
+  'gesture_held',
 ] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
@@ -164,7 +166,10 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
   }
   const authorisation = AuthorisationSchema.optional().safeParse(input.authorisation);
   if (!authorisation.success) {
-    throw new RucherError('INVALID_INPUT', 'Only an orchestrator claims the words of a person');
+    throw new RucherError(
+      'INVALID_INPUT',
+      'Only an orchestrator or a session claims the words of a person',
+    );
   }
   const agentId =
     input.agentId ?? (input.agent === undefined ? null : agentIdByName(ctx, session, input.agent));
@@ -212,6 +217,26 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/**
+ * The gestures held for the user that no later line settles, oldest first. One whose call began and
+ * has no outcome is one of them, its payload saying `started`.
+ */
+export function heldGestures(ctx: Ctx, session: string): CarnetEvent[] {
+  const answers = `SELECT 1 FROM events WHERE session = ?1 AND type = 'gesture' AND at >= held.at
+    AND json_extract(payload, '$.held') = held.id AND json_extract(payload, '$.started') IS`;
+  const rows = ctx.db
+    .prepare(
+      `SELECT *, EXISTS (${answers} NOT NULL) AS started FROM events AS held
+       WHERE session = ?1 AND type = 'gesture_held' AND NOT EXISTS (${answers} NULL)
+       ORDER BY at, id`,
+    )
+    .all(session) as unknown as (EventRow & { started: number })[];
+  return rows.map(({ started, ...row }) => {
+    const event = toEvent(row);
+    return started ? { ...event, payload: { ...(event.payload as object), started: true } } : event;
+  });
 }
 
 /** A compaction of an agent's conversation; `uuid` is its boundary's in the harness's transcript. */

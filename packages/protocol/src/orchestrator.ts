@@ -16,13 +16,16 @@ export type JobLead = z.infer<typeof JobLeadSchema>;
 export const AUTHORISERS = ['human', 'decider', 'orchestrator', 'main'] as const;
 export type Authoriser = (typeof AUTHORISERS)[number];
 
-// The words of the person an orchestrator claims for a gesture are kept as claimed, never checked.
+// The words of the person an orchestrator or a session claims for a gesture are kept as claimed, never checked.
 export const AuthorisationSchema = z
   .strictObject({ by: z.enum(AUTHORISERS), words: z.string().min(1).optional() })
-  .refine((value) => value.words === undefined || value.by === 'orchestrator', {
-    message: 'only an orchestrator claims words',
-    path: ['words'],
-  });
+  .refine(
+    (value) => value.words === undefined || value.by === 'orchestrator' || value.by === 'main',
+    {
+      message: 'only an orchestrator or a session claims words',
+      path: ['words'],
+    },
+  );
 export type Authorisation = z.infer<typeof AuthorisationSchema>;
 
 // Where the words that hand a job over come from: a message of the session, an answer to an item,

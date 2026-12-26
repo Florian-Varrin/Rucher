@@ -28,3 +28,7 @@ export function listPassedUp(ctx: Ctx, session: string): Map<string, PassedUp> {
     .all(session) as unknown as (PassedUp & { item: string })[];
   return new Map(rows.map(({ item, by, why, at }) => [item, { by, why, at }]));
 }
+
+export function dropPassedUp(ctx: Ctx, session: string, item: string): void {
+  ctx.db.prepare('DELETE FROM passed_up WHERE session = ? AND item = ?').run(session, item);
+}

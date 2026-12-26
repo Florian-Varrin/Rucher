@@ -148,8 +148,8 @@ test('four kinds of items are answered in a row by following next, with no turn 
   expect(denied.line).toMatchObject({ sent: 'use the lockfile', state: 'done' });
   expect(denied.next).toBe(first[1]!.id);
 
-  const answered = await reply(denied.next!, { text: 'node-redis' });
-  expect(answered.line!.text).toBe('node-redis → ttl · all answered');
+  const answered = await reply(denied.next!, { text: 'ioredis' });
+  expect(answered.line!.text).toBe('ioredis → ttl · all answered');
   expect(answered.next).toBe(first[2]!.id);
 
   const resumed = await reply(answered.next!, { text: 'redis is back' });

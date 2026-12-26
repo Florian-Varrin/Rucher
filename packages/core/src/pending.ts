@@ -42,6 +42,9 @@ import {
   heldStepText,
   heldStepTitle,
   STEP_LABELS,
+  HELD_LABELS,
+  heldText,
+  heldTitle,
   STOPPED_JOB_TITLE,
   stoppedJobText,
   waveText,
@@ -69,6 +72,7 @@ import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
+import { expectedOf, heldGestures, isRunning, outdated } from './gestures.ts';
 import { leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -686,6 +690,47 @@ function stepEntries(scope: Scope): Entry[] {
   });
 }
 
+export const HELD_OPTION = { run: 'gesture:run', refuse: 'gesture:refuse' } as const;
+
+// The gestures of an owner that wait for the user.
+function heldEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return heldGestures(carnet, session)
+    .filter((held) => !isRunning(session, held.id) && !outdated(carnet, session, held))
+    .map((held) => {
+      const agents = held.agents.map(({ name }) => name);
+      const steps =
+        held.job === null
+          ? []
+          : carnet.steps
+              .views(session, held.job)
+              .filter((view) => view.agent !== null && agents.includes(view.agent))
+              .map((view) => view.step.id);
+      return {
+        later: false,
+        item: {
+          id: `gesture:${held.id}`,
+          type: 'blocked' as const,
+          what: 'gesture',
+          author: 'server' as const,
+          agent: null,
+          job: jobOf(scope, held.job),
+          title: heldTitle(held.act, held.subjects),
+          text: heldText({ ...held, agents: held.subjects, steps }),
+          note: null,
+          options: [
+            option(HELD_OPTION.run, HELD_LABELS.run, { recommended: true }),
+            option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
+          ],
+          freeText: null,
+          detail: null,
+          at: held.at,
+        },
+      };
+    });
+}
+
 export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
 
 // A job whose orchestrator stays stopped.
@@ -744,6 +789,7 @@ export function pendingList(
     ...shown.waiting.flatMap((view) =>
       agentEntries(scope, carnet.agents.require(session, view.name)),
     ),
+    ...heldEntries(scope),
     ...proposalEntries(scope),
     ...stepEntries(scope),
     ...leadEntries(scope),
@@ -758,11 +804,33 @@ export function pendingList(
     const mark = passed.get(item.id);
     if (mark) item.passedUp = mark;
   }
+  if (runsAgents(carnet, session)) {
+    const down = new Set(
+      sessionLeaders(carnet, session)
+        .filter((lead) => leadStays(lead))
+        .map((lead) => lead.job!),
+    );
+    for (const item of items) {
+      item.expected = expectedOf(carnet, session, item, { closed: host.closed, down });
+    }
+  }
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   const aside = runsAgents(carnet, session)
     ? shown.agents.filter((agent) => agent.planApproved).map(({ name }) => asideItem(scope, name))
     : [];
   return { items: listed, entries: entriesOf(listed, entries), aside };
+}
+
+/** Drops the marks of items the server makes itself once they are gone: their id comes back. */
+export function dropGonePassedUp(carnet: Carnet, session: string): void {
+  if (!runsAgents(carnet, session)) return;
+  const made = /^(step|wave|job|lead|gesture):/;
+  const marked = [...carnet.passedUp.list(session).keys()].filter((id) => made.test(id));
+  if (marked.length === 0) return;
+  const waits = new Set(pendingItems(carnet, session, []).map((item) => item.id));
+  for (const id of marked) {
+    if (!waits.has(id)) carnet.passedUp.drop(session, id);
+  }
 }
 
 export function pendingItems(...args: Parameters<typeof pendingList>): PendingItem[] {

@@ -9,6 +9,10 @@ import {
   agentFence,
   agentReportData,
   answeredContexts,
+  runHeld,
+  OWNER_DEADLINE_MS,
+  passUpLapsed,
+  userGesture,
   answerResultData,
   applyChoices,
   applyContext,
@@ -81,6 +85,7 @@ import {
   type ServerGesture,
   type ReplyOutcome,
   type Session,
+  type PendingList,
   type StoredReplyLine,
   withoutSessionEnv,
   workflowsListData,
@@ -122,6 +127,7 @@ import {
   type PermissionScope,
   DISCUSS,
   LATER,
+  type PendingItem,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import {
@@ -285,6 +291,8 @@ const ANSWERS: ReadonlySet<string> = new Set([
   'agent.inject',
   'agent.close',
   'discussion.settle',
+  'agent.create',
+  'plan.save',
 ]);
 
 // A result with what the connection gets right after it.
@@ -428,6 +436,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }
 
+  // Nothing changes when the owner's time runs out: the list is read again then.
+  const deadlines = new Map<string, NodeJS.Timeout>();
+  function armDeadline(session: string, carnet: Carnet, items: readonly PendingItem[]): void {
+    clearTimeout(deadlines.get(session));
+    const due = items
+      .filter((item) => item.expected?.who === 'owner')
+      .map((item) => Date.parse(item.at) + OWNER_DEADLINE_MS);
+    if (due.length === 0) return;
+    const timer = setTimeout(
+      () => {
+        if (moved.size === 0) setImmediate(flushMoved);
+        moved.add(session);
+      },
+      Math.max(0, Math.min(...due) - carnet.now().getTime()),
+    );
+    timer.unref();
+    deadlines.set(session, timer);
+  }
+
+  // The waiting list, after what its owner's time ran out on is passed up.
+  function waitingNow(carnet: Carnet, session: Session): PendingList {
+    let list = runners.waiting(carnet, session);
+    if (passUpLapsed(carnet, session.id, list.items)) list = runners.waiting(carnet, session);
+    armDeadline(session.id, carnet, list.items);
+    return list;
+  }
+
   function flushMoved(): void {
     const sessions = [...moved];
     moved.clear();
@@ -443,12 +478,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellJobEvents(id);
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
+        const list = waitingNow(carnet, session);
         // With nobody to tell, the next client reads the list afresh.
         if (![...connections].some((connection) => connection.client)) {
           told.delete(session.id);
           continue;
         }
-        const list = runners.waiting(carnet, session);
         const text = JSON.stringify(list);
         if (text === told.get(session.id)) continue;
         told.set(session.id, text);
@@ -535,6 +570,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const waiting = applies?.waitingOn(entry.id);
       return {
         ...entry,
+        ...(entry.flags?.includes('conflicts') ? { byHand: true } : {}),
         commitsAll: !closed(entry) && !refused.has(entry.session),
         ...(waiting ? { note: commitWaitNote(waiting.reason, CHECK_LEVEL) } : {}),
       };
@@ -649,7 +685,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ? `${agent}: queued behind ${entry!.waitsFor}.`
         : `${agent}: queued to be applied.`;
     }
-    const { kept } = await commitApplies(connection, session, { agents: [agent], message });
+    // By entry: a name used again would also take what a dropped agent left.
+    const { carnet } = runners.resolve(session);
+    const id = carnet.applies
+      .ofAgent(carnet.agents.require(session, agent).id)
+      .filter((entry) => entry.state === 'applied')
+      .at(-1)?.id;
+    const { kept } = await commitApplies(connection, session, { id, message });
     return [`${agent}: committed.`, ...kept].join('\n');
   }
 
@@ -696,6 +738,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       try {
         const said = await serverGesture(connection, session.id, outcome.server);
         if (outcome.line) outcome.line = settleServerReply(carnet, outcome.line, said);
+      } catch (error) {
+        failReply(carnet, outcome.line);
+        throw error;
+      }
+    }
+    if (outcome.held) {
+      try {
+        await runHeld(carnet, session.id, outcome.held, runners.runtime);
+        runners.lead(session.id);
       } catch (error) {
         failReply(carnet, outcome.line);
         throw error;
@@ -831,7 +882,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return () => carnet.mainContext.drop(line.session, id);
   }
 
-  function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
+  async function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
     const { carnet, session } = runners.resolve(params.session);
     const result = carnet.agents.answer(session.id, params.agent, params.answers);
     const { agent } = result;
@@ -853,7 +904,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...answeredContexts(result, params.answers).map((context) => ({ ...context, line: told })),
       ...discussionContexts(result.discussing),
     ]);
-    relay.poll((event, payload) => broadcast(event, payload, false));
+    await carryOut(result.effects);
     return answerResultData(carnet, result);
   }
 
@@ -1523,7 +1574,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const settled = carnet.discussions.settlement(session.id, params.thread, params.settle);
       const target = { session: params.session, agent: settled.agent };
       if (settled.item === 'question') {
-        const { agent } = answerQuestions({ ...target, answers: [settled.answer] }, connection);
+        const { agent } = await answerQuestions(
+          { ...target, answers: [settled.answer] },
+          connection,
+        );
         return { agent, launched: [], proposals: [], planned: [], askedMain: false };
       }
       const { agent, launched, proposals, planned, askedMain } = await decideFindings(
@@ -1714,7 +1768,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ),
     'pending.list': (params: { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
-      return runners.waiting(carnet, session);
+      return waitingNow(carnet, session);
     },
     'pending.reply': (params: ParsedMethodParams<'pending.reply'>, connection) =>
       sendReply(params, connection),
@@ -1790,9 +1844,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   // An answer that settles what was passed up is for the orchestrator to go on with.
-  async function answering(session: string, run: () => unknown): Promise<unknown> {
+  async function answering(
+    name: string,
+    params: { session: string },
+    run: () => unknown,
+  ): Promise<unknown> {
+    const { session } = params;
+    const open = runners.resolve(session);
+    waitingNow(open.carnet, open.session);
     const before = passedUp(session);
     const result = await run();
+    const found = runners.resolve(session);
+    userGesture(found.carnet, found.session.id, name, params);
     if (before.size === 0) return result;
     const { carnet, session: row } = runners.resolve(session);
     const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
@@ -1841,7 +1904,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const run = () => handler(parsed.data as never, connection);
     if (!ANSWERS.has(name)) return await run();
-    return await answering((parsed.data as { session: string }).session, run);
+    return await answering(name, parsed.data as { session: string }, run);
   }
 
   function answer(connection: Connection, id: Id | null, run: () => Promise<unknown>): void {

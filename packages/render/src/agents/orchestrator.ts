@@ -20,6 +20,7 @@ export interface LeadStep {
 }
 
 export interface LeadBriefInput {
+  words?: string | undefined;
   name: string;
   job: number;
   title: string;
@@ -41,6 +42,12 @@ export function leadBrief(input: LeadBriefInput): string {
     'Your contract:',
     ORCHESTRATOR_CONTRACT,
     ...(input.rules ? ['', input.rules] : []),
+    ...(input.words
+      ? [
+          '',
+          `The user's words for this job: ${JSON.stringify(input.words)}. If they cover an apply or a commit, make it with them as \`words\`; else pass it up.`,
+        ]
+      : []),
     '',
     'Approved steps:',
     ...steps,

@@ -15,7 +15,8 @@ import {
   statusAfterAnswers,
 } from '@rucher/carnet';
 import { type FindingInput } from '@rucher/carnet';
-import { renderFindings } from '@rucher/render';
+import { answersMessage, renderFindings } from '@rucher/render';
+import { answeredSinceEnd } from '../next-options.ts';
 import { thenContext } from '../next-steps.ts';
 import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
@@ -213,6 +214,7 @@ export interface AnswerResult {
   discussing: Discussion[];
   // Set once every question is answered: the agent moved there.
   status: 'apply' | 'review' | null;
+  effects: AgentEffect[];
 }
 
 const keywordOf = (item: AnswerInput) => item.answer.trim().toLowerCase();
@@ -264,7 +266,10 @@ export function answer(
   const open = questions.filter((question) => question.answer === null).length;
   let status: AnswerResult['status'] = null;
   let current = agent;
-  if (!open) {
+  const served = runsAgents(carnet, session);
+  const atWork = served && agent.status === 'running';
+  let effects: AgentEffect[] = [];
+  if (!open && !atWork) {
     status = statusAfterAnswers(agent);
     carnet.events.log(session, { type: 'answered', agent: name });
     current = carnet.agents.update(session, name, { status, note: null });
@@ -276,6 +281,13 @@ export function answer(
       (discussion) =>
         discussion.item === 'question' && discussed.some((item) => item.n === discussion.n),
     );
+  const sent = given.map((item) => ({ n: item.n, answer: item.answer.trim() }));
+  if (atWork && sent.length) {
+    effects = [{ type: 'wake', agent: agent.id, message: answersMessage(sent) }];
+  } else if (served && status !== null && current.answerDiffers && !current.committed) {
+    const back = answersMessage(answeredSinceEnd(carnet, session, current));
+    ({ agent: current, effects } = modify(carnet, session, name, back));
+  }
   const lines = [...given]
     .sort((first, second) => first.n - second.n)
     .map((item) => `${item.n}. ${item.answer.trim()}`);
@@ -291,6 +303,7 @@ export function answer(
     total: questions.length,
     discussing,
     status,
+    effects,
   };
 }
 

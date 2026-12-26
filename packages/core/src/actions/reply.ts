@@ -39,6 +39,7 @@ import {
   LEAD_REPLY,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { answerHeld, type HeldGesture } from '../gestures.ts';
 import { acceptableStep, jobSchedule } from '../scheduler.ts';
 import { waitingApply } from '../apply-choices.ts';
 import type { ResolveInput } from '../apply-engine.ts';
@@ -62,6 +63,7 @@ import {
   APPLY_OPTION,
   APPROVE_OPTION,
   SPLIT_OPTION,
+  HELD_OPTION,
   RESUME_OPTION,
   LEAD_OPTION,
   STEP_OPTION,
@@ -109,6 +111,8 @@ export interface ReplyOutcome {
   apply?: ResolveInput | undefined;
   // An apply or a commit of an agent, which the server carries out itself.
   server?: (ServerGesture & { agent: string }) | undefined;
+  // A gesture held for the user, now agreed to: whoever runs the agents makes the call.
+  held?: HeldGesture | undefined;
   permission?:
     | {
         id: string;
@@ -140,6 +144,7 @@ interface Done {
   permission?: ReplyOutcome['permission'];
   apply?: ReplyOutcome['apply'];
   server?: ReplyOutcome['server'];
+  held?: ReplyOutcome['held'];
 }
 
 interface Call {
@@ -320,6 +325,7 @@ function answerReply(call: Call): Done {
   const later = chosen?.role === 'later';
   if (later) putOffAgent(call.carnet, call.session, agent.name);
   return {
+    effects: result.effects,
     line: {
       to: later ? toServer : toAgent(agent.name),
       agent,
@@ -695,7 +701,17 @@ function leadReply({ carnet, session, item, chosen }: Call): Done {
   };
 }
 
+function heldReply({ carnet, session, item, chosen }: Call): Done {
+  const run = chosen!.id === HELD_OPTION.run;
+  const held = answerHeld(carnet, session, Number(item.id.split(':')[1]), run);
+  return {
+    line: { to: toServer, text: chosen!.label },
+    ...(run ? { held } : {}),
+  };
+}
+
 function handle(call: Call): Done {
+  if (call.item.id.startsWith('gesture:')) return heldReply(call);
   if (call.item.id.startsWith('lead:')) return leadReply(call);
   if (/^(step|wave|job):/.test(call.item.id)) return stepReply(call);
   switch (call.item.type) {
@@ -775,6 +791,7 @@ export function reply(
     permission: done.permission,
     apply: done.apply,
     server: done.server,
+    held: done.held,
   };
 }
 

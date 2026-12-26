@@ -284,7 +284,9 @@ export function answerText(result: AnswerTextInput): string {
     lines.unshift(
       open || !status
         ? `answered ${answered}${put} · ${open} of ${total} open`
-        : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
+        : agent.status === 'running'
+          ? `all ${total} answered · ${EMOJI.running} ${agent.name} back to work`
+          : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
     );
     if (!open && status && outdatedByAnswers(agent)) {
       lines.splice(1, 0, `resume ${agent.name} with the answers before applying it`);

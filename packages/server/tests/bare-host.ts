@@ -11,7 +11,10 @@ import { roomy } from './roomy.ts';
 
 // What exists before a client connects: a workspace, a kind of the user's, and a server on a fake
 // harness.
-export async function bootHost(global?: object, options: { wakeDelayMs?: number } = {}) {
+export async function bootHost(
+  global?: object,
+  options: { wakeDelayMs?: number; closeTimeoutMs?: number } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-bare-'));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
@@ -55,8 +58,8 @@ export async function bootHost(global?: object, options: { wakeDelayMs?: number 
       pollMs: 20,
       idleMinutes: 0,
       decider: roomy,
-      ...options,
       closeTimeoutMs: 1_000,
+      ...options,
       log: { path: join(root, 'server.log'), write: () => undefined },
     });
   let server = await start();

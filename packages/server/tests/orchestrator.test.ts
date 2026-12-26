@@ -1,3 +1,6 @@
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -29,8 +32,8 @@ interface Row {
   stop_cause: string | null;
 }
 
-async function boot({ talk = true, fork = true } = {}) {
-  const host = await bootHost({ waves: { launch: 'auto' } }, { wakeDelayMs: 250 });
+async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000 } = {}) {
+  const host = await bootHost({ waves: { launch: 'auto' } }, { wakeDelayMs: 250, closeTimeoutMs });
   cleanups.push(() => host.stop());
   host.harness.capabilities.fork = fork;
   let client: Awaited<ReturnType<typeof connectOrSpawn>>;
@@ -385,7 +388,9 @@ test('an agent stopped short wakes it, and the words it claims are kept', async 
   expect(
     s.db((open) =>
       open
-        .prepare("SELECT agent, authorised_by, authorised_words FROM events WHERE type = 'claimed'")
+        .prepare(
+          "SELECT agent, authorised_by, authorised_words FROM events WHERE type = 'gesture' AND authorised_words IS NOT NULL",
+        )
         .all(),
     ),
   ).toEqual([{ agent: 'alpha', authorised_by: 'orchestrator', authorised_words: 'put it in' }]);
@@ -488,7 +493,8 @@ test('stopped before its first turn, resumed, stopped and resumed again, it star
 }, 45_000);
 
 test('a wake waiting for its process to close does not lift a stop', async () => {
-  const s = await boot();
+  // The held close must outlast what the test does meanwhile.
+  const s = await boot({ closeTimeoutMs: 10_000 });
   await s.led();
   const runner = await busy(s);
   let open = () => {};
@@ -685,3 +691,199 @@ test('a job of five steps and two loops tells the session its steps and end, in 
   expect(s.main().sent).toHaveLength(3);
   expect(events).toContain('alpha ended · review');
 }, 60_000);
+
+const QUESTION = { text: 'Which store?', recommendation: 'redis' };
+
+// A research hands in no question.
+const asking = (...steps: string[]) => plan(...steps).replaceAll('kind: research', 'kind: free');
+
+const held = async (s: Booted) =>
+  (await s.pending()).find((item) => item.id.startsWith('gesture:'));
+
+test('a question its turn left open becomes the user’s, while the other step goes on', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.started('bravo');
+  await s.handIn('alpha', { questions: [QUESTION] });
+  await expect
+    .poll(async () => (await s.pending()).find((item) => item.agent === 'alpha')?.expected, soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+  const item = (await s.pending()).find((entry) => entry.agent === 'alpha')!;
+  expect(item.job).not.toBeNull();
+  expect(item.passedUp).toMatchObject({ by: 'orchestrator' });
+  expect(s.agent('bravo').status).toBe('running');
+}, 45_000);
+
+test('a report its own answer left open is the user’s at the end of the same turn', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.started('bravo');
+  s.host.harness.holdAgents = true;
+  await s.handIn('alpha', { questions: [QUESTION] });
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  const lead = s.runnersOf(s.lead().name).at(-1)!;
+  await lead.read('mid-turn');
+  await quiet();
+  const { url, token } = lead.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const answers = [{ n: 1, answer: QUESTION.recommendation }];
+  await mcp.callTool({ name: 'agent_answer', arguments: { name: 'alpha', answers } });
+  await mcp.close();
+  const item = async () => (await s.pending()).find((entry) => entry.agent === 'alpha');
+  expect((await item())!.type).not.toBe('question');
+  lead.holding = false;
+  lead.report({ type: 'turn-end', reason: 'done' });
+  await expect
+    .poll(async () => (await item())?.expected, soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+test('a gesture the orchestrator may not make waits, survives a restart and runs on a yes', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  const said = await s.call('agent_drop', { name: 'alpha', reason: 'not needed' });
+  expect(said).toContain('Waiting on the user, not done: close alpha');
+  expect(s.agent('alpha').status).not.toBe('closed');
+  const item = (await held(s))!;
+  expect(item).toMatchObject({
+    what: 'gesture',
+    title: 'Waiting to close alpha',
+    expected: { who: 'human' },
+    passedUp: { by: 'orchestrator', why: 'autonomy.gestures.launch is human' },
+  });
+  expect(item.text).toContain('step s1');
+  await s.restart();
+  expect((await held(s))?.id).toBe(item.id);
+  await s.reply(item.id, 'gesture:run');
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('closed');
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('The user agreed to close alpha');
+  expect(await held(s)).toBeUndefined();
+  const journal = s.db(
+    (open) =>
+      open.prepare("SELECT authorised_by FROM events WHERE type = 'gesture'").all() as {
+        authorised_by: string | null;
+      }[],
+  );
+  expect(journal.map((line) => line.authorised_by)).toContain('human');
+}, 60_000);
+
+test('a held gesture whose agent the user closed is withdrawn with a sentence', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  await s.call('agent_drop', { name: 'alpha' });
+  expect(await held(s)).toBeDefined();
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  await expect.poll(() => held(s), soon).toBeUndefined();
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('was withdrawn');
+}, 45_000);
+
+test('two answers at once send the agent back once, with both', async () => {
+  const s = await boot();
+  await s.approve(asking(step('s1', 'alpha')));
+  await s.started('alpha');
+  await s.handIn('alpha', {
+    questions: [QUESTION, { text: 'For how long?', recommendation: 'a day' }],
+  });
+  const answer = (n: number, text: string) =>
+    s.client().request('questions.answer', {
+      session: s.id,
+      agent: 'alpha',
+      answers: [{ n, answer: text }],
+    });
+  await Promise.all([answer(1, 'memory'), answer(2, 'a week')]);
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('running');
+  await expect.poll(() => s.sent('alpha').join('\n'), soon).toContain('2. a week');
+  expect(s.sent('alpha').join('\n')).toContain('1. memory');
+}, 45_000);
+
+const building = (id: string, title: string) => research(id, title, { kind: 'implement' });
+
+async function handInChange(s: Booted, name: string) {
+  await s.started(name);
+  const { isolated_space } = s.db(
+    (open) =>
+      open.prepare('SELECT isolated_space FROM agents WHERE name = ?').get(name) as {
+        isolated_space: string;
+      },
+  );
+  writeFileSync(join(isolated_space, `${name}.txt`), 'x\n');
+  await s.handIn(name);
+}
+
+const applyItem = async (s: Booted, name: string) =>
+  (await s.pending()).find((item) => item.agent === name)?.expected;
+
+test('an apply of a job holding the user’s words wakes its owner to judge it', async () => {
+  const s = await boot();
+  const args = {
+    title: 'Export CSV',
+    words: 'apply and commit at the end',
+    steps: [building('s1', 'alpha'), research('s2', 'bravo')],
+  };
+  await s.say(`call job_start ${JSON.stringify(args)}`);
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  await s.started(s.lead().name);
+  expect(s.sent(s.lead().name)[0]).toContain('apply and commit at the end');
+  await handInChange(s, 'alpha');
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('agent alpha');
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+test('without them an apply goes straight to the user and wakes nobody', async () => {
+  const s = await boot();
+  await s.led(plan(step('s1', 'alpha'), step('s2', 'bravo')).replace('research', 'implement'));
+  await handInChange(s, 'alpha');
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: "to apply needs the user's words" });
+  await quiet();
+  expect(s.wakes()).toEqual([]);
+}, 45_000);
+
+test('a session the server woke cannot open a job on its own: job_start waits', async () => {
+  const s = await boot();
+  await s.say('hello');
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look',
+  });
+  await s.started('look');
+  // The woken turn stays open: its wake is left unread.
+  s.main().holding = true;
+  await s.handIn('look');
+  await expect
+    .poll(() => s.main().unread.at(-1)?.text ?? '', soon)
+    .toMatch(/^(<rucher-context>[\s\S]*)?<rucher-wake/);
+  const { url, token } = s.main().opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  cleanups.unshift(() => mcp.close());
+  const said = await mcp.callTool({
+    name: 'job_start',
+    arguments: {
+      title: 'Export CSV',
+      words: 'go on',
+      steps: [research('s1', 'alpha'), research('s2', 'bravo')],
+    },
+  });
+  expect(JSON.stringify(said.content)).toContain('Waiting on the user');
+  expect(await held(s)).toMatchObject({ title: 'Waiting to launch job "Export CSV"' });
+  expect(s.leads()).toEqual([]);
+}, 45_000);

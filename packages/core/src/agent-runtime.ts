@@ -70,6 +70,8 @@ export type AgentEffect =
 
 /** The port a server implements so core gestures move the agents it runs. */
 export interface AgentRuntime {
+  // Whether the session's turn under way is one that no message of the user opened.
+  woken?: ((session: string) => boolean) | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
   restart(agent: number, message: string): Promise<void>;

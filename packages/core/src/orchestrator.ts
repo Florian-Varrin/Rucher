@@ -4,6 +4,7 @@ import { leadBrief, type LeadStep, leadWakeText, renderMainContext } from '@ruch
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { failedContext } from './main-context.ts';
+import { passUpUndecided } from './gestures.ts';
 import { pendingItems } from './pending.ts';
 import { workspaceRules } from './prompt/prompt.ts';
 
@@ -26,6 +27,7 @@ const WAKING = new Set([
   'agent.stopped',
   'step.blocked',
   'lead.answered',
+  'gesture.answered',
 ]);
 
 const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);
@@ -243,7 +245,20 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     title: job.title,
     steps,
     reports,
+    words: job.handover?.words,
     rules: workspaceRules(carnet.workspace) || undefined,
+  });
+}
+
+// A hand-in that waits on the human alone says nothing the orchestrator is to judge.
+function waking(carnet: Carnet, session: string, pending: readonly MainContextItem[]): boolean {
+  const woken = pending.filter(wakesLead);
+  if (woken.some(({ kind }) => kind !== 'agent.ended')) return true;
+  if (woken.length === 0) return false;
+  const items = pendingItems(carnet, session, []);
+  return woken.some(({ agentId }) => {
+    const own = items.filter((item) => item.agent === carnet.agents.byId(agentId ?? 0)?.name);
+    return own.length === 0 || own.some((item) => item.expected?.who === 'owner');
   });
 }
 
@@ -256,7 +271,7 @@ export interface LeadWake {
 /** What to wake it with now; undefined when nothing needs it. */
 export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
   const { pending, unfinished } = leadQueue(carnet, lead.session, lead.job!);
-  if (unfinished.length === 0 && !pending.some(wakesLead)) return undefined;
+  if (unfinished.length === 0 && !waking(carnet, lead.session, pending)) return undefined;
   const { lines } = renderMainContext([...unfinished, ...pending], Infinity, ' · waits on you');
   return {
     text: leadWakeText(lead.job!, lines, unfinished.length > 0),
@@ -266,7 +281,17 @@ export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
 
 /** A turn of it ended well: what it read is dealt with. */
 export function leadDealtWith(carnet: Carnet, lead: Agent): void {
-  for (const item of leadQueue(carnet, lead.session, lead.job!).unfinished) {
+  const { unfinished } = leadQueue(carnet, lead.session, lead.job!);
+  const given = new Map<string, string>();
+  for (const { agentId, createdAt } of unfinished) {
+    const name = carnet.agents.byId(agentId ?? 0)?.name;
+    if (name !== undefined && createdAt > (given.get(name) ?? '')) given.set(name, createdAt);
+  }
+  if (given.size) {
+    const items = pendingItems(carnet, lead.session, []);
+    passUpUndecided(carnet, lead.session, items, given, 'orchestrator');
+  }
+  for (const item of unfinished) {
     carnet.mainContext.setText(lead.session, item.id, renderMainContext([item]).lines[0]!);
   }
 }

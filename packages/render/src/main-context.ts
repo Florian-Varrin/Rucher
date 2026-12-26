@@ -60,7 +60,12 @@ export interface WaitingLine {
   reason: string;
 }
 
-export interface AnsweredUpLine {
+export interface GestureLine {
+  job?: number | undefined;
+  text: string;
+}
+
+interface AnsweredUpLine {
   name?: string | undefined;
   job: number;
   title: string;
@@ -262,6 +267,7 @@ export interface StepLine {
 
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
   'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
+  'gesture.answered': (data: GestureLine) => ({ line: data.text }),
   'lead.answered': (data: AnsweredUpLine) => ({
     line: `the human answered what was passed up: ${short(data.title, TASK_LIMIT)}`,
   }),

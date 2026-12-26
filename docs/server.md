@@ -274,7 +274,7 @@ A step the user launches by hand (its kind, in its job) is that step, and counts
 
 The server wakes it when an agent of its job hands in, fails, is closed by hand or has its turn interrupted, when a step is blocked, and when a client's method settles an item it passed up. It is not told what it did itself. Events close together make one wake, one line each, and none is sent during a turn. Between wakes it has no process; it takes no room, is never paused and counts as light. The session is told nothing of these events.
 
-Its tools are those of the session, within its job: a call that acts on another job or another session, by name or through what it names (the target of a review it sends back, promotes or decides as `sent`), a gesture of the session, or a tool or parameter it has no rule for, is refused. `agent_update` with `pass_up` marks what an agent waits on (under its own name, what the steps wait for) as passed up: the pending item then carries `passedUp {by, why, at}`. The words of the person it gives to `agent_apply` (`words`) are recorded as claimed, never checked.
+Its tools are those of the session, within its job: a call that acts on another job or another session, by name or through what it names (the target of a review it sends back, promotes or decides as `sent`), a gesture of the session, or a tool or parameter it has no rule for, is refused. `agent_update` with `pass_up` marks what an agent waits on (under its own name, what the steps wait for) as passed up: the pending item then carries `passedUp {by, why, at}`. The words of the person it gives with an apply or a commit (`words`) are recorded as claimed, never checked, see [who decides](#who-decides).
 
 It is written to, read and resumed like an agent. It is in one of these states, and these are its only moves:
 
@@ -291,6 +291,26 @@ It is written to, read and resumed like an agent. It is in one of these states, 
 Interrupting it, its job or everything (`chat.interrupt`, `job.stop`, `agent_interrupt`) stops it, at rest too, before the agents' turns are cut. One that fails is restarted once. Every way back tells it what it missed and which agents of its job are down. At most two start at once. A closed session starts none; `agent.resume` on one opens its session.
 
 While it stays stopped, `pending.list` carries `lead:<job>`, "Nobody leads this job", answered with `lead:new` (a new orchestrator) or `lead:session`. Giving the job back, by that answer or by closing it, returns to the session what it had read in a turn that never ended, and no later plan of the job brings an orchestrator back. Its job stays open as long as it is.
+
+#### Who decides
+
+Every gesture on an agent (answer, triage, send back, launch, promote, apply, commit, close, plan edit) is decided in one place: it runs, it is the job owner's to judge (the orchestrator, or the session when it leads the job), or it waits for the user. A client's method is the user's own gesture and always runs.
+
+| Gesture by the owner              | Runs when                                                                                                                                            |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| answer, triage, send back         | in a job, unless the user chose `human` for `gestures.question` or `gestures.triage` (in a config key or a profile; Rucher's default does not count) |
+| launch, promote, close, plan edit | `gestures.launch` or `gestures.plan` is `auto`; the session also, in a turn the user started                                                         |
+| apply, commit                     | `gestures.apply` or `gestures.commit` is `auto`, or the call gives the user's `words`; the session also, in a turn the user started                  |
+
+`job_start` is a launch: in a turn the server woke the session for it is held as `agent_create` is, whatever `words` it gives; in the user's own turn it runs. A turn is the user's when the message that opens it is theirs (a message, or a request they make from the app); one the server woke the session for (an agent's end, what an agent passed to it, one left queued by a restart) is not, nor is one no message opened, such as the harness's own when a background command ends: neither carries the user's words. A message that joins a turn does not change whose it is. An `agent_step` whose `next` is `running` is a send back. Steps of an approved plan are started by the server and need no gesture. A session the server does not run is never held.
+
+A tool call that may not run answers at once that it waits, and `pending.list` carries `gesture:<n>` (`type: 'blocked'`, `what: 'gesture'`), answered with `gesture:run` or `gesture:refuse`; it is kept in the journal, so a restart keeps it. A yes makes the call as it was; should the server stop before its outcome is known, the item comes back saying it may not have been done, and only another yes runs it again. The outcome reaches the owner with its next wake. A held gesture whose agent was closed or reworked, or whose question or finding was settled meanwhile, is withdrawn, with a line to the owner.
+
+In a session the server runs, each waiting item carries `expected {who, why}`: `owner` for a question, a finding or a report the owner may settle, else `human`. An item left to the owner becomes the user's, and `passedUp`, at the end of the turn that was given it (what came after the end it read is not); also when the owner is stopped or failed, when the session is closed, and 10 minutes after it began to wait. A job that keeps the user's words (`job_start`) leaves a hand-in waiting for an apply or a commit to its owner, which reads them and applies or commits with them as `words`, or passes it up; without them it is the user's at once. The orchestrator is not woken for a hand-in that only the user can settle; the session is not woken for such a hand-in of a plan's step.
+
+The journal keeps, for each gesture, who made it, the words claimed and what let it run.
+
+An answer to a question that differs from the recommendation, once none is left open, sends the agent back to work with the answers; one that confirms it does not. An agent already at work receives each answer as a message and keeps its status.
 
 `job.event {session, id, job, step?, agent?, text, at}` tells what happened in a job with approved steps, for a client's thread: an agent ended (with its open findings), a loop round sent back, the job stopped or going on, a step blocked or skipped. The session's model never reads it, and it is not kept: a client that was not connected does not get it again.
 
@@ -336,7 +356,7 @@ A commit of the stack makes one commit per entry, with the commit message of its
 - A `git commit` still running after its server died is waited for: its repos stay locked until it ends, then it is taken back or finished. A branch renamed or deleted meanwhile keeps the commits made on it.
 - A commit cut by a crash is taken back at the next start, unless all its commits were made: it is then finished.
 - Agents whose work is all committed are closed, and their worktrees and branches removed. A worktree holding more than what was committed is kept, also by a later `committed` step.
-- `byHand` says you committed yourself: the entries leave the stack and nothing is committed.
+- `byHand` says you committed yourself: the entries leave the stack and nothing is committed. A stacked entry applied with conflict markers, which the server cannot commit, carries `byHand: true`, and the app offers **Committed by hand** on it instead of Commit.
 
 `find {question, workspace | all, limit?}` returns the matching sessions, each with its best `hits` (`source`, `title`, `snippet`, `at`, and `agent`, the name of the agent the text comes from, when one does) and `partial` when part of its transcript is not searched.
 

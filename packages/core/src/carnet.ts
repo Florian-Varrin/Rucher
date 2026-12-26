@@ -56,6 +56,8 @@ import {
   sweepOverdue,
   passUp,
   listPassedUp,
+  dropPassedUp,
+  heldGestures,
   handJobToOrchestrator,
   noteHandover,
   startOrchestrator,
@@ -271,7 +273,8 @@ import {
   type ReplyInput,
   settleReplies,
 } from './actions/reply.ts';
-import type { AskedPermission } from './pending.ts';
+import { withdrawOutdated } from './gestures.ts';
+import { type AskedPermission, dropGonePassedUp } from './pending.ts';
 import { checkPlan } from './plan-check.ts';
 import {
   approveSteps,
@@ -647,6 +650,8 @@ export class Carnet {
     mark: (session: string, item: string, mark: Parameters<typeof passUp>[3]) =>
       this.write(() => passUp(this.ctx, session, item, mark)),
     list: (session: string) => listPassedUp(this.ctx, session),
+    drop: (session: string, item: string) =>
+      this.write(() => dropPassedUp(this.ctx, session, item)),
   };
 
   readonly jobs = {
@@ -712,7 +717,12 @@ export class Carnet {
       allow: boolean,
       reason?: string,
     ) => this.write(() => answeredPermission(this, session, asked, choice, allow, reason)),
-    settle: (session: string) => this.write(() => settleReplies(this, session)),
+    settle: (session: string) =>
+      this.write(() => {
+        withdrawOutdated(this, session);
+        dropGonePassedUp(this, session);
+        return settleReplies(this, session);
+      }),
     passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
   };
 
@@ -1416,6 +1426,7 @@ export class Carnet {
       agentEventTypes(this.ctx, agentId, types),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+    held: (session: string) => heldGestures(this.ctx, session),
     compacted: (agent: Agent, compactions: readonly CompactionRecord[]) =>
       this.write(() => {
         for (const compaction of compactions) logCompaction(this.ctx, agent, compaction);

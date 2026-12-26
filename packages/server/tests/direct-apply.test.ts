@@ -67,7 +67,8 @@ async function serve({ f }: ReturnType<typeof setup>, decider = roomy) {
     client.request('chat.send', { session: SESSION, target: { to: 'main' }, text });
   // What the main's tool call answered, over its runner's own MCP token.
   const call = async (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => {
-    await say('hi');
+    // A call is made in a turn: outside one of the user's, it would wait on them.
+    await say('open');
     await until(() => expect(main()).toBeDefined());
     const { url, token } = main()!.opts.mcp;
     const mcp = new McpClient({ name: 'main', version: '0.0.0' });
@@ -76,8 +77,13 @@ async function serve({ f }: ReturnType<typeof setup>, decider = roomy) {
         requestInit: { headers: { Authorization: `Bearer ${token}` } },
       }),
     );
-    const result = await mcp.callTool({ name: tool, arguments: args }, signal ? { signal } : {});
-    await mcp.close();
+    let result;
+    try {
+      result = await mcp.callTool({ name: tool, arguments: args }, signal ? { signal } : {});
+    } finally {
+      await mcp.close();
+      main()!.report({ type: 'turn-end', reason: 'done' });
+    }
     return (result.content as { text: string }[])[0]!.text;
   };
   const pending = async () => (await client.request('pending.list', { session: SESSION })).items;

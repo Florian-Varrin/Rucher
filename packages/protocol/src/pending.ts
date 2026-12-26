@@ -85,6 +85,8 @@ export const PendingItemSchema = z.object({
     .nullable(),
   // Set once it was passed up to the human.
   passedUp: PassedUpSchema.optional(),
+  // Who is expected to settle it, and why; of a server that decides it.
+  expected: z.object({ who: z.enum(['owner', 'human']), why: z.string() }).optional(),
   at: z.string(),
 });
 export type PendingItem = z.infer<typeof PendingItemSchema>;

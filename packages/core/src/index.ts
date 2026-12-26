@@ -522,3 +522,22 @@ export {
   startLeader,
 } from './orchestrator.ts';
 export * from './job-events.ts';
+export {
+  answerHeld,
+  decideGesture,
+  expectedOf,
+  gateTool,
+  gestureSetting,
+  heldGestures,
+  OWNER_DEADLINE_MS,
+  passUpUndecided,
+  passUpLapsed,
+  runHeld,
+  userGesture,
+  withdrawOutdated,
+  type GestureDecision,
+  type GestureRequest,
+  type GestureSetting,
+  type HeldGesture,
+  type Maker,
+} from './gestures.ts';

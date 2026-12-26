@@ -5,6 +5,7 @@ import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server
 import {
   type AgentRuntime,
   applyEffects,
+  gateTool,
   gestureFailure,
   type Carnet,
   INSTRUCTIONS,
@@ -141,6 +142,12 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             if (agent) await options.runtime.refreshResources(agent.id);
           }
           const caller = resolver.boundAgent()?.id;
+          const woken = options.runtime?.woken?.(sessionId);
+          const held = gateTool(carnet, sessionId, tool, args, caller, woken);
+          if (held) {
+            options.afterTool?.(carnet, sessionId);
+            return { content: [{ type: 'text', text: held.waits }] };
+          }
           const out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
           let text = out.later ? await out.later : out.text;
           if (write) options.afterTool?.(carnet, sessionId);

@@ -23,6 +23,8 @@ const OTHER_QUESTION = { text: 'Which lifetime?', recommendation: 'One day', alt
 
 type Mode = 'interactive' | 'server';
 const MODES: readonly Mode[] = ['interactive', 'server'];
+// A server session sends a differing answer back by itself, so nothing is left to offer.
+const TERMINAL: readonly Mode[] = ['interactive'];
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -121,7 +123,7 @@ test.each(MODES)('%s: an answer that keeps the recommendation leaves Apply first
   expect(next()).not.toContain('**Resume');
 });
 
-test.each(MODES)('%s: another answer leads with Resume, Apply right below', (mode) => {
+test.each(TERMINAL)('%s: another answer leads with Resume, Apply right below', (mode) => {
   const { carnet, session, done, agent, options, types, answer, action, next } = setup(mode);
   done({ questions: [QUESTION, OTHER_QUESTION] });
   expect(answer('Redis', 'keep it a week')).toContain(
@@ -166,7 +168,7 @@ test.each(MODES)('%s: a question left for later changes nothing', (mode) => {
   expect(types()).not.toContain('resume');
 });
 
-test.each(MODES)('%s: a recommended next step does not push Apply down', (mode) => {
+test.each(TERMINAL)('%s: a recommended next step does not push Apply down', (mode) => {
   const { carnet, session, agent, types, next, answer } = setup(mode);
   const reportPath = join(tempDirectory(), 'cart.md');
   writeFileSync(reportPath, '## Done\n\nx\n');
@@ -182,7 +184,7 @@ test.each(MODES)('%s: a recommended next step does not push Apply down', (mode) 
   expect(text.indexOf('- **Apply:**')).toBeLessThan(text.indexOf('- **Close'));
 });
 
-test.each(MODES)('%s: on its own branch, the commit stays right below Resume', (mode) => {
+test.each(TERMINAL)('%s: on its own branch, the commit stays right below Resume', (mode) => {
   const { done, options, answer, next } = setup(mode, {
     deliver: { level: 'commit', target: 'own' },
   });
@@ -218,7 +220,7 @@ function handInAsking(carnet: Carnet, session: string): void {
   carnet.agents.finishWith(session, 'cart', { reportPath, questions: [QUESTION] });
 }
 
-test.each(MODES)('%s: a workflow keeps its own step right below Resume', (mode) => {
+test.each(TERMINAL)('%s: a workflow keeps its own step right below Resume', (mode) => {
   const { carnet, session, types, next, answer } = setup(mode, {
     then: [{ kind: 'review', via: 'spawn' }],
   });
@@ -231,7 +233,7 @@ test.each(MODES)('%s: a workflow keeps its own step right below Resume', (mode) 
   expect(others.join()).toContain('**Apply:**');
 });
 
-test.each(MODES)('%s: on a loop, Back stays below Resume, not recommended', (mode) => {
+test.each(TERMINAL)('%s: on a loop, Back stays below Resume, not recommended', (mode) => {
   const { carnet, session, done, types, next, answer } = setup(mode, {
     then: [{ kind: 'review', via: 'spawn', loop: {} }],
   });
@@ -258,7 +260,7 @@ test.each(MODES)('%s: on a loop, Back stays below Resume, not recommended', (mod
   expect(text).toMatch(/- \*\*Resume \(Recommended\):\*\*.*\n- \*\*Back to chk/);
 });
 
-test.each(MODES)('%s: a committed pull request no longer waits on the answers', (mode) => {
+test.each(TERMINAL)('%s: a committed pull request no longer waits on the answers', (mode) => {
   const { carnet, session, done, agent, options, answer, action } = setup(mode, {
     deliver: { level: 'pr', target: 'own' },
   });
@@ -271,7 +273,7 @@ test.each(MODES)('%s: a committed pull request no longer waits on the answers', 
   expect(options().map((item) => item.type)).not.toContain('resume');
 });
 
-test.each(MODES)('%s: a worktree kept as is reads resume too', (mode) => {
+test.each(TERMINAL)('%s: a worktree kept as is reads resume too', (mode) => {
   const { done, options, answer, action } = setup(mode, { deliver: 'isolated' });
   done({ questions: [QUESTION] });
   answer('memory');
@@ -279,7 +281,7 @@ test.each(MODES)('%s: a worktree kept as is reads resume too', (mode) => {
   expect(options()[0]).toMatchObject({ type: 'resume' });
 });
 
-test.each(MODES)('%s: the waiting item and the journal say there are answers', (mode) => {
+test.each(TERMINAL)('%s: the waiting item and the journal say there are answers', (mode) => {
   const { carnet, session, done, agent, answer } = setup(mode);
   done({ questions: [QUESTION] });
   const before = carnet.status.agent(agent());
@@ -324,7 +326,7 @@ test.each(MODES)('%s: a plan of one step keeps its usual promotion', (mode) => {
   expect(text).toContain('**Implement next (Recommended):**');
 });
 
-test.each(MODES)('%s: a text given with Resume follows the answers', (mode) => {
+test.each(TERMINAL)('%s: a text given with Resume follows the answers', (mode) => {
   const { carnet, session, done, answer } = setup(mode);
   done({ questions: [QUESTION] });
   answer('memory');
@@ -350,4 +352,36 @@ test.each(MODES)('%s: an agent sent back with a text leaves the Main line', (mod
   carnet.table.set(session, { text: 'cart to discuss' });
   carnet.agents.modify(session, 'cart', 'one more case');
   expect(carnet.table.get(session)).toBeFalsy();
+});
+
+test('server: an answer that differs sends the agent back with it', () => {
+  const { done, agent, answer, carnet, session } = setup('server');
+  done({ questions: [QUESTION, OTHER_QUESTION] });
+  expect(answer('Redis', 'keep it a week')).toContain('cart back to work');
+  expect(agent().status).toBe('running');
+  expect(pendingItems(carnet, session, [])).toEqual([]);
+});
+
+test('server: an answer that confirms leaves the agent to apply', () => {
+  const { done, agent, carnet, session } = setup('server');
+  done({ questions: [QUESTION] });
+  const result = carnet.agents.answer(session, 'cart', [{ n: 1, answer: 'redis' }]);
+  expect(result.effects).toEqual([]);
+  expect(agent().status).toBe('apply');
+});
+
+test('server: an agent already back at work gets the answer and keeps its status', () => {
+  const { done, agent, carnet, session } = setup('server');
+  done({ questions: [QUESTION, OTHER_QUESTION] });
+  carnet.agents.modify(session, 'cart', 'one more case');
+  for (const n of [1, 2]) {
+    const result = carnet.agents.answer(session, 'cart', [{ n, answer: 'memory' }]);
+    expect(result.effects).toEqual([
+      expect.objectContaining({
+        type: 'wake',
+        message: expect.stringContaining(`${n}. memory`),
+      }),
+    ]);
+    expect(agent().status).toBe('running');
+  }
 });

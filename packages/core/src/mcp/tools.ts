@@ -23,7 +23,6 @@ import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
 import { DISCUSS, DISCUSSION_ITEMS } from '@rucher/carnet';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '@rucher/carnet';
 import {
-  answerQuestionsText,
   createAgentText,
   decideResultTextOf,
   findingsText,
@@ -31,6 +30,7 @@ import {
   openQuestionsText,
 } from '../kinds.ts';
 import {
+  answerText,
   injectText,
   jobRefusedText,
   passUpText,
@@ -124,28 +124,7 @@ function ledBy(carnet: Carnet, caller: number | undefined): Agent | undefined {
   return agent?.role === 'orchestrator' ? agent : undefined;
 }
 
-// The person's words an orchestrator claims for a gesture, kept as claimed.
-function noteWords(
-  carnet: Carnet,
-  caller: number | undefined,
-  agents: readonly string[],
-  gesture: string,
-  words: string | undefined,
-): void {
-  if (words === undefined) return;
-  const lead = ledBy(carnet, caller);
-  if (!lead) throw new RucherError('INVALID_INPUT', 'words is for a job’s orchestrator');
-  for (const agent of agents) {
-    carnet.events.log(lead.session, {
-      type: 'claimed',
-      agent,
-      note: gesture,
-      authorisation: { by: 'orchestrator', words },
-    });
-  }
-}
-
-const words = z.string().min(1).optional().describe('Orchestrator: human’s words');
+const words = z.string().min(1).optional().describe('Human’s words');
 
 function defineTool<Schema extends z.ZodObject>(
   definition: ToolDefinition<Schema>,
@@ -743,9 +722,10 @@ const agentAnswer = defineTool({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
   }),
-  run: (carnet, sessionId, args) => ({
-    text: answerQuestionsText(carnet, sessionId, args.name, args.answers),
-  }),
+  run: (carnet, sessionId, args) => {
+    const result = carnet.agents.answer(sessionId, args.name, args.answers);
+    return { text: answerText(result), effects: result.effects };
+  },
 });
 
 const agentInject = defineTool({
@@ -1060,6 +1040,7 @@ const agentStep = defineTool({
     note: z.string().optional().describe('Journal note'),
     next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Override the next status'),
     after: agentName.optional().describe('Running or blocked agent later_after waits on'),
+    words,
   }),
   run: (carnet, sessionId, args) => {
     const result = carnet.agents.step(sessionId, args);
@@ -1076,9 +1057,8 @@ const agentApply = defineTool({
   domain: 'code',
   description: 'Main only, when asked. Apply agents to the main checkout, in order.',
   schema: z.object({ agents: z.array(agentName).min(1), words }),
-  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     if (!runtime?.apply) throw new RucherError('APPLY_STATE', 'Nothing here applies agents');
-    noteWords(carnet, caller, args.agents, 'apply', args.words);
     return { text: '', pending: runtime.apply(sessionId, [...new Set(args.agents)]) };
   },
 });

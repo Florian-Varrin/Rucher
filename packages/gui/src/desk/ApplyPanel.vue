@@ -72,7 +72,7 @@ function accept(event: MouseEvent): boolean {
 
 function commit(event: MouseEvent, entry?: ApplyEntry): void {
   if (!accept(event) || (entry && !has('stack', entry.id))) return;
-  void props.desk.applies.commit(props.session, entry);
+  void props.desk.applies.commit(props.session, entry, entry?.byHand);
 }
 
 function unapply(event: MouseEvent, entry: ApplyEntry): void {
@@ -264,11 +264,11 @@ onUpdated(() => {
                 <button
                   type="button"
                   :data-testid="`commit-${entry.id}`"
-                  :aria-label="`Commit ${entry.agent}`"
+                  :aria-label="`${entry.byHand ? 'Committed by hand' : 'Commit'}: ${entry.agent}`"
                   :aria-disabled="!has('stack', entry.id) || running(gestureKey('commit', entry))"
                   @click="commit($event, entry)"
                 >
-                  Commit
+                  {{ entry.byHand ? 'Committed by hand' : 'Commit' }}
                 </button>
                 <button
                   type="button"

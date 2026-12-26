@@ -1,0 +1,103 @@
+export const GESTURE_ACTS = [
+  'answer',
+  'triage',
+  'send_back',
+  'launch',
+  'promote',
+  'apply',
+  'commit',
+  'close',
+  'amend',
+] as const;
+export type GestureAct = (typeof GESTURE_ACTS)[number];
+
+const ACT_WORDS: Record<GestureAct, string> = {
+  answer: 'answer',
+  triage: 'triage',
+  send_back: 'send back',
+  launch: 'launch',
+  promote: 'promote',
+  apply: 'apply',
+  commit: 'commit',
+  close: 'close',
+  amend: 'edit the plan of',
+};
+
+export type Owner = 'orchestrator' | 'session';
+
+export const ownerName = (owner: Owner) =>
+  owner === 'orchestrator' ? 'the orchestrator' : 'the session';
+
+export const GESTURE_REASONS = {
+  user: "the user's own gesture",
+  words: "on the user's words",
+  asked: 'the session acts for the user',
+  approved: 'the approval of the job covers it',
+  setting: (name: string, value: string) => `autonomy.gestures.${name} is ${value}`,
+  needsWords: (act: GestureAct) => `to ${ACT_WORDS[act]} needs the user's words`,
+  owned: (owner: Owner) => `${ownerName(owner)} judges it`,
+  undecided: (owner: Owner) => `${ownerName(owner)} did not decide`,
+  humanOnly: 'only the user decides it',
+};
+
+const subject = (agents: readonly string[]) => agents.join(', ');
+
+export function heldTitle(act: GestureAct, agents: readonly string[]): string {
+  return `Waiting to ${ACT_WORDS[act]} ${subject(agents)}`.trim();
+}
+
+export function heldText(held: {
+  act: GestureAct;
+  agents: readonly string[];
+  by: Owner;
+  job: number | null;
+  steps: readonly string[];
+  why: string;
+  started?: boolean | undefined;
+}): string {
+  const where = [
+    held.job === null ? undefined : `job ${held.job}`,
+    held.steps.length ? `step ${held.steps.join(', ')}` : undefined,
+  ].filter(Boolean);
+  const asked =
+    `${ownerName(held.by)} asks to ${ACT_WORDS[held.act]} ${subject(held.agents)}`.trim();
+  const lost = held.started
+    ? ' You agreed, but the server stopped before its outcome was known: it may not have been done.'
+    : '';
+  return `${asked}${where.length ? ` (${where.join(', ')})` : ''}: ${held.why}.${lost}`;
+}
+
+export const HELD_LABELS = { run: 'Run it', refuse: "Don't" };
+
+/** What the tool says at once when a gesture waits. */
+export function heldAnswer(act: GestureAct, agents: readonly string[], why: string): string {
+  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  return `Waiting on the user, not done: ${what} (${why}). Do not wait for the answer: go on with the rest.`;
+}
+
+export function heldWithdrawn(act: GestureAct, agents: readonly string[]): string {
+  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  return `The request to ${what} was withdrawn: ${subject(agents) || 'its subject'} was reworked or closed meanwhile.`;
+}
+
+export function heldOutcome(
+  act: GestureAct,
+  agents: readonly string[],
+  outcome: 'run' | 'refused' | 'failed',
+  detail?: string,
+): string {
+  const what = `${ACT_WORDS[act]} ${subject(agents)}`.trim();
+  if (outcome === 'refused') return `The user refused to ${what}.`;
+  if (outcome === 'failed') return `The user agreed to ${what}, but it failed: ${detail}`;
+  return `The user agreed to ${what}: done${detail ? `\n${detail}` : '.'}`;
+}
+
+export function gestureNote(
+  act: GestureAct,
+  by: string,
+  words: string | undefined,
+  why: string,
+): string {
+  const said = words === undefined ? '' : ` · words: ${JSON.stringify(words)}`;
+  return `${ACT_WORDS[act]} by ${by} · ${why}${said}`;
+}

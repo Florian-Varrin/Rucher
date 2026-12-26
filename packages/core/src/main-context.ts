@@ -226,7 +226,7 @@ export function answeredContexts(
     answered: result.answered,
     later: result.later,
     open: result.open,
-    status: result.status,
+    status: result.status && result.agent.status === 'running' ? 'back to work' : result.status,
     ...(answers.length > 0 ? { answers: answers.map(({ n, answer }) => ({ n, answer })) } : {}),
   };
   return [{ kind: 'questions.answered', agentId: result.agent.id, data }];

@@ -166,6 +166,8 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
+    // A turn that stays under way until the test ends it.
+    if (text === 'open') return;
     // What a wake quotes is no script either.
     const script = text.startsWith('<rucher-wake') ? '' : text;
     const calls = script.split('\n').filter((line) => line.startsWith('call '));
