@@ -62,6 +62,10 @@ export const ApplyEntrySchema = z.object({
   flags: z.array(ApplyFlagSchema).min(1).optional(),
   // One per repo and cause.
   blocked: z.array(ApplyBlockSchema).min(1).optional(),
+  // What `apply.resolve` takes now, the default first; given by `apply.status` and `apply.changed`.
+  choices: z.array(ApplyChoiceSchema).min(1).optional(),
+  // On the stack: whether its session's `apply.commit` of everything takes it. Given as `choices` is.
+  commitsAll: z.boolean().optional(),
 });
 export type ApplyEntry = z.infer<typeof ApplyEntrySchema>;
 
@@ -105,6 +109,8 @@ export const ApplyUnapplyResultSchema = z.object({ entry: ApplyEntrySchema });
 export const ApplyCommitParamsSchema = z.object({
   session,
   agents: z.array(agent).min(1).optional(),
+  // Instead of `agents`: the entries of this entry's agent, which a name used again cannot tell.
+  id: id.optional(),
   message: z.string().min(1).optional(),
   // The user committed them already: they only leave the stack.
   byHand: z.boolean().optional(),

@@ -87,6 +87,7 @@ import {
   encodeLine,
   type ApplyBlock,
   type ApplyEntry,
+  type ApplyRepo,
   ERROR_CODES,
   type EventName,
   type EventPayload,
@@ -429,6 +430,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       applyContext(agent.id, { name: agent.name, state, ...(causes ? { causes } : {}) }),
     );
     asked.get(id)?.push(line.id);
+  }
+
+  // What a client may do with each entry.
+  function offered(carnet: Carnet, repo: ApplyRepo): ApplyRepo {
+    const closed = (entry: ApplyEntry) =>
+      carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
+    const queue = repo.queue.map((entry) => {
+      const choices = applyChoices(entry, closed(entry));
+      return choices.length ? { ...entry, choices } : entry;
+    });
+    // A commit of everything leaves dropped agents out, and is refused whole over conflict markers.
+    const refused = new Set(
+      carnet.applies
+        .status()
+        .flatMap(({ stack }) => stack)
+        .filter((entry) => entry.flags?.includes('conflicts') && !closed(entry))
+        .map((entry) => entry.session),
+    );
+    const stack = repo.stack.map((entry) => ({
+      ...entry,
+      commitsAll: !closed(entry) && !refused.has(entry.session),
+    }));
+    return { ...repo, queue, stack };
   }
 
   // A session whose agents the server runs, and the engine that applies them.
@@ -1482,9 +1506,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { entries, kept } = await commitApplies(connection, session, input);
       return { entries, ...(kept.length ? { kept } : {}) };
     },
-    'apply.status': (params: MethodParams<'apply.status'>) => ({
-      repos: runners.resolve(params.session).carnet.applies.status(),
-    }),
+    'apply.status': (params: MethodParams<'apply.status'>) => {
+      const { carnet } = runners.resolve(params.session);
+      return { repos: carnet.applies.status().map((repo) => offered(carnet, repo)) };
+    },
     'plan.show': async (params: MethodParams<'plan.show'>) => {
       await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
@@ -1708,7 +1733,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     applies = new ApplyEngine(store, {
       env,
       log: (line) => log.write(line),
-      changed: (session, repo) => broadcast('apply.changed', { session, repo }, true),
+      changed: (session, repo) =>
+        broadcast(
+          'apply.changed',
+          { session, repo: offered(store!.forSession(session), repo) },
+          true,
+        ),
       room: ({ id, session, agent }, signal, run) => {
         let note: string | null = null;
         return room.check(`check:${id}`, signal, run, (reason) => {

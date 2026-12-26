@@ -114,7 +114,8 @@ test('a start under way offers no second one until what follows is read', async 
     },
     refresh: () => new Promise<void>((resolve) => (read = resolve)),
   } as unknown as Desk;
-  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, snapshot });
+  const applies = { session: null, repos: [], running: [], reports: {} };
+  Object.assign(desk.state, { activities: {}, contexts: {}, compactions: {}, applies, snapshot });
   const session = { id: view.id, view, pending: [], entries: [] } as unknown as TreeSession;
   const element = mount(() => h(JobsPanel, { desk, chat: createChat(), session }));
 

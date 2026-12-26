@@ -120,6 +120,37 @@ test('one call applies four in order, and a conflict in the middle holds the res
   expect(read(made.f.repo, 'mod.txt')).toContain('line 29 FOUR');
 });
 
+test('a blocked apply says what it takes, to a client that reads and to one that listens', async () => {
+  const made = setup('one');
+  mark(made.f.repo, 'mod.txt', 5, 'USER');
+  const served = await serve(made);
+  const heard: (readonly string[] | undefined)[] = [];
+  served.client.on('apply.changed', ({ repo }) => {
+    for (const entry of repo.queue) heard.push(entry.choices);
+  });
+
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('blocked'));
+
+  const choices = ['send-back', 'apply-anyway', 'cancel'];
+  const { repos } = await served.client.request('apply.status', { session: SESSION });
+  expect(repos[0]!.queue[0]!.choices).toEqual(choices);
+  await until(() => expect(heard.at(-1)).toEqual(choices));
+});
+
+test('a closed agent whose check failed is offered no send back', async () => {
+  const made = setup('one');
+  made.f.check('false');
+  const served = await serve(made);
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('blocked'));
+
+  made.carnet.agents.drop(SESSION, 'one', 'not wanted');
+
+  const { repos } = await served.client.request('apply.status', { session: SESSION });
+  expect(repos[0]!.queue[0]!.choices).toEqual(['apply-anyway', 'cancel']);
+});
+
 test('a failed check is answered with what it said', async () => {
   const made = setup('one', 'two');
   made.f.check('echo broken; false');
@@ -341,6 +372,11 @@ test("a dropped agent's work is named, and left out of a commit of the whole sta
   await served.call('agent_apply', { agents: ['one', 'two'] });
 
   const answer = await served.call('agent_step', { name: 'two', step: 'dropped' });
+  const { repos } = await served.client.request('apply.status', { session: SESSION });
+  expect(repos[0]!.stack.map((entry) => [entry.agent, entry.commitsAll])).toEqual([
+    ['one', true],
+    ['two', false],
+  ]);
   await served.client.request('apply.commit', { session: SESSION });
 
   expect(answer).toContain('still applied');

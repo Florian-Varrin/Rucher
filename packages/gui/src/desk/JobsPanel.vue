@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -16,7 +16,10 @@ import { type Chat, threadKey } from '../chat/store.ts';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import AgentRow from './AgentRow.vue';
+import ApplyPanel from './ApplyPanel.vue';
+import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
+import { createHold } from './hold.ts';
 import { jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -74,6 +77,23 @@ async function resume(one?: StoppedAgent): Promise<void> {
 const jobs = computed(() => jobGroups(view.value));
 const requested = computed(() => requestedProposals(view.value));
 const root = ref<HTMLElement | null>(null);
+
+// The other sections keep their height, so that what a gesture changes there moves nothing.
+const hold = createHold();
+watch(
+  hold.held,
+  (held) => {
+    for (const section of root.value?.querySelectorAll<HTMLElement>(':scope > section') ?? []) {
+      const height = held ? `${section.offsetHeight}px` : '';
+      Object.assign(section.style, {
+        height,
+        boxSizing: held ? 'border-box' : '',
+        overflow: held ? 'hidden' : '',
+      });
+    }
+  },
+  { flush: 'sync' },
+);
 
 // By `session/agent`, until what follows the request is read.
 const starting = ref(new Set<string>());
@@ -158,7 +178,7 @@ function buttons(selector: string): HTMLElement[] {
 }
 
 function rows(): HTMLElement[] {
-  return buttons('.choices button, button.row');
+  return buttons('.choices button, button.row, .applies button:not(:disabled), .reports button');
 }
 
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
@@ -192,7 +212,18 @@ function move(event: KeyboardEvent): void {
   const way = direction(event);
   if (way !== 'up' && way !== 'down') return;
   const all = rows();
-  all[all.indexOf(event.target as HTMLElement) + stepOf(way)]?.focus();
+  const from = event.target as HTMLElement;
+  const at = all.indexOf(from);
+  // An entry's row is not in the list: its place in the page says what comes next.
+  const follows = (one: HTMLElement) =>
+    (from.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const next =
+    at >= 0
+      ? all[at + stepOf(way)]
+      : stepOf(way) > 0
+        ? all.find(follows)
+        : all.findLast((one) => !follows(one));
+  next?.focus();
   event.preventDefault();
 }
 </script>
@@ -201,6 +232,7 @@ function move(event: KeyboardEvent): void {
   <aside
     ref="root"
     class="jobs"
+    :class="{ held: hold.held.value }"
     data-testid="jobs"
     aria-label="Waiting on you and jobs"
     tabindex="-1"
@@ -292,6 +324,14 @@ function move(event: KeyboardEvent): void {
           {{ requestedLine(proposal) }}
         </p>
       </section>
+      <ApplyPanel
+        v-if="session"
+        :key="session.id"
+        :desk="desk"
+        :session="session.id"
+        :hold="hold"
+        @lost="root?.focus({ preventScroll: true })"
+      />
       <section v-if="jobs.length > 0" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>
         <div
@@ -325,6 +365,17 @@ function move(event: KeyboardEvent): void {
           </ul>
         </div>
       </section>
+      <template v-if="session">
+        <ApplyReports
+          :key="session.id"
+          :desk="desk"
+          :session="session.id"
+          :hold="hold"
+          @lost="root?.focus({ preventScroll: true })"
+        />
+        <!-- Keeps the panel from scrolling back when what is below gets shorter. -->
+        <div v-if="hold.held.value" class="room"></div>
+      </template>
     </template>
   </aside>
 </template>
@@ -442,6 +493,13 @@ h3 {
 }
 .name {
   font-weight: 500;
+}
+/* Or the browser scrolls after what changes inside a held section. */
+.jobs.held {
+  overflow-anchor: none;
+}
+.room {
+  height: 100%;
 }
 .stopped {
   margin-bottom: 4px;

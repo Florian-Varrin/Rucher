@@ -92,6 +92,8 @@ export type CommitResult =
 export interface CommitInput {
   // Their entries of the stack; every entry of the session without it.
   agents?: readonly string[] | undefined;
+  // Their entries of the stack that this entry's agent has, in place of `agents`.
+  id?: number | undefined;
   // One commit with it; without, one per entry with its report's message.
   message?: string | undefined;
   // The user committed already: the entries leave the stack, nothing is committed.
@@ -628,12 +630,15 @@ export class ApplyEngine {
   unapply(session: string, agent: string, id?: number): Promise<UnapplyResult> {
     return this.track(async () => {
       const carnet = this.store.forSession(session);
-      const own = this.stackOf(carnet, session)
+      const named = this.stackOf(carnet, session)
         .flatMap(({ entries }) => entries)
         .filter((entry) => entry.agent === agent);
-      const found = own.filter((entry) => id === undefined || entry.id === id);
+      const found = named.filter((entry) => id === undefined || entry.id === id);
+      const owner = (entry: ApplyEntry) => carnet.applies.agentId(entry.id);
       // What a later apply wrote does not bring the earlier one's work again.
-      if (found.length && id !== undefined && own.some((entry) => entry.id > id)) {
+      const later = (one: ApplyEntry) =>
+        named.some((entry) => entry.id > one.id && owner(entry) === owner(one));
+      if (found[0] && id !== undefined && later(found[0])) {
         throw new RucherError(
           'APPLY_STATE',
           `A later apply of ${agent} is still applied: take back that one first, or all of its work`,
@@ -905,8 +910,14 @@ export class ApplyEngine {
     // A commit whose end could not be done is finished first.
     await this.recoverCommits(true);
     const wanted = input.agents && new Set(input.agents);
+    const owner = input.id === undefined ? undefined : carnet.applies.agentId(input.id);
+    if (input.id !== undefined && (wanted || owner === undefined)) {
+      const why = wanted ? 'Name either agents or an apply' : `There is no apply ${input.id}`;
+      throw new RucherError('APPLY_STATE', why);
+    }
     // A dropped agent's work is committed only when named.
     const taken = (entry: ApplyEntry) => {
+      if (owner !== undefined) return carnet.applies.agentId(entry.id) === owner;
       if (wanted) return wanted.has(entry.agent);
       const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
       return input.byHand === true || agent.status !== 'closed';
@@ -922,7 +933,13 @@ export class ApplyEngine {
         throw new RucherError('APPLY_STATE', `${name} has no applied changes to commit`);
       }
     }
-    if (!chosen.size) throw new RucherError('APPLY_STATE', 'Nothing is applied and uncommitted');
+    if (!chosen.size) {
+      const named = owner === undefined ? undefined : carnet.agents.byId(owner)!.name;
+      const why = named
+        ? `${named} has no applied changes to commit`
+        : 'Nothing is applied and uncommitted';
+      throw new RucherError('APPLY_STATE', why);
+    }
     const ids = [...chosen.keys()].sort((a, b) => a - b);
     const repos = stacks.map(({ repo }) => repo);
     for (const id of ids) refuseOutsideCopy(this.refusedFor(carnet, id, repos));

@@ -19,6 +19,7 @@ import {
 } from '@rucher/protocol';
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
+import { type Applies, type AppliesState, createApplies } from './applies.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
 import { createUpdates, type Updates, type UpdateView } from './update.ts';
 
@@ -63,6 +64,7 @@ export interface DeskState {
   opening: Target | null;
   compact: boolean;
   harnesses: string[];
+  applies: AppliesState;
   warning: string | null;
   // The server's data folder, when it is not the real one.
   testData: { folder: string; notice: string } | null;
@@ -114,6 +116,7 @@ export interface Desk {
   declineRestart(): void;
   readonly updates: Updates;
   readonly stops: Stops;
+  readonly applies: Applies;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(
     method: M,
@@ -165,6 +168,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     opening: null,
     compact: false,
     harnesses: [],
+    applies: { session: null, repos: [], running: [], reports: {} },
     warning: null,
     testData: null,
     gate: null,
@@ -209,10 +213,17 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     connected().request(method, params, options),
   );
 
+  const applies: Applies = createApplies(
+    state.applies,
+    (method, params, options) => connected().request(method, params, options),
+    () => refresh(),
+  );
+  const readApplies = () => applies.read(state.selected?.session ?? null);
+
   const refresh = coalesced(async () => {
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
-    await stops.read();
+    await Promise.all([stops.read(), readApplies()]);
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
     const viewed = new Set(
@@ -255,6 +266,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       });
     }
     // A message released mid-turn is told by its queue alone.
+    for (const event of ['apply.changed', 'apply.blocked'] as const) {
+      current.on(event, () => void readApplies());
+    }
     current.on('chat.queued', ({ agent }) => {
       if (!agent) void refresh().catch(fail);
     });
@@ -544,6 +558,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     () => state.selected?.session,
     (session) => {
       if (session) storage?.setItem(SELECTED_KEY, session);
+      if (client) void readApplies();
     },
   );
 
@@ -657,6 +672,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     restartServer,
     updates,
     stops,
+    applies,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;
     },

@@ -553,3 +553,36 @@ describe('two repos', () => {
     expect(status(web)).toBe('');
   });
 });
+
+test('a commit by entry takes its agent only, not a dropped one of the same name', async () => {
+  const f = fixture();
+  const first = f.agent('one');
+  put(first, 'dropped-work', '1\n');
+  await f.apply('one');
+  carnetOf(f).agents.drop(SESSION, 'one', 'not wanted');
+  const second = join(f.root, 'worktrees', 'again');
+  git(f.repo, 'worktree', 'add', '-q', '-b', 'rucher/s/again', second, 'HEAD');
+  carnetOf(f).agents.start(SESSION, {
+    name: 'one',
+    kind: 'implement',
+    task: 'again',
+    isolatedSpace: second,
+    providerData: { baseCommit: head(f.repo) },
+  });
+  put(second, 'new-work', '2\n');
+  await f.apply('one');
+  const entries = () => carnetOf(f).applies.repo(f.repo).stack;
+  const [dropped, latest] = entries();
+
+  const result = await f.engine.commit(SESSION, { id: latest!.id });
+
+  expect(result).toMatchObject({ done: true });
+  expect(git(f.repo, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe('new-work');
+  expect(entries().map((entry) => entry.id)).toEqual([dropped!.id]);
+  await expect(f.engine.commit(SESSION, { id: latest!.id })).rejects.toThrow(
+    'one has no applied changes to commit',
+  );
+  await expect(f.engine.unapply(SESSION, 'one', dropped!.id)).resolves.toMatchObject({
+    done: true,
+  });
+});
