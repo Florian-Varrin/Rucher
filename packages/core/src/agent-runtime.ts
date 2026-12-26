@@ -6,6 +6,7 @@ import {
   agentAccess,
   type EnqueueMainContextInput,
   type Session,
+  kindWord,
 } from '@rucher/carnet';
 import { kindDefOf } from '@rucher/protocol';
 import { SERVER_AGENT_RULES } from '@rucher/config';
@@ -174,7 +175,7 @@ export function agentCallContext(
   return {
     access: fence.access,
     context: {
-      label: `the ${agent.kind} contract`,
+      label: `the ${kindWord(agent)} contract`,
       isolatedSpace: agent.isolatedSpace,
       ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
       // Every root but the isolated space and sandbox is a file of the agent's own.
@@ -193,7 +194,7 @@ export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefine
 }
 
 export function promotionMessage(carnet: Carnet, agent: Agent): string {
-  return promotedMessage(agent.kind, promotedReport(requireWorkspace(carnet), agent));
+  return promotedMessage(kindWord(agent), promotedReport(requireWorkspace(carnet), agent));
 }
 
 /** What a harness adapter needs to run an agent of a server session. */
@@ -236,6 +237,11 @@ function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   }
 }
 
+function contractText(agent: Agent): string | undefined {
+  if (agent.role === 'orchestrator') return undefined;
+  return kindDefOf(agent).contract || undefined;
+}
+
 // cold: a fork the server cannot make, such as from a main with no conversation yet. A cold start's
 // brief is its first message, so preparing one records the brief as received.
 export function prepareAgentStart(
@@ -256,7 +262,7 @@ export function prepareAgentStart(
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     task: agent.task,
     reportPath: fence.reportPath,
   };
@@ -275,8 +281,8 @@ export function prepareAgentStart(
     return {
       ...base,
       systemAppend: coldSystemAppend({
-        kind: agent.kind,
-        contract: kindDefOf(agent).contract || undefined,
+        kind: kindWord(agent),
+        contract: contractText(agent),
         rules: agentRules(workspace),
       }),
       firstMessage: (live) =>

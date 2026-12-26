@@ -26,15 +26,17 @@ import {
   type KindCatalog,
   type KindDefinition,
   kindDefOf,
+  ORCHESTRATOR_KIND,
   parseThen,
   RucherError,
   type AgentStopKind,
   type LaunchBrief,
   LaunchBriefSchema,
+  type AgentRole,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
-import { requireOpenJob } from './jobs.ts';
+import { requireJob, requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { moveSteps, recordSteps } from './step-records.ts';
@@ -73,7 +75,16 @@ export function accessOf(
   return isolatedSpace && kindDef.access.includes('isolated') ? 'isolated' : kindDef.access[0]!;
 }
 
-export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>): KindAccess {
+/** The kind as a word, for what names an agent: an orchestrator has none. */
+export function kindWord(agent: Pick<Agent, 'kind'>): string {
+  return agent.kind ?? ORCHESTRATOR_KIND;
+}
+
+// An orchestrator has no space of its own, so it writes nothing.
+export function agentAccess(
+  agent: Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'> & Partial<Pick<Agent, 'role'>>,
+): KindAccess {
+  if (agent.role === 'orchestrator') return 'read-only';
   return accessOf(kindDefOf(agent), agent.isolatedSpace);
 }
 
@@ -139,7 +150,9 @@ export interface Agent {
   id: number;
   session: string;
   name: string;
-  kind: string;
+  role: AgentRole;
+  // Null for an orchestrator only.
+  kind: string | null;
   promotedFrom: string | null;
   // The agent whose work it takes, or main[:<range>], when its kind takes a target.
   target: string | null;
@@ -267,7 +280,8 @@ export interface AgentRow {
   id: number;
   session: string;
   name: string;
-  kind: string;
+  role: AgentRole;
+  kind: string | null;
   promoted_from: string | null;
   target: string | null;
   blocked_on: string | null;
@@ -342,6 +356,7 @@ export function toAgent(row: AgentRow): Agent {
     id: Number(row.id),
     session: row.session,
     name: row.name,
+    role: row.role,
     kind: row.kind,
     promotedFrom: row.promoted_from,
     target: row.target,
@@ -666,6 +681,62 @@ function targetFor(
   return raw?.trim() || null;
 }
 
+export interface StartOrchestratorInput {
+  name: string;
+  job: number;
+  task?: string | undefined;
+  context?: AgentContext | undefined;
+  mission?: string | undefined;
+  harness?: string | undefined;
+  model?: string | undefined;
+  effort?: string | undefined;
+  level?: Level | undefined;
+  kinds?: KindCatalog | undefined;
+}
+
+/** A job's leader: an agent with no kind, no deliverable and no space of its own; one per job. */
+export function startOrchestrator(ctx: Ctx, session: string, input: StartOrchestratorInput): Agent {
+  const name = sanitizeNote(input.name);
+  checkAgentName(name, input.kinds);
+  const existing = getAgent(ctx, session, name);
+  if (existing && existing.status !== 'closed') {
+    throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
+  }
+  // A closed job too: the insert opens it again.
+  requireJob(ctx, session, input.job);
+  const leads = listAgents(ctx, session).find(
+    (agent) => agent.role === 'orchestrator' && agent.job === input.job,
+  );
+  if (leads) {
+    throw new RucherError('AGENT_EXISTS', `Job ${input.job} already has ${leads.name} to lead it`);
+  }
+  const at = nowIso(ctx);
+  const result = ctx.db
+    .prepare(
+      `INSERT INTO agents (session, name, role, task, status, started_at, updated_at, status_since,
+         harness, model, effort, context, mission, job, level)
+       VALUES (?, ?, 'orchestrator', ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      session,
+      name,
+      input.task ?? null,
+      at,
+      at,
+      at,
+      input.harness ?? DEFAULT_HARNESS,
+      input.model ?? null,
+      input.effort ?? null,
+      input.context ?? null,
+      input.mission?.trim() || null,
+      input.job,
+      input.level ?? null,
+    );
+  const id = Number(result.lastInsertRowid);
+  logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
+  return agentById(ctx, id);
+}
+
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
   checkAgentName(name, input.kinds);
@@ -805,6 +876,7 @@ export function addAttachments(ctx: Ctx, id: number, added: readonly Attachment[
 }
 
 function producesFindings(agent: Agent): boolean {
+  if (agent.role === 'orchestrator') return false;
   const produces = kindDefOf(agent).produces;
   const possible = Array.isArray(produces) ? produces : produces.declared;
   return possible === 'all' || possible.includes('findings');
@@ -1094,8 +1166,8 @@ export function checkPromotion(
     throw new RucherError(
       'INVALID_KIND',
       allowed.length === 0
-        ? `A ${agent.kind} agent is never promoted: its then has no promote`
-        : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
+        ? `A ${kindWord(agent)} agent is never promoted: its then has no promote`
+        : `${name} is ${kindWord(agent)}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
     );
   }
   const targetDef = kindDefOf({ name, kindDef: input.kindDef });
@@ -1314,6 +1386,7 @@ export interface KindStep {
 
 // Every kind the agent held, oldest first, each with the contract it ran under.
 export function kindHistory(ctx: Ctx, id: number): KindStep[] {
+  if (getAgentById(ctx, id)?.role === 'orchestrator') return [];
   const agent = agentById(ctx, id);
   const rows = ctx.db
     .prepare("SELECT at, payload FROM events WHERE agent_id = ? AND type = 'promoted' ORDER BY id")
@@ -1329,7 +1402,7 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
     steps.push({ kind, kindDef: kindDef.success ? kindDef.data : null, at: since });
     since = row.at;
   }
-  steps.push({ kind: agent.kind, kindDef: agent.kindDef, at: since });
+  steps.push({ kind: kindWord(agent), kindDef: agent.kindDef, at: since });
   return steps;
 }
 

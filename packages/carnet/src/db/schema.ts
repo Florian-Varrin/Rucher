@@ -16,6 +16,7 @@ import {
   SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
 import { V51_JOB_STEPS } from './v51-job-steps.ts';
+import { V56_ORCHESTRATOR } from './v56-orchestrator.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1420,6 +1421,7 @@ CREATE TABLE room_queue (
   entry TEXT NOT NULL
 );
 `,
+  V56_ORCHESTRATOR,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

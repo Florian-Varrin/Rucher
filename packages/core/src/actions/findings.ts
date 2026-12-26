@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, mainTargetRange } from '@rucher/carnet';
+import { type Agent, kindWord, mainTargetRange } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
@@ -74,7 +74,10 @@ export function decideAndClose(
 ): DecideResult {
   const agent = requireOpenAgent(carnet, session, name);
   if (!mayProduce(agent, 'findings')) {
-    throw new RucherError('INVALID_KIND', `${name} is ${agent.kind}, which hands in no findings`);
+    throw new RucherError(
+      'INVALID_KIND',
+      `${name} is ${kindWord(agent)}, which hands in no findings`,
+    );
   }
   const decisions = input.filter((item): item is DecisionInput => item.decision !== DISCUSS);
   const discussed = input.filter((item) => item.decision === DISCUSS).map((item) => item.n);
@@ -94,7 +97,7 @@ export function decideAndClose(
   ) {
     throw new RucherError(
       'INVALID_DECISION',
-      `${name} is ${agent.kind}, which is never promoted: it cannot keep findings to fix`,
+      `${name} is ${kindWord(agent)}, which is never promoted: it cannot keep findings to fix`,
     );
   }
   const sends =

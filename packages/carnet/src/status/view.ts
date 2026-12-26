@@ -1,14 +1,16 @@
 import {
+  type AgentRole,
   type AgentRunStep,
   type AgentState,
   type JobView,
   kindDefOf,
+  ORCHESTRATOR_ABBR,
   type Level,
   type Mode,
   parseThen,
   type Step,
 } from '@rucher/protocol';
-import { type Agent, listAgents, originOf } from '../agents.ts';
+import { type Agent, kindWord, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
 import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
@@ -57,6 +59,8 @@ export interface AgentDetail {
 export interface AgentView {
   id: number;
   name: string;
+  // Set for an orchestrator, whose `kind` and `abbr` are the words of its role.
+  role?: AgentRole;
   kind: string;
   abbr: string;
   status: AgentStatus;
@@ -281,6 +285,10 @@ function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
   };
 }
 
+function abbrOf(agent: Agent): string {
+  return agent.role === 'orchestrator' ? ORCHESTRATOR_ABBR : kindDefOf(agent).abbr;
+}
+
 function stateOf(agent: Agent): Pick<AgentView, 'state' | 'stopped'> {
   if (agent.status === 'closed') return {};
   if (isUserActionStatus(agent.status)) return { state: 'waiting' };
@@ -306,8 +314,9 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   return {
     id: agent.id,
     name: agent.name,
-    kind: agent.kind,
-    abbr: kindDefOf(agent).abbr,
+    ...(agent.role === 'orchestrator' ? { role: agent.role } : {}),
+    kind: kindWord(agent),
+    abbr: abbrOf(agent),
     status: agent.status,
     ...stateOf(agent),
     level: agent.level,
@@ -467,7 +476,8 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
     return {
       id,
       title,
-      owner,
+      owner: 'session' as const,
+      ...(owner === 'session' ? {} : { lead: owner }),
       state,
       ...(summary === null ? {} : { summary }),
       ...(deliver === null ? {} : { deliver }),
@@ -475,7 +485,7 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
       agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
       finished: own
         .filter((agent) => agent.status === 'closed')
-        .map((agent) => ({ name: agent.name, abbr: kindDefOf(agent).abbr })),
+        .map((agent) => ({ name: agent.name, abbr: abbrOf(agent) })),
     };
   });
 }

@@ -1,6 +1,6 @@
 import { deliverText, LATER, RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
-import { type Agent, agentAccess } from '@rucher/carnet';
+import { type Agent, agentAccess, kindWord } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
@@ -496,7 +496,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       if (agentAccess(agent) !== 'isolated') {
         throw new RucherError(
           'INVALID_KIND',
-          `${name} is ${agent.kind}: only an agent working in an isolated space is applied`,
+          `${name} is ${kindWord(agent)}: only an agent working in an isolated space is applied`,
         );
       }
       if (skipsApply(agent)) {

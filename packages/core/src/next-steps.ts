@@ -1,4 +1,4 @@
-import { type Agent, mainTargetRange, mayProduce, promotionsOf } from '@rucher/carnet';
+import { type Agent, mainTargetRange, mayProduce, promotionsOf, kindWord } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
 import {
@@ -105,7 +105,7 @@ function nextStepsInput(
     step,
     wholePlan: isWholePlan('implement', context.planSteps),
     awaitingReview: view.awaiting ?? undefined,
-    awaitingKind: awaited && !mayProduce(awaited, 'findings') ? awaited.kind : undefined,
+    awaitingKind: awaited && !mayProduce(awaited, 'findings') ? kindWord(awaited) : undefined,
     discussions: carnet.discussions.openOf(agent.id),
     blockedOnOpen,
     openQuestions: carnet.questions.list(session, agent.name, true).length,

@@ -547,6 +547,11 @@ export function pendingList(
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
   ].filter((item) => !actedOn(item, acting));
+  const passed = carnet.passedUp.list(session);
+  for (const item of items) {
+    const mark = passed.get(item.id);
+    if (mark) item.passedUp = mark;
+  }
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   return { items: listed, entries: entriesOf(listed, entries) };
 }

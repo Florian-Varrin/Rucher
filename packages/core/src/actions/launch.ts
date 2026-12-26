@@ -14,7 +14,7 @@ import {
   RucherError,
 } from '@rucher/protocol';
 import type { KindDefinition } from '@rucher/protocol';
-import type { Attachment, AttachmentInput, ProviderData } from '@rucher/carnet';
+import { type Attachment, type AttachmentInput, type ProviderData, kindWord } from '@rucher/carnet';
 import {
   type Agent,
   type AgentOrigin,
@@ -694,7 +694,7 @@ function promoteAgent(
   const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
   const asked = nextStep?.run;
   const choice = chooseRun({
-    kind: input.kind ?? current.kind,
+    kind: input.kind ?? kindWord(current),
     context: 'promote',
     // A cold agent's pair was its own choice at launch: nothing to hold against the step's.
     step: current.context === 'cold' ? { effort: asked?.effort } : asked,
@@ -745,12 +745,12 @@ function promoteAgent(
   const run = leaveRun(carnet, step, input.kind, stepIndex, agent);
   let keptReport: string | undefined;
   if (current.reportPath && exists(current.reportPath)) {
-    keptReport = keptReportPath(current.reportPath, current.kind);
+    keptReport = keptReportPath(current.reportPath, kindWord(current));
     copyFile(current.reportPath, keptReport);
   }
   return {
     agent,
-    from: current.kind,
+    from: kindWord(current),
     cold: agent.context === 'cold',
     run,
     kept: keptReport,
@@ -870,7 +870,7 @@ function promoteAsNew(
       forkUnavailable: input.forkUnavailable,
       level: input.level ?? keptLevel(current, definition.access),
       attachments,
-      origin: { kind: current.kind, agent: current.name },
+      origin: { kind: kindWord(current), agent: current.name },
     },
     {
       kind: definition.name,
@@ -909,7 +909,7 @@ function promoteAsNew(
   return {
     agent: { ...carnet.agents.require(session, newName), sandboxRemoved: false },
     replaced: current.name,
-    from: current.kind,
+    from: kindWord(current),
     cold: true,
     ...effortOf(created),
     sources: created.sources,

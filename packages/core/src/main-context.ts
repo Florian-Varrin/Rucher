@@ -6,6 +6,7 @@ import {
   type Job,
   type LaunchProposal,
   type MainContextVia,
+  kindWord,
 } from '@rucher/carnet';
 import { LATER } from '@rucher/protocol';
 import {
@@ -45,7 +46,7 @@ export function launchedContext(
 ): EnqueueMainContextInput {
   const data: LaunchedLine = {
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     mode: cold ? 'cold' : 'fork',
     task: agent.task,
     ...(preset ? { preset } : {}),
@@ -121,7 +122,7 @@ export function promotedContext(
 ): EnqueueMainContextInput {
   const data: PromotedLine = {
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     mode: cold ? 'cold' : 'fork',
     ...(replaced ? { replaced } : {}),
   };

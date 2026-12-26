@@ -22,6 +22,7 @@ export const CHANGE_ENTITIES = [
   'discussion',
   'launch_proposal',
   'job',
+  'passed_up',
 ] as const;
 
 export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
@@ -70,11 +71,21 @@ export const JOB_CHANGE_SOURCE: ChangeSource = {
   payload: "json_object('state', {r}.state)",
 };
 
+export const PASSED_UP_CHANGE_SOURCE: ChangeSource = {
+  table: 'passed_up',
+  entity: 'passed_up',
+  id: '{r}.item',
+  session: '{r}.session',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
+  payload: 'NULL',
+};
+
 const CHANGE_SOURCES: readonly ChangeSource[] = [
   ...V22_CHANGE_SOURCES.filter((source) => source.entity !== 'note'),
   DISCUSSION_CHANGE_SOURCE,
   LAUNCH_PROPOSAL_CHANGE_SOURCE,
   JOB_CHANGE_SOURCE,
+  PASSED_UP_CHANGE_SOURCE,
 ];
 
 const OPS = [

@@ -11,6 +11,7 @@ import {
   PermissionQuestionSchema,
 } from './pending.ts';
 import { LevelSchema } from './level.ts';
+import { AgentRoleSchema } from './orchestrator.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -48,6 +49,9 @@ export type AgentRunStep = z.infer<typeof AgentRunStepSchema>;
 export const AgentViewSchema = z.object({
   id: z.number().int().positive(),
   name: z.string(),
+  // Absent for an ordinary agent, and on an older server. An orchestrator has no kind: `kind` and
+  // `abbr` then hold the words of its role.
+  role: AgentRoleSchema.optional(),
   kind: z.string(),
   abbr: z.string(),
   status: z.string(),

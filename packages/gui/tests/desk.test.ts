@@ -416,6 +416,18 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(html).toContain('data-testid="finished-old-plan"');
 });
 
+test('an orchestrator row shows the words of its role where a kind goes', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  Object.assign(agent, { role: 'orchestrator', kind: 'orchestrator', abbr: 'orc' });
+  const html = await renderPanel(desk);
+  desk.stop();
+  const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+  expect(row).toContain('[orc]');
+  expect(html).toContain(`Agent ${agent.name}, orchestrator,`);
+});
+
 test('only the hourglass of an agent whose turn runs turns into a spinner', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();

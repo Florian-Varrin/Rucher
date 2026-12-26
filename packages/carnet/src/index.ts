@@ -42,3 +42,4 @@ export * from './turn.ts';
 export * from './workflow-runs.ts';
 export * from './workspace-rows.ts';
 export * from './workspace/model.ts';
+export * from './passed-up.ts';

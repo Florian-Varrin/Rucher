@@ -1,4 +1,4 @@
-import { KIND_ABBR_PATTERN, kindDefOf } from '@rucher/protocol';
+import { type AgentRole, KIND_ABBR_PATTERN, kindDefOf, ORCHESTRATOR_ABBR } from '@rucher/protocol';
 import type { AgentStatus, KindInUse } from '@rucher/carnet';
 
 export const EMOJI: Record<Exclude<AgentStatus, 'closed'>, string> = {
@@ -34,6 +34,6 @@ export function kindLegend(kinds: readonly KindInUse[]): string {
     .join(' · ');
 }
 
-export function agentTag(agent: { name: string; kindDef: unknown }): string {
-  return kindTag(kindDefOf(agent).abbr);
+export function agentTag(agent: { name: string; kindDef: unknown; role?: AgentRole }): string {
+  return kindTag(agent.role === 'orchestrator' ? ORCHESTRATOR_ABBR : kindDefOf(agent).abbr);
 }

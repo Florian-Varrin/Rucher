@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type Authorisation, AuthorisationSchema, RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 
 export const EVENT_TYPES = [
@@ -62,6 +62,8 @@ export interface CarnetEvent {
   link: string | null;
   note: string | null;
   payload: unknown;
+  // What authorised the gesture, when it was told.
+  authorisation: Authorisation | null;
 }
 
 export interface LogEventInput {
@@ -73,6 +75,7 @@ export interface LogEventInput {
   commit?: string | undefined;
   link?: string | undefined;
   note?: string | undefined;
+  authorisation?: Authorisation | undefined;
 }
 
 export interface ReadEventsOptions {
@@ -93,6 +96,8 @@ interface EventRow {
   link: string | null;
   note: string | null;
   payload: string | null;
+  authorised_by: Authorisation['by'] | null;
+  authorised_words: string | null;
 }
 
 export function isEventType(value: unknown): value is EventType {
@@ -121,6 +126,13 @@ function toEvent(row: EventRow): CarnetEvent {
     link: row.link,
     note: row.note,
     payload: row.payload === null ? null : (JSON.parse(row.payload) as unknown),
+    authorisation:
+      row.authorised_by === null
+        ? null
+        : {
+            by: row.authorised_by,
+            ...(row.authorised_words === null ? {} : { words: row.authorised_words }),
+          },
   };
 }
 
@@ -128,12 +140,17 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
   if (!isEventType(input.type)) {
     throw new RucherError('INVALID_EVENT_TYPE', `Unknown event type "${String(input.type)}"`);
   }
+  const authorisation = AuthorisationSchema.optional().safeParse(input.authorisation);
+  if (!authorisation.success) {
+    throw new RucherError('INVALID_INPUT', 'Only an orchestrator claims the words of a person');
+  }
   const agentId =
     input.agentId ?? (input.agent === undefined ? null : agentIdByName(ctx, session, input.agent));
   const result = ctx.db
     .prepare(
-      `INSERT INTO events (session, at, type, agent, agent_id, commit_sha, link, note, payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO events (session, at, type, agent, agent_id, commit_sha, link, note, payload,
+         authorised_by, authorised_words)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -145,6 +162,8 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
       input.link ?? null,
       input.note ?? null,
       input.payload === undefined ? null : JSON.stringify(input.payload),
+      input.authorisation?.by ?? null,
+      input.authorisation?.words ?? null,
     );
   const row = ctx.db
     .prepare('SELECT * FROM events WHERE id = ?')

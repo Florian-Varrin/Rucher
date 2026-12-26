@@ -6,13 +6,20 @@ const STATE = `CASE WHEN EXISTS (SELECT 1 FROM agents WHERE job = jobs.id AND st
     THEN 'open' ELSE 'closed' END`;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-function agentOrRunTrigger(name: string, event: string, jobs: string): string {
-  return `DROP TRIGGER ${name};
-CREATE TRIGGER ${name} AFTER ${event} BEGIN
+function stateTrigger(name: string, event: string, jobs: string): string {
+  return `CREATE TRIGGER ${name} AFTER ${event} BEGIN
   UPDATE jobs SET state = ${STATE}, updated_at = ${NOW}
   WHERE id IN (${jobs}) AND state != ${STATE};
 END;`;
 }
+
+const agentOrRunTrigger = (name: string, event: string, jobs: string) =>
+  `DROP TRIGGER ${name};\n${stateTrigger(name, event, jobs)}`;
+
+export const V51_AGENT_JOB_TRIGGERS = [
+  stateTrigger('agents_job_state', 'UPDATE OF status, job ON agents', 'OLD.job, NEW.job'),
+  stateTrigger('agents_job_state_insert', 'INSERT ON agents', 'NEW.job'),
+].join('\n');
 
 // Writes the job even when its state holds: that is what tells of a step's change.
 function stepTrigger(name: string, event: string, job: string): string {
@@ -41,8 +48,9 @@ CREATE TABLE job_steps (
   PRIMARY KEY (job, id)
 );
 CREATE INDEX job_steps_agent ON job_steps(agent_id);
-${agentOrRunTrigger('agents_job_state', 'UPDATE OF status, job ON agents', 'OLD.job, NEW.job')}
-${agentOrRunTrigger('agents_job_state_insert', 'INSERT ON agents', 'NEW.job')}
+DROP TRIGGER agents_job_state;
+DROP TRIGGER agents_job_state_insert;
+${V51_AGENT_JOB_TRIGGERS}
 ${agentOrRunTrigger('workflow_runs_job_state', 'UPDATE OF status, job ON workflow_runs', 'OLD.job, NEW.job')}
 ${agentOrRunTrigger('workflow_runs_job_state_insert', 'INSERT ON workflow_runs', 'NEW.job')}
 ${stepTrigger('job_steps_job_insert', 'INSERT', 'NEW.job')}

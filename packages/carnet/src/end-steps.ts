@@ -29,7 +29,9 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 };
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
-  Partial<Pick<Agent, 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>>;
+  Partial<
+    Pick<Agent, 'role' | 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>
+  >;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>;
 
 /** How far the agent's changes go; snapshots older than deliver read as apply on main. */
@@ -57,12 +59,14 @@ function isFixed(kindDef: KindDefinition): kindDef is KindDefinition & { produce
 
 /** What the agent hands in: its kind's fixed list, else what it declared at agent_done. */
 export function deliverablesOf(agent: EndAgent): readonly Deliverable[] {
+  if (agent.role === 'orchestrator') return [];
   const kindDef = kindDefOf(agent);
   return isFixed(kindDef) ? kindDef.produces : (agent.produced ?? []);
 }
 
 /** The supervisor's gestures, from the kind or from the declared deliverable. */
 export function gesturesOf(agent: EndAgent): readonly SupervisorGesture[] {
+  if (agent.role === 'orchestrator') return [];
   const produced = deliverablesOf(agent);
   const gestures =
     kindDefOf(agent).supervisor ??
@@ -82,6 +86,7 @@ export function onlyCloses(agent: EndAgent): boolean {
 
 /** Its changes do not follow the answers: it changed, and one is not what was recommended. */
 export function outdatedByAnswers(agent: EndAgent): boolean {
+  if (agent.role === 'orchestrator') return false;
   const kindDef = kindDefOf(agent);
   return (
     agent.answered === true &&
@@ -145,6 +150,7 @@ export function gestureWord(agent: EndAgent & Pick<Agent, 'isolatedSpace'>): str
 }
 
 export function mayProduce(agent: EndAgent, deliverable: Deliverable): boolean {
+  if (agent.role === 'orchestrator') return false;
   const { produces } = kindDefOf(agent);
   if (Array.isArray(produces)) return produces.includes(deliverable);
   return produces.declared === 'all' || produces.declared.includes(deliverable);
@@ -160,6 +166,13 @@ export function checkProduced(
   produced: readonly Deliverable[] | undefined,
   items: { questions: boolean; findings: boolean },
 ): Deliverable[] | undefined {
+  if (agent.role === 'orchestrator') {
+    if (!produced?.length && !items.findings) return undefined;
+    throw new RucherError(
+      'INVALID_DELIVERABLE',
+      `${agent.name} leads a job: it hands in no deliverable`,
+    );
+  }
   const kindDef = kindDefOf(agent);
   const fixed = isFixed(kindDef);
   const fallback = items.findings ? (['findings'] as const) : (['report'] as const);
@@ -233,6 +246,7 @@ function compatibleThen(
 
 /** The kind's then, or what fits the declared deliverable. */
 export function thenOf(agent: EndAgent, kinds: KindCatalog): string[] {
+  if (agent.role === 'orchestrator') return [];
   const kindDef = kindDefOf(agent);
   return kindDef.then ?? compatibleThen(kindDef.name, deliverablesOf(agent), kinds);
 }

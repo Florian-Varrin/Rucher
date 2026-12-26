@@ -7,6 +7,7 @@ import {
   PresetSnapshotSchema,
   RucherError,
   type AgentStopKind,
+  type Handover,
 } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -53,6 +54,11 @@ import {
   resolveAttachments,
   addAttachments,
   sweepOverdue,
+  passUp,
+  listPassedUp,
+  handJobToOrchestrator,
+  startOrchestrator,
+  type StartOrchestratorInput,
 } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
@@ -512,7 +518,17 @@ export class Carnet {
     return requireWorkspace(this.workspace);
   }
 
+  readonly passedUp = {
+    mark: (session: string, item: string, mark: Parameters<typeof passUp>[3]) =>
+      this.write(() => passUp(this.ctx, session, item, mark)),
+    list: (session: string) => listPassedUp(this.ctx, session),
+  };
+
   readonly jobs = {
+    handToOrchestrator: (session: string, id: number, handover?: Handover) =>
+      this.write(() => handJobToOrchestrator(this.ctx, session, id, handover)),
+    startOrchestrator: (session: string, input: StartOrchestratorInput) =>
+      this.write(() => startOrchestrator(this.ctx, session, input)),
     open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
     // Open proposals that named it by its old title follow, or their launch would open a second job.

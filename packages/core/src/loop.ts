@@ -1,5 +1,5 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, mayProduce, type StepChain } from '@rucher/carnet';
+import { type Agent, kindWord, mayProduce, type StepChain } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
@@ -102,7 +102,7 @@ export function sendBackRound(
   const round = openRound(carnet, session, looper, step);
   const message = loopBackMessage({
     looper: name,
-    kind: looper.kind,
+    kind: kindWord(looper),
     round: round.used,
     rounds: round.rounds,
     ...payloadOf(carnet, session, looper),
@@ -128,7 +128,7 @@ export function resumeRun(carnet: Carnet, step: RunStep): void {
 /** What a looper is told once the agent it sent work back to handed in again. */
 export function loopAgain(carnet: Carnet, looper: Agent, step: RunStep): string {
   return loopAgainMessage({
-    kind: looper.kind,
+    kind: kindWord(looper),
     target: looper.target,
     round: step.run.reviewRounds,
     findings: mayProduce(looper, 'findings'),

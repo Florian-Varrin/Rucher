@@ -299,6 +299,7 @@ const LOW_LEVEL = new Set([
   'message-queue.ts',
   'move.ts',
   'notes.ts',
+  'passed-up.ts',
   'plan-versions.ts',
   'purge.ts',
   'questions.ts',

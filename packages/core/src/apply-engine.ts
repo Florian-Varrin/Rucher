@@ -8,7 +8,7 @@ import type {
   ApplyFlag,
   ApplyRepo,
 } from '@rucher/protocol';
-import { type Agent, deliverOf, type ProviderData, skipsApply } from '@rucher/carnet';
+import { type Agent, deliverOf, type ProviderData, skipsApply, kindWord } from '@rucher/carnet';
 import type { AgentEffect } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
 import { resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
@@ -411,7 +411,7 @@ export class ApplyEngine {
     const name = resolverName(agent.name);
     const created = create(carnet, session, {
       name,
-      kind: agent.kind,
+      kind: kindWord(agent),
       cold: true,
       isolated: agent.isolatedSpace!,
       mission: resolveMission({

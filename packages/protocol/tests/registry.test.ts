@@ -5,6 +5,9 @@ import { expect, test } from 'vite-plus/test';
 import {
   ChatMessageSchema,
   JobLineSchema,
+  JobStartParamsSchema,
+  JobStartResultSchema,
+  readSteps,
   EVENTS,
   isEventName,
   isMethodName,
@@ -128,6 +131,16 @@ test('every fixture exchange is valid against its method schemas', () => {
     expect(entry.params.safeParse(request.params).success, file).toBe(true);
     expect(entry.result.safeParse(fixture.response.result).success, file).toBe(true);
   }
+});
+
+test('the job_start fixtures match their contract, with steps in the plan format', () => {
+  const { params, opened, refused } = JSON.parse(
+    readFileSync(join(root, 'fixtures', 'tools', 'job_start.json'), 'utf8'),
+  );
+  expect(JobStartParamsSchema.parse(params)).toEqual(params);
+  expect(readSteps(params.steps).problems).toEqual([]);
+  expect(JobStartResultSchema.parse(opened)).toEqual(opened);
+  expect(JobStartResultSchema.parse(refused)).toEqual(refused);
 });
 
 test('the NDJSON fixture parses line by line, final results match their schema', () => {

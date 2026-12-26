@@ -198,6 +198,7 @@ export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run
 export { CountSchema, DurationSchema } from './budget.ts';
 export * from './level.ts';
 export * from './step.ts';
+export * from './orchestrator.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';

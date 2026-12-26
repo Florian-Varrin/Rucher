@@ -19,6 +19,7 @@ import {
   type Question,
   recommendedRoute,
   outdatedByAnswers,
+  kindWord,
 } from '@rucher/carnet';
 import { EMOJI } from '../status/symbols.ts';
 import { formatFinding, underDiscussionText } from './items.ts';
@@ -102,11 +103,12 @@ const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${k
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
 export function forkStartContext(
-  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'>,
+  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'> & Partial<Pick<Agent, 'role'>>,
 ): string | undefined {
+  if (agent.role === 'orchestrator') return undefined;
   const contract = kindDefOf(agent).contract;
   if (!contract) return undefined;
-  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n${ENVIRONMENT_RULE}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+  return `You are agent \`${agent.name}\`, ${article(kindWord(agent))} agent. Your contract:\n\n${contract}\n\n${ENVIRONMENT_RULE}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
 }
 
 /** The Agent call that launches a started agent, in the mode it started in. */
@@ -473,14 +475,14 @@ export function promoteResultText(result: PromoteTextInput): string {
     lines.push(
       result.replaced
         ? `The server starts it cold, with its mission and ${result.replaced}'s report`
-        : `The server tells it it is now ${article(agent.kind)} agent`,
+        : `The server tells it it is now ${article(kindWord(agent))} agent`,
     );
     return lines.join('\n');
   }
   lines.push(
     result.replaced
       ? launchText(agent)
-      : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
+      : `message: You are now ${article(kindWord(agent))} agent: read your contract with agent_brief.`,
   );
   return lines.join('\n');
 }

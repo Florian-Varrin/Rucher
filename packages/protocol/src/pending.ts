@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { ResolvedDeliverSchema } from './kinds.ts';
+import { JobLeadSchema, PassedUpSchema } from './orchestrator.ts';
 import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
@@ -78,6 +79,8 @@ export const PendingItemSchema = z.object({
       z.object({ type: z.literal('raw'), text: z.string() }),
     ])
     .nullable(),
+  // Set once it was passed up to the human.
+  passedUp: PassedUpSchema.optional(),
   at: z.string(),
 });
 export type PendingItem = z.infer<typeof PendingItemSchema>;
@@ -113,7 +116,10 @@ export type ReplyLine = z.infer<typeof ReplyLineSchema>;
 export const JobViewSchema = z.object({
   id: jobId,
   title: z.string(),
+  // Always `session`, the only value protocol 7 reads: `lead` says who leads the job.
   owner: z.literal('session'),
+  // Absent: the session.
+  lead: JobLeadSchema.optional(),
   state: z.enum(['open', 'closed']),
   // Its open agents, by name.
   agents: z.array(z.string()),

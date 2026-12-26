@@ -1,7 +1,7 @@
 import { kindDefOf, PresetSnapshotSchema, RucherError } from '@rucher/protocol';
 import { exists, readStartBytes, stat } from '@rucher/system';
 import { basename, isAbsolute } from 'node:path';
-import type { Attachment } from '@rucher/carnet';
+import { type Attachment, kindWord } from '@rucher/carnet';
 import {
   type Agent,
   type AgentContext,
@@ -157,7 +157,7 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
   const agent = getAgent(ctx, session, target);
   if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'isolated')) return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
-  const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
+  const lines = [`target ${target} (${kindWord(agent)}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
   // A plan kept in versions is read from them: its report may be behind.
   const versioned = latestPlan(ctx, agent.id) !== undefined;
@@ -430,7 +430,7 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
   return {
     agentId: agent.id,
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     context: agent.context,
     task: agent.task,
     ...goalOf(ctx, agent, task),
@@ -497,6 +497,7 @@ function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
 function contractOf(
   agent: Agent,
 ): Pick<Brief, 'contract' | 'replacesDefinition' | 'replacesEarlier'> {
+  if (agent.role === 'orchestrator') return {};
   const kindDef = kindDefOf(agent);
   if (agent.context !== 'cold') return { contract: kindDef.contract || undefined };
   // A resumed conversation keeps the system prompt it was started with.

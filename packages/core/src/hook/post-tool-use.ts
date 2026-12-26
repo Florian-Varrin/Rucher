@@ -1,4 +1,4 @@
-import { type Agent, agentAccess } from '@rucher/carnet';
+import { type Agent, agentAccess, kindWord } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { copyRefusal } from '../data-home.ts';
 import {
@@ -58,7 +58,7 @@ export function subagentVerdict(
       carnet.agents.recordRun(agent.id, { effort: payload.effort });
     } catch {}
   }
-  const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
+  const kind = agent ? kindWord(agent) : kindOfAgentType(payload.agent_type);
   // A hook error opens the guard, so an unreadable snapshot closes writes instead of throwing.
   let access;
   try {
