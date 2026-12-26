@@ -31,6 +31,9 @@ export class FakeRunner implements Runner {
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
   died: Error | undefined;
+  // Set while its process starts: a message is queued and reported at work, as the Claude adapter
+  // does, and nothing else is said until boot().
+  booting: RunnerInput[] | undefined;
   // As the Claude adapter tells it: an error, then a failed turn.
   deathReported = false;
   private readonly output = new AsyncQueue<RunnerEvent>();
@@ -91,6 +94,11 @@ export class FakeRunner implements Runner {
 
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
+    if (this.booting) {
+      this.booting.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
     if (this.holding && input.id !== undefined) {
       this.unread.push(input);
       return;
@@ -100,6 +108,19 @@ export class FakeRunner implements Runner {
 
   // A first message opens a turn that reports nothing yet, its `activity` event included.
   mute = false;
+
+  // The process answers, or dies with `failure`.
+  async boot(failure?: string): Promise<void> {
+    const queued = this.booting ?? [];
+    this.booting = undefined;
+    if (failure === undefined) {
+      for (const input of queued) await this.take(input);
+      return;
+    }
+    this.output.push({ type: 'error', message: failure });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+    this.output.close();
+  }
 
   private async take(input: RunnerInput): Promise<void> {
     if (this.mute && input.id === undefined) return;
@@ -310,6 +331,8 @@ type FakeHarness = Harness & {
   streamError?: Error | undefined;
   deathReported?: boolean;
   mute?: boolean;
+  // Each new agent runner waits for boot().
+  slowBoot?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
@@ -323,6 +346,7 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
+    if (harness.slowBoot && opts.agent) runner.booting = [];
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
     runner.mute = harness.mute ?? false;

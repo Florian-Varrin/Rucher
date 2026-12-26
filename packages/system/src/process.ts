@@ -41,7 +41,7 @@ export function processStart(
 const CLOCK_STEP_SECONDS = 60;
 
 // Setting the clock moves Linux's boot time, and so the stamp of a process that still runs.
-function sameStart(one: string, other: string): boolean {
+export function sameStart(one: string, other: string): boolean {
   if (one === other) return true;
   const [a, b] = [one, other].map((stamp) => /^(\d+)\+(\d+)$/.exec(stamp));
   if (!a || !b || a[2] !== b[2]) return false;

@@ -22,6 +22,7 @@ import {
   isolatedAgents,
   agentRecordedUnder,
   listAgents,
+  listAgentsAtWork,
   type ListAgentsOptions,
   checkPromotion,
   moveSandbox,
@@ -991,6 +992,7 @@ export class Carnet {
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
+    atWork: () => listAgentsAtWork(this.ctx),
     isolated: () => isolatedAgents(this.ctx),
     recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>

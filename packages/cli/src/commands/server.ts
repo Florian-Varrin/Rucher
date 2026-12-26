@@ -145,7 +145,8 @@ export async function serverRun(io: Io): Promise<number> {
     await serverPackage()
   ).runServer({ env: io.env, version: packageJson.version });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => void server.stop());
+    // Ctrl+C is the user's own stop; a shutting down machine sends SIGTERM.
+    process.once(signal, () => void server.stop({ signal: signal === 'SIGTERM' }));
   }
   await server.stopped;
   return 0;

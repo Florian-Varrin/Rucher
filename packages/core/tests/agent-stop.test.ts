@@ -113,6 +113,15 @@ test('a subagent that runs again is no longer down', () => {
   expect(current().stopped).toBeNull();
 });
 
+test('a stopped subagent seen again has its last write moved to now', () => {
+  const { carnet, agent, current } = setup();
+  carnet.agents.pairSubagent(SESSION, 'id-cart', ['cart']);
+  carnet.db.prepare("UPDATE agents SET updated_at = '2020-01-01' WHERE id = ?").run(agent.id);
+  carnet.agents.markStopped(agent.id, STOP);
+  carnet.agents.confirmSubagent(SESSION, 'id-cart', ['cart']);
+  expect(current().updatedAt > '2020-01-01').toBe(true);
+});
+
 test('a down agent has no entry waiting on the user', () => {
   const { carnet, agent, session } = setup();
   carnet.questions.add(SESSION, 'cart', [{ text: 'Keep it?', recommendation: 'Yes' }]);

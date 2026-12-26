@@ -55,6 +55,13 @@ export {
   worktreesDirectory,
 } from './paths.ts';
 export {
+  type AliveMark,
+  machineBootId,
+  machineBootTime,
+  readAliveMark,
+  writeAliveMark,
+} from './alive-file.ts';
+export {
   availableFromVmStat,
   type MemoryReading,
   readSensors,
@@ -71,7 +78,7 @@ export {
 } from './machine-monitor.ts';
 export { parsePs, PROCESS_MARK } from './process-table.ts';
 export type { ProcessRef, TreeUsage } from './process-usage.ts';
-export { processAlive, processMatches, processParent, processStart } from './process.ts';
+export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
 export {
   git,
   runAsync,

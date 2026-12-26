@@ -5,6 +5,7 @@ import {
   type AgentContext,
   type AgentRow,
   getAgentById,
+  getSession,
   publishPending,
   toAgent,
 } from '@rucher/carnet';
@@ -246,8 +247,15 @@ function setNote(ctx: Ctx, id: number, note: string | null): void {
     .run(note, nowIso(ctx), id);
 }
 
+function writtenBeforeHolder(ctx: Ctx, agent: Agent): boolean {
+  const holder = getSession(ctx, agent.session)?.attachedTo;
+  return holder?.kind === 'interactive' && Date.parse(agent.updatedAt) < Date.parse(holder.at);
+}
+
 function resumed(ctx: Ctx, agent: Agent): Agent {
   if (agent.stopped) clearAgentStop(ctx, agent.id);
+  // Moves the date of its last write: an older one reads as left by an earlier process.
+  if (agent.stopped || writtenBeforeHolder(ctx, agent)) setNote(ctx, agent.id, agent.note);
   const running = { ...agent, stopped: null };
   if (running.status !== 'running' || running.note !== STOPPED_NOTE) return running;
   setNote(ctx, agent.id, null);

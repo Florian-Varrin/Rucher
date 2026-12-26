@@ -1212,6 +1212,17 @@ export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions
   return rows.map(toAgent);
 }
 
+/** In every workspace: the agents marked at work, stopped or not. */
+export function listAgentsAtWork(ctx: Ctx): Agent[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT ${AGENT_COLUMNS} FROM agents WHERE status = 'running' AND pending_status IS NULL
+       ORDER BY started_at ASC, id ASC`,
+    )
+    .all() as unknown as AgentRow[];
+  return rows.map(toAgent);
+}
+
 export interface IsolatedAgent {
   session: string;
   name: string;

@@ -97,7 +97,12 @@ import {
 import { socketTransport } from '@rucher/protocol/node';
 import {
   createMachineMonitor,
+  machineBootId,
+  machineBootTime,
   type MachineMonitor,
+  MACHINE_INTERVAL_MS,
+  readAliveMark,
+  writeAliveMark,
   serverLogPath,
   serverSocketPath,
   takeServerLock,
@@ -109,7 +114,8 @@ import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
 import { jobLines, RECEIVED_LINES } from './job-lines.ts';
 import { Relay } from './relay.ts';
-import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
+import { stopRunningAgents } from './agent-runners.ts';
+import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
@@ -133,6 +139,8 @@ export interface ServerOptions {
   harnessStatus?: HarnessStatus;
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
+  // How often the server notes it is alive and looks for agents that stopped.
+  aliveMs?: number;
 }
 
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
@@ -158,7 +166,8 @@ export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 export interface RunningServer {
   socketPath: string;
   mcpUrl: string;
-  stop(): Promise<void>;
+  // signal: a termination signal asked for it, not a client.
+  stop(options?: { signal?: boolean }): Promise<void>;
   readonly machine: MachineMonitor;
   // Resolves once the server has stopped, by a client or when idle.
   readonly stopped: Promise<void>;
@@ -251,6 +260,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let relay: Relay;
   let harness: Harness;
   let applies: ApplyEngine | undefined;
+  const boot = { boot: machineBootTime(), bootId: machineBootId() };
+  const causes = stopCauses(readAliveMark(env), boot);
+  // Set once a termination signal asked for the stop.
+  let signalled = false;
+
+  function noteAlive(clean = false): void {
+    const hottest = machine
+      .reading()
+      ?.sensors.toSorted((a, b) => a.critical - a.temperature - (b.critical - b.temperature))[0];
+    try {
+      writeAliveMark(env, {
+        ...boot,
+        at: Date.now(),
+        clean,
+        ...(signalled ? { signal: true } : {}),
+        ...(hottest ? { hottest } : {}),
+      });
+    } catch (error) {
+      log.write(`sign of life not written: ${(error as Error).message}`);
+    }
+  }
 
   // The list each session's clients were last told, to send it only when it differs.
   const told = new Map<string, string>();
@@ -531,6 +561,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     return decideResultData(carnet, result, fixes);
   }
+
+  const resumeAgents = agentResumer({
+    store: () => store!,
+    resolve: (reference) => runners.resolve(reference),
+    resume: (agent, cut, refusal) => runners.resumeAgent(agent, cut, refusal),
+  });
 
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
@@ -998,6 +1034,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
+    'agent.resume': async (params: MethodParams<'agent.resume'>) => {
+      const result = await resumeAgents(params);
+      for (const session of new Set(result.agents.map((entry) => entry.session))) {
+        const started = result.agents.filter((entry) => entry.session === session && entry.started);
+        if (started.length === 0) continue;
+        const { carnet } = runners.resolve(session);
+        for (const { agent } of started) gestureLine(carnet, session, agent, 'Resume');
+      }
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return result;
+    },
     'agent.later': (params: { session: string; agent: string; after?: string }, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.later(session.id, params.agent, params.after);
@@ -1385,11 +1432,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log.write(`session ${id} released`);
       // Their runners died with the previous server.
       try {
-        stopRunningAgents(store.forSession(id), id, STOPPED_BY_RESTART);
+        // A deferred fork still starts when its session is opened.
+        stopRunningAgents(carnetFor(store, id), id, causes.server, { keepDeferred: true });
       } catch (error) {
         log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
       }
     }
+    markStoppedAgents(store, causes, { startup: true, log: (line) => log.write(line) });
+    noteAlive();
     applies = new ApplyEngine(store, {
       env,
       log: (line) => log.write(line),
@@ -1468,6 +1518,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
   machine.start();
 
+  const alive = setInterval(() => {
+    noteAlive();
+    try {
+      // A running server saw every terminal it finds closed.
+      const found = markStoppedAgents(store!, causes, {
+        startup: false,
+        log: (line) => log.write(line),
+      });
+      if (found) relay.poll((event, payload) => broadcast(event, payload, false));
+    } catch (error) {
+      log.write(`stopped agents not checked: ${(error as Error).message}`);
+    }
+  }, options.aliveMs ?? MACHINE_INTERVAL_MS);
+  alive.unref();
+
   const idleLimit = (options.idleMinutes ?? configuredIdleMinutes(env)) * 60_000;
   const idle = setInterval(
     () => {
@@ -1487,14 +1552,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     resolveStopped = resolve;
   });
 
-  function stop(): Promise<void> {
+  function stop(options: { signal?: boolean } = {}): Promise<void> {
+    if (options.signal) {
+      signalled = true;
+      // At once: the machine may not leave the time to finish.
+      noteAlive();
+    }
     stopping ??= (async () => {
       clearInterval(poll);
       clearInterval(presetPoll);
       clearInterval(idle);
+      clearInterval(alive);
       machine.stop();
+      runners.shuttingDown();
       await applies?.stop();
       await runners.closeAll();
+      noteAlive(true);
       for (const connection of connections) connection.transport.close();
       await teardown();
       log.write('server stopped');

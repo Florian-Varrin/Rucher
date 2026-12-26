@@ -74,6 +74,7 @@ import {
   type ModelInfo,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
+import { TERMINAL_CLOSED_CAUSE } from './agent-stops.ts';
 import { harnessInfo } from './harness-info.ts';
 import {
   type CompactionState,
@@ -222,6 +223,7 @@ export class Runners {
   private readonly live = new Map<string, Live>();
   // Until the main has stopped too: an agent started meanwhile would outlive its session.
   private readonly closings = new Map<string, Promise<SessionSummary>>();
+  private stopping = false;
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
   private readonly outbox: Outbox;
@@ -270,7 +272,7 @@ export class Runners {
       main: (session) => this.mainState(session),
       closing: (session) => this.closings.has(session),
       openMain: (session) => {
-        if (session.mode !== 'server') return;
+        if (this.stopping || session.mode !== 'server') return;
         // Work given to an agent is work of the session, held or not.
         if (this.live.has(session.id)) {
           this.resolve(session.id).carnet.sessions.clearChosenAge(session.id);
@@ -406,6 +408,20 @@ export class Runners {
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };
+
+  resumeAgent(
+    agent: number,
+    cut: () => string,
+    refusal?: () => string | undefined,
+  ): Promise<string | undefined> {
+    return this.agents.resume(agent, cut, refusal);
+  }
+
+  /** From now on nothing opens or starts for an agent. */
+  shuttingDown(): void {
+    this.stopping = true;
+    this.agents.shuttingDown();
+  }
 
   agentToolDone(agent: number): string | undefined {
     return this.agents.toolDone(agent);
@@ -685,7 +701,9 @@ export class Runners {
         harness: this.options.harness.id,
         env: this.options.env,
       });
-      return this.start(carnet, start, false);
+      const summary = this.start(carnet, start, false);
+      this.leftByTerminal(carnet, session.id);
+      return summary;
     } catch (error) {
       // The move is for good only once the server runs it: the terminal keeps it otherwise.
       try {
@@ -698,6 +716,15 @@ export class Runners {
       this.options.changed();
       throw error;
     }
+  }
+
+  // Agents of a terminal session ran in its process, which is gone once the server takes it over.
+  private leftByTerminal(carnet: Carnet, session: string): void {
+    for (const agent of carnet.agents.list(session)) {
+      if (agent.status !== 'running' || agent.deferred || this.agents.runs(agent.id)) continue;
+      carnet.agents.markStopped(agent.id, { kind: 'down', cause: TERMINAL_CLOSED_CAUSE });
+    }
+    this.options.changed();
   }
 
   // created: the row was made for this start, so a failure leaves nothing behind.
@@ -1795,6 +1822,7 @@ export class Runners {
   }
 
   async closeAll(): Promise<void> {
+    this.shuttingDown();
     for (const id of this.ids()) await this.close(id);
     await this.agents.closeAll();
   }

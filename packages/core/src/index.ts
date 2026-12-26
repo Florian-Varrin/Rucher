@@ -420,6 +420,7 @@ export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
+export * from './resume-all.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';
@@ -467,6 +468,7 @@ export {
 } from './definition-files.ts';
 export {
   COPY_MARKER,
+  beforeCopy,
   copyRefusal,
   dataHome,
   type DataHome,

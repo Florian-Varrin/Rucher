@@ -70,6 +70,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     pollMs: 20,
     idleMinutes: 0,
     closeTimeoutMs: 1_000,
+    aliveMs: 30,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     // In memory: a line logged as a client leaves must not land in a removed folder.
     log: { path: join(root, 'server.log'), write: () => undefined },
@@ -578,9 +579,9 @@ test('a harness that fails keeps the write and notes why; a closed session stops
   expect(runner.closed).toBe(true);
   const reopened = openCarnetStore({ env });
   try {
-    expect(reopened.forSession(session.id).agents.require(session.id, 'look').note).toBe(
-      'stopped: session closed',
-    );
+    expect(
+      reopened.forSession(session.id).agents.require(session.id, 'look').stopped,
+    ).toMatchObject({ kind: 'down', cause: 'session closed' });
   } finally {
     reopened.close();
   }
@@ -617,7 +618,7 @@ test('a deferred fork kept across a restart starts when its session is resumed',
     expect(held.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
       status: 'running',
       deferred: true,
-      note: 'stopped: server restarted',
+      stopped: { kind: 'down', cause: 'server restarted' },
     });
   } finally {
     held.close();
@@ -668,7 +669,7 @@ test('an explicit effort is kept when the agent resumes after a restart', async 
   expect(runnerOf(harness, agent.id)?.opts.effort).toBe('high');
 });
 
-test('agents a dead server left running wait with a note until Modify resumes them', async () => {
+test('agents a dead server left running are marked down until a gesture resumes them', async () => {
   const { root, env } = home();
   const store = openCarnetStore({ env });
   const carnet = store.workspace('shop');
@@ -692,7 +693,7 @@ test('agents a dead server left running wait with a note until Modify resumes th
   try {
     expect(reopened.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
       status: 'running',
-      note: 'stopped: server restarted',
+      stopped: { kind: 'down', cause: 'server restarted' },
     });
   } finally {
     reopened.close();
@@ -704,7 +705,7 @@ test('agents a dead server left running wait with a note until Modify resumes th
   cleanups.unshift(() => client.close());
   await client.request('session.resume', { session: session.id });
   const { sessions } = await client.request('session.list', { workspace: 'shop' });
-  expect(sessions[0]!.can.doneBlocked).toBe('1 agent has not finished');
+  expect(sessions[0]!.can).toMatchObject({ done: true });
 });
 
 test("a fork launched with no effort runs at the main's, which survives the main's resume", async () => {

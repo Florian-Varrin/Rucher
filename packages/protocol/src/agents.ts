@@ -371,6 +371,36 @@ export const AgentCloseResultSchema = z.object({
   sandboxRemoved: z.boolean(),
 });
 
+// Continues agents that nothing runs: the named ones of a session, or else all those down that can
+// come back and were not stopped on purpose, of one session or of every one.
+export const AgentResumeParamsSchema = z
+  .object({
+    session: session.optional(),
+    agents: z.array(agent).min(1).optional(),
+    // Starts nothing: says what resuming all would take.
+    preview: z.boolean().optional(),
+  })
+  .refine((params) => params.agents === undefined || params.session !== undefined, {
+    message: 'agents are named within a session',
+  })
+  .refine((params) => !params.preview || params.agents === undefined, {
+    message: 'a preview is of resuming all',
+  });
+export const AgentResumeResultSchema = z.object({
+  agents: z.array(
+    z.object({
+      session: z.string(),
+      agent: z.string(),
+      started: z.boolean(),
+      // Why it did not start.
+      reason: z.string().optional(),
+    }),
+  ),
+  // Resuming all: the other agents down, counted by why they are left out.
+  leftOut: z.array(z.object({ reason: z.string(), count: z.number().int().positive() })).optional(),
+});
+export type AgentResumeData = z.infer<typeof AgentResumeResultSchema>['agents'][number];
+
 // Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed.
 export const AgentLaterParamsSchema = z.object({
   session,

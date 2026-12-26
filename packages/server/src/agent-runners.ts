@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type Agent,
   agentFence,
+  ARCHIVED_REASON,
   type Carnet,
   type CarnetStore,
   type AgentLiveResources,
@@ -13,6 +14,8 @@ import {
   failedContext,
   prepareAgentStart,
   refuseOutsideCopy,
+  SESSION_CLOSED_CAUSE,
+  SESSION_CLOSED_REASON,
   type Session,
   sessionFiles,
   type TranscriptUsage,
@@ -33,7 +36,7 @@ import {
   type RunnerInput,
   type StartOpts,
 } from '@rucher/protocol';
-import { removeEmptyFolder } from '@rucher/system';
+import { exists, removeEmptyFolder } from '@rucher/system';
 import {
   type CompactionState,
   type Emit,
@@ -51,8 +54,27 @@ import { imageCount, type Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
-export const STOPPED_BY_RESTART = 'stopped: server restarted';
-const STOPPED_BY_CLOSE = 'stopped: session closed';
+const STOPPED_BY_SHUTDOWN = 'server stopped';
+const PROCESS_DIED = 'its process died';
+const DEFERRED_REASON = "it starts when the main's turn ends";
+export const ALREADY_RUNNING = 'already running';
+const STOPPING_REASON = 'the server is stopping';
+// Until the machine's room decides.
+const STARTS_AT_ONCE = 2;
+// Past this, a runner that says nothing no longer holds its slot.
+const BOOT_WAIT_MS = 60_000;
+// What only its process sends: an adapter reports it at work as soon as a message is queued.
+const BOOT_SIGNS: ReadonlySet<RunnerEvent['type']> = new Set([
+  'delivered',
+  'delta',
+  'reasoning',
+  'message',
+  'tool',
+  'permission',
+  'progress',
+  'usage',
+  'turn-end',
+]);
 const NOTE_LIMIT = 60;
 const GAUGE_READ_MS = 30_000;
 
@@ -93,6 +115,8 @@ interface AgentLive extends CompactionState, ProgressState {
   // Since the last message it was sent.
   toldFailure?: boolean;
   toldBlock?: boolean;
+  // Settles once its process showed a sign of life, or the runner is gone.
+  booted: { promise: Promise<void>; resolve: () => void };
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
 }
@@ -150,6 +174,37 @@ function addUsage(
   };
 }
 
+function settleable(): AgentLive['booted'] {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+function limiter(size: number) {
+  let free = size;
+  const waiting: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (free > 0) free--;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}
+
+async function booting(live: AgentLive): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    live.booted.promise,
+    new Promise<void>((resolve) => (timer = setTimeout(resolve, BOOT_WAIT_MS))),
+  ]);
+  clearTimeout(timer);
+}
+
 function shortNote(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > NOTE_LIMIT ? `${line.slice(0, NOTE_LIMIT - 1)}…` : line;
@@ -157,18 +212,28 @@ function shortNote(text: string): string {
 
 /**
  * Agents a runner no longer runs wait for a gesture to resume them: a pending end is published,
- * else the note says why they stopped.
+ * else they are marked down. A close on purpose replaces the cause of those already down.
  */
-export function stopRunningAgents(carnet: Carnet, session: string, note: string): Agent[] {
+export function stopRunningAgents(
+  carnet: Carnet,
+  session: string,
+  cause: string,
+  { keepDeferred = false }: { keepDeferred?: boolean } = {},
+): Agent[] {
   const ended: Agent[] = [];
   for (const agent of carnet.agents.list(session)) {
     if (agent.pendingStatus) {
       const after = carnet.agents.turnEnded(agent.id);
       if (after) ended.push(after);
     } else if (agent.status !== 'running') continue;
-    else carnet.agents.moveStatus(agent.id, 'running', note);
-    // A restart keeps deferred: the next resume starts the fork, since the main is idle.
-    if (agent.deferred && note !== STOPPED_BY_RESTART) carnet.agents.setDeferred(agent.id, false);
+    else {
+      const { stopped } = agent;
+      if (cause === SESSION_CLOSED_CAUSE && stopped?.kind === 'down' && stopped.cause !== cause) {
+        carnet.agents.clearStop(agent.id);
+      }
+      carnet.agents.markStopped(agent.id, { kind: 'down', cause });
+    }
+    if (agent.deferred && !keepDeferred) carnet.agents.setDeferred(agent.id, false);
   }
   return ended;
 }
@@ -186,9 +251,15 @@ export class AgentRunners {
   private readonly delivering = new Set<number>();
   private readonly starting = new Map<number, Promise<void>>();
   private readonly closingSessions = new Map<string, Promise<void>>();
+  // How often each was closed: what waited through a close must not reopen it.
+  private readonly closes = new Map<string, number>();
   // Outlives the runner; null when the transcript had none.
   private readonly lastTokens = new Map<number, number | null>();
   private readonly lastEffort = new Map<number, string>();
+  private stopCause = SESSION_CLOSED_CAUSE;
+  private stopping = false;
+  // Shared by every resume, so agents come back a few at a time.
+  private readonly slots = limiter(STARTS_AT_ONCE);
 
   constructor(private readonly options: AgentRunnersOptions) {}
 
@@ -361,7 +432,9 @@ export class AgentRunners {
       try {
         const { carnet, agent } = this.locate(id);
         if (agent.status === 'running') {
-          carnet.agents.moveStatus(id, 'running', shortNote(`${failure}: ${message}`));
+          const note = shortNote(`${failure}: ${message}`);
+          carnet.agents.moveStatus(id, 'running', note);
+          this.markDown(carnet, id, note);
           this.options.changed();
           this.failed(agent, `${failure}: ${message}`);
         }
@@ -369,6 +442,78 @@ export class AgentRunners {
         this.options.log(`agent ${id} note not set: ${(note as Error).message}`);
       }
     }
+  }
+
+  private markDown(carnet: Carnet, id: number, cause: string): void {
+    if (this.live.has(id) || this.deferred.has(id)) return;
+    carnet.agents.markStopped(id, { kind: 'down', cause });
+  }
+
+  /** Whether something runs it, or is about to. */
+  runs(id: number): boolean {
+    return (
+      this.live.has(id) || this.deferred.has(id) || this.delivering.has(id) || this.starting.has(id)
+    );
+  }
+
+  /**
+   * Continues an agent nothing runs, telling it `cut()`; returns why it did not start. `refusal` is
+   * asked once its turn to start comes.
+   */
+  async resume(
+    id: number,
+    cut: () => string,
+    refusal?: () => string | undefined,
+  ): Promise<string | undefined> {
+    const { session } = this.locate(id).agent;
+    const closes = this.closes.get(session);
+    return this.slots(async () => {
+      for (let live = this.live.get(id); live?.closing; live = this.live.get(id)) {
+        await live.closing;
+      }
+      if (this.stopping) return STOPPING_REASON;
+      if (this.closes.get(session) !== closes) return SESSION_CLOSED_REASON;
+      const refused = refusal?.();
+      if (refused !== undefined) return refused;
+      const { carnet, agent } = this.locate(id);
+      if (carnet.sessions.require(agent.session).archivedAt) return ARCHIVED_REASON;
+      if (agent.status === 'closed') return 'it is closed';
+      if (agent.status !== 'running' || agent.pendingStatus) return 'it is not stopped';
+      if (this.live.has(id)) return ALREADY_RUNNING;
+      if (this.deferred.has(id)) return DEFERRED_REASON;
+      return this.continue(carnet, agent, cut());
+    });
+  }
+
+  private async continue(carnet: Carnet, agent: Agent, cut: string): Promise<string | undefined> {
+    const { id } = agent;
+    try {
+      const { cwd } = agentFence(carnet, agent);
+      if (!exists(cwd)) throw new Error(`its folder is gone: ${cwd}`);
+      // Nothing is awaited before the runner is listed: a second call finds it running.
+      const sent = this.send(id, { id: randomUUID(), text: cut }, { silent: true });
+      const live = this.live.get(id);
+      await sent;
+      if (this.deferred.has(id)) return DEFERRED_REASON;
+      if (!live) return undefined;
+      await booting(live);
+      if (live.turned) return undefined;
+      if (live.failure) return live.failure;
+      if (this.live.get(id) === live) return undefined;
+      return carnet.agents.byId(id)?.stopped?.cause;
+    } catch (error) {
+      const { message } = error as Error;
+      this.options.log(`agent ${agent.name} did not resume: ${message}`);
+      this.markDown(carnet, id, shortNote(`did not resume: ${message}`));
+      this.options.changed();
+      return message;
+    }
+  }
+
+  /** The sessions closed from now on are closed by the server stopping. */
+  shuttingDown(): void {
+    this.stopping = true;
+    this.stopCause = STOPPED_BY_SHUTDOWN;
   }
 
   launch(id: number): Promise<void> {
@@ -408,12 +553,23 @@ export class AgentRunners {
   resumeDeferred(session: string): void {
     const carnet = this.options.store.forSession(session);
     for (const agent of carnet.agents.list(session)) {
-      if (agent.status === 'running' && agent.deferred) void this.launch(agent.id);
+      if (agent.status !== 'running' || !agent.deferred) continue;
+      void this.slots(async () => {
+        // The start that opened the session lists its runner first.
+        await Promise.resolve();
+        // A close of the session clears the flag.
+        const row = carnet.agents.byId(agent.id);
+        if (this.stopping || row?.status !== 'running' || !row.deferred) return;
+        await this.launch(agent.id);
+        const live = this.live.get(agent.id);
+        if (live) await booting(live);
+      });
     }
   }
 
   /** The main's turn ended, or its runner stopped: the forks waiting for it start. */
   mainIdle(session: string): void {
+    if (this.stopping) return;
     for (const [id, waiting] of this.deferred) {
       if (waiting.session !== session) continue;
       this.deferred.delete(id);
@@ -452,6 +608,7 @@ export class AgentRunners {
         `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
       );
     }
+    if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
     // Opening the main resumes its conversation.
     refuseOutsideCopy(copyRefusal(carnet, agent));
     this.options.openMain(main);
@@ -507,6 +664,7 @@ export class AgentRunners {
       goesOn: false,
       compactions: 0,
       how,
+      booted: settleable(),
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -543,7 +701,8 @@ export class AgentRunners {
         sent = true;
         live.unsent = false;
       }
-      if (sent) carnet.agents.clearStop(agent.id);
+      // A runner already gone has marked it again.
+      if (sent && this.live.get(agent.id) === live) carnet.agents.clearStop(agent.id);
     } catch (error) {
       if (!sent && this.live.get(agent.id) === live) await this.stop(agent.id);
       throw error;
@@ -963,6 +1122,7 @@ export class AgentRunners {
 
   /** Stops the session's agents; those still working wait for Modify to resume them. */
   closeSession(carnet: Carnet, session: string): Promise<void> {
+    this.closes.set(session, (this.closes.get(session) ?? 0) + 1);
     let closing = this.closingSessions.get(session);
     if (!closing) {
       closing = this.stopSession(carnet, session).finally(() =>
@@ -990,7 +1150,7 @@ export class AgentRunners {
     }
     const stopping = [...this.live.values()].filter((live) => live.session === session);
     await Promise.all(stopping.map((live) => this.stop(live.id)));
-    for (const agent of stopRunningAgents(carnet, session, STOPPED_BY_CLOSE)) this.done(agent);
+    for (const agent of stopRunningAgents(carnet, session, this.stopCause)) this.done(agent);
     this.options.changed();
   }
 
@@ -1046,6 +1206,7 @@ export class AgentRunners {
     this.status(live, null);
     // A start that never comes back must not keep its waiting messages.
     live.briefing?.settle();
+    live.booted.resolve();
     this.options.stopped(live.session, live.id);
   }
 
@@ -1114,6 +1275,7 @@ export class AgentRunners {
 
   // It stopped working without handing in.
   private failed(agent: Agent, cause: string): void {
+    if (this.stopping) return;
     if (this.options.closing(agent.session) || this.closingSessions.has(agent.session)) return;
     try {
       const carnet = this.options.store.forSession(agent.session);
@@ -1195,6 +1357,7 @@ export class AgentRunners {
     try {
       for await (const event of live.runner.events()) {
         if (live.closing) continue;
+        if (BOOT_SIGNS.has(event.type)) live.booted.resolve();
         // A turn that ends on a runner no longer listed is not the agent's turn.
         if (event.type === 'turn-end' && this.live.get(live.id) !== live) continue;
         if (event.type === 'usage') {
@@ -1288,9 +1451,14 @@ export class AgentRunners {
       if (before?.pendingStatus && after)
         this.done(after, !(after.status === 'blocked' && live.toldBlock));
       else {
-        if (after?.status === 'running' && !live.turned && live.failure) {
-          const failed = live.how === 'resume' ? 'did not resume' : 'did not start';
-          carnet.agents.moveStatus(live.id, 'running', shortNote(`${failed}: ${live.failure}`));
+        if (after?.status === 'running') {
+          let cause = PROCESS_DIED;
+          if (!live.turned && live.failure) {
+            const failed = live.how === 'resume' ? 'did not resume' : 'did not start';
+            cause = shortNote(`${failed}: ${live.failure}`);
+            carnet.agents.moveStatus(live.id, 'running', cause);
+          }
+          this.markDown(carnet, live.id, cause);
         }
         this.runnerFailed(live, after ?? before, 'its process stopped');
       }
