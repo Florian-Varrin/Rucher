@@ -567,13 +567,11 @@ test('what it read in a turn that never ended goes back to the session with the 
   const before = s.runnersOf(s.lead().name).length;
   const path = s.host.write('alpha', 'Done.\n');
   await s.say('hold on');
-  s.host.harness.holdAgents = false;
   await s.client().request('chat.send', {
     session: s.id,
     target: { to: 'agent', name: 'bravo' },
     text: `call agent_done ${JSON.stringify({ name: 'bravo', report_path: path })}`,
   });
-  s.host.harness.holdAgents = true;
   await expect.poll(() => s.runnersOf(s.lead().name).length, soon).toBeGreaterThan(before);
   s.host.harness.holdAgents = false;
   const runner = s.runnersOf(s.lead().name).at(-1)!;
