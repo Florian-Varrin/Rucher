@@ -82,6 +82,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
 - **A test that forgets its env once migrated the real Carnet database**: `openCarnetStore(env)` read as options without an env, and fell back to the user's home. `env` is now required, and under Vitest `openDatabase` only opens a file inside the run's folder (`CARNET_TEST_ROOT`, set by `temp-root.ts`). Vitest does not type-check: run `vp check` before a new test.
 - **Tests leak temporary folders unless they land under the run's root**: a day of runs exhausts the inodes of a tmpfs `/tmp`. Each package's `test.globalSetup` (`packages/system/tests/temp-root.ts`) points `TMPDIR`, `TMP` and `TEMP` at one `rt-*` folder and removes it after the last test file. Removing a server's folder earlier races it: a stopped server's sockets emit their close, which it logs, a loop turn after `stop()` resolves: wait for the clients' close, or give `startServer` an in-memory `log`. Vitest skips `afterAll` in a file whose tests are all skipped, so the cleanup lives in `globalSetup`, not a setup file. A run killed midway leaves its root. The root's name stays short: macOS caps Unix socket paths at 104 bytes. `vp run` does not pass `TMPDIR` to its tasks, so `TMPDIR=… pnpm run ready` does not move the tests' folders; `pnpm -r test` does.
+- **A new Carnet database costs about 250 ms in a test, a copied one about 5 ms**, since a new one runs every migration: shared test helpers copy a migrated empty one (`core/tests/migrated-database.ts`), and a helper of a test about migrations, new databases or copies does not (`testHome()`; measured 2026-12-26).
+- **A child Node importing `@rucher/core` from source spends about 1 s compiling, half with `NODE_COMPILE_CACHE`**. A child that is killed must call `flushCompileCache()` once its imports are done, or it writes no cache (`server/tests/apply-crash-child.ts`; measured 2026-12-26).
 - **Definitions and `workspace.json` are cached by file stamp** (`mtimeMs`, size, inode): a test that rewrites one with the same size within one clock tick bumps its mtime (`utimesSync`) or reads the old definition.
 - **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
 - **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
@@ -170,7 +172,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A copy of the git index used as `GIT_INDEX_FILE` must not be newer than the original**, or `git add -A` misses an edit made just before (`copyKeepingTime`).
 - **`git apply` is not atomic on a write error**, and run from a subfolder it silently skips files outside it: run it at the top level and check what it left.
 - **`add -A` skips what the index is told to skip** (assume-unchanged, skip-worktree): a snapshot clears those marks in its own index copy first.
-- **A test that kills its parent from a wrapped `git` must restore `PATH` before the test process runs git again** (`server/tests/apply-recovery.test.ts`).
+- **A test that kills its parent from a wrapped `git` must restore `PATH` before the test process runs git again** (`runKilled`, `server/tests/apply-recovery-fixture.ts`).
 
 ## Kinds
 

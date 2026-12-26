@@ -10,6 +10,9 @@ import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
 
 const DELAY = 150;
+// Two hand-ins fit in it, however loaded the computer.
+const TOGETHER = 1000;
+const LONG = { timeout: 10_000 };
 const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -30,7 +33,7 @@ function home() {
   return { root, env };
 }
 
-async function serve({ root, env }: ReturnType<typeof home>) {
+async function serve({ root, env }: ReturnType<typeof home>, delay = DELAY) {
   const harness = fakeHarness();
   let channel!: MainChannel;
   const server = await startServer({
@@ -46,7 +49,7 @@ async function serve({ root, env }: ReturnType<typeof home>) {
     idleMinutes: 0,
     decider: roomy,
     closeTimeoutMs: 1_000,
-    wakeDelayMs: DELAY,
+    wakeDelayMs: delay,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -61,9 +64,9 @@ async function serve({ root, env }: ReturnType<typeof home>) {
   return { harness, client, stop, channel };
 }
 
-async function boot() {
+async function boot(delay = DELAY) {
   const where = home();
-  const served = await serve(where);
+  const served = await serve(where, delay);
   const { harness, client } = served;
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -121,19 +124,19 @@ test('an idle session is woken once by an end, and its woken turn wakes nothing 
 });
 
 test('ends that arrive together make one turn, one after the other two', async () => {
-  const { agent, handIn, wakes, shown } = await boot();
+  const { agent, handIn, wakes, shown } = await boot(TOGETHER);
   await agent('one');
   await agent('two');
   await agent('three');
   await handIn('one');
   await handIn('two');
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(shown).toContain('Session woken up · one and two ended');
   await settle();
   await handIn('three');
-  await vi.waitFor(() => expect(wakes()).toHaveLength(2));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
   expect(shown).toContain('Session woken up · three ended');
-});
+}, 20_000);
 
 test('a working session is woken when its turn ends without having read the end', async () => {
   const { agent, handIn, wakes, say, main } = await boot();

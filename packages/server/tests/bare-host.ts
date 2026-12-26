@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace } from '@rucher/core';
 import { rucherPaths } from '@rucher/system';
+import { seedDatabase } from '../../core/tests/migrated-database.ts';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -29,6 +30,7 @@ export async function bootHost(global?: object, options: { wakeDelayMs?: number 
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   createWorkspace('shop', { repos: [repo], env });
+  seedDatabase(env);
   const kinds = join(rucherPaths(env).config, 'kinds');
   mkdirSync(kinds, { recursive: true });
   if (global) {

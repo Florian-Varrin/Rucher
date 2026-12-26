@@ -23,6 +23,7 @@ import {
   openCarnetStore,
   type ApplyEngineOptions,
 } from '../src/index.ts';
+import { seedDatabase } from './migrated-database.ts';
 
 export const SESSION = '5b1f9d0e-6c3a-4a57-9a1f-2f7d9b3c1e40';
 
@@ -151,11 +152,14 @@ export function makeFixture(
     // Kept for child processes: Carnet then only opens a file of the test run.
     VITEST: process.env.VITEST,
     CARNET_TEST_ROOT: process.env.CARNET_TEST_ROOT,
+    // Spares the child processes compiling Rucher again each time.
+    NODE_COMPILE_CACHE: join(tmpdir(), 'node-compile-cache'),
   };
   const repos = repoNames.map((name) => join(root, name));
   const fresh = !existsSync(repos[0]!);
   if (fresh) {
     for (const repo of repos) makeRepo(repo);
+    seedDatabase(env);
     createWorkspace('shop', { repos, env });
   }
   const store = openCarnetStore({ env });

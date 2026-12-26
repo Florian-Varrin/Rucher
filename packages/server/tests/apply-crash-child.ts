@@ -1,7 +1,10 @@
 // Run as its own process, so a wrapped git can kill it in the middle of a write.
+import { flushCompileCache } from 'node:module';
 import { ApplyEngine, openCarnetStore } from '@rucher/core';
 import type { ApplyChoice } from '@rucher/protocol';
 
+// The kill leaves no exit to write the cache at.
+flushCompileCache();
 const [id, ...rest] = process.argv.slice(2);
 const store = openCarnetStore({ env: process.env });
 const engine = new ApplyEngine(store, { env: process.env });
