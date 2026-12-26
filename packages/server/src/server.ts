@@ -1616,6 +1616,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.agent,
         params.version,
         runners.launchHost(session),
+        () => ({
+          items: runners.pending(carnet, session),
+          waitReason: (agent) => runners.waitReason(agent),
+          closed: !runners.isOpen(session.id),
+        }),
       );
     },
     'plan.save': (params: MethodParams<'plan.save'>, connection) =>

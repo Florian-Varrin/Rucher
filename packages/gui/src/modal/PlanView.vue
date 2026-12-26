@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Markdown from '../chat/Markdown.vue';
 import type { Desk } from '../desk/store.ts';
+import { treeOf } from '../tree/tree.ts';
 import TextEditor from '../ui/TextEditor.vue';
 import { vimStore } from '../ui/vim.ts';
 import { notesOf } from './graph.ts';
 import PlanGraph from './PlanGraph.vue';
 import { createPlanView } from './plan.ts';
-import { onChanged } from './read.ts';
 import { changed, type Modal } from './store.ts';
 
 const props = defineProps<{
@@ -18,6 +18,7 @@ const props = defineProps<{
   // The server runs the session: an edit would reach the agent.
   served: boolean;
 }>();
+const emit = defineEmits<{ agent: [name: string] }>();
 
 const view = createPlanView(props.desk, props.modal, props.session, props.agent);
 const state = view.state;
@@ -83,7 +84,28 @@ watch(
   () => void view.choose(current.value),
 );
 
-const stop = onChanged(props.desk, () => void view.load());
+// The snapshot alone, so a change is read once: its `seq` moves with every change entry, the rest
+// with what only events tell, an ask of a runner or the machine's room.
+const moving = computed(() => {
+  const found = treeOf(props.desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((item) => item.id === props.session);
+  return JSON.stringify([
+    props.desk.state.snapshot?.seq,
+    found?.pending.map((item) => [item.id, item.title]),
+    found?.view?.jobs.map((job) => job.steps),
+    found?.view?.agents.map((one) => [
+      one.name,
+      one.status,
+      one.state,
+      one.note,
+      one.waitingForRoom,
+    ]),
+  ]);
+});
+watch(moving, () => void view.load());
+const live = computed(() => steps.value.some((step) => step.live));
+const stale = computed(() => props.desk.state.connection !== 'open' && live.value);
 watch(
   () => props.desk.state.connection,
   (connection) => {
@@ -94,7 +116,6 @@ onMounted(() => {
   focus();
   void view.load();
 });
-onBeforeUnmount(stop);
 
 function keydown(event: KeyboardEvent): void {
   if (event.ctrlKey || event.metaKey) {
@@ -151,12 +172,21 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 
 <template>
   <div class="view" data-testid="plan-view">
-    <p v-if="state.saveError ?? state.error" class="error" role="alert" data-testid="plan-error">
-      {{ state.saveError ?? state.error }}
-    </p>
-    <p v-if="state.updated" class="notice" role="status" data-testid="plan-updated">
-      {{ state.updated }}
-    </p>
+    <!-- On a running job its room is kept, so that what it says moves nothing. -->
+    <div class="news" :class="{ kept: live && !edit }" data-testid="plan-news">
+      <p v-if="state.saveError ?? state.error" class="error" role="alert" data-testid="plan-error">
+        {{ state.saveError ?? state.error }}
+      </p>
+      <p v-if="state.updated" class="notice" role="status" data-testid="plan-updated">
+        {{ state.updated }}
+      </p>
+      <p v-if="stale" class="stale" role="alert" data-testid="plan-disconnected">
+        Not connected: these states are the last ones read.
+      </p>
+      <p v-if="state.plan?.amendment && !edit" role="status" data-testid="plan-amendment">
+        {{ state.plan.amendment }}
+      </p>
+    </div>
     <div v-if="state.dropped" class="dropped" role="alert" data-testid="plan-dropped">
       <p>
         {{ agent }} handed in without
@@ -239,6 +269,8 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       @select="selected = $event"
       @current="current = $event"
       @set="view.setStep"
+      @agent="emit('agent', $event)"
+      @choose="view.answer"
     />
     <div v-else ref="reading" class="reading" tabindex="-1" data-testid="plan-text">
       <p v-if="!state.plan && !state.error">Loading…</p>
@@ -279,6 +311,18 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.news {
+  display: contents;
+}
+.news.kept {
+  display: block;
+  flex: none;
+  height: 3em;
+  overflow-y: auto;
+}
+.news.kept p {
+  margin: 0;
 }
 .switch {
   flex: none;

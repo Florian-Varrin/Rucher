@@ -18,6 +18,7 @@ export * from './references.ts';
 export * from './spec-map.ts';
 export * from './status/symbols.ts';
 export * from './agents/plan-steps.ts';
+export * from './agents/step-live.ts';
 export * from './agents/brief-writing.ts';
 export * from './agents/wake.ts';
 export * from './agents/orchestrator.ts';

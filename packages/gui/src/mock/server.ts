@@ -33,6 +33,7 @@ import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type
 import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
+import { mockLiveJob } from './live-job.ts';
 import { entriesOf, withPending } from './pending.ts';
 import { longConversation, pageHistory, mockCall } from './history.ts';
 
@@ -390,7 +391,13 @@ const SPEC_FOLDERS: SpecFolderView[] = [
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
-export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150): void {
+export function serveMock(
+  transport: Transport,
+  given?: Snapshot,
+  stepMs = 150,
+  // Plays a job whose steps go through their states.
+  { liveJob = false } = {},
+): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
     transport.send(encodeLine(notification(method, params)));
@@ -425,6 +432,9 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   }
 
   const gestures = mockGestures(state, changed);
+  const job = liveJob
+    ? mockLiveJob(state.workspaces[0]!.sessions[0]!, changed, stepMs * 20)
+    : undefined;
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
 
@@ -637,6 +647,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     );
 
   function handle(method: string, params: Record<string, unknown>): unknown {
+    const played = job ? job.handle(method, params) : NOT_HANDLED;
+    if (played !== NOT_HANDLED) return played;
     switch (method) {
       case 'initialize':
         return { protocolVersion: PROTOCOL_VERSION, server: { name: 'rucher', version: 'mock' } };
@@ -649,7 +661,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
               const shown = { ...view, attachable: attachableOf(view.agents) };
               // A state a caller gives is served as it is.
               if (given) return shown;
-              const listed = withPending(shown, state.runners);
+              const pended = withPending(shown, state.runners);
+              const listed = job ? job.listed(pended) : pended;
               const pending = listed.pending.filter((item) => !replied.has(item.id));
               return {
                 ...listed,

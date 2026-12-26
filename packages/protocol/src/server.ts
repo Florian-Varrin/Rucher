@@ -446,6 +446,8 @@ export const PlanShowResultSchema = z.object({
   undrawn: z.array(UndrawnStepSchema).optional(),
   // A step's run can be changed with `plan.setStep`, unless `refused` says why not.
   stepEdit: z.object({ refused: z.string().optional() }).optional(),
+  // While a version waits beside the approved steps: what it changes.
+  amendment: z.string().optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({

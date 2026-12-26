@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUpdated, ref, watch } from 'vue';
 import type { JobStepView, StepProblem, UndrawnStep } from '@rucher/protocol';
-import { direction } from '../shell/commands.ts';
+import { direction, stepOf } from '../shell/commands.ts';
 import {
   CARD,
   firstNode,
@@ -30,6 +30,8 @@ const emit = defineEmits<{
   select: [id: string];
   current: [id: string | null];
   set: [step: string, field: RunField, value: string | null];
+  agent: [name: string];
+  choose: [item: string, option: string];
 }>();
 
 const graph = computed(() => graphOf(props.steps, props.problems, props.warnings, props.undrawn));
@@ -37,6 +39,9 @@ const current = computed(
   () =>
     graph.value.nodes.find((node) => node.id === props.selected) ?? firstNode(graph.value.nodes),
 );
+const live = computed(() => graph.value.nodes.some((node) => node.live));
+const graphRoot = ref<HTMLElement | null>(null);
+const actions = ref<HTMLElement | null>(null);
 const root = ref<HTMLElement | null>(null);
 const stepRun = ref<InstanceType<typeof StepRun> | null>(null);
 watch(
@@ -56,6 +61,8 @@ function reach(id: string): void {
   element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+const buttons = (): HTMLButtonElement[] => [...(actions.value?.querySelectorAll('button') ?? [])];
+
 function focus(): void {
   if (current.value) reach(current.value.id);
 }
@@ -68,9 +75,20 @@ function select(node: Node): void {
 function pick(node: Node): void {
   select(node);
   reach(node.id);
+  // With a choice to make, the step stays open on it.
+  if (node.live && node.agent !== null && node.choices.length === 0) emit('agent', node.agent);
 }
 
 function keydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && live.value && current.value) {
+    // Instead of the click a button makes of it.
+    event.preventDefault();
+    if (event.repeat) return;
+    const { agent, choices } = current.value;
+    if (choices.length > 0) buttons()[0]?.focus();
+    else if (agent !== null) emit('agent', agent);
+    return;
+  }
   if (event.key === 'Enter' && stepRun.value) {
     event.preventDefault();
     if (!event.repeat) stepRun.value.focus();
@@ -85,29 +103,48 @@ function keydown(event: KeyboardEvent): void {
   reach(next.id);
 }
 
-// A card that moves or goes in an update drops the focus.
+function actionKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (!event.repeat) focus();
+    return;
+  }
+  // Held down, it would take the choice the focus just reached.
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  const way = direction(event);
+  if (way !== 'left' && way !== 'right') return;
+  event.preventDefault();
+  const all = buttons();
+  const at = all.indexOf(event.target as HTMLButtonElement);
+  all[(at + stepOf(way) + all.length) % all.length]?.focus();
+}
+
+// What an update moves or removes drops the focus.
 let held = false;
 watch(
   () => props.steps,
-  () => (held = root.value?.contains(document.activeElement) === true),
+  () => (held = graphRoot.value?.contains(document.activeElement) === true),
 );
 onUpdated(() => {
   if (!held) return;
   held = false;
-  void nextTick(focus);
+  void nextTick(() => {
+    if (graphRoot.value?.contains(document.activeElement) || !current.value) return;
+    card(current.value.id)?.focus({ preventScroll: true });
+  });
 });
 
 defineExpose({ focus });
 </script>
 
 <template>
-  <div class="graph">
+  <div ref="graphRoot" class="graph" :class="{ live }">
     <div class="scroll">
       <div
         ref="root"
         class="canvas"
         role="group"
-        :aria-label="`Plan graph, ${graph.nodes.length} steps, ${graph.loops.length} loops`"
+        :aria-label="`${live ? 'Job' : 'Plan'} graph, ${graph.nodes.length} steps, ${graph.loops.length} loops`"
         :style="{ width: `${graph.width}px`, height: `${graph.height}px` }"
         data-testid="plan-graph"
         @keydown="keydown"
@@ -158,6 +195,7 @@ defineExpose({ focus });
           }"
           :tabindex="node.id === current?.id ? 0 : -1"
           :aria-label="node.label"
+          :title="node.why ?? undefined"
           :aria-current="node.id === current?.id ? 'step' : undefined"
           :data-step="node.id"
           @focus="select(node)"
@@ -165,12 +203,18 @@ defineExpose({ focus });
         >
           <span class="line">
             <span class="kind">[{{ node.kind }}]</span>
-            <span class="state">{{ node.state }}</span>
+            <span class="state" data-testid="graph-state">
+              <span v-if="node.glyph" class="glyph" aria-hidden="true">{{ node.glyph }}</span>
+              {{ node.state }}
+            </span>
           </span>
           <span class="title" :title="node.title">{{ node.title }}</span>
           <span class="run" :title="node.runTag ?? undefined">{{ node.runTag }}</span>
           <span class="line">
-            <span v-if="node.level">load {{ node.level }}</span>
+            <span v-if="node.change" class="change" data-testid="graph-change"
+              >Δ {{ node.change }}</span
+            >
+            <span v-else-if="node.level">load {{ node.level }}</span>
             <span v-if="node.marks" class="marks" data-testid="graph-marks"
               >⚠ {{ node.marks }}</span
             >
@@ -186,6 +230,38 @@ defineExpose({ focus });
       data-testid="graph-detail"
     >
       <h3>{{ current.title }}</h3>
+      <template v-if="current.live">
+        <p class="now" data-testid="graph-now">{{ current.state }}</p>
+        <p v-if="current.why" data-testid="graph-why">{{ current.why }}</p>
+        <p v-if="current.change" class="warning">{{ current.change }}</p>
+        <div
+          v-if="current.choices.length > 0 || current.agent !== null"
+          ref="actions"
+          class="actions"
+          role="group"
+          :aria-label="`Choices for ${current.title}`"
+          @keydown="actionKey"
+        >
+          <button
+            v-for="choice in current.choices"
+            :key="`${choice.item}/${choice.option}`"
+            type="button"
+            :data-testid="`step-choice-${choice.option}`"
+            :aria-disabled="busy"
+            @click="!busy && emit('choose', choice.item, choice.option)"
+          >
+            {{ choice.label }}
+          </button>
+          <button
+            v-if="current.agent !== null"
+            type="button"
+            data-testid="step-agent"
+            @click="emit('agent', current.agent)"
+          >
+            Open {{ current.agent }}
+          </button>
+        </div>
+      </template>
       <p>{{ current.goal }}</p>
       <p v-if="current.reads" class="muted" data-testid="graph-reads">Reads {{ current.reads }}</p>
       <p v-if="current.runTag" class="muted">{{ current.runTag }}</p>
@@ -320,6 +396,30 @@ p {
 .step.wrong {
   border: 2px solid var(--danger);
 }
+.step.settled {
+  color: var(--fg-2);
+}
+.step.held {
+  border: 2px dotted var(--fg-2);
+}
+.step.skipped {
+  border-style: dotted;
+  color: var(--muted);
+}
+.step.skipped .title {
+  text-decoration: line-through;
+}
+.live .step.yours {
+  border-width: 4px;
+  padding: 5px 9px;
+}
+.live .step.yours .state {
+  font-weight: 700;
+}
+.live .step.working .state {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
 .step.current {
   background: var(--field-border);
 }
@@ -359,6 +459,9 @@ p {
 .yours .state {
   color: var(--accent);
 }
+.glyph {
+  margin-right: 4px;
+}
 .marks {
   margin-left: auto;
 }
@@ -378,6 +481,40 @@ p {
   border-top: 1px solid var(--border-strong);
   overflow-wrap: anywhere;
   font-size: var(--fs-l);
+}
+.live .detail {
+  flex-basis: 30%;
+  height: 30%;
+}
+.now {
+  font-weight: 600;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.actions button {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-strong);
+}
+.actions button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.actions button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: progress;
+}
+.change {
+  color: var(--warning);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .detail:focus-visible {
   outline: 2px solid var(--focus);

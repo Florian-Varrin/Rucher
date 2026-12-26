@@ -242,6 +242,19 @@ export type StepState = z.infer<typeof StepStateSchema>;
 export const StepMoveSchema = z.enum(['agent', 'user', 'server']).nullable();
 export type StepMove = z.infer<typeof StepMoveSchema>;
 
+/** Where a step of a running job stands, as a client shows it. */
+export const StepLiveSchema = z.object({
+  text: z.string(),
+  // done, skipped, working, yours, held or next; a client shows one it does not know as next.
+  tone: z.string(),
+  why: z.string().optional(),
+  // Each answers that option of a pending item.
+  choices: z
+    .array(z.object({ item: z.string(), option: z.string(), label: z.string() }))
+    .optional(),
+});
+export type StepLive = z.infer<typeof StepLiveSchema>;
+
 export const JobStepViewSchema = z.object({
   // Not strict: a client reads a step with fields it does not know.
   step: z.object({
@@ -280,5 +293,9 @@ export const JobStepViewSchema = z.object({
   abbr: z.string().optional(),
   runTag: z.string().optional(),
   level: LevelSchema.optional(),
+  // Only on the steps of an approved plan, as `plan.show` gives them.
+  live: StepLiveSchema.optional(),
+  // How an amendment that waits differs from the approved plan.
+  change: z.string().optional(),
 });
 export type JobStepView = z.infer<typeof JobStepViewSchema>;

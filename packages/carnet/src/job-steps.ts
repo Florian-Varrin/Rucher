@@ -271,6 +271,18 @@ export function keptSteps(
   return new Map([...before].filter(([id]) => unchanged(id)));
 }
 
+/** The job's steps that come from an approved plan, with the agent that wrote it. */
+export function listPlannedIds(ctx: Ctx, job: number): { id: string; plan: number }[] {
+  return (
+    ctx.db
+      .prepare(
+        `SELECT id, json_extract(preset_def, '$.plan') AS plan FROM job_steps
+         WHERE job = ? AND preset_def IS NOT NULL ORDER BY position`,
+      )
+      .all(job) as unknown as { id: string; plan: number }[]
+  ).map(({ id, plan }) => ({ id, plan: Number(plan) }));
+}
+
 /**
  * What approving an agent's plan leaves beside it in the job: `replaced` are the steps not started
  * of the chain launched after that agent, which the plan takes the place of.

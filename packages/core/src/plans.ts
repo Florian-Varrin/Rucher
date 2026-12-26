@@ -20,6 +20,7 @@ import {
   plannedRunTag,
   runChoiceLabel,
   runFieldLabel,
+  unreadableAmendmentText,
 } from '@rucher/render';
 import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
@@ -31,6 +32,8 @@ import type { PlanSteps } from './plan-steps.ts';
 import { confirmFirstWave } from './scheduler.ts';
 import { startLeader } from './orchestrator.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
+import { readPlanSteps } from './plan-steps.ts';
+import { liveAmendment, liveSteps, type StepLiveHost } from './plan-live.ts';
 import { frozenStepRun, type StepRunHost } from './step-run.ts';
 
 const reportPlan = (agent: Agent) => {
@@ -248,6 +251,7 @@ export function showPlan(
   name: string,
   wanted?: number,
   host?: StepRunHost,
+  running?: () => StepLiveHost,
 ): MethodResult<'plan.show'> {
   const agent = carnet.agents.require(session, name);
   const versions = carnet.plans.versions(agent.id);
@@ -269,11 +273,34 @@ export function showPlan(
     // Steps in the job leave the approved plan open to amendments.
     frozen: !!shown?.frozenAt && !held.length,
     versions: versions.map(({ n, author, createdAt }) => ({ n, author, at: createdAt })),
-    // What was approved is read as stored, whatever the definitions and settings say now.
-    ...(shown && held.length && shown.n === versions.findLast((one) => one.frozenAt)?.n
-      ? { steps: approvedSteps(carnet, session, held) }
-      : checkPlan(carnet, session, content, host, agent)),
+    ...shownSteps(),
   };
+
+  function liveApproved() {
+    const steps = approvedSteps(carnet, session, held);
+    if (wanted !== undefined) return steps;
+    return liveSteps(carnet, session, held[0]!.job, steps, running?.() ?? {});
+  }
+
+  // What was approved is read as stored, whatever the definitions and settings say now.
+  function shownSteps() {
+    const approved = versions.findLast((one) => one.frozenAt)?.n;
+    if (shown && held.length && shown.n === approved) return { steps: liveApproved() };
+    const checked = checkPlan(carnet, session, content!, host, agent);
+    const views = checked.steps ?? checked.draft;
+    if (!shown || !held.length || wanted !== undefined) return checked;
+    if (!views) {
+      const { undrawn: _, ...noted } = checked;
+      return { ...noted, steps: liveApproved(), amendment: unreadableAmendmentText(shown.n) };
+    }
+    const written = readPlanSteps(content!)!.drafts.map(({ fields }) => fields as Step);
+    const live = liveAmendment(carnet, session, held, shown.n, written, views, running?.() ?? {});
+    return {
+      ...checked,
+      ...(checked.steps ? { steps: live.views } : { draft: live.views }),
+      amendment: live.note,
+    };
+  }
 }
 
 // Why a step of this plan is not changed on its own; undefined when it can be.

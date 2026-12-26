@@ -295,6 +295,11 @@ function openAgent(name: string): void {
   if (session) modal.open({ type: 'thread', session, agent: name });
 }
 
+function openPlan(agent: string): void {
+  const session = selectedSession.value?.id;
+  if (session) modal.open({ type: 'plan', session, agent });
+}
+
 // The button goes once the gauge drops.
 function compactFromStatus(): void {
   host.compact();
@@ -509,6 +514,7 @@ onUnmounted(() => {
           :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
           @open="(item) => open(item.id)"
           @agent="openAgent"
+          @plan="openPlan"
         />
       </div>
     </div>

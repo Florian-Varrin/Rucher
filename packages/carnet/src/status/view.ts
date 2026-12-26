@@ -22,7 +22,7 @@ import {
 import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { listJobSteps, listPlanSteps } from '../job-steps.ts';
+import { listJobSteps, listPlanSteps, listPlannedIds } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
 import { stepHolds, stepPlaceOf } from '../step-runs.ts';
 import { stepViews } from '../step-state.ts';
@@ -494,6 +494,25 @@ export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): J
   );
 }
 
+const FINISHED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
+
+// Counted over the steps of the approved plan when there is one, those its graph shows.
+function progressOf(
+  ctx: Ctx,
+  job: number,
+  steps: NonNullable<JobView['steps']>,
+  agents: readonly Agent[],
+): JobView['progress'] {
+  const planned = listPlannedIds(ctx, job);
+  const plan = agents.find((agent) => agent.id === planned.at(-1)?.plan)?.name;
+  const counted = plan
+    ? steps.filter(({ step }) => planned.some((one) => one.id === step.id))
+    : steps;
+  if (counted.length < 2) return undefined;
+  const done = counted.filter(({ state }) => FINISHED.has(state)).length;
+  return { text: `${done} of ${counted.length} steps`, ...(plan ? { plan } : {}) };
+}
+
 function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
   const jobs = listJobs(ctx, session, 'open');
   if (jobs.length === 0) return [];
@@ -501,6 +520,7 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
   const agents = all.filter((agent) => !kind || agent.kind === kind);
   return jobs.map(({ id, title, owner, state, summary, deliver }) => {
     const steps = jobStepViews(ctx, id, all);
+    const progress = steps && progressOf(ctx, id, steps, all);
     const own = agents.filter((agent) => agent.job === id);
     return {
       id,
@@ -511,6 +531,7 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
       ...(summary === null ? {} : { summary }),
       ...(deliver === null ? {} : { deliver }),
       ...(steps ? { steps } : {}),
+      ...(progress ? { progress } : {}),
       agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
       finished: own
         .filter((agent) => agent.status === 'closed')

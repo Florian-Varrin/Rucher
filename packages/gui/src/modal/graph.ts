@@ -1,4 +1,4 @@
-import type { JobStepView, StepProblem, StepState, UndrawnStep } from '@rucher/protocol';
+import type { JobStepView, StepLive, StepProblem, StepState, UndrawnStep } from '@rucher/protocol';
 import type { Direction } from '../shell/commands.ts';
 import { path, type Point, route } from './routes.ts';
 
@@ -7,7 +7,26 @@ export { CARD, LOOP_LABEL } from './routes.ts';
 const SETTLED: ReadonlySet<StepState> = new Set(['applied', 'done', 'skipped']);
 const NOT_STARTED: ReadonlySet<StepState> = new Set(['waiting', 'ready']);
 
-export type Tone = 'pending' | 'unstarted' | 'working' | 'yours' | 'settled';
+export type Tone = 'pending' | 'unstarted' | 'working' | 'yours' | 'settled' | 'skipped' | 'held';
+
+// The server's tones, on a running job; one it adds later shows as not started.
+const LIVE_TONES: Record<string, Tone> = {
+  done: 'settled',
+  skipped: 'skipped',
+  working: 'working',
+  yours: 'yours',
+  held: 'held',
+  next: 'unstarted',
+};
+// So a state reads without its colour.
+const GLYPHS: Partial<Record<Tone, string>> = {
+  settled: '✓',
+  skipped: '–',
+  working: '▶',
+  yours: '●',
+  held: '⏸',
+  unstarted: '○',
+};
 
 export interface Node {
   id: string;
@@ -22,6 +41,13 @@ export interface Node {
   reads: string | null;
   state: string;
   tone: Tone;
+  // Only on a running job.
+  glyph: string | null;
+  why: string | null;
+  choices: NonNullable<StepLive['choices']>;
+  change: string | null;
+  agent: string | null;
+  live: boolean;
   runTag: string | null;
   level: number | null;
   follows: string[];
@@ -178,7 +204,9 @@ export function graphOf(
     ]
       .filter(Boolean)
       .join(', ');
-    const state = stateText(view);
+    const { live } = view;
+    const state = live?.text ?? stateText(view);
+    const tone = live ? (LIVE_TONES[live.tone] ?? 'unstarted') : toneOf(view, started);
     const back = view.sendsBack === false ? undefined : step.loop && titles.get(step.loop.back);
     const label = [
       step.title,
@@ -187,6 +215,8 @@ export function graphOf(
       view.runTag?.replaceAll('·', ' '),
       view.level ? `load ${view.level}` : '',
       state.replace('✓ ', ''),
+      live?.why ?? '',
+      view.change ?? '',
       follows.length > 0 ? `follows ${follows.map((id) => titles.get(id)).join(' and ')}` : '',
       back ? `loops back to ${back}, ${loopText(view)}` : '',
       ...errors.map((one) => `error: ${problemText(one)}`),
@@ -205,7 +235,13 @@ export function graphOf(
       goal: step.brief.goal,
       reads: view.reads ?? null,
       state,
-      tone: toneOf(view, started),
+      tone,
+      glyph: live ? (GLYPHS[tone] ?? null) : null,
+      why: live?.why ?? null,
+      choices: live?.choices ?? [],
+      change: view.change ?? null,
+      agent: view.agent,
+      live: live !== undefined,
       runTag: view.runTag ?? null,
       level: view.level ?? null,
       follows: follows.map((id) => titles.get(id)!),

@@ -740,3 +740,144 @@ test('a stop right after an apply leaves the review to start again, and the next
   await s.restart(set('skipped'));
   await expect.poll(refs, { timeout: 5_000 }).toBe('');
 }, 60_000);
+
+const shown = async (s: Awaited<ReturnType<typeof boot>>) => {
+  const plan = await s.client().request('plan.show', { session: s.id, agent: 'ttl' });
+  const steps = Object.fromEntries((plan.steps ?? []).map((view) => [view.step.id, view]));
+  return { plan, steps, live: (id: string) => steps[id]!.live! };
+};
+const progress = async (s: Awaited<ReturnType<typeof boot>>) => {
+  const snapshot = await s.client().request('state.snapshot', {});
+  return snapshot.workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((view) => view.id === s.id)!
+    .jobs.find((job) => job.progress)!.progress;
+};
+
+test('the approved plan says where each step stands, and its choices act', async () => {
+  const s = await boot();
+  await s.approve(
+    plan(
+      research('s1', 'alpha'),
+      research('s2', 'bravo', ', deps: [s1]'),
+      research('s3', 'charlie', ', deps: [s2]'),
+    ),
+  );
+  await s.started('alpha');
+  let now = await shown(s);
+  expect(now.live('s1')).toEqual({ text: 'at work', tone: 'working' });
+  expect(now.live('s2')).toMatchObject({ text: 'waits for alpha', tone: 'next' });
+
+  s.db((open) =>
+    open.exec(
+      "UPDATE agents SET waiting_for_room_since = '2026-01-01', note = 'waiting for room: too hot' WHERE name = 'alpha'",
+    ),
+  );
+  expect((await shown(s)).live('s1')).toEqual({
+    text: 'held by the machine',
+    tone: 'held',
+    why: 'too hot',
+  });
+  s.db((open) => open.exec("UPDATE agents SET waiting_for_room_since = NULL WHERE name = 'alpha'"));
+
+  await s.handIn('alpha');
+  expect((await shown(s)).live('s1')).toMatchObject({
+    text: 'handed in · waits on you',
+    tone: 'yours',
+  });
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  await expect.poll(async () => (await shown(s)).live('s2').tone).toBe('yours');
+  now = await shown(s);
+  expect(now.live('s1')).toEqual({ text: 'accepted', tone: 'done' });
+  expect(now.live('s2')).toMatchObject({
+    text: 'ready · waits for your yes',
+    choices: [{ option: 'wave:start', label: 'Start them' }],
+  });
+  expect(await progress(s)).toEqual({ text: '1 of 3 steps', plan: 'ttl' });
+
+  const [confirm] = now.live('s2').choices!;
+  await s.reply(confirm!.item, confirm!.option);
+  await s.started('bravo');
+  await expect(s.reply(confirm!.item, confirm!.option)).rejects.toThrow();
+
+  await s.client().request('agent.close', { session: s.id, agent: 'bravo' });
+  await expect.poll(() => s.steps()['s2']).toBe('blocked');
+  now = await shown(s);
+  expect(now.live('s2')).toMatchObject({ text: 'blocked', tone: 'yours' });
+  expect(now.live('s2').why).toBe('bravo was closed without delivering. Waiting for it: charlie');
+  expect(now.live('s2').choices!.map((choice) => choice.option)).toEqual([
+    'step:start',
+    'step:skip',
+  ]);
+  const skip = now.live('s2').choices![1]!;
+  await s.reply(skip.item, skip.option);
+  expect((await shown(s)).live('s2')).toEqual({ text: 'skipped', tone: 'skipped' });
+}, 30_000);
+
+test('a step its loop sent back says the round', async () => {
+  const s = await boot(AUTO);
+  await s.approve(
+    plan(
+      implement('s1', 'alpha'),
+      step('r1', 'charlie', 'kind: review, target: s1, loop: { back: s1, rounds: 2 }'),
+    ),
+  );
+  await s.started('alpha');
+  await s.handIn('alpha');
+  await s.started('charlie');
+  await s.handIn('charlie', {
+    findings: [{ severity: 'blocking', text: 'never expires', location: 'a.txt:1' }],
+  });
+  await s.client().request('findings.decide', {
+    session: s.id,
+    agent: 'charlie',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  const now = await shown(s);
+  expect(now.live('s1')).toEqual({ text: 'sent back · round 1 of 2', tone: 'working' });
+  expect(now.live('r1')).toMatchObject({ text: 'waits for alpha', tone: 'held' });
+
+  s.change('alpha', 'a.txt');
+  await s.handIn('alpha');
+  const again = await shown(s);
+  expect(again.live('s1')).toMatchObject({ text: 'handed in · waits on you', tone: 'yours' });
+  expect(again.live('r1')).toEqual({
+    text: 'ready to check again',
+    tone: 'held',
+    why: 'Checks again once you send alpha back to it.',
+  });
+}, 30_000);
+
+test('an amendment that waits marks what differs, over the real states', async () => {
+  const s = await boot(AUTO);
+  const FIRST = research('s1', 'alpha');
+  await s.approve(
+    plan(FIRST, research('s2', 'bravo', ', deps: [s1]'), research('s3', 'hotel', ', deps: [s1]')),
+  );
+  await s.started('alpha');
+  await s.client().request('plan.save', {
+    session: s.id,
+    agent: 'ttl',
+    content: plan(FIRST, research('s2', 'foxtrot', ', deps: [s1]'), research('s4', 'golf')),
+    base: 1,
+  });
+  const { plan: read, steps, live } = await shown(s);
+  expect(read.amendment).toBe('Version 2 waits for approval: 1 step changed, 1 new, removes hotel');
+  expect(steps['s1']!.change).toBeUndefined();
+  expect(live('s1')).toEqual({ text: 'at work', tone: 'working' });
+  expect(steps['s2']!.change).toBe('changed in version 2');
+  expect(live('s2')).toMatchObject({ text: 'waits for alpha' });
+  expect(steps['s4']!.change).toBe('new in version 2');
+  expect(live('s4')).toMatchObject({ text: 'not approved yet' });
+
+  await s.client().request('plan.save', {
+    session: s.id,
+    agent: 'ttl',
+    content: '## Plan\n\nNothing more.\n',
+    base: 2,
+  });
+  const bare = await shown(s);
+  expect(bare.plan.amendment).toBe('Version 3 waits for approval: it has no steps to show');
+  expect(Object.keys(bare.steps)).toEqual(['s1', 's2', 's3']);
+  expect(bare.live('s1')).toEqual({ text: 'at work', tone: 'working' });
+}, 30_000);

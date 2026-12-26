@@ -282,6 +282,7 @@ import {
   type PlanStepEdit,
   stepChoices,
 } from './plans.ts';
+import type { StepLiveHost } from './plan-live.ts';
 import type { StepRunHost } from './step-run.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
@@ -775,8 +776,13 @@ export class Carnet {
     freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
     approve: (session: string, agent: string, version: number, host: StepRunHost) =>
       this.write(() => approveSteps(this, session, agent, version, host)),
-    show: (session: string, agent: string, version?: number, host?: StepRunHost) =>
-      showPlan(this, session, agent, version, host),
+    show: (
+      session: string,
+      agent: string,
+      version?: number,
+      host?: StepRunHost,
+      running?: () => StepLiveHost,
+    ) => showPlan(this, session, agent, version, host, running),
     check: (session: string, content: string, host?: StepRunHost, agent?: string) =>
       checkPlan(
         this,

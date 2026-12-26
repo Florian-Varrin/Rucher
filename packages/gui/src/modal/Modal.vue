@@ -113,6 +113,10 @@ function switchTo(type: ModalView['type']): void {
   if (view.value) props.modal.open({ ...view.value, type });
 }
 
+function openAgent(name: string): void {
+  if (view.value) props.modal.open({ ...view.value, type: 'thread', agent: name });
+}
+
 // The arrows scroll a reading by themselves.
 function scrollKey(event: KeyboardEvent): void {
   const way = event.key.length === 1 ? direction(event) : null;
@@ -186,6 +190,7 @@ const outside = clickOutside(escape);
         :session="view.session"
         :agent="view.agent"
         :served="session.served === true"
+        @agent="openAgent"
       />
       <ReportView
         v-else-if="view.type === 'report'"

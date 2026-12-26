@@ -35,7 +35,11 @@ const props = defineProps<{
   // The agent whose thread is being read.
   viewing?: string | undefined;
 }>();
-const emit = defineEmits<{ open: [item: PendingItem]; agent: [name: string] }>();
+const emit = defineEmits<{
+  open: [item: PendingItem];
+  agent: [name: string];
+  plan: [agent: string];
+}>();
 const state = props.desk.state;
 
 const view = computed(() => props.session?.view ?? null);
@@ -178,7 +182,9 @@ function buttons(selector: string): HTMLElement[] {
 }
 
 function rows(): HTMLElement[] {
-  return buttons('.choices button, button.row, .applies button:not(:disabled), .reports button');
+  return buttons(
+    '.choices button, button.row, button.progress, .applies button:not(:disabled), .reports button',
+  );
 }
 
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
@@ -342,6 +348,19 @@ function move(event: KeyboardEvent): void {
           tabindex="-1"
         >
           <h3 :title="job.title">{{ job.title }}</h3>
+          <button
+            v-if="job.progress?.plan"
+            type="button"
+            class="progress"
+            data-testid="job-progress"
+            :aria-label="`${job.progress.text} of ${job.title}, open the graph`"
+            @click="emit('plan', job.progress.plan)"
+          >
+            {{ job.progress.text }} ›
+          </button>
+          <p v-else-if="job.progress" class="progress" data-testid="job-progress">
+            {{ job.progress.text }}
+          </p>
           <ul>
             <AgentRow
               v-for="agent in job.agents"
@@ -467,6 +486,23 @@ h3 {
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px 12px;
+}
+.progress {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-l);
+  text-align: left;
+}
+button.progress:hover {
+  color: var(--fg-strong);
+}
+button.progress:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .job ul {
   display: flex;

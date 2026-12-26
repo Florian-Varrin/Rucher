@@ -7,6 +7,7 @@ export interface JobGroup {
   title: string;
   agents: AgentView[];
   finished: JobView['finished'];
+  progress?: JobView['progress'];
 }
 
 // The open jobs with their agents, then the agents no job lists.
@@ -17,6 +18,7 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
     title: job.title,
     agents: job.agents.flatMap((name) => view.agents.filter((agent) => agent.name === name)),
     finished: job.finished,
+    ...(job.progress ? { progress: job.progress } : {}),
   }));
   const listed = new Set(groups.flatMap((group) => group.agents.map((agent) => agent.name)));
   const rest = view.agents.filter((agent) => !listed.has(agent.name));

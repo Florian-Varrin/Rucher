@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
 import type { Desk } from '../desk/store.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
+import { coalesced } from './read.ts';
 import { changed, type Modal, type PlanEdit, planKey } from './store.ts';
 
 export type Plan = MethodResult<'plan.show'>;
@@ -66,16 +67,12 @@ export function createPlanView(
     });
   }
 
-  let reading = 0;
   // The version this view wrote: its arrival is no news.
   let written: number | null = null;
 
-  let latest = Promise.resolve();
-  // Over once the newest read is, this one or one asked since.
-  const load = (): Promise<void> => (latest = read());
+  const load = coalesced(read);
 
   async function read(): Promise<void> {
-    const turn = ++reading;
     try {
       const plan = await show();
       const run = coveredRun(plan.versions);
@@ -94,14 +91,12 @@ export function createPlanView(
         edited = { author: plan.author, lines: lineDiff(base.content, plan.content) };
       }
       const { questions } = await desk.request('questions.list', { session, agent, all: true });
-      if (turn !== reading) return latest;
       const news = plan.version !== written && plan.version !== state.plan?.version;
       if (state.plan && news && !edit()) {
         state.updated = `Version ${plan.version}, by ${plan.author}, replaced what you read.`;
       }
       Object.assign(state, { plan, dropped, edited, questions, error: null });
     } catch (error) {
-      if (turn !== reading) return latest;
       state.error = (error as Error).message;
     }
   }
@@ -161,6 +156,20 @@ export function createPlanView(
     state.saving = false;
   }
 
+  // A step's choice answers the item that waits, as the item itself would.
+  async function answer(item: string, option: string): Promise<void> {
+    if (state.saving) return;
+    state.saving = true;
+    state.saveError = null;
+    try {
+      await desk.request('pending.reply', { session, item, option });
+    } catch (error) {
+      state.saveError = (error as Error).message;
+    }
+    await load();
+    state.saving = false;
+  }
+
   function open(beside?: string): void {
     const { plan } = state;
     if (!plan || plan.frozen) return;
@@ -208,6 +217,7 @@ export function createPlanView(
     discard,
     choose,
     setStep,
+    answer,
     // True when this layer took the Esc.
     escape(): boolean {
       const current = edit();
