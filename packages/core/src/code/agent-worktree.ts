@@ -108,6 +108,20 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
   }
 }
 
+export function worktreeAtBase(agent: Agent): boolean {
+  const base = baseCommitOf(agent);
+  // A base named after HEAD moves with the worktree, so it proves nothing.
+  if (!agent.isolatedSpace || !base || /^(HEAD|@)($|[~^@{])/.test(base)) return false;
+  try {
+    const [head, commit] = git(agent.isolatedSpace, ['rev-parse', 'HEAD', `${base}^{commit}`])
+      .trim()
+      .split('\n');
+    return head === commit;
+  } catch {
+    return false;
+  }
+}
+
 // No uncommitted change, no untracked file, no commit past its base.
 export function worktreeUnchanged(agent: Agent): boolean {
   if (!agent.isolatedSpace) return false;
@@ -257,6 +271,7 @@ function releaseSpace(
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   release: releaseAgentWorktree,
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
+  atBase: worktreeAtBase,
   unchanged: worktreeUnchanged,
   needed: (definition) => definition.access[0] === 'isolated',
   delivery: (carnet, definition) =>

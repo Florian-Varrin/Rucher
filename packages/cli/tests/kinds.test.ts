@@ -218,6 +218,7 @@ test('the cold plan agent stays read-only, and the cold implement agent edits fr
   expect(frontmatterOf(implement).model).toBeUndefined();
   expect(implement).toContain('`cd <worktree> &&`');
   expect(implement).toContain('git reset --hard');
+  expect(implement).toContain('reset nothing');
 });
 
 test('each kind document declares the mode Carnet launches it in by default', () => {

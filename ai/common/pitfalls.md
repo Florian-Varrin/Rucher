@@ -86,7 +86,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A child Node importing `@rucher/core` from source spends about 1 s compiling, half with `NODE_COMPILE_CACHE`**. A child that is killed must call `flushCompileCache()` once its imports are done, or it writes no cache (`server/tests/apply-crash-child.ts`; measured 2026-12-26).
 - **Definitions and `workspace.json` are cached by file stamp** (`mtimeMs`, size, inode): a test that rewrites one with the same size within one clock tick bumps its mtime (`utimesSync`) or reads the old definition.
 - **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
-- **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
+- **citty ignores unknown flags**: `refuseUnknownFlags` (`cli/src/unknown-flags.ts`) refuses them before `runMain`, from each command's declared `args`. A flag only the default subcommand takes is refused before a named one, which citty would not give it. A flag a command reads from `rawArgs` without declaring it is refused too: declare it, or put it after `--`. A renamed or removed flag now breaks whoever still passes it (hooks, the desktop app, an older caller).
 - **Shell completion never sees options typed after the cursor.**
 - **`styleText` needs `{ validateStream: false }`**, or Node strips colours itself when stdout is not a TTY.
 - **The pane colours lines after truncation**: dimming a token must check it survived the cut.

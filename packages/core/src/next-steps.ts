@@ -1,4 +1,5 @@
-import { VERIFY_ROUNDS } from '@rucher/carnet';
+import { parseThen } from '@rucher/protocol';
+import { isOpen, VERIFY_ROUNDS } from '@rucher/carnet';
 import { sendBackRoutes, verifyStepOf } from './verify-rounds.ts';
 import { type Agent, agentTarget, mayProduce, promotionsOf, kindWord } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
@@ -13,6 +14,7 @@ import {
   splitMessage,
 } from '@rucher/render';
 import { delivery } from './code/deliver.ts';
+import { hasInjectable } from './actions/report.ts';
 import { allInterfaces } from './harnesses/registry.ts';
 import { canSplit, planChoice } from './plan-choice.ts';
 import { reportWithPlan } from './plans.ts';
@@ -91,6 +93,18 @@ export function keptToPromote(carnet: Carnet, session: string, agent: Agent): st
   return promotionsOf(agent, carnet.kinds())[0];
 }
 
+function isCleanReview(carnet: Carnet, session: string, agent: Agent): boolean {
+  const delivered = deliverablesOf(agent);
+  if (!delivered.includes('findings') || delivered.includes('changes')) return false;
+  // Those of an earlier round stay listed; still out for rework, the review waits on their agent.
+  const settled = carnet.findings
+    .list(session, agent.name)
+    .every((one) => !isOpen(one) && one.decision !== 'promoted');
+  if (!settled || agent.blockedOn) return false;
+  const verdict = extractSection(reportWithPlan(carnet, agent) ?? '', ['verdict']);
+  return !/needs\s+rework/i.test(verdict ?? '');
+}
+
 function nextStepsInput(
   carnet: Carnet,
   session: string,
@@ -112,6 +126,24 @@ function nextStepsInput(
   const held = heldBy(carnet, session, agent.name) !== undefined;
   const awaited = view.awaiting ? carnet.agents.get(session, view.awaiting) : undefined;
   const context = thenContext(carnet, session, agent, step);
+  // Only what is offered: a finding's "in main" route comes from the same step and needs no section.
+  const injectable =
+    carnet.findings.list(session, agent.name, 'open').length > 0 ||
+    hasInjectable(carnet, agent, reportWithPlan(carnet, agent));
+  // A clean review has nothing to send back or fix: closing it leads.
+  const clean = isCleanReview(carnet, session, agent);
+  const offered = (steps: string[]) => {
+    const isInject = (text: string) => parseThen(text)?.primitive === 'inject';
+    const kept = injectable ? steps : steps.filter((text) => !isInject(text));
+    if (clean && kept.includes('none')) return orderedThen(kept, 'none');
+    // Nobody chose what Inject leaves first: it starts no new work by itself.
+    const orphaned =
+      !injectable &&
+      steps[0] !== undefined &&
+      isInject(steps[0]) &&
+      !kept.includes(agent.recommendedThen?.then ?? '');
+    return orphaned ? ['none', ...kept.filter((text) => text !== 'none')] : kept;
+  };
   return {
     held,
     agent,
@@ -126,8 +158,8 @@ function nextStepsInput(
     toDecide: carnet.findings
       .list(session, agent.name, 'open')
       .filter((finding) => finding.decision !== 'fix' && !finding.deferredThisRound).length,
-    applicable: held ? [] : applicableThen(agent, context),
-    resumedApplicable: resumed,
+    applicable: held ? [] : offered(applicableThen(agent, context)),
+    resumedApplicable: resumed && offered(resumed),
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     promoteTo: keptToPromote(carnet, session, agent),
     isolatedKinds: isolatedKinds(carnet),

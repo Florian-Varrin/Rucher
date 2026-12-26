@@ -1,4 +1,4 @@
-import { deliverText, LATER, RucherError } from '@rucher/protocol';
+import { deliverText, LATER, parseThen, RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess, kindWord } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
@@ -18,6 +18,7 @@ import { type FindingInput } from '@rucher/carnet';
 import { answersMessage, renderFindings } from '@rucher/render';
 import { answeredSinceEnd } from '../next-options.ts';
 import { thenContext } from '../next-steps.ts';
+import { hasInjectable } from './report.ts';
 import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
 import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from '@rucher/system';
@@ -190,8 +191,17 @@ export function finishWith(
       handedIn,
       thenContext(carnet, session, handedIn, undefined, report),
     );
-    if (!applicable.includes(recommendedThen.then)) {
-      ignored = `recommended ${recommendedThen.then} ignored: not a next step of ${name} (${applicable.join(', ') || 'none'})`;
+    const empty =
+      parseThen(recommendedThen.then)?.primitive === 'inject' &&
+      !hasInjectable(carnet, handedIn, report);
+    const offered = empty
+      ? applicable.filter((text) => text !== recommendedThen!.then)
+      : applicable;
+    if (!offered.includes(recommendedThen.then)) {
+      const why = empty
+        ? `the report has no "## For the main" section to inject`
+        : `not a next step of ${name} (${offered.join(', ') || 'none'})`;
+      ignored = `recommended ${recommendedThen.then} ignored: ${why}`;
       recommendedThen = undefined;
     }
   }

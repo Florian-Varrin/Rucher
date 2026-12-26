@@ -36,6 +36,7 @@ import {
 import { deliverablesOf } from '@rucher/carnet';
 import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import { scratchRoots } from './guard.ts';
 import { levelsRule } from './levels.ts';
 import { type AgentTaskBrief, taskBriefOf } from './task-brief.ts';
@@ -516,6 +517,7 @@ export function buildBrief(
   const workplace = [
     agent.isolatedSpace && `worktree: ${agent.isolatedSpace}`,
     baseCommitOf(agent) && `base: ${baseCommitOf(agent)}`,
+    WORKSPACE_PROVIDER.atBase(agent) && 'the worktree is on its base commit: nothing to reset',
     agent.sandbox && `sandbox: ${agent.sandbox}`,
   ].filter(Boolean);
   if (workplace.length) {
