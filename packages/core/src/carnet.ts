@@ -29,6 +29,7 @@ import {
   promoteAgent,
   promotionOf,
   presetOf,
+  launchBriefOf,
   successorName,
   type PromoteAgentInput,
   reorderQueue,
@@ -381,6 +382,7 @@ import { decideAndClose, type DecideResult, type TriageInput } from './actions/f
 import { consumeFixProposals, dismissReplacedFixes } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
+import { taskBriefOf } from './task-brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -998,6 +1000,8 @@ export class Carnet {
     },
     moveSandbox: (from: number, to: number) => this.write(() => moveSandbox(this.ctx, from, to)),
     preset: (id: number) => PresetSnapshotSchema.safeParse(presetOf(this.ctx, id)).data,
+    launchBrief: (id: number) => launchBriefOf(this.ctx, id),
+    taskBrief: (agent: Agent) => taskBriefOf(this.ctx, agent),
     successorName: (session: string, name: string) =>
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>

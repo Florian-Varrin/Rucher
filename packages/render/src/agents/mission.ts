@@ -81,7 +81,7 @@ export function launchRequestText(input: LaunchRequestInput): string {
   }
   lines.push(
     'A fork needs no mission.',
-    `Call \`launch_prepare\` with proposal ${input.proposal}: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the supervisor does.`,
+    `Call \`launch_prepare\` with proposal ${input.proposal}: a name, a one-line task label, the mode, and for a cold agent a mission, \`why\` and \`done\` written from the conversation. Do not launch it: the supervisor does.`,
   );
   return lines.join('\n');
 }

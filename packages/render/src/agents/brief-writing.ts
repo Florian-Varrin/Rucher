@@ -1,7 +1,7 @@
 export const BRIEF_WRITING_RULE = [
-  "A brief, whether a launch's mission or a step's `brief`, is a few lines for a reader who has not seen the discussion:",
-  '- goal: what there is to get;',
-  '- why: the reason, and the constraints taken from the discussion;',
+  "A brief, whether a launch's mission or a step's `brief`, is a few lines for a reader who has not seen the discussion. A launch's mission is the goal, with why, done and budget in their own fields:",
+  '- goal: what there is to get, and what to return;',
+  '- why: the reason, and the constraints and choices settled in the discussion;',
   '- done: how one sees it is finished;',
   '- budget, only when one was set: the tokens and time the agent may spend;',
   '- refs: what it needs to work, by reference, never copied.',

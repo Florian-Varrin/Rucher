@@ -1,4 +1,4 @@
-import { extname, isAbsolute, relative } from 'node:path';
+import { isAbsolute, relative } from 'node:path';
 import {
   type AgentMode,
   DEFAULT_HARNESS,
@@ -26,7 +26,7 @@ import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { configuredLevels } from './levels.ts';
-import { DISK_DOCUMENTS } from './documents.ts';
+import { DISK_DOCUMENTS, textProblem } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
 import {
@@ -96,8 +96,7 @@ function targetChoices(carnet: Carnet, session: string): string[] {
 function documentProblem(path: string): string | undefined {
   if (!isAbsolute(path)) return `A document is given by absolute path, not ${path}`;
   if (DISK_DOCUMENTS.size(path) === undefined) return `No file ${path}`;
-  if (extname(path).toLowerCase() !== '.md') return `A reference is a markdown file, not ${path}`;
-  return undefined;
+  return textProblem(path);
 }
 
 function documentLabel(path: string, cwd: string | null): string {

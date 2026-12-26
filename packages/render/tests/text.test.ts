@@ -69,7 +69,7 @@ test('a launch request keeps what the human chose and tells the main not to laun
       'Kind: plan, chosen by the human, keep it.',
       'Attached: docs/cache.md. Pass them on as `attachments`: [{"type":"doc","path":"/r/docs/cache.md"}].',
       'A fork needs no mission.',
-      'Call `launch_prepare` with proposal 4: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the supervisor does.',
+      'Call `launch_prepare` with proposal 4: a name, a one-line task label, the mode, and for a cold agent a mission, `why` and `done` written from the conversation. Do not launch it: the supervisor does.',
     ].join('\n'),
   );
   expect(

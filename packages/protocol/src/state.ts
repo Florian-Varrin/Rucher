@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { AttachmentInputSchema } from './attachments.ts';
+import { launchBriefShape } from './step.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
@@ -131,6 +132,7 @@ export const LaunchProposalFieldsSchema = z.object({
   mission: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
   deliver: DeliverInputSchema.optional(),
+  ...launchBriefShape,
 });
 export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
 

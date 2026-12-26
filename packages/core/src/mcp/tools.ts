@@ -1,5 +1,7 @@
 import { isAbsolute } from 'node:path';
 import {
+  type LaunchBrief,
+  LaunchBriefSchema,
   EFFORTS,
   ChainStepSchema,
   LevelSchema,
@@ -103,7 +105,7 @@ function defineTool<Schema extends z.ZodObject>(
 
 const session = z.string().optional().describe('Other session: name or id prefix');
 
-const agentName = z.string().min(1).describe('Short agent name, no paths');
+const agentName = z.string().min(1);
 
 // Only when the human names how far the code goes, else the kind and the config decide. A level
 // alone lands on main; own keeps the agent's branch.
@@ -115,6 +117,35 @@ function deliverInput(choice: (typeof DELIVER_CHOICES)[number] | undefined): Del
   if (!choice) return undefined;
   const [level, target = 'main'] = choice.split(' ') as [DeliverLevel, DeliverTarget?];
   return { level, target };
+}
+
+// The brief beside the mission; flat strings keep the definitions small.
+const briefFields = {
+  why: z.string().optional(),
+  done: z.string().optional(),
+};
+const budget = z.string().optional().describe("e.g. '600k, 2h'");
+
+// A count is tokens and a duration is time, so `m` is minutes and `M` millions.
+function budgetInput(words: string | undefined): LaunchBrief['budget'] {
+  const read = words?.split(/[\s,]+/).filter(Boolean) ?? [];
+  if (read.some((word) => !/^(\d+|\d+(\.\d+)?[kKM]|\d+[smhd])$/.test(word))) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      "budget: write tokens, a time or both, like '600k, 2h' (times are whole: 90m, not 1.5h)",
+    );
+  }
+  const limits: { tokens?: string | number; timeout?: string } = {};
+  for (const word of read) {
+    const key = /[smhd]$/.test(word) ? 'timeout' : 'tokens';
+    if (limits[key] !== undefined) {
+      throw new RucherError('INVALID_INPUT', `budget: two values for ${key}`);
+    }
+    if (key === 'timeout') limits.timeout = word;
+    else limits.tokens = /^\d+$/.test(word) ? Number(word) : word;
+  }
+  if (!read.length) return undefined;
+  return LaunchBriefSchema.parse({ budget: limits }).budget;
 }
 
 // The fields agent_start and agent_create share.
@@ -143,18 +174,13 @@ const launchFields = {
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
   effort: z.enum(EFFORTS).optional(),
   level: LevelSchema.optional().describe('1 light to 4 heaviest'),
-  mission: z
-    .string()
-    .optional()
-    .describe(
-      'Few lines: goal, what was settled, what to return. Required when cold; sources in attachments',
-    ),
+  mission: z.string().optional().describe('The goal. Required when cold; sources in attachments'),
+  ...briefFields,
+  budget,
   attachments: z
     .array(attachmentInput)
     .optional()
-    .describe(
-      'Read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
-    ),
+    .describe("By reference. lines: '10-40'. findings: after triage, spawned for this name"),
   deliver,
 };
 
@@ -178,6 +204,9 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     effort: args.effort,
     level: args.level,
     mission: args.mission,
+    why: args.why,
+    done: args.done,
+    budget: budgetInput(args.budget),
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
   };
@@ -271,9 +300,9 @@ const proposalSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe(
-      'Few lines: goal, what was settled, what to return. Required when cold; sources in attachments',
-    ),
+    .describe('The goal. Required when cold; sources in attachments'),
+  ...briefFields,
+  budget,
   attachments: launchFields.attachments,
   deliver,
 });
@@ -295,6 +324,9 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     level: args.level,
     repo: args.repo,
     mission: args.mission,
+    why: args.why,
+    done: args.done,
+    budget: budgetInput(args.budget),
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
   };
@@ -344,7 +376,7 @@ const launchPropose = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    "Main only. Propose a launch the supervisor did not ask for: your idea, a report's Spawn, or when unclear. They launch or dismiss it. When they asked for it: agent_create.",
+    "Main only. Propose a launch nobody asked for: your idea, a report's Spawn, or when unclear. The supervisor decides. If asked: agent_create.",
   schema: proposalSchema.extend({
     kind: z
       .string()
@@ -714,6 +746,7 @@ const promoteSchema = z.object({
   cold: z.boolean().optional().describe('--cold: a new agent starts, the old one closes'),
   fork: z.boolean().optional(),
   mission: z.string().optional().describe('Required when a new agent starts'),
+  ...briefFields,
   new_name: agentName.optional().describe('New agent name, else the old one numbered'),
   target: z.string().optional(),
   deliver,
@@ -738,6 +771,8 @@ function promoteOutput(
     cold: args.cold,
     fork: args.fork,
     mission: args.mission,
+    why: args.why,
+    done: args.done,
     newName: args.new_name,
     target: args.target,
     deliver: deliverInput(args.deliver),
@@ -759,7 +794,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the returned message line. For a cold agent or with cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the reviewed worktree.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the returned message line. A cold agent, or cold, starts a new one from its report and closes the old: launch it. A review promoted to implement takes over the reviewed worktree.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -771,7 +806,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server resumes it, a cold one too. With cold, a new agent starts from its report and the old one closes. A review promoted to implement takes over the reviewed worktree.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server resumes it, a cold one too. With cold, a new agent takes over from its report. A review promoted to implement takes over the reviewed worktree.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });
@@ -843,7 +878,7 @@ const agentBrief = defineTool({
   caller: 'agent',
   readsResources: true,
   description:
-    "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
+    'Your brief, read first when your prompt says so: goal, contract, documents, what was attached.',
   schema: z.object({ name: agentName }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const brief = carnet.brief(sessionId, args.name);

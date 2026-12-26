@@ -43,6 +43,17 @@ export function listJobSteps(ctx: Ctx, job: number): JobStep[] {
   return rows.map(toJobStep);
 }
 
+// An agent continued from step to step holds several: the running one, else the last it touched.
+export function stepOfAgent(ctx: Ctx, agentId: number): JobStep | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT * FROM job_steps WHERE agent_id = ?
+       ORDER BY status = 'running' DESC, updated_at DESC, position DESC LIMIT 1`,
+    )
+    .get(agentId) as JobStepRow | undefined;
+  return row && toJobStep(row);
+}
+
 /** Appends steps to a job, all of them or none. */
 export function addJobSteps(
   ctx: Ctx,

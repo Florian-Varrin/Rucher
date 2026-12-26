@@ -1,5 +1,6 @@
 import { kindDefOf, PresetSnapshotSchema, RucherError } from '@rucher/protocol';
-import { exists, stat } from '@rucher/system';
+import { exists, readStartBytes, stat } from '@rucher/system';
+import { basename, isAbsolute } from 'node:path';
 import type { Attachment } from '@rucher/carnet';
 import {
   type Agent,
@@ -30,6 +31,7 @@ import { promotedReport, writePlaces } from './notes.ts';
 import type { Carnet } from './carnet.ts';
 import { scratchRoots } from './guard.ts';
 import { levelsRule } from './levels.ts';
+import { type AgentTaskBrief, taskBriefOf } from './task-brief.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -42,7 +44,14 @@ export type BriefPartType =
   | 'for_main'
   | 'findings';
 
-// Documents and full reports stay files the agent opens; only short extracts carry text.
+// Reading a file costs a turn, dearer than a thousand pasted tokens; the total keeps a brief well under
+// what a harness takes in one tool result.
+export const PASTE_FILE_BYTES = 4096;
+export const PASTE_TOTAL_BYTES = 16384;
+// Above it, chosen lines are not cut out either.
+const EXCERPT_FILE_BYTES = 1_000_000;
+
+// Full reports and big or session-wide documents stay files the agent opens.
 export interface BriefPart {
   type: BriefPartType;
   title: string;
@@ -50,6 +59,10 @@ export interface BriefPart {
   bytes?: number | null | undefined;
   text?: string | undefined;
   missing?: boolean | undefined;
+  // The chosen lines of a document.
+  lines?: string | undefined;
+  // The file ends before them.
+  pastEnd?: boolean | undefined;
 }
 
 export interface Brief {
@@ -58,7 +71,12 @@ export interface Brief {
   kind: string;
   context: AgentContext | null;
   task: string | null;
+  // The goal.
   mission: string | null;
+  why?: string | undefined;
+  done?: string | undefined;
+  // How one saw the former goal done, after a promotion that kept it.
+  formerDone?: string | undefined;
   // The way of working of the preset it was launched with, as it was then.
   preset?: { name: string; text: string } | undefined;
   contract?: string | undefined;
@@ -259,24 +277,109 @@ function findingsPart(ctx: Ctx, attachment: Extract<Attachment, { type: 'finding
   };
 }
 
-function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
-  const ids = (agent.attachments ?? []).flatMap((attachment) =>
-    attachment.type === 'ref' ? [attachment.id] : [],
+interface Excerpt {
+  title: string;
+  path: string;
+  bytes: number | null;
+  lines?: string | undefined;
+  missing: boolean;
+  // Asked for this agent, so worth carrying.
+  attached: boolean;
+}
+
+// Their values are not for a brief: the agent opens such a file if its work needs it.
+const SECRET_FILE = /^\.env|^id_|\.(env|pem|key)$/i;
+
+// Only what reads as text is carried: markdown is taken in any encoding.
+function utf8Text(path: string, bytes: number): string | undefined {
+  const content = readStartBytes(path, bytes);
+  if (content.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(content);
+  } catch {
+    return undefined;
+  }
+}
+
+function pasted(
+  { path, bytes, lines }: Excerpt,
+  room: number,
+): Pick<BriefPart, 'text' | 'pastEnd'> {
+  const limit = lines ? EXCERPT_FILE_BYTES : Math.min(PASTE_FILE_BYTES, room);
+  if (bytes === null || bytes > limit || SECRET_FILE.test(basename(path))) return {};
+  const content = utf8Text(path, bytes);
+  if (content === undefined) return {};
+  let chosen = content;
+  if (lines) {
+    const all = content.replace(/\n$/, '').split('\n');
+    const [from = 1, to = from] = lines.split('-').map(Number);
+    if (from > all.length) return { pastEnd: true };
+    chosen = all.slice(from - 1, to).join('\n');
+  }
+  const text = chosen.trimEnd();
+  return text && Buffer.byteLength(text) <= room ? { text } : {};
+}
+
+function referencePart(excerpt: Excerpt, room: number): BriefPart {
+  const { title, path, bytes, lines, missing, attached } = excerpt;
+  return {
+    type: 'reference',
+    title,
+    path,
+    bytes,
+    lines,
+    missing: missing || undefined,
+    ...(attached && !missing ? pasted(excerpt, room) : {}),
+  };
+}
+
+// A plan step names a document by its path, with `:10-40` for chosen lines; else it is kept as is.
+function stepReference(ctx: Ctx, ref: string): Excerpt | BriefPart {
+  const [, path = ref, lines] = /^(.*?)(?::(\d+(?:-\d+)?))?$/.exec(ref) ?? [];
+  if (!isAbsolute(path)) return { type: 'reference', title: ref };
+  const size = ctx.documents.size(path);
+  return {
+    title: (size === undefined ? null : ctx.documents.heading(path)) ?? 'Reference',
+    path,
+    bytes: size ?? null,
+    lines,
+    missing: size === undefined,
+    attached: true,
+  };
+}
+
+function referenceParts(ctx: Ctx, agent: Agent, task: AgentTaskBrief): BriefPart[] {
+  const attached = (agent.attachments ?? []).flatMap((attachment) =>
+    attachment.type === 'ref' ? [attachment] : [],
   );
-  const references = listReferences(ctx, agent.session, { ids });
-  const unknown = ids.filter((id) => !getReference(ctx, id));
-  return [
-    ...references
-      .filter((reference) => !reference.removedAt)
-      .map((reference): BriefPart => ({
-        type: 'reference',
+  const ids = attached.map((attachment) => attachment.id);
+  const wanted: (Excerpt | BriefPart)[] = listReferences(ctx, agent.session, { ids })
+    .filter((reference) => !reference.removedAt)
+    .flatMap((reference) => {
+      const named = attached.filter((attachment) => attachment.id === reference.id);
+      // The whole document covers any lines of it.
+      const chosen = named.some((attachment) => !attachment.lines)
+        ? [undefined]
+        : [...new Set(named.map((attachment) => attachment.lines))];
+      return (named.length ? chosen : [undefined]).map((lines) => ({
         title: reference.title ?? 'Reference',
         path: reference.path,
         bytes: reference.bytes,
-        missing: reference.missing || undefined,
-      })),
-    ...unknown.map((id) => missingPart('reference', `Reference ${id}`)),
-  ];
+        lines,
+        missing: reference.missing,
+        attached: named.length > 0,
+      }));
+    });
+  wanted.push(...(task.refs ?? []).map((ref) => stepReference(ctx, ref)));
+  let room = PASTE_TOTAL_BYTES;
+  const parts = wanted.map((item) => {
+    if (!('attached' in item)) return item;
+    const part = referencePart(item, room);
+    room -= Buffer.byteLength(part.text ?? '');
+    return part;
+  });
+  const unknown = ids.filter((id) => !getReference(ctx, id));
+  return [...parts, ...unknown.map((id) => missingPart('reference', `Reference ${id}`))];
 }
 
 function placesOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'notesPath' | 'writes'> {
@@ -317,7 +420,8 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     );
     parts.push(...targetPlanPart(ctx, agent));
   }
-  parts.push(...referenceParts(ctx, agent));
+  const task = taskBriefOf(ctx, agent);
+  parts.push(...referenceParts(ctx, agent, task));
   for (const attachment of agent.attachments ?? []) {
     if (attachment.type === 'deliverable') parts.push(deliverablePart(ctx, agent, attachment));
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
@@ -329,8 +433,7 @@ export function buildBrief(ctx: Ctx, agentId: number, host?: BriefHost): Brief {
     kind: agent.kind,
     context: agent.context,
     task: agent.task,
-    mission: agent.mission,
-    ...formerMissionOf(ctx, agent),
+    ...goalOf(ctx, agent, task),
     ...presetPart(ctx, agent.id),
     ...contractOf(agent),
     ...loopOf(ctx, agent),
@@ -352,6 +455,29 @@ function planRules(
 function presetPart(ctx: Ctx, agentId: number): Pick<Brief, 'preset'> {
   const preset = PresetSnapshotSchema.safeParse(presetOf(ctx, agentId)).data;
   return preset?.text ? { preset: { name: preset.name, text: preset.text } } : {};
+}
+
+// A step's goal, with what the agent's own mission adds to it.
+export function withMission(goal: string, mission: string | null): string {
+  return mission && mission !== goal ? `${goal}\n\n${mission}` : goal;
+}
+
+function goalOf(
+  ctx: Ctx,
+  agent: Agent,
+  { goal, formerGoal, why, done, formerDone }: AgentTaskBrief,
+): Pick<Brief, 'mission' | 'missionOf' | 'why' | 'done' | 'formerDone'> {
+  if (goal !== undefined) return { mission: withMission(goal, agent.mission), why, done };
+  const asked = { mission: agent.mission, why, done, formerDone };
+  if (formerGoal === undefined) return { ...asked, ...formerMissionOf(ctx, agent) };
+  // A cold agent given a new mission has its new goal.
+  const renewed = agent.context === 'cold' && !promotionOf(ctx, agent.id)?.missionKept;
+  if (renewed || !agent.promotedFrom) return asked;
+  return {
+    ...asked,
+    mission: withMission(formerGoal, agent.mission),
+    missionOf: agent.promotedFrom,
+  };
 }
 
 function formerMissionOf(ctx: Ctx, agent: Agent): Pick<Brief, 'missionOf'> {

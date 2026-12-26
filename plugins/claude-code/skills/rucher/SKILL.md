@@ -24,7 +24,7 @@ Research gathers information (how something works, why, what exists), even when 
 - **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
 - **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on the user". When the agent meant is unclear, ask back.
 
-- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
+- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` (its goal), `why`, `done` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
 
 ## Status
 

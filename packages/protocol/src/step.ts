@@ -29,6 +29,16 @@ const briefShape = {
 export const BriefSchema = z.strictObject(briefShape);
 export type TaskBrief = z.infer<typeof BriefSchema>;
 
+// What a launch or a promotion adds to its mission, which is the goal. All optional.
+export const launchBriefShape = {
+  why: z.string().optional(),
+  done: z.string().optional(),
+  budget: z.object(budgetShape).optional(),
+};
+export const LaunchBriefSchema = z.object(launchBriefShape);
+export type LaunchBrief = z.infer<typeof LaunchBriefSchema>;
+export type LaunchBriefInput = z.input<typeof LaunchBriefSchema>;
+
 // `job` and `main:<range>` are targets, so no step may be called so.
 export const STEP_ID = /^(?!(job|main)$)[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const stepId = z

@@ -1,4 +1,6 @@
+import * as z from 'zod/v4';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { stepOfAgent } from './job-steps.ts';
 import {
   type Attachment,
   type AttachmentInput,
@@ -27,6 +29,8 @@ import {
   parseThen,
   RucherError,
   type AgentStopKind,
+  type LaunchBrief,
+  LaunchBriefSchema,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
@@ -221,6 +225,8 @@ export interface StartAgentInput {
   job?: number | undefined;
   // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
+  // What the brief adds to the mission.
+  brief?: StoredBrief | undefined;
   // The preset as it was at launch, so editing or removing its file changes nothing.
   preset?: Snapshot | undefined;
   // Only when the launch names one: else the kind's.
@@ -727,8 +733,15 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     agent: name,
     agentId: id,
     note: input.task,
-    ...(input.origin || input.preset || input.sources
-      ? { payload: { origin: input.origin, preset: input.preset, sources: input.sources } }
+    ...(input.origin || input.preset || input.sources || input.brief
+      ? {
+          payload: {
+            origin: input.origin,
+            preset: input.preset,
+            sources: input.sources,
+            brief: input.brief,
+          },
+        }
       : {}),
   });
   return agentById(ctx, id);
@@ -750,6 +763,7 @@ export function resolveAttachments(
         return {
           type: 'ref',
           id: addReference(ctx, session, { path: input.path, scope: 'agent', runDirectory }).id,
+          ...(input.lines ? { lines: input.lines } : {}),
         };
       case 'ref': {
         const reference = getReference(ctx, input.id);
@@ -1052,6 +1066,7 @@ export interface PromoteAgentInput {
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
+  brief?: LaunchBrief | undefined;
   target?: string | undefined;
   kinds?: KindCatalog | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
@@ -1128,6 +1143,66 @@ export function presetOf(ctx: Ctx, agentId: number): Snapshot | undefined {
   return snapshot.safeParse(payload?.preset).data;
 }
 
+// What an agent keeps of a brief: a plan step's documents too, when it takes over from one.
+export interface StoredBrief extends LaunchBrief {
+  refs?: string[] | undefined;
+}
+
+export interface KeptBrief extends StoredBrief {
+  // Said of a goal that a promotion kept as the former one.
+  formerDone?: string | undefined;
+}
+
+const storedBrief = LaunchBriefSchema.extend({ refs: z.array(z.string()).optional() });
+
+/** Whether the agent was promoted while it held this plan step. */
+export function promotedOnStep(ctx: Ctx, agentId: number, job: number, step: string): boolean {
+  return !!ctx.db
+    .prepare(
+      `SELECT 1 FROM events WHERE agent_id = ? AND type = 'promoted'
+         AND json_extract(payload, '$.step.job') = ? AND json_extract(payload, '$.step.id') = ?`,
+    )
+    .get(agentId, job, step);
+}
+
+/**
+ * The brief an agent was launched with, as its promotions changed it; with `step`, only what the
+ * promotions made on that plan step said.
+ */
+export function launchBriefOf(
+  ctx: Ctx,
+  agentId: number,
+  step?: { job: number; id: string },
+): KeptBrief {
+  const rows = ctx.db
+    .prepare(
+      "SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('started', 'promoted') ORDER BY id",
+    )
+    .all(agentId) as { type: string; payload: string | null }[];
+  let kept: KeptBrief = {};
+  for (const row of rows) {
+    const payload = fromJsonColumn(snapshot, row.payload);
+    if (step) {
+      const on = payload?.step as { job?: unknown; id?: unknown } | undefined;
+      if (row.type === 'started' || on?.job !== step.job || on.id !== step.id) continue;
+    }
+    const given: StoredBrief = storedBrief.safeParse(payload?.brief ?? {}).data ?? {};
+    if (row.type === 'started') {
+      kept = given;
+      continue;
+    }
+    // A reason and a budget outlast a promotion; how one sees it done belongs to its goal.
+    kept = {
+      why: given.why ?? kept.why,
+      refs: kept.refs,
+      budget: given.budget ?? kept.budget,
+      done: given.done,
+      formerDone: payload?.mission_kept === true ? (kept.done ?? kept.formerDone) : undefined,
+    };
+  }
+  return kept;
+}
+
 /** The agent a new one replaced, from its first journal entry. */
 export function originOf(ctx: Ctx, agentId: number): AgentOrigin | undefined {
   const row = ctx.db
@@ -1152,6 +1227,7 @@ export function promoteAgent(
   const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
   const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
   const data = toJsonColumn(providerData, input.providerData, 'provider_data');
+  const held = stepOfAgent(ctx, agent.id);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
@@ -1197,6 +1273,8 @@ export function promoteAgent(
       recommended_then: agent.recommendedThen,
       former_target: agent.target ?? undefined,
       mission_kept: (agent.context === 'cold' && !input.mission?.trim()) || undefined,
+      brief: input.brief,
+      step: held && { job: held.job, id: held.step.id },
       untold: input.untold || undefined,
     },
   });

@@ -6,7 +6,7 @@ export interface AgentResources {
   elapsedMs?: number | undefined;
   // Seconds, from autonomy.budget.timeout.
   timeout?: number | undefined;
-  tokens?: { used: number; limit?: number | undefined } | undefined;
+  tokens?: { used?: number | undefined; limit?: number | undefined } | undefined;
   context?: { tokens: number; compactAt?: number | undefined } | undefined;
 }
 
@@ -16,6 +16,12 @@ export function formatDuration(seconds: number): string {
   const hours = seconds / 3600;
   if (hours < 48) return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
   return `${Math.round(hours / 24)} d`;
+}
+
+function tokenPart({ used, limit }: NonNullable<AgentResources['tokens']>): string | undefined {
+  if (used === undefined)
+    return limit === undefined ? undefined : `tokens ${formatTokens(limit)} at most`;
+  return `tokens ${formatTokens(used)}${limit === undefined ? '' : ` / ${formatTokens(limit)}`}`;
 }
 
 // Under a minute, the time tells nothing unless there is a timeout to measure it against.
@@ -31,8 +37,7 @@ export function resourcesText(resources: AgentResources): string | undefined {
   const parts = [
     rounds && `rounds sent back ${rounds.used}/${rounds.rounds}`,
     timePart(resources.elapsedMs, resources.timeout),
-    tokens &&
-      `tokens ${formatTokens(tokens.used)}${tokens.limit === undefined ? '' : ` / ${formatTokens(tokens.limit)}`}`,
+    tokens && tokenPart(tokens),
     context &&
       `context ${formatTokens(context.tokens)}${context.compactAt === undefined ? '' : ` / ${formatTokens(context.compactAt)} before compaction`}`,
   ].filter((part): part is string => typeof part === 'string');

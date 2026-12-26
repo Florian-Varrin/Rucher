@@ -1,6 +1,9 @@
 import {
   type AgentMode,
   type ChainStep,
+  type LaunchBrief,
+  type LaunchBriefInput,
+  LaunchBriefSchema,
   type DeliverInput,
   type Effort,
   type LaunchSources,
@@ -48,6 +51,7 @@ import {
   reportPath,
   reportsDirectory,
 } from '@rucher/system';
+import { withMission } from '../brief.ts';
 import { keptReportPath } from '../report.ts';
 import { freeSandbox } from '../sandbox.ts';
 import { type WorkflowRun } from '@rucher/carnet';
@@ -101,6 +105,9 @@ export interface CreateAgentInput {
   // The efforts a model takes, when the harness lists them.
   efforts?: ((model: string) => readonly string[]) | undefined;
   mission?: string | undefined;
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
   // The workspace repo the server makes the isolated space from, when there are several.
@@ -127,6 +134,27 @@ export interface CreateResult {
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
   effects: AgentEffect[];
+}
+
+// The budget's words are read here, for every way in.
+function givenBrief(input: {
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
+}): LaunchBrief | undefined {
+  const parsed = LaunchBriefSchema.safeParse({
+    why: input.why?.trim() || undefined,
+    done: input.done?.trim() || undefined,
+    budget: input.budget,
+  });
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((issue) => `budget: ${issue.message}`);
+    throw new RucherError('INVALID_INPUT', problems.join('; '));
+  }
+  const { why, done, budget } = parsed.data;
+  const limits = budget?.tokens !== undefined || budget?.timeout !== undefined;
+  if (!why && !done && !limits) return undefined;
+  return { why, done, ...(limits ? { budget } : {}) };
 }
 
 // A workspace the server made for a launch that then failed goes with it.
@@ -159,6 +187,9 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     model: input.model ?? stored.model,
     effort: input.effort ?? stored.effort,
     mission: input.mission ?? stored.mission,
+    why: input.why ?? stored.why,
+    done: input.done ?? stored.done,
+    budget: input.budget ?? stored.budget,
     attachments: input.attachments ?? stored.attachments,
     deliver: input.deliver ?? stored.deliver,
     level: input.level ?? stored.level,
@@ -271,6 +302,7 @@ function createAgent(
     preset?: LaunchPreset | undefined;
     // The one a new agent takes over with its predecessor's work.
     carried?: PresetSnapshot | undefined;
+    refs?: readonly string[] | undefined;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
@@ -386,6 +418,9 @@ function createAgent(
       effort,
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
+      brief: resolved.refs?.length
+        ? { ...givenBrief(input), refs: [...resolved.refs] }
+        : givenBrief(input),
       origin: input.origin,
       preset: presetSources ? presetSnapshot(preset, presetSources) : resolved.carried,
       sources: presetSources || sources,
@@ -436,8 +471,11 @@ function approveSources(carnet: Carnet, session: string, agent: Agent, host: Ste
 
 export type PromoteInput = Omit<
   PromoteAgentInput,
-  'kindDef' | 'kinds' | 'stepIndex' | 'isolatedSpace' | 'isolationRequired'
+  'kindDef' | 'kinds' | 'stepIndex' | 'isolatedSpace' | 'isolationRequired' | 'brief'
 > & {
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
   // As at launch.
   isolated?: string | false | undefined;
   baseCommit?: string | undefined;
@@ -530,7 +568,13 @@ export function promote(
   const newName = startsNew
     ? given.newName?.trim() || carnet.agents.successorName(session, name)
     : name;
-  if (startsNew && !given.mission?.trim() && !current.mission) {
+  const asked = carnet.agents.taskBrief(current);
+  if (
+    startsNew &&
+    !given.mission?.trim() &&
+    !current.mission &&
+    !(asked.goal ?? asked.formerGoal)
+  ) {
     throw new RucherError(
       'MISSION_REQUIRED',
       `${newName} starts cold and will not see the conversation: pass a mission`,
@@ -667,6 +711,7 @@ function promoteAgent(
   const kept = promotedFindings(carnet, session, name);
   let agent: ClosedAgent = carnet.agents.promote(session, name, {
     ...input,
+    brief: givenBrief(input),
     isolatedSpace: input.isolated || undefined,
     providerData: providerData(
       input.providerData,
@@ -765,6 +810,14 @@ function leaveRun(
   return { run, left: !ends };
 }
 
+function successorBrief(former: LaunchBrief, input: PromoteInput) {
+  return {
+    why: input.why?.trim() || former.why,
+    done: input.done,
+    budget: input.budget ?? former.budget,
+  };
+}
+
 // The new agent starts from what the old one produced, which closes.
 function promoteAsNew(
   carnet: Carnet,
@@ -778,7 +831,11 @@ function promoteAsNew(
 ): PromoteResult {
   const { step, onPath } = position;
   const isolatedSpace = input.isolated || current.isolatedSpace || undefined;
-  const mission = input.mission?.trim() || current.mission || undefined;
+  const asked = carnet.agents.taskBrief(current);
+  const goal = asked.goal ?? asked.formerGoal;
+  const mission =
+    input.mission?.trim() ||
+    (goal ? withMission(goal, current.mission) : (current.mission ?? undefined));
   const moved = movesSpace(current, input);
   const keptData = providerData(
     moved ? input.providerData : { ...current.providerData, ...input.providerData },
@@ -803,6 +860,7 @@ function promoteAsNew(
       job: current.job ?? undefined,
       cold: true,
       mission,
+      ...successorBrief(asked, input),
       target: input.target,
       isolated: isolatedSpace,
       baseCommit: input.baseCommit,
@@ -825,6 +883,7 @@ function promoteAsNew(
       providerData: keptData,
       server,
       carried: carnet.agents.preset(current.id),
+      refs: asked.refs,
     },
   );
   // A read-only kind goes on in the same sandbox; an isolated kind has its isolated space instead.

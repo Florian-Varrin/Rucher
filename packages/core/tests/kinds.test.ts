@@ -558,7 +558,7 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
     [
       '# Brief of hook-check (review)',
       '',
-      '## Mission',
+      '## Goal',
       '',
       'Check it',
       '',
@@ -1338,7 +1338,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
     [
       '# Brief of guard-git (implement)',
       '',
-      '## Mission',
+      '## Goal',
       '',
       'fix',
       '',

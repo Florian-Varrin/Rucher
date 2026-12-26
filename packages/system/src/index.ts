@@ -12,6 +12,7 @@ export {
   readdirEntries,
   readFile,
   readStart,
+  readStartBytes,
   removeEmptyFolder,
   removeFile,
   rename,

@@ -41,7 +41,7 @@ Research gathers information (how something works, why, what exists), even when 
 
 <!-- skill:skip end -->
 
-- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
+- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` (its goal), `why`, `done` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
 
 <!-- skill:skip start -->
 

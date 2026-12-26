@@ -12,6 +12,7 @@ import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
 import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
+import { launchBriefShape } from './step.ts';
 import {
   AgentViewSchema,
   LaunchProposalFieldsSchema,
@@ -269,6 +270,7 @@ const launchFields = {
   deliver: DeliverInputSchema.optional(),
   // The workspace repo the server makes the isolated space from, by name; needed when it has several.
   repo: z.string().min(1).optional(),
+  ...launchBriefShape,
 };
 
 export const AgentCreateParamsSchema = z.object({
@@ -730,7 +732,7 @@ export const ReferenceSchema = z.object({
 });
 export type ReferenceData = z.infer<typeof ReferenceSchema>;
 
-// A markdown file, by absolute path. With an agent, it goes into that open agent's brief only.
+// A text file, by absolute path. With an agent, it goes into that open agent's brief only.
 export const RefAddParamsSchema = z.object({
   session,
   path: z.string().min(1),

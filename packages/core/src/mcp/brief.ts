@@ -9,11 +9,27 @@ import {
   writeRule,
 } from '@rucher/render';
 
+// Longer than any run of backticks inside, so the document cannot close it.
+function fenced(text: string): string[] {
+  const runs = [...text.matchAll(/`+/g)].map((run) => run[0].length);
+  const fence = '`'.repeat(Math.max(2, ...runs) + 1);
+  return [fence, text, fence];
+}
+
+function referenceLines(part: BriefPart): string[] {
+  const missing = part.missing ? ' (missing)' : '';
+  if (!part.path) return [`- ${part.title}${missing}`];
+  const size = formatBytes(part.bytes ?? null);
+  const pastEnd = part.pastEnd ? ' (the file has no such lines)' : '';
+  const chosen = part.lines ? ` · lines ${part.lines}${pastEnd}` : '';
+  const pasted = part.text === undefined ? '' : ', pasted here';
+  const line = `- ${part.title}: ${part.path} · ${size}${chosen}${missing}${pasted}`;
+  return [line, ...(part.text === undefined ? [] : fenced(part.text))];
+}
+
 function partLines(part: BriefPart): string[] {
   const missing = part.missing ? ' (missing)' : '';
-  if (part.type === 'reference') {
-    return [`- ${part.title}: ${part.path ?? '?'} · ${formatBytes(part.bytes ?? null)}${missing}`];
-  }
+  if (part.type === 'reference') return referenceLines(part);
   const lines = [`## ${part.title}${missing}`];
   if (part.path)
     lines.push(`file: ${part.path}${part.bytes != null ? ` · ${formatBytes(part.bytes)}` : ''}`);
@@ -21,7 +37,7 @@ function partLines(part: BriefPart): string[] {
   return [...lines, ''];
 }
 
-function missionLines(brief: Brief): string[] {
+function goalLines(brief: Brief): string[] {
   const mission = brief.mission ?? brief.task ?? 'none given';
   if (!brief.missionOf) return [mission];
   const work = brief.parts.some((part) => part.type === 'findings')
@@ -32,15 +48,24 @@ function missionLines(brief: Brief): string[] {
   return [
     `Now, as ${brief.kind}: ${work}.`,
     '',
-    `### Former mission, as ${brief.missionOf}: already done`,
+    `### Former goal, as ${brief.missionOf}: already done`,
     '',
     mission,
+    ...(brief.formerDone ? ['', `Done when, then: ${brief.formerDone}`] : []),
   ];
+}
+
+// What was asked, in the same form for every agent.
+function askedLines(brief: Brief): string[] {
+  const lines = ['## Goal', '', ...goalLines(brief), ''];
+  if (brief.why) lines.push('## Why', '', brief.why, '');
+  if (brief.done) lines.push('## Done when', '', brief.done, '');
+  return lines;
 }
 
 export function renderBrief(brief: Brief, resources?: string): string {
   const lines = [`# Brief of ${brief.name} (${brief.kind})`, ''];
-  lines.push('## Mission', '', ...missionLines(brief), '');
+  lines.push(...askedLines(brief));
   if (brief.preset) {
     lines.push(`## Way of working (preset ${brief.preset.name})`, '', brief.preset.text, '');
   }

@@ -48,7 +48,7 @@ A preset and a mission start the agent, with no turn of the main: a client calls
 
 In the app, `/<name> <mission>` in the message field launches the preset in the session shown, and Ctrl+K lists them too, under "Presets". A preset wins over a skill or harness command of the same name. Two kinds are listed with the reason why they cannot be launched: one with a problem, which leaves a harness command of its name usable, and one named like a group of actions (`gui`, `session`, `agent`, `job`, `ref`) or like a word that already runs an action (`vim`, `rename`, `compact`). Only the app knows those names: `presets check` does not report them. Changes to the files show up without a restart.
 
-The agent's brief holds the mission as written, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
+The agent's brief holds the mission as written, as its goal, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
 
 Each value comes from what is said at launch, else the preset, else the [usual resolution](config.md) (for a fork, the main's run). The launch says where each one came from.
 
