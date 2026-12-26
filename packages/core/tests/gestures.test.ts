@@ -125,3 +125,20 @@ test('only what the turn was given is passed up, by when its agent handed in', (
   passUpUndecided(carnet, 's', [item('read'), item('back'), item('other')], given, 'orchestrator');
   expect(marked).toEqual(['read']);
 });
+
+test('a failure after what the turn read is not left by it', () => {
+  const marked: string[] = [];
+  const carnet = {
+    agents: { list: () => [] },
+    passedUp: { mark: (_session: string, id: string) => marked.push(id) },
+  } as unknown as Carnet;
+  const item = (agent: string, at: string) =>
+    ({ id: agent, agent, at, type: 'failed', expected: { who: 'owner', why: '' } }) as PendingItem;
+  const given = new Map([
+    ['read', '2026-01-01T11:00'],
+    ['again', '2026-01-01T11:00'],
+  ]);
+  const items = [item('read', '2026-01-01T10:00'), item('again', '2026-01-01T12:00')];
+  passUpUndecided(carnet, 's', items, given, 'orchestrator');
+  expect(marked).toEqual(['read']);
+});

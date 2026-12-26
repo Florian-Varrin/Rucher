@@ -573,3 +573,4 @@ export {
   queueRemovedWorkflows,
   takeOldWorkflowsWarning,
 } from './removed-workflows.ts';
+export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';

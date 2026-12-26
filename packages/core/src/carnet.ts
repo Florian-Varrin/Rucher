@@ -292,7 +292,12 @@ import {
   settleReplies,
 } from './actions/reply.ts';
 import { withdrawOutdated } from './gestures.ts';
-import { agentExpected, type AskedPermission, dropGonePassedUp } from './pending.ts';
+import {
+  agentExpected,
+  type AskedPermission,
+  dropGonePassedUp,
+  failedExpected,
+} from './pending.ts';
 import { checkPlan } from './plan-check.ts';
 import {
   approveSteps,
@@ -541,6 +546,11 @@ export class Carnet {
     } finally {
       this.judging = already;
     }
+  }
+
+  /** The job's owner when it is to settle an agent's failed turn. */
+  failedExpected(agent: Agent): ReturnType<typeof failedExpected> {
+    return this.unjudged(() => failedExpected(this, agent));
   }
 
   // Judging an agent reads views, which would judge it again.

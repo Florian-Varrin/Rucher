@@ -11,6 +11,8 @@ import {
   openWorkspaceCarnet,
   prepareServerNew,
 } from '../src/index.ts';
+import { checkPlan } from '../src/plan-check.ts';
+import { startReadySteps } from '../src/scheduler.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
 import { summarizeReport } from '../src/kinds.ts';
 import { endedContext } from '../src/main-context.ts';
@@ -115,6 +117,8 @@ function setup({ cold = false } = {}) {
     reportPath,
     carnet,
     session,
+    workspace,
+    env,
     config,
     define,
     handIn,
@@ -707,5 +711,90 @@ describe('after the approval', () => {
     expect(item().note).toContain('r1 sends back to s1 at most 3 times.');
     approve();
     expect(frozen().find(({ step }) => step.id === 'r1')!.step.loop!.rounds).toBe(3);
+  });
+});
+
+describe('in a workspace without a repository', () => {
+  const PLAN = plan(step('id: s1, kind: implement'), step('id: s2, kind: research, deps: [s1]'));
+
+  test('the approval is refused with what to do, and not offered', () => {
+    const f = setup();
+    f.handIn(PLAN);
+    const bare = openWorkspaceCarnet({ ...f.workspace, repos: [] }, { env: f.env });
+    const item = pendingItems(bare, f.session, [], HOST).find(({ agent }) => agent === 'csv')!;
+
+    expect(item.note).toContain('This workspace has no repository, and step s1 works in one');
+    expect(item.note).toContain('rucher ws add <path> --ws shop');
+    const approve = item.options.find(({ id }) => id.startsWith('approve:'))!;
+    expect(approve.unavailable).toBe(true);
+    expect(() => bare.plans.approve(f.session, 'csv', 1, HOST)).toThrow('has no repository');
+    expect(bare.steps.ofPlan(bare.agents.require(f.session, 'csv').id)).toEqual([]);
+  });
+
+  test('a step blocked for it speaks to the user, offers no start and is told once', () => {
+    const f = setup();
+    f.handIn(PLAN);
+    f.approve();
+    const bare = openWorkspaceCarnet({ ...f.workspace, repos: [] }, { env: f.env });
+    const start = () => startReadySteps(bare, f.session, { ...HOST, harness: 'claude-code' });
+    const told = () => bare.mainContext.list(f.session, { kinds: ['step.blocked'] });
+
+    start();
+    const item = pendingItems(bare, f.session, [], HOST).find(({ id }) => id.endsWith(':s1'))!;
+    expect(item.text).toContain('Add one with `rucher ws add <path> --ws shop`');
+    expect(item.text).not.toContain('isolated');
+    expect(item.options.map(({ id }) => id)).toEqual(['step:skip']);
+    bare.steps.restart(f.session, f.job(), 's1');
+    start();
+    expect(told()).toHaveLength(1);
+  });
+
+  test('a promotion that needs one is not offered, and is refused for the user', () => {
+    const f = setup();
+    f.handIn(plan(step('id: s1, kind: implement')));
+    const bare = openWorkspaceCarnet({ ...f.workspace, repos: [] }, { env: f.env });
+    const item = pendingItems(bare, f.session, [], HOST).find(({ agent }) => agent === 'csv')!;
+    const promote = item.options.find(({ id }) => id === 'next:promote:implement')!;
+
+    expect(promote).toMatchObject({ unavailable: true, recommended: false });
+    expect(() =>
+      bare.supervisor.reply(f.session, { item: item.id, option: promote.id }, HOST),
+    ).toThrow('Add one with `rucher ws add <path> --ws shop`');
+  });
+});
+
+describe('in a workspace with several repositories', () => {
+  const two = (f: ReturnType<typeof setup>) =>
+    openWorkspaceCarnet(
+      { ...f.workspace, repos: [...f.workspace.repos, { name: 'other', path: '/nowhere' }] },
+      { env: f.env },
+    );
+
+  test('a step that names none is at fault in the plan check, unless it carries one on', () => {
+    const f = setup();
+    const carnet = two(f);
+    const content = plan(
+      step('id: s1, kind: implement'),
+      step('id: s2, kind: implement, repos: [shop-0]'),
+      step('id: r1, kind: review, target: s2'),
+      step('id: s3, kind: implement, continue: r1'),
+    );
+    const { problems } = checkPlan(carnet, f.session, content, HOST);
+
+    expect(problems).toMatchObject([
+      { step: 's1', field: 'repos', fix: 'write repos: [<one of shop-0, other>]' },
+    ]);
+  });
+
+  test('an approved step that names none offers no start', () => {
+    const f = setup();
+    f.handIn(plan(step('id: s1, kind: implement'), step('id: s2, kind: research, deps: [s1]')));
+    f.approve();
+    const carnet = two(f);
+    startReadySteps(carnet, f.session, { ...HOST, harness: 'claude-code' });
+    const item = pendingItems(carnet, f.session, [], HOST).find(({ id }) => id.endsWith(':s1'))!;
+
+    expect(item.text).toContain('the step names none');
+    expect(item.options.map(({ id }) => id)).toEqual(['step:skip']);
   });
 });

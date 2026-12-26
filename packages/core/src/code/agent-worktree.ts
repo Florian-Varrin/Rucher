@@ -12,12 +12,14 @@ import { resolveFor } from './deliver.ts';
 import { holdsSnapshot, mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
+  sessionLabel,
   branchPrefix,
   integratedRequired,
   worktreePlaceFor,
   worktreeRequired,
   worktreeCommandFor,
 } from './worktree-name.ts';
+import { sameReason } from './same-reason.ts';
 import { filesLeftOut } from '../apply-choices.ts';
 
 export interface AgentWorktree {
@@ -269,6 +271,8 @@ function releaseSpace(
 }
 
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
+  sameRefusal: (carnet, session, one, other) =>
+    sameReason(one, other, sessionLabel(carnet.sessions.require(session))),
   release: releaseAgentWorktree,
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   atBase: worktreeAtBase,

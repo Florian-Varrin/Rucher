@@ -829,3 +829,22 @@ test("a turn's usage says what its first and last calls read, not their sum", ()
   expect(result()).toMatchObject({ firstContextTokens: 20_001, lastContextTokens: 67_001 });
   expect(result()).not.toHaveProperty('firstContextTokens');
 });
+
+test.each([
+  [{ subtype: 'success', is_error: true, result: 'API Error: 529 Overloaded' }, '529 Overloaded'],
+  [
+    { subtype: 'error_max_turns', is_error: true, errors: ['too many', 'turns'] },
+    'too many; turns',
+  ],
+])('a turn that failed says why before it ends', (result, why) => {
+  const events = createTranslator()({
+    type: 'result',
+    ...result,
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+  } as never);
+  expect(events.slice(1)).toEqual([
+    { type: 'error', message: expect.stringContaining(why) },
+    { type: 'turn-end', reason: 'failed' },
+  ]);
+});

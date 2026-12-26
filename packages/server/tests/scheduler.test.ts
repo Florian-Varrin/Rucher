@@ -629,8 +629,9 @@ test('no accept choice is offered when no repo says where the next step would wo
   const second = join(s.host.root, 'repos', 'shop-web');
   mkdirSync(second, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: second });
-  addWorkspaceRepo('shop', second, s.host.env);
   await s.approve(plan(research('s1', 'alpha'), implement('s2', 'bravo', ', continue: s1')));
+  // A plan is not approved while a step names no repository among several.
+  addWorkspaceRepo('shop', second, s.host.env);
   await s.started('alpha');
   await s.handIn('alpha');
   const item = (await s.pending()).find((entry) => entry.agent === 'alpha')!;

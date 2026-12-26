@@ -26,6 +26,7 @@ import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
+import { noRepoFor } from './no-repo.ts';
 import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.ts';
 import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
@@ -199,6 +200,8 @@ export function approveSteps(
   }
   if (!steps.length)
     throw new RucherError('INVALID_INPUT', `The plan of ${name} has no steps block`);
+  const noRepo = noRepoFor(carnet, steps);
+  if (noRepo) throw new RucherError('ISOLATION_REQUIRED', noRepo);
   const { replaced } = carnet.steps.besidePlan(agent.job!, agent.id);
   carnet.steps.setPlan(session, agent.job!, agent.id, steps);
   firstVersion(carnet, agent);

@@ -38,6 +38,7 @@ import {
   SESSION_TARGET,
   WITH_THE_OTHERS,
   LEAD_REPLY,
+  retryMessage,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { answerHeld, type HeldGesture } from '../gestures.ts';
@@ -55,6 +56,7 @@ import {
   discussionContexts,
   launchedContext,
   modifiedContext,
+  closedContext,
   planApprovedContext,
   proposalContext,
   triagedContexts,
@@ -63,6 +65,7 @@ import { nextOptions } from '../next-options.ts';
 import {
   APPLY_OPTION,
   APPROVE_OPTION,
+  FAILED_OPTION,
   SPLIT_OPTION,
   HELD_OPTION,
   RESUME_OPTION,
@@ -79,6 +82,8 @@ import { launchFixes } from './fixes.ts';
 import { heldVerifies } from '../verify-rounds.ts';
 import type { TriageInput } from './findings.ts';
 import type { NextPick } from './next.ts';
+import { refuseWithoutRepo } from '../no-repo.ts';
+import { turnFailure } from '../turn-failure.ts';
 
 export interface ReplyInput {
   item: string;
@@ -577,6 +582,22 @@ function agentReply(call: Call): Done {
     },
     effects,
   });
+  if (item.type === 'failed') {
+    if (chosen?.id === FAILED_OPTION.close) {
+      const closed = carnet.agents.drop(session, name);
+      return {
+        line: { to: toServer, agent, text: replyText(chosen.label, name) },
+        effects: [{ type: 'close', agent: closed.id }],
+        contexts: [closedContext(closed)],
+      };
+    }
+    const words = text ?? retryMessage(turnFailure(carnet, agent)!.cause);
+    const result = carnet.agents.modify(session, name, words);
+    return {
+      ...resumes(result.effects, text ?? chosen!.label),
+      contexts: [modifiedContext(result.agent, words)],
+    };
+  }
   if (!chosen || (item.type === 'blocked' && chosen.id === 'next:resume' && text)) {
     if (item.type === 'blocked') {
       const step = carnet.agents.step(session, { name, step: 'answered', note: text });
@@ -790,7 +811,11 @@ export function reply(
     }
     throw refuse(`option ${input.option}`);
   }
-  if (chosen?.unavailable) throw refuse(chosen.label);
+  if (chosen?.unavailable) {
+    const kind = /^next:promote:(.+)$/.exec(chosen.id)?.[1];
+    if (kind) refuseWithoutRepo(carnet, carnet.kindDefinition(kind));
+    throw refuse(chosen.label);
+  }
   const text = input.text?.trim() || undefined;
   if (!chosen && text !== undefined && item.freeText === null) throw refuse('text');
   if (!chosen && text === undefined && !(input.answers && item.type === 'session-question')) {

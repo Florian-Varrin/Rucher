@@ -470,7 +470,8 @@ export class Runners {
         continue;
       }
       const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
-      const yours = carnet.status.agent(agent).expected === 'session';
+      const yours =
+        (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent)) === 'session';
       ends.set(agent.name, {
         name: agent.name,
         how,

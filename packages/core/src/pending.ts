@@ -50,6 +50,12 @@ import {
   heldText,
   heldTitle,
   STOPPED_JOB_TITLE,
+  FAILED_LABELS,
+  failedText,
+  failedTitle,
+  noRepoPromoteText,
+  NOT_TAKEN_UP,
+  notTakenUpTitle,
   stoppedJobText,
   waveText,
   waveTitle,
@@ -90,6 +96,8 @@ import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
 import { oncePerRead } from './read-cache.ts';
 import { heldVerifies } from './verify-rounds.ts';
+import { turnFailure } from './turn-failure.ts';
+import { lacksRepo, stuckStepText } from './no-repo.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -320,6 +328,14 @@ function promotionAsk(scope: Scope, agent: Agent, next: NextOptionData): Pending
   ];
 }
 
+// A promotion that has no repository to work in.
+function lacksRepoFor(carnet: Carnet, next: NextOptionData): boolean {
+  if (next.type !== 'promote') return false;
+  return carnet.kinds().resolved.has(next.kind!)
+    ? lacksRepo(carnet, carnet.kindDefinition(next.kind!))
+    : false;
+}
+
 function nextPendingOption(
   scope: Scope,
   agent: Agent,
@@ -337,14 +353,16 @@ function nextPendingOption(
         ? 'later'
         : 'act';
   const ask =
-    next.type === 'promote'
+    next.type === 'promote' && !lacksRepoFor(scope.carnet, next)
       ? promotionAsk(scope, agent, next)
       : next.type === 'send-back' && !next.round
         ? [{ field: 'text' as const, label: ASK_LABELS.rework(next.target!) }]
         : [];
+  const blocked = lacksRepoFor(scope.carnet, next);
   return option(nextOptionId(next), label, {
+    ...(blocked ? { unavailable: true } : {}),
     ...(next.confirm ? { confirm: next.confirm } : {}),
-    recommended: next.recommended,
+    recommended: next.recommended && !blocked,
     role,
     turn:
       next.type === 'summarize' ||
@@ -419,6 +437,11 @@ function planOption(
   plan: PlanChoice,
   offered: readonly PendingOption[],
 ): PendingOption | undefined {
+  if (plan.approvable?.noRepo) {
+    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+      unavailable: true,
+    });
+  }
   if (plan.approvable) {
     return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
       recommended: plan.several || !offered.some((entry) => entry.recommended),
@@ -473,6 +496,10 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     : agent.nothingToApply
       ? NOTHING_TO_APPLY
       : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
+  const stuck = promotions.find((next) => lacksRepoFor(scope.carnet, next));
+  const noRepo =
+    plan?.approvable?.noRepo ??
+    (stuck && noRepoPromoteText(stuck.kind!, scope.carnet.workspace!.name));
   return {
     ...head,
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
@@ -480,6 +507,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     note:
       type === 'plan'
         ? [
+            noRepo,
             text,
             plan?.approvable?.notes,
             served && plan?.split && splitNote(plan.split.problems),
@@ -487,7 +515,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
           ]
             .filter(Boolean)
             .join('\n\n') || null
-        : reason,
+        : [noRepo, reason].filter(Boolean).join('\n\n') || null,
     options: steps ? [steps, ...offered] : offered,
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
     detail: agent.reportPath
@@ -502,6 +530,29 @@ export const APPLY_OPTION = 'apply:';
 export const APPROVE_OPTION = 'approve:';
 export const SPLIT_OPTION = 'plan:split';
 
+// Why the server could not take up what was sent back.
+function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
+  const why = carnet.passedUp.list(agent.session).get(`agent:${agent.id}`)?.why;
+  return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
+}
+
+// Its apply goes by itself, with nothing to wait behind.
+function underWay({ carnet, session }: Scope, agent: Agent): boolean {
+  if (agent.status !== 'apply' || !runsAgents(carnet, session)) return false;
+  const entry = waitingApply(carnet, agent.id);
+  return (entry?.state === 'queued' || entry?.state === 'applying') && !entry.waitsFor;
+}
+
+// Sent back and handed in since: nothing but the server has to move it.
+function takingUp(carnet: Carnet, agent: Agent): boolean {
+  if (agent.status !== 'apply' || agent.pendingStatus) return false;
+  const entry = waitingApply(carnet, agent.id);
+  if (entry?.state !== 'sent-back' || resolverOf(carnet, agent.session, agent)) return false;
+  if (takeUpFailure(carnet, agent)) return false;
+  const sent = carnet.applies.sentBack().find(({ id }) => id === entry.id);
+  return !!sent && (agent.doneAt ?? '') >= sent.at;
+}
+
 // A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
 function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
   const { carnet, session } = scope;
@@ -511,6 +562,7 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
   const choices = applyChoices(entry, false);
   if (!choices.length) return;
   const files = [...new Set(entry.blocked?.flatMap((block) => block.files))];
+  const failure = entry.state === 'sent-back' ? takeUpFailure(carnet, agent) : undefined;
   return {
     id: `agent:${agent.id}`,
     type: 'apply',
@@ -518,8 +570,8 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
     author: 'agent',
     agent: agent.name,
     job: jobOf(scope, agent.job),
-    title: blockedTitle(agent.name, entry.blocked),
-    text: blockedText(entry.blocked),
+    title: failure ? notTakenUpTitle(agent.name) : blockedTitle(agent.name, entry.blocked),
+    text: failure ?? blockedText(entry.blocked),
     note: files.join('\n') || null,
     options: choices.map((choice, index) =>
       option(`${APPLY_OPTION}${choice}`, APPLY_LABELS[choice], {
@@ -535,6 +587,8 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
 }
 
 function agentEntries(scope: Scope, agent: Agent): Entry[] {
+  // Its apply is queued again as soon as the server gets to it.
+  if (takingUp(scope.carnet, agent) || underWay(scope, agent)) return [];
   const options = nextOptions(scope.carnet, scope.session, agent);
   const later = agent.later === 'plain';
   const apply = applyItem(scope, agent);
@@ -644,6 +698,57 @@ function asideItem(scope: Scope, name: string): PendingItem {
   return { ...item, options: item.options.filter((entry) => entry.role !== 'later') };
 }
 
+export const FAILED_OPTION = { resume: 'next:resume', close: 'next:close' } as const;
+
+function failedEntry(scope: Scope, agent: Agent): Entry | undefined {
+  // An orchestrator that fails is restarted, then said to be gone.
+  if (agent.role === 'orchestrator') return undefined;
+  const failure = turnFailure(scope.carnet, agent);
+  if (!failure) return undefined;
+  return {
+    later: false,
+    item: {
+      id: `agent:${agent.id}`,
+      type: 'failed',
+      what: PENDING_WHAT.failed,
+      author: 'server',
+      agent: agent.name,
+      job: jobOf(scope, agent.job),
+      title: failedTitle(agent.name),
+      text: failedText(failure.cause),
+      note: null,
+      options: [
+        option(FAILED_OPTION.resume, FAILED_LABELS.resume, { recommended: true }),
+        option(FAILED_OPTION.close, FAILED_LABELS.close, { role: 'close' }),
+      ],
+      freeText: FREE_TEXT.resume(agent.name),
+      detail: null,
+      at: failure.at,
+    },
+  };
+}
+
+function failedEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return carnet.agents.list(session).flatMap((agent) => failedEntry(scope, agent) ?? []);
+}
+
+/** The job's owner, when it is to settle an agent's failed turn. */
+export function failedExpected(
+  carnet: Carnet,
+  agent: Agent,
+): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  if (agent.job === null || !runsAgents(carnet, session)) return undefined;
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host: { forkUnavailable: null }, jobs };
+  const item = failedEntry(scope, agent)?.item;
+  if (!item) return undefined;
+  judge(carnet, session, [item]);
+  return item.expected?.who === 'owner' ? jobOwner(carnet, session, agent.job) : undefined;
+}
+
 export const STEP_OPTION = {
   start: 'step:start',
   skip: 'step:skip',
@@ -678,12 +783,16 @@ function stepEntries(scope: Scope): Entry[] {
       },
     });
     return [
-      ...blocked.map(({ step, reason, holds }) =>
-        item(`step:${job}:${step}`, heldStepTitle(step), heldStepText(reason, holds), [
-          option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true }),
+      ...blocked.map(({ step, reason, holds }) => {
+        const frozen = carnet.steps.frozen(job).find((one) => one.step.id === step)!;
+        // Starting it again cannot work until the workspace changes.
+        const stuck = stuckStepText(carnet, session, frozen);
+        const why = stuck ?? reason;
+        return item(`step:${job}:${step}`, heldStepTitle(step), heldStepText(why, holds), [
+          ...(stuck ? [] : [option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true })]),
           option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
-        ]),
-      ),
+        ]);
+      }),
       ...heldVerifies(carnet, session, job).map(({ step, agent, why, findings }) =>
         item(
           `verify:${job}:${step}`,
@@ -892,6 +1001,7 @@ export function pendingList(
     ...heldEntries(scope),
     ...proposalEntries(scope),
     ...stepEntries(scope),
+    ...failedEntries(scope),
     ...leadEntries(scope),
   ];
   const items = [

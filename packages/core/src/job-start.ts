@@ -11,6 +11,7 @@ import { stringify } from 'yaml';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { jobLeader, startLeader } from './orchestrator.ts';
+import { noRepoFor } from './no-repo.ts';
 import { resolvePlan } from './plan-check.ts';
 import { confirmFirstWave } from './scheduler.ts';
 import type { StepRunHost } from './step-run.ts';
@@ -95,6 +96,9 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
   );
   const noted = warnings.length ? { warnings } : {};
   if (problems.length) return { result: { problems, ...noted }, effects: [] };
+
+  const noRepo = noRepoFor(carnet, frozen, 'start the job again');
+  if (noRepo) throw new RucherError('ISOLATION_REQUIRED', noRepo);
 
   const known = openedAlready(carnet, session, title, frozen);
   const job = known?.id ?? carnet.jobs.open(session, title).id;

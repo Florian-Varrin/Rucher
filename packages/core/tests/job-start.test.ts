@@ -53,6 +53,15 @@ test('steps are refused with the messages of a plan, and no job opens', () => {
   expect(carnet.jobs.list(session)).toEqual([]);
 });
 
+test('steps that need a repository open no job in a workspace without one', () => {
+  const { carnet, session } = server();
+  const steps = [{ ...step('s1', 'alpha'), kind: 'implement' }, step('s2', 'bravo')];
+  expect(() => carnet.jobs.start(session, request(steps))).toThrow(
+    /no repository, and step s1 works in one\. .*rucher ws add .*then start the job again/,
+  );
+  expect(carnet.jobs.list(session)).toEqual([]);
+});
+
 test('one step is led by the session, told when it is done and at the end', () => {
   const { carnet, session, root } = server();
   const first = carnet.jobs.start(session, request([step('s1', 'alpha')]));

@@ -7,9 +7,11 @@ import {
 } from '@rucher/carnet';
 import { chooseRun, type Harness, kindBases, type RunChoice } from '@rucher/config';
 import { type Effort, RucherError } from '@rucher/protocol';
+import { noRepoStepText } from '@rucher/render';
 import { mkdir, notesDirectory, realPath, reportsDirectory } from '@rucher/system';
 import { type AgentEffect } from '../agent-runtime.ts';
 import type { Carnet } from '../carnet.ts';
+import { lacksRepo } from '../no-repo.ts';
 import type { PreparedTarget } from '../review-target.ts';
 import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from '../domains.ts';
 import { suggestAgentName } from '../launch-suggest.ts';
@@ -230,6 +232,7 @@ export function startPlanStep(
   const main = carnet.sessions.require(session);
   requireRunnable(carnet, main, frozen, host);
   const { step, kindDef, preset } = frozen;
+  if (lacksRepo(carnet, kindDef)) refuse(noRepoStepText(carnet.workspace!.name));
   // A worktree made while the repo is being written would start from half of it.
   if ((WORKSPACE_PROVIDER.needed(kindDef) || readsApplied(step)) && repoBusy(carnet)) return [];
   let prepared: PreparedTarget | undefined;

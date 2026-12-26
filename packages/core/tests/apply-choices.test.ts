@@ -137,6 +137,32 @@ describe('after a conflict', () => {
     expect(read(f.repo, 'mine')).toBe('mine\n');
   });
 
+  test('handed in again, no item asks for anything while the apply waits to be taken up', async () => {
+    const f = fixture();
+    const { one, first } = await conflicting(f);
+    await choose(f, 'send-back');
+    put(one, 'mod.txt', read(f.repo, 'mod.txt').replace('line 3 USER', 'line 3 BOTH'));
+    handsIn(f, 'one');
+
+    expect(entry(f, first).state).toBe('sent-back');
+    expect(waiting(f).filter((item) => item.agent === 'one')).toEqual([]);
+  });
+
+  test('one the server cannot take up says why in its item', async () => {
+    const f = fixture();
+    const { one, first } = await conflicting(f);
+    await choose(f, 'send-back');
+    handsIn(f, 'one');
+    rmSync(one, { recursive: true, force: true });
+    await f.engine.advance();
+
+    expect(entry(f, first).state).toBe('sent-back');
+    expect(waiting(f).find((item) => item.agent === 'one')).toMatchObject({
+      title: "one's apply could not be taken up",
+      text: expect.stringContaining('The server could not take up the apply: '),
+    });
+  });
+
   test('markers left by the agent block again', async () => {
     const f = fixture();
     const { first } = await conflicting(f);
@@ -590,6 +616,16 @@ test('a resolving agent left open by a stopped server is closed', async () => {
 
   expect(agent(f, 'apply-one').status).toBe('closed');
   expect(entry(f, first).state).toBe('applied');
+});
+
+test('an apply on its way waits on nobody', async () => {
+  const f = fixture();
+  put(f.agent('one'), 'new-one', '1\n');
+  handsIn(f, 'one');
+  const listed = () => waiting(f).some((item) => item.agent === 'one');
+  expect(listed()).toBe(true);
+  await f.queue('one');
+  expect(listed()).toBe(false);
 });
 
 test('an apply queued behind a blocked one says which holds it', async () => {

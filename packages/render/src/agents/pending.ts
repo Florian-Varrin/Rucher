@@ -15,6 +15,7 @@ export const PENDING_WHAT = {
   apply: 'changes to apply',
   commit: 'changes to commit',
   blocked: 'blocked',
+  failed: 'failed turn',
   proposal: 'launch',
 } as const;
 
@@ -148,6 +149,28 @@ export const acceptStepLabel = (next: string) => `Accept and go on to step ${nex
 export const CLOSED_SESSION_TITLE = 'Steps wait for the session';
 export const closedSessionText = (steps: readonly string[]) =>
   `Ready: ${steps.join(', ')}. They start once the session is resumed`;
+export const FAILED_LABELS = { resume: 'Resume', close: 'Close' } as const;
+export const failedTitle = (agent: string) => `${agent}'s turn failed`;
+export const failedText = (cause: string) =>
+  `${cause}\nIt has handed nothing in, and nothing retries by itself.`;
+export const retryMessage = (cause: string) =>
+  `Your last turn failed: ${cause}. Check what is already done, then go on.`;
+
+const addRepo = (workspace: string) => `\`rucher ws add <path> --ws ${workspace}\``;
+export const noRepoText = (steps: readonly string[], workspace: string, next: string) =>
+  `This workspace has no repository, and step${steps.length > 1 ? 's' : ''} ${steps.join(', ')} ${steps.length > 1 ? 'work' : 'works'} in one. Add one with ${addRepo(workspace)}, then ${next}`;
+export const noRepoPromoteText = (kind: string, workspace: string) =>
+  `This workspace has no repository, and a ${kind} agent works in one. Add one with ${addRepo(workspace)}, then try again`;
+const names = (repos: readonly string[]) => `${repos.length} repositories (${repos.join(', ')})`;
+export const severalReposStepText = (repos: readonly string[]) =>
+  `This workspace has ${names(repos)} and the step names none, so it cannot start. Skip it`;
+
+export const NOT_TAKEN_UP = 'The server could not take up the apply: ';
+export const notTakenUpTitle = (agent: string) => `${agent}'s apply could not be taken up`;
+
+export const noRepoStepText = (workspace: string) =>
+  `This workspace has no repository to work in. Add one with ${addRepo(workspace)}, then start the step`;
+
 export const heldStepTitle = (step: string) => `Step ${step} cannot go on`;
 export const heldStepText = (reason: string, holds: readonly string[]) =>
   holds.length > 0 ? `${reason}. Waiting for it: ${holds.join(', ')}` : reason;

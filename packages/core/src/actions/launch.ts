@@ -76,6 +76,7 @@ import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
 import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
+import { refuseWithoutRepo } from '../no-repo.ts';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -620,6 +621,9 @@ export function promote(
   requireNotHeld(carnet, session, name, 'its promotion');
   const definition = given.frozen ?? (given.kind ? carnet.kindDefinition(given.kind) : undefined);
   const server = runsAgents(carnet, session);
+  if (server && definition && !given.isolated && !current.isolatedSpace) {
+    refuseWithoutRepo(carnet, definition);
+  }
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${given.kind}`;
   const nextStep = onPath ? step.run.steps[step.index + 1] : undefined;

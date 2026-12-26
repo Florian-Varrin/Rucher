@@ -236,6 +236,39 @@ function kindProblems(
   return problems;
 }
 
+// With several repositories, a step that makes a worktree names its own.
+function repoProblems(
+  carnet: Carnet,
+  { draft, definition }: Checked,
+  continuedBy: (draft: DraftStep) => Checked | undefined,
+): StepProblem[] {
+  const repos = carnet.workspace?.repos ?? [];
+  const { fields: step, label } = draft;
+  const makes = (one: Checked) => !!one.definition && WORKSPACE_PROVIDER.needed(one.definition);
+  if (repos.length < 2 || step.repos?.length || !definition) return [];
+  if (!WORKSPACE_PROVIDER.needed(definition)) return [];
+  // One that carries on in a worktree keeps it, one after a review takes over the reviewed one.
+  const reviewed = ({ draft: { fields } }: Checked) =>
+    fields.target === undefined
+      ? undefined
+      : continuedBy({ fields: { continue: fields.target } } as DraftStep);
+  const seen = new Set<DraftStep>();
+  for (let at = continuedBy(draft); at && !seen.has(at.draft); at = continuedBy(at.draft)) {
+    const target = reviewed(at);
+    if (makes(at) || (target && makes(target))) return [];
+    seen.add(at.draft);
+  }
+  const names = repos.map(({ name }) => name);
+  return [
+    {
+      step: label,
+      field: 'repos',
+      message: `a ${definition.name} step works in a worktree and the workspace has ${repos.length} repos`,
+      fix: `write repos: [<one of ${names.join(', ')}>]`,
+    },
+  ];
+}
+
 const ties = (step: Partial<Step>): string[] =>
   [...(step.deps ?? []), step.target, step.continue, step.loop?.back].filter(
     (id) => id !== undefined,
@@ -507,6 +540,7 @@ export function resolvePlan(
     own.problems.push(
       ...(one.frozen ? kinds.filter(({ field }) => field === 'deliver.target') : kinds),
     );
+    if (!one.frozen) own.problems.push(...repoProblems(carnet, one, continuedBy));
     const { index } = one.draft;
     for (const problem of own.problems) found.problems.push({ ...problem, index });
     for (const warning of own.warnings) found.warnings.push({ ...warning, index });

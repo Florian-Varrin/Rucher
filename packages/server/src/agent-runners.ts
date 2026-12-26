@@ -12,6 +12,8 @@ import {
   type Discussion,
   endedContext,
   failedContext,
+  noteTurnFailed,
+  noteTurnRecovered,
   leadStays,
   noteAnswer,
   noteRoundRead,
@@ -155,6 +157,8 @@ interface AgentLive extends CompactionState, ProgressState {
   turned?: boolean;
   // Since the last message it was sent.
   toldFailure?: boolean;
+  // Undefined: not known yet whether a failure of its agent is still open.
+  recovers?: boolean;
   toldBlock?: boolean;
   // Settles once its process showed a sign of life, or the runner is gone.
   booted: { promise: Promise<void>; resolve: () => void };
@@ -1415,6 +1419,7 @@ export class AgentRunners {
     const idle = live.activity === 'idle';
     live.activity = 'working';
     live.toldFailure = false;
+    live.failure = undefined;
     live.toldBlock = false;
     try {
       if (input.id !== undefined) live.sent.set(input.id, input);
@@ -2189,7 +2194,10 @@ export class AgentRunners {
     try {
       if (agent.role === 'orchestrator') return this.options.leadFailed(agent);
       const carnet = this.options.store.forSession(agent.session);
-      // A line still unread stands for this failure too, which wakes anew, unless a resume follows it.
+      noteTurnFailed(carnet, agent, cause);
+      const live = this.live.get(agent.id);
+      if (live) live.recovers = true;
+      // A line still unread is told again as of this failure, unless a resume follows it.
       const last = carnet.mainContext
         .pending(agent.session)
         .findLast(
@@ -2197,12 +2205,15 @@ export class AgentRunners {
             item.agentId === agent.id &&
             (item.kind === 'agent.failed' || item.kind === 'agent.resumed'),
         );
-      const line =
-        last?.kind === 'agent.failed'
-          ? last
-          : carnet.mainContext.enqueue(agent.session, failedContext(agent, cause));
+      // What an owner read is compared with the failure by its date.
+      if (last?.kind === 'agent.failed') carnet.mainContext.drop(agent.session, last.id);
+      const line = carnet.mainContext.enqueue(
+        agent.session,
+        failedContext(agent, cause, !!carnet.failedExpected(agent)),
+      );
       carnet.mainContext.dropDown(agent.session, agent.id);
       this.options.ended(agent, line.id);
+      this.options.changed();
     } catch (error) {
       this.options.log(`agent ${agent.name} failure not queued: ${(error as Error).message}`);
     }
@@ -2342,6 +2353,16 @@ export class AgentRunners {
         if (!live.worked && WORK_SIGNS.has(event.type)) {
           live.worked = true;
           carnet.agentLines.started(live.session, live.name);
+        }
+        // At work again, whatever set it going.
+        if (live.recovers !== false && WORK_SIGNS.has(event.type)) {
+          // Its next failure is another one to tell.
+          if (live.recovers) {
+            live.toldFailure = false;
+            live.failure = undefined;
+          }
+          live.recovers = false;
+          noteTurnRecovered(carnet, live.id);
         }
         // A turn that ends on a runner no longer listed is not the agent's turn.
         if (event.type === 'turn-end' && this.live.get(live.id) !== live) continue;

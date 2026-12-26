@@ -46,6 +46,8 @@ export interface EndedLine {
 export interface FailedLine {
   name: string;
   cause: string;
+  // Whoever leads it is to set it going again.
+  turn?: boolean;
 }
 
 export interface DownLine {
@@ -307,7 +309,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: data.status !== 'closed' }),
   'agent.failed': (data: FailedLine) => ({
-    line: `failed: ${short(data.cause, TASK_LIMIT)}`,
+    line: `failed: ${short(data.cause, TASK_LIMIT)}${data.turn ? ' · nothing retries it: send it on with agent_modify, close it with agent_drop, or pass it up' : ''}`,
     waits: true,
   }),
   'agent.down': (data: DownLine) => ({ line: `down: ${short(data.cause, TASK_LIMIT)}` }),

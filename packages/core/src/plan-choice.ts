@@ -2,7 +2,8 @@ import { type Agent, deliverablesOf, keptSteps, sharedRepos } from '@rucher/carn
 import type { Step, StepProblem } from '@rucher/protocol';
 import { chainLeavesLine, loopLimitLine, overlapLine } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-import { checkPlan } from './plan-check.ts';
+import { checkPlan, resolvePlan } from './plan-check.ts';
+import { noRepoFor } from './no-repo.ts';
 import { readPlanSteps } from './plan-steps.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, stepCount } from './report.ts';
@@ -13,7 +14,8 @@ export interface PlanChoice {
   version: number;
   // The steps it has in the job.
   approved?: number | undefined;
-  approvable?: { steps: number; notes: string } | undefined;
+  // `noRepo`: why it cannot be approved in this workspace.
+  approvable?: { steps: number; notes: string; noRepo?: string | undefined } | undefined;
   // Several steps that cannot be approved: what is wrong with the block, none without one.
   split?: { problems: StepProblem[] } | undefined;
   // One agent each is what to recommend, by approving or by splitting.
@@ -59,7 +61,12 @@ export function planChoice(
     ...sharedRepos(complete).map(overlapLine),
     ...(replaced.length ? [chainLeavesLine(replaced.map(({ step }) => step.kind!))] : []),
   ].join('\n');
-  return { version, approvable: { steps: drafts.length, notes }, several: drafts.length > 1 };
+  const noRepo = noRepoFor(carnet, resolvePlan(carnet, session, content, host, agent).steps);
+  return {
+    version,
+    approvable: { steps: drafts.length, notes, ...(noRepo ? { noRepo } : {}) },
+    several: drafts.length > 1,
+  };
 }
 
 /** What an agent recommends to do next; never one agent for a plan of several steps. */

@@ -1304,3 +1304,79 @@ test('a wake says of each hand-in who it waits on, and the record keeps the word
   await expect.poll(kept, soon).toMatch(/agent alpha [^\n]*waits on the human$/m);
   expect(kept()).toMatch(/agent bravo [^\n]*waits on the orchestrator$/m);
 }, 45_000);
+
+const failedItem = async (s: Awaited<ReturnType<typeof boot>>) =>
+  (await s.pending()).find((item) => item.type === 'failed');
+
+test('an agent whose turn fails wakes its owner, and is the user’s once left there', async () => {
+  const s = await boot();
+  await s.led();
+  await s.say('fail now', 'alpha');
+
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('alpha');
+  await expect.poll(async () => (await failedItem(s))?.expected?.who, soon).toBe('human');
+  const item = (await failedItem(s))!;
+  expect(item.text).toContain('nothing retries by itself');
+  expect(item.options.map(({ id }) => id)).toEqual(['next:resume', 'next:close']);
+  const wake = s.wakes().find((text) => text.includes('alpha'))!;
+  expect(wake).toContain('failed:');
+  expect(wake).toContain('agent_modify');
+  expect(wake).not.toContain('waits on the human');
+  expect(wake).toContain('waits on the orchestrator');
+
+  await s.reply(item.id, 'next:resume');
+  await expect.poll(() => failedItem(s), soon).toBeUndefined();
+
+  // It worked again, so the next failure is told too.
+  await s.say('fail again', 'alpha');
+  await expect.poll(async () => (await failedItem(s))?.expected?.who, soon).toBe('human');
+});
+
+test('with no owner to act, a failed turn is the user’s at once', async () => {
+  const s = await boot();
+  await s.say('hello');
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'solo',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look',
+  });
+  await s.started('solo');
+  await expect.poll(() => s.sent('solo').length, soon).toBeGreaterThan(0);
+  await s.say('fail now', 'solo');
+
+  await expect.poll(async () => (await failedItem(s))?.agent, soon).toBe('solo');
+});
+
+test('a second failed turn that no message opened is told too', async () => {
+  const s = await boot();
+  await s.led();
+  await s.say('fail now', 'alpha');
+  await expect.poll(async () => (await failedItem(s))?.expected?.who, soon).toBe('human');
+  const runner = s.runnersOf('alpha').at(-1)!;
+  runner.report({ type: 'message', messageId: 'm1', role: 'assistant', text: 'the command ended' });
+  await expect.poll(() => failedItem(s), soon).toBeUndefined();
+  runner.report({ type: 'error', message: 'overloaded again' });
+  runner.report({ type: 'turn-end', reason: 'failed' });
+
+  await expect.poll(async () => (await failedItem(s))?.text, soon).toContain('overloaded again');
+});
+
+test('a message refused by a live runner leaves no failure once it answers again', async () => {
+  const s = await boot();
+  await s.led();
+  await expect.poll(() => s.sent('alpha').length, soon).toBeGreaterThan(0);
+  const runner = s.runnersOf('alpha').at(-1)!;
+  runner.report({ type: 'message', messageId: 'm1', role: 'assistant', text: 'at work' });
+  runner.report({ type: 'turn-end', reason: 'done' });
+  const send = runner.send.bind(runner);
+  runner.send = () => Promise.reject(new Error('refused'));
+  await s.client().request('agent.modify', { session: s.id, agent: 'alpha', text: 'go' });
+  await expect.poll(async () => (await failedItem(s))?.text, soon).toContain('refused');
+  runner.send = send;
+  runner.report({ type: 'message', messageId: 'm2', role: 'assistant', text: 'still here' });
+
+  await expect.poll(() => failedItem(s), soon).toBeUndefined();
+});

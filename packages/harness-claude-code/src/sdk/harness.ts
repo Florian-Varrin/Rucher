@@ -579,6 +579,9 @@ export function createTranslator(
         thoughts.length = 0;
         const turn = context;
         context = undefined;
+        const failed = message.subtype !== 'success' || message.is_error;
+        // An API error comes as the text of the turn.
+        const cause = message.subtype === 'success' ? message.result : message.errors?.join('; ');
         return [
           {
             type: 'usage',
@@ -588,10 +591,8 @@ export function createTranslator(
             ...(turn ? { firstContextTokens: turn.first, lastContextTokens: turn.last } : {}),
             costUsd: message.total_cost_usd,
           },
-          {
-            type: 'turn-end',
-            reason: message.subtype === 'success' && !message.is_error ? 'done' : 'failed',
-          },
+          ...(failed && cause ? [{ type: 'error' as const, message: cause }] : []),
+          { type: 'turn-end', reason: failed ? 'failed' : 'done' },
         ];
       }
       default:
@@ -870,6 +871,7 @@ export class ClaudeCodeRunner implements Runner {
           this.output.push({ type: 'delivered', id });
         }
         for (const event of this.translate(message)) {
+          if (event.type === 'error' && this.interrupted) continue;
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
             this.output.push({ type: 'turn-end', reason: 'interrupted' });

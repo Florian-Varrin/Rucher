@@ -35,6 +35,8 @@ export interface WorkspaceProvider {
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
   // Whether the agent's space already holds the commit it starts from.
   atBase(agent: Agent): boolean;
+  // Whether two refusals to provide one say the same thing.
+  sameRefusal(carnet: Carnet, session: string, one: string, other: string): boolean;
   // Whether the agent leaves its isolated space as it found it; false when that cannot be told.
   unchanged(agent: Agent): boolean;
   // Whether publishing the agent's space would publish work the user has not committed.

@@ -145,6 +145,7 @@ const ACT_OF_ITEM: Partial<Record<PendingItem['type'], GestureAct>> = {
   report: 'send_back',
   apply: 'apply',
   commit: 'commit',
+  failed: 'send_back',
 };
 
 /** The job's words its owner may rely on: what was typed to launch an agent is an orchestrator's. */
@@ -700,6 +701,9 @@ export function passUpUndecided(
       if (jobOwner(carnet, session, item.job?.id ?? null) !== by) continue;
     } else if (read === undefined || (handedIn.get(item.agent) ?? '') > read) {
       // Not the item's own date: the owner's answer moves it.
+      continue;
+    } else if (item.type === 'failed' && item.at > read) {
+      // It failed again after what was read.
       continue;
     }
     carnet.passedUp.mark(session, item.id, {

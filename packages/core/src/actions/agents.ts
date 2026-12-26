@@ -33,6 +33,7 @@ import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
 import { verifyRoutes } from '../verify-rounds.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
+import { noteTurnRecovered } from '../turn-failure.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -347,6 +348,7 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     blockedOn: null,
   });
   clearTableOf(carnet, session, name);
+  noteTurnRecovered(carnet, agent.id);
   const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
   return {
     agent: updated,

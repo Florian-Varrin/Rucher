@@ -79,6 +79,9 @@ function left(env: NodeJS.ProcessEnv, names: string[], sessionName = 'cart') {
   });
 }
 
+const retry =
+  'nothing retries it: send it on with agent_modify, close it with agent_drop, or pass it up';
+
 const agentsOf = (env: NodeJS.ProcessEnv, session: string) =>
   inCarnet(env, (carnet) => carnet.agents.list(session));
 
@@ -755,9 +758,9 @@ test('a runner that fails tells it once', async () => {
   await until(() => agentsOf(env, session)[1]!.stopped !== null, 'the death');
   await pause();
   const [one, two] = toldOf(env, session).toSorted();
-  expect(one).toBe('agent one failed: No conversation found · waits on the human');
+  expect(one).toBe(`agent one failed: No conversation found · ${retry} · waits on the human`);
   expect(two).toBe(
-    'agent two down: server restarted; then resumed by the human (test); then failed: its process stopped · waits on the human',
+    `agent two down: server restarted; then resumed by the human (test); then failed: its process stopped · ${retry} · waits on the human`,
   );
 });
 
@@ -803,7 +806,7 @@ test('a second death after a resume is told, the first one still unread', async 
   };
   await die();
   await die();
-  const failed = 'failed: its process stopped';
+  const failed = `failed: its process stopped · ${retry}`;
   const resumed = 'resumed by the human (test)';
   expect(toldOf(env, session)).toEqual([
     `agent one down: server restarted; then ${resumed}; then ${failed}; then ${resumed}; then ${failed} · waits on the human`,

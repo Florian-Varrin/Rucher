@@ -11,7 +11,13 @@ import type {
 import { type Agent, JOB_TARGET, kindWord, type ProviderData } from '@rucher/carnet';
 import type { AgentEffect } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
-import { commitRefusedLines, resolveMission, resolvingNote, sentBackMessage } from '@rucher/render';
+import {
+  commitRefusedLines,
+  NOT_TAKEN_UP,
+  resolveMission,
+  resolvingNote,
+  sentBackMessage,
+} from '@rucher/render';
 import { modify } from './actions/agents.ts';
 import { create } from './actions/launch.ts';
 import {
@@ -600,7 +606,9 @@ export class ApplyEngine {
           try {
             effects.push(...(await this.takeUp(id, at)));
           } catch (error) {
-            this.options.log?.(`apply ${id} not taken up: ${(error as Error).message}`);
+            const { message } = error as Error;
+            this.options.log?.(`apply ${id} not taken up: ${message}`);
+            this.notTakenUp(id, `${NOT_TAKEN_UP}${message}`);
           }
         }
         effects.push(...this.dismissLeft());
@@ -615,6 +623,16 @@ export class ApplyEngine {
     );
     this.advancing = next.catch(() => []);
     return next;
+  }
+
+  // Nothing moves it any more: it shows, with why.
+  private notTakenUp(id: number, why: string): void {
+    const carnet = this.carnetOf(id);
+    const { session } = carnet.applies.get(id)!;
+    const item = `agent:${carnet.applies.agentId(id)}`;
+    // Written once: a write calls for the next try.
+    if (carnet.passedUp.list(session).get(item)?.why === why) return;
+    carnet.passedUp.mark(session, item, { by: 'main', why });
   }
 
   // Closes the resolvers a stopped server left open.
@@ -975,6 +993,7 @@ export class ApplyEngine {
           : undefined;
       const kept = this.kept(carnet, id);
       const queued = carnet.applies.move(id, 'queued', { repos });
+      carnet.passedUp.drop(entry.session, `agent:${agentId}`);
       await this.discard(kept);
       this.tell(carnet, queued);
       return queued;

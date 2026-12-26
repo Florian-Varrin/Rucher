@@ -22,6 +22,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
           type: 'result',
           subtype: 'error_during_execution',
           is_error: true,
+          errors: ['aborted'],
           total_cost_usd: 0,
           usage: { input_tokens: 0, output_tokens: 0 },
         });
@@ -62,6 +63,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
   await runner.interrupt();
   const ends: RunnerEvent[] = [];
   for await (const event of runner.events()) {
+    if (event.type === 'error') ends.push(event);
     if (event.type !== 'turn-end') continue;
     ends.push(event);
     break;

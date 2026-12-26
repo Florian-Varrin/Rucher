@@ -40,6 +40,8 @@ export const EVENT_TYPES = [
   'job_seen',
   'job_done',
   'job_notified',
+  'turn_failed',
+  'turn_recovered',
 ] as const;
 
 const SERVER_EVENT_TYPES = [
@@ -67,6 +69,8 @@ const SERVER_EVENT_TYPES = [
   'job_seen',
   'job_done',
   'job_notified',
+  'turn_failed',
+  'turn_recovered',
 ] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
@@ -218,7 +222,7 @@ export function readEvents(
 ): CarnetEvent[] {
   const filters = [
     // Frequent, and they would push out what a short read is for.
-    "AND type NOT IN ('session.active', 'compacted', 'context_warned', 'launched', 'lead_turn', 'job_move', 'job_seen')",
+    "AND type NOT IN ('session.active', 'compacted', 'context_warned', 'launched', 'lead_turn', 'job_move', 'job_seen', 'turn_recovered')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -430,13 +434,13 @@ export function lastAgentEvent(
   ctx: Ctx,
   agentId: number,
   types: readonly EventType[],
-): { type: EventType; at: string } | undefined {
+): { type: EventType; at: string; note: string | null } | undefined {
   return ctx.db
     .prepare(
-      `SELECT type, at FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
+      `SELECT type, at, note FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
        ORDER BY id DESC LIMIT 1`,
     )
-    .get(agentId, ...types) as { type: EventType; at: string } | undefined;
+    .get(agentId, ...types) as { type: EventType; at: string; note: string | null } | undefined;
 }
 
 /** Token usage of a conversation, as a harness reads it from its transcript. */

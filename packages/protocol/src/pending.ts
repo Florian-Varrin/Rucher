@@ -57,6 +57,7 @@ export const PendingItemSchema = z.object({
     'apply',
     'commit',
     'blocked',
+    'failed',
     'proposal',
   ]),
   author: z.enum(['agent', 'session', 'server']),

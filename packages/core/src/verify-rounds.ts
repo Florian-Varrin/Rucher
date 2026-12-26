@@ -1,3 +1,4 @@
+import { WORKSPACE_PROVIDER } from './domains.ts';
 import {
   type Agent,
   deliverablesOf,
@@ -432,7 +433,9 @@ function tellHeld(carnet: Carnet, held: HeldVerify): AgentEffect[] {
   const key = `${id} ${why.join(' ')}`;
   const told = carnet.mainContext
     .list(session, { kinds: [VERIFY_HELD] })
-    .some((item) => (item.data as VerifyHeldLine).key === key);
+    .some((item) =>
+      WORKSPACE_PROVIDER.sameRefusal(carnet, session, (item.data as VerifyHeldLine).key, key),
+    );
   if (told) return [];
   const line = carnet.mainContext.enqueue(session, {
     kind: VERIFY_HELD,

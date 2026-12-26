@@ -90,8 +90,8 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
   return { kind: 'agent.ended', agentId: agent.id, data };
 }
 
-export function failedContext(agent: Agent, cause: string): EnqueueMainContextInput {
-  const data: FailedLine = { name: agent.name, cause };
+export function failedContext(agent: Agent, cause: string, turn = false): EnqueueMainContextInput {
+  const data: FailedLine = { name: agent.name, cause, ...(turn ? { turn } : {}) };
   return { kind: 'agent.failed', agentId: agent.id, data };
 }
 
@@ -304,7 +304,7 @@ function dropOutdated(carnet: Carnet, session: string): void {
 export function waiterOf(carnet: Carnet): (id: number | null) => Waiter {
   return (id) => {
     const agent = id === null ? undefined : carnet.agents.byId(id);
-    const expected = agent && carnet.status.agent(agent).expected;
+    const expected = agent && (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent));
     if (!expected) return 'human';
     return expected === 'session' ? 'you' : 'orchestrator';
   };

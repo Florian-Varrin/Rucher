@@ -4,7 +4,7 @@ import { type AgentEffect, untoldMessage } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { resolvedConfig } from './config.ts';
 import { canCarryOn, repoBusy, type SchedulerHost } from './actions/plan-step.ts';
-import { REVIEW_TARGETS } from './domains.ts';
+import { WORKSPACE_PROVIDER, REVIEW_TARGETS } from './domains.ts';
 import type { PreparedTarget } from './review-target.ts';
 import { advanceVerifyRounds } from './verify-rounds.ts';
 
@@ -209,7 +209,29 @@ export function jobsReviewAhead(carnet: Carnet, session: string): number[] {
   return carnet.steps.planJobs(session).filter((job) => carnet.steps.jobReviewAhead(session, job));
 }
 
-/** Sets a step aside with why, and says so. */
+// Since it last started, the same step was set aside for the same reason.
+function alreadyTold(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  step: string,
+  reason: string,
+): boolean {
+  const last = carnet.mainContext
+    .list(session, { kinds: ['step.blocked', 'step.started'] })
+    .map((item) => ({ ...item, data: item.data as { job: number; step: string; reason?: string } }))
+    .filter(({ data }) => data.job === job && data.step === step)
+    .reduce<{ id: number; kind: string; data: { reason?: string } } | undefined>(
+      (found, item) => (found && found.id > item.id ? found : item),
+      undefined,
+    );
+  return (
+    last?.kind === 'step.blocked' &&
+    WORKSPACE_PROVIDER.sameRefusal(carnet, session, last.data.reason ?? '', reason)
+  );
+}
+
+/** Sets a step aside with why, and says so once. */
 export function setStepAside(
   carnet: Carnet,
   session: string,
@@ -218,6 +240,7 @@ export function setStepAside(
   reason: string,
 ): void {
   if (!carnet.steps.block(session, job, step, reason)) return;
+  if (alreadyTold(carnet, session, job, step, reason)) return;
   const holds = jobSchedule(carnet, session, job)!.blocked.find((one) => one.step === step)?.holds;
   carnet.mainContext.enqueue(session, {
     kind: 'step.blocked',
