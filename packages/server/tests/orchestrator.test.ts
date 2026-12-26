@@ -4,7 +4,8 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { databasePath } from '@rucher/system';
+import { plainDecider } from '@rucher/core';
+import { databasePath, type MachineMonitor } from '@rucher/system';
 import { bootHost } from './bare-host.ts';
 import type { FakeRunner } from './fake-harness.ts';
 
@@ -21,6 +22,23 @@ const plan = (...steps: string[]) =>
 const TWO = plan(step('s1', 'alpha'), step('s2', 'bravo'));
 
 const soon = { timeout: 8_000 };
+
+const idleMachine = (): MachineMonitor => ({
+  start: () => undefined,
+  stop: () => undefined,
+  sample: () => Promise.resolve(),
+  reading: () => ({
+    at: Date.now(),
+    processors: 8,
+    memory: { total: 100, available: 80 },
+    sensors: [],
+  }),
+  heldFor: () => 0,
+  aboveFor: () => 0,
+  track: () => undefined,
+  usage: () => [],
+  onReading: () => () => undefined,
+});
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 700));
 
 interface Row {
@@ -32,8 +50,16 @@ interface Row {
   stop_cause: string | null;
 }
 
-async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000 } = {}) {
-  const host = await bootHost({ waves: { launch: 'auto' } }, { wakeDelayMs: 250, closeTimeoutMs });
+async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points = 0 } = {}) {
+  // With points, the plain rule decides who starts, on a quiet made-up computer.
+  const host = await bootHost(
+    { waves: { launch: 'auto' }, ...(points ? { machine: { points } } : {}) },
+    {
+      wakeDelayMs: 250,
+      closeTimeoutMs,
+      ...(points ? { decider: plainDecider, machine: idleMachine() } : {}),
+    },
+  );
   cleanups.push(() => host.stop());
   host.harness.capabilities.fork = fork;
   let client: Awaited<ReturnType<typeof connectOrSpawn>>;
@@ -914,3 +940,28 @@ test('a session the server woke cannot open a job on its own: job_start waits', 
   expect(await held(s)).toMatchObject({ title: 'Waiting to launch job "Export CSV"' });
   expect(s.leads()).toEqual([]);
 }, 45_000);
+
+test('room that frees up is the orchestrator’s to give', async () => {
+  // Room for one of these at a time.
+  const s = await boot({ points: 2 });
+  const three = [step('s1', 'alpha'), step('s2', 'bravo'), step('s3', 'charlie')];
+  await s.approve(
+    plan(...three.map((one) => one.replace('kind: research', 'kind: research, level: 2'))),
+  );
+  await s.started('alpha');
+  await s.handIn('alpha');
+  const questions = () =>
+    s
+      .sent(s.lead().name)
+      .filter((text) => text.startsWith('<rucher-wake') && text.includes('"pick"'));
+  await expect.poll(() => questions().length, soon).toBe(1);
+  expect(questions()[0]).toContain('- bravo: 2 points');
+  expect(questions()[0]).toContain('- charlie: 2 points');
+  expect((await s.pending()).filter((item) => item.agent === s.lead().name)).toEqual([]);
+  const answer = await s.call('agent_update', { name: s.lead().name, pick: ['charlie'] });
+  expect(answer).toContain('Noted');
+  await s.started('charlie');
+  await quiet();
+  expect(s.runnersOf('bravo')).toEqual([]);
+  expect(questions()).toHaveLength(1);
+}, 30_000);

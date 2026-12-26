@@ -188,6 +188,8 @@ export interface RunnersOptions {
   spare: (agent: number) => void;
   emergency: () => string | undefined;
   pauseToolWaitMs?: number | undefined;
+  // An orchestrator's answer on who the machine takes first.
+  pick: (lead: number, names: readonly string[]) => string;
   closeTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
   wakeDelayMs?: number | undefined;
@@ -355,6 +357,10 @@ export class Runners {
     });
   }
 
+  askLead(lead: number, text: string): boolean {
+    return this.leaders.ask(lead, text);
+  }
+
   /** Starts or wakes the orchestrators of a session that have something to read. */
   lead(session: string): void {
     if (this.stopping) return;
@@ -503,6 +509,7 @@ export class Runners {
     compact: (agent, focus) => this.agents.compact(agent, focus),
     passOn: (passed) => this.passOn(passed),
     noted: (session, note) => this.noted(session, note),
+    pick: (lead, names) => this.options.pick(lead, names),
     blocked: (agent, blocked) => this.agents.blocked(agent, blocked),
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);

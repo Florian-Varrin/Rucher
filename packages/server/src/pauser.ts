@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
+  CALM_MS,
   type Costing,
   globalConfigPath,
   hotSensor,
@@ -31,6 +32,7 @@ import {
   type SensorReading,
   thawProcesses,
 } from '@rucher/system';
+import type { Chooser, Lead } from './chooser.ts';
 import type { Room } from './room.ts';
 import { type SensorNotes, TRUSTED_TIMES } from './sensor-notes.ts';
 
@@ -62,9 +64,12 @@ export interface PauserTimes {
   stuckMs?: number | undefined;
   recurMs?: number | undefined;
   holdMs?: number | undefined;
+  // How long with no limit passed before an order of pauses is forgotten.
+  calmMs?: number | undefined;
 }
 
 export interface PauserOptions extends PauserTimes {
+  chooser?: Chooser | undefined;
   env: NodeJS.ProcessEnv;
   machine: MachineMonitor;
   room: Room;
@@ -147,6 +152,11 @@ export class Pauser {
   private frozenAt: number | undefined;
   // A pause near a limit: one at a time. It never holds the brake back.
   private busy = false;
+  // The orchestrator asked which of its agents to pause.
+  private asked: number | undefined;
+  // The order each gave, for as long as the same limit comes and goes.
+  private readonly orders = new Map<number, number[]>();
+  private passedAt = -Infinity;
   private pausedAt = -Infinity;
   // Set while the pauses that follow a freeze run.
   private escalation: { current?: number; released?: boolean; again?: boolean } | undefined;
@@ -191,6 +201,8 @@ export class Pauser {
     const braking = passedLimit(machine, settings, 'brake', notes.survived);
     const passed = braking ?? passedLimit(machine, settings, 'close');
     if (passed) room.troubled();
+    if (passed) this.passedAt = Date.now();
+    else if (Date.now() - this.passedAt >= (this.options.calmMs ?? CALM_MS)) this.orders.clear();
     const brake = limitOf(braking);
     this.noteBrake(brake);
     this.act(brake, limitOf(passed), settings.close.seconds);
@@ -232,6 +244,7 @@ export class Pauser {
   }
 
   private act(brake: Limit | undefined, close: Limit | undefined, seconds: number): void {
+    if (brake && this.asked !== undefined) this.drop();
     if (this.escalation) return this.watchEscalation(this.escalation, brake !== undefined);
     if (this.frozenAt !== undefined) {
       // Started since, or missed by the freeze.
@@ -247,10 +260,67 @@ export class Pauser {
       }
     } else if (close && !this.busy && Date.now() - this.pausedAt >= seconds * 1000) {
       // The last pause had the time a limit takes to tell whether it was enough.
-      const costs = this.costs().filter(({ agent }) => !this.spared.has(agent));
-      const [first] = pauseOrder(costs, close.by);
-      if (first !== undefined) this.pauseNear(first, close.cause);
+      this.pauseNext(close);
     }
+  }
+
+  // The plain rule says whose turn it is; its orchestrator, which of its own.
+  private pauseNext({ by, cause }: Limit): void {
+    const costs = this.costs().filter(({ agent }) => !this.spared.has(agent));
+    const order = pauseOrder(costs, by);
+    const [first] = order;
+    if (first === undefined) return;
+    const { chooser } = this.options;
+    const lead = chooser?.leadOf(first);
+    if (!chooser || !lead) return this.pauseNear(first, cause);
+    const mine = order.filter((agent) => chooser.leadOf(agent)?.id === lead.id);
+    const given = this.orders.get(lead.id);
+    if (!given && mine.length > 1 && this.askOrder(lead, mine, costs, cause)) return;
+    this.pauseNear(given?.find((agent) => mine.includes(agent)) ?? first, cause);
+  }
+
+  private askOrder(lead: Lead, mine: number[], costs: Costing[], cause: string): boolean {
+    const chooser = this.options.chooser!;
+    const asked = chooser.ask(lead, {
+      kind: 'pause',
+      state: `A limit is close (${cause})`,
+      choices: mine.map((agent) => {
+        const { cpu, memory, startedAt } = costs.find((one) => one.agent === agent)!;
+        const minutes = Math.round((Date.now() - startedAt) / 60_000);
+        return {
+          key: String(agent),
+          name: chooser.nameOf(agent),
+          detail: `${cpu.toFixed(1)} processors, ${Math.round(memory / 1024 ** 2)} MB, started ${minutes} min ago`,
+        };
+      }),
+      settle: (picked) => {
+        this.asked = undefined;
+        this.busy = false;
+        this.orders.set(lead.id, picked?.map(Number) ?? []);
+        if (!this.stopped) this.resolvePause();
+      },
+    });
+    if (!asked) return false;
+    this.asked = lead.id;
+    this.busy = true;
+    return true;
+  }
+
+  // Once answered, only if the limit is still passed.
+  private resolvePause(): void {
+    const { env, machine, notes } = this.options;
+    const settings = roomSettings(env, machine);
+    if (passedLimit(machine, settings, 'brake', notes.survived)) return;
+    const close = limitOf(passedLimit(machine, settings, 'close'));
+    if (close && !this.escalation && this.frozenAt === undefined) this.pauseNext(close);
+  }
+
+  private drop(): void {
+    this.options.chooser?.cancel(this.asked!, 'pause');
+    // The episode was asked about: the plain rule until it is over.
+    this.orders.set(this.asked!, []);
+    this.asked = undefined;
+    this.busy = false;
   }
 
   // The others run again once the emergency is over; were it back, they stay frozen.

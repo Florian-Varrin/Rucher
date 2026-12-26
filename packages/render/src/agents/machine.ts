@@ -100,3 +100,43 @@ export function forceResumeQuestion(name: string, cause: string): string {
 export function forceStartQuestion(name: string, level: number, reason: string): string {
   return `Start ${name} now? It waits for room (level ${level}): ${reason}. Starting it without room can overload this computer.`;
 }
+
+export type MachineAsk = 'start' | 'pause' | 'resume';
+
+export interface MachineQuestion {
+  kind: MachineAsk;
+  lead: string;
+  job: number;
+  choices: readonly { name: string; detail: string }[];
+  // The points free to start with, or the limit passed.
+  state: string;
+  seconds: number;
+}
+
+const ASKED: Record<MachineAsk, { ask: string; otherwise: string }> = {
+  start: {
+    ask: 'Not all your waiting agents fit: pick those to start now, first first. The others wait until more room frees up.',
+    otherwise: 'the oldest start first',
+  },
+  pause: {
+    ask: 'Agents are paused one at a time until the limit clears: put yours in the order to pause them.',
+    otherwise: 'the costliest is paused first',
+  },
+  resume: {
+    ask: 'Paused agents go on one at a time: put yours in the order to resume them.',
+    otherwise: 'the oldest goes on first',
+  },
+};
+
+export function machineQuestionText(question: MachineQuestion): string {
+  const { kind, lead, job, choices, state, seconds } = question;
+  const { ask, otherwise } = ASKED[kind];
+  const answer = JSON.stringify({ name: lead, pick: choices.map(({ name }) => name) });
+  return [
+    `<rucher-wake job="${job}">`,
+    `From the server, not the human. ${state}. ${ask}`,
+    ...choices.map(({ name, detail }) => `- ${name}: ${detail}`),
+    `Answer within ${seconds} s with agent_update ${answer} (your order), else ${otherwise}. Then end your turn.`,
+    '</rucher-wake>',
+  ].join('\n');
+}

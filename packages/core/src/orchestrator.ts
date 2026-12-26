@@ -155,6 +155,14 @@ export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: stri
   return items.length;
 }
 
+/** The orchestrator that says which of its job's agents the machine takes first. */
+export function machineLead(carnet: Carnet, agent: Agent): Agent | undefined {
+  if (agent.role === 'orchestrator' || agent.job === null) return undefined;
+  return sessionLeaders(carnet, agent.session).find(
+    (lead) => lead.job === agent.job && !leadStays(lead),
+  );
+}
+
 /** Creates the orchestrator of a job and hands it the job. */
 export function startLeader(
   carnet: Carnet,

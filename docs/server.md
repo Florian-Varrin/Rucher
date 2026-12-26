@@ -100,7 +100,7 @@ The session and an agent that writes a plan are told the descriptions, as the [c
 
 ## Room
 
-The server starts no agent without room for it: a launch, a resume, a message that would resume one, and `apply.check` all ask the same question, in every session. There is room when the agent's points fit in what the running agents leave of [`machine.points`](config.md#the-machine), and no limit is passed, close or emergency: a sensor near its critical point for long enough, too little memory available, or the processors busy for too long. A computer with no temperature sensor is judged by processors and memory only. A running `apply.check` counts as a level 3 agent. The main conversations of sessions, and the agents of terminal sessions, neither wait nor take points.
+The server starts no agent without room for it: a launch, a resume, a message that would resume one, and `apply.check` all ask the same question, in every session. There is room when the agent's points fit in what the running agents leave of [`machine.points`](config.md#the-machine), and no limit is passed, close or emergency: a sensor near its critical point for long enough, too little memory available, or the processors busy for too long. A computer with no temperature sensor is judged by processors and memory only. A running `apply.check` counts as a level 3 agent. The main conversations of sessions, the orchestrators, and the agents of terminal sessions neither wait nor take points.
 
 An agent without room waits in a queue, oldest first. A lighter one may start before an older one that does not fit, until that one has waited 10 minutes; nothing then passes it. The agent's note says that it waits and why (`waiting for room: the room is full`), whatever its status, its view carries `waitingForRoom`, and its session is told once. Agents whose turn ended with no hand-in keep their room until someone writes to them: the reason of a full room names them (`the room is full: cache waits for you`). A message to a waiting agent is `queued`, and can be withdrawn. The agent starts by itself, with what was sent to it meanwhile. The queue is kept through a server restart, in its order, with those messages.
 
@@ -110,9 +110,21 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 While a limit is close, the app's bottom bar and `rucher server status` say which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. While the machine is calm, nothing else shows. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
 
+### The orchestrator chooses
+
+The server says what may run; the orchestrator of a job says which of its agents go first. It is asked only where there is something to choose between at least two of its agents:
+
+- **Room frees up** and not all of its waiting agents fit: it picks those to start now. A pick that takes more than the free points is refused. Those not picked wait until more room is free, counted from what the question announced. They are let go before that when the pick can no longer lead to a start (none of those picked is left to start and none did, the orchestrator no longer leads them), and nothing stays held by a pick while no agent runs. An agent that no longer waits cannot be picked.
+- **A limit gets close**: it puts its agents in the order to pause them. It is asked once for the episode, which ends when no limit has been passed for 2 minutes: the order holds until then, and after a brake that cut the question short the plain rule applies.
+- **Paused agents go on**: it puts them in the order to resume them.
+
+The question is a message to the orchestrator, with the state and the choices, answered with `agent_update {name, pick}`: its own name and the agents picked. It is never a waiting item of yours. Without an answer within a minute the plain rule of [room](#room) or [pause](#pause-and-emergency-brake) applies, as it does when the orchestrator is stopped or its session closed, and for every agent that no orchestrator leads.
+
+Several jobs share the computer: the plain rule says whose turn it is, and that job's orchestrator chooses among its own agents only. A pick never moves an agent of another job. The emergency brake asks nobody: it freezes at once and drops a question about pauses.
+
 ## Pause and emergency brake
 
-The server keeps its agents from taking the computer to the point where it shuts down, by rule and without asking a model. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.
+The server keeps its agents from taking the computer to the point where it shuts down, by rule: the brake never asks a model, and near a limit an [orchestrator](#the-orchestrator-chooses) only orders its own agents. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.
 
 **Near a limit** ([`machine.close`](config.md#the-machine)), agents are paused one at a time: the one that costs most of what is short, as measured (memory when memory is low, else processor), then the one started last. The next one is paused only if the limit is still passed after `machine.close.seconds`. An agent whose pause would change nothing is left: one using little, such as an agent that waits for you with nothing at work. What an agent left running when it stopped without handing in counts as its cost, and is ended the same way. What a handed in agent left running, such as a dev server you may be trying, is never touched near a limit, only in an emergency.
 

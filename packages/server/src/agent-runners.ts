@@ -388,7 +388,9 @@ export class AgentRunners {
   private readonly admitted = new Set<number>();
 
   constructor(private readonly options: AgentRunnersOptions) {
-    options.room.running = () => [...this.live.values()].map((live) => this.levelOf(live.id));
+    // An orchestrator takes no room: asking it must not change what there is to share.
+    options.room.running = () =>
+      [...this.live.values()].filter((live) => !live.lead).map((live) => this.levelOf(live.id));
     options.room.idle = () => this.waitingForHuman();
   }
 

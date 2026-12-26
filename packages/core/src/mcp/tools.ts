@@ -558,12 +558,20 @@ const agentUpdate = defineTool({
       .optional()
       .describe('Open agent waited on until it closes; null clears'),
     pass_up: z.string().min(1).optional().describe('Orchestrator: why'),
+    pick: z.array(z.string()).optional(),
   }),
   run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     if (args.pass_up !== undefined) {
       const lead = ledBy(carnet, caller);
       if (!lead) throw new RucherError('INVALID_INPUT', 'pass_up is for a job’s orchestrator');
       return { text: passUpText(args.name, passUpItems(carnet, lead, args.name, args.pass_up)) };
+    }
+    if (args.pick !== undefined) {
+      const lead = ledBy(carnet, caller);
+      if (!lead || !runtime?.pick) {
+        throw new RucherError('INVALID_INPUT', 'pick is for a job’s orchestrator, when asked');
+      }
+      return { text: runtime.pick(lead.id, args.pick) };
     }
     if (args.status === undefined) throw new RucherError('INVALID_INPUT', 'Give a status');
     const agent = carnet.agents.update(sessionId, args.name, {

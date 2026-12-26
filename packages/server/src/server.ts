@@ -156,6 +156,7 @@ import { Relay } from './relay.ts';
 import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
+import { Chooser } from './chooser.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
 import { SensorNotes } from './sensor-notes.ts';
@@ -186,7 +187,7 @@ export interface ServerOptions {
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
   // How long a pause and the brake wait; the defaults suit a real machine.
-  pause?: (PauserTimes & { toolWaitMs?: number; calmMs?: number }) | undefined;
+  pause?: (PauserTimes & { toolWaitMs?: number; answerMs?: number }) | undefined;
   // What chooses who starts, the plain rule unless said.
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
@@ -338,7 +339,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     recurMs: options.pause?.recurMs,
     log: (line) => log.write(line),
   });
+  const chooser = new Chooser({
+    store: () => store!,
+    send: (lead, text) => runners.askLead(lead, text),
+    answerMs: options.pause?.answerMs,
+    log: (line) => log.write(line),
+  });
   const room = new Room({
+    chooser,
     env,
     machine,
     survived: notes.survived,
@@ -2169,6 +2177,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
     });
     runners = new Runners({
+      pick: (lead, names) => chooser.pick(lead, names),
       store,
       env,
       harness,
@@ -2258,6 +2267,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
   pauser = new Pauser({
+    chooser,
     env,
     machine,
     room,
@@ -2372,6 +2382,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       unread?.();
       // Before anything is asked of them.
       pauser?.stop();
+      chooser.stop();
       room.stop();
       runners.shuttingDown();
       await scheduler?.stop();

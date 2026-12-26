@@ -33,6 +33,9 @@ export interface LeadersOptions {
 export class Leaders {
   // Restarted once, until a turn of it ends well.
   private readonly restarted = new Set<number>();
+  // What the turn under way has read: a wake, or nothing but a question.
+  private readonly woken = new Set<number>();
+  private readonly questioned = new Set<number>();
   // Waiting for a slot, starting, or with a wake on its way to the runner.
   private readonly busy = new Set<number>();
   private free = START_SLOTS;
@@ -86,8 +89,29 @@ export class Leaders {
     if (!this.options.agents.atWork(id)) void this.once(id, () => this.deliver(id));
   }
 
+  /** Sends it a question; false when it cannot be asked now. */
+  ask(id: number, text: string): boolean {
+    const found = this.stopping ? undefined : this.due(id);
+    if (!found?.lead.harnessRef) return false;
+    if (found.lead.stopped) moveLead(found.carnet, id, { to: 'reopen' });
+    const { agents, log } = this.options;
+    const onRead = () => {
+      if (!this.woken.has(id)) this.questioned.add(id);
+    };
+    const send = () =>
+      agents.send(id, { id: randomUUID(), text }, { silent: true, automatic: true, onRead });
+    void (agents.hasProcess(id) ? send() : this.slot(id, send)).catch((error: Error) => {
+      log(`orchestrator ${found.lead.name} not asked: ${error.message}`);
+      this.failed(found.lead);
+    });
+    return true;
+  }
+
   turnEnded(carnet: Carnet, lead: Agent): void {
     this.restarted.delete(lead.id);
+    this.woken.delete(lead.id);
+    // A turn that only answered a question has not judged what an earlier one left.
+    if (this.questioned.delete(lead.id)) return;
     leadDealtWith(carnet, lead);
   }
 
@@ -97,6 +121,8 @@ export class Leaders {
     const carnet = this.options.store.forSession(agent.session);
     const lead = carnet.agents.byId(agent.id);
     if (!lead || lead.status === 'closed' || leadStays(lead)) return;
+    this.woken.delete(lead.id);
+    this.questioned.delete(lead.id);
     if (!this.restarted.has(lead.id)) {
       this.restarted.add(lead.id);
       moveLead(carnet, lead.id, { to: 'reopen' });
@@ -161,6 +187,8 @@ export class Leaders {
           automatic: true,
           // Delivered once it has read them, so a runner that dies first is told again.
           onRead: () => {
+            this.woken.add(id);
+            this.questioned.delete(id);
             if (carnet.agents.byId(id)?.status === 'closed') return;
             carnet.mainContext.deliver(lead.session, 'lead', due.ids);
           },

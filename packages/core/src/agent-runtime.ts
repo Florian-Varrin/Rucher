@@ -82,6 +82,8 @@ export interface AgentRuntime {
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  // An orchestrator's answer on who the machine takes first; throws when it is refused.
+  pick?(lead: number, names: readonly string[]): string;
   blocked(agent: number, blocked: boolean): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;

@@ -516,6 +516,7 @@ export {
   leadState,
   type LeadMove,
   type LeadState,
+  machineLead,
   moveLead,
   passUpItems,
   ledJob,

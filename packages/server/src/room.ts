@@ -5,18 +5,22 @@ import {
   plainDecider,
   ROOM_FULL,
   roomSettings,
+  type RoomState,
   sensorProblem,
   type SurvivedBy,
   type Waiting,
 } from '@rucher/core';
 import { type Level, levelCost } from '@rucher/protocol';
 import type { MachineMonitor } from '@rucher/system';
+import type { Chooser, Lead } from './chooser.ts';
 
 // How many processes resume at once.
 const BOOT_SLOTS = 2;
 // A build or a test suite.
 export const CHECK_LEVEL: Level = 3;
 const CANDIDATE = 'candidate';
+const ASKING = 'the orchestrator is choosing';
+const LEFT = 'the orchestrator chose others first';
 
 export interface Ticket {
   key: string;
@@ -39,6 +43,21 @@ export interface RoomOptions {
   now?: () => number;
   calmMs?: number | undefined;
   survived?: SurvivedBy | undefined;
+  chooser?: Chooser | undefined;
+}
+
+// What an orchestrator was asked about the queue, until its subject changes.
+interface Standing {
+  kind: 'start' | 'resume';
+  open: boolean;
+  offered: string[];
+  order: string[];
+  // Not picked: they wait until more room is free.
+  left: Set<string>;
+  // One picked has started.
+  started: boolean;
+  // The points free once what was picked has started: more than that is new room.
+  free: number;
 }
 
 /** Answers "may this start?" for all that the server starts, and keeps who waits. */
@@ -46,6 +65,8 @@ export class Room {
   private readonly queue: (Ticket & { reason?: string })[] = [];
   private readonly checks = new Set<string>();
   private readonly said = new Set<string>();
+  // By orchestrator.
+  private readonly standing = new Map<number, Standing>();
   private booting = 0;
   private pumping = false;
   private again = false;
@@ -115,8 +136,17 @@ export class Room {
   }
 
   private turn(): void {
-    if (this.stopped || this.queue.length === 0) return;
-    const { start, held } = this.decide(this.queue);
+    if (this.stopped) return;
+    if (this.queue.length === 0) return this.forget();
+    const state = this.state(this.queue);
+    // A limit passed ends what was asked: what follows it is asked anew.
+    if (state.close) this.forget();
+    this.prune(state.free);
+    let choice = this.choose(state);
+    if (choice.start.length === 0 && this.running().length === 0 && this.release()) {
+      choice = this.choose(state);
+    }
+    const { start, held } = choice;
     const idle = held.size > 0 ? this.idle() : [];
     const waits = idle.length > 1 ? 'wait' : 'waits';
     for (const ticket of this.queue.slice()) {
@@ -132,6 +162,9 @@ export class Room {
       const index = this.queue.findIndex((ticket) => ticket.key === key);
       if (index === -1) continue;
       const [ticket] = this.queue.splice(index, 1);
+      for (const standing of this.standing.values()) {
+        standing.started ||= standing.order.includes(key);
+      }
       this.run(ticket!);
     }
   }
@@ -149,7 +182,170 @@ export class Room {
   }
 
   private decide(queue: readonly Omit<Ticket, 'start' | 'held'>[]) {
-    const { env, machine, survived, decider = plainDecider } = this.options;
+    const { decider = plainDecider } = this.options;
+    const state = this.state(queue);
+    return decider({ ...state, waiting: this.arranged(state.waiting) });
+  }
+
+  // The plain rule, within what the orchestrators chose or are choosing.
+  private choose(state: RoomState) {
+    const { decider = plainDecider } = this.options;
+    const choices = decider({ ...state, waiting: this.arranged(state.waiting) });
+    if (!state.close) this.offer(choices.start, state);
+    let { start } = choices;
+    for (const [lead, standing] of this.standing) {
+      for (const key of standing.left) choices.held.set(key, LEFT);
+      if (!standing.open) continue;
+      const reserved = start.filter((key) => this.leadOf(key)?.id === lead);
+      for (const key of reserved) choices.held.set(key, ASKING);
+      start = start.filter((key) => !reserved.includes(key));
+    }
+    const taken = state.waiting
+      .filter(({ key }) => start.includes(key))
+      .reduce((sum, { cost }) => sum + cost, 0);
+    for (const standing of this.standing.values()) {
+      if (!standing.open) standing.free = Math.min(standing.free, state.free - taken);
+    }
+    return { start, held: choices.held };
+  }
+
+  private leadOf(key: string): Lead | undefined {
+    const agent = Number(key);
+    return Number.isInteger(agent) ? this.options.chooser?.leadOf(agent) : undefined;
+  }
+
+  // Asks an orchestrator where the plain rule starts one of its agents over another.
+  private offer(start: readonly string[], { free, waiting, now }: RoomState): void {
+    const { chooser } = this.options;
+    if (!chooser) return;
+    const byKey = new Map(waiting.map((one) => [one.key, one]));
+    for (const first of start) {
+      const lead = this.leadOf(first);
+      if (!lead || this.standing.has(lead.id)) continue;
+      const own = (key: string) => this.leadOf(key)?.id === lead.id;
+      const resume = byKey.get(first)!.paused === true;
+      let mine = waiting.filter((one) => !!one.paused === resume && own(one.key));
+      const others = start
+        .filter((key) => !own(key))
+        .reduce((sum, key) => sum + byKey.get(key)!.cost, 0);
+      const budget = free - others;
+      if (!resume) {
+        mine = mine.filter(({ cost }) => cost <= budget);
+        if (mine.reduce((sum, { cost }) => sum + cost, 0) <= budget) continue;
+      }
+      if (mine.length < 2) continue;
+      const kind = resume ? 'resume' : 'start';
+      const offered = mine.map(({ key }) => key);
+      const standing: Standing = {
+        kind,
+        open: true,
+        offered,
+        order: [],
+        left: new Set(),
+        started: false,
+        free,
+      };
+      const asked = chooser.ask(lead, {
+        kind,
+        state: resume ? 'The computer is calm' : `${budget} points are free for your job`,
+        choices: mine.map(({ key, cost, since }) => ({
+          key,
+          cost,
+          name: chooser.nameOf(Number(key)),
+          detail: `${cost} points, waiting ${Math.round((now - since) / 60_000)} min`,
+        })),
+        ...(resume ? {} : { budget: () => this.freeFor(offered) }),
+        waits: (key) => this.queue.some((ticket) => ticket.key === key),
+        settle: (picked) => {
+          standing.open = false;
+          if (picked) {
+            standing.order = picked;
+            if (!resume) standing.left = new Set(offered.filter((key) => !picked.includes(key)));
+            standing.free -= mine
+              .filter(({ key }) => picked.includes(key))
+              .reduce((sum, { cost }) => sum + cost, 0);
+          } else {
+            // The plain rule takes what is free now.
+            standing.free = Infinity;
+          }
+          setImmediate(() => this.pump());
+        },
+      });
+      if (asked) this.standing.set(lead.id, standing);
+    }
+  }
+
+  // What these may take now, the others that would start left their room.
+  private freeFor(keys: readonly string[]): number {
+    const state = this.state(this.queue);
+    if (state.close) return 0;
+    const { decider = plainDecider } = this.options;
+    const { start } = decider({ ...state, waiting: this.arranged(state.waiting) });
+    return state.waiting
+      .filter(({ key }) => start.includes(key) && !keys.includes(key))
+      .reduce((room, { cost }) => room - cost, state.free);
+  }
+
+  // The order each orchestrator chose, within the places its own agents hold in the queue.
+  private arranged(waiting: readonly Waiting[]): Waiting[] {
+    const queue = [...waiting];
+    for (const { order, left } of this.standing.values()) {
+      const chosen = [...order, ...left];
+      const places = queue.flatMap(({ key }, at) => (chosen.includes(key) ? [at] : []));
+      const own = chosen.flatMap((key) => queue.find((one) => one.key === key) ?? []);
+      places.forEach((at, index) => (queue[at] = own[index]!));
+    }
+    const left = new Set([...this.standing.values()].flatMap((one) => [...one.left]));
+    return queue.filter(({ key }) => !left.has(key));
+  }
+
+  // Drops each choice that can no longer lead to a start.
+  private prune(free: number): void {
+    for (const [lead, standing] of this.standing) {
+      if (this.stands(lead, standing, free)) continue;
+      if (standing.open) this.options.chooser?.cancel(lead, standing.kind);
+      this.standing.delete(lead);
+    }
+  }
+
+  private stands(lead: number, standing: Standing, free: number): boolean {
+    const { kind, open, offered, order, started } = standing;
+    const queued = (key: string) => this.queue.find((ticket) => ticket.key === key);
+    // Nobody of its kind is left, or its orchestrator no longer leads them.
+    const own = offered.some((key) => {
+      const ticket = queued(key);
+      return !!ticket && !!ticket.paused === (kind === 'resume') && this.leadOf(key)?.id === lead;
+    });
+    if (!own) return false;
+    if (open || kind === 'resume' || order.some(queued)) return true;
+    // Those picked left the queue without starting.
+    if (order.length > 0 && !started) return false;
+    return free <= standing.free;
+  }
+
+  // The last guard: no choice holds anyone back while no agent runs.
+  private release(): boolean {
+    let released = false;
+    for (const standing of this.standing.values()) {
+      if (standing.open || standing.left.size === 0) continue;
+      // Kept, so that it is not asked again.
+      standing.order = [];
+      standing.left.clear();
+      standing.free = Infinity;
+      released = true;
+    }
+    return released;
+  }
+
+  private forget(): void {
+    for (const [lead, standing] of this.standing) {
+      if (standing.open) this.options.chooser?.cancel(lead, standing.kind);
+    }
+    this.standing.clear();
+  }
+
+  private state(queue: readonly Omit<Ticket, 'start' | 'held'>[]): RoomState {
+    const { env, machine, survived } = this.options;
     const settings = roomSettings(env, machine);
     this.noteSensorConfig(settings);
     const taken = [...this.running(), ...[...this.checks].map(() => CHECK_LEVEL)].reduce<number>(
@@ -167,14 +363,14 @@ export class Room {
     const close =
       limitPassed(machine, settings, 'brake', survived) ?? limitPassed(machine, settings, 'close');
     if (close) this.troubled();
-    return decider({
+    return {
       free: settings.points - taken,
       close,
       calm: this.now() - this.troubledAt >= (this.options.calmMs ?? CALM_MS),
       bootSlots: BOOT_SLOTS - this.booting,
       now: this.now(),
       waiting,
-    });
+    };
   }
 
   private noteSensorConfig(settings: ReturnType<typeof roomSettings>): void {

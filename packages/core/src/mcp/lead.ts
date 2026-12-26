@@ -264,6 +264,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
       note: free,
       blocked_on: agent,
       pass_up: free,
+      pick: free,
     },
     call: (args, bound) => {
       if (!isSelf(args.name, bound)) return;

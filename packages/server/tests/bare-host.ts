@@ -13,7 +13,12 @@ import { roomy } from './roomy.ts';
 // harness.
 export async function bootHost(
   global?: object,
-  options: { wakeDelayMs?: number; closeTimeoutMs?: number } = {},
+  options: Partial<
+    Pick<
+      Parameters<typeof startServer>[0],
+      'wakeDelayMs' | 'closeTimeoutMs' | 'decider' | 'machine' | 'pause'
+    >
+  > = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-bare-'));
   const env: NodeJS.ProcessEnv = {
