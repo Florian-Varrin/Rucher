@@ -18,6 +18,7 @@ import {
   JobChangedEventSchema,
   JournalAppendedEventSchema,
   LineReceivedEventSchema,
+  MachineChangedEventSchema,
   PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
@@ -65,6 +66,7 @@ export const EVENTS = {
   'apply.changed': finalEvent(ApplyChangedEventSchema),
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),
   'presets.changed': finalEvent(PresetsChangedEventSchema),
+  'machine.changed': finalEvent(MachineChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

@@ -228,6 +228,8 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       ...(status.mcp ? [`mcp: ${status.mcp.url}`] : []),
       `log: ${status.logPath}`,
       ...(status.harness ? [harnessLine(status.harness)] : []),
+      ...(status.machine ? [`machine: ${status.machine.text}`] : []),
+      ...(status.machine?.warning ? [status.machine.warning] : []),
       `clients: ${status.clients}, sessions: ${status.runners}`,
       ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',

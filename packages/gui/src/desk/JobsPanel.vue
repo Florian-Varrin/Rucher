@@ -75,6 +75,23 @@ const jobs = computed(() => jobGroups(view.value));
 const requested = computed(() => requestedProposals(view.value));
 const root = ref<HTMLElement | null>(null);
 
+// By `session/agent`, until what follows the request is read.
+const starting = ref(new Set<string>());
+
+async function startNow(agent: string): Promise<void> {
+  const session = props.session!.id;
+  starting.value.add(`${session}/${agent}`);
+  try {
+    const told = await props.desk.stops.startNow({ session, agent });
+    if (told.length > 0) props.notice?.show(told.join(' · '));
+    await props.desk.refresh();
+  } catch (error) {
+    props.notice?.show((error as Error).message);
+  } finally {
+    starting.value.delete(`${session}/${agent}`);
+  }
+}
+
 function itemOf(agent: string): PendingItem | undefined {
   return pending.value.find((item) => item.agent === agent);
 }
@@ -290,6 +307,8 @@ function move(event: KeyboardEvent): void {
               :agent="agent"
               v-bind="row(agent)"
               @open="emit('agent', agent.name)"
+              :starting="starting.has(`${session!.id}/${agent.name}`)"
+              @start="startNow(agent.name)"
             />
             <li
               v-for="done in job.finished"

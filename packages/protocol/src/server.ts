@@ -6,6 +6,7 @@ import {
   ChangeSchema,
   ContextGaugeSchema,
   HarnessInfoSchema,
+  MachineStateSchema,
   ToolFields,
   PermissionCauseSchema,
   PermissionQuestionSchema,
@@ -35,7 +36,12 @@ export const StateSnapshotResultSchema = z.object({
   workspaces: z.array(StatusViewSchema),
   runners: z.array(RunnerInfoSchema),
   harnesses: z.array(HarnessInfoSchema),
+  // Absent while the machine is calm, and on an older server.
+  machine: MachineStateSchema.optional(),
 });
+
+// Without `machine` once calm again.
+export const MachineChangedEventSchema = z.object({ machine: MachineStateSchema.optional() });
 
 export const StateSubscribeParamsSchema = z.object({
   since: z.number().int().nonnegative().optional(),

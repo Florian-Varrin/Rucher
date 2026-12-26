@@ -16,6 +16,8 @@ import type {
 import {
   agentAction,
   agentDoing,
+  forceResumeQuestion,
+  forceStartQuestion,
   compactionsText,
   contextHint,
   doneBlockedText,
@@ -41,6 +43,7 @@ export type EnrichedAgentView = AgentView & {
   contextTokens: number | null;
   compactionsText: string | null;
   contextHint: string | null;
+  forceStart?: { question: string };
 };
 
 export type EnrichedProposalView = LaunchProposalView & { label: string };
@@ -194,6 +197,22 @@ export function withAsk(
   return ask?.what && agent.status !== 'closed' ? { ...agent, doing: ask.what } : agent;
 }
 
+function withForceStart(
+  agent: EnrichedAgentView,
+  waitReason: ((agent: number) => string | undefined) | undefined,
+): EnrichedAgentView {
+  if (!waitReason || agent.status !== 'running') return agent;
+  if (agent.state === 'paused') {
+    const question = forceResumeQuestion(agent.name, agent.stopped!.cause);
+    return { ...agent, forceStart: { question } };
+  }
+  if (!agent.waitingForRoom || agent.stopped) return agent;
+  const reason = waitReason(agent.id);
+  if (reason === undefined) return agent;
+  const question = forceStartQuestion(agent.name, agent.level!, reason);
+  return { ...agent, forceStart: { question } };
+}
+
 export function enrichAgent(
   row: AgentView,
   contextTokens?: ContextTokens,
@@ -220,6 +239,8 @@ export function enrichStatusView(
   contextTokens?: ContextTokens,
   efforts?: ObservedEfforts,
   sessionTokens?: SessionContextTokens,
+  // Why an agent waits for room; absent while none may be forced to start.
+  waitReason?: (agent: number) => string | undefined,
 ): EnrichedStatusView {
   return {
     ...view,
@@ -230,7 +251,10 @@ export function enrichStatusView(
       const byId = new Map(
         session.agents.map((agent) => [
           agent.id,
-          withAsk(enrichAgent(agent, contextTokens, efforts), pending ?? []),
+          withForceStart(
+            withAsk(enrichAgent(agent, contextTokens, efforts), pending ?? []),
+            waitReason,
+          ),
         ]),
       );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);

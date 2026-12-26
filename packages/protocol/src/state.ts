@@ -27,6 +27,14 @@ export type AgentStopKind = (typeof AGENT_STOP_KINDS)[number];
 export const AGENT_STATES = ['working', 'waiting', ...AGENT_STOP_KINDS] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
+// What the machine does while a limit is close, in words.
+export const MachineStateSchema = z.object({
+  text: z.string(),
+  // A sensor that holds the agents back, and what to do about it.
+  warning: z.string().optional(),
+});
+export type MachineState = z.infer<typeof MachineStateSchema>;
+
 export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
 
 export const TableItemSchema = z.object({
@@ -62,6 +70,8 @@ export const AgentViewSchema = z.object({
   level: LevelSchema.optional(),
   // Set while it waits for the machine to have room for it.
   waitingForRoom: z.object({ since: z.string() }).optional(),
+  // Set while it may be started without room: what to confirm first.
+  forceStart: z.object({ question: z.string() }).optional(),
   gesture: z.string(),
   action: z.string(),
   detail: z.object({

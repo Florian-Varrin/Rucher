@@ -1,4 +1,5 @@
 import type { MainContextItem } from '@rucher/carnet';
+import { stuckSensorText } from './agents/machine.ts';
 
 // The short lines the server passes to its main (spec §9.5): one entry per event kind, so a new
 // event is a new entry here, not a new mechanism.
@@ -247,7 +248,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
       : `stopped for the computer, ${data.reason}: what it left running was ended`,
   }),
   'machine.sensor': (data: SensorLine) => ({
-    line: `${data.sensor} has stayed at the emergency level: agents stay paused. If this sensor reads high, add "${data.sensor}" to machine.ignoredSensors in ${data.config}`,
+    line: stuckSensorText(data.sensor, data.config),
   }),
   'agent.injected': (data: InjectedLine, actor) => ({
     line: `report injected${by(actor)} (${data.part}), below`,

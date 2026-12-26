@@ -14,6 +14,7 @@ import {
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
 import { runTag } from './run-tag.ts';
 import { CONTEXT_HINT, contextHint } from '../agents/compaction.ts';
+import { PAUSED_NOTE, WAITING_NOTE } from '../agents/machine.ts';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
@@ -128,10 +129,27 @@ function actionDetail(agent: AgentView): string | null {
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
+/** The wait of a running agent the machine has no room for. */
+function roomWait(agent: AgentView): string | null {
+  if (agent.stopped || agent.status !== 'running' || !agent.waitingForRoom) return null;
+  return `${WAITING_NOTE} (level ${agent.level})`;
+}
+
+// A note that tells the wait or the pause again keeps only what it adds.
+function noteBeside(agent: AgentView): string | null {
+  if (!agent.note) return null;
+  if (agent.state === 'paused' && agent.note.startsWith(PAUSED_NOTE)) return null;
+  const prefix = `${WAITING_NOTE}: `;
+  const told = roomWait(agent) !== null && agent.note.startsWith(prefix);
+  return told ? agent.note.slice(prefix.length) : agent.note;
+}
+
 /** What the human does next on a waiting agent, what a blocked one waits on, what a running one is. */
 export function agentAction(agent: AgentView): string | null {
   if (agent.blocked) return `→ ${agent.blockedOn}`;
   if (agent.status === 'running') {
+    const wait = roomWait(agent);
+    if (wait) return wait;
     if (agent.promotedFrom) return `promoted from ${agent.promotedFrom}`;
     return agent.origin ? `from ${agent.origin}` : null;
   }
@@ -162,7 +180,8 @@ export function atWorkCounts(agents: readonly AgentView[]) {
 export function agentDoing(agent: AgentView): string {
   if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
   if (agent.status === 'running') {
-    return agent.stopped ? agent.state! : (RUNNING_VERBS[agent.kind] ?? 'working');
+    if (agent.stopped) return agent.state!;
+    return roomWait(agent) ?? RUNNING_VERBS[agent.kind] ?? 'working';
   }
   const { questions = 0, findings } = agent.detail;
   if (agent.action === 'validate' || agent.action === 'answer') {
@@ -198,7 +217,8 @@ export function renderAgentLine(
   const head = `${agentEmoji(agent)} ${kindTag(agent.abbr)} ${label}`;
   const shown = [stopText(agent), text].filter(Boolean).join(' · ');
   const action = shown ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${shown}` : '';
-  return agent.note ? `${head}${action} — ${agent.note}` : `${head}${action}`;
+  const note = noteBeside(agent);
+  return note ? `${head}${action} — ${note}` : `${head}${action}`;
 }
 
 export interface SectionOptions {
@@ -283,10 +303,13 @@ export function renderAgentListLine(agent: AgentView): string {
     : agent.blockedCause
       ? ` blocked by environment: ${agent.blockedCause}`
       : '';
-  const note = agent.note ? ` — ${agent.note}` : '';
+  const beside = noteBeside(agent);
+  const note = beside ? ` — ${beside}` : '';
+  const wait = roomWait(agent);
+  const held = wait ? ` [${wait}]` : '';
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
   const state = stopText(agent) ?? agent.status;
-  return `${agentEmoji(agent)} ${agent.name} ${agent.kind}${target} [${state}]${blocked}${action}${note}${report}${sandbox}${job}`;
+  return `${agentEmoji(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

@@ -5,10 +5,15 @@ import {
   globalConfigPath,
   hotSensor,
   limitPassed,
-  LOW_MEMORY,
+  limitReading,
+  passedLimit,
+  type PassedLimit,
+  pausedCause,
+  stuckSensorText,
   pauseOrder,
   roomSettings,
 } from '@rucher/core';
+import type { MachineState } from '@rucher/protocol';
 import {
   freezeProcesses,
   type MachineMonitor,
@@ -24,6 +29,8 @@ const FREEZE_MS = 30_000;
 const STUCK_MS = 3 * 60_000;
 // An emergency back this soon is the same one.
 const RECUR_MS = 3 * 60_000;
+// How long less must last before it is told: a value moving across a limit tells nothing.
+const HOLD_MS = 30_000;
 // How many readings the temperature has to fall after a pause.
 const COOLING_READINGS = 3;
 
@@ -41,6 +48,7 @@ export interface PauserTimes {
   freezeMs?: number | undefined;
   stuckMs?: number | undefined;
   recurMs?: number | undefined;
+  holdMs?: number | undefined;
 }
 
 export interface PauserOptions extends PauserTimes {
@@ -50,7 +58,41 @@ export interface PauserOptions extends PauserTimes {
   agents: PausableAgents;
   // Tells the sessions of these agents that a sensor holds them back; false when none was.
   stuck: (agents: number[], sensor: string, config: string) => boolean;
+  // What the machine does while a limit is close; absent once calm.
+  changed: (machine: MachineState | undefined) => void;
   log: (line: string) => void;
+}
+
+// A limit passed: what is short, and what a paused agent is told.
+interface Limit {
+  by: 'cpu' | 'memory';
+  cause: string;
+}
+
+function limitOf(passed: PassedLimit | undefined): Limit | undefined {
+  return passed && { by: passed.limit === 'memory' ? 'memory' : 'cpu', cause: pausedCause(passed) };
+}
+
+const FROZEN = 'agents frozen';
+
+// What was told of the machine, its value aside.
+interface Reported {
+  // Calm, a close limit, an emergency.
+  severity: 0 | 1 | 2;
+  subject?: string | undefined;
+  agents?: string | undefined;
+  warning?: string | undefined;
+}
+
+const CALM: Reported = { severity: 0 };
+
+function sameKind(one: Reported, other: Reported): boolean {
+  return (
+    one.severity === other.severity &&
+    one.subject === other.subject &&
+    one.agents === other.agents &&
+    one.warning === other.warning
+  );
 }
 
 interface Frozen {
@@ -89,7 +131,17 @@ export class Pauser {
   // What is known of the emergency, until it has stayed away.
   private brakeSince: number | undefined;
   private brakeAt = -Infinity;
-  private lastBrake = '';
+  private lastBrake: Limit = { by: 'cpu', cause: '' };
+  private lastPassed: PassedLimit | undefined;
+  private pausedInEmergency = false;
+  private warning: string | undefined;
+  // What of the machine was last told, and since when something else has been seen.
+  private reported: Reported = CALM;
+  private differsSince: number | undefined;
+  private reading = '';
+  private state: MachineState | undefined;
+  // Started by hand: left alone until a limit is told over.
+  private readonly spared = new Set<number>();
   // It came back after a release: a freeze alone does not end it.
   private repeated = false;
   // A freeze ended: only an agent worth pausing is frozen again.
@@ -108,12 +160,14 @@ export class Pauser {
     this.nextReading?.();
     const { env, machine, room } = this.options;
     const settings = roomSettings(env, machine);
-    const brake = limitPassed(machine, settings.brake, settings.ignoredSensors);
-    const close = brake ?? limitPassed(machine, settings.close, settings.ignoredSensors);
-    if (close) room.troubled();
+    const braking = passedLimit(machine, settings.brake, settings.ignoredSensors);
+    const passed = braking ?? passedLimit(machine, settings.close, settings.ignoredSensors);
+    if (passed) room.troubled();
+    const brake = limitOf(braking);
     this.noteBrake(brake);
-    this.act(brake, close, settings.close.seconds);
+    this.act(brake, limitOf(passed), settings.close.seconds);
     if (brake) this.tellSensor(settings);
+    this.report(braking, passed);
   }
 
   /** Lets an agent's processes run again, before anything is asked of them. */
@@ -125,13 +179,31 @@ export class Pauser {
     this.keep();
   }
 
+  spare(agent: number): void {
+    this.spared.add(agent);
+  }
+
+  /** Why an emergency is on: past the brake now, or agents still held by what it started. */
+  emergency(): string | undefined {
+    return this.options.room.braking() ?? (this.holding() ? 'agents are still held' : undefined);
+  }
+
+  private holding(): boolean {
+    return this.frozen.size > 0 || this.escalation !== undefined;
+  }
+
+  /** What the machine does while a limit is close, with its latest value. */
+  shown(): MachineState | undefined {
+    return this.state;
+  }
+
   stop(): void {
     this.stopped = true;
     this.thaw();
     this.nextReading?.();
   }
 
-  private act(brake: string | undefined, close: string | undefined, seconds: number): void {
+  private act(brake: Limit | undefined, close: Limit | undefined, seconds: number): void {
     if (this.escalation) return this.watchEscalation(this.escalation, brake !== undefined);
     if (this.frozenAt !== undefined) {
       // Started since, or missed by the freeze.
@@ -142,13 +214,14 @@ export class Pauser {
       else this.thaw();
     } else if (brake) {
       // Freezing only those that are not worth pausing would go on for ever.
-      if (!this.spent || pauseOrder(this.costs(), basis(brake), { emergency: true }).length > 0) {
+      if (!this.spent || pauseOrder(this.costs(), brake.by, { emergency: true }).length > 0) {
         this.freeze();
       }
     } else if (close && !this.busy && Date.now() - this.pausedAt >= seconds * 1000) {
       // The last pause had the time a limit takes to tell whether it was enough.
-      const [first] = pauseOrder(this.costs(), basis(close));
-      if (first !== undefined) this.pauseNear(first, close);
+      const costs = this.costs().filter(({ agent }) => !this.spared.has(agent));
+      const [first] = pauseOrder(costs, close.by);
+      if (first !== undefined) this.pauseNear(first, close.cause);
     }
   }
 
@@ -174,10 +247,10 @@ export class Pauser {
       });
   }
 
-  private escalate(cause: string): void {
+  private escalate(limit: Limit): void {
     const escalation = {};
     this.escalation = escalation;
-    void this.pauseFrozen(escalation, cause)
+    void this.pauseFrozen(escalation, limit)
       .catch((error: Error) => this.options.log(`agents not paused: ${error.message}`))
       .finally(() => {
         this.thaw();
@@ -188,6 +261,7 @@ export class Pauser {
 
   private async pause(agent: number, cause: string, emergency: boolean): Promise<void> {
     this.concerned.add(agent);
+    this.pausedInEmergency ||= emergency;
     this.release(agent);
     await this.options.agents.pause(agent, cause, emergency);
   }
@@ -195,20 +269,18 @@ export class Pauser {
   // Costliest first, the others still frozen, until the emergency is over.
   private async pauseFrozen(
     escalation: NonNullable<Pauser['escalation']>,
-    cause: string,
+    { by, cause }: Limit,
   ): Promise<void> {
     const done = new Set<number>();
     while (!this.stopped) {
       const costs = [...this.frozen.values()].map(({ cost }) => cost);
-      const agent = pauseOrder(costs, basis(cause), { emergency: true }).find(
-        (one) => !done.has(one),
-      );
+      const agent = pauseOrder(costs, by, { emergency: true }).find((one) => !done.has(one));
       if (agent === undefined) return;
       done.add(agent);
       escalation.current = agent;
       await this.pause(agent, cause, true);
       delete escalation.current;
-      if (!(await this.stillBraking(basis(cause)))) return;
+      if (!(await this.stillBraking(by))) return;
     }
   }
 
@@ -292,7 +364,7 @@ export class Pauser {
     }
   }
 
-  private noteBrake(brake: string | undefined): void {
+  private noteBrake(brake: Limit | undefined): void {
     const now = Date.now();
     if (brake) {
       this.lastBrake = brake;
@@ -302,6 +374,8 @@ export class Pauser {
       this.brakeSince = undefined;
       this.repeated = false;
       this.spent = false;
+      this.pausedInEmergency = false;
+      this.warning = undefined;
       this.concerned.clear();
     }
   }
@@ -311,17 +385,71 @@ export class Pauser {
     const lasting = Date.now() - this.brakeSince! >= (this.options.stuckMs ?? STUCK_MS);
     if (!lasting && !this.repeated) return;
     const sensor = hotSensor(this.options.machine, settings.brake, settings.ignoredSensors);
-    if (sensor === undefined || this.told.has(sensor)) return;
+    if (sensor === undefined) return;
     const agents = new Set([...this.concerned, ...this.options.agents.waiting()]);
     const config = globalConfigPath(rucherPaths(this.options.env).config);
+    if (agents.size > 0) this.warning = stuckSensorText(sensor, config);
+    if (this.told.has(sensor)) return;
     if (!this.options.stuck([...agents], sensor, config)) return;
     this.told.add(sensor);
     this.options.log(
       `${sensor} stays at the emergency level: if it reads high, add it to machine.ignoredSensors in ${config}`,
     );
   }
+
+  // Told when what it says changes in kind, never for a new value alone.
+  private report(braking: PassedLimit | undefined, passed: PassedLimit | undefined): void {
+    const frozen = this.frozen.size > 0;
+    const emergency = this.emergency() !== undefined;
+    if (passed) this.lastPassed = passed;
+    const limit = passed ?? (emergency ? this.lastPassed : undefined);
+    let next = CALM;
+    let reading = '';
+    if (limit) {
+      let agents: string | undefined;
+      if (frozen) agents = FROZEN;
+      else if (emergency && this.pausedInEmergency) agents = 'agents paused';
+      const subject = limit.limit === 'sensor' ? limit.name : limit.limit;
+      next = { severity: emergency ? 2 : 1, subject, agents, warning: this.warning };
+      reading = limitReading(limit);
+    }
+    const told = this.reported;
+    if (this.settled(next)) return this.tell(next, reading);
+    const latest = next.subject === told.subject ? reading : this.reading;
+    // Said alone: the rest of what fell still has to last.
+    if (told.agents === FROZEN && !frozen) return this.tell({ ...told, agents: undefined }, latest);
+    this.reading = latest;
+    this.state = stateOf(told, latest);
+  }
+
+  private tell(told: Reported, reading: string): void {
+    this.reported = told;
+    this.reading = reading;
+    this.differsSince = undefined;
+    this.state = stateOf(told, reading);
+    if (told === CALM) this.spared.clear();
+    this.options.changed(this.state);
+  }
+
+  // What adds is told at once; what falls or goes only once it lasts.
+  private settled(next: Reported): boolean {
+    const told = this.reported;
+    if (sameKind(next, told)) {
+      this.differsSince = undefined;
+      return false;
+    }
+    if (next.severity > told.severity) return true;
+    const added =
+      (next.agents !== undefined && next.agents !== told.agents) ||
+      (next.warning !== undefined && next.warning !== told.warning);
+    if (next.severity === told.severity && added) return true;
+    this.differsSince ??= Date.now();
+    return Date.now() - this.differsSince >= (this.options.holdMs ?? HOLD_MS);
+  }
 }
 
-function basis(cause: string): 'cpu' | 'memory' {
-  return cause === LOW_MEMORY ? 'memory' : 'cpu';
+function stateOf({ severity, agents, warning }: Reported, reading: string) {
+  if (severity === 0) return undefined;
+  const text = [agents, reading].filter(Boolean).join(' · ');
+  return { text, ...(warning ? { warning } : {}) };
 }

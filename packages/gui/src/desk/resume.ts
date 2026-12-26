@@ -24,6 +24,8 @@ export interface Stops {
   read(): Promise<void>;
   // All of them, or one; returns a line for each that did not start.
   resume(one?: StoppedAgent): Promise<string[]>;
+  // Starts one that waits for room; returns what the server says of it.
+  startNow(one: StoppedAgent): Promise<string[]>;
   putOff(): void;
 }
 
@@ -107,6 +109,16 @@ export function createStops(stops: StopsState, request: Request): Stops {
         await held;
         await read(keys);
       }
+    },
+    async startNow({ session, agent }) {
+      const { agents } = await request(
+        'agent.resume',
+        { session, agents: [agent], force: true },
+        { timeoutMs: resumeTimeout(1) },
+      );
+      return agents.flatMap(({ agent, started, reason, warning }) =>
+        started ? (warning ?? []) : `${agent} did not start: ${reason}`,
+      );
     },
     putOff() {
       stops.later = [...stops.later, ...offeredStops(stops).map(keyOf)];

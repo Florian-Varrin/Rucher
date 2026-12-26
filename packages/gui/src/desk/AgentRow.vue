@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { AgentView } from './status.ts';
 
 const props = defineProps<{
@@ -17,8 +17,38 @@ const props = defineProps<{
   title: string;
   unread: boolean;
   selected: boolean;
+  // A forced start is under way.
+  starting?: boolean | undefined;
 }>();
-const emit = defineEmits<{ open: [] }>();
+const emit = defineEmits<{ open: []; start: [] }>();
+
+const asking = ref(false);
+const offer = ref<HTMLButtonElement | null>(null);
+const cancel = ref<HTMLButtonElement | null>(null);
+const block = ref<HTMLElement | null>(null);
+const row = ref<HTMLButtonElement | null>(null);
+
+function start(): void {
+  asking.value = false;
+  row.value?.focus();
+  emit('start');
+}
+
+// Before the block leaves the page, while it can still be asked where the focus is.
+watch(
+  () => props.agent.forceStart !== undefined,
+  (offered) => {
+    if (offered) return;
+    asking.value = false;
+    if (block.value?.contains(document.activeElement)) row.value?.focus();
+  },
+);
+
+async function ask(wanted: boolean): Promise<void> {
+  asking.value = wanted;
+  await nextTick();
+  (wanted ? cancel : offer).value?.focus();
+}
 
 // The tag's last part is the effort: a narrow row cuts what comes before it.
 const tag = computed(() => {
@@ -31,11 +61,12 @@ const tag = computed(() => {
 <template>
   <li :data-testid="`agent-${agent.name}`" :data-status="agent.status" :data-state="agent.state">
     <button
+      ref="row"
       type="button"
       class="row agent"
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
-        cause ? `${what}: ${cause}` : agent.status
+        cause ? `${what}: ${cause}` : agent.waitingForRoom ? what : agent.status
       }${
         agent.compactionsText ? `, ${agent.compactionsText}` : ''
       }${agent.contextHint ? `, ${agent.contextHint}` : ''}${unread ? ', unread' : ''}`"
@@ -55,7 +86,12 @@ const tag = computed(() => {
           title="Unread messages"
           aria-hidden="true"
         ></span>
-        <span class="what" :class="{ waits, running }" data-testid="agent-what">{{ what }}</span>
+        <span
+          class="what"
+          :class="{ waits, running, room: agent.waitingForRoom }"
+          data-testid="agent-what"
+          >{{ what }}</span
+        >
       </span>
       <span class="line second">
         <span class="tag"
@@ -79,6 +115,25 @@ const tag = computed(() => {
         <span v-if="cause" class="cause" :data-testid="`cause-${agent.name}`">{{ cause }}</span>
       </span>
     </button>
+    <div v-if="agent.forceStart && !starting" ref="block" class="force">
+      <template v-if="asking">
+        <p :data-testid="`start-question-${agent.name}`">{{ agent.forceStart.question }}</p>
+        <button type="button" :data-testid="`start-confirm-${agent.name}`" @click="start">
+          Start
+        </button>
+        <button ref="cancel" type="button" @click="ask(false)">Cancel</button>
+      </template>
+      <button
+        v-else
+        ref="offer"
+        type="button"
+        :data-testid="`start-${agent.name}`"
+        :aria-label="`Start ${agent.name} now`"
+        @click="ask(true)"
+      >
+        Start now…
+      </button>
+    </div>
   </li>
 </template>
 
@@ -102,6 +157,31 @@ const tag = computed(() => {
 .row:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+.force {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px 4px 34px;
+}
+.force p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs);
+  overflow-wrap: anywhere;
+}
+.force button {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: none;
+  font-size: var(--fs);
+}
+.force button:hover {
+  background: var(--hover);
+}
+.force button:focus-visible {
+  outline: 2px solid var(--focus);
 }
 .quiet,
 .held {
@@ -175,6 +255,10 @@ const tag = computed(() => {
   text-align: right;
   font-size: var(--fs);
   color: var(--muted);
+}
+/* The level is at its end: it wraps rather than be cut. */
+.what.room {
+  white-space: normal;
 }
 .what.running {
   color: var(--fg-2);

@@ -23,6 +23,8 @@ import {
   waitingContext,
   type TranscriptUsage,
   untoldPromotion,
+  PAUSED_NOTE,
+  WAITING_NOTE,
 } from '@rucher/core';
 import {
   type ContextGauge,
@@ -70,7 +72,6 @@ const PROCESS_DIED = 'its process died';
 const DEFERRED_REASON = "it starts when the main's turn ends";
 export const ALREADY_RUNNING = 'already running';
 const STOPPING_REASON = 'the server is stopping';
-const WAITING_NOTE = 'waiting for room';
 // What heads a later message of a thread, in place of its opening.
 const FOLLOW_UP = /<rucher-context>\nRe [^\n]*\n<\/rucher-context>\n\n/;
 const FORCED_WARNING = 'started without room: the machine may overheat or run out of memory';
@@ -92,7 +93,6 @@ const NOTE_LIMIT = 60;
 const GAUGE_READ_MS = 30_000;
 // How long a pause lets the tool call in progress run.
 const PAUSE_TOOL_WAIT_MS = 2 * 60_000;
-const PAUSED_NOTE = 'paused';
 
 interface AgentLive extends CompactionState, ProgressState {
   // The mode asked of the harness; the one it runs comes with its first run event.
@@ -174,6 +174,8 @@ interface Queued {
   // Resuming: what it is told first.
   cut?: string | undefined;
   refusal?: (() => string | undefined) | undefined;
+  // Why it has no room, as last said.
+  reason?: string | undefined;
   // Why it was paused; it then starts only once the machine is calm.
   paused?: string | undefined;
   settle?: ((result: Resumed) => void) | undefined;
@@ -225,6 +227,10 @@ export interface AgentRunnersOptions {
   machine: MachineMonitor;
   // Lets the frozen processes of an agent run again.
   thaw: (agent: number) => void;
+  // A human started it: no close limit pauses it again.
+  spare: (agent: number) => void;
+  // Why an emergency is on; nothing is then started by hand.
+  emergency: () => string | undefined;
   pauseToolWaitMs?: number | undefined;
   // An agent of the session stopped, its main context line queued.
   ended: (agent: Agent, line: number) => void;
@@ -612,13 +618,14 @@ export class AgentRunners {
   }
 
   private async force(id: number, cut: string): Promise<Resumed> {
-    const brake = this.options.room.braking();
+    const brake = this.options.emergency();
     if (brake) return { reason: `the machine is at an emergency level: ${brake}` };
     const { agent } = this.locate(id);
     const held = this.queued.get(id);
     // One not yet told it waits only waits for a boot slot.
     const hasRoom =
       held && held.paused === undefined ? !held.told : this.options.room.fits(agent.level);
+    this.options.spare(id);
     held?.settle?.({});
     let result: Resumed = {};
     const queued = held ?? this.queuedFor(agent, { cut });
@@ -699,9 +706,16 @@ export class AgentRunners {
     }
   }
 
+  /** Why an agent has no room, unless it was paused. */
+  waitReason(id: number): string | undefined {
+    const queued = this.queued.get(id);
+    return queued?.paused === undefined ? queued?.reason : undefined;
+  }
+
   private heldBack(id: number, reason: string): void {
     const queued = this.queued.get(id);
     if (!queued) return;
+    queued.reason = reason;
     try {
       const { carnet, agent } = this.locate(id);
       const note = shortNote(

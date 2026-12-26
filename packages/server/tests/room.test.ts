@@ -191,6 +191,12 @@ test('a waiting agent is started by hand with a warning, but not during the brak
 
   const force = () =>
     client.request('agent.resume', { session: cart, agents: ['two'], force: true });
+  const offered = async () => {
+    const { workspaces } = await client.request('state.snapshot', {});
+    const agents = workspaces[0]!.sessions.flatMap((view) => view.agents);
+    return agents.find((agent) => agent.name === 'two')!.forceStart?.question;
+  };
+  expect(await offered()).toContain('waits for room (level');
   expect(await client.request('agent.resume', { session: cart, agents: ['two'] })).toEqual({
     agents: [
       {
@@ -203,6 +209,7 @@ test('a waiting agent is started by hand with a warning, but not during the brak
     ],
   });
   machine.near = 120_000;
+  expect(await offered()).toBeUndefined();
   expect((await force()).agents[0]).toMatchObject({
     started: false,
     reason: 'the machine is at an emergency level: acpitz is too hot',

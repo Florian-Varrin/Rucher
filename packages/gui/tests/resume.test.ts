@@ -135,6 +135,35 @@ test('each state shows as it is, and only the agents down are offered', async ()
   expect(html).toContain('1 agent stopped. Resume it?');
 });
 
+test('an agent that waits for room says so and can be started by hand', async () => {
+  const question = 'Start other-0 now? It waits for room (level 3): the room is full.';
+  const waiting = {
+    state: 'working',
+    doing: 'waiting for room (level 3)',
+    waitingForRoom: { since: '2026-01-01T13:36:00Z' },
+  } as const;
+  const { desk, render } = await deskWith([], [{ ...waiting, forceStart: { question } }, waiting]);
+  const html = await render();
+  desk.stop();
+  expect(rowOf(html, 'other-0')).toContain('waiting for room (level 3)');
+  expect(rowOf(html, 'other-0')).toContain('data-testid="start-other-0"');
+  expect(rowOf(html, 'other-1')).not.toContain('data-testid="start-');
+});
+
+test('the bottom bar shows the machine while a limit is close, and nothing when calm', async () => {
+  const { desk, session } = await deskWith(['gone']);
+  const bar = () => renderToString(createSSRApp(StatusLine, { desk, session: session() }));
+  expect(await bar()).not.toContain('status-machine');
+  desk.state.snapshot!.machine = {
+    text: 'agents frozen · SEN2 88 °C, limit 80',
+    warning: 'add SEN2 to machine.ignoredSensors',
+  };
+  const html = await bar();
+  desk.stop();
+  expect(html).toContain('agents frozen · SEN2 88 °C, limit 80');
+  expect(html).toContain('add SEN2 to machine.ignoredSensors');
+});
+
 test('Later hides the line until another agent stops', async () => {
   const { desk, view, render } = await deskWith(['a', 'b']);
   desk.stops.putOff();
@@ -156,6 +185,17 @@ test('Later leaves out an agent being resumed, so a failed resume is offered aga
   const html = await render();
   desk.stop();
   expect(html).toContain('1 agent stopped. Resume it?');
+});
+
+test('a forced start tells the warning, or why it did not start', async () => {
+  const state: StopsState = { agents: [], leftOut: [], resuming: [], later: [] };
+  const answer = (item: object) =>
+    createStops(state, (async () => ({
+      agents: [{ session: 's', agent: 'a', ...item }],
+    })) as never).startNow({ session: 's', agent: 'a' });
+  expect(await answer({ started: true })).toEqual([]);
+  expect(await answer({ started: true, warning: 'no room' })).toEqual(['no room']);
+  expect(await answer({ started: false, reason: 'too hot' })).toEqual(['a did not start: too hot']);
 });
 
 test('an agent that waits for room is not told as one that failed to resume', async () => {

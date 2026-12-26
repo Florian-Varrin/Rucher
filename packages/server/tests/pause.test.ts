@@ -145,7 +145,7 @@ async function serve(
     closeTimeoutMs: 1_000,
     aliveMs: 30,
     machine: machine.monitor,
-    pause: { calmMs: 0, freezeMs: 100, ...pause },
+    pause: { calmMs: 0, freezeMs: 100, holdMs: 0, ...pause },
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
@@ -270,7 +270,7 @@ linux('a close limit pauses the costliest agent once its write is whole', async 
   expect(readFileSync(file, 'utf8')).toBe(WHOLE);
   await until(() => listener.child.signalCode !== null, 'its server ended');
   expect(await portFree(port)).toBe(true);
-  expect(agent('big').stopped?.cause).toBe('acpitz is too hot');
+  expect(agent('big').stopped?.cause).toBe('acpitz 96 °C for 60 s');
   expect(agent('big').status).toBe('running');
   expect(small.runner.closed).toBe(false);
   expect(other.child.signalCode).toBeNull();
@@ -340,7 +340,7 @@ linux('an emergency that lasts pauses them, costliest first, until it is over', 
   machine.read();
   await until(() => agent('heavy').stopped?.kind === 'paused', 'the heavy one paused');
   await until(() => second.child.signalCode !== null && !stopped(first.child.pid!), 'the rest');
-  expect(agent('heavy').stopped?.cause).toBe('memory is low');
+  expect(agent('heavy').stopped?.cause).toBe('memory is low: 3 % available');
   expect(agent('light').stopped).toBeNull();
   expect(first.child.signalCode).toBeNull();
 });
@@ -384,7 +384,7 @@ linux('a server leaves nothing frozen, the one before it included', async () => 
 });
 
 linux('the brake is not held back by a pause waiting for a call to end', async () => {
-  const { machine, launch } = await serve({ freezeMs: 60_000 });
+  const { machine, launch } = await serve();
   const one = await launch('one');
   const process = await program(IDLE);
   machine.used.set(one.id, { cpu: 3, memory: 0, processes: [process.ref] });
@@ -429,7 +429,10 @@ linux('a paused agent stays paused through a restart, then goes on', async () =>
     log: { path: join(where.root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
-  expect(first.agent('one').stopped).toMatchObject({ kind: 'paused', cause: 'memory is low' });
+  expect(first.agent('one').stopped).toMatchObject({
+    kind: 'paused',
+    cause: 'memory is low: 10 % available',
+  });
   expect(harness.runners.filter((runner) => runner.opts.agent)).toHaveLength(0);
   const resumed = () => harness.runners.find((runner) => runner.opts.agent?.id === one.id);
   await until(() => (resumed()?.sent.length ?? 0) > 0, 'the resume');
@@ -909,4 +912,227 @@ linux('a message a given up pause cannot give back holds no turn', async () => {
   one.runner.send = never;
   await send(handIn(root, 'one'));
   await until(() => agent('one').status === 'review' && one.runner.closed, 'the hand in told');
+});
+
+linux('clients are told the machine when what it does changes, never at each reading', async () => {
+  const { client, machine, launch } = await serve();
+  const one = await launch('one');
+  const idle = await program(IDLE);
+  machine.used.set(one.id, { cpu: 3, memory: 0, processes: [idle.ref] });
+  const told: (string | undefined)[] = [];
+  client.on('machine.changed', ({ machine: state }) => told.push(state?.text));
+  const shown = async () => (await client.request('state.snapshot', {})).machine?.text;
+  expect(await shown()).toBeUndefined();
+
+  machine.state.available = 10;
+  machine.read();
+  machine.read();
+  await until(() => told.length === 1, 'the close limit');
+  machine.state.available = 9;
+  machine.read();
+  await settle();
+  expect(told).toEqual(['10 % memory available, limit 15']);
+  // The value asked for is the latest one.
+  expect((await client.request('server.status', {})).machine?.text).toBe(
+    '9 % memory available, limit 15',
+  );
+
+  machine.state.available = 3;
+  machine.read();
+  await until(() => told.length === 2, 'the emergency');
+  expect(told[1]).toBe('agents frozen · 3 % memory available, limit 6');
+  expect(await shown()).toBe(told[1]);
+
+  machine.used.clear();
+  machine.state.available = 50;
+  await until(() => {
+    machine.read();
+    return told.length > 2 && told.at(-1) === undefined;
+  }, 'calm');
+  expect(await shown()).toBeUndefined();
+});
+
+linux('a paused agent started by hand is left alone while the limit stays close', async () => {
+  const { client, session, machine, launch, agent } = await serve();
+  const big = await launch('big');
+  const other = await launch('other');
+  const offered = async () => {
+    const { workspaces } = await client.request('state.snapshot', {});
+    const agents = workspaces[0]!.sessions.flatMap((view) => view.agents);
+    return agents.find((one) => one.name === 'big')!.forceStart?.question;
+  };
+  const force = () => client.request('agent.resume', { session, agents: ['big'], force: true });
+  const work = async (id: number, cpu: number) => {
+    const { ref: started } = await program(IDLE);
+    machine.used.set(id, { cpu, memory: 0, processes: [started] });
+  };
+  const close = () => {
+    machine.state.temperature = 96;
+    machine.state.nearFor = 60_000;
+    machine.read();
+  };
+  await work(big.id, 3);
+  report(big.runner, 'started');
+  await settle();
+  report(big.runner, 'done');
+  close();
+  await until(() => agent('big').stopped?.kind === 'paused' && big.runner.closed, 'the pause');
+
+  machine.hot();
+  expect(await offered()).toBeUndefined();
+  expect((await force()).agents[0]).toMatchObject({ started: false });
+
+  close();
+  expect(await offered()).toContain('paused to protect this computer: acpitz');
+  expect((await force()).agents[0]).toMatchObject({
+    started: true,
+    warning: expect.stringContaining('without room'),
+  });
+  await until(() => big.runners().length === 2, 'the resume');
+  await work(big.id, 3);
+  await work(other.id, 1);
+  close();
+  await until(() => agent('other').stopped?.kind === 'paused', 'the other one paused');
+  close();
+  await settle();
+  expect(agent('big').stopped).toBeNull();
+  expect(big.runners()).toHaveLength(2);
+
+  // Calm once, it follows the rule again.
+  machine.cool();
+  close();
+  await until(() => agent('big').stopped?.kind === 'paused', 'paused again');
+});
+
+linux('a value moving across a limit is told once, and calm only once it lasts', async () => {
+  const { client, machine } = await serve({ holdMs: 300 });
+  const told: (string | undefined)[] = [];
+  client.on('machine.changed', ({ machine: state }) => told.push(state?.text));
+  const read = (available: number) => {
+    machine.state.available = available;
+    machine.read();
+  };
+
+  for (let i = 0; i < 4; i++) {
+    read(14);
+    read(16);
+  }
+  read(14);
+  await settle();
+  expect(told).toEqual(['14 % memory available, limit 15']);
+
+  // The same across the emergency limit.
+  for (let i = 0; i < 4; i++) {
+    read(5);
+    read(7);
+  }
+  await settle();
+  expect(told).toHaveLength(2);
+
+  read(50);
+  await settle();
+  expect(told).toHaveLength(2);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  read(50);
+  await until(() => told.length === 3, 'calm');
+  expect(told[2]).toBeUndefined();
+});
+
+linux('nothing is started by hand while the brake still holds agents', async () => {
+  const { client, session, machine, launch, agent } = await serve({ freezeMs: 60_000 });
+  const big = await launch('big');
+  const other = await launch('other');
+  const first = await program(IDLE);
+  const second = await program(IDLE);
+  machine.used.set(big.id, { cpu: 3, memory: 0, processes: [first.ref] });
+  report(big.runner, 'started');
+  await settle();
+  report(big.runner, 'done');
+  machine.state.temperature = 96;
+  machine.state.nearFor = 60_000;
+  machine.read();
+  await until(() => agent('big').stopped?.kind === 'paused' && big.runner.closed, 'the pause');
+
+  machine.used.set(other.id, { cpu: 3, memory: 0, processes: [second.ref] });
+  machine.hot();
+  await until(() => stopped(second.child.pid!), 'frozen');
+  // Under the brake again, the agents still held.
+  machine.state.temperature = 98;
+  machine.read();
+  const { workspaces } = await client.request('state.snapshot', {});
+  const rows = workspaces[0]!.sessions.flatMap((view) => view.agents);
+  expect(rows.find((one) => one.name === 'big')!.forceStart).toBeUndefined();
+  const forced = await client.request('agent.resume', { session, agents: ['big'], force: true });
+  expect(forced.agents[0]).toMatchObject({
+    started: false,
+    reason: 'the machine is at an emergency level: agents are still held',
+  });
+  expect(big.runners()).toHaveLength(1);
+  expect(stopped(second.child.pid!)).toBe(true);
+});
+
+linux('an agent started by hand on a calm machine is left alone at the next limit', async () => {
+  const { client, session, machine, launch, agent } = await serve({ calmMs: 60_000 });
+  const big = await launch('big');
+  const other = await launch('other');
+  const work = async (id: number, cpu: number) => {
+    const { ref: started } = await program(IDLE);
+    machine.used.set(id, { cpu, memory: 0, processes: [started] });
+  };
+  const close = () => {
+    machine.state.temperature = 96;
+    machine.state.nearFor = 60_000;
+    machine.read();
+  };
+  await work(big.id, 3);
+  report(big.runner, 'started');
+  await settle();
+  report(big.runner, 'done');
+  close();
+  await until(() => agent('big').stopped?.kind === 'paused' && big.runner.closed, 'the pause');
+
+  machine.cool();
+  await client.request('agent.resume', { session, agents: ['big'], force: true });
+  await until(() => big.runners().length === 2, 'the resume');
+  await work(big.id, 3);
+  await work(other.id, 1);
+  machine.read();
+  close();
+  await until(() => agent('other').stopped?.kind === 'paused', 'the other one paused');
+  close();
+  await settle();
+  expect(agent('big').stopped).toBeNull();
+});
+
+linux('a value moving across the brake after a pause is told once', async () => {
+  const { client, machine, launch, agent } = await serve({ holdMs: 60_000, calmMs: 60_000 });
+  const one = await launch('one');
+  const idle = await program(IDLE);
+  const gb = 1024 ** 3;
+  machine.used.set(one.id, { cpu: 0, memory: 3 * gb, processes: [idle.ref] });
+  report(one.runner, 'started');
+  await settle();
+  report(one.runner, 'done');
+  const told: (string | undefined)[] = [];
+  client.on('machine.changed', ({ machine: state }) => told.push(state?.text));
+  const read = (available: number) => {
+    machine.state.available = available;
+    machine.read();
+  };
+
+  read(3);
+  await until(() => stopped(idle.child.pid!), 'frozen');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  read(3);
+  await until(() => agent('one').stopped?.kind === 'paused' && one.runner.closed, 'the pause');
+  read(5);
+  await settle();
+  const before = told.length;
+  for (let i = 0; i < 6; i++) {
+    read(7);
+    read(5);
+  }
+  read(50);
+  await settle();
+  expect(told).toHaveLength(before);
 });

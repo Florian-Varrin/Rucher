@@ -129,7 +129,12 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { HarnessInfoSchema, ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
+import {
+  HarnessInfoSchema,
+  MachineStateSchema,
+  ResolvedConfigSchema,
+  SessionSummarySchema,
+} from './state.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -149,6 +154,8 @@ export const InitializeResultSchema = z.object({
 });
 
 export const ServerStatusResultSchema = z.object({
+  // Absent while the machine is calm, and on an older server.
+  machine: MachineStateSchema.optional(),
   version: z.string().min(1),
   protocolVersion: z.number().int().positive(),
   pid: z.number().int().positive(),

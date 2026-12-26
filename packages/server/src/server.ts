@@ -800,6 +800,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       harness: options.harnessStatus ?? null,
       compact: runners.compactAvailable(),
       harnesses: runners.harnesses(),
+      ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -813,6 +814,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         : listWorkspaces(env).map((workspace) => workspace.name);
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
       const overlays = runners.overlays();
+      const emergency = pauser?.emergency() !== undefined;
       return store!.read(() => {
         const capabilities = {
           compact: runners.compactAvailable(),
@@ -827,6 +829,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
             (id) => runners.sessionContextTokens(carnet.sessions.require(id)),
+            emergency ? undefined : (agent) => runners.waitReason(agent),
           );
         });
         relay.poll((event, payload) => broadcast(event, payload, false));
@@ -836,6 +839,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           workspaces,
           runners: runners.info(),
           harnesses: runners.harnesses(),
+          ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
         };
       });
     },
@@ -1747,6 +1751,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       room,
       machine,
       thaw: (agent) => pauser?.release(agent),
+      spare: (agent) => pauser?.spare(agent),
+      emergency: () => pauser?.emergency(),
       pauseToolWaitMs: options.pause?.toolWaitMs,
       wakeDelayMs: options.wakeDelayMs,
       history: options.history,
@@ -1822,6 +1828,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
       }
       return told.size > 0;
+    },
+    changed: (machine) => {
+      broadcast('machine.changed', machine ? { machine } : {}, true);
     },
     log: (line) => log.write(line),
     ...options.pause,

@@ -159,6 +159,8 @@ export interface RunnersOptions {
   room: Room;
   machine: MachineMonitor;
   thaw: (agent: number) => void;
+  spare: (agent: number) => void;
+  emergency: () => string | undefined;
   pauseToolWaitMs?: number | undefined;
   closeTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
@@ -428,6 +430,10 @@ export class Runners {
   /** Back in the queue: an agent a previous server left in it. */
   restoreQueued(agent: Agent, entry: RoomEntry): void {
     this.agents.restore(agent, entry);
+  }
+
+  waitReason(agent: number): string | undefined {
+    return this.agents.waitReason(agent);
   }
 
   get waitingForRoom(): number {
