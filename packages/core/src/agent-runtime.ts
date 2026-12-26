@@ -45,6 +45,7 @@ export interface JobDoneRequest {
   job: number;
   summary: string;
   commit?: boolean | undefined;
+  stamp?: string | undefined;
 }
 
 export interface PassOn {

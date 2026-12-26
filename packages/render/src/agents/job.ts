@@ -192,29 +192,86 @@ export function jobCommitUnsaid(
   return `Job ${job} has applied work not committed${work}: call job_done with commit: true or false${said}.`;
 }
 
+export const JOB_DONE_UNSAID = 'Closed by the user';
+export const JOB_DONE_HINT = `Left empty, the summary reads "${JOB_DONE_UNSAID}".`;
+const JOB_DONE_BUSY = { commit: 'Committing…', leave: 'Declaring done…' };
+
+export const jobDoneOfferText = (commits: readonly string[], committing = commits.length > 0) => ({
+  hint: JOB_DONE_HINT,
+  ...(commits.length
+    ? {
+        commits: `The applied work of ${commits.join(', ')} is committed first, as the plan delivers it.`,
+      }
+    : {}),
+  busy: committing ? JOB_DONE_BUSY.commit : JOB_DONE_BUSY.leave,
+});
+
+export const jobWorkChangedText = (job: number) => `Job ${job} holds other work than was shown.`;
+
+export function jobCommitAsk({
+  commits,
+  applies,
+}: {
+  commits: readonly string[];
+  applies: readonly string[];
+}) {
+  const names = [...commits, ...applies].join(', ');
+  const planned =
+    commits.length && applies.length
+      ? ` The plan commits the work of ${commits.join(', ')} and only applies that of ${applies.join(', ')}.`
+      : '';
+  return {
+    text: `Applied work of ${names} is not committed.${planned}`,
+    choices: [
+      { commit: true, label: 'Commit it', busy: JOB_DONE_BUSY.commit },
+      { commit: false, label: 'Leave it applied', busy: JOB_DONE_BUSY.leave },
+    ],
+  };
+}
+
 export const jobMissingText = (job: number, missing: readonly string[]): string =>
   [`Job ${job} is not done:`, ...missing.map((point) => `- ${point}`)].join('\n');
 
+/** A missing point as the tools say it, and as a client shows it: no tool or parameter named. */
+export interface JobMissingWords {
+  text: string;
+  client: string;
+}
+
+const same = (text: string): JobMissingWords => ({ text, client: text });
+
 export const JOB_MISSING = {
-  notStarted: (step: string) => `Step ${step} has not started.`,
-  blockedStep: (step: string) => `Step ${step} is blocked: it takes a restart or a skip.`,
-  working: (agent: string) => `${agent} is still at work.`,
-  blocked: (agent: string) => `${agent} is blocked.`,
-  waits: (agent: string) => `${agent} waits for an answer.`,
+  notStarted: (step: string) => same(`Step ${step} has not started.`),
+  blockedStep: (step: string) => same(`Step ${step} is blocked: it takes a restart or a skip.`),
+  working: (agent: string) => same(`${agent} is still at work.`),
+  blocked: (agent: string) => same(`${agent} is blocked.`),
+  waits: (agent: string) => same(`${agent} waits for an answer.`),
   questions: (agent: string, count: number) =>
-    `${agent} has ${plural(count, 'unanswered question')}.`,
+    same(`${agent} has ${plural(count, 'unanswered question')}.`),
   findings: (agent: string, count: number) =>
-    `${plural(count, 'finding')} of ${agent} not triaged.`,
-  verify: (agent: string, findings: readonly number[]) =>
-    `The verify of ${agent} has not passed, held by finding ${findings.join(', ')}: once dealt with, mark it fixed or ignored with review_decide and override.`,
-  notApplied: (agent: string) => `${agent} is not applied.`,
-  apply: (agent: string, state: string) => `The apply of ${agent} is ${state}.`,
-  held: (what: string) => `Waiting on the user to ${what}.`,
-  byHand: (agent: string) =>
-    `${agent} was marked applied by hand, so the server cannot commit it: commit it yourself or call with commit: false.`,
+    same(`${plural(count, 'finding')} of ${agent} not triaged.`),
+  verify: (agent: string, findings: readonly number[]) => {
+    const held = `The verify of ${agent} has not passed, held by finding ${findings.join(', ')}: once dealt with, mark it fixed or ignored`;
+    return { text: `${held} with review_decide and override.`, client: `${held}.` };
+  },
+  notApplied: (agent: string) => same(`${agent} is not applied.`),
+  apply: (agent: string, state: string) => same(`The apply of ${agent} is ${state}.`),
+  held: (what: string) => same(`Waiting on the user to ${what}.`),
+  byHand: (agent: string) => {
+    const why = `${agent} was marked applied by hand, so the server cannot commit it: commit it yourself`;
+    return { text: `${why} or call with commit: false.`, client: `${why}, then close ${agent}.` };
+  },
   dropped: (agent: string) =>
-    `The work of ${agent}, closed, is applied and not committed: commit or unapply it.`,
-};
+    same(`The work of ${agent}, closed, is applied and not committed: commit or unapply it.`),
+} satisfies Record<string, (...args: never[]) => JobMissingWords>;
+
+/** A commit of the job's end that did not go through; `text` is what the tools are told. */
+export const jobCommitFailed = (text: string, underWay: boolean): JobMissingWords => ({
+  text,
+  client: underWay
+    ? 'A commit is already under way: it goes on by itself. Declare the job done again once it ends.'
+    : text.replaceAll('apply.check', "the repository's check"),
+});
 
 export function jobSummaryText(input: {
   summary: string;

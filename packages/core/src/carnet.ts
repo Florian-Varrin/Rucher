@@ -671,8 +671,13 @@ export class Carnet {
       this.write(() => bindStep(this.ctx, job, step, agentId)),
     ofPlan: (agentId: number) => listPlanSteps(this.ctx, agentId),
     besidePlan: (job: number, agentId: number) => stepsBesidePlan(this.ctx, job, agentId),
-    views: (session: string, job: number) =>
-      jobStepViews(this.ctx, job, listAgents(this.ctx, session, { includeClosed: true })) ?? [],
+    // `agents`: the session's, closed included, when the caller has read them.
+    views: (session: string, job: number, agents?: readonly Agent[]) =>
+      jobStepViews(
+        this.ctx,
+        job,
+        agents ?? listAgents(this.ctx, session, { includeClosed: true }),
+      ) ?? [],
     setPlan: (session: string, job: number, agentId: number, steps: readonly FrozenStep[]) =>
       this.write(() => setPlanSteps(this.ctx, session, job, agentId, steps)),
     dropPlan: (agentId: number) => this.write(() => dropPlanSteps(this.ctx, agentId)),

@@ -2,12 +2,16 @@ import {
   type AgentEffect,
   type Carnet,
   type CarnetStore,
+  commitAsk,
   commitDue,
   commitMissing,
   commitOf,
+  jobDoneStamp,
+  jobWorkChangedText,
   commitUnsaid,
   type CommitResult,
   dropJobPatches,
+  jobCommitFailed,
   type ApplyEngine,
   type JobDoneRequest,
   type JobEnd,
@@ -15,10 +19,11 @@ import {
   jobEnded,
   jobMissing,
   jobMissingText,
+  type JobPoint,
   requireSteps,
   uncommittedApplies,
 } from '@rucher/core';
-import { RucherError } from '@rucher/protocol';
+import { type JobDoneRefusal, RucherError } from '@rucher/protocol';
 
 export interface JobEndsOptions {
   // Refuses a session that does not apply through the server.
@@ -30,6 +35,8 @@ export interface JobEndsOptions {
   carryOut: (effects: readonly AgentEffect[]) => Promise<void>;
   notDone: (result: Exclude<CommitResult, { done: true }>) => RucherError;
   notify: (notice: { session: string; title: string; body: string }) => void;
+  // An end started or finished: what is offered of it changed with no write of Carnet.
+  changed: (session: string) => void;
   log: (line: string) => void;
 }
 
@@ -45,13 +52,15 @@ interface Ended {
  * reads Carnet again, so a call cut anywhere is made again.
  */
 export function jobEnds(options: JobEndsOptions) {
-  const running = new Map<string, { commit: boolean | undefined; done: Promise<JobDone> }>();
+  const running = new Map<
+    string,
+    { commit: boolean | undefined; commits: boolean; done: Promise<JobDone> }
+  >();
   // Ends a server that stopped had recorded and not told.
   const untold: (Ended & { carnet: Carnet })[] = [];
 
-  const refuse = (job: number, missing: readonly string[]) => {
-    if (missing.length) throw new RucherError('INVALID_STATUS', jobMissingText(job, missing));
-  };
+  const refused = (message: string, data: JobDoneRefusal) =>
+    new RucherError('INVALID_STATUS', message, undefined, { ...data });
 
   // Marked first: a server cut here tells it never rather than twice.
   const tell = (carnet: Carnet, { session, job }: Ended) => {
@@ -78,25 +87,45 @@ export function jobEnds(options: JobEndsOptions) {
       jobEnded(carnet, session, job) && !(commit && commitDue(carnet, session, job));
     let committed: string[] = [];
     let kept: string[] = [];
+    const stamp = () => jobDoneStamp(carnet, session, job);
+    const refuse = (missing: JobPoint[]) => {
+      if (!missing.length) return;
+      const text = jobMissingText(
+        job,
+        missing.map((point) => point.text),
+      );
+      const shown = missing.map(({ client, agent }) => ({
+        text: client,
+        ...(agent ? { agent } : {}),
+      }));
+      throw refused(text, { missing: shown, stamp: stamp() });
+    };
     if (!over()) {
       const missing = () => [
         ...jobMissing(carnet, session, job),
         ...(commit ? commitMissing(carnet, session, job) : []),
       ];
-      refuse(job, missing());
+      refuse(missing());
       const unsaid = commit === undefined ? commitUnsaid(carnet, session, job) : undefined;
-      if (unsaid) throw new RucherError('INVALID_STATUS', unsaid);
+      if (unsaid) throw refused(unsaid, { ask: commitAsk(carnet, session, job)!, stamp: stamp() });
+      // Nothing is committed that the user was not shown.
+      const shown = request.stamp;
+      if (commit && shown !== undefined && commitDue(carnet, session, job) && shown !== stamp()) {
+        const ask = commitAsk(carnet, session, job)!;
+        throw refused(jobWorkChangedText(job), { ask, stamp: stamp() });
+      }
       const ids = uncommittedApplies(carnet, session, job).map(({ id }) => id);
       if (ids.length) {
         const result = await engine.commit(session, { ids, checkOnly: !commit });
-        if (!result.done) refuse(job, [options.notDone(result).message]);
-        else {
+        if (!result.done) {
+          refuse([jobCommitFailed(options.notDone(result).message, !!result.waiting)]);
+        } else {
           committed = [...new Set(result.entries.map(({ agent }) => agent))];
           kept = result.kept;
           await options.carryOut(result.effects);
         }
       }
-      refuse(job, missing());
+      refuse(missing());
     }
     const ended = carnet.jobs.end(session, { job, summary, commit, committed, kept });
     // One in a turn stops at its end, once it has read the answer.
@@ -111,7 +140,8 @@ export function jobEnds(options: JobEndsOptions) {
   }
 
   async function done(reference: string, request: JobDoneRequest): Promise<JobDone> {
-    const key = `${options.applying(reference, 'job.done').session}:${request.job}`;
+    const { carnet, session } = options.applying(reference, 'job.done');
+    const key = `${session}:${request.job}`;
     const known = running.get(key);
     if (known) {
       if (known.commit === request.commit) {
@@ -121,13 +151,22 @@ export function jobEnds(options: JobEndsOptions) {
       await known.done.catch(() => undefined);
       return done(reference, request);
     }
-    const run = end(reference, request).finally(() => running.delete(key));
-    running.set(key, { commit: request.commit, done: run });
+    const commits =
+      commitOf(carnet, session, request.job, request.commit) === true &&
+      commitDue(carnet, session, request.job);
+    const run = end(reference, request).finally(() => {
+      running.delete(key);
+      options.changed(session);
+    });
+    running.set(key, { commit: request.commit, commits, done: run });
+    options.changed(session);
     return run;
   }
 
   return {
     done,
+    underWay: (session: string, job: number): { commits: boolean } | undefined =>
+      running.get(`${session}:${job}`),
     // Finishes what a server that stopped left of the ends it recorded.
     recover(store: CarnetStore, engine: ApplyEngine): void {
       for (const { session, job, notified } of store.workspace(null).events.jobEnds()) {

@@ -45,6 +45,8 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     dismissLaunch: record('dismiss'),
     renamableJobs: () => [{ value: '7', label: 'cache layer' }],
     renameJob: record('rename-job'),
+    doableJobs: () => [{ value: '7', label: 'cache layer' }],
+    declareJobDone: record('job-done'),
     stoppableJobs: () => [{ value: '7', label: 'cache layer' }],
     stopJob: record('stop-job'),
     renameSession: record('rename'),

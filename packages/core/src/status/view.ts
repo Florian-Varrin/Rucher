@@ -13,6 +13,7 @@ import type {
   PendingItem,
   SessionCan,
   SessionHolder,
+  JobDoneOffer,
 } from '@rucher/protocol';
 import {
   agentAction,
@@ -38,7 +39,11 @@ export interface ViewCapabilities {
   compact: boolean;
   // Known only to the process that runs the agents.
   inTurn?: (agent: number) => boolean;
+  // What declaring a job done offers; absent where it cannot be.
+  jobDone?: (session: string, job: number) => JobDoneOffer | undefined;
 }
+
+const doneOffer = (done: JobDoneOffer | undefined) => (done ? { done } : {});
 
 export type EnrichedAgentView = AgentView & {
   actionText: string | null;
@@ -330,6 +335,7 @@ export function enrichStatusView(
             can: {
               rename: can.rename!,
               stop: session.agents.some((agent) => agent.job === job.id && inTurn(agent.id)),
+              ...doneOffer(capabilities.jobDone?.(session.id, job.id)),
             },
           }))
         : led;

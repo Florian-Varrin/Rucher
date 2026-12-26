@@ -11,6 +11,8 @@ export interface JobGroup {
   // Set for a job an orchestrator leads.
   id?: number;
   leader?: JobView['leader'];
+  // Absent for the agents no job lists.
+  view?: JobView;
 }
 
 // The open jobs with their agents, then the agents no job lists.
@@ -21,6 +23,7 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
     title: job.title,
     agents: job.agents.flatMap((name) => view.agents.filter((agent) => agent.name === name)),
     finished: job.finished,
+    view: job,
     ...(job.leader ? { id: job.id, leader: job.leader } : {}),
     ...(job.progress ? { progress: job.progress } : {}),
   }));

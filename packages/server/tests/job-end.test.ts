@@ -191,6 +191,11 @@ async function boot(global: object = {}) {
   };
 }
 
+const offerOf = async (s: Awaited<ReturnType<typeof boot>>) => {
+  const { workspaces } = await s.client().request('state.snapshot', {});
+  return workspaces.flatMap((workspace) => workspace.sessions)[0]!.jobs[0]?.can?.done;
+};
+
 test('a job of five steps in three waves with two loops ends on its commits', async () => {
   const s = await boot();
   await s.start([
@@ -633,6 +638,16 @@ test('a verify that holds the end names its findings and the way out', async () 
   expect(await s.call('job_done', { summary: 'x', commit: false })).toContain(
     'The verify of victor has not passed, held by finding 1: once dealt with, mark it fixed or ignored with review_decide and override.',
   );
+
+  // What no status says: the offer's stamp follows the points themselves.
+  const stamp = async () => (await offerOf(s))!.stamp;
+  const held = await stamp();
+  await s.call('review_decide', {
+    name: 'victor',
+    decisions: [{ n: 1, decision: 'fixed' }],
+    override: true,
+  });
+  expect(await stamp()).not.toBe(held);
 });
 
 test('the summary tells what a commit left open', async () => {
@@ -717,3 +732,98 @@ test.each([
     expect(s.commits()).toEqual(['Add alpha', 'Add bravo']);
   },
 );
+
+test('a client is told what it offers, what is missing by agent, and what to ask', async () => {
+  const s = await boot();
+  const offered = async () => {
+    const { workspaces } = await s.client().request('state.snapshot', {});
+    return workspaces.flatMap((workspace) => workspace.sessions)[0]!.jobs[0]?.can?.done;
+  };
+  const end = () => s.client().request('job.done', { session: s.id, job: 1 });
+  await s.start([implement('s1', 'alpha'), research('s2', 'bravo', ['s1'])]);
+  await s.atWork('alpha');
+
+  const before = await offered();
+  expect(before).toEqual({
+    hint: 'Left empty, the summary reads "Closed by the user".',
+    busy: 'Declaring done…',
+    stamp: expect.any(String),
+  });
+  await expect(end()).rejects.toMatchObject({
+    data: {
+      missing: expect.arrayContaining([
+        { text: 'Step s2 has not started.' },
+        { text: 'alpha is still at work.', agent: 'alpha' },
+      ]),
+    },
+  });
+
+  await s.change('alpha');
+  expect((await offered())!.stamp).not.toBe(before!.stamp);
+  await s.applied('alpha');
+  await s.atWork('bravo');
+  await s.handIn('bravo');
+
+  await expect(end()).rejects.toMatchObject({
+    data: {
+      ask: {
+        text: 'Applied work of alpha is not committed.',
+        choices: [
+          { commit: true, label: 'Commit it', busy: 'Committing…' },
+          { commit: false, label: 'Leave it applied', busy: 'Declaring done…' },
+        ],
+      },
+    },
+  });
+  await s.client().request('job.done', { session: s.id, job: 1, commit: false });
+  expect(await offered()).toBeUndefined();
+});
+
+test('the offer of a job the plan delivers as a commit says it commits', async () => {
+  const s = await boot();
+  await s.shortJob({ deliver: 'commit' });
+
+  const { workspaces } = await s.client().request('state.snapshot', {});
+  const [job] = workspaces.flatMap((workspace) => workspace.sessions)[0]!.jobs;
+
+  expect(job!.can!.done).toMatchObject({
+    commits: 'The applied work of alpha is committed first, as the plan delivers it.',
+    busy: 'Committing…',
+  });
+});
+
+test('nothing is committed that the user was not shown', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const end = (stamp: string) =>
+    s.client().request('job.done', { session: s.id, job: 1, commit: true, stamp });
+  const { stamp } = (await offerOf(s))!;
+
+  await expect(end('shown before')).rejects.toMatchObject({
+    message: 'Job 1 holds other work than was shown.',
+    data: { stamp, ask: { text: 'Applied work of alpha is not committed.' } },
+  });
+  expect(s.commits()).toEqual([]);
+
+  await end(stamp!);
+  expect(s.commits()).toEqual(['Add alpha']);
+});
+
+test('the offer says an end is under way, to any client, and clients are told', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const hook = join(s.repo, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\nsleep 3\nexit 1\n');
+  chmodSync(hook, 0o755);
+  let told = 0;
+  s.client().on('pending.changed', () => void told++);
+
+  const ending = s.client().request('job.done', { session: s.id, job: 1, commit: true });
+  const refusedEnd = expect(ending).rejects.toMatchObject({ data: { missing: expect.any(Array) } });
+  await expect.poll(() => offerOf(s), soon).toMatchObject({ underWay: true, busy: 'Committing…' });
+  const before = told;
+  await refusedEnd;
+
+  expect((await offerOf(s))!.underWay).toBeUndefined();
+  await expect.poll(() => told, soon).toBeGreaterThan(before);
+});

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Markdown from '../chat/Markdown.vue';
+import JobDone from '../desk/JobDone.vue';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import TextEditor from '../ui/TextEditor.vue';
@@ -82,6 +83,14 @@ const choices = computed(() => (elsewhere.value ? null : state.choices));
 watch(
   () => [current.value, state.plan] as const,
   () => void view.choose(current.value),
+);
+
+// The job this graph is of.
+const job = computed(() =>
+  treeOf(props.desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((item) => item.id === props.session)
+    ?.view?.jobs.find((one) => one.progress?.plan === props.agent),
 );
 
 // The snapshot alone, so a change is read once: its `seq` moves with every change entry, the rest
@@ -222,6 +231,14 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       Unsaved changes: Ctrl+S saves them, Esc or another click outside discards them.
     </p>
 
+    <JobDone
+      v-if="!edit && job"
+      class="end"
+      :desk="desk"
+      :session="session"
+      :job="job"
+      @agent="emit('agent', $event)"
+    />
     <p v-if="!edit && steps.length > 0" class="switch">
       <button type="button" data-testid="plan-switch" @click="toggleText">
         {{ asText ? 'Show the graph' : 'Show the text' }} · T
@@ -323,6 +340,11 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 }
 .news.kept p {
   margin: 0;
+}
+.end {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
 }
 .switch {
   flex: none;

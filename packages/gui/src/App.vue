@@ -16,6 +16,7 @@ import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import { openLaunchProposal } from './desk/actions.ts';
 import { createSeries } from './item/store.ts';
+import JobDoneDialog from './desk/JobDoneDialog.vue';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
@@ -129,6 +130,7 @@ const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
 const specsView = ref<InstanceType<typeof SpecsWindow> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
+const modalView = ref<InstanceType<typeof Modal> | null>(null);
 
 const selectedSession = computed(() =>
   treeOf(state)
@@ -312,6 +314,12 @@ function compactFromStatus(): void {
 function returnFocus(): void {
   if (openedItem.value) chatView.value?.focusItem();
   else void focusComposer();
+}
+
+function returnFromJobDone(job: number | undefined): void {
+  if (modal.state.view) return modalView.value?.focus();
+  if (job === undefined) returnFocus();
+  else goToJob(String(job));
 }
 
 // A command that moves the focus keeps it: it may take some ticks to do so.
@@ -528,7 +536,15 @@ onUnmounted(() => {
       @ask="askSession"
     />
     <ContextMenu :platform="desk.platform" @error="fail" />
-    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" @item="open" />
+    <Modal
+      ref="modalView"
+      :desk="desk"
+      :chat="chat"
+      :modal="modal"
+      @returned="returnFocus"
+      @item="open"
+    />
+    <JobDoneDialog :desk="desk" @returned="returnFromJobDone" />
     <Palette
       :open="paletteOpen"
       :registry="registry"

@@ -7,16 +7,25 @@ import {
   type JobStep,
   JOB_TARGET,
 } from '@rucher/carnet';
-import { type ApplyEntry, RucherError } from '@rucher/protocol';
+import {
+  type ApplyEntry,
+  type JobDoneOffer,
+  type JobDoneRefusal,
+  RucherError,
+} from '@rucher/protocol';
 import {
   ACT_WORDS,
   JOB_MISSING,
+  type JobMissingWords,
+  jobCommitAsk,
   jobCommitUnsaid,
+  jobDoneOfferText,
   jobNoStepsText,
   type JobReadyLine,
   jobSummaryText,
 } from '@rucher/render';
 import { reviewTargetDirectory, rm } from '@rucher/system';
+import { createHash } from 'node:crypto';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
 import { heldGestures, withdrawHeld } from './gestures.ts';
@@ -54,10 +63,28 @@ interface Payload {
   lastAgent: number;
 }
 
+let agentsRead: Map<string, Agent[]> | undefined;
+
+/** Reads each session's agents once for all of `read`, which writes nothing. */
+export function readingAgentsOnce<T>(read: () => T): T {
+  agentsRead = new Map();
+  try {
+    return read();
+  } finally {
+    agentsRead = undefined;
+  }
+}
+
+function sessionAgents(carnet: Carnet, session: string): Agent[] {
+  const all = agentsRead?.get(session) ?? carnet.agents.list(session, { includeClosed: true });
+  agentsRead?.set(session, all);
+  return all;
+}
+
 const agentsOf = (carnet: Carnet, session: string, job: number): Agent[] =>
-  carnet.agents
-    .list(session, { includeClosed: true })
-    .filter((agent) => agent.job === job && agent.role !== 'orchestrator');
+  sessionAgents(carnet, session).filter(
+    (agent) => agent.job === job && agent.role !== 'orchestrator',
+  );
 
 const statusOf = (agent: Agent) => agent.pendingStatus ?? agent.status;
 
@@ -92,8 +119,10 @@ function verifyHolding(carnet: Carnet, agent: Agent): number[] {
   });
 }
 
+export type JobPoint = JobMissingWords & { agent?: string };
+
 // What an open agent still keeps the job waiting for.
-function agentMissing(carnet: Carnet, agent: Agent): string | undefined {
+function agentMissing(carnet: Carnet, agent: Agent): JobMissingWords | undefined {
   const { name, session } = agent;
   const status = statusOf(agent);
   if (status === 'running') return JOB_MISSING.working(name);
@@ -142,21 +171,23 @@ export function endsLoop(carnet: Carnet, agent: Agent): boolean {
   );
 }
 
-function stepMissing(carnet: Carnet, session: string, job: number): string[] {
+function stepMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
   const agents = new Map(agentsOf(carnet, session, job).map((agent) => [agent.id, agent]));
-  return carnet.steps.views(session, job).flatMap(({ step, state }) => {
-    if (SETTLED.has(state)) return [];
-    if (state === 'blocked') {
-      const row = carnet.steps.list(job).find((one) => one.step.id === step.id)!;
-      const agent = row.agentId === null ? undefined : agents.get(row.agentId);
-      // An open agent says it itself.
-      return agent && agent.status !== 'closed' ? [] : [JOB_MISSING.blockedStep(step.id)];
-    }
-    return state === 'waiting' || state === 'ready' ? [JOB_MISSING.notStarted(step.id)] : [];
-  });
+  return carnet.steps
+    .views(session, job, sessionAgents(carnet, session))
+    .flatMap(({ step, state }) => {
+      if (SETTLED.has(state)) return [];
+      if (state === 'blocked') {
+        const row = carnet.steps.list(job).find((one) => one.step.id === step.id)!;
+        const agent = row.agentId === null ? undefined : agents.get(row.agentId);
+        // An open agent says it itself.
+        return agent && agent.status !== 'closed' ? [] : [JOB_MISSING.blockedStep(step.id)];
+      }
+      return state === 'waiting' || state === 'ready' ? [JOB_MISSING.notStarted(step.id)] : [];
+    });
 }
 
-function workMissing(carnet: Carnet, session: string, job: number): string[] {
+function workMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
   const agents = agentsOf(carnet, session, job);
   const own = agents.flatMap((agent) => {
     const open = agent.status === 'closed' ? undefined : agentMissing(carnet, agent);
@@ -165,7 +196,7 @@ function workMissing(carnet: Carnet, session: string, job: number): string[] {
       ...(verifyFailed(carnet, agent)
         ? [JOB_MISSING.verify(agent.name, verifyHolding(carnet, agent))]
         : []),
-    ];
+    ].map((words) => ({ ...words, agent: agent.name }));
   });
   const applies = carnet.applies
     .ofJob(session, job)
@@ -173,12 +204,12 @@ function workMissing(carnet: Carnet, session: string, job: number): string[] {
       const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
       return waitingApply(carnet, agent.id)?.id === entry.id && agent.status !== 'closed';
     })
-    .map((entry) => JOB_MISSING.apply(entry.agent, entry.state));
+    .map((entry) => ({ ...JOB_MISSING.apply(entry.agent, entry.state), agent: entry.agent }));
   return [...stepMissing(carnet, session, job), ...own, ...applies];
 }
 
-/** One sentence per thing that keeps the job from being done; none when it can be declared. */
-export function jobMissing(carnet: Carnet, session: string, job: number): string[] {
+/** One point per thing that keeps the job from being done; none when it can be declared. */
+export function jobMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
   const held = heldGestures(carnet, session)
     .filter((gesture) => gesture.job === job && gesture.tool !== JOB_DONE_TOOL)
     .map((gesture) =>
@@ -243,13 +274,59 @@ export function commitUnsaid(carnet: Carnet, session: string, job: number): stri
   return jobCommitUnsaid(job, work, handover?.words);
 }
 
+/** The question a client asks when `commit` has to be said. */
+export function commitAsk(
+  carnet: Carnet,
+  session: string,
+  job: number,
+): JobDoneRefusal['ask'] | undefined {
+  const work = uncommitted(carnet, session, job);
+  return work.commits.length || work.applies.length ? jobCommitAsk(work) : undefined;
+}
+
+/**
+ * A digest of what keeps the job from being done and of the work a commit would take, so that what a
+ * client was told of either can be known to hold still.
+ */
+export function jobDoneStamp(carnet: Carnet, session: string, job: number): string {
+  const holds = [
+    [...jobMissing(carnet, session, job), ...commitMissing(carnet, session, job)].map(
+      ({ text }) => text,
+    ),
+    namesOf(uncommittedWork(carnet, session, job)),
+    commitContents(carnet, session, job),
+  ];
+  return createHash('sha256').update(JSON.stringify(holds)).digest('hex').slice(0, 16);
+}
+
+/**
+ * What a client offers to declare the job done; none for a job without steps, or done. `underWay`
+ * says whether the end being made commits.
+ */
+export function jobDoneOffer(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  underWay?: { commits: boolean },
+): JobDoneOffer | undefined {
+  if (carnet.steps.frozen(job).length === 0 || jobEnded(carnet, session, job)) return undefined;
+  const planned = !underWay && commitOf(carnet, session, job, undefined) === true;
+  const names = planned ? uncommitted(carnet, session, job).commits : [];
+  return {
+    ...jobDoneOfferText(names, underWay?.commits),
+    stamp: jobDoneStamp(carnet, session, job),
+    ...(underWay ? { underWay: true as const } : {}),
+  };
+}
+
 /** The uncommitted work a commit cannot reach. */
-export function commitMissing(carnet: Carnet, session: string, job: number): string[] {
+export function commitMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
   const missing = uncommittedWork(carnet, session, job).flatMap(({ agent, byHand }) => {
-    if (byHand) return [JOB_MISSING.byHand(agent.name)];
-    return agent.status === 'closed' ? [JOB_MISSING.dropped(agent.name)] : [];
+    const { name } = agent;
+    if (byHand) return [{ ...JOB_MISSING.byHand(name), agent: name }];
+    return agent.status === 'closed' ? [{ ...JOB_MISSING.dropped(name), agent: name }] : [];
   });
-  return [...new Set(missing)];
+  return [...new Map(missing.map((point) => [point.text, point])).values()];
 }
 
 /** Whether a commit of the job's end still has something to do. */
@@ -406,8 +483,10 @@ export function noteJobReady(carnet: Carnet, session: string, job: number): void
   const commit = commitOf(carnet, session, job, undefined);
   const unsaid = commit === undefined ? commitUnsaid(carnet, session, job) : undefined;
   const missing = [
-    ...jobMissing(carnet, session, job),
-    ...(commit ? commitMissing(carnet, session, job) : []),
+    ...[
+      ...jobMissing(carnet, session, job),
+      ...(commit ? commitMissing(carnet, session, job) : []),
+    ].map(({ text }) => text),
     ...(unsaid ? [unsaid] : []),
   ];
   carnet.mainContext.enqueue(session, { kind: 'job.ready', data: { job, key, missing } });

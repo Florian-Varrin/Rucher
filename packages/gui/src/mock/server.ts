@@ -682,6 +682,9 @@ export function serveMock(
   }
 
   const jobTitles = new Map<string, string>();
+  // By `session/job`: how many times its end was asked, and those ended.
+  const endAsks = new Map<string, number>();
+  const endedJobs = new Set<string>();
   const atWork = (session: string, agents: readonly string[]) =>
     state.runners.flatMap((runner) =>
       runner.session === session &&
@@ -715,7 +718,13 @@ export function serveMock(
                 jobs: listed.jobs.map((job) => ({
                   ...job,
                   title: jobTitles.get(view.id) ?? job.title,
-                  can: { rename: true, stop: atWork(view.id, job.agents).length > 0 },
+                  can: {
+                    rename: true,
+                    stop: atWork(view.id, job.agents).length > 0,
+                    ...(job.progress && !endedJobs.has(`${view.id}/${job.id}`)
+                      ? { done: MOCK_DONE }
+                      : {}),
+                  },
                 })),
                 can: { ...listed.can, rename: listed.mode === 'server' },
                 pending,
@@ -1058,6 +1067,35 @@ export function serveMock(
         queueMicrotask(() => changed(session.id));
         return { session };
       }
+      // Refused with what is missing, then with the commit question, then done.
+      case 'job.done': {
+        const key = `${String(params.session)}/${Number(params.job)}`;
+        const times = (endAsks.get(key) ?? 0) + 1;
+        endAsks.set(key, times);
+        if (times === 1) {
+          const view = sessionView(params.session);
+          const shown = job ? job.listed(view) : view;
+          const agent = shown.jobs.find((one) => one.id === params.job)?.agents.at(-1);
+          throw new RucherError('INVALID_STATUS', 'The job is not done', undefined, {
+            stamp: MOCK_DONE.stamp,
+            missing: [
+              { text: 'Step docs has not started.' },
+              ...(agent ? [{ text: `${agent} is still at work.`, agent }] : []),
+            ],
+          });
+        }
+        if (params.commit === undefined) {
+          throw new RucherError('INVALID_STATUS', 'commit is not said', undefined, {
+            stamp: MOCK_DONE.stamp,
+            ask: MOCK_ASK,
+          });
+        }
+        endedJobs.add(key);
+        queueMicrotask(() => changed(String(params.session)));
+        return {
+          summary: typeof params.summary === 'string' ? params.summary : 'Closed by the user',
+        };
+      }
       case 'job.rename': {
         const session = String(params.session);
         const title = String(params.title);
@@ -1296,6 +1334,20 @@ export function serveMock(
     }
   });
 }
+
+const MOCK_DONE = {
+  hint: 'Left empty, the summary reads "Closed by the user".',
+  busy: 'Declaring done…',
+  stamp: 'mock',
+};
+
+const MOCK_ASK = {
+  text: 'Applied work of schema, api is not committed.',
+  choices: [
+    { commit: true, label: 'Commit it', busy: 'Committing…' },
+    { commit: false, label: 'Leave it applied', busy: 'Declaring done…' },
+  ],
+};
 
 function withAgent(state: Snapshot): Snapshot {
   const view = state.workspaces[0]!.sessions[0]!;

@@ -20,6 +20,7 @@ import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
+import JobDone from './JobDone.vue';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -193,7 +194,7 @@ function buttons(selector: string): HTMLElement[] {
 
 function rows(): HTMLElement[] {
   return buttons(
-    '.choices button, button.row, button.progress, .lead button, .applies button:not(:disabled), .reports button',
+    '.choices button, button.row, button.progress, .job-done button, .lead button, .applies button:not(:disabled), .reports button',
   );
 }
 
@@ -227,7 +228,11 @@ async function keepLead(job: string, gesture: () => Promise<void>): Promise<void
 // A job with no open agent has no row to take the focus.
 function focus(job?: string): void {
   const group = job && root.value?.querySelector<HTMLElement>(`[data-testid="job-${job}"]`);
-  const target = group ? (group.querySelector<HTMLElement>('button.row') ?? group) : rows()[0];
+  // A refused end is read from its control.
+  const refused = group && group.querySelector('[data-testid="job-missing"]');
+  const target = group
+    ? (group.querySelector<HTMLElement>(refused ? '.job-done button' : 'button.row') ?? group)
+    : rows()[0];
   (target ?? root.value)?.focus();
 }
 
@@ -380,6 +385,13 @@ function move(event: KeyboardEvent): void {
           <p v-else-if="job.progress" class="progress" data-testid="job-progress">
             {{ job.progress.text }}
           </p>
+          <JobDone
+            v-if="job.view"
+            :desk="desk"
+            :session="session!.id"
+            :job="job.view"
+            @agent="emit('agent', $event)"
+          />
           <p
             v-if="job.leader && !job.agents.some((agent) => agent.name === job.leader!.name)"
             class="nobody"

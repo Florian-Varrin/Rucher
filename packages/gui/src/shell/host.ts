@@ -165,6 +165,8 @@ export function createHost(context: HostContext) {
         job.can !== undefined && job.agents.some((agent) => agentWorks(state, session, agent)),
     );
 
+  const doable = () => jobsWhere((_, job) => job.can?.done !== undefined);
+
   const host: CommandHost = {
     get canLaunch() {
       return served() !== null;
@@ -184,6 +186,7 @@ export function createHost(context: HostContext) {
     get modalOpen() {
       return (
         modal.state.view !== null ||
+        desk.state.jobDone.open !== null ||
         context.chatView()?.referencesOpen === true ||
         context.specs()?.shown === true
       );
@@ -427,6 +430,16 @@ export function createHost(context: HostContext) {
         job: found.job.id,
         title: found.rest,
       });
+      return null;
+    },
+    doableJobs: () => doable().map(jobValue),
+    declareJobDone(args) {
+      const session = context.session();
+      const found = jobIn(doable(), args);
+      if (!session || !found || found.rest) return `Job ${args} cannot be declared done now.`;
+      // Where a refusal is listed.
+      layout.hidden.right = false;
+      desk.jobDone.start({ session: session.id, job: found.job.id });
       return null;
     },
     stoppableJobs: () => stoppable().map(jobValue),

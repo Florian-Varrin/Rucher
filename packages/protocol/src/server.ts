@@ -98,6 +98,8 @@ export const JobDoneParamsSchema = z.object({
   ...jobRef,
   summary: z.string().optional(),
   commit: z.boolean().optional(),
+  // Of what the user was shown: a commit of anything else asks again.
+  stamp: z.string().optional(),
 });
 // Refused with what is missing; this is the end as recorded.
 export const JobDoneResultSchema = z.object({ summary: z.string() });

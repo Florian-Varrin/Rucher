@@ -20,6 +20,7 @@ import {
 import { runnerOf } from '../chat/activity.ts';
 import type { Platform } from '../platform/index.ts';
 import { type Applies, type AppliesState, createApplies } from './applies.ts';
+import { createJobDone, emptyJobDone, type JobDone, type JobDoneState } from './job-done.ts';
 import { createStops, type Stops, type StopsState } from './resume.ts';
 import { createUpdates, type Updates, type UpdateView } from './update.ts';
 
@@ -56,6 +57,7 @@ export interface DeskState {
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
   stops: StopsState;
+  jobDone: JobDoneState;
   // By session: the suggested message typed over, until the server says another.
   ignoredSuggestions: Record<string, string>;
   // The session in view. An agent is never the current chat.
@@ -120,6 +122,7 @@ export interface Desk {
   declineRestart(): void;
   readonly updates: Updates;
   readonly stops: Stops;
+  readonly jobDone: JobDone;
   readonly applies: Applies;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(
@@ -167,6 +170,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     contexts: {},
     compactions: {},
     stops: { agents: [], leftOut: [], resuming: [], later: [] },
+    jobDone: emptyJobDone(),
     ignoredSuggestions: {},
     selected: null,
     opening: null,
@@ -219,6 +223,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
 
   const applies: Applies = createApplies(
     state.applies,
+    (method, params, options) => connected().request(method, params, options),
+    () => refresh(),
+  );
+  const jobDone = createJobDone(
+    state.jobDone,
     (method, params, options) => connected().request(method, params, options),
     () => refresh(),
   );
@@ -689,6 +698,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     restartServer,
     updates,
     stops,
+    jobDone,
     applies,
     declineRestart() {
       if (state.gate?.kind === 'restart') state.gate.declined = true;

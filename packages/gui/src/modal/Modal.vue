@@ -109,6 +109,9 @@ function close(): void {
   props.modal.close();
 }
 
+// For what was over the window and had nothing to give the focus back to.
+defineExpose({ focus: () => layer.value?.focus() });
+
 function switchTo(type: ModalView['type']): void {
   if (view.value) props.modal.open({ ...view.value, type });
 }

@@ -119,6 +119,32 @@ export const ReplyLineSchema = z.object({
 });
 export type ReplyLine = z.infer<typeof ReplyLineSchema>;
 
+// What a client shows to declare a job done, its texts included.
+export const JobDoneOfferSchema = z.object({
+  // What the summary is when the user writes none.
+  hint: z.string(),
+  // Set when the end commits without asking.
+  commits: z.string().optional(),
+  // What the client shows while the end is made.
+  busy: z.string(),
+  // Of what keeps the job from being done and what a commit would take: a refusal's list and
+  // question hold while it stays the same.
+  stamp: z.string().optional(),
+  // An end of the job is being made.
+  underWay: z.literal(true).optional(),
+});
+export type JobDoneOffer = z.infer<typeof JobDoneOfferSchema>;
+
+/** What the `data` of a refused `job.done` holds. */
+export interface JobDoneRefusal {
+  // As the offer's, when the refusal was made.
+  stamp?: string;
+  // What keeps the job from being done; `agent` when one point is about one agent.
+  missing?: { text: string; agent?: string | undefined }[];
+  // `commit` has to be said: none of the choices is a default.
+  ask?: { text: string; choices: { commit: boolean; label: string; busy: string }[] };
+}
+
 export const JobViewSchema = z.object({
   id: jobId,
   title: z.string(),
@@ -140,7 +166,10 @@ export const JobViewSchema = z.object({
     .optional(),
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
   // Absent on an older server. stop: one of its agents is in a turn.
-  can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
+  // done: the job can be declared done with `job.done`, even if refused with what is missing.
+  can: z
+    .object({ rename: z.boolean(), stop: z.boolean(), done: JobDoneOfferSchema.optional() })
+    .optional(),
   // What it gave back once finished.
   summary: z.string().optional(),
   // How far its changes go, and where they land.

@@ -47,9 +47,12 @@ export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher
 export {
   jobCommittedAnswer,
   jobDoneAnswer,
+  JOB_DONE_UNSAID,
   jobDoneNotice,
   jobEndedAlready,
   jobMissingText,
+  jobCommitFailed,
+  jobWorkChangedText,
 } from '@rucher/render';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
@@ -546,6 +549,7 @@ export {
 } from './gestures.ts';
 export { type ToolNoting, toolNoting } from './tool-noting.ts';
 export {
+  commitAsk,
   commitDue,
   commitMissing,
   commitOf,
@@ -553,7 +557,11 @@ export {
   dropJobPatches,
   type JobEnd,
   jobEnded,
+  jobDoneOffer,
+  jobDoneStamp,
+  readingAgentsOnce,
   jobMissing,
+  type JobPoint,
   noteJobReady,
   requireSteps,
   uncommittedApplies,

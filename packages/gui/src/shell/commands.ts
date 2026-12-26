@@ -265,6 +265,8 @@ export interface CommandHost {
   renameJob(args: string): Ran;
   stoppableJobs(): Value[];
   stopJob(job: string): Ran;
+  doableJobs(): Value[];
+  declareJobDone(job: string): Ran;
   toggleStream(): void;
   toggleVim(): void;
   toggleTimes(): void;
@@ -640,6 +642,16 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     why: 'No job has an agent at work.',
     when: (host) => host.stoppableJobs().length > 0,
     run: (host, args) => host.stopJob(args),
+  },
+  {
+    id: 'job-done',
+    namespace: 'job',
+    name: 'done',
+    explain: 'declare it done',
+    params: [{ name: 'job', required: true, values: (host) => host.doableJobs() }],
+    why: 'No job can be declared done.',
+    when: (host) => host.doableJobs().length > 0,
+    run: (host, args) => host.declareJobDone(args),
   },
   {
     id: 'specs',

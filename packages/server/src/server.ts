@@ -24,6 +24,9 @@ import {
   applyRefusedText,
   jobCommittedAnswer,
   jobDoneAnswer,
+  JOB_DONE_UNSAID,
+  jobDoneOffer,
+  readingAgentsOnce,
   jobEndedAlready,
   blockedCauses,
   blockedText,
@@ -662,6 +665,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     carryOut: (effects) => carryOut(effects),
     notDone: (result) => notDone(result),
     notify: (notice) => broadcast('attention', { ...notice, reason: 'waiting' }, false),
+    changed: (id) => {
+      try {
+        const { carnet, session } = runners.resolve(id);
+        const list = waitingNow(carnet, session);
+        broadcast('pending.changed', { session: id, ...list }, false);
+      } catch (error) {
+        log.write(`session ${id} end of job not told: ${(error as Error).message}`);
+      }
+    },
     log: (line) => log.write(line),
   });
 
@@ -1116,16 +1128,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
       const overlays = runners.overlays();
       const emergency = pauser?.emergency() !== undefined;
-      return store!.read(() => {
+      const read = () => {
         const capabilities = {
           compact: runners.compactAvailable(),
           inTurn: (agent: number) => runners.runtime.inTurn!(agent),
         };
         const workspaces = names.map((name) => {
           const carnet = store!.workspace(name);
+          const jobDone = (session: string, job: number) =>
+            applies && runsAgents(carnet, session)
+              ? jobDoneOffer(carnet, session, job, endJobs.underWay(session, job))
+              : undefined;
           return enrichStatusView(
             carnet.status.view({ all: true, overlays }),
-            capabilities,
+            { ...capabilities, jobDone },
             (id) => runners.waiting(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
@@ -1142,7 +1158,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           harnesses: runners.harnesses(),
           ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
         };
-      });
+      };
+      return store!.read(() => readingAgentsOnce(read));
     },
     'state.subscribe': (params: { since?: number }, connection) => {
       const since = params.since;
@@ -1277,11 +1294,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
     },
     'job.done': async (params: MethodParams<'job.done'>) => {
-      const { session, job, summary, commit } = params;
+      const { session, job, summary, commit, stamp } = params;
       const done = await endJobs.done(session, {
         job,
-        summary: summary?.trim() || 'Closed by the user',
+        summary: summary?.trim() || JOB_DONE_UNSAID,
         ...(commit === undefined ? {} : { commit }),
+        ...(stamp === undefined ? {} : { stamp }),
       });
       advanceApplies();
       return { summary: done.summary };
