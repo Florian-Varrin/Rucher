@@ -40,7 +40,7 @@ A definition that fails its checks is ignored and reported, and its name falls b
 
 ## Built in
 
-[`feature`](presets/feature.md): a forked plan that does its own research, then a cold implement and a cold review in a loop. It names no model.
+[`feature`](presets/feature.md): a forked plan that does its own research, then a cold implement and a cold review in a loop, and a last [verify](kinds/verify.md) step, once all the others are done, that tries the result as a whole. It names no model.
 
 ## Launching
 
