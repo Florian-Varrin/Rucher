@@ -60,7 +60,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="root" class="run" data-testid="step-run" @keydown="keydown">
+  <div ref="root" class="fields" data-testid="step-run" @keydown="keydown">
     <div
       v-for="field in fields"
       :key="field.field"
@@ -87,7 +87,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.run {
+.fields {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -111,6 +111,8 @@ button {
   background: transparent;
   color: var(--fg-2);
   font-size: var(--fs-s);
+  /* Its focus outline scrolls into view with it. */
+  scroll-margin: 4px;
 }
 button:hover {
   color: var(--fg-strong);

@@ -87,19 +87,42 @@ try {
   await page.goto(url);
   await page.getByTestId('waiting-count').waitFor();
 
-  const unringed = new Set<string>();
-  const where = (): Promise<{ name: string; ring: boolean; seen: boolean }> =>
+  const where = (): Promise<{
+    name: string;
+    ring: boolean;
+    cut: string;
+    seen: boolean;
+    other: boolean;
+  }> =>
     page.evaluate(`(() => {
       const e = document.activeElement;
-      if (!e || e === document.body) return { name: 'LOST', ring: false, seen: false };
+      if (!e || e === document.body) return { name: 'LOST' };
       const s = getComputedStyle(e);
       const r = e.getBoundingClientRect();
       const top = document.elementFromPoint(
         Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1),
         Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1));
+      const ring = e.matches(':focus-visible') && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0;
+      // The outline against every box that would cut it.
+      const out = parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+      let cut = '';
+      for (let box = e.parentElement; box && box !== document.documentElement; box = box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        const b = box.getBoundingClientRect();
+        // What scrolls out of a long reading is not cut.
+        const long = r.height > b.height;
+        if (r.left - out < b.left - 1 || r.right + out > b.right + 1 ||
+          (!long && (r.top - out < b.top - 1 || r.bottom + out > b.bottom + 1)))
+          cut ||= (box.dataset.testid || box.className) + ' ' + [r.left - out - b.left, r.top - out - b.top, b.right - r.right - out, b.bottom - r.bottom - out].map(Math.round);
+        if (style.position === 'fixed' || box.tagName === 'DIALOG') break;
+      }
       return {
+        // Marked otherwise: a text cursor, or the background of the selected row.
+        other: e.matches('.cm-content') || e.closest('.options') !== null || e.closest('.free.active') !== null,
+        cut: ring ? cut : '',
         name: e.tagName + ' ' + (e.dataset.testid || e.className) + ' "' + (e.getAttribute('aria-label') || e.textContent.trim()).slice(0, 70) + '"',
-        ring: e.matches(':focus-visible') && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0,
+        ring,
         seen: r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && !!top && (e.contains(top) || top.contains(e)),
       };
     })()`);
@@ -107,7 +130,8 @@ try {
     const focus = await where();
     if (focus.name === 'LOST') check(`focus kept after ${after}`, false);
     else if (!focus.seen) check(`focus in view after ${after}`, false, focus.name);
-    else if (!focus.ring) unringed.add(focus.name.split(' "')[0]!);
+    else if (!focus.ring && !focus.other) check(`focus outline after ${after}`, false, focus.name);
+    else if (focus.cut) check(`focus outline whole after ${after}`, false, [focus.name, focus.cut]);
     return focus.name;
   };
   const press = async (...keys: string[]) => {
@@ -146,9 +170,18 @@ try {
     }
     await settle();
     if (step) {
-      const seen = (await page.evaluate('window.seen')) as [number, string, string][];
-      const at = seen.find(([time, id]) => id === step && time >= out.from)?.[0];
-      if (at) delays.push(at - out.from);
+      const change = async () => {
+        const seen = (await page.evaluate('window.seen')) as [number, string, string][];
+        return seen.find(([time, id]) => id === step && time >= out.from)?.[0];
+      };
+      let at = await change();
+      while (at === undefined && Date.now() - out.from < 3000) {
+        await page.waitForTimeout(100);
+        at = await change();
+      }
+      const delay = at === undefined ? Infinity : at - out.from;
+      delays.push(delay);
+      check(`${step} follows ${actor} within 3 s`, delay <= 3000, String(delay));
     }
     log(`[${actor}] ${await states()}`);
     await focusKept(`${actor} acted`);
@@ -168,6 +201,38 @@ try {
     await press('Enter', 'ArrowUp', 'ArrowUp', 'Enter');
     await settle();
     check('the graph opens with the focus on a step', (await where()).name.includes('step '));
+    await twoRows();
+  };
+  const twoRows = async () => {
+    const shown = (await page.evaluate(`(() => {
+      const box = document.querySelector('[data-testid=plan-graph]').parentElement.getBoundingClientRect();
+      return new Set([...document.querySelectorAll('[data-step]')]
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1)
+        .map((r) => Math.round(r.top))).size;
+    })()`)) as number;
+    check('the graph shows two rows of cards', shown >= 2, shown);
+  };
+  // From the graph to a step's agent window.
+  const openAgent = async (step: string, agent: string) => {
+    await card(step);
+    await press('Enter');
+    await settle();
+    check(
+      `Enter opens the agent of ${step}`,
+      (await text('modal-title')).includes(`Agent ${agent}`),
+      await text('modal-title'),
+    );
+  };
+  const backToStep = async (title: string) => {
+    await press('Escape');
+    await settle();
+    const focus = (await where()).name;
+    check(
+      `Escape goes back to ${title} in the graph`,
+      focus.includes(' step ') && focus.includes(`"${title},`),
+      focus,
+    );
   };
   const card = async (step: string) => {
     for (const key of [
@@ -242,8 +307,10 @@ try {
     added,
   );
   await press('t', 'Escape');
-  log(
-    `item after the change: ${(await text('item-dock')).includes('That item changed') ? 'says it changed' : 'unchanged'}`,
+  check(
+    'your own change leaves the approval item as it is',
+    !(await text('item-dock')).includes('That item changed'),
+    await text('item-dock'),
   );
   check('Alt+N shows it again', /Approve the 5 steps/.test(await nextItem()));
   await press('Enter');
@@ -253,6 +320,10 @@ try {
 
   log('## follow the steps');
   await openGraph();
+  check(
+    'the edit note leaves with the approval',
+    (await page.getByTestId('plan-edited').count()) === 0,
+  );
   await shot('1-running');
   await act(
     's2',
@@ -325,27 +396,64 @@ try {
     const row = document.querySelector('[data-testid="agent-' + n + '"] button');
     return [n, [...row.querySelectorAll('span')].map((s) => s.textContent.trim() + '=' + getComputedStyle(s).color).filter((s) => /orchestrator|apply|cart/.test(s))];
   }))`);
-  log(`colours ${JSON.stringify(colors)}`);
+  const grey = (await page.evaluate(`(() => {
+    const color = (name) => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(' + name + ')';
+      const found = getComputedStyle(probe).color;
+      probe.remove();
+      return found;
+    };
+    return { muted: color('--muted'), accent: color('--accent') };
+  })()`)) as { muted: string; accent: string };
+  const spans = colors as Record<string, string[]>;
+  const colorOf = (row: string, part: RegExp) =>
+    spans[row]!.find((span) => part.test(span.split('=')[0]!))?.split('=')[1];
+  check(
+    'the row left to the orchestrator is grey',
+    colorOf('cart-page', /orchestrator/) === grey.muted &&
+      colorOf('cart-page', /^cart-page$/) === grey.muted &&
+      colorOf('cart-store', /^cart-store$/) !== grey.muted &&
+      colorOf('cart-store', /^apply$/) === grey.accent,
+    { colors, grey },
+  );
   await shot('2-one-each');
-  log(await page.locator('[data-testid=plan-graph]').ariaSnapshot());
+  const tree = await page.locator('[data-testid=plan-graph]').ariaSnapshot();
+  log(tree);
+  for (const [sort, name] of [
+    ['a state', /button "Cart page, implement, .*, → orchestrator, cart-page asks"/],
+    ['what it follows', /button "Expiry banner, .*[,.] follows Store review and Cart page"/],
+    ['what it loops back to', /button "Store review, .*, loops back to Cart store, 1 round"/],
+    [
+      'a wait, once',
+      /button "Expiry banner, (?![^"]*waits for[^"]*waits for)[^"]*Waits for Cart store[^"]*"/,
+    ],
+    [
+      'a wait it repeats',
+      /button "Cart check, [^"]*waits for Expiry banner, follows Expiry banner"/,
+    ],
+  ] as const) {
+    check(`a screen reader name says ${sort}`, name.test(tree));
+  }
+  const tip = await page.getAttribute('[data-step="s2"]', 'title');
+  check(
+    "a card's tooltip holds its state and reason",
+    tip === '→ orchestrator · cart-page asks',
+    tip,
+  );
 
   log('## open the agent of a step');
-  await card('s2');
-  await press('Enter');
-  await settle();
+  await openAgent('s2', 'cart-page');
   check(
-    "Enter opens the step's agent",
-    /Agent cart-page/.test(await text('modal-title')),
-    await text('modal-title'),
+    'the question is offered, said as left to the orchestrator',
+    (await text('agent-actions')) === 'Actions · left to the orchestrator',
+    await text('agent-actions'),
   );
-  const offered = await page.evaluate(
-    `[...document.querySelectorAll('[data-testid=modal] button')].map((b) => b.textContent.trim())`,
-  );
-  log(`the agent's window offers ${JSON.stringify(offered)}`);
+  await press('Tab', 'Shift+Tab');
+  await backToStep('Cart page');
   await press('Escape');
-  // Escape closes the whole window: the focus returns to what opened the graph, not to the step.
   check(
-    'closing it keeps the focus',
+    'closing the graph keeps the focus',
     /job-progress/.test((await where()).name),
     (await where()).name,
   );
@@ -375,14 +483,19 @@ try {
     await press('Escape');
     await tabTo('resume-all', 'ArrowUp');
     await press('Enter');
-    await page.waitForTimeout(3000);
-    await focusKept('Resume');
+    for (let i = 0; i < 6; i++) {
+      await page.waitForTimeout(500);
+      await focusKept('Resume');
+    }
     log(`resumed: ${(await rows()).join(' ; ')} | ${await text('stopped')}`);
     await openGraph();
     log(`graph after resume: ${await states()}`);
   }
 
   log('## answer the question');
+  // A reload or a restart leaves the graph open.
+  if (await page.getByTestId('modal').count()) await press('Escape');
+  await openGraph();
   await act(
     'lead',
     {
@@ -396,16 +509,26 @@ try {
     's2',
   );
   check('two items wait on you once passed up', (await waiting()) === 2, await waiting());
-  await press('Escape');
-  let item = '';
-  for (let i = 0; i < 2; i++) {
-    item = await nextItem();
-    if (/Which path/.test(item)) break;
-  }
-  check('Alt+N reaches the question', /Which path/.test(item), item.slice(0, 200));
+  await openAgent('s2', 'cart-page');
+  await tabTo('agent-actions');
+  await press('Enter');
+  await settle();
+  let item = await text('item-dock');
+  check('the window opens the question', /Which path/.test(item), item.slice(0, 200));
   await press('2', 'Enter');
   await settle();
-  await act('s2', { write: 'page.ts', done: {} }, 's2');
+  const heard = readFileSync(join(home, 'do', 'said.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { actor: string; said: string })
+    .filter((one) => one.actor === 's2')
+    .map((one) => one.said);
+  check(
+    'the agent receives the answer',
+    heard.slice(1).some((said) => said.includes('/basket')),
+    heard,
+  );
+  await act('s2', { write: 'page.ts', done: {} });
 
   log('## apply and commit');
   const waitingList = () =>
@@ -431,6 +554,16 @@ try {
       await focusKept('an apply');
     }
   };
+  await openGraph();
+  await openAgent('s1', 'cart-store');
+  await tabTo('agent-actions');
+  await press('Enter');
+  await settle();
+  item = await text('item-dock');
+  check('the window opens the apply', /ready to apply/.test(item), item.slice(0, 200));
+  await press('Enter');
+  await page.waitForTimeout(2500);
+  await focusKept('an apply');
   await applyAll();
   await openGraph();
   check(
@@ -461,6 +594,7 @@ try {
   await act('v1', { done: {} });
   await settle();
   await focusKept('the agent ended under its window');
+  await backToStep('Cart check');
   await press('Escape');
   await openGraph();
   check(
@@ -506,9 +640,9 @@ try {
       commits,
     );
   }
+  check('every timed change was read', delays.length >= 5, delays);
   log(`server change to graph, ms: ${JSON.stringify(delays)}`);
   check('no console error', consoleErrors.length === 0, consoleErrors);
-  log(`focused without an outline: ${JSON.stringify([...unringed])}`);
 } catch (error) {
   failures.push((error as Error).message);
   console.error(error);

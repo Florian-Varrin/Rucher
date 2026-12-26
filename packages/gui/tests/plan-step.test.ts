@@ -78,7 +78,7 @@ test('a choice is asked on the version read, and saved as a version', async () =
   expect(sent).toEqual([
     { session: 's1', agent: 'cart', base: 1, step: 's1', field: 'model', value: null },
   ]);
-  expect(modal.state.saved).toEqual({ session: 's1', agent: 'cart', version: 2 });
+  expect(modal.state.saved).toEqual({ session: 's1', agent: 'cart', version: 2, base: 1 });
   expect(view.state).toMatchObject({ updated: null, saveError: null });
 });
 

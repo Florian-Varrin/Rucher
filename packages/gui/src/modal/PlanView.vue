@@ -18,8 +18,9 @@ const props = defineProps<{
   agent: string;
   // The server runs the session: an edit would reach the agent.
   served: boolean;
+  step?: string | null | undefined;
 }>();
-const emit = defineEmits<{ agent: [name: string] }>();
+const emit = defineEmits<{ agent: [name: string, step: string | null] }>();
 
 const view = createPlanView(props.desk, props.modal, props.session, props.agent);
 const state = view.state;
@@ -41,7 +42,7 @@ const partial = computed(() => {
   return `${steps.value.length} of ${steps.value.length + left} steps shown`;
 });
 const asText = ref(false);
-const selected = ref<string | null>(null);
+const selected = ref<string | null>(props.step ?? null);
 const current = ref<string | null>(null);
 const shown = computed(() => {
   if (edit.value) return 'edit';
@@ -149,7 +150,8 @@ const count = (n: number): string => `${n} ${n === 1 ? 'line' : 'lines'}`;
 
 const editedLine = computed(() => {
   const { edited, plan } = state;
-  if (!edited || !plan || plan.frozen) return null;
+  // An approved plan says what changed since as its amendment.
+  if (!edited || !plan || plan.frozen || (live.value && !plan.amendment)) return null;
   const who = edited.author === 'session' ? 'the session' : 'you';
   const parts = [
     edited.lines.added.length && `${count(edited.lines.added.length)} added`,
@@ -231,19 +233,21 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       Unsaved changes: Ctrl+S saves them, Esc or another click outside discards them.
     </p>
 
-    <JobDone
-      v-if="!edit && job"
-      class="end"
-      :desk="desk"
-      :session="session"
-      :job="job"
-      @agent="emit('agent', $event)"
-    />
-    <p v-if="!edit && steps.length > 0" class="switch">
-      <button type="button" data-testid="plan-switch" @click="toggleText">
-        {{ asText ? 'Show the graph' : 'Show the text' }} · T
-      </button>
-    </p>
+    <div class="bar">
+      <JobDone
+        v-if="!edit && job"
+        class="end"
+        :desk="desk"
+        :session="session"
+        :job="job"
+        @agent="emit('agent', $event, current)"
+      />
+      <p v-if="!edit && steps.length > 0" class="switch">
+        <button type="button" data-testid="plan-switch" @click="toggleText">
+          {{ asText ? 'Show the graph' : 'Show the text' }} · T
+        </button>
+      </p>
+    </div>
 
     <div v-if="!edit && notes.length > 0" class="notes" tabindex="0" data-testid="plan-notes">
       <p v-if="partial" data-testid="plan-partial">{{ partial }}</p>
@@ -286,7 +290,7 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       @select="selected = $event"
       @current="current = $event"
       @set="view.setStep"
-      @agent="emit('agent', $event)"
+      @agent="emit('agent', $event, current)"
       @choose="view.answer"
     />
     <div v-else ref="reading" class="reading" tabindex="-1" data-testid="plan-text">
@@ -348,6 +352,9 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
   /* Room for the focus outline, which the scroll box would cut. */
   padding: 4px;
 }
+.bar {
+  display: contents;
+}
 .switch {
   flex: none;
   align-self: flex-end;
@@ -404,5 +411,35 @@ dt {
 }
 dd {
   margin: 0 0 8px;
+}
+/* A short window leaves its height to the graph. */
+@media (max-height: 700px) {
+  .view {
+    gap: 6px;
+    padding-block: 8px;
+  }
+  footer {
+    margin-bottom: -8px;
+    padding-block: 6px;
+  }
+  .news.kept {
+    height: 1.5em;
+  }
+  .bar {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+    align-items: flex-start;
+    max-height: 40%;
+  }
+  .end {
+    flex: 1;
+    min-width: 0;
+    max-height: 100%;
+  }
+  .switch {
+    align-self: flex-start;
+    padding-block: 4px;
+  }
 }
 </style>

@@ -134,7 +134,9 @@ export function createPlanView(
         value,
       });
       written = version;
-      if (version !== plan.version) modal.state.saved = { session, agent, version };
+      if (version !== plan.version) {
+        modal.state.saved = { session, agent, version, base: plan.version };
+      }
     } catch (error) {
       const data = (error as { data?: ErrorData }).data;
       // Both texts side by side, as for an edit of the text.
@@ -230,7 +232,7 @@ export function createPlanView(
       const current = edit();
       if (!current || state.saving) return;
       if (!changed(current) && !current.refused) return discard();
-      const sent = current.text;
+      const { text: sent, base } = current;
       state.saving = true;
       state.leaving = false;
       state.saveError = null;
@@ -239,7 +241,7 @@ export function createPlanView(
           session,
           agent,
           content: sent,
-          base: current.base,
+          base,
         });
         written = version;
         const now = edit();
@@ -252,7 +254,7 @@ export function createPlanView(
             restored: undefined,
           });
         } else delete modal.state.edits[key];
-        modal.state.saved = { session, agent, version };
+        modal.state.saved = { session, agent, version, base };
       } catch (error) {
         const data = (error as { data?: ErrorData }).data;
         const now = edit();

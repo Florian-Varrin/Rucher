@@ -591,9 +591,12 @@ watch(
     mutations?.disconnect();
     if (!element || typeof ResizeObserver === 'undefined') return;
     const sized = new ResizeObserver(() => {
-      measureOnce();
       if (follow.follows()) toBottom();
-      unread.look();
+      // A frame later: both resize what is observed.
+      requestAnimationFrame(() => {
+        measureOnce();
+        unread.look();
+      });
     });
     const watchChildren = (): void => {
       sized.disconnect();

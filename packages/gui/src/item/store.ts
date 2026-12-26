@@ -89,8 +89,8 @@ export function createSeries({
   };
   const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
-  // The plan versions the person saved, by session and agent.
-  const saves = new Map<string, number>();
+  // The plan versions the person saved, by session and agent, each with the one it was made from.
+  const saves = new Map<string, Map<number, number>>();
 
   const key = (item: string): string => `${state.session}/${item}`;
   const listed = (): Map<string, PendingItem> =>
@@ -189,11 +189,28 @@ export function createSeries({
 
   // Changed by nothing but the plan the person just saved.
   function ownSave(item: PendingItem): boolean {
-    if (item.version === undefined) return false;
-    if (saves.get(`${state.session}/${item.agent}`) !== item.version) return false;
-    const rest = (of: PendingItem): PendingItem => ({ ...of, text: '', version: undefined });
+    const { version: shown } = state.item!;
+    if (item.version === undefined || item.version === shown) return false;
+    const own = saves.get(`${state.session}/${item.agent}`);
+    let from = own?.get(item.version);
+    while (from !== undefined && from !== shown) from = own!.get(from);
+    if (from === undefined) return false;
+    const rest = (of: PendingItem): PendingItem => ({
+      ...of,
+      text: '',
+      note: null,
+      version: undefined,
+      options: of.options.map((each) => unversioned(each, of)),
+    });
     return sameChoice(rest(state.item!), rest(item));
   }
+
+  // An option that names the plan's version keeps its place under the next one, however many steps
+  // its label counts.
+  const unversioned = (option: PendingItem['options'][number], of: PendingItem) =>
+    option.id.endsWith(`:${of.version}`)
+      ? { ...option, id: option.id.slice(0, -`${of.version}`.length), label: '' }
+      : option;
 
   // Follows the list, without ever putting other options under the person's keys.
   function sync(): void {
@@ -204,8 +221,12 @@ export function createSeries({
       const current = state.item.id;
       const item = waiting.get(current);
       if (!item) state.frozen = 'gone';
-      else if (lost(item) || (!sameChoice(state.item, item) && !ownSave(item)))
-        state.frozen = 'changed';
+      else if (ownSave(item)) {
+        const at = state.item.options.findIndex((option) => option.id === state.option);
+        state.option = item.options[at]?.id ?? null;
+        state.item = item;
+        state.frozen = null;
+      } else if (lost(item) || !sameChoice(state.item, item)) state.frozen = 'changed';
       else {
         state.item = item;
         state.frozen = null;
@@ -289,8 +310,11 @@ export function createSeries({
       const keys = [...new Set(state.ids.map(rowOf))];
       return { at: keys.indexOf(rowOf(state.item?.id ?? '')) + 1, of: keys.length };
     },
-    saved(session: string, agent: string, version: number): void {
-      saves.set(`${session}/${agent}`, version);
+    saved(session: string, agent: string, version: number, base: number): void {
+      const at = `${session}/${agent}`;
+      const own = saves.get(at) ?? new Map<number, number>();
+      saves.set(at, own);
+      if (version !== base) own.set(version, base);
       sync();
     },
     reply(input: ReplyInput): Promise<void> {

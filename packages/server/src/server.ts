@@ -827,7 +827,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
-    await carryOut(outcome.effects);
+    const carried = carryOut(outcome.effects);
+    // An approval's effect starts the orchestrator, which lasts until its process shows a sign of life.
+    if (!input.option?.startsWith(APPROVE_OPTION)) await carried;
     try {
       const type = outcome.items.find((entry) => entry.id === params.item)?.type;
       for (const { text, label } of outcome.toSession) {
@@ -878,7 +880,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // After a write: clients see it at once, then the agents move. A runtime failure never undoes
   // the write: the agent's note says why it does not run.
   async function carryOut(effects: readonly AgentEffect[]): Promise<void> {
-    relay.poll((event, payload) => broadcast(event, payload, false));
+    try {
+      relay.poll((event, payload) => broadcast(event, payload, false));
+    } catch (error) {
+      // The timer reads them again.
+      log.write(`changes not read: ${(error as Error).message}`);
+    }
     try {
       await applyEffects(runners.runtime, effects);
     } catch (error) {

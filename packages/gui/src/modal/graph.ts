@@ -44,6 +44,8 @@ export interface Node {
   // Only on a running job.
   glyph: string | null;
   why: string | null;
+  // The state and its reason, whole.
+  tip: string;
   choices: NonNullable<StepLive['choices']>;
   change: string | null;
   agent: string | null;
@@ -208,15 +210,19 @@ export function graphOf(
     const state = live?.text ?? stateText(view);
     const tone = live ? (LIVE_TONES[live.tone] ?? 'unstarted') : toneOf(view, started);
     const back = view.sendsBack === false ? undefined : step.loop && titles.get(step.loop.back);
+    // A reason that says the state again, or says more of the same wait, is read alone.
+    const why = live?.why ?? '';
+    const said = why.toLowerCase();
+    const repeats = said === `${state.toLowerCase()}.`;
+    const waits = /^waits for /i.test(state) && said.startsWith('waits for ');
     const label = [
       step.title,
       kind,
       view.reads ? `reads ${view.reads}` : '',
       view.runTag?.replaceAll('·', ' '),
       view.level ? `load ${view.level}` : '',
-      state.replace('✓ ', ''),
-      // A reason that only says the state again is read once.
-      live?.why && live.why.toLowerCase() !== `${state.toLowerCase()}.` ? live.why : '',
+      waits && !repeats ? '' : state.replace('✓ ', ''),
+      repeats ? '' : why,
       view.change ?? '',
       follows.length > 0 ? `follows ${follows.map((id) => titles.get(id)).join(' and ')}` : '',
       back ? `loops back to ${back}, ${loopText(view)}` : '',
@@ -240,6 +246,7 @@ export function graphOf(
       tone,
       glyph: live ? (GLYPHS[tone] ?? null) : null,
       why: live?.why ?? null,
+      tip: waits || repeats ? why : [state, why].filter(Boolean).join(' · '),
       choices: live?.choices ?? [],
       change: view.change ?? null,
       agent: view.agent,

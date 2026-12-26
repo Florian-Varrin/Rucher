@@ -120,6 +120,13 @@ function actionKey(event: KeyboardEvent): void {
   all[(at + stepOf(way) + all.length) % all.length]?.focus();
 }
 
+// A focus alone leaves a control partly in view where it is, its outline cut.
+function reveal(control: Element | null): void {
+  if (control?.matches('.detail button:focus-visible')) {
+    control.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 // What an update moves or removes drops the focus.
 let held = false;
 watch(
@@ -127,6 +134,8 @@ watch(
   () => (held = graphRoot.value?.contains(document.activeElement) === true),
 );
 onUpdated(() => {
+  // What the update adds above the focused control, or takes from its box, moves it out.
+  void nextTick(() => reveal(document.activeElement));
   if (!held) return;
   held = false;
   void nextTick(() => {
@@ -196,7 +205,7 @@ defineExpose({ focus });
           }"
           :tabindex="node.id === current?.id ? 0 : -1"
           :aria-label="node.label"
-          :title="node.why ?? undefined"
+          :title="node.tip"
           :aria-current="node.id === current?.id ? 'step' : undefined"
           :data-step="node.id"
           @focus="select(node)"
@@ -229,6 +238,7 @@ defineExpose({ focus });
       tabindex="0"
       aria-label="Selected step"
       data-testid="graph-detail"
+      @focusin="reveal($event.target as Element)"
     >
       <h3>{{ current.title }}</h3>
       <template v-if="current.live">
@@ -478,7 +488,8 @@ p {
   flex: none;
   max-height: 45%;
   overflow-y: auto;
-  padding-top: 10px;
+  /* Room for the focus outlines, which the scroll box would cut. */
+  padding: 10px 4px 4px;
   border-top: 1px solid var(--border-strong);
   overflow-wrap: anywhere;
   font-size: var(--fs-l);
@@ -497,6 +508,8 @@ p {
   margin: 8px 0;
 }
 .actions button {
+  /* Its focus outline scrolls into view with it. */
+  scroll-margin: 4px;
   padding: 3px 10px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
@@ -526,5 +539,18 @@ h3 {
 }
 .muted {
   color: var(--muted);
+}
+@media (max-height: 700px) {
+  .graph {
+    gap: 4px;
+  }
+  .live .detail {
+    flex-basis: 96px;
+    height: 96px;
+  }
+  .detail {
+    max-height: 30%;
+    padding-top: 4px;
+  }
 }
 </style>

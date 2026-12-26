@@ -86,6 +86,7 @@ export function graphScript(root: string): NonNullable<ScriptOptions['script']> 
 
   return (said, stage) => {
     if (!stage.opts.agent) return undefined;
+    mkdirSync(join(root, 'do'), { recursive: true });
     const brief = stage.transcript[0]?.text ?? '';
     const lead = brief.includes('the orchestrator of job');
     const actor = lead
@@ -94,7 +95,7 @@ export function graphScript(root: string): NonNullable<ScriptOptions['script']> 
         ? 'plan'
         : Object.entries(ACTORS).find(([goal]) => brief.includes(goal))?.[1];
     if (!actor) return undefined;
-    mkdirSync(join(root, 'do'), { recursive: true });
+    appendFileSync(join(root, 'do', 'said.jsonl'), `${JSON.stringify({ actor, said })}\n`);
     const { model, effort } = stage.opts;
     appendFileSync(
       join(root, 'do', 'started.jsonl'),
@@ -102,7 +103,7 @@ export function graphScript(root: string): NonNullable<ScriptOptions['script']> 
     );
     const id = randomUUID();
     const end = stage.reply(id, 'Done.', 40_000, 200_000);
-    // Its first turn has nothing to do, and the approval's reply waits for its first sign of life.
+    // Its first turn has nothing to do: the next ones run its commands.
     if (lead && stage.transcript.length === 1 && !said.startsWith('<rucher-wake')) return end;
     const first = (taken.get(actor) ?? 0) + 1;
     const slots = Array.from({ length: lead ? LEAD_SLOTS : 1 }, (_, at) => first + at);

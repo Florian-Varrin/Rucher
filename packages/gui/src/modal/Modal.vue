@@ -116,9 +116,14 @@ function switchTo(type: ModalView['type']): void {
   if (view.value) props.modal.open({ ...view.value, type });
 }
 
-function openAgent(name: string): void {
-  if (view.value) props.modal.open({ ...view.value, type: 'thread', agent: name });
+function openAgent(name: string, step: string | null): void {
+  const current = view.value;
+  if (!current) return;
+  const back = { agent: current.agent, step };
+  props.modal.open({ type: 'thread', session: current.session, agent: name, back });
 }
+
+const back = computed(() => (view.value?.type === 'thread' ? view.value.back : undefined));
 
 // The arrows scroll a reading by themselves.
 function scrollKey(event: KeyboardEvent): void {
@@ -151,8 +156,10 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function escape(): void {
-  if (!layer.value?.escape?.()) close();
-  else void nextTick(() => layer.value?.focus());
+  if (layer.value?.escape?.()) void nextTick(() => layer.value?.focus());
+  else if (back.value)
+    props.modal.open({ type: 'plan', session: view.value!.session, ...back.value });
+  else close();
 }
 
 const outside = clickOutside(escape);
@@ -179,8 +186,11 @@ const outside = clickOutside(escape);
       </h2>
       <p class="hint">
         {{ head.hint }}
-        <button type="button" data-testid="modal-close" @click="close">
-          {{ head.editing ? (head.unsaved ? 'Close and keep' : 'Close') : 'Esc to close' }}
+        <button type="button" data-testid="modal-close" @click="back ? escape() : close()">
+          <template v-if="back">Esc to the graph</template>
+          <template v-else>{{
+            head.editing ? (head.unsaved ? 'Close and keep' : 'Close') : 'Esc to close'
+          }}</template>
         </button>
       </p>
     </header>
@@ -193,6 +203,7 @@ const outside = clickOutside(escape);
         :session="view.session"
         :agent="view.agent"
         :served="session.served === true"
+        :step="view.step"
         @agent="openAgent"
       />
       <ReportView
@@ -299,5 +310,13 @@ h2 {
 .hint button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+@media (max-height: 700px) {
+  .modal.wide[open] {
+    height: calc(100vh - 16px);
+  }
+  .wide header {
+    padding-block: 8px;
+  }
 }
 </style>

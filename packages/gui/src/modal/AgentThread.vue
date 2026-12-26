@@ -5,6 +5,7 @@ import { isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import ThreadPane from '../chat/ThreadPane.vue';
+import { isMine, itemOf } from '../desk/jobs.ts';
 import type { Desk } from '../desk/store.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { createRead, onChanged } from './read.ts';
@@ -25,8 +26,15 @@ const target = { session: props.session.id, agent: props.name };
 
 const agent = computed(() => props.session.view?.agents.find((item) => item.name === props.name));
 const served = computed(() => props.session.served === true);
-// What an agent that asks nothing still takes.
-const actions = computed(() => props.session.aside?.find((item) => item.agent === props.name));
+// The item the agent waits on, else what one that asks nothing still takes.
+const actions = computed(
+  () =>
+    itemOf(props.session.pending, props.name) ??
+    props.session.aside?.find((item) => item.agent === props.name),
+);
+const leftTo = computed(() =>
+  actions.value && !isMine(actions.value) ? (agent.value?.expected ?? 'job’s owner') : null,
+);
 const thread = computed(() => props.chat.threads[threadKey(target)]);
 const runner = computed(() => runnerOf(state, target.session, target.agent));
 const running = computed(() => targetRuns(state, target.session, target.agent));
@@ -189,7 +197,7 @@ defineExpose({
           data-testid="agent-actions"
           @click="emit('item', actions.id)"
         >
-          Actions
+          Actions<template v-if="leftTo"> · left to the {{ leftTo }}</template>
         </button>
         <button v-if="hasPlan" type="button" data-testid="agent-plan" @click="emit('plan')">
           Plan
@@ -293,5 +301,9 @@ defineExpose({
   background: transparent;
   padding: 0;
   outline: none;
+}
+.view :deep(.thread:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 </style>

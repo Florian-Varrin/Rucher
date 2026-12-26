@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onUpdated, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -198,6 +198,15 @@ function rows(): HTMLElement[] {
   );
 }
 
+// Where a gesture left the focus: that row may leave in its turn.
+let kept: HTMLElement | null = null;
+onUpdated(() => {
+  if (!kept || kept.isConnected) return;
+  const active = document.activeElement;
+  kept = active && active !== document.body ? null : (rows()[0] ?? root.value);
+  kept?.focus();
+});
+
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
 async function keepFocus(gesture: () => unknown): Promise<void> {
   const from = document.activeElement as HTMLElement;
@@ -208,7 +217,8 @@ async function keepFocus(gesture: () => unknown): Promise<void> {
     const active = document.activeElement;
     if (!held || from.isConnected || (active && active !== document.body)) return;
     const left = buttons('.stopped button.row');
-    (left[Math.min(at, left.length - 1)] ?? rows()[0] ?? root.value)?.focus();
+    kept = left[Math.min(at, left.length - 1)] ?? rows()[0] ?? root.value;
+    kept?.focus();
   }
   const done = gesture();
   await restore();

@@ -213,16 +213,24 @@ function measure(): void {
 }
 
 let resized: ResizeObserver | null = null;
+let frame = 0;
 onMounted(() => {
+  // A frame later: measuring resizes what is observed.
   resized = new ResizeObserver(() => {
-    measure();
-    options.value?.reveal();
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      measure();
+      options.value?.reveal();
+    });
   });
   resized.observe(about.value!);
   resized.observe(choices.value!);
 });
 onUpdated(() => void nextTick(measure));
-onBeforeUnmount(() => resized?.disconnect());
+onBeforeUnmount(() => {
+  resized?.disconnect();
+  cancelAnimationFrame(frame);
+});
 
 // Before the field, which would move its cursor with them.
 function page(event: KeyboardEvent): void {
@@ -567,6 +575,10 @@ defineExpose({ focus });
 }
 .dock:focus {
   outline: none;
+}
+.dock:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 header {
   display: flex;

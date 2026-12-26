@@ -210,6 +210,20 @@ test('approving several steps gives the job one orchestrator, a fork of the sess
   expect((await s.pending()).filter((item) => item.agent === s.lead().name)).toEqual([]);
 }, 30_000);
 
+test('approving answers before the orchestrator shows a sign of life', async () => {
+  const s = await boot();
+  await s.approve(TWO, { before: () => (s.host.harness.slowBoot = true) });
+  await expect.poll(() => s.runnersOf(s.lead().name).length, soon).toBe(1);
+}, 30_000);
+
+test('an orchestrator that fails to start after an approval is still said', async () => {
+  const s = await boot();
+  await s.approve(TWO, {
+    before: () => (s.host.harness.startError = new Error('no harness')),
+  });
+  await expect.poll(() => s.lead().stop_cause ?? '', soon).toContain('failed again');
+}, 30_000);
+
 test('a harness that cannot fork starts it cold with a written brief', async () => {
   const s = await boot({ fork: false });
   await s.led();

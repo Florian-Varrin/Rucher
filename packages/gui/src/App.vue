@@ -154,7 +154,7 @@ const unsavedItem = computed(() => {
 });
 watch(
   () => modal.state.saved,
-  (saved) => saved && series.saved(saved.session, saved.agent, saved.version),
+  (saved) => saved && series.saved(saved.session, saved.agent, saved.version, saved.base),
 );
 // What Ctrl+O reads: the open item's detail, else an unsaved plan edit.
 const readable = computed(() => {
