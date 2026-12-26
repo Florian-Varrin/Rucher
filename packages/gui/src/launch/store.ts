@@ -1,6 +1,8 @@
 import { reactive } from 'vue';
 import type { Client, LaunchProposalView, MethodParams, MethodResult } from '@rucher/protocol';
 import {
+  briefRows,
+  changedFields,
   createParams,
   emptyForm,
   formFromProposal,
@@ -24,6 +26,8 @@ export interface LauncherState {
   proposal: number | null;
   // Why that proposal waits for the supervisor, when the server said.
   proposalProblem: string | null;
+  // Its why, done and budget, shown and not edited.
+  brief: ReturnType<typeof briefRows>;
   kinds: KindRow[];
   workflows: WorkflowRow[];
   form: LaunchForm;
@@ -88,6 +92,7 @@ export function createLauncher(): Launcher {
     step: 'request',
     proposal: null,
     proposalProblem: null,
+    brief: [],
     kinds: [],
     workflows: [],
     form: emptyForm(),
@@ -108,7 +113,14 @@ export function createLauncher(): Launcher {
   const unsent = new Map<string, string>();
   // The texts changed on a prepared proposal, until it is launched or dismissed.
   const edits = new Map<string, Partial<Pick<LaunchForm, 'task' | 'mission'>>>();
-  let prepared: { key: string; task: string; mission: string } | null = null;
+  let prepared: {
+    key: string;
+    workspace: string | null;
+    task: string;
+    mission: string;
+    given: LaunchForm;
+    version: string | undefined;
+  } | null = null;
   // An answer may come after its window was closed, even after another one opened.
   let opening = 0;
   // The open window began on its instruction: a proposal from elsewhere holds someone else's text.
@@ -182,6 +194,7 @@ export function createLauncher(): Launcher {
       group: 'Agents',
       proposal: null,
       proposalProblem: null,
+      brief: [],
       nameEdited: false,
       labelEdited: false,
       missionEdited: false,
@@ -223,6 +236,63 @@ export function createLauncher(): Launcher {
     timer = setTimeout(() => void suggest(), SUGGEST_DELAY_MS);
   }
 
+  async function openProposal(
+    session: string,
+    workspace: string | null,
+    proposal: LaunchProposalView,
+  ): Promise<void> {
+    begin(session, formFromProposal(proposal));
+    const { task, mission } = state.form;
+    const given = formFromProposal(proposal);
+    const { version } = proposal;
+    prepared = { key: `${session}/${proposal.id}`, workspace, task, mission, given, version };
+    const edited = edits.get(prepared.key);
+    Object.assign(state.form, edited);
+    state.step = 'proposal';
+    state.proposal = proposal.id;
+    state.proposalProblem = proposal.problem;
+    state.brief = briefRows(proposal);
+    state.nameEdited = true;
+    state.labelEdited = state.form.label !== '';
+    state.missionEdited = edited?.mission !== undefined || state.form.mission !== '';
+    await load(workspace);
+    await suggest();
+  }
+
+  // Shows the proposal as it now is, under what the human had changed, and waits for a new launch.
+  async function showNewVersion(why: string): Promise<void> {
+    const { session, proposal: id, editing } = state;
+    if (!client || !session || !prepared) return;
+    const { given, workspace } = prepared;
+    const changes = changedFields(given, state.form);
+    if (!state.missionEdited) delete changes.mission;
+    const sending = opening;
+    const snapshot = await client.request('state.snapshot', {});
+    const current = snapshot.workspaces
+      .flatMap((one) => one.sessions)
+      .find((view) => view.id === session)
+      ?.proposals.find((one) => one.id === id);
+    if (sending !== opening) return;
+    if (!current) {
+      state.error = why;
+      return;
+    }
+    const shown = openProposal(session, workspace, current);
+    const reopened = opening;
+    // Nothing launches before the new version can be read.
+    state.busy = true;
+    await shown;
+    if (reopened !== opening) return;
+    Object.assign(state.form, changes);
+    state.editing = editing;
+    if (changes.label !== undefined) state.labelEdited = changes.label.trim() !== '';
+    if (changes.mission !== undefined) state.missionEdited = true;
+    await suggest();
+    if (reopened !== opening) return;
+    state.error = why;
+    state.busy = false;
+  }
+
   return {
     state,
     attach(connected) {
@@ -241,21 +311,7 @@ export function createLauncher(): Launcher {
       if (state.form.pick) state.group = groupOf(state.form.pick, state.kinds, state.workflows);
       if (state.step === 'proposal') await suggest();
     },
-    async openProposal(session, workspace, proposal) {
-      begin(session, formFromProposal(proposal));
-      const { task, mission } = state.form;
-      prepared = { key: `${session}/${proposal.id}`, task, mission };
-      const edited = edits.get(prepared.key);
-      Object.assign(state.form, edited);
-      state.step = 'proposal';
-      state.proposal = proposal.id;
-      state.proposalProblem = proposal.problem;
-      state.nameEdited = true;
-      state.labelEdited = state.form.label !== '';
-      state.missionEdited = edited?.mission !== undefined || state.form.mission !== '';
-      await load(workspace);
-      await suggest();
-    },
+    openProposal,
     async direct() {
       if (!state.form.pick || !state.form.task.trim()) return;
       state.step = 'proposal';
@@ -268,6 +324,7 @@ export function createLauncher(): Launcher {
       state.step = 'request';
       state.proposal = null;
       state.proposalProblem = null;
+      state.brief = [];
       state.editing = false;
       state.missionEdited = false;
       state.form.mission = '';
@@ -341,14 +398,18 @@ export function createLauncher(): Launcher {
       try {
         const result = await client.request(
           'agent.create',
-          createParams(session, state.form, suggestion, state.proposal),
+          createParams(session, state.form, suggestion, state.proposal, prepared ?? undefined),
         );
         if (sent !== null) forget(session, sent);
         if (proposal !== null) edits.delete(`${session}/${proposal}`);
         if (sending === opening) state.session = null;
         return result;
       } catch (error) {
-        if (sending === opening) state.error = (error as Error).message;
+        if (sending !== opening) return null;
+        const { message, data } = error as Error & { data?: { code?: unknown } };
+        if (data?.code === 'LAUNCH_PROPOSAL_CHANGED') {
+          await showNewVersion(message);
+        } else state.error = message;
         return null;
       } finally {
         if (sending === opening) state.busy = false;

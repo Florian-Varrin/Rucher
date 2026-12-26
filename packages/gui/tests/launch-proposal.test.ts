@@ -103,8 +103,30 @@ test('asking the main shows a ready proposal that launches with its id', async (
     await renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher })),
   ).toContain('No repo chosen');
 
+  const render = () =>
+    renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
+  expect(await render()).toContain('aria-label="What the agent is held to"');
+  expect(launcher.state.brief).toEqual([
+    { label: 'Why', text: proposal!.fields!.why },
+    { label: 'Done when', text: proposal!.fields!.done },
+    { label: 'Budget', text: '600k tokens · 2 h' },
+  ]);
+  const bare = { ...proposal!.fields!, why: undefined, done: '  ', budget: undefined };
+  await launcher.openProposal(SESSION, 'shop', {
+    ...proposal!,
+    fields: bare,
+    budgetText: undefined,
+  });
+  expect(await render()).not.toContain('data-testid="launch-brief"');
+  await launcher.openProposal(SESSION, 'shop', proposal!);
+  launcher.setMission('Only the cart TTLs.');
+
   const result = await launcher.launch();
   expect(request).toHaveBeenCalledWith('agent.create', expect.objectContaining({ proposal: id }));
+  const [, sent] = request.mock.calls.find((call) => call[0] === 'agent.create')!;
+  expect(sent).not.toHaveProperty('why');
+  expect(sent).not.toHaveProperty('done');
+  expect(sent).not.toHaveProperty('budget');
   expect(result?.agent.kind).toBe('research');
   expect(await proposals()).toEqual([]);
 });

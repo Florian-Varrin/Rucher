@@ -40,6 +40,7 @@ const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
 const list = ref<HTMLElement | null>(null);
+const errorLine = ref<HTMLElement | null>(null);
 const outside = clickOutside(() => dialog.value?.close());
 
 const suggestion = computed(() => state.suggestion);
@@ -116,6 +117,12 @@ watch(
   },
 );
 watch(() => state.step, focusStep);
+// A long form would else leave the reason a launch failed out of view.
+watch(
+  () => state.error,
+  () => errorLine.value?.scrollIntoView({ block: 'nearest' }),
+  { flush: 'post' },
+);
 watch(
   () => state.suggestion,
   () => {
@@ -391,6 +398,17 @@ function key(event: KeyboardEvent): void {
         <pre v-if="cold && !state.editing" class="mission-view" data-testid="launch-mission-view">{{
           form.mission
         }}</pre>
+        <dl
+          v-if="state.brief.length > 0"
+          class="brief"
+          aria-label="What the agent is held to"
+          data-testid="launch-brief"
+        >
+          <template v-for="row in state.brief" :key="row.label">
+            <dt>{{ row.label }}</dt>
+            <dd>{{ row.text }}</dd>
+          </template>
+        </dl>
 
         <button
           type="button"
@@ -531,7 +549,7 @@ function key(event: KeyboardEvent): void {
         </div>
       </fieldset>
 
-      <p v-if="state.error" class="error" role="alert" data-testid="launch-error">
+      <p v-if="state.error" ref="errorLine" class="error" role="alert" data-testid="launch-error">
         {{ state.error }}
       </p>
       <p
@@ -679,6 +697,20 @@ h2 {
   border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
   padding: 0.4rem 0.6rem;
+}
+.brief {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 0.3rem 0.6rem;
+  margin: 0;
+}
+.brief dt {
+  color: var(--muted-2, #9c9c96);
+}
+.brief dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .fold {
   align-self: flex-start;

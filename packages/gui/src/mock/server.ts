@@ -1043,8 +1043,12 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
             mode: prepared.mode,
             ...(request.target ? { target: request.target } : {}),
             ...(prepared.mission ? { mission: prepared.mission } : {}),
+            why: 'The supervisor decides from the findings whether the change is worth making.',
+            done: 'A report names each place to change, with the file and the reason.',
+            budget: { tokens: 600_000, timeout: 7200 },
             ...(request.attachments ? { attachments: request.attachments } : {}),
           };
+          proposal.budgetText = '600k tokens · 2 h';
           view.activity = 'waiting';
           const listed = sessions.find((session) => session.id === view.id);
           if (listed) listed.activity = 'waiting';

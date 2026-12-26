@@ -169,6 +169,10 @@ export const LaunchProposalViewSchema = z.object({
   // The request's instruction as one line, for a client to list it.
   label: z.string(),
   fields: LaunchProposalFieldsSchema.nullable(),
+  // The budget in words, when the fields give one.
+  budgetText: z.string().optional(),
+  // Differs once the fields do; a launch may send it back.
+  version: z.string().optional(),
   // Why the server did not launch it itself; for the supervisor to read, never part of the task.
   problem: z.string().nullable(),
   createdAt: z.string(),

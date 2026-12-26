@@ -275,6 +275,17 @@ const launchFields = {
   ...launchBriefShape,
 };
 
+// The proposal's fields a launch can take none of, which leaving them out would not say.
+export const CLEARABLE_LAUNCH_FIELDS = [
+  'target',
+  'then',
+  'harness',
+  'model',
+  'effort',
+  'mission',
+  'attachments',
+] as const;
+
 export const AgentCreateParamsSchema = z.object({
   session,
   name: z.string().min(1).optional(),
@@ -297,6 +308,10 @@ export const AgentCreateParamsSchema = z.object({
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
+  // The proposal's `version` as read; the launch is refused when it has changed since.
+  proposalVersion: z.string().optional(),
+  // Not taken from the proposal; one also given here wins.
+  cleared: z.array(z.enum(CLEARABLE_LAUNCH_FIELDS)).optional(),
   ...launchFields,
 });
 export const AgentCreateResultSchema = z.object({

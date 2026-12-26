@@ -1214,6 +1214,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         deliver: params.deliver,
         repo: params.repo,
         proposal: params.proposal,
+        cleared: params.cleared,
+        proposalVersion: params.proposalVersion,
       });
       tellMain(connection, carnet, session.id, [
         launchedContext(result.agent, result.cold, result.preset?.name),

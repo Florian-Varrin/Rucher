@@ -12,6 +12,7 @@ import {
   type PresetSnapshot,
   type RunSources,
   RucherError,
+  type MethodParams,
 } from '@rucher/protocol';
 import type { KindDefinition } from '@rucher/protocol';
 import { type Attachment, type AttachmentInput, type ProviderData, kindWord } from '@rucher/carnet';
@@ -53,6 +54,7 @@ import {
   reportsDirectory,
 } from '@rucher/system';
 import { withMission } from '../brief.ts';
+import { proposalVersion } from '../proposal-version.ts';
 import { keptReportPath } from '../report.ts';
 import { freeSandbox } from '../sandbox.ts';
 import { type WorkflowRun } from '@rucher/carnet';
@@ -117,6 +119,9 @@ export interface CreateAgentInput {
   origin?: AgentOrigin | undefined;
   // The ready launch proposal this launch carries out.
   proposal?: number | undefined;
+  proposalVersion?: string | undefined;
+  // Not taken from the proposal.
+  cleared?: MethodParams<'agent.create'>['cleared'];
 }
 
 export interface CreateResult {
@@ -194,8 +199,16 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
 
 function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
   if (input.proposal === undefined) return input;
-  const stored = carnet.launchProposals.requireReady(session, input.proposal).fields;
-  if (!stored) return input;
+  const kept = carnet.launchProposals.requireReady(session, input.proposal).fields;
+  if (!kept) return input;
+  if (input.proposalVersion !== undefined && input.proposalVersion !== proposalVersion(kept)) {
+    throw new RucherError(
+      'LAUNCH_PROPOSAL_CHANGED',
+      `The session changed launch proposal ${input.proposal} since it was read: check it, then launch again`,
+    );
+  }
+  const stored = { ...kept };
+  for (const field of input.cleared ?? []) delete stored[field];
   requireUntakenFindings(carnet, session, input.proposal, stored);
   const mode = input.cold || input.fork ? undefined : stored.mode;
   return {

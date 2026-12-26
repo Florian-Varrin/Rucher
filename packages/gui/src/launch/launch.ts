@@ -2,6 +2,7 @@ import {
   type AgentMode,
   type AttachmentInput,
   type ChainStep,
+  CLEARABLE_LAUNCH_FIELDS,
   type DeliverInput,
   type Effort,
   EFFORTS,
@@ -88,6 +89,15 @@ export function suggestParams(
   };
 }
 
+function filled(value: LaunchForm[keyof LaunchForm]): boolean {
+  return Array.isArray(value) ? value.length > 0 : !!value;
+}
+
+// What the proposal gave and the human took out.
+function clearedFields(given: LaunchForm, form: LaunchForm) {
+  return CLEARABLE_LAUNCH_FIELDS.filter((key) => filled(given[key]) && !filled(form[key]));
+}
+
 // The mode is the suggestion's, so the agent starts as the proposal shows it; a preset's is left to
 // the server, which would otherwise take it as chosen at launch.
 export function createParams(
@@ -95,7 +105,15 @@ export function createParams(
   form: LaunchForm,
   suggestion: Suggestion,
   proposal?: number | null,
+  // The form as the proposal filled it, and the version of what it showed.
+  opened?: { given: LaunchForm; version?: string | undefined },
 ): MethodParams<'agent.create'> {
+  const cleared = proposal && opened ? clearedFields(opened.given, form) : [];
+  // A fork would else take the proposal's own words over the edited ones.
+  const mission =
+    suggestion.mode === 'cold' || (proposal && form.mission.trim())
+      ? { mission: form.mission.trim() }
+      : {};
   return {
     session,
     name: form.name.trim(),
@@ -110,10 +128,12 @@ export function createParams(
     ...(form.model.trim() ? { model: form.model.trim() } : {}),
     ...(form.effort ? { effort: form.effort } : {}),
     ...(form.repo ? { repo: form.repo } : {}),
-    ...(suggestion.mode === 'cold' ? { mission: form.mission.trim() } : {}),
+    ...mission,
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
     ...(form.deliver ? { deliver: form.deliver } : {}),
     ...(proposal ? { proposal } : {}),
+    ...(proposal && opened?.version ? { proposalVersion: opened.version } : {}),
+    ...(cleared.length > 0 ? { cleared } : {}),
   };
 }
 
@@ -270,6 +290,28 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
     deliver: fields?.deliver ?? null,
     then: fields?.then ?? null,
   };
+}
+
+// What the agent is held to beside its task, as far as the proposal gives it.
+export function briefRows(proposal: LaunchProposalView): { label: string; text: string }[] {
+  return [
+    { label: 'Why', text: proposal.fields?.why },
+    { label: 'Done when', text: proposal.fields?.done },
+    { label: 'Budget', text: proposal.budgetText },
+  ].flatMap(({ label, text }) => (text?.trim() ? [{ label, text: text.trim() }] : []));
+}
+
+// The fields the human changed since the proposal filled the form, to carry over a newer one.
+export function changedFields(given: LaunchForm, form: LaunchForm): Partial<LaunchForm> {
+  const keys = ['target', 'then', 'mode', 'harness', 'model', 'effort', 'repo', 'attachments'];
+  const texts = ['task', 'label', 'name', 'mission'];
+  return Object.fromEntries(
+    ([...keys, ...texts] as (keyof LaunchForm)[])
+      .filter((key) => JSON.stringify(form[key]) !== JSON.stringify(given[key]))
+      // The suggestion empties a repo the launch cannot use; the human only picks one.
+      .filter((key) => key !== 'repo' || form.repo !== null)
+      .map((key) => [key, form[key]]),
+  );
 }
 
 export function requestedProposals(

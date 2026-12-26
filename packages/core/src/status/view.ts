@@ -21,12 +21,15 @@ import {
   compactionsText,
   contextHint,
   doneBlockedText,
+  formatDuration,
+  formatTokens,
   type DoneBlockers,
   runLongTag,
   runTag,
   sessionTitle,
   taskLabel,
 } from '@rucher/render';
+import { proposalVersion } from '../proposal-version.ts';
 
 export interface ViewCapabilities {
   // The harness can compact a conversation.
@@ -46,7 +49,11 @@ export type EnrichedAgentView = AgentView & {
   forceStart?: { question: string };
 };
 
-export type EnrichedProposalView = LaunchProposalView & { label: string };
+export type EnrichedProposalView = LaunchProposalView & {
+  label: string;
+  budgetText?: string;
+  version?: string;
+};
 
 export type EnrichedSessionView = Omit<
   SessionView,
@@ -171,7 +178,19 @@ export function attachableOf(reported: readonly { name: string; plan: boolean }[
 }
 
 export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalView {
-  return { ...proposal, label: taskLabel(proposal.request.instruction) };
+  const { tokens, timeout } = proposal.fields?.budget ?? {};
+  const budget = [
+    tokens !== undefined && `${formatTokens(tokens)} tokens`,
+    timeout !== undefined && formatDuration(timeout),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    ...proposal,
+    label: taskLabel(proposal.request.instruction),
+    ...(budget ? { budgetText: budget } : {}),
+    ...(proposal.fields ? { version: proposalVersion(proposal.fields) } : {}),
+  };
 }
 
 // The context each agent holds, known only to the process that runs it.
