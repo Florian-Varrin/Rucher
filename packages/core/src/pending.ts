@@ -536,11 +536,13 @@ function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
   return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
 }
 
-// Its apply goes by itself, with nothing to wait behind.
-function underWay({ carnet, session }: Scope, agent: Agent): boolean {
+// Its apply goes by itself, as does the one it may wait behind.
+function underWay({ carnet, session }: Pick<Scope, 'carnet' | 'session'>, agent: Agent): boolean {
   if (agent.status !== 'apply' || !runsAgents(carnet, session)) return false;
   const entry = waitingApply(carnet, agent.id);
-  return (entry?.state === 'queued' || entry?.state === 'applying') && !entry.waitsFor;
+  if (entry?.state !== 'queued' && entry?.state !== 'applying') return false;
+  const ahead = entry.waitsFor && carnet.agents.get(session, entry.waitsFor);
+  return !entry.waitsFor || (!!ahead && underWay({ carnet, session }, ahead));
 }
 
 // Sent back and handed in since: nothing but the server has to move it.

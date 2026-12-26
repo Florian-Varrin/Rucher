@@ -215,7 +215,7 @@ class ScriptedRunner implements Runner {
     if (input.id) this.output.push({ type: 'delivered', id: input.id });
   }
 
-  private turnEnds(reason: 'done' | 'interrupted'): void {
+  private turnEnds(reason: 'done' | 'interrupted' | 'failed'): void {
     this.output.push({ type: 'turn-end', reason });
     this.busy = false;
     const next = this.waiting.shift();
@@ -561,11 +561,16 @@ class ScriptedRunner implements Runner {
     ];
   }
 
+  private tell(event: RunnerEvent): void {
+    if (event.type === 'turn-end') this.turnEnds(event.reason);
+    else this.output.push(event);
+  }
+
   private play(steps: Step[]): void {
     const [step, ...rest] = steps;
     if (!step) return;
     const next = () => {
-      const running = 'event' in step ? this.output.push(step.event) : step.run();
+      const running = 'event' in step ? this.tell(step.event) : step.run();
       if (running instanceof Promise) void running.then(() => this.play(rest));
       else this.play(rest);
     };

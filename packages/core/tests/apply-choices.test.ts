@@ -620,12 +620,15 @@ test('a resolving agent left open by a stopped server is closed', async () => {
 
 test('an apply on its way waits on nobody', async () => {
   const f = fixture();
-  put(f.agent('one'), 'new-one', '1\n');
-  handsIn(f, 'one');
-  const listed = () => waiting(f).some((item) => item.agent === 'one');
-  expect(listed()).toBe(true);
-  await f.queue('one');
-  expect(listed()).toBe(false);
+  for (const name of ['one', 'two']) {
+    put(f.agent(name), `new-${name}`, '1\n');
+    handsIn(f, name);
+  }
+  const listed = () => waiting(f).map((item) => item.agent);
+  expect(listed()).toEqual(['one', 'two']);
+  const [, second] = await f.queue('one', 'two');
+  expect(entry(f, second!.id).waitsFor).toBe('one');
+  expect(listed()).toEqual([]);
 });
 
 test('an apply queued behind a blocked one says which holds it', async () => {
