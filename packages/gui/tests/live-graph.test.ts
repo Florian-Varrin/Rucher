@@ -56,6 +56,26 @@ describe('a step of a running job', () => {
     expect(node).toMatchObject({ state: 'held by the machine', tone: 'held' });
   });
 
+  test('a reason is read once and ends its own sentence in the name', () => {
+    const name = (why: string) =>
+      graphOf([view('a', { text: 'waits for b', tone: 'next', why }, { reads: 'the job' })])
+        .nodes[0]!.label;
+    expect(name('Waits for b.')).not.toContain('Waits for b');
+    const twice = view('b', { text: 'held', tone: 'held', why: 'No room.' }, {});
+    twice.change = 'changed in version 2';
+    expect(graphOf([twice]).nodes[0]!.label).toContain('No room. changed in version 2');
+  });
+
+  test('a single step and loop are counted as such', async () => {
+    const html = await renderToString(
+      createSSRApp(PlanGraph, {
+        steps: [view('a', { text: 'ready', tone: 'next' })],
+        selected: null,
+      }),
+    );
+    expect(html).toContain('Job graph, 1 step, 0 loops');
+  });
+
   test('a tone the client does not know shows as not started', () => {
     expect(graphOf([view('a', { text: 'new', tone: 'later' })]).nodes[0]!.tone).toBe('unstarted');
   });

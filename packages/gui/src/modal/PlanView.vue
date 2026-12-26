@@ -345,6 +345,8 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
   flex: none;
   max-height: 40%;
   overflow-y: auto;
+  /* Room for the focus outline, which the scroll box would cut. */
+  padding: 4px;
 }
 .switch {
   flex: none;

@@ -46,6 +46,8 @@ export interface ScriptOptions {
   stepMs?: number;
   // The turn to play for a text, instead of the default ones.
   script?: (said: string, stage: Stage) => Step[] | undefined;
+  // The models it lists, the first the default.
+  models?: string[];
 }
 
 export type Step =
@@ -658,7 +660,10 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       effort: () => [],
     },
     clearCommands: ['clear'],
-    models: () => Promise.resolve([{ id: 'scripted', default: true }]),
+    models: () =>
+      Promise.resolve(
+        (options.models ?? ['scripted']).map((id, at) => ({ id, default: at === 0 })),
+      ),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
     ...(options.script ? { fork: (_parent: string, opts: StartOpts) => make(opts) } : {}),

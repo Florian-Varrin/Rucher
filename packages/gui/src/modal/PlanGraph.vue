@@ -9,6 +9,7 @@ import {
   LOOP_LABEL,
   neighbour,
   type Node,
+  plural,
   problemText,
 } from './graph.ts';
 import type { RunField, StepFields } from './plan.ts';
@@ -144,7 +145,7 @@ defineExpose({ focus });
         ref="root"
         class="canvas"
         role="group"
-        :aria-label="`${live ? 'Job' : 'Plan'} graph, ${graph.nodes.length} steps, ${graph.loops.length} loops`"
+        :aria-label="`${live ? 'Job' : 'Plan'} graph, ${plural(graph.nodes.length, 'step')}, ${plural(graph.loops.length, 'loop')}`"
         :style="{ width: `${graph.width}px`, height: `${graph.height}px` }"
         data-testid="plan-graph"
         @keydown="keydown"

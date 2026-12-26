@@ -83,7 +83,7 @@ export interface Graph {
   height: number;
 }
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const problemText = ({ field, message, line, fix }: StepProblem): string =>
   [`${field}: ${message}`, line === undefined ? '' : `line ${line}`, fix ?? '']
@@ -215,7 +215,8 @@ export function graphOf(
       view.runTag?.replaceAll('·', ' '),
       view.level ? `load ${view.level}` : '',
       state.replace('✓ ', ''),
-      live?.why ?? '',
+      // A reason that only says the state again is read once.
+      live?.why && live.why.toLowerCase() !== `${state.toLowerCase()}.` ? live.why : '',
       view.change ?? '',
       follows.length > 0 ? `follows ${follows.map((id) => titles.get(id)).join(' and ')}` : '',
       back ? `loops back to ${back}, ${loopText(view)}` : '',
@@ -223,7 +224,8 @@ export function graphOf(
       ...noted.map((one) => `warning: ${problemText(one)}`),
     ]
       .filter(Boolean)
-      .join(', ');
+      .join(', ')
+      .replaceAll('., ', '. ');
     return {
       id: step.id,
       column,
