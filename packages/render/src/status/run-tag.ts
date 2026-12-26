@@ -40,6 +40,11 @@ export function runLongTag(run: RunParts): string | null {
   return parts.length > 0 ? parts.join('·') : null;
 }
 
+/** The long tag of a run nobody has started yet, which says so when nothing names its model. */
+export function plannedRunTag(run: RunParts): string {
+  return runLongTag({ ...run, model: run.model || 'default model' })!;
+}
+
 /** `harness·context·model·effort`, without the parts nobody knows; null when none is known. */
 export function runTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_SHORT[run.harness as HarnessId] ?? run.harness);

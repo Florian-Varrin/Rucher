@@ -23,7 +23,10 @@ export type { RunStep } from '@rucher/render';
 
 export const DEFAULT_REVIEW_ROUNDS = 3;
 
-export function loopRounds(carnet: Carnet, step: WorkflowStep): number {
+export function loopRounds(
+  carnet: Carnet,
+  step: { loop?: { rounds?: number | undefined } | undefined },
+): number {
   if (step.loop?.rounds !== undefined) return step.loop.rounds;
   const value = lenientSetting(
     rucherPaths(carnet.env).config,

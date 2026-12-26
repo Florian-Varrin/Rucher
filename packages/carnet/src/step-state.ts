@@ -121,6 +121,81 @@ function places(steps: ReadonlyMap<string, Step>) {
   return { wave, column };
 }
 
+// Where the arrows into each step come from: a step waited for hands over through those that read it.
+function arrows(
+  steps: ReadonlyMap<string, Step>,
+  column: (id: string) => number,
+): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const of = (step: Step): string[] => {
+    const known = found.get(step.id);
+    if (known) return known;
+    found.set(step.id, []);
+    const earlier = (id: string) => steps.has(id) && column(id) < column(step.id);
+    let from: string[];
+    if (step.target === 'job') {
+      const read = jobSteps(steps, step.id);
+      const passed = new Set(read.flatMap((id) => of(steps.get(id)!)));
+      from = read.filter((id) => !passed.has(id));
+    } else {
+      from = waited(step).flatMap((dep) => {
+        const readers = [...steps.values()]
+          .filter((other) => other.id !== step.id && reads(other).includes(dep))
+          .map((other) => other.id)
+          .filter(earlier);
+        return readers.length > 0 ? readers : [dep];
+      });
+      from.push(...reads(step));
+    }
+    from = [...new Set(from)].filter(earlier);
+    found.set(step.id, from);
+    return from;
+  };
+  for (const step of steps.values()) of(step);
+  return found;
+}
+
+// Each step level with what it follows, parallel ones below each other, and none on the line of an
+// arrow that crosses its column.
+function rows(
+  ids: readonly string[],
+  column: (id: string) => number,
+  after: ReadonlyMap<string, readonly string[]>,
+): Map<string, number> {
+  const row = new Map<string, number>();
+  const mean = (list: readonly string[]) =>
+    list.reduce((sum, id) => sum + row.get(id)!, 0) / list.length;
+  for (const at of [...new Set(ids.map(column))].sort((a, b) => a - b)) {
+    const crossing = ids
+      .filter((id) => column(id) > at)
+      .flatMap((id) => after.get(id)!)
+      .filter((id) => column(id) < at)
+      .map((id) => row.get(id)!);
+    const wanted = ids
+      .filter((id) => column(id) === at)
+      .map((id) => {
+        const from = after.get(id)!;
+        const near = from.filter((other) => column(other) === at - 1);
+        const list = near.length > 0 ? near : from;
+        // Halves only: a finer step would not keep two arrows apart.
+        return { id, row: list.length > 0 ? Math.round(mean(list) * 2) / 2 : 0 };
+      })
+      .sort((a, b) => a.row - b.row);
+    let next = 0;
+    for (const one of wanted) {
+      let place = Math.max(one.row, next);
+      let taken = crossing.find((other) => Math.abs(other - place) < 1);
+      while (taken !== undefined) {
+        place = taken + 1;
+        taken = crossing.find((other) => Math.abs(other - place) < 1);
+      }
+      row.set(one.id, place);
+      next = place + 1;
+    }
+  }
+  return row;
+}
+
 /** Where each step stands, from what the job keeps of it and the agent that does it. */
 export function stepViews(runs: readonly StepRun[]): JobStepView[] {
   const byId = new Map(runs.map((run) => [run.step.id, run]));
@@ -163,6 +238,12 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
   };
 
   const { wave, column } = places(steps);
+  const after = arrows(steps, column);
+  const row = rows(
+    runs.map((run) => run.step.id),
+    column,
+    after,
+  );
   return runs.map((run) => {
     const { step, agent } = run;
     const base = state(step.id);
@@ -178,6 +259,8 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
       step,
       wave: wave(step.id),
       column: column(step.id),
+      row: row.get(step.id)!,
+      after: after.get(step.id)!,
       state: current,
       waitsOn: current === 'waiting' ? waitsOn(step) : held,
       move,

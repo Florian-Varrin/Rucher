@@ -36,6 +36,8 @@ interface Head {
   unsaved?: boolean;
   vim?: string | undefined;
   hint?: string;
+  // Almost as large as the app.
+  wide?: boolean;
 }
 
 interface Layer {
@@ -149,7 +151,7 @@ const outside = clickOutside(escape);
     v-if="view"
     ref="dialog"
     class="modal"
-    :class="[view.type, { editing: head.editing }]"
+    :class="[view.type, { editing: head.editing, wide: head.wide }]"
     :aria-label="title"
     data-testid="modal"
     @keydown="keydown"
@@ -222,6 +224,12 @@ const outside = clickOutside(escape);
   overflow: hidden;
   border-radius: 16px;
   font-size: 17px;
+}
+.modal.wide[open] {
+  width: calc(100vw - 56px);
+  max-width: none;
+  height: calc(100vh - 48px);
+  max-height: none;
 }
 .modal::backdrop {
   background: rgb(8 9 11 / 0.62);

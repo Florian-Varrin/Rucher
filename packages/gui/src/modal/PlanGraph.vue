@@ -1,0 +1,358 @@
+<script setup lang="ts">
+import { computed, nextTick, onUpdated, ref, watch } from 'vue';
+import type { JobStepView, StepProblem, UndrawnStep } from '@rucher/protocol';
+import { direction } from '../shell/commands.ts';
+import {
+  CARD,
+  firstNode,
+  graphOf,
+  LOOP_LABEL,
+  neighbour,
+  type Node,
+  problemText,
+} from './graph.ts';
+
+const props = defineProps<{
+  steps: readonly JobStepView[];
+  problems?: readonly StepProblem[] | undefined;
+  warnings?: readonly StepProblem[] | undefined;
+  undrawn?: readonly UndrawnStep[] | undefined;
+  selected: string | null;
+}>();
+const emit = defineEmits<{ select: [id: string] }>();
+
+const graph = computed(() => graphOf(props.steps, props.problems, props.warnings, props.undrawn));
+const current = computed(
+  () =>
+    graph.value.nodes.find((node) => node.id === props.selected) ?? firstNode(graph.value.nodes),
+);
+const root = ref<HTMLElement | null>(null);
+
+function card(id: string): HTMLElement | null {
+  return root.value?.querySelector(`[data-step="${id}"]`) ?? null;
+}
+
+// A focus alone does not scroll to a card already partly in view.
+function reach(id: string): void {
+  const element = card(id);
+  element?.focus();
+  element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function focus(): void {
+  if (current.value) reach(current.value.id);
+}
+
+function select(node: Node): void {
+  emit('select', node.id);
+}
+
+// A click does not focus a button in every engine.
+function pick(node: Node): void {
+  select(node);
+  reach(node.id);
+}
+
+function keydown(event: KeyboardEvent): void {
+  const way = direction(event);
+  if (!way || !current.value) return;
+  event.preventDefault();
+  const next = neighbour(graph.value.nodes, current.value, way);
+  if (!next) return;
+  select(next);
+  reach(next.id);
+}
+
+// A card that moves or goes in an update drops the focus.
+let held = false;
+watch(
+  () => props.steps,
+  () => (held = root.value?.contains(document.activeElement) === true),
+);
+onUpdated(() => {
+  if (!held) return;
+  held = false;
+  void nextTick(focus);
+});
+
+defineExpose({ focus });
+</script>
+
+<template>
+  <div class="graph">
+    <div class="scroll">
+      <div
+        ref="root"
+        class="canvas"
+        role="group"
+        :aria-label="`Plan graph, ${graph.nodes.length} steps, ${graph.loops.length} loops`"
+        :style="{ width: `${graph.width}px`, height: `${graph.height}px` }"
+        data-testid="plan-graph"
+        @keydown="keydown"
+      >
+        <svg aria-hidden="true" :width="graph.width" :height="graph.height">
+          <g v-for="edge in graph.edges" :key="edge.id" :class="{ lit: edge.lit }">
+            <path :d="edge.line" data-testid="graph-edge" />
+            <path :d="edge.head" class="head" />
+          </g>
+          <g
+            v-for="loop in graph.loops"
+            :key="loop.id"
+            class="back"
+            :class="{ lit: loop.lit, active: loop.active }"
+          >
+            <path :d="loop.line" data-testid="graph-loop" />
+            <path :d="loop.head" class="head" />
+          </g>
+        </svg>
+        <p
+          v-for="loop in graph.loops"
+          :key="loop.id"
+          aria-hidden="true"
+          class="rounds"
+          :class="{ active: loop.active }"
+          :style="{ left: `${loop.x}px`, top: `${loop.y}px`, width: `${LOOP_LABEL}px` }"
+        >
+          <span>{{ loop.text }}</span>
+        </p>
+        <button
+          v-for="node in graph.nodes"
+          :key="node.id"
+          type="button"
+          class="step"
+          :class="[
+            node.tone,
+            {
+              current: node.id === current?.id,
+              wrong: node.errors.length > 0,
+              noted: node.warnings.length > 0,
+            },
+          ]"
+          :style="{
+            left: `${node.x}px`,
+            top: `${node.y}px`,
+            width: `${CARD.width}px`,
+            height: `${CARD.height}px`,
+          }"
+          :tabindex="node.id === current?.id ? 0 : -1"
+          :aria-label="node.label"
+          :aria-current="node.id === current?.id ? 'step' : undefined"
+          :data-step="node.id"
+          @focus="select(node)"
+          @click="pick(node)"
+        >
+          <span class="line">
+            <span class="kind">[{{ node.kind }}]</span>
+            <span class="state">{{ node.state }}</span>
+          </span>
+          <span class="title" :title="node.title">{{ node.title }}</span>
+          <span class="run" :title="node.runTag ?? undefined">{{ node.runTag }}</span>
+          <span class="line">
+            <span v-if="node.level">load {{ node.level }}</span>
+            <span v-if="node.marks" class="marks" data-testid="graph-marks"
+              >⚠ {{ node.marks }}</span
+            >
+          </span>
+        </button>
+      </div>
+    </div>
+    <section
+      v-if="current"
+      class="detail"
+      tabindex="0"
+      aria-label="Selected step"
+      data-testid="graph-detail"
+    >
+      <h3>{{ current.title }}</h3>
+      <p>{{ current.goal }}</p>
+      <p v-if="current.runTag" class="muted">{{ current.runTag }}</p>
+      <p v-if="current.follows.length > 0" class="muted">
+        Follows {{ current.follows.join(', ') }}
+      </p>
+      <p v-for="(one, index) in current.errors" :key="`e${index}`" class="error">
+        Error · {{ problemText(one) }}
+      </p>
+      <p v-for="(one, index) in current.warnings" :key="`w${index}`" class="warning">
+        Warning · {{ problemText(one) }}
+      </p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.graph {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+}
+.canvas {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+g {
+  stroke: var(--border-strong);
+}
+g.lit {
+  stroke: var(--muted-2);
+}
+g.back > path:not(.head) {
+  stroke-dasharray: 5 5;
+}
+g.back.active {
+  stroke: var(--fg-strong);
+}
+g.back.active > path {
+  stroke-dasharray: none;
+}
+g > .head {
+  stroke: none;
+  fill: var(--border-strong);
+}
+g.lit > .head {
+  fill: var(--muted-2);
+}
+g.active > .head {
+  fill: var(--fg-strong);
+}
+p {
+  margin: 0;
+}
+.rounds {
+  position: absolute;
+  text-align: center;
+  font-size: var(--fs-s);
+  line-height: 20px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.rounds span {
+  padding: 0 8px;
+  background: var(--panel-2);
+}
+.rounds.active {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.step {
+  scroll-margin: 24px;
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel-3);
+  color: var(--fg-strong);
+  font-size: var(--fs-s);
+  line-height: 19px;
+  text-align: left;
+}
+.step:hover {
+  background: var(--field-border);
+}
+.step.unstarted {
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+}
+.step.working {
+  border: 2px solid var(--fg-2);
+}
+.step.noted {
+  border-color: var(--warning);
+}
+.step.yours {
+  border: 2px solid var(--accent);
+}
+.step.wrong {
+  border: 2px solid var(--danger);
+}
+.step.current {
+  background: var(--field-border);
+}
+.step:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.line {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 19px;
+}
+.kind {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+.title,
+.run,
+.state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.title,
+.run {
+  width: 100%;
+}
+.title {
+  font-size: var(--fs-l);
+  font-weight: 600;
+}
+.run {
+  color: var(--fg-2);
+}
+.yours .state {
+  color: var(--accent);
+}
+.marks {
+  margin-left: auto;
+}
+.wrong .marks,
+.error {
+  color: var(--danger);
+}
+.noted:not(.wrong) .marks,
+.warning {
+  color: var(--warning);
+}
+.detail {
+  flex: none;
+  max-height: 30%;
+  overflow-y: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-strong);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-l);
+}
+.detail:focus-visible {
+  outline: 2px solid var(--focus);
+}
+h3 {
+  margin: 0 0 2px;
+  font-size: var(--fs-title);
+}
+.muted {
+  color: var(--muted);
+}
+</style>

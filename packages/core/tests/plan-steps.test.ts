@@ -429,3 +429,52 @@ test('approval knows a session that cannot fork, as the plan shown does', () => 
   });
   expect(carnet.plans.latest(id)!.frozenAt).toBeTruthy();
 });
+
+test('each step says what it would run on and how many rounds its loop takes', () => {
+  const { steps } = check(GOOD);
+  expect(steps![0]).toMatchObject({ abbr: 'im', level: 2, runTag: 'claude·cold·sonnet·medium' });
+  expect(steps![3]).toMatchObject({ abbr: 'rv', rounds: 3 });
+  expect(steps![0]!.rounds).toBeUndefined();
+});
+
+test('a refused block still gives what can be shown of it', () => {
+  const { steps, problems, draft } = check(
+    plan(
+      step('id: s1, kind: implement, level: 3'),
+      `  - { id: s2, kind: nope, deps: [s1, s9] }`,
+      step('id: job, kind: implement'),
+      step('id: s1, kind: review'),
+    ),
+  );
+  expect(steps).toBeUndefined();
+  expect(problems!.length).toBeGreaterThan(0);
+  expect(draft!.map(({ step: { id, title }, after, level }) => [id, title, after, level])).toEqual([
+    ['s1', 't', [], 3],
+    ['s2', 's2', ['s1'], undefined],
+  ]);
+});
+
+test('a step nothing names a model for says it takes the default one', () => {
+  const { steps } = check(plan(step('id: s1, kind: implement')));
+  expect(steps![0]!.runTag).toBe('claude·cold·default model');
+});
+
+test('the steps a refused block cannot show are told apart, with their own errors', () => {
+  const content = plan(
+    step('id: s1, kind: implement'),
+    here(step('id: s1, kind: nope')),
+    '  - { kind: implement, title: Nameless, brief: { goal: g, why: w, done: d } }',
+  );
+  const { draft, undrawn } = check(content);
+  expect(draft).toHaveLength(1);
+  expect(undrawn).toMatchObject([
+    { title: 't', line: marked(content), problems: [{ field: 'id' }, { field: 'kind' }] },
+    { title: 'Nameless', problems: [{ field: 'id' }] },
+  ]);
+});
+
+test('broken YAML gives its problem and nothing to draw', () => {
+  const result = check(plan('  - { id: s1, title: [ }'));
+  expect(result.problems).toHaveLength(1);
+  expect([result.steps, result.draft, result.undrawn]).toEqual([undefined, undefined, undefined]);
+});

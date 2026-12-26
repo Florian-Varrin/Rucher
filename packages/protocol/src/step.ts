@@ -129,6 +129,15 @@ export const StepProblemSchema = z.object({
 });
 export type StepProblem = z.infer<typeof StepProblemSchema>;
 
+// A written step that cannot be drawn: without a readable id, or with that of another.
+export const UndrawnStepSchema = z.object({
+  title: z.string(),
+  line: z.number().int().positive(),
+  problems: z.array(StepProblemSchema),
+  warnings: z.array(StepProblemSchema).optional(),
+});
+export type UndrawnStep = z.infer<typeof UndrawnStepSchema>;
+
 function readFields(shape: z.ZodRawShape, value: unknown): Record<string, unknown> {
   const read: Record<string, unknown> = {};
   for (const [key, schema] of Object.entries(shape)) {
@@ -247,11 +256,21 @@ export const JobStepViewSchema = z.object({
   wave: z.number().int().positive(),
   // From 0: its place from left to right, after what it reads or waits for.
   column: z.number().int().nonnegative(),
+  // From 0, halves included: its place from top to bottom.
+  row: z.number().nonnegative().optional(),
+  // The steps an arrow comes from, all in earlier columns; a loop's way back is not one.
+  after: z.array(z.string()).optional(),
   state: StepStateSchema,
   waitsOn: z.array(z.string()),
   move: StepMoveSchema,
   agent: z.string().nullable(),
   // The loop's rounds already sent back, on the step that declares it.
   round: z.number().int().nonnegative(),
+  // Those its loop may send back.
+  rounds: z.number().int().nonnegative().optional(),
+  // What it would run on: the kind's short tag, `harness·context·model·effort` and the load level.
+  abbr: z.string().optional(),
+  runTag: z.string().optional(),
+  level: LevelSchema.optional(),
 });
 export type JobStepView = z.infer<typeof JobStepViewSchema>;

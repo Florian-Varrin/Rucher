@@ -248,3 +248,74 @@ test('a client keeps a view holding fields it does not know', () => {
   };
   expect(JobStepViewSchema.safeParse(newer).success).toBe(true);
 });
+
+const layout = (list: Step[]) =>
+  plannedSteps(list).map((s) => [s.step.id, s.column, s.row, s.after]);
+
+test('a plan is laid out left to right, parallel steps below each other', () => {
+  const review = (id: string, back: string) => ({
+    id,
+    kind: 'review',
+    target: back,
+    loop: { back },
+  });
+  expect(
+    layout(
+      steps(
+        { id: 's1' },
+        review('r1', 's1'),
+        { id: 's2' },
+        review('r2', 's2'),
+        { id: 's4' },
+        { id: 'm4', kind: 'research', loop: { back: 's4' } },
+        { id: 's3', deps: ['s1', 's2'] },
+        review('r3', 's3'),
+        { id: 's5', deps: ['s3', 's4'] },
+        review('r5', 's5'),
+      ),
+    ),
+  ).toEqual([
+    ['s1', 0, 0, []],
+    ['r1', 1, 0, ['s1']],
+    ['s2', 0, 1, []],
+    ['r2', 1, 1, ['s2']],
+    ['s4', 0, 2, []],
+    ['m4', 1, 2, ['s4']],
+    ['s3', 2, 0.5, ['r1', 'r2']],
+    ['r3', 3, 0.5, ['s3']],
+    ['s5', 4, 0.5, ['r3', 'm4']],
+    ['r5', 5, 0.5, ['s5']],
+  ]);
+});
+
+test('no step sits on the line of an arrow that crosses its column', () => {
+  expect(
+    layout(
+      steps(
+        { id: 'a' },
+        { id: 'x' },
+        { id: 'b1', deps: ['a'] },
+        { id: 'b2', deps: ['a'] },
+        { id: 'd', deps: ['b1', 'x'] },
+      ),
+    ),
+  ).toEqual([
+    ['a', 0, 0, []],
+    ['x', 0, 1, []],
+    ['b1', 1, 0, ['a']],
+    ['b2', 1, 2, ['a']],
+    ['d', 2, 0, ['b1', 'x']],
+  ]);
+});
+
+test('a review of the whole job is reached from its last steps only', () => {
+  expect(
+    layout(
+      steps({ id: 'a' }, { id: 'b', deps: ['a'] }, { id: 'r', kind: 'review', target: 'job' }),
+    ),
+  ).toEqual([
+    ['a', 0, 0, []],
+    ['b', 1, 0, ['a']],
+    ['r', 2, 0, ['b']],
+  ]);
+});

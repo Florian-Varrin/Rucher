@@ -4,6 +4,8 @@ import Markdown from '../chat/Markdown.vue';
 import type { Desk } from '../desk/store.ts';
 import TextEditor from '../ui/TextEditor.vue';
 import { vimStore } from '../ui/vim.ts';
+import { notesOf } from './graph.ts';
+import PlanGraph from './PlanGraph.vue';
 import { createPlanView } from './plan.ts';
 import { onChanged } from './read.ts';
 import { changed, type Modal } from './store.ts';
@@ -25,16 +27,35 @@ const editable = computed(() => props.served && state.plan !== null && !state.pl
 const answered = computed(() => state.questions.filter((question) => question.answer !== null));
 const reading = ref<HTMLElement | null>(null);
 const editor = ref<InstanceType<typeof TextEditor> | null>(null);
+const graph = ref<InstanceType<typeof PlanGraph> | null>(null);
+const steps = computed(() => state.plan?.steps ?? state.plan?.draft ?? []);
+const notes = computed(() =>
+  notesOf(state.plan?.problems, state.plan?.warnings, state.plan?.undrawn),
+);
+// How many of the written steps the graph holds, when not all.
+const partial = computed(() => {
+  const left = state.plan?.undrawn?.length ?? 0;
+  if (left === 0) return null;
+  return `${steps.value.length} of ${steps.value.length + left} steps shown`;
+});
+const asText = ref(false);
+const selected = ref<string | null>(null);
+const shown = computed(() => {
+  if (edit.value) return 'edit';
+  return steps.value.length > 0 && !asText.value ? 'graph' : 'text';
+});
 
 function focus(): void {
   if (editor.value) editor.value.focus();
+  else if (graph.value) graph.value.focus();
   else reading.value?.focus();
 }
 
-watch(
-  () => edit.value !== undefined,
-  () => void nextTick(focus),
-);
+watch(shown, () => void nextTick(focus));
+
+function toggleText(): void {
+  if (!edit.value && steps.value.length > 0) asText.value = !asText.value;
+}
 
 function start(): void {
   if (editable.value) view.start();
@@ -74,7 +95,10 @@ function keydown(event: KeyboardEvent): void {
   }
   if (event.altKey || edit.value || event.repeat) return;
   const key = event.key.toLowerCase();
-  if (key === 'e' && editable.value) {
+  if (key === 't' && steps.value.length > 0) {
+    event.preventDefault();
+    toggleText();
+  } else if (key === 'e' && editable.value) {
     event.preventDefault();
     start();
   } else if (key === 'r' && editable.value && state.dropped) {
@@ -99,9 +123,14 @@ const editedLine = computed(() => {
 
 const head = computed(() => {
   const version = state.plan && state.plan.version > 1 ? state.plan.version : undefined;
-  if (!edit.value) return { version, hint: editable.value ? 'E to edit · ' : '' };
+  const wide = steps.value.length > 0;
+  if (!edit.value) {
+    const other = wide ? `T for the ${asText.value ? 'graph' : 'text'} · ` : '';
+    return { version, wide, hint: `${other}${editable.value ? 'E to edit · ' : ''}` };
+  }
   return {
     version,
+    wide,
     editing: true,
     unsaved: dirty.value,
     vim: vimStore.on ? vimStore.mode?.toUpperCase() : undefined,
@@ -155,6 +184,21 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       Unsaved changes: Ctrl+S saves them, Esc or another click outside discards them.
     </p>
 
+    <p v-if="!edit && steps.length > 0" class="switch">
+      <button type="button" data-testid="plan-switch" @click="toggleText">
+        {{ asText ? 'Show the graph' : 'Show the text' }} · T
+      </button>
+    </p>
+
+    <div v-if="!edit && notes.length > 0" class="notes" tabindex="0" data-testid="plan-notes">
+      <p v-if="partial" data-testid="plan-partial">{{ partial }}</p>
+      <ul>
+        <li v-for="(note, index) in notes" :key="index" :class="note.error ? 'error' : 'stale'">
+          {{ note.text }}
+        </li>
+      </ul>
+    </div>
+
     <div v-if="edit" class="editing" :class="{ compared: edit.refused }">
       <div class="mine">
         <h3 v-if="edit.refused">Your text</h3>
@@ -173,6 +217,16 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
         <pre>{{ edit.refused.content }}</pre>
       </div>
     </div>
+    <PlanGraph
+      v-else-if="shown === 'graph'"
+      ref="graph"
+      :steps="steps"
+      :problems="state.plan?.problems"
+      :warnings="state.plan?.warnings"
+      :undrawn="state.plan?.undrawn"
+      :selected="selected"
+      @select="selected = $event"
+    />
     <div v-else ref="reading" class="reading" tabindex="-1" data-testid="plan-text">
       <p v-if="!state.plan && !state.error">Loading…</p>
       <Markdown v-if="state.plan" :text="state.plan.content" />
@@ -201,6 +255,22 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 
 <style scoped src="./view.css"></style>
 <style scoped>
+.notes {
+  flex: none;
+  max-height: 20%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--fs);
+}
+.notes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.switch {
+  flex: none;
+  align-self: flex-end;
+}
 .editing {
   flex: 1;
   min-height: 0;

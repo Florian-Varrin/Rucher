@@ -1,5 +1,5 @@
 import * as z from 'zod/v4';
-import { JobStepViewSchema, StepProblemSchema } from './step.ts';
+import { JobStepViewSchema, StepProblemSchema, UndrawnStepSchema } from './step.ts';
 import { PendingEntrySchema, PendingItemSchema, ReplyLineSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 import {
@@ -419,6 +419,10 @@ export const PlanShowResultSchema = z.object({
   problems: z.array(StepProblemSchema).optional(),
   // What could not be checked or will be set aside: blocks nothing.
   warnings: z.array(StepProblemSchema).optional(),
+  // With `problems`: what can still be shown of the refused block.
+  draft: z.array(JobStepViewSchema).optional(),
+  // With `problems`: the written steps `draft` does not hold.
+  undrawn: z.array(UndrawnStepSchema).optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({

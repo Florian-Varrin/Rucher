@@ -2,15 +2,20 @@ import { loopProblems } from '@rucher/carnet';
 import {
   DeliverSchema,
   deliverProblem,
+  type JobStepView,
   type KindDefinition,
   parseThen,
   type Step,
   type StepProblem,
 } from '@rucher/protocol';
+import { plannedSteps } from '@rucher/carnet';
+import { plannedRunTag } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { definitions } from './config.ts';
 import {
   type DraftStep,
+  draftSteps,
+  undrawnSteps,
   type Placed,
   planResult,
   type PlanSteps,
@@ -19,6 +24,7 @@ import {
   withLines,
 } from './plan-steps.ts';
 import { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
+import { loopRounds } from './workflow-steps.ts';
 
 interface Checked {
   draft: DraftStep;
@@ -197,6 +203,27 @@ function kindProblems(
   return problems;
 }
 
+// What each step would run on, and the rounds its loop may take.
+function withRuns(
+  carnet: Carnet,
+  views: JobStepView[],
+  checked: ReadonlyMap<string, Checked>,
+): JobStepView[] {
+  return views.map((view) => {
+    const found = checked.get(view.step.id);
+    if (!found) return view;
+    const { run, definition } = found;
+    const context = view.step.continue === undefined ? run.mode : 'promote';
+    const { loop } = view.step;
+    return {
+      ...view,
+      ...(loop ? { rounds: loopRounds(carnet, view.step) } : {}),
+      ...(definition ? { abbr: definition.abbr, runTag: plannedRunTag({ ...run, context }) } : {}),
+      ...(run.level ? { level: run.level } : {}),
+    };
+  });
+}
+
 /** A plan's `steps` block, checked whole against the session's kinds, presets and models. */
 export function checkPlan(
   carnet: Carnet,
@@ -270,9 +297,20 @@ export function checkPlan(
   // A field already at fault is not reported twice.
   const taken = new Set(read.problems.map(({ index, field }) => `${index} ${field}`));
   const added = found.problems.filter(({ index, field }) => !taken.has(`${index} ${field}`));
-  return planResult(
-    read,
-    [...read.problems, ...withLines(added, read)],
-    withLines(found.warnings, read),
-  );
+  const problems = [...read.problems, ...withLines(added, read)];
+  const warnings = withLines(found.warnings, read);
+  const result = planResult(read, problems, warnings);
+  const byLabel = new Map<string, Checked>();
+  for (const one of all) {
+    if (!byLabel.has(one.draft.label)) byLabel.set(one.draft.label, one);
+  }
+  if (result.steps) return { ...result, steps: withRuns(carnet, result.steps, byLabel) };
+  if (!result.problems) return result;
+  const draft = draftSteps(read);
+  const undrawn = undrawnSteps(read, problems, warnings);
+  return {
+    ...result,
+    ...(draft.length > 0 ? { draft: withRuns(carnet, plannedSteps(draft), byLabel) } : {}),
+    ...(undrawn.length > 0 ? { undrawn } : {}),
+  };
 }

@@ -7,11 +7,15 @@ import {
   STEP_ID,
   type StepProblem,
   StepSchema,
+  type UndrawnStep,
 } from '@rucher/protocol';
 import { type Document, isMap, isScalar, isSeq } from 'yaml';
 import { type StepsBlock, stepsBlocks } from './plan-blocks.ts';
 
-export type PlanSteps = Pick<MethodResult<'plan.show'>, 'steps' | 'problems' | 'warnings'>;
+export type PlanSteps = Pick<
+  MethodResult<'plan.show'>,
+  'steps' | 'problems' | 'warnings' | 'draft' | 'undrawn'
+>;
 
 export type StepPath = readonly (string | number)[];
 
@@ -353,6 +357,61 @@ export function readPlanSteps(content: string): ReadPlan | undefined {
   const read: ReadPlan = { drafts, problems, warnings, lineOf };
   read.problems = withLines([...problems, ...linkProblems(drafts)], read);
   return read;
+}
+
+const BLANK = { goal: '-', why: '-', done: '-' };
+
+// The steps of a refused block that can be drawn, one per id.
+function drawable(drafts: readonly DraftStep[]): Map<string, DraftStep> {
+  const kept = new Map<string, DraftStep>();
+  for (const draft of drafts) {
+    if (STEP_ID.test(draft.label) && !kept.has(draft.label)) kept.set(draft.label, draft);
+  }
+  return kept;
+}
+
+/** The written steps a refused block cannot show, each with what is wrong with it. */
+export function undrawnSteps(
+  { drafts, lineOf }: ReadPlan,
+  problems: readonly Placed[],
+  warnings: readonly Placed[],
+): UndrawnStep[] {
+  const kept = new Set(drawable(drafts).values());
+  return drafts
+    .filter((draft) => !kept.has(draft))
+    .map(({ index, label, fields }) => {
+      const own = (list: readonly Placed[]) =>
+        list.filter((one) => one.index === index).map(({ index: _index, ...one }) => one);
+      const noted = own(warnings);
+      return {
+        title: fields.title ?? label,
+        line: lineOf(['steps', index]),
+        problems: own(problems),
+        ...(noted.length > 0 ? { warnings: noted } : {}),
+      };
+    });
+}
+
+/** The steps of a refused block that can still be shown, their links to missing steps left out. */
+export function draftSteps({ drafts }: ReadPlan): Step[] {
+  const kept = drawable(drafts);
+  const known = (id: string) => id !== undefined && kept.has(id);
+  return [...kept.values()].map(({ label, fields }) => {
+    const { deps, target, continue: from, loop, ...rest } = fields;
+    const aimed = target === 'job' || target?.startsWith('main:') || (target && known(target));
+    return {
+      ...rest,
+      id: label,
+      title: fields.title ?? label,
+      brief: fields.brief ?? BLANK,
+      ...(deps ? { deps: deps.filter((id) => id !== label && known(id)) } : {}),
+      ...(aimed && target !== label ? { target } : {}),
+      ...(from && from !== label && known(from) ? { continue: from } : {}),
+      ...(loop?.back && loop.back !== label && known(loop.back)
+        ? { loop: { ...loop, back: loop.back } }
+        : {}),
+    };
+  });
 }
 
 export function planResult(
