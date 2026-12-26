@@ -115,6 +115,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   },
   'plan.show': { action: 'plans.show', tool: 'agent_report' },
   'plan.save': { action: 'plans.edit', tool: 'plan_save' },
+  'plan.stepChoices': {
+    action: 'plans.stepChoices',
+    tool: null,
+    reason: "A main edits the plan's text with plan_save",
+  },
+  'plan.setStep': {
+    action: 'plans.setStep',
+    tool: null,
+    reason: "A main edits the plan's text with plan_save",
+  },
   'kinds.list': { action: 'kinds', tool: null, reason: KINDS },
   'kinds.show': { action: 'kinds', tool: null, reason: KINDS },
   'kinds.check': { action: null, tool: null, reason: EDITORS },

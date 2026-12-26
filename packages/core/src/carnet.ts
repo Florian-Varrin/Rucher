@@ -260,6 +260,9 @@ import {
   type PlanEdit,
   planUpdate,
   showPlan,
+  setPlanStep,
+  type PlanStepEdit,
+  stepChoices,
 } from './plans.ts';
 import type { StepRunHost } from './step-run.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
@@ -718,6 +721,10 @@ export class Carnet {
       checkHandIn(this, agent, reportPath, host),
     edit: (session: string, agent: string, edit: PlanEdit) =>
       this.write(() => editPlan(this, session, agent, edit)),
+    stepChoices: (session: string, agent: string, step: string, host?: StepRunHost) =>
+      stepChoices(this, session, agent, step, host),
+    setStep: (session: string, agent: string, edit: PlanStepEdit) =>
+      this.write(() => setPlanStep(this, session, agent, edit)),
     update: (agent: Agent) => planUpdate(this, agent),
     sent: (agent: Agent, version: number) =>
       this.write(() =>

@@ -102,6 +102,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'find',
     'plan.show',
     'plan.save',
+    'plan.stepChoices',
+    'plan.setStep',
     'apply.enqueue',
     'apply.status',
     'apply.unapply',

@@ -1,0 +1,30 @@
+{
+  "method": "plan.stepChoices",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 76,
+    "method": "plan.stepChoices",
+    "params": {
+      "session": "cache",
+      "agent": "redis-plan",
+      "step": "s1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 76,
+    "result": {
+      "fields": [
+        {
+          "field": "model",
+          "label": "Model",
+          "value": null,
+          "choices": [
+            { "value": null, "label": "Default · sonnet" },
+            { "value": "opus", "label": "Opus" }
+          ]
+        }
+      ]
+    }
+  }
+}

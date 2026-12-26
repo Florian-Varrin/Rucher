@@ -40,6 +40,7 @@ const partial = computed(() => {
 });
 const asText = ref(false);
 const selected = ref<string | null>(null);
+const current = ref<string | null>(null);
 const shown = computed(() => {
   if (edit.value) return 'edit';
   return steps.value.length > 0 && !asText.value ? 'graph' : 'text';
@@ -73,6 +74,13 @@ function takeOver(): void {
 // A version that arrived under the text being edited.
 const arrived = computed(() =>
   edit.value && state.plan && state.plan.version > edit.value.base ? state.plan : null,
+);
+
+// An unsaved edit elsewhere is not written behind.
+const choices = computed(() => (elsewhere.value ? null : state.choices));
+watch(
+  () => [current.value, state.plan] as const,
+  () => void view.choose(current.value),
 );
 
 const stop = onChanged(props.desk, () => void view.load());
@@ -225,7 +233,12 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
       :warnings="state.plan?.warnings"
       :undrawn="state.plan?.undrawn"
       :selected="selected"
+      :choices="choices"
+      :locked="state.plan?.stepEdit?.refused"
+      :busy="state.saving"
       @select="selected = $event"
+      @current="current = $event"
+      @set="view.setStep"
     />
     <div v-else ref="reading" class="reading" tabindex="-1" data-testid="plan-text">
       <p v-if="!state.plan && !state.error">Loading…</p>

@@ -11,9 +11,13 @@ import {
   CHAIN_STEP_PREFIX,
   DeliverSchema,
   deliverProblem,
+  EFFORTS,
+  HARNESS_IDS,
   type JobStepView,
   type KindDefinition,
   type LaunchSources,
+  type ModelInfo,
+  modelNamed,
   parseThen,
   type Step,
   type StepProblem,
@@ -273,6 +277,127 @@ function withRuns(
   });
 }
 
+// What each step runs on, resolved once, after the step it continues.
+function stepRuns(
+  carnet: Carnet,
+  session: string,
+  drafts: readonly DraftStep[],
+  host: StepRunHost,
+  agent: Agent | undefined,
+) {
+  const byId = new Map<string, DraftStep>();
+  for (const draft of drafts) if (!byId.has(draft.label)) byId.set(draft.label, draft);
+  const checked = new Map<DraftStep, Checked | null>();
+  const kept = keptSteps(
+    agent ? carnet.steps.ofPlan(agent.id) : [],
+    drafts.map(({ fields }) => fields as Step),
+  );
+  const continuedBy = (draft: DraftStep): Checked | undefined => {
+    const from = draft.fields.continue;
+    const before = from === undefined ? undefined : byId.get(from);
+    return before && check(before);
+  };
+  // What `fields` would run on, as this step.
+  const choose = (draft: DraftStep, fields: DraftStep['fields']): StepRun => {
+    const continued = continuedBy(draft);
+    const step = { ...UNFINISHED, ...fields, id: draft.label };
+    const { harness, model, effort } = continued?.run ?? {};
+    const taken = continued && { harness, model, effort };
+    return chooseStepRun(carnet, session, step, host, taken);
+  };
+  // Null without a kind or a preset, and while a chain of `continue` turns on itself.
+  const check = (draft: DraftStep): Checked | undefined => {
+    const known = checked.get(draft);
+    if (known !== undefined) return known ?? undefined;
+    checked.set(draft, null);
+    const { fields } = draft;
+    const frozen = kept.get(draft.label);
+    if (frozen) {
+      const result = { draft, run: frozenStepRun(frozen), definition: frozen.kindDef, frozen };
+      checked.set(draft, result);
+      return result;
+    }
+    if (fields.kind === undefined && fields.preset === undefined) return undefined;
+    const run = choose(draft, fields);
+    let definition: KindDefinition | undefined;
+    if (!run.issues.some(({ type }) => type === 'definition')) {
+      definition = carnet.kindDefinition(run.kind!);
+    }
+    const result = { draft, run, definition };
+    checked.set(draft, result);
+    return result;
+  };
+  return { byId, checked, check, continuedBy, choose };
+}
+
+export type RunField = 'harness' | 'model' | 'effort';
+
+export interface StepChoices {
+  field: RunField;
+  value: string | null;
+  // Null first: the step names nothing.
+  choices: { value: string | null; run: string | undefined; model?: ModelInfo | undefined }[];
+}
+
+/**
+ * What a step may write for each field of its run without the check finding fault with it, each
+ * null choice with what would then run. Nothing for a step that is not written.
+ */
+export function runChoices(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  id: string,
+  host: StepRunHost = {},
+): StepChoices[] | undefined {
+  const drafts = readPlanSteps(content)?.drafts ?? [];
+  const offered = { ...host, models: host.models?.length ? host.models : undefined };
+  const { byId, choose } = stepRuns(carnet, session, drafts, offered, undefined);
+  const draft = byId.get(id);
+  if (!draft) return undefined;
+  const { fields } = draft;
+  const runnable = fields.kind !== undefined || fields.preset !== undefined;
+  const runWith = (field: RunField, value: string | undefined) =>
+    choose(draft, { ...fields, run: { ...fields.run, [field]: value } as Step['run'] });
+  const candidates: Record<RunField, readonly string[]> = {
+    harness: HARNESS_IDS,
+    model: (offered.models ?? []).map((model) => model.id),
+    effort: EFFORTS,
+  };
+  // The default, unless it names an effort that would be set aside.
+  const left = (field: RunField) => {
+    const run = runWith(field, undefined);
+    const aside = field === 'effort' && run.issues.some(({ type }) => type === 'untaken-effort');
+    return aside ? undefined : run[field];
+  };
+  return (['harness', 'model', 'effort'] as const).map((field) => {
+    const accepted = !runnable
+      ? []
+      : candidates[field].filter((value) =>
+          runWith(field, value).issues.every(
+            (issue) =>
+              issue.type !== 'definition' &&
+              issue.type !== 'config' &&
+              issue.field !== field &&
+              // A kept model may be reported on the harness that asks for another.
+              !(field === 'model' && issue.type === 'fixed'),
+          ),
+        );
+    return {
+      field,
+      value: fields.run?.[field] ?? null,
+      choices: [
+        { value: null, run: runnable ? left(field) : undefined },
+        ...accepted.map((value) => ({
+          value,
+          run: value,
+          model: field === 'model' ? modelNamed(offered.models ?? [], value) : undefined,
+        })),
+      ],
+    };
+  });
+}
+
 /** A plan's `steps` block, checked whole against the session's kinds, presets and models. */
 export function checkPlan(
   carnet: Carnet,
@@ -298,44 +423,7 @@ export function resolvePlan(
   const offered = { ...host, models: host.models?.length ? host.models : undefined };
   const found: Found = { problems: [], warnings: [] };
 
-  const byId = new Map<string, DraftStep>();
-  for (const draft of drafts) if (!byId.has(draft.label)) byId.set(draft.label, draft);
-  const checked = new Map<DraftStep, Checked | null>();
-  const kept = keptSteps(
-    agent ? carnet.steps.ofPlan(agent.id) : [],
-    drafts.map(({ fields }) => fields as Step),
-  );
-  const continuedBy = (draft: DraftStep) => {
-    const from = draft.fields.continue;
-    const before = from === undefined ? undefined : byId.get(from);
-    return before && check(before);
-  };
-  // Null without a kind or a preset, and while a chain of `continue` turns on itself.
-  const check = (draft: DraftStep): Checked | undefined => {
-    const known = checked.get(draft);
-    if (known !== undefined) return known ?? undefined;
-    checked.set(draft, null);
-    const { fields } = draft;
-    const frozen = kept.get(draft.label);
-    if (frozen) {
-      const result = { draft, run: frozenStepRun(frozen), definition: frozen.kindDef, frozen };
-      checked.set(draft, result);
-      return result;
-    }
-    if (fields.kind === undefined && fields.preset === undefined) return undefined;
-    const continued = continuedBy(draft);
-    const step = { ...UNFINISHED, ...fields, id: draft.label };
-    const { harness, model, effort } = continued?.run ?? {};
-    const taken = continued && { harness, model, effort };
-    const run = chooseStepRun(carnet, session, step, offered, taken);
-    let definition: KindDefinition | undefined;
-    if (!run.issues.some(({ type }) => type === 'definition')) {
-      definition = carnet.kindDefinition(run.kind!);
-    }
-    const result = { draft, run, definition };
-    checked.set(draft, result);
-    return result;
-  };
+  const { byId, checked, check, continuedBy } = stepRuns(carnet, session, drafts, offered, agent);
 
   const all = drafts.flatMap((draft) => check(draft) ?? []);
   const changing = all.filter(({ definition }) => {

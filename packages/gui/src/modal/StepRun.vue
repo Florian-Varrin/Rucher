@@ -1,0 +1,132 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
+import type { RunField, StepFields } from './plan.ts';
+
+const props = defineProps<{
+  title: string;
+  fields: StepFields;
+  // A change is on its way: nothing is picked until it is read back.
+  busy?: boolean | undefined;
+}>();
+const emit = defineEmits<{ set: [field: RunField, value: string | null]; leave: [] }>();
+
+const root = ref<HTMLElement | null>(null);
+
+type Field = StepFields[number];
+
+// A value the step writes that is not offered still shows as the one in place.
+const choicesOf = ({ value, choices }: Field): Field['choices'] =>
+  choices.some((choice) => choice.value === value)
+    ? choices
+    : [...choices, { value, label: value! }];
+
+function pick(field: Field, value: string | null): void {
+  if (!props.busy && value !== field.value) emit('set', field.field, value);
+}
+
+const rows = (): HTMLButtonElement[][] =>
+  [...(root.value?.querySelectorAll('[role="group"]') ?? [])].map((row) => [
+    ...row.querySelectorAll('button'),
+  ]);
+
+const pressed = (row: HTMLButtonElement[]): HTMLButtonElement | undefined =>
+  row.find((button) => button.getAttribute('aria-pressed') === 'true') ?? row[0];
+
+function keydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (!event.repeat) emit('leave');
+    return;
+  }
+  const way = direction(event);
+  if (!way) return;
+  event.preventDefault();
+  const all = rows();
+  const row = all.findIndex((buttons) => buttons.includes(event.target as HTMLButtonElement));
+  if (row < 0) return;
+  if (way === 'left' || way === 'right') {
+    const buttons = all[row]!;
+    const at = buttons.indexOf(event.target as HTMLButtonElement);
+    buttons[(at + stepOf(way) + buttons.length) % buttons.length]!.focus();
+  } else pressed(all[row + stepOf(way)] ?? all[row]!)?.focus();
+}
+
+defineExpose({
+  focus(): void {
+    pressed(rows()[0] ?? [])?.focus();
+  },
+});
+</script>
+
+<template>
+  <div ref="root" class="run" data-testid="step-run" @keydown="keydown">
+    <div
+      v-for="field in fields"
+      :key="field.field"
+      class="row"
+      role="group"
+      :aria-label="`${field.label} of ${title}`"
+      :aria-busy="busy"
+      :data-testid="`step-${field.field}`"
+    >
+      <span class="name" aria-hidden="true">{{ field.label }}</span>
+      <button
+        v-for="choice in choicesOf(field)"
+        :key="choice.value ?? ''"
+        type="button"
+        :class="{ on: choice.value === field.value }"
+        :aria-pressed="choice.value === field.value"
+        :aria-disabled="busy"
+        @click="pick(field, choice.value)"
+      >
+        {{ choice.label }}
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.name {
+  width: 64px;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+button {
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-s);
+}
+button:hover {
+  color: var(--fg-strong);
+}
+button.on {
+  background: var(--fg-strong);
+  border-color: var(--fg-strong);
+  color: var(--bg);
+  font-weight: 600;
+}
+button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: progress;
+}
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+</style>

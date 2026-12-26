@@ -290,6 +290,10 @@ function choose(blocks: readonly StepsBlock[]): Chosen {
   return { block, problems, warnings };
 }
 
+/** The block read as the plan's steps. */
+export const planBlock = (content: string): StepsBlock | undefined =>
+  choose(stepsBlocks(content)).block;
+
 /** The `steps` block of a plan; nothing for a plan without one. */
 export function readPlanSteps(content: string): ReadPlan | undefined {
   const blocks = stepsBlocks(content);

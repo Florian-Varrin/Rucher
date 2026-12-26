@@ -12,12 +12,21 @@ import {
   type Step,
   type StepProblem,
 } from '@rucher/protocol';
-import { planEditedMessage, planRefusedMessage, plannedRunTag } from '@rucher/render';
+import {
+  planLockedText,
+  planClosedText,
+  planEditedMessage,
+  planRefusedMessage,
+  plannedRunTag,
+  runChoiceLabel,
+  runFieldLabel,
+} from '@rucher/render';
 import { runsAgents } from './agent-runtime.ts';
 import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
-import { checkPlan, resolvePlan } from './plan-check.ts';
+import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.ts';
+import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
 import { frozenStepRun, type StepRunHost } from './step-run.ts';
@@ -235,7 +244,10 @@ export function showPlan(
   const content = shown?.content ?? reportPlan(agent);
   if (content === undefined) throw noPlan(name);
   const held = carnet.steps.ofPlan(agent.id);
+  const refused = stepsLocked(carnet, agent);
+  const editable = refused === undefined && runsAgents(carnet, session);
   return {
+    ...(refused !== undefined ? { stepEdit: { refused } } : editable ? { stepEdit: {} } : {}),
     version: shown?.n ?? 0,
     author: shown?.author ?? 'agent',
     content,
@@ -247,6 +259,87 @@ export function showPlan(
       ? { steps: approvedSteps(carnet, session, held) }
       : checkPlan(carnet, session, content, host, agent)),
   };
+}
+
+// Why a step of this plan is not changed on its own; undefined when it can be.
+function stepsLocked(carnet: Carnet, agent: Agent): string | undefined {
+  const approved = carnet.plans.versions(agent.id).findLast((version) => version.frozenAt);
+  if (approved) {
+    const amendable = carnet.steps.ofPlan(agent.id).length > 0 && agent.status !== 'closed';
+    return planLockedText(approved.n, amendable ? agent.name : undefined);
+  }
+  return agent.status === 'closed' ? planClosedText(agent.name) : undefined;
+}
+
+export function stepChoices(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  step: string,
+  host?: StepRunHost,
+): MethodResult<'plan.stepChoices'> {
+  const agent = carnet.agents.require(session, name);
+  const content = carnet.plans.latest(agent.id)?.content ?? reportPlan(agent);
+  if (content === undefined) throw noPlan(name);
+  const fields = runChoices(carnet, session, content, step, host);
+  if (!fields) throw new RucherError('INVALID_INPUT', `The plan of ${name} has no step ${step}`);
+  return {
+    fields: fields.map(({ field, value, choices }) => ({
+      field,
+      label: runFieldLabel(field),
+      value,
+      choices: choices.map((choice) => ({
+        value: choice.value,
+        label: runChoiceLabel(field, choice.value, choice.model?.label ?? choice.run),
+      })),
+    })),
+  };
+}
+
+export interface PlanStepEdit {
+  base: number;
+  step: string;
+  field: RunField;
+  value: string | null;
+  atWork: (agent: number) => boolean;
+}
+
+/** One field of a step's run, written into the plan's text as a version by the supervisor. */
+export function setPlanStep(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  { base, step, field, value, atWork }: PlanStepEdit,
+): { version: number; content: string } {
+  const agent = carnet.agents.require(session, name);
+  const refused = stepsLocked(carnet, agent);
+  if (refused !== undefined) {
+    const approved = carnet.plans.versions(agent.id).some((version) => version.frozenAt);
+    throw new RucherError(approved ? 'PLAN_FROZEN' : 'INVALID_STATUS', refused);
+  }
+  const versions = carnet.plans.versions(agent.id);
+  const latest = versions.at(-1);
+  const written = latest?.content ?? reportPlan(agent);
+  if (written === undefined) throw noPlan(name);
+  const current = latest?.n ?? 0;
+  if (base !== current) {
+    const read = versions.find((version) => version.n === base)?.content;
+    let yours: string | undefined;
+    try {
+      yours = read === undefined ? undefined : editStepRun(read, step, field, value);
+    } catch (error) {
+      if (!(error instanceof RucherError)) throw error;
+    }
+    throw new RucherError(
+      'PLAN_CHANGED',
+      `The plan changed: it is now at version ${current}`,
+      undefined,
+      { version: current, content: written, ...(yours === undefined ? {} : { yours }) },
+    );
+  }
+  const content = editStepRun(written, step, field, value);
+  const edit = { content, base, author: 'supervisor' as const, atWork };
+  return { ...editPlan(carnet, session, name, edit), content };
 }
 
 function approvedSteps(

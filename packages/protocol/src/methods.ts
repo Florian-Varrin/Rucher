@@ -110,8 +110,11 @@ import {
   PendingReplyResultSchema,
   PlanSaveParamsSchema,
   PlanSaveResultSchema,
+  PlanSetStepParamsSchema,
   PlanShowParamsSchema,
   PlanShowResultSchema,
+  PlanStepChoicesParamsSchema,
+  PlanStepChoicesResultSchema,
   PermissionResolveParamsSchema,
   QueueReorderParamsSchema,
   QueueReorderResultSchema,
@@ -304,6 +307,8 @@ export const METHODS = {
 
   'plan.show': finalMethod(PlanShowParamsSchema, PlanShowResultSchema),
   'plan.save': finalMethod(PlanSaveParamsSchema, PlanSaveResultSchema),
+  'plan.stepChoices': finalMethod(PlanStepChoicesParamsSchema, PlanStepChoicesResultSchema),
+  'plan.setStep': finalMethod(PlanSetStepParamsSchema, PlanSaveResultSchema),
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 

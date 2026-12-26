@@ -810,6 +810,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { carnet, sessions };
   };
 
+  // A version of a plan written by the supervisor: the main is told, and the check answers it.
+  async function savePlan(
+    connection: Connection,
+    params: { session: string; agent: string },
+    write: (carnet: Carnet, session: string) => { version: number; content: string },
+  ) {
+    await runners.readModels();
+    const { carnet, session } = runners.resolve(params.session);
+    const before = carnet.plans.latest(carnet.agents.require(session.id, params.agent).id)?.n;
+    const { version, content } = write(carnet, session.id);
+    // A plan with no stored version is shown as 0: the first save materializes 1.
+    if (version !== (before ?? 0) && !(before === undefined && version === 1)) {
+      const agent = carnet.agents.require(session.id, params.agent);
+      tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
+    }
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    const { problems, warnings } = carnet.plans.check(
+      session.id,
+      content,
+      runners.launchHost(session),
+      params.agent,
+    );
+    return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
+  }
+
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
       connection.client = params.client;
@@ -1520,30 +1545,36 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         runners.launchHost(session),
       );
     },
-    'plan.save': async (params: MethodParams<'plan.save'>, connection) => {
+    'plan.save': (params: MethodParams<'plan.save'>, connection) =>
+      savePlan(connection, params, (carnet, session) => ({
+        ...carnet.plans.edit(session, params.agent, {
+          content: params.content,
+          base: params.base,
+          author: 'supervisor',
+          atWork: (agent) => runners.runtime.atWork!(agent),
+        }),
+        content: params.content,
+      })),
+    'plan.stepChoices': async (params: MethodParams<'plan.stepChoices'>) => {
       await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
-      const before = carnet.plans.latest(carnet.agents.require(session.id, params.agent).id)?.n;
-      const { version } = carnet.plans.edit(session.id, params.agent, {
-        content: params.content,
-        base: params.base,
-        author: 'supervisor',
-        atWork: (agent) => runners.runtime.atWork!(agent),
-      });
-      // A plan with no stored version is shown as 0: the first save materializes 1.
-      if (version !== (before ?? 0) && !(before === undefined && version === 1)) {
-        const agent = carnet.agents.require(session.id, params.agent);
-        tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
-      }
-      relay.poll((event, payload) => broadcast(event, payload, false));
-      const { problems, warnings } = carnet.plans.check(
+      return carnet.plans.stepChoices(
         session.id,
-        params.content,
-        runners.launchHost(session),
         params.agent,
+        params.step,
+        runners.launchHost(session),
       );
-      return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
     },
+    'plan.setStep': (params: MethodParams<'plan.setStep'>, connection) =>
+      savePlan(connection, params, (carnet, session) =>
+        carnet.plans.setStep(session, params.agent, {
+          base: params.base,
+          step: params.step,
+          field: params.field,
+          value: params.value,
+          atWork: (agent) => runners.runtime.atWork!(agent),
+        }),
+      ),
     'pending.list': (params: { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       return runners.waiting(carnet, session);

@@ -481,3 +481,47 @@ test('plan.save and plan.show give the errors of a steps block with their line',
   expect(await save(content, 2)).toMatchObject({ version: 3, problems: [problem] });
   expect(await show()).toMatchObject({ content, problems: [problem] });
 });
+
+const stepsPlan = (run: string) =>
+  `## Plan\n\n\`\`\`yaml\nsteps:\n  - id: s1\n    title: Add a ttl   # keep\n    kind: implement${run}\n    brief: { goal: g, why: w, done: d }\n\`\`\`\n`;
+
+test('a step is changed from its choices, never over a newer version nor once approved', async () => {
+  const { client, id, launch, handIn, show, saveWhenIdle } = await boot();
+  await launch('ttl', 'plan');
+  await handIn('ttl', stepsPlan(''));
+  const of = { session: id, agent: 'ttl', step: 's1' };
+  expect((await show()).stepEdit).toEqual({});
+
+  const { fields } = await client.request('plan.stepChoices', of);
+  expect(fields.map(({ field }) => field)).toEqual(['harness', 'model', 'effort']);
+  const [harness, model, effort] = fields;
+  expect(harness!.choices.map(({ value }) => value)).toEqual([null, 'claude-code']);
+  expect(model!.choices[0]!.label).toMatch(/^Default · /);
+  expect(effort!.value).toBeNull();
+
+  const set = (base: number, value: string | null) =>
+    client.request('plan.setStep', { ...of, base, field: 'harness', value });
+  await expect.poll(() => set(1, 'claude-code').catch(() => undefined)).toEqual({ version: 2 });
+  const written = await show();
+  expect(written).toMatchObject({ author: 'supervisor' });
+  expect(written.content.trimEnd()).toContain(
+    '    kind: implement\n    run: { harness: claude-code }\n    brief:',
+  );
+
+  await expect(set(1, null)).rejects.toMatchObject({
+    data: {
+      code: 'PLAN_CHANGED',
+      version: 2,
+      content: written.content,
+      yours: expect.not.stringContaining('run:'),
+    },
+  });
+
+  await saveWhenIdle(stepsPlan(''), 2);
+  const { items } = await client.request('pending.list', { session: id });
+  const item = items.find(({ type }) => type === 'plan')!.id;
+  await client.request('pending.reply', { session: id, item, option: 'approve:3' });
+  const approved = await show();
+  expect(approved.stepEdit?.refused).toMatch(/^Approved at version 3: .* by ttl\.$/);
+  await expect(set(3, 'claude-code')).rejects.toMatchObject({ data: { code: 'PLAN_FROZEN' } });
+});

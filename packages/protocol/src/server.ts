@@ -431,6 +431,8 @@ export const PlanShowResultSchema = z.object({
   draft: z.array(JobStepViewSchema).optional(),
   // With `problems`: the written steps `draft` does not hold.
   undrawn: z.array(UndrawnStepSchema).optional(),
+  // A step's run can be changed with `plan.setStep`, unless `refused` says why not.
+  stepEdit: z.object({ refused: z.string().optional() }).optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({
@@ -445,6 +447,37 @@ export const PlanSaveResultSchema = z.object({
   // Of the saved content, as in `plan.show`.
   problems: z.array(StepProblemSchema).optional(),
   warnings: z.array(StepProblemSchema).optional(),
+});
+
+const planRunField = z.enum(['harness', 'model', 'effort']);
+// Null: the step names nothing.
+const planRunValue = z.string().min(1).nullable();
+
+export const PlanStepChoicesParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  step: z.string().min(1),
+});
+export const PlanStepChoicesResultSchema = z.object({
+  fields: z.array(
+    z.object({
+      field: planRunField,
+      label: z.string(),
+      // What the step writes.
+      value: planRunValue,
+      choices: z.array(z.object({ value: planRunValue, label: z.string() })),
+    }),
+  ),
+});
+
+export const PlanSetStepParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  // The version the step was read from.
+  base: planVersion,
+  step: z.string().min(1),
+  field: planRunField,
+  value: planRunValue,
 });
 
 export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });

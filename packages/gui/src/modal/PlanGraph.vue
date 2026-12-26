@@ -11,6 +11,8 @@ import {
   type Node,
   problemText,
 } from './graph.ts';
+import type { RunField, StepFields } from './plan.ts';
+import StepRun from './StepRun.vue';
 
 const props = defineProps<{
   steps: readonly JobStepView[];
@@ -18,8 +20,17 @@ const props = defineProps<{
   warnings?: readonly StepProblem[] | undefined;
   undrawn?: readonly UndrawnStep[] | undefined;
   selected: string | null;
+  // What the current step may run on, when it can be changed.
+  choices?: { step: string; fields: StepFields } | null | undefined;
+  // Why no step can be changed.
+  locked?: string | undefined;
+  busy?: boolean | undefined;
 }>();
-const emit = defineEmits<{ select: [id: string] }>();
+const emit = defineEmits<{
+  select: [id: string];
+  current: [id: string | null];
+  set: [step: string, field: RunField, value: string | null];
+}>();
 
 const graph = computed(() => graphOf(props.steps, props.problems, props.warnings, props.undrawn));
 const current = computed(
@@ -27,6 +38,12 @@ const current = computed(
     graph.value.nodes.find((node) => node.id === props.selected) ?? firstNode(graph.value.nodes),
 );
 const root = ref<HTMLElement | null>(null);
+const stepRun = ref<InstanceType<typeof StepRun> | null>(null);
+watch(
+  () => current.value?.id ?? null,
+  (id) => emit('current', id),
+  { immediate: true },
+);
 
 function card(id: string): HTMLElement | null {
   return root.value?.querySelector(`[data-step="${id}"]`) ?? null;
@@ -54,6 +71,11 @@ function pick(node: Node): void {
 }
 
 function keydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && stepRun.value) {
+    event.preventDefault();
+    if (!event.repeat) stepRun.value.focus();
+    return;
+  }
   const way = direction(event);
   if (!way || !current.value) return;
   event.preventDefault();
@@ -175,6 +197,17 @@ defineExpose({ focus });
       <p v-for="(one, index) in current.warnings" :key="`w${index}`" class="warning">
         Warning · {{ problemText(one) }}
       </p>
+      <p v-if="locked" class="muted" data-testid="graph-locked">{{ locked }}</p>
+      <StepRun
+        v-else-if="choices?.step === current.id"
+        ref="stepRun"
+        :key="current.id"
+        :title="current.title"
+        :fields="choices.fields"
+        :busy="busy"
+        @set="(field, value) => emit('set', current!.id, field, value)"
+        @leave="focus"
+      />
     </section>
   </div>
 </template>
@@ -338,7 +371,7 @@ p {
 }
 .detail {
   flex: none;
-  max-height: 30%;
+  max-height: 45%;
   overflow-y: auto;
   padding-top: 10px;
   border-top: 1px solid var(--border-strong);
