@@ -71,6 +71,8 @@ export interface PausedLine {
 export interface SensorLine {
   sensor: string;
   config: string;
+  // In place of the advice to ignore the sensor.
+  advice?: string;
 }
 
 export interface AppliedLine {
@@ -276,7 +278,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
       : `stopped for the computer, ${data.reason}: what it left running was ended`,
   }),
   'machine.sensor': (data: SensorLine) => ({
-    line: stuckSensorText(data.sensor, data.config),
+    line: data.advice ?? stuckSensorText(data.sensor, data.config),
   }),
   'agent.injected': (data: InjectedLine, actor) => ({
     line: `report injected${by(actor)} (${data.part}), below`,

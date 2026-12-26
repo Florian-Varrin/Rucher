@@ -152,11 +152,11 @@ test('a reboot says when the machine shut down, and how hot it was', async () =>
     ...earlierBoot(),
     at,
     clean: false,
-    hottest: { name: 'acpitz', temperature: 101, critical: 103 },
+    hottest: { name: 'board', temperature: 88, critical: 90 },
   });
   await serve(root, env);
   expect(agentsOf(env, session)[0]!.stopped?.cause).toMatch(
-    /^machine shut down .*at \d\d:\d\d, at 101 °C$/,
+    /^machine shut down .*at \d\d:\d\d, at 88 °C$/,
   );
 });
 

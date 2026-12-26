@@ -72,19 +72,35 @@ Every other key is checked, resolved and shown by `rucher config show`, and wait
     "levels": { "3": "Heavy: keeps a game engine running." },
     "close": { "margin": 8, "seconds": 60, "availableMemory": 15, "cpu": 85 },
     "brake": { "margin": 4, "seconds": 20, "availableMemory": 6 },
-    "ignoredSensors": []
+    "ignoredSensors": [],
+    "sensors": { "sensor-a": { "close": 85, "brake": 92 } }
   }
 }
 ```
 
-| Key                      | Meaning                                                                                                                                                                                                                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `machine.points`         | the room for agents, in [level](server.md#levels) points. Unset: 8 from 16 processor threads and 32 GB of memory, 4 from 8 threads and 16 GB, 2 below                                                                                                                                |
-| `machine.levels.<1-4>`   | what each level means, given to whoever chooses one                                                                                                                                                                                                                                  |
-| `machine.close`          | a limit is close, no agent [starts](server.md#room) and agents are [paused](server.md#pause-and-emergency-brake): a sensor within `margin` °C of its own critical point for `seconds`, less than `availableMemory` percent of memory, or processors over `cpu` percent for `seconds` |
-| `machine.brake`          | the emergency, when agents are [frozen](server.md#pause-and-emergency-brake) and none starts, forced or not: a sensor within `margin` °C for `seconds`, or less than `availableMemory` percent of memory. Processor use alone never counts                                           |
-| bounds                   | `margin` 0 to 30 °C; `seconds` 0 to 300; `cpu` 10 to 100; `availableMemory` 1 to 50, or 0 for no limit. The brake's `margin` and `availableMemory` must be under the close ones, defaults included                                                                                   |
-| `machine.ignoredSensors` | sensors the limits leave out, by name (`acpitz`, or a chip's name and label such as `coretemp Package id 0`) or id (`thermal_zone0`); ids may change at a reboot                                                                                                                     |
+| Key                      | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machine.points`         | the room for agents, in [level](server.md#levels) points. Unset: 8 from 16 processor threads and 32 GB of memory, 4 from 8 threads and 16 GB, 2 below                                                                                                                                                                    |
+| `machine.levels.<1-4>`   | what each level means, given to whoever chooses one                                                                                                                                                                                                                                                                      |
+| `machine.close`          | a limit is close, no agent [starts](server.md#room) and agents are [paused](server.md#pause-and-emergency-brake): a sensor within `margin` °C of its own critical point (or at its own [`close`](#sensors)) for `seconds`, less than `availableMemory` percent of memory, or processors over `cpu` percent for `seconds` |
+| `machine.brake`          | the emergency, when agents are [frozen](server.md#pause-and-emergency-brake) and none starts, forced or not: a sensor within `margin` °C (or at its own [`brake`](#sensors)) for `seconds`, or less than `availableMemory` percent of memory. Processor use alone never counts                                           |
+| bounds                   | `margin` 0 to 30 °C; `seconds` 0 to 300; `cpu` 10 to 100; `availableMemory` 1 to 50, or 0 for no limit. The brake's `margin` and `availableMemory` must be under the close ones, defaults included                                                                                                                       |
+| `machine.ignoredSensors` | sensors the limits leave out, by name (a driver's name such as `acpitz`, or a chip's name and label such as `coretemp Package id 0`) or id (`thermal_zone0`); ids may change at a reboot                                                                                                                                 |
+| `machine.sensors`        | limits of one sensor, by name or id: `{ "close": °C, "brake": °C }`, each from 20 to 150. See [Sensors](#sensors)                                                                                                                                                                                                        |
+
+### Sensors
+
+Every temperature sensor the computer offers, thermal zone or chip, is read. By default its limits are those it declares: `close.margin` and `brake.margin` °C under its critical point. A sensor that declares no usable critical point is left out, and placeholder readings are always refused.
+
+`machine.sensors` gives a sensor its own limits:
+
+- `close` stops new agents and starts the pauses, `brake` is the [emergency](server.md#pause-and-emergency-brake). Each is used as given, with no margin taken from it. How long a sensor must stay past them is still `machine.close.seconds` and `machine.brake.seconds`.
+- One may be given alone: the other then follows the declared limit. On a sensor that declares none, only the given one applies, so give it a `brake` to have the emergency.
+- An entry under the sensor's id wins over one under its name. A name shared by several sensors covers them all.
+- `brake` must be above `close`, both given or one of them from the declared limit. Both given in the wrong order is a config error. When only the declared limit shows the wrong order, the error is logged and shown, and each limit is the lower of the given and the declared one.
+- A name no sensor has is said once in the server's log, as for `ignoredSensors`.
+
+While the global config cannot be loaded, whatever is wrong in it, the server keeps the `machine` settings that last loaded and shows the error until it is fixed. A server that starts on a broken config has none: it runs on the defaults, applies no [learned limit](server.md#sensors-that-read-high) and shows the error.
 
 ## Resolution
 

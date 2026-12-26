@@ -16,7 +16,7 @@ export interface AliveMark {
   // The request was a termination signal, as a shutting down machine sends.
   signal?: boolean | undefined;
   // The sensor then nearest its critical point.
-  hottest?: Pick<SensorReading, 'name' | 'temperature' | 'critical'> | undefined;
+  hottest?: (Pick<SensorReading, 'name' | 'temperature'> & { critical: number }) | undefined;
 }
 
 export function machineBootTime(): number {

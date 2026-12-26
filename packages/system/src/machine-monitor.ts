@@ -48,10 +48,10 @@ export interface MachineMonitor {
   /** For how long, in milliseconds, every reading up to the last one has passed the test. */
   heldFor(test: (reading: MachineReading) => boolean): number;
   /**
-   * For how long a sensor has stayed within `margin` °C of its critical point. A reading that
-   * misses it says nothing, unless it stays missing.
+   * For how long a sensor has stayed at `level` °C or more. A reading that misses it says
+   * nothing, unless it stays missing.
    */
-  nearFor(sensor: string, margin: number): number;
+  aboveFor(sensor: string, level: number): number;
   /** A process carrying `PROCESS_MARK=mark` was started for this owner. */
   track(owner: ProcessOwner, mark: string, pid: number): void;
   /** The owners with a process still running, those left behind by a stopped agent included. */
@@ -180,10 +180,10 @@ export function createMachineMonitor(options: MachineMonitorOptions = {}): Machi
     sample,
     reading: () => history.at(-1),
     heldFor: held,
-    nearFor: (sensor, margin) =>
+    aboveFor: (sensor, level) =>
       held((reading) => {
         const found = reading.sensors.find(({ id }) => id === sensor);
-        return found && found.critical - found.temperature <= margin;
+        return found && found.temperature >= level;
       }),
     track(owner, mark, pid) {
       const key = `${owner.session}/${owner.agent ?? ''}`;

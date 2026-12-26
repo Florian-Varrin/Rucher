@@ -5,6 +5,8 @@ import {
   plainDecider,
   ROOM_FULL,
   roomSettings,
+  sensorProblem,
+  type SurvivedBy,
   type Waiting,
 } from '@rucher/core';
 import { type Level, levelCost } from '@rucher/protocol';
@@ -36,13 +38,14 @@ export interface RoomOptions {
   decider?: Decider;
   now?: () => number;
   calmMs?: number | undefined;
+  survived?: SurvivedBy | undefined;
 }
 
 /** Answers "may this start?" for all that the server starts, and keeps who waits. */
 export class Room {
   private readonly queue: (Ticket & { reason?: string })[] = [];
   private readonly checks = new Set<string>();
-  private readonly unknownSensors = new Set<string>();
+  private readonly said = new Set<string>();
   private booting = 0;
   private pumping = false;
   private again = false;
@@ -67,8 +70,8 @@ export class Room {
 
   /** The emergency level passed, if one is: nothing may then be forced. */
   braking(): string | undefined {
-    const { brake, ignoredSensors } = roomSettings(this.options.env, this.options.machine);
-    return limitPassed(this.options.machine, brake, ignoredSensors);
+    const { env, machine, survived } = this.options;
+    return limitPassed(machine, roomSettings(env, machine), 'brake', survived);
   }
 
   /** Whether this would start now, after all that waits had its turn. */
@@ -146,9 +149,9 @@ export class Room {
   }
 
   private decide(queue: readonly Omit<Ticket, 'start' | 'held'>[]) {
-    const { env, machine, decider = plainDecider } = this.options;
+    const { env, machine, survived, decider = plainDecider } = this.options;
     const settings = roomSettings(env, machine);
-    this.noteUnknown(settings.ignoredSensors);
+    this.noteSensorConfig(settings);
     const taken = [...this.running(), ...[...this.checks].map(() => CHECK_LEVEL)].reduce<number>(
       (sum, level) => sum + levelCost(level, settings.points),
       0,
@@ -162,8 +165,7 @@ export class Room {
     }));
     // The emergency is told sooner than a close limit: it must hold starts back too.
     const close =
-      limitPassed(machine, settings.brake, settings.ignoredSensors) ??
-      limitPassed(machine, settings.close, settings.ignoredSensors);
+      limitPassed(machine, settings, 'brake', survived) ?? limitPassed(machine, settings, 'close');
     if (close) this.troubled();
     return decider({
       free: settings.points - taken,
@@ -175,15 +177,29 @@ export class Room {
     });
   }
 
-  private noteUnknown(ignored: readonly string[]): void {
+  private noteSensorConfig(settings: ReturnType<typeof roomSettings>): void {
     const sensors = this.options.machine.reading()?.sensors;
     if (!sensors) return;
-    for (const name of ignored) {
-      if (this.unknownSensors.has(name)) continue;
-      if (sensors.some((sensor) => sensor.id === name || sensor.name === name)) continue;
-      this.unknownSensors.add(name);
-      this.options.log(`machine.ignoredSensors: no sensor is named ${name}`);
+    const named = {
+      ignoredSensors: settings.ignoredSensors,
+      sensors: Object.keys(settings.sensors),
+    };
+    for (const [key, names] of Object.entries(named)) {
+      for (const name of names) {
+        if (sensors.some((sensor) => sensor.id === name || sensor.name === name)) continue;
+        this.sayOnce(`machine.${key}: no sensor is named ${name}`);
+      }
     }
+    for (const sensor of sensors) {
+      const problem = sensorProblem(sensor, settings);
+      if (problem) this.sayOnce(problem);
+    }
+  }
+
+  private sayOnce(line: string): void {
+    if (this.said.has(line)) return;
+    this.said.add(line);
+    this.options.log(line);
   }
 
   private now(): number {

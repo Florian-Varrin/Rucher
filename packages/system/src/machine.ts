@@ -7,9 +7,9 @@ export interface SensorReading {
   // Stable while the machine stays up.
   id: string;
   name: string;
-  // Both in °C; the critical point is the sensor's own.
+  // Both in °C; the critical point is the sensor's own, absent when it declares no usable one.
   temperature: number;
-  critical: number;
+  critical?: number;
 }
 
 export interface CpuTimes {
@@ -63,34 +63,33 @@ async function zoneSensor(folder: string, id: string): Promise<SensorReading | u
     const value = await degrees(join(folder, file.replace(/type$/, 'temp')), CRITICAL);
     if (value !== undefined) criticals.push(value);
   }
-  if (criticals.length === 0) return undefined;
   const temperature = await degrees(join(folder, 'temp'), TEMPERATURE);
   if (temperature === undefined) return undefined;
   const name = (await text(join(folder, 'type'))) ?? id;
-  return { id, name, temperature, critical: Math.min(...criticals) };
+  const critical = criticals.length > 0 ? { critical: Math.min(...criticals) } : {};
+  return { id, name, temperature, ...critical };
 }
 
 async function chipSensors(folder: string, chip: string): Promise<SensorReading[]> {
   const name = (await text(join(folder, 'name'))) ?? chip;
   const sensors: SensorReading[] = [];
-  for (const file of await names(folder, /^temp\d+_crit$/)) {
-    const prefix = file.slice(0, -'_crit'.length);
-    const critical = await degrees(join(folder, file), CRITICAL);
-    if (critical === undefined) continue;
-    const temperature = await degrees(join(folder, `${prefix}_input`), TEMPERATURE);
+  for (const file of await names(folder, /^temp\d+_input$/)) {
+    const prefix = file.slice(0, -'_input'.length);
+    const temperature = await degrees(join(folder, file), TEMPERATURE);
     if (temperature === undefined) continue;
+    const critical = await degrees(join(folder, `${prefix}_crit`), CRITICAL);
     const label = await text(join(folder, `${prefix}_label`));
     sensors.push({
       id: `${chip}/${prefix}`,
       name: label ? `${name} ${label}` : name,
       temperature,
-      critical,
+      ...(critical === undefined ? {} : { critical }),
     });
   }
   return sensors;
 }
 
-/** Every sensor with a believable temperature and critical point of its own. */
+/** Every sensor with a believable temperature, with its critical point when it declares one. */
 export async function readSensors(sysRoot: string): Promise<SensorReading[]> {
   const thermal = join(sysRoot, 'class', 'thermal');
   const hwmon = join(sysRoot, 'class', 'hwmon');
@@ -106,7 +105,10 @@ export async function readSensors(sysRoot: string): Promise<SensorReading[]> {
   ).flat();
   // A thermal zone may show up again as a chip.
   const twice = (chip: SensorReading) =>
-    zones.some((zone) => zone.name === chip.name && zone.critical === chip.critical);
+    zones.some(
+      (zone) =>
+        zone.name === chip.name && (chip.critical === undefined || zone.critical === chip.critical),
+    );
   return [...zones, ...chips.filter((chip) => !twice(chip))];
 }
 

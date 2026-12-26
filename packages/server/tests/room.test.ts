@@ -73,10 +73,10 @@ function fakeMachine() {
       at: Date.now(),
       processors: 8,
       memory: { total: 100, available: machine.available },
-      sensors: [{ id: 'z', name: 'acpitz', temperature: machine.near ? 100 : 40, critical: 103 }],
+      sensors: [{ id: 'z', name: 'board', temperature: machine.near ? 88 : 40, critical: 90 }],
     }),
     heldFor: () => 0,
-    nearFor: () => machine.near,
+    aboveFor: () => machine.near,
     track: () => undefined,
     usage: () => [],
     onReading: () => () => undefined,
@@ -212,7 +212,7 @@ test('a waiting agent is started by hand with a warning, but not during the brak
   expect(await offered()).toBeUndefined();
   expect((await force()).agents[0]).toMatchObject({
     started: false,
-    reason: 'the machine is at an emergency level: acpitz is too hot',
+    reason: 'the machine is at an emergency level: board is too hot',
   });
   machine.near = 0;
   expect((await force()).agents[0]).toMatchObject({
@@ -363,4 +363,33 @@ test('what was sent to a waiting agent is given back after a restart', async () 
   await second.client.request('agent.close', { session: cart, agent: 'other' });
   await until(() => heard('fresh').includes('USE MEMCACHED'), 'the message of the new one');
   expect(heard('fresh')).toContain('You are agent `fresh`');
+});
+
+test('an override for a sensor that does not exist, or in the wrong order, is said once', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-sensors-'));
+  const env: NodeJS.ProcessEnv = { RUCHER_HOME: root, HOME: root };
+  const config = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(config), { recursive: true });
+  const sensors = { nowhere: { brake: 80 }, board: { brake: 70 } };
+  writeFileSync(config, JSON.stringify({ machine: { sensors } }));
+  const machine = {
+    reading: () => ({
+      at: 0,
+      processors: 8,
+      memory: { total: 100, available: 50 },
+      sensors: [{ id: 'z', name: 'board', temperature: 40, critical: 90 }],
+    }),
+    aboveFor: () => 0,
+    heldFor: () => 0,
+  } as unknown as MachineMonitor;
+  const lines: string[] = [];
+  const room = new Room({ env, machine, log: (line) => lines.push(line) });
+
+  room.fits(1);
+  room.fits(1);
+  rmSync(root, { recursive: true, force: true });
+  expect(lines).toEqual([
+    'machine.sensors: no sensor is named nowhere',
+    'machine.sensors.board: brake (70 °C) must be above close (82 °C)',
+  ]);
 });

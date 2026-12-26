@@ -34,4 +34,4 @@
 {"jsonrpc": "2.0", "method": "apply.blocked", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "agent": "ttl", "id": 2, "blocked": [{"repo": "/home/me/shop/shop-api", "cause": "conflict", "files": ["src/cache.ts"], "lines": ["CONFLICT (content): Merge conflict in src/cache.ts"]}]}}
 {"jsonrpc": "2.0", "method": "presets.changed", "params": {"workspace": "shop"}}
 {"jsonrpc": "2.0", "method": "job.event", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "id": "job-3:7", "job": 3, "step": "r3", "agent": "invalidation-review", "text": "invalidation-review handed in 2 findings", "at": "2026-12-06T10:00:09.000Z"}}
-{"jsonrpc": "2.0", "method": "machine.changed", "params": {"machine": {"text": "agents frozen · SEN2 88 °C, limit 80"}}}
+{"jsonrpc": "2.0", "method": "machine.changed", "params": {"machine": {"text": "agents frozen · sensor-a 66 °C, limit 60"}}}

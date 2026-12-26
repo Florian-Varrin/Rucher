@@ -452,7 +452,14 @@ export {
 } from './config.ts';
 export {
   effectiveRun,
+  followedSensors,
   globalConfigPath,
+  sensorOverride,
+  sensorProblem,
+  type MachineSettings,
+  SENSOR_CEILING,
+  SUGGESTED_HEADROOM,
+  suggestedLimits,
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,

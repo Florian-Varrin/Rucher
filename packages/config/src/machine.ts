@@ -17,6 +17,14 @@ export interface MachineLimit {
   availableMemory: number;
 }
 
+export interface SensorOverride {
+  // °C, each used as given.
+  close?: number | undefined;
+  brake?: number | undefined;
+}
+
+export type MachineStage = 'close' | 'brake';
+
 export interface MachineSettings {
   // The room for agents, in points.
   points: number;
@@ -26,6 +34,8 @@ export interface MachineSettings {
   // Agents are paused at once.
   brake: MachineLimit;
   ignoredSensors: string[];
+  // By a sensor's name or id.
+  sensors: Record<string, SensorOverride>;
 }
 
 const GIB = 1024 ** 3;
@@ -57,7 +67,13 @@ export function levelDescriptions(global: Source): LevelDescription[] {
 /** An emergency must be nearer than a close limit, defaults included. */
 export function machineProblems(global: Source): string[] {
   const value = reader(global);
-  return (['margin', 'availableMemory'] as const).flatMap((name) => {
+  const sensors = Object.entries(value<MachineSettings['sensors']>('sensors')).flatMap(
+    ([sensor, { close, brake }]) =>
+      close === undefined || brake === undefined || brake > close
+        ? []
+        : [wrongOrder(sensor, close, brake)],
+  );
+  const limits = (['margin', 'availableMemory'] as const).flatMap((name) => {
     const close = value<number>(`close.${name}`);
     const brake = value<number>(`brake.${name}`);
     const off = name === 'availableMemory' && close === 0 && brake === 0;
@@ -65,6 +81,11 @@ export function machineProblems(global: Source): string[] {
       ? []
       : [`machine.brake.${name} (${brake}) must be under machine.close.${name} (${close})`];
   });
+  return [...limits, ...sensors];
+}
+
+function wrongOrder(sensor: string, close: number, brake: number): string {
+  return `machine.sensors.${sensor}: brake (${brake} °C) must be above close (${close} °C)`;
 }
 
 export function machineSettings(global: Source, size: MachineSize): MachineSettings {
@@ -80,6 +101,7 @@ export function machineSettings(global: Source, size: MachineSize): MachineSetti
     close: { ...limit('close'), cpu: value('close.cpu') },
     brake: limit('brake'),
     ignoredSensors: value('ignoredSensors'),
+    sensors: value('sensors'),
   };
 }
 
@@ -89,4 +111,87 @@ export function followedSensors<Sensor extends { id: string; name: string }>(
   ignored: readonly string[],
 ): Sensor[] {
   return sensors.filter(({ id, name }) => !ignored.includes(id) && !ignored.includes(name));
+}
+
+interface LimitedSensor {
+  id: string;
+  name: string;
+  critical?: number | undefined;
+}
+
+type SensorSettings = Pick<MachineSettings, 'close' | 'brake' | 'sensors'>;
+
+/** What the config gives a sensor: by its id, else by its name. */
+export function sensorOverride(
+  { id, name }: LimitedSensor,
+  sensors: MachineSettings['sensors'],
+): SensorOverride | undefined {
+  const key = [id, name].find((one) => Object.hasOwn(sensors, one));
+  return key === undefined ? undefined : sensors[key];
+}
+
+/** An override that leaves no room between close and brake, once the declared limit fills it. */
+export function sensorProblem(sensor: LimitedSensor, settings: SensorSettings): string | undefined {
+  const given = sensorOverride(sensor, settings.sensors);
+  if (!given) return undefined;
+  const [close, brake] = (['close', 'brake'] as const).map(
+    (stage) =>
+      given[stage] ??
+      (sensor.critical === undefined ? undefined : sensor.critical - settings[stage].margin),
+  );
+  if (close === undefined || brake === undefined || brake > close) return undefined;
+  return wrongOrder(sensor.name, close, brake);
+}
+
+export interface SensorLevel {
+  // Past from this temperature on.
+  at: number;
+  // The limit to name.
+  most: number;
+}
+
+/**
+ * Where a sensor is past a stage, if it can be. `survived` is what it has reached with no
+ * shutdown: it only raises an emergency the config says nothing of.
+ */
+export function sensorLevel(
+  sensor: LimitedSensor,
+  settings: SensorSettings,
+  stage: MachineStage,
+  survived?: number,
+): SensorLevel | undefined {
+  const override = sensorOverride(sensor, settings.sensors);
+  const given = override?.[stage];
+  const { critical } = sensor;
+  const declared = critical === undefined ? undefined : critical - settings[stage].margin;
+  if (given !== undefined) {
+    // In doubt, the lower of the two.
+    if (declared !== undefined && declared < given && sensorProblem(sensor, settings)) {
+      return { at: declared, most: critical! };
+    }
+    return { at: given, most: given };
+  }
+  if (declared === undefined) return undefined;
+  if (stage === 'brake' && !override && survived !== undefined) {
+    const raised = Math.min(survived, SENSOR_CEILING);
+    // Readings are in thousandths: strictly above what was survived.
+    if (raised >= declared) return { at: raised + 0.0005, most: raised };
+  }
+  return { at: declared, most: critical! };
+}
+
+// How far above what a sensor survived a suggestion goes.
+export const SUGGESTED_HEADROOM = 2;
+// No suggestion and no learned raise goes over it.
+export const SENSOR_CEILING = 105;
+
+/** Limits to offer for a sensor past `level` with no shutdown; absent when none would help. */
+export function suggestedLimits(
+  level: number,
+  survived: number,
+  settings: Pick<MachineSettings, 'close' | 'brake'>,
+): { close: number; brake: number } | undefined {
+  const brake = Math.min(Math.floor(survived) + SUGGESTED_HEADROOM, SENSOR_CEILING);
+  if (brake <= level) return undefined;
+  return { close: brake - (settings.close.margin - settings.brake.margin), brake };
 }

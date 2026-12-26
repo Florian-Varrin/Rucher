@@ -155,13 +155,13 @@ test('the bottom bar shows the machine while a limit is close, and nothing when 
   const bar = () => renderToString(createSSRApp(StatusLine, { desk, session: session() }));
   expect(await bar()).not.toContain('status-machine');
   desk.state.snapshot!.machine = {
-    text: 'agents frozen · SEN2 88 °C, limit 80',
-    warning: 'add SEN2 to machine.ignoredSensors',
+    text: 'agents frozen · sensor-a 66 °C, limit 60',
+    warning: 'add sensor-a to machine.ignoredSensors',
   };
   const html = await bar();
   desk.stop();
-  expect(html).toContain('agents frozen · SEN2 88 °C, limit 80');
-  expect(html).toContain('add SEN2 to machine.ignoredSensors');
+  expect(html).toContain('agents frozen · sensor-a 66 °C, limit 60');
+  expect(html).toContain('add sensor-a to machine.ignoredSensors');
 });
 
 test('Later hides the line until another agent stops', async () => {

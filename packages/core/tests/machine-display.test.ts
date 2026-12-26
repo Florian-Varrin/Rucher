@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import {
   enrichStatusView,
+  limitPassed,
   limitReading,
   passedLimit,
   pausedCause,
@@ -8,6 +9,7 @@ import {
   renderSections,
 } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
+import { machineSettings } from '@rucher/config';
 import type { MachineMonitor, MachineReading } from '@rucher/system';
 
 function setup() {
@@ -47,7 +49,7 @@ test('an agent that waits for room says its level, in the list, the pane and the
 
 test('a paused agent says why once, and may be started by hand outside an emergency', () => {
   const { carnet, agent, listed, pane, served } = setup();
-  const cause = 'acpitz 100 °C for 25 s';
+  const cause = 'board 88 °C for 25 s';
   carnet.agents.markStopped(agent.id, { kind: 'paused', cause });
   carnet.agents.waitForRoom(agent.id);
   carnet.agents.moveStatus(agent.id, 'running', `paused: ${cause}`);
@@ -81,7 +83,7 @@ function monitor(reading: Partial<MachineReading>, lasted: number): MachineMonit
     sample: () => Promise.resolve(),
     reading: () => full,
     heldFor: () => lasted,
-    nearFor: () => lasted,
+    aboveFor: () => lasted,
     track: () => undefined,
     usage: () => [],
     onReading: () => () => undefined,
@@ -89,16 +91,41 @@ function monitor(reading: Partial<MachineReading>, lasted: number): MachineMonit
 }
 
 test('each limit is told with what was measured', () => {
-  const limit = { margin: 8, seconds: 20, availableMemory: 15, cpu: 85 };
+  const settings = machineSettings(new Map(), { processors: 8, memory: 0 });
   const told = (reading: Partial<MachineReading>) => {
-    const passed = passedLimit(monitor(reading, 25_000), limit, [])!;
+    const passed = passedLimit(monitor(reading, 60_000), settings, 'close')!;
     return [pausedCause(passed), limitReading(passed)];
   };
-  const sensors = [{ id: 'z', name: 'SEN2', temperature: 88.2, critical: 80 }];
-  expect(told({ sensors })).toEqual(['SEN2 88 °C for 25 s', 'SEN2 88 °C, limit 80']);
+  const sensors = [{ id: 'z', name: 'sensor-a', temperature: 66.2, critical: 60 }];
+  expect(told({ sensors })).toEqual(['sensor-a 66 °C for 60 s', 'sensor-a 66 °C, limit 60']);
   expect(told({ memory: { total: 100, available: 5 } })).toEqual([
     'memory is low: 5 % available',
     '5 % memory available, limit 15',
   ]);
-  expect(told({ cpu: 0.92 })).toEqual(['processors at 92 % for 25 s', 'processors 92 %, limit 85']);
+  expect(told({ cpu: 0.92 })).toEqual(['processors at 92 % for 60 s', 'processors 92 %, limit 85']);
+});
+
+test('the limit named is the one in force: an override, or what was survived', () => {
+  const sensors = [{ id: 'z', name: 'sensor-a', temperature: 66.2, critical: 60 }];
+  const settings = machineSettings(new Map(), { processors: 8, memory: 0 });
+  const overridden = { ...settings, sensors: { 'sensor-a': { brake: 65 } } };
+  const read = monitor({ sensors }, 60_000);
+  expect(limitReading(passedLimit(read, overridden, 'brake')!)).toBe('sensor-a 66 °C, limit 65');
+  expect(limitReading(passedLimit(read, settings, 'brake', () => 64)!)).toBe(
+    'sensor-a 66 °C, limit 64',
+  );
+});
+
+test('a sensor known to read high does not hide a real one past its limit', () => {
+  const sensors = [
+    { id: 'a', name: 'sensor-a', temperature: 66, critical: 60 },
+    { id: 'b', name: 'board', temperature: 88, critical: 90 },
+  ];
+  const settings = machineSettings(new Map(), { processors: 8, memory: 0 });
+  const trusted = ({ name }: { name: string }) => (name === 'sensor-a' ? 70 : undefined);
+  const read = monitor({ sensors }, 60_000);
+  expect(limitPassed(read, settings, 'brake', trusted)).toBe('board is too hot');
+  const alone = monitor({ sensors: [sensors[0]!] }, 60_000);
+  expect(limitPassed(alone, settings, 'brake', trusted)).toBeUndefined();
+  expect(limitPassed(alone, settings, 'close', trusted)).toBe('sensor-a is too hot');
 });

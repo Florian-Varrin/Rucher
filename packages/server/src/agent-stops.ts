@@ -46,17 +46,19 @@ function clock(at: number, now: Date): string {
   return `on ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${time}`;
 }
 
+export function rebootedSince(previous: Boot, { boot, bootId }: Boot): boolean {
+  return previous.bootId && bootId
+    ? previous.bootId !== bootId
+    : !(Math.abs(previous.boot - boot) <= SAME_BOOT_MS);
+}
+
 /** What to say of agents found stopped, from what the previous server last wrote. */
 export function stopCauses(
   previous: AliveMark | undefined,
   { boot, bootId }: Boot,
   now = new Date(),
 ): StopCauses {
-  const rebooted =
-    previous !== undefined &&
-    (previous.bootId && bootId
-      ? previous.bootId !== bootId
-      : Math.abs(previous.boot - boot) > SAME_BOOT_MS);
+  const rebooted = previous !== undefined && rebootedSince(previous, { boot, bootId });
   const cut = previous !== undefined && !previous.clean;
   let shutdown: string | undefined;
   if (rebooted && (cut || previous.signal)) {

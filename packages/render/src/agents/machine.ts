@@ -2,7 +2,7 @@
 
 export type PassedLimit =
   | { limit: 'memory'; available: number; least: number }
-  | { limit: 'sensor'; name: string; temperature: number; critical: number; seconds: number }
+  | { limit: 'sensor'; name: string; temperature: number; most: number; seconds: number }
   | { limit: 'cpu'; used: number; most: number; seconds: number };
 
 export const WAITING_NOTE = 'waiting for room';
@@ -27,12 +27,70 @@ export function limitReading(passed: PassedLimit): string {
     return `${Math.round(passed.available)} % memory available, limit ${passed.least}`;
   }
   return passed.limit === 'sensor'
-    ? `${passed.name} ${degrees(passed.temperature)}, limit ${Math.round(passed.critical)}`
+    ? `${passed.name} ${degrees(passed.temperature)}, limit ${Math.round(passed.most)}`
     : `processors ${Math.round(passed.used)} %, limit ${passed.most}`;
 }
 
 export function stuckSensorText(sensor: string, config: string): string {
   return `${sensor} has stayed at the emergency level: agents stay paused. If this sensor reads high, add "${sensor}" to machine.ignoredSensors in ${config}`;
+}
+
+export interface SensorSeen {
+  sensor: string;
+  // What it passed, and the highest it reached and survived.
+  level: number;
+  survived: number;
+  // Absent while it has not come back under the level.
+  times?: number;
+  // Another sensor bears its name.
+  shared: boolean;
+  // Whether a value can be suggested.
+  suggested: boolean;
+  ceiling: number;
+}
+
+export function sensorSeenText(seen: SensorSeen): string {
+  const { sensor, level, survived, times, shared, suggested, ceiling } = seen;
+  const passed =
+    times === undefined
+      ? `has stayed past ${degrees(level)}`
+      : `passed ${degrees(level)} ${times} times`;
+  const text = `${sensor} ${passed}, up to ${degrees(survived)}, with no shutdown.`;
+  if (shared) {
+    return `${text} Several sensors share this name and their ids move at a reboot: no safe line can be given for it. An entry under this name in machine.sensors gives its limits to all of them, machine.ignoredSensors leaves them all out.`;
+  }
+  if (!suggested) return `${text} No limit is suggested above ${degrees(ceiling)}.`;
+  return times === undefined ? `${text} Change its limits only if it reads high.` : text;
+}
+
+export interface SensorLines {
+  entries: readonly { key: string; close: number; brake: number }[];
+  // What the config already holds around them.
+  holds: 'sensors' | 'machine' | 'neither';
+  config: string;
+  headroom: number;
+  ceiling: number;
+}
+
+export function sensorLinesText({
+  entries,
+  holds,
+  config,
+  headroom,
+  ceiling,
+}: SensorLines): string {
+  const lines = entries
+    .map(
+      ({ key, close, brake }) => `${JSON.stringify(key)}: { "close": ${close}, "brake": ${brake} }`,
+    )
+    .join(', ');
+  const block = `"sensors": { ${lines} }`;
+  const where = {
+    sensors: `add inside "machine", "sensors" in ${config}: ${lines}`,
+    machine: `add inside "machine" in ${config}: ${block}`,
+    neither: `add at the top level of ${config}: "machine": { ${block} }`,
+  }[holds];
+  return `To change these limits, ${where} (brake is at most ${headroom} °C above the highest survived and never above ${degrees(ceiling)}, close keeps the distance of your close and brake margins).`;
 }
 
 export function forceResumeQuestion(name: string, cause: string): string {

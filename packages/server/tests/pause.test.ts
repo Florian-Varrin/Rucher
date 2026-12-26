@@ -66,7 +66,8 @@ interface Used {
 
 // What the server knows of the machine changes only when it samples it, as on a real one.
 function fakeMachine() {
-  const state = { available: 50, temperature: 40, nearFor: 0 };
+  // `other` names a second sensor, reading as the first.
+  const state = { available: 50, temperature: 40, nearFor: 0, other: '' };
   const used = new Map<number, Used>();
   const listeners = new Set<() => void>();
   let seen = { ...state };
@@ -89,10 +90,15 @@ function fakeMachine() {
       at: Date.now(),
       processors: 8,
       memory: { total: 100, available: seen.available },
-      sensors: [{ id: 'z', name: 'acpitz', temperature: seen.temperature, critical: 103 }],
+      sensors: [
+        { id: 'z', name: 'board', temperature: seen.temperature, critical: 90 },
+        ...(seen.other
+          ? [{ id: 'y', name: seen.other, temperature: seen.temperature, critical: 90 }]
+          : []),
+      ],
     }),
     heldFor: () => 0,
-    nearFor: () => seen.nearFor,
+    aboveFor: () => seen.nearFor,
     track: () => undefined,
     usage: () => owners,
     onReading(listener) {
@@ -106,7 +112,7 @@ function fakeMachine() {
     used,
     read: sample,
     hot() {
-      state.temperature = 100;
+      state.temperature = 88;
       state.nearFor = 60_000;
       sample();
     },
@@ -258,7 +264,7 @@ linux('a close limit pauses the costliest agent once its write is whole', async 
   report(big.runner, 'started');
   await settle();
 
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   // Within 8 °C, not 4: close, no emergency.
   machine.read();
@@ -270,7 +276,7 @@ linux('a close limit pauses the costliest agent once its write is whole', async 
   expect(readFileSync(file, 'utf8')).toBe(WHOLE);
   await until(() => listener.child.signalCode !== null, 'its server ended');
   expect(await portFree(port)).toBe(true);
-  expect(agent('big').stopped?.cause).toBe('acpitz 96 °C for 60 s');
+  expect(agent('big').stopped?.cause).toBe('board 83 °C for 60 s');
   expect(agent('big').status).toBe('running');
   expect(small.runner.closed).toBe(false);
   expect(other.child.signalCode).toBeNull();
@@ -359,7 +365,7 @@ linux('a sensor that keeps the brake on is named once to the session', async () 
     machine.read();
   }
   expect(lines('machine.sensor')).toHaveLength(1);
-  expect(lines('machine.sensor')[0]!.data).toMatchObject({ sensor: 'acpitz' });
+  expect(lines('machine.sensor')[0]!.data).toMatchObject({ sensor: 'board' });
 });
 
 linux('a server leaves nothing frozen, the one before it included', async () => {
@@ -390,7 +396,7 @@ linux('the brake is not held back by a pause waiting for a call to end', async (
   machine.used.set(one.id, { cpu: 3, memory: 0, processes: [process.ref] });
   report(one.runner, 'started');
   await settle();
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -461,7 +467,7 @@ linux('near a limit, what a handed in agent left running is not touched', async 
   machine.used.set(done.id, { cpu: 3, memory: 0, processes: [devServer.ref] });
   machine.used.set(busy.id, { cpu: 1, memory: 0, processes: [build.ref] });
 
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await until(() => build.child.signalCode !== null, 'the working one paused');
@@ -502,7 +508,7 @@ linux('one that hands in while a near limit pause waits keeps what it left', asy
   // A call that does not end holds the pause.
   report(one.runner, 'started');
   await settle();
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -542,7 +548,7 @@ linux('an emergency with nobody worth pausing freezes once, and names the sensor
   expect(frozen).toBe(0);
   expect(thinking.child.signalCode).toBeNull();
   expect(lines('machine.sensor')).toHaveLength(1);
-  expect(paused(lines('machine.sensor'))[0]).toMatchObject({ sensor: 'acpitz' });
+  expect(paused(lines('machine.sensor'))[0]).toMatchObject({ sensor: 'board' });
 });
 
 linux('a sensor that cools while agents are frozen gets the costliest paused', async () => {
@@ -594,7 +600,7 @@ linux('what the agent had not read is sent after it resumes, silent texts too', 
     target: { to: 'agent', name: 'one' },
     text: 'use postgres instead',
   });
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -614,7 +620,7 @@ linux('one waiting for the human is not set back to work by itself', async () =>
   const devServer = await program(IDLE);
   machine.used.set(one.id, { cpu: 3, memory: 0, processes: [devServer.ref] });
   await settle();
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await until(() => lines('agent.paused').length === 1, 'the pause');
@@ -641,7 +647,7 @@ linux('a session closed while its agent is being paused keeps it closed', async 
   let open!: () => void;
   one.runner.closeGate = new Promise((resolve) => (open = resolve));
   await settle();
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -794,7 +800,7 @@ linux('a runner that never gives a message back does not hold the pause', async 
     target: { to: 'agent', name: 'one' },
     text: 'stop there',
   });
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -825,7 +831,7 @@ linux('a pause given up for a hand in gives the runner its messages again', asyn
     target: { to: 'agent', name: 'one' },
     text: 'one more thing',
   });
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -850,7 +856,7 @@ linux('a runner that never answers an interrupt or a close does not hold the pau
   one.runner.interrupt = never;
   one.runner.close = never;
   await settle();
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await until(() => lines('agent.paused').length === 1, 'the pause');
@@ -874,7 +880,7 @@ linux('a start that never ends its brief does not hold the pause', async () => {
   await until(() => harness.runners.some((runner) => runner.opts.agent), 'its process');
   const build = await program(IDLE);
   machine.used.set(agent('one').id, { cpu: 3, memory: 0, processes: [build.ref] });
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await until(() => lines('agent.paused').length === 1, 'the pause');
@@ -903,7 +909,7 @@ linux('a message a given up pause cannot give back holds no turn', async () => {
     target: { to: 'agent', name: 'one' },
     text: 'one more thing',
   });
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await settle();
@@ -967,7 +973,7 @@ linux('a paused agent started by hand is left alone while the limit stays close'
     machine.used.set(id, { cpu, memory: 0, processes: [started] });
   };
   const close = () => {
-    machine.state.temperature = 96;
+    machine.state.temperature = 83;
     machine.state.nearFor = 60_000;
     machine.read();
   };
@@ -986,7 +992,7 @@ linux('a paused agent started by hand is left alone while the limit stays close'
   // The other one runs again a few readings later.
   await expect
     .poll(() => (machine.read(), offered()))
-    .toContain('paused to protect this computer: acpitz');
+    .toContain('paused to protect this computer: board');
   expect((await force()).agents[0]).toMatchObject({
     started: true,
     warning: expect.stringContaining('without room'),
@@ -1051,7 +1057,7 @@ linux('nothing is started by hand while the brake still holds agents', async () 
   report(big.runner, 'started');
   await settle();
   report(big.runner, 'done');
-  machine.state.temperature = 96;
+  machine.state.temperature = 83;
   machine.state.nearFor = 60_000;
   machine.read();
   await until(() => agent('big').stopped?.kind === 'paused' && big.runner.closed, 'the pause');
@@ -1060,7 +1066,7 @@ linux('nothing is started by hand while the brake still holds agents', async () 
   machine.hot();
   await until(() => stopped(second.child.pid!), 'frozen');
   // Under the brake again, the agents still held.
-  machine.state.temperature = 98;
+  machine.state.temperature = 84;
   machine.read();
   const { workspaces } = await client.request('state.snapshot', {});
   const rows = workspaces[0]!.sessions.flatMap((view) => view.agents);
@@ -1083,7 +1089,7 @@ linux('an agent started by hand on a calm machine is left alone at the next limi
     machine.used.set(id, { cpu, memory: 0, processes: [started] });
   };
   const close = () => {
-    machine.state.temperature = 96;
+    machine.state.temperature = 83;
     machine.state.nearFor = 60_000;
     machine.read();
   };
@@ -1138,4 +1144,67 @@ linux('a value moving across the brake after a pause is told once', async () => 
   read(50);
   await settle();
   expect(told).toHaveLength(before);
+});
+
+// Three times past the declared level, for as long as readings must to count.
+async function threePasses(machine: ReturnType<typeof fakeMachine>) {
+  for (let i = 0; i < 3; i++) {
+    machine.hot();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    machine.read();
+    machine.cool();
+  }
+}
+
+// An emergency that starts at the first reading past it.
+function quickHome(sensors?: object) {
+  const where = home();
+  const config = globalConfigPath(rucherPaths(where.env).config);
+  const machine = { points: 8, brake: { seconds: 0 }, ...(sensors ? { sensors } : {}) };
+  writeFileSync(config, JSON.stringify({ machine }));
+  return { ...where, config };
+}
+
+linux('a sensor often past its limit stops braking, and a limit is suggested', async () => {
+  const { client, machine } = await serve({ recurMs: 0 }, quickHome());
+  await threePasses(machine);
+  const { machine: shown } = await client.request('server.status', {});
+  expect(shown?.text).toBe('');
+  expect(shown?.warning).toContain('board passed 86 °C 3 times, up to 88 °C, with no shutdown.');
+  expect(shown?.warning).toContain('add inside "machine" in ');
+  expect(shown?.warning).toContain('"sensors": { "board": { "close": 86, "brake": 90 } }');
+});
+
+linux('two suggestions come as one, fitting the sensors the config holds', async () => {
+  const where = quickHome({ elsewhere: { brake: 70 } });
+  const { client, machine } = await serve({ recurMs: 0 }, where);
+  machine.state.other = 'sensor-a';
+  await threePasses(machine);
+  const { machine: shown } = await client.request('server.status', {});
+  expect(shown?.warning).toContain('add inside "machine", "sensors" in ');
+  expect(shown?.warning).toContain(
+    '"board": { "close": 86, "brake": 90 }, "sensor-a": { "close": 86, "brake": 90 }',
+  );
+});
+
+linux('a shared name gets no line', async () => {
+  const { client, machine } = await serve({ recurMs: 0 }, quickHome());
+  machine.state.other = 'board';
+  await threePasses(machine);
+  const { machine: shown } = await client.request('server.status', {});
+  expect(shown?.warning).toContain('no safe line can be given for it');
+  expect(shown?.warning).not.toContain('"close"');
+});
+
+linux('a config broken while the server runs keeps its last settings, and says so', async () => {
+  const where = quickHome({ board: { close: 45, brake: 50 } });
+  const { client, machine } = await serve({}, where);
+  machine.state.temperature = 60;
+  machine.state.nearFor = 60_000;
+  machine.read();
+  writeFileSync(where.config, '{ "nope": 1 }');
+  machine.read();
+  const { machine: shown } = await client.request('server.status', {});
+  expect(shown?.text).toContain('board 60 °C, limit 50');
+  expect(shown?.warning).toContain('the machine settings that last loaded stay in force');
 });

@@ -62,12 +62,16 @@ const context = computed(() => {
       {{ running }} running ·
       <span :class="{ waits: session.waiting > 0 }">{{ session.waiting }} waiting</span>
     </span>
-    <span v-if="machine" class="warn" role="status" data-testid="status-machine">{{
+    <span v-if="machine?.text" class="warn" role="status" data-testid="status-machine">{{
       machine.text
     }}</span>
-    <span v-if="machine?.warning" class="run" data-testid="status-machine-warning">{{
-      machine.warning
-    }}</span>
+    <span
+      v-if="machine?.warning"
+      class="run"
+      data-testid="status-machine-warning"
+      :title="machine.warning"
+      >{{ machine.warning }}</span
+    >
     <span v-if="messagesOnly" class="run" data-testid="status-stream">messages only</span>
     <button
       type="button"

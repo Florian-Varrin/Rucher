@@ -1,3 +1,4 @@
+import { machineSettings } from '@rucher/config';
 import type { MachineMonitor, MachineReading } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -76,7 +77,7 @@ function monitor(reading: Partial<MachineReading>, nearFor = 0, heldFor = 0): Ma
     sample: () => Promise.resolve(),
     reading: () => full,
     heldFor: () => heldFor,
-    nearFor: () => nearFor,
+    aboveFor: () => nearFor,
     track: () => undefined,
     usage: () => [],
     onReading: () => () => undefined,
@@ -84,16 +85,16 @@ function monitor(reading: Partial<MachineReading>, nearFor = 0, heldFor = 0): Ma
 }
 
 test('a limit is passed by memory at once, by heat and processors once they last', () => {
-  const limit = { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 };
-  const hot = { sensors: [{ id: 'z', name: 'acpitz', temperature: 97, critical: 103 }] };
-  expect(limitPassed(monitor({ memory: { total: 100, available: 10 } }), limit, [])).toBe(
-    'memory is low',
-  );
-  expect(limitPassed(monitor(hot, 30_000), limit, [])).toBeUndefined();
-  expect(limitPassed(monitor(hot, 60_000), limit, [])).toBe('acpitz is too hot');
-  expect(limitPassed(monitor(hot, 60_000), limit, ['acpitz'])).toBeUndefined();
-  expect(limitPassed(monitor({ cpu: 0.9 }, 0, 60_000), limit, [])).toBe('the processors are busy');
-  expect(limitPassed(monitor({ cpu: 0.5 }, 0, 60_000), limit, [])).toBeUndefined();
+  const settings = machineSettings(new Map(), { processors: 8, memory: 0 });
+  const close = (reading: MachineMonitor, ignoredSensors: string[] = []) =>
+    limitPassed(reading, { ...settings, ignoredSensors }, 'close');
+  const hot = { sensors: [{ id: 'z', name: 'board', temperature: 84, critical: 90 }] };
+  expect(close(monitor({ memory: { total: 100, available: 10 } }))).toBe('memory is low');
+  expect(close(monitor(hot, 30_000))).toBeUndefined();
+  expect(close(monitor(hot, 60_000))).toBe('board is too hot');
+  expect(close(monitor(hot, 60_000), ['board'])).toBeUndefined();
+  expect(close(monitor({ cpu: 0.9 }, 0, 60_000))).toBe('the processors are busy');
+  expect(close(monitor({ cpu: 0.5 }, 0, 60_000))).toBeUndefined();
 });
 
 test('a paused agent waits for calm, holds new ones back, and goes first and alone', () => {

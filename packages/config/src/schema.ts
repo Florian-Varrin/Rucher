@@ -141,6 +141,9 @@ const limitShape = {
 };
 const description = z.string().trim().min(1).optional();
 
+const sensorDegrees = within(20, 150, '°C').optional();
+const sensorSchema = z.strictObject({ close: sensorDegrees, brake: sensorDegrees });
+
 const machineSchema = z.strictObject({
   points: z.number().int().positive().optional(),
   levels: z
@@ -154,6 +157,7 @@ const machineSchema = z.strictObject({
     .optional(),
   brake: z.strictObject(limitShape).optional(),
   ignoredSensors: z.array(z.string().trim().min(1)).optional(),
+  sensors: z.record(z.string().trim().min(1), sensorSchema).optional(),
 });
 
 const ageThresholds = z.strictObject({
@@ -298,6 +302,8 @@ export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
+    // A sensor's name may hold dots.
+    key === 'machine.sensors' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 &&
       path[0] === 'run' &&

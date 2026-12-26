@@ -19,6 +19,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
     close: { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 },
     brake: { margin: 4, seconds: 20, availableMemory: 6 },
     ignoredSensors: [],
+    sensors: {},
   },
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },

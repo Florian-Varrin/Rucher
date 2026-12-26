@@ -49,44 +49,40 @@ function chip(index: number, name: string, temps: Record<string, string | number
   );
 }
 
-// A laptop with 22 threads, as its drivers expose it.
-const LAPTOP = {
-  ...zone(0, 'acpitz', 89_000, [
-    ['critical', 103_000],
-    ['hot', 102_900],
+const COMPUTER = {
+  ...zone(0, 'board', 79_000, [
+    ['critical', 90_000],
+    ['hot', 89_900],
   ]),
-  ...zone(1, 'INT3400 Thermal', 20_000),
-  ...zone(2, 'SEN1', 61_050, [
-    ['critical', 80_050],
-    ['passive', 65_050],
+  ...zone(1, 'bare', 20_000),
+  ...zone(2, 'sensor-a', 51_050, [
+    ['critical', 70_050],
+    ['passive', 55_050],
   ]),
-  ...zone(3, 'TCPU', 72_050, [['critical', 110_050]]),
-  ...zone(7, 'SEN4', 1050, [['critical', 80_050]]),
-  ...zone(10, 'iwlwifi_1', 61_000, [['passive', -274_000]]),
-  ...zone(11, 'x86_pkg_temp', 77_000, [['passive', -274_000]]),
-  ...chip(2, 'acpitz', { temp1_input: 89_000 }),
-  ...chip(4, 'nvme', {
+  ...zone(3, 'sensor-b', 62_050, [['critical', 100_050]]),
+  ...zone(7, 'sensor-c', 1050, [['critical', 70_050]]),
+  ...zone(10, 'sensor-d', 51_000, [['passive', -274_000]]),
+  ...chip(2, 'board', { temp1_input: 79_000 }),
+  ...chip(4, 'disk', {
     temp1_input: 35_850,
-    temp1_crit: 87_850,
+    temp1_crit: 75_850,
     temp1_label: 'Composite',
     temp2_input: 35_850,
     temp2_max: 65_261_850,
   }),
-  ...chip(8, 'coretemp', {
-    temp1_input: 74_000,
-    temp1_crit: 110_000,
-    temp1_label: 'Package id 0',
-  }),
-  ...chip(9, 'thinkpad', { temp1_input: 80_000, temp4_input: 0 }),
+  ...chip(9, 'embedded', { temp1_input: 60_000, temp4_input: 0 }),
 };
 
-test('keeps the sensors with a believable reading and critical point of their own', async () => {
-  expect(await readSensors(folder(LAPTOP))).toEqual([
-    { id: 'thermal_zone0', name: 'acpitz', temperature: 89, critical: 103 },
-    { id: 'thermal_zone2', name: 'SEN1', temperature: 61.05, critical: 80.05 },
-    { id: 'thermal_zone3', name: 'TCPU', temperature: 72.05, critical: 110.05 },
-    { id: 'hwmon4/temp1', name: 'nvme Composite', temperature: 35.85, critical: 87.85 },
-    { id: 'hwmon8/temp1', name: 'coretemp Package id 0', temperature: 74, critical: 110 },
+test('reads every sensor with a believable reading, with the limit it declares', async () => {
+  expect(await readSensors(folder(COMPUTER))).toEqual([
+    { id: 'thermal_zone0', name: 'board', temperature: 79, critical: 90 },
+    { id: 'thermal_zone1', name: 'bare', temperature: 20 },
+    { id: 'thermal_zone10', name: 'sensor-d', temperature: 51 },
+    { id: 'thermal_zone2', name: 'sensor-a', temperature: 51.05, critical: 70.05 },
+    { id: 'thermal_zone3', name: 'sensor-b', temperature: 62.05, critical: 100.05 },
+    { id: 'hwmon4/temp1', name: 'disk Composite', temperature: 35.85, critical: 75.85 },
+    { id: 'hwmon4/temp2', name: 'disk', temperature: 35.85 },
+    { id: 'hwmon9/temp1', name: 'embedded', temperature: 60 },
   ]);
 });
 
@@ -97,13 +93,15 @@ test('leaves out false readings and limits', async () => {
     ...zone(2, 'burnt', 200_000, [['critical', 100_000]]),
     ...chip(0, 'broken', { temp1_input: '', temp1_crit: 90_000, temp2_crit: 90_000 }),
   });
-  expect(await readSensors(sys)).toEqual([]);
+  expect(await readSensors(sys)).toEqual([
+    { id: 'thermal_zone1', name: 'absurd limit', temperature: 40 },
+  ]);
 });
 
 test('a sensor shown as a zone and as a chip is read once', async () => {
   const sys = folder({
-    ...zone(0, 'acpitz', 50_000, [['critical', 103_000]]),
-    ...chip(0, 'acpitz', { temp1_input: 50_000, temp1_crit: 103_000 }),
+    ...zone(0, 'board', 50_000, [['critical', 90_000]]),
+    ...chip(0, 'board', { temp1_input: 50_000, temp1_crit: 90_000 }),
   });
   expect(await readSensors(sys)).toHaveLength(1);
 });
@@ -136,60 +134,60 @@ test('reads processor and memory, and works with no sensor', async () => {
   expect(monitor.reading()!.cpu).toBe(0.9);
 });
 
-test('counts for how long a sensor stays near its own critical point', async () => {
-  const { monitor, sysRoot, sample } = machine(LAPTOP);
-  const acpitz = 'class/thermal/thermal_zone0';
-  const heat = (temp: number) => write(sysRoot, { [`${acpitz}/temp`]: temp });
+test('counts for how long a sensor stays at a level or more', async () => {
+  const { monitor, sysRoot, sample } = machine(COMPUTER);
+  const board = 'class/thermal/thermal_zone0';
+  const heat = (temp: number) => write(sysRoot, { [`${board}/temp`]: temp });
   await sample(0);
-  heat(96_000);
+  heat(83_000);
   for (const at of [5000, 10_000, 15_000]) await sample(at);
-  expect(monitor.nearFor('thermal_zone0', 8)).toBe(10_000);
-  expect(monitor.nearFor('thermal_zone0', 4)).toBe(0);
-  expect(monitor.nearFor('thermal_zone3', 8)).toBe(0);
-  heat(90_000);
+  expect(monitor.aboveFor('thermal_zone0', 82)).toBe(10_000);
+  expect(monitor.aboveFor('thermal_zone0', 86)).toBe(0);
+  expect(monitor.aboveFor('thermal_zone3', 92)).toBe(0);
+  heat(79_000);
   await sample(20_000);
-  expect(monitor.nearFor('thermal_zone0', 8)).toBe(0);
+  expect(monitor.aboveFor('thermal_zone0', 82)).toBe(0);
 });
 
 test('a gap in the readings starts the count again', async () => {
-  const { monitor, sample } = machine(LAPTOP);
+  const { monitor, sample } = machine(COMPUTER);
   for (const at of [0, 5000, 600_000, 605_000]) await sample(at);
-  expect(monitor.nearFor('thermal_zone0', 20)).toBe(5000);
+  expect(monitor.aboveFor('thermal_zone0', 70)).toBe(5000);
 });
 
 test('a sensor that disappears is gone from the next reading', async () => {
-  const { monitor, sysRoot, sample } = machine(LAPTOP);
+  const { monitor, sysRoot, sample } = machine(COMPUTER);
   await sample(0);
   await sample(5000);
-  expect(monitor.nearFor('hwmon4/temp1', 60)).toBe(5000);
+  expect(monitor.aboveFor('hwmon4/temp1', 30)).toBe(5000);
   rmSync(join(sysRoot, 'class/hwmon/hwmon4'), { recursive: true });
   for (const at of [10_000, 15_000, 20_000]) await sample(at);
   expect(monitor.reading()!.sensors.map(({ id }) => id)).not.toContain('hwmon4/temp1');
   // Still within three intervals of its last reading.
-  expect(monitor.nearFor('hwmon4/temp1', 60)).toBe(5000);
+  expect(monitor.aboveFor('hwmon4/temp1', 30)).toBe(5000);
   await sample(25_000);
-  expect(monitor.nearFor('hwmon4/temp1', 60)).toBe(0);
+  expect(monitor.aboveFor('hwmon4/temp1', 30)).toBe(0);
 });
 
 test('one missed reading of a sensor does not restart its count', async () => {
-  const { monitor, sysRoot, sample } = machine(LAPTOP);
+  const { monitor, sysRoot, sample } = machine(COMPUTER);
   const temp = join(sysRoot, 'class/thermal/thermal_zone0/temp');
   await sample(0);
   await sample(5000);
   rmSync(temp);
   await sample(10_000);
-  writeFileSync(temp, '89000\n');
+  writeFileSync(temp, '79000\n');
   await sample(15_000);
-  expect(monitor.nearFor('thermal_zone0', 20)).toBe(15_000);
+  expect(monitor.aboveFor('thermal_zone0', 70)).toBe(15_000);
 });
 
 test('a clock set back starts the count again, never below zero', async () => {
-  const { monitor, sample } = machine(LAPTOP);
+  const { monitor, sample } = machine(COMPUTER);
   for (const at of [3_600_000, 3_605_000, 3_610_000]) await sample(at);
   await sample(15_000);
-  expect(monitor.nearFor('thermal_zone0', 20)).toBe(0);
+  expect(monitor.aboveFor('thermal_zone0', 70)).toBe(0);
   await sample(20_000);
-  expect(monitor.nearFor('thermal_zone0', 20)).toBe(5000);
+  expect(monitor.aboveFor('thermal_zone0', 70)).toBe(5000);
   expect(monitor.heldFor(() => true)).toBe(5000);
 });
 

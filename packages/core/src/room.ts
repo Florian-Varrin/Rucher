@@ -3,10 +3,13 @@ import {
   type MachineLimit,
   machineSettings,
   type MachineSettings,
+  type MachineStage,
+  sensorLevel,
+  type Source,
 } from '@rucher/config';
 import { RucherError } from '@rucher/protocol';
 import type { PassedLimit } from '@rucher/render';
-import type { MachineMonitor } from '@rucher/system';
+import type { MachineMonitor, SensorReading } from '@rucher/system';
 import { globalConfig } from './config.ts';
 
 /** How long what has no room is passed by lighter ones, before nothing passes it. */
@@ -121,46 +124,71 @@ export function pauseOrder(
     .map(({ agent }) => agent);
 }
 
-/** A broken config file is reported where it is loaded on purpose: the defaults stand in here. */
-export function roomSettings(env: NodeJS.ProcessEnv, monitor: MachineMonitor): MachineSettings {
-  const reading = monitor.reading();
-  const size = { processors: reading?.processors ?? 0, memory: reading?.memory.total ?? 0 };
+// By the environment of a process: what its machine settings last loaded from.
+const lastLoaded = new WeakMap<NodeJS.ProcessEnv, Source>();
+
+export interface MachineConfig {
+  global: Source;
+  // Why the global config cannot be loaded now.
+  problem?: string;
+  // None ever loaded: the defaults stand in.
+  unloaded?: boolean;
+}
+
+/** The global config, or while it is broken the one that last loaded. */
+export function machineConfig(env: NodeJS.ProcessEnv): MachineConfig {
   try {
-    return machineSettings(globalConfig(env), size);
+    const global = globalConfig(env);
+    lastLoaded.set(env, global);
+    return { global };
   } catch (error) {
     if (!(error instanceof RucherError)) throw error;
-    return machineSettings(new Map(), size);
+    const last = lastLoaded.get(env);
+    return {
+      global: last ?? new Map(),
+      problem: error.message,
+      ...(last ? {} : { unloaded: true }),
+    };
   }
 }
 
-function hotReading(
-  monitor: MachineMonitor,
-  limit: MachineLimit,
-  ignoredSensors: readonly string[],
-) {
-  const sensors = followedSensors(monitor.reading()?.sensors ?? [], ignoredSensors);
-  return sensors.find(
-    (sensor) =>
-      sensor.critical - sensor.temperature <= limit.margin &&
-      monitor.nearFor(sensor.id, limit.margin) >= limit.seconds * 1000,
-  );
+export function roomSettings(env: NodeJS.ProcessEnv, monitor: MachineMonitor): MachineSettings {
+  const reading = monitor.reading();
+  const size = { processors: reading?.processors ?? 0, memory: reading?.memory.total ?? 0 };
+  return machineSettings(machineConfig(env).global, size);
 }
 
-/** The name of a sensor past the limit. */
+/** What a sensor has reached with no shutdown, when that may stand for its declared limit. */
+export type SurvivedBy = (
+  sensor: SensorReading,
+  all: readonly SensorReading[],
+) => number | undefined;
+
+/** The first sensor past a stage, with its limit in force. */
 export function hotSensor(
   monitor: MachineMonitor,
-  limit: MachineLimit,
-  ignoredSensors: readonly string[],
-): string | undefined {
-  return hotReading(monitor, limit, ignoredSensors)?.name;
+  settings: MachineSettings,
+  stage: MachineStage,
+  survived?: SurvivedBy,
+) {
+  const all = monitor.reading()?.sensors ?? [];
+  for (const sensor of followedSensors(all, settings.ignoredSensors)) {
+    const level = sensorLevel(sensor, settings, stage, survived?.(sensor, all));
+    if (!level || sensor.temperature < level.at) continue;
+    const lasted = monitor.aboveFor(sensor.id, level.at);
+    if (lasted >= settings[stage].seconds * 1000) return { ...sensor, most: level.most, lasted };
+  }
+  return undefined;
 }
 
 /** The limit the machine is past, as measured. A limit on the processors is optional. */
 export function passedLimit(
   monitor: MachineMonitor,
-  limit: MachineLimit & { cpu?: number },
-  ignoredSensors: readonly string[],
+  settings: MachineSettings,
+  stage: MachineStage,
+  survived?: SurvivedBy,
 ): PassedLimit | undefined {
+  const limit: MachineLimit & { cpu?: number } = settings[stage];
   const reading = monitor.reading();
   if (!reading) return undefined;
   const { total, available } = reading.memory;
@@ -168,11 +196,10 @@ export function passedLimit(
   if (share < limit.availableMemory) {
     return { limit: 'memory', available: share, least: limit.availableMemory };
   }
-  const hot = hotReading(monitor, limit, ignoredSensors);
+  const hot = hotSensor(monitor, settings, stage, survived);
   if (hot) {
-    const { id, name, temperature, critical } = hot;
-    const seconds = monitor.nearFor(id, limit.margin) / 1000;
-    return { limit: 'sensor', name, temperature, critical, seconds };
+    const { name, temperature, most, lasted } = hot;
+    return { limit: 'sensor', name, temperature, most, seconds: lasted / 1000 };
   }
   const most = limit.cpu;
   if (most === undefined) return undefined;
@@ -186,10 +213,11 @@ export function passedLimit(
 /** Why the machine is past a limit, if it is: the same words for as long as it is. */
 export function limitPassed(
   monitor: MachineMonitor,
-  limit: MachineLimit & { cpu?: number },
-  ignoredSensors: readonly string[],
+  settings: MachineSettings,
+  stage: MachineStage,
+  survived?: SurvivedBy,
 ): string | undefined {
-  const passed = passedLimit(monitor, limit, ignoredSensors);
+  const passed = passedLimit(monitor, settings, stage, survived);
   if (!passed) return undefined;
   if (passed.limit === 'memory') return LOW_MEMORY;
   return passed.limit === 'sensor' ? `${passed.name} is too hot` : 'the processors are busy';

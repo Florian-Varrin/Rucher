@@ -27,7 +27,8 @@ export type AgentStopKind = (typeof AGENT_STOP_KINDS)[number];
 export const AGENT_STATES = ['working', 'waiting', ...AGENT_STOP_KINDS] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-// What the machine does while a limit is close, in words.
+// What the machine does while a limit is close, in words. `text` is empty when the machine is
+// calm and only a warning is left.
 export const MachineStateSchema = z.object({
   text: z.string(),
   // A sensor that holds the agents back, and what to do about it.

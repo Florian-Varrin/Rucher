@@ -115,8 +115,12 @@ export function pausedContext(
   return { kind: 'agent.paused', agentId: agent.id, data };
 }
 
-export function sensorContext(sensor: string, config: string): EnqueueMainContextInput {
-  const data: SensorLine = { sensor, config };
+export function sensorContext(
+  sensor: string,
+  config: string,
+  advice?: string,
+): EnqueueMainContextInput {
+  const data: SensorLine = { sensor, config, ...(advice ? { advice } : {}) };
   return { kind: 'machine.sensor', data };
 }
 

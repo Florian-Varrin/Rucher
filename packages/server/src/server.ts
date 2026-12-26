@@ -66,6 +66,8 @@ import {
   runsAgents,
   jobLeader,
   moveLead,
+  sensorOverride,
+  roomSettings,
   sensorContext,
   triagedContexts,
   replyLineView,
@@ -141,6 +143,7 @@ import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Room } from './room.ts';
 import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
+import { SensorNotes } from './sensor-notes.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
@@ -310,9 +313,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let net: NetServer | undefined;
   let runners: Runners;
   let scheduler: Scheduler | undefined;
+  const boot = { boot: machineBootTime(), bootId: machineBootId() };
+  const notes = new SensorNotes({
+    env,
+    boot,
+    recurMs: options.pause?.recurMs,
+    log: (line) => log.write(line),
+  });
   const room = new Room({
     env,
     machine,
+    survived: notes.survived,
     log: (line) => log.write(line),
     ...(options.decider ? { decider: options.decider } : {}),
     calmMs: options.pause?.calmMs,
@@ -324,15 +335,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let applies: ApplyEngine | undefined;
   // Applies a call of the main waits for, with the lines its answer makes needless.
   const asked = new Map<number, number[]>();
-  const boot = { boot: machineBootTime(), bootId: machineBootId() };
   const causes = stopCauses(readAliveMark(env), boot);
   // Set once a termination signal asked for the stop.
   let signalled = false;
 
   function noteAlive(clean = false): void {
+    const { sensors: overrides } = roomSettings(env, machine);
     const hottest = machine
       .reading()
-      ?.sensors.toSorted((a, b) => a.critical - a.temperature - (b.critical - b.temperature))[0];
+      ?.sensors.flatMap(({ id, name, temperature, critical }) => {
+        const limit = critical ?? sensorOverride({ id, name }, overrides)?.brake;
+        return limit === undefined ? [] : [{ name, temperature, critical: limit }];
+      })
+      .toSorted((a, b) => a.critical - a.temperature - (b.critical - b.temperature))[0];
     try {
       writeAliveMark(env, {
         ...boot,
@@ -2020,8 +2035,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     env,
     machine,
     room,
+    notes,
     agents: runners!.pausable,
-    stuck: (agents, sensor, config) => {
+    stuck: (agents, sensor, config, advice) => {
       const told = new Set<string>();
       for (const agent of agents) {
         try {
@@ -2029,7 +2045,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           if (!row || told.has(row.session)) continue;
           carnetFor(store!, row.session).mainContext.enqueue(
             row.session,
-            sensorContext(sensor, config),
+            sensorContext(sensor, config, advice),
           );
           told.add(row.session);
         } catch (error) {

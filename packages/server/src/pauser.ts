@@ -12,6 +12,15 @@ import {
   stuckSensorText,
   pauseOrder,
   roomSettings,
+  followedSensors,
+  machineConfig,
+  sensorLinesText,
+  sensorSeenText,
+  sensorOverride,
+  sensorProblem,
+  SENSOR_CEILING,
+  SUGGESTED_HEADROOM,
+  suggestedLimits,
 } from '@rucher/core';
 import type { MachineState } from '@rucher/protocol';
 import {
@@ -19,9 +28,11 @@ import {
   type MachineMonitor,
   type ProcessRef,
   rucherPaths,
+  type SensorReading,
   thawProcesses,
 } from '@rucher/system';
 import type { Room } from './room.ts';
+import { type SensorNotes, TRUSTED_TIMES } from './sensor-notes.ts';
 
 // How long frozen processes wait for the danger to pass.
 const FREEZE_MS = 30_000;
@@ -57,9 +68,10 @@ export interface PauserOptions extends PauserTimes {
   env: NodeJS.ProcessEnv;
   machine: MachineMonitor;
   room: Room;
+  notes: SensorNotes;
   agents: PausableAgents;
   // Tells the sessions of these agents that a sensor holds them back; false when none was.
-  stuck: (agents: number[], sensor: string, config: string) => boolean;
+  stuck: (agents: number[], sensor: string, config: string, advice?: string) => boolean;
   // What the machine does while a limit is close; absent once calm.
   changed: (machine: MachineState | undefined) => void;
   log: (line: string) => void;
@@ -76,6 +88,15 @@ function limitOf(passed: PassedLimit | undefined): Limit | undefined {
 }
 
 const FROZEN = 'agents frozen';
+
+// What there is to say of one sensor, with its line when one can be given.
+interface Said {
+  sensor: SensorReading;
+  seen: string;
+  // What it is noted by; absent when there is only the advice to ignore it.
+  key?: string | undefined;
+  entry?: { key: string; close: number; brake: number } | undefined;
+}
 
 // What was told of the machine, its value aside.
 interface Reported {
@@ -136,7 +157,10 @@ export class Pauser {
   private lastBrake: Limit = { by: 'cpu', cause: '' };
   private lastPassed: PassedLimit | undefined;
   private pausedInEmergency = false;
-  private warning: string | undefined;
+  // The sensor said to hold the agents, until the emergency is forgotten.
+  private stuckSensor: string | undefined;
+  private readonly advised = new Set<string>();
+  private configProblem: string | undefined;
   // What of the machine was last told, and since when something else has been seen.
   private reported: Reported = CALM;
   private differsSince: number | undefined;
@@ -160,16 +184,18 @@ export class Pauser {
   read(): void {
     if (this.stopped) return;
     this.nextReading?.();
-    const { env, machine, room } = this.options;
+    const { env, machine, room, notes } = this.options;
     const settings = roomSettings(env, machine);
-    const braking = passedLimit(machine, settings.brake, settings.ignoredSensors);
-    const passed = braking ?? passedLimit(machine, settings.close, settings.ignoredSensors);
+    const reading = machine.reading();
+    if (reading) notes.note(reading, settings);
+    const braking = passedLimit(machine, settings, 'brake', notes.survived);
+    const passed = braking ?? passedLimit(machine, settings, 'close');
     if (passed) room.troubled();
     const brake = limitOf(braking);
     this.noteBrake(brake);
     this.act(brake, limitOf(passed), settings.close.seconds);
     if (brake) this.tellSensor(settings);
-    this.report(braking, passed);
+    this.report(braking, passed, this.warnings(settings));
   }
 
   /** Lets an agent's processes run again, before anything is asked of them. */
@@ -288,11 +314,9 @@ export class Pauser {
 
   // Asked of readings taken once the pause has ended what it ran.
   private async stillBraking(short: 'cpu' | 'memory'): Promise<boolean> {
-    const { env, machine } = this.options;
-    const braking = () => {
-      const { brake, ignoredSensors } = roomSettings(env, machine);
-      return limitPassed(machine, brake, ignoredSensors) !== undefined;
-    };
+    const { env, machine, notes } = this.options;
+    const braking = () =>
+      limitPassed(machine, roomSettings(env, machine), 'brake', notes.survived) !== undefined;
     // One may have been under way.
     await machine.sample();
     await machine.sample();
@@ -378,42 +402,160 @@ export class Pauser {
       this.repeated = false;
       this.spent = false;
       this.pausedInEmergency = false;
-      this.warning = undefined;
+      this.stuckSensor = undefined;
       this.concerned.clear();
     }
+  }
+
+  private configPath(): string {
+    return globalConfigPath(rucherPaths(this.options.env).config);
+  }
+
+  // Absent with nothing to say, or when the config already gives the sensor its limits.
+  private suggestion(sensor: SensorReading, settings: ReturnType<typeof roomSettings>) {
+    const { notes, machine } = this.options;
+    const all = machine.reading()?.sensors ?? [];
+    const note = notes.of(sensor, all);
+    const stuck = sensor.id === this.stuckSensor;
+    if (!note || sensorOverride(sensor, settings.sensors)) return undefined;
+    if (!stuck && note.times < TRUSTED_TIMES) return undefined;
+    const reached = stuck ? [note.survived, note.pass?.sustained] : [note.survived];
+    const survived = Math.max(...reached.filter((value) => value !== undefined));
+    if (!Number.isFinite(survived)) return undefined;
+    const shared = notes.sharesName(sensor, all);
+    const limits = shared ? undefined : suggestedLimits(note.level, survived, settings);
+    if (stuck && !limits && !shared) return undefined;
+    const seen = sensorSeenText({
+      sensor: sensor.name,
+      level: note.level,
+      survived,
+      ...(stuck ? {} : { times: note.times }),
+      shared,
+      suggested: limits !== undefined,
+      ceiling: SENSOR_CEILING,
+    });
+    return {
+      key: notes.key(sensor, all),
+      seen,
+      entry: limits && { key: sensor.name, ...limits },
+    };
+  }
+
+  // What the global config already holds around a sensor's line.
+  private configHolds(): 'sensors' | 'machine' | 'neither' {
+    try {
+      const { machine } = JSON.parse(readFileSync(this.configPath(), 'utf8')) as {
+        machine?: { sensors?: unknown };
+      };
+      if (!machine) return 'neither';
+      return machine.sensors ? 'sensors' : 'machine';
+    } catch {
+      return 'neither';
+    }
+  }
+
+  // Every suggestion in one, so that pasting it cannot lose another.
+  private advice(settings: ReturnType<typeof roomSettings>) {
+    const { env, machine } = this.options;
+    const { problem, unloaded } = machineConfig(env);
+    // The defaults know nothing of the overrides the config may hold.
+    const followed = unloaded
+      ? []
+      : followedSensors(machine.reading()?.sensors ?? [], settings.ignoredSensors);
+    const config = this.configPath();
+    const said = followed.flatMap((sensor): Said[] => {
+      const suggestion = this.suggestion(sensor, settings);
+      if (suggestion) return [{ sensor, ...suggestion }];
+      if (sensor.id !== this.stuckSensor) return [];
+      return [
+        { sensor, seen: stuckSensorText(sensor.name, config), key: undefined, entry: undefined },
+      ];
+    });
+    const entries = said.flatMap(({ entry }) => entry ?? []);
+    const lines = said.map(({ seen }) => seen);
+    // A broken config is fixed before anything is added to it.
+    if (entries.length > 0 && !problem) {
+      lines.push(
+        sensorLinesText({
+          entries,
+          holds: this.configHolds(),
+          config,
+          headroom: SUGGESTED_HEADROOM,
+          ceiling: SENSOR_CEILING,
+        }),
+      );
+    }
+    return { said, text: lines.join(' ') };
+  }
+
+  private configWarning(): string | undefined {
+    const { problem, unloaded } = machineConfig(this.options.env);
+    const meanwhile = unloaded
+      ? 'the default machine settings are in force and no learned limit applies'
+      : 'the machine settings that last loaded stay in force';
+    const text = problem && `${problem}. Until this is fixed, ${meanwhile}.`;
+    if (text && text !== this.configProblem) this.options.log(text);
+    this.configProblem = text;
+    return text;
+  }
+
+  // What stays to be dealt with, calm or not.
+  private warnings(settings: ReturnType<typeof roomSettings>): string | undefined {
+    const sensors = this.options.machine.reading()?.sensors ?? [];
+    const { said, text } = this.advice(settings);
+    const fresh = said.filter(({ key }) => key !== undefined && !this.advised.has(key));
+    if (fresh.length > 0) this.options.log(text);
+    for (const { key } of fresh) this.advised.add(key!);
+    const problems = followedSensors(sensors, settings.ignoredSensors).flatMap(
+      (sensor) => sensorProblem(sensor, settings) ?? [],
+    );
+    const lines = [this.configWarning(), ...problems, text].filter(Boolean);
+    return lines.length > 0 ? lines.join(' ') : undefined;
   }
 
   // Said once per sensor: one that reads high would hold the agents for ever.
   private tellSensor(settings: ReturnType<typeof roomSettings>): void {
     const lasting = Date.now() - this.brakeSince! >= (this.options.stuckMs ?? STUCK_MS);
     if (!lasting && !this.repeated) return;
-    const sensor = hotSensor(this.options.machine, settings.brake, settings.ignoredSensors);
+    const { machine, notes } = this.options;
+    const sensor = hotSensor(machine, settings, 'brake', notes.survived);
     if (sensor === undefined) return;
     const agents = new Set([...this.concerned, ...this.options.agents.waiting()]);
-    const config = globalConfigPath(rucherPaths(this.options.env).config);
-    if (agents.size > 0) this.warning = stuckSensorText(sensor, config);
-    if (this.told.has(sensor)) return;
-    if (!this.options.stuck([...agents], sensor, config)) return;
-    this.told.add(sensor);
+    if (agents.size > 0) this.stuckSensor = sensor.id;
+    const all = machine.reading()?.sensors ?? [];
+    if (this.told.has(sensor.name) || notes.of(sensor, all)?.told) return;
+    const { said, text } = this.advice(settings);
+    const advice = said.some((one) => one.sensor.id === sensor.id && one.key !== undefined)
+      ? text
+      : undefined;
+    const config = this.configPath();
+    if (!this.options.stuck([...agents], sensor.name, config, advice)) return;
+    this.told.add(sensor.name);
+    notes.markTold(sensor, all);
     this.options.log(
-      `${sensor} stays at the emergency level: if it reads high, add it to machine.ignoredSensors in ${config}`,
+      advice ??
+        `${sensor.name} stays at the emergency level: if it reads high, add it to machine.ignoredSensors in ${config}`,
     );
   }
 
   // Told when what it says changes in kind, never for a new value alone.
-  private report(braking: PassedLimit | undefined, passed: PassedLimit | undefined): void {
+  private report(
+    braking: PassedLimit | undefined,
+    passed: PassedLimit | undefined,
+    warning: string | undefined,
+  ): void {
     const frozen = this.frozen.size > 0;
     const emergency = this.emergency() !== undefined;
     if (passed) this.lastPassed = passed;
     const limit = passed ?? (emergency ? this.lastPassed : undefined);
-    let next = CALM;
+    let next: Reported = warning ? { ...CALM, warning } : CALM;
     let reading = '';
     if (limit) {
       let agents: string | undefined;
       if (frozen) agents = FROZEN;
       else if (emergency && this.pausedInEmergency) agents = 'agents paused';
       const subject = limit.limit === 'sensor' ? limit.name : limit.limit;
-      next = { severity: emergency ? 2 : 1, subject, agents, warning: this.warning };
+      next = { severity: emergency ? 2 : 1, subject, agents, warning };
       reading = limitReading(limit);
     }
     const told = this.reported;
@@ -430,7 +572,7 @@ export class Pauser {
     this.reading = reading;
     this.differsSince = undefined;
     this.state = stateOf(told, reading);
-    if (told === CALM) this.spared.clear();
+    if (told.severity === 0) this.spared.clear();
     this.options.changed(this.state);
   }
 
@@ -452,7 +594,7 @@ export class Pauser {
 }
 
 function stateOf({ severity, agents, warning }: Reported, reading: string) {
-  if (severity === 0) return undefined;
+  if (severity === 0 && !warning) return undefined;
   const text = [agents, reading].filter(Boolean).join(' · ');
   return { text, ...(warning ? { warning } : {}) };
 }
