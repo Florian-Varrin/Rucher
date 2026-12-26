@@ -36,13 +36,24 @@ export interface WaitingRow {
   items: PendingItem[];
 }
 
+// Not left to its job's owner.
+export const isMine = (item: PendingItem): boolean => item.expected?.who !== 'owner';
+
+// The one to show of an agent's items: the user's first.
+export const itemOf = (
+  items: readonly PendingItem[],
+  agent: string | null,
+): PendingItem | undefined =>
+  items.find((item) => item.agent === agent && isMine(item)) ??
+  items.find((item) => item.agent === agent);
+
 // An older server lists no entries: each item then stands for itself.
 export function entriesOf(
   items: readonly PendingItem[],
   entries: readonly PendingEntry[] | undefined,
 ): PendingEntry[] {
   if (entries?.length) return [...entries];
-  return items.map((item) => ({
+  return items.filter(isMine).map((item) => ({
     id: item.id,
     items: [item.id],
     count: 1,

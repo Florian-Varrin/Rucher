@@ -221,11 +221,40 @@ test('a plan of one step stays with the session', async () => {
   expect(s.owner()).toBe('session');
 }, 30_000);
 
+test('a session that leads a plan is woken once for a step it is to judge', async () => {
+  const s = await boot();
+  await s.approve(plan(step('s1', 'alpha')));
+  await s.started('alpha');
+  await s.handIn('alpha');
+  // The planner's own end may wake it too: only the step's event is counted.
+  const woken = () => s.main().sent.filter((input) => /<rucher-wake [^>]*alpha:/.test(input.text));
+  await expect.poll(() => woken().length, soon).toBe(1);
+  await quiet();
+  expect(woken()).toHaveLength(1);
+}, 30_000);
+
 test('two ends close together give one wake, and the session is told nothing', async () => {
   const s = await boot();
   await s.led();
   await s.started('bravo');
-  await Promise.all([s.handIn('alpha'), s.handIn('bravo')]);
+  // A turn of its own holds the wake back until both ends are in.
+  await busy(s);
+  await s.handIn('alpha');
+  await s.handIn('bravo');
+  const ends = () =>
+    s.db(
+      (open) =>
+        (
+          open
+            .prepare("SELECT count(*) AS n FROM main_context WHERE kind = 'agent.ended'")
+            .get() as {
+            n: number;
+          }
+        ).n,
+    );
+  await expect.poll(ends, soon).toBeGreaterThanOrEqual(2);
+  expect(s.wakes()).toEqual([]);
+  await release(s);
   await expect.poll(() => s.wakes().length, soon).toBe(1);
   expect(s.wakes()[0]).toContain('agent alpha');
   expect(s.wakes()[0]).toContain('agent bravo');
@@ -823,6 +852,18 @@ test('a report its own answer left open is the user’s at the end of the same t
   const lead = s.runnersOf(s.lead().name).at(-1)!;
   await lead.read('mid-turn');
   await quiet();
+  const view = async () => {
+    const { workspaces } = await s.client().request('state.snapshot', {});
+    const found = workspaces.flatMap((one) => one.sessions).find((one) => one.id === s.id)!;
+    const agent = found.agents.find((one) => one.name === 'alpha')!;
+    const waits = found.waiting.some((one) => one.name === 'alpha');
+    return { waits, expected: agent.expected, action: agent.actionText };
+  };
+  expect(await view()).toEqual({
+    waits: false,
+    expected: 'orchestrator',
+    action: '→ orchestrator',
+  });
   const { url, token } = lead.opts.mcp;
   const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
   await mcp.connect(
@@ -840,6 +881,7 @@ test('a report its own answer left open is the user’s at the end of the same t
   await expect
     .poll(async () => (await item())?.expected, soon)
     .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+  expect(await view()).toMatchObject({ waits: true, expected: undefined });
 }, 45_000);
 
 test('a gesture the orchestrator may not make waits, survives a restart and runs on a yes', async () => {
@@ -1071,4 +1113,28 @@ test('the steps a launch adds with `then` have their moves too', async () => {
   await s.handIn('survey');
   await expect.poll(() => listedMoves(s), soon).not.toEqual([]);
   expect((await jobLine(s))!.block!.head).toContain('of 2 steps');
+}, 45_000);
+
+test('a wake says of each hand-in who it waits on, and the record keeps the words', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.started('bravo');
+  await busy(s);
+  await s.handIn('alpha', { blocked: { on: 'environment', cause: 'down', tried: 'ping' } });
+  await s.handIn('bravo');
+  await release(s);
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('agent bravo');
+  const wake = s.wakes().join('\n');
+  expect(wake).toMatch(/agent alpha [^\n]*waits on the human$/m);
+  expect(wake).toMatch(/agent bravo [^\n]*waits on the orchestrator$/m);
+  const kept = () =>
+    s.db((open) =>
+      open
+        .prepare('SELECT text FROM main_context WHERE text IS NOT NULL')
+        .all()
+        .map((row) => (row as { text: string }).text)
+        .join('\n'),
+    );
+  await expect.poll(kept, soon).toMatch(/agent alpha [^\n]*waits on the human$/m);
+  expect(kept()).toMatch(/agent bravo [^\n]*waits on the orchestrator$/m);
 }, 45_000);

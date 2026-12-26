@@ -24,6 +24,8 @@ export const stepWaitsText = (titles: readonly string[]) =>
   titles.length === 1 ? `waits for ${titles[0]}` : `waits for ${titles.length} steps`;
 export const stepOnYouText = (state: string) =>
   state === STEP_TEXT.work ? 'waits on you' : `${state} · waits on you`;
+export const stepOnOwnerText = (state: string, owner: string) =>
+  state === STEP_TEXT.work ? `→ ${owner}` : `${state} · → ${owner}`;
 export const stepHeldText = (titles: readonly string[]) =>
   `${STEP_TEXT.handedIn} · ${stepWaitsText(titles)}`;
 export const sentBackText = 'sent back';

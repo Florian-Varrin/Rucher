@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, watch } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
@@ -143,6 +143,7 @@ import {
   type MachineMonitor,
   MACHINE_INTERVAL_MS,
   readAliveMark,
+  rucherPaths,
   writeAliveMark,
   serverLogPath,
   serverSocketPath,
@@ -844,7 +845,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     { items }: ReplyOutcome,
     item: string,
   ): string | null {
-    const waiting = new Set(runners.pending(carnet, session).map((entry) => entry.id));
+    // What is left to its job's owner is never where a gesture leads next.
+    const waiting = new Set(
+      runners
+        .pending(carnet, session)
+        .filter((entry) => entry.expected?.who !== 'owner')
+        .map((entry) => entry.id),
+    );
     const after = items.slice(items.findIndex((entry) => entry.id === item) + 1);
     return after.find((entry) => waiting.has(entry.id))?.id ?? null;
   }
@@ -2321,6 +2328,38 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }, options.pollMs ?? 250);
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
+
+  // A setting says who is to settle what waits, and no write to Carnet tells that it changed.
+  function settingsChanged(): void {
+    if (stopping) return;
+    for (const { id } of runners.sessions()) {
+      try {
+        const { carnet } = runners.resolve(id);
+        relay.reread(id, carnet.workspace!.name, (event, payload) =>
+          broadcast(event, payload, false),
+        );
+        if (moved.size === 0) setImmediate(flushMoved);
+        moved.add(id);
+      } catch (error) {
+        log.write(`session ${id} not read after a setting: ${(error as Error).message}`);
+      }
+    }
+  }
+  let settling: NodeJS.Timeout | undefined;
+  const { config } = rucherPaths(env);
+  let settings: ReturnType<typeof watch> | undefined;
+  const unwatched = (error: Error) => log.write(`settings not watched: ${error.message}`);
+  try {
+    mkdirSync(config, { recursive: true });
+    settings = watch(config, { recursive: true, persistent: false }, () => {
+      clearTimeout(settling);
+      settling = setTimeout(settingsChanged, 100);
+      settling.unref();
+    });
+    settings.on('error', unwatched);
+  } catch (error) {
+    unwatched(error as Error);
+  }
   pauser = new Pauser({
     chooser,
     env,
@@ -2431,6 +2470,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     stopping ??= (async () => {
       clearInterval(poll);
       clearInterval(presetPoll);
+      settings?.close();
+      clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);
       machine.stop();

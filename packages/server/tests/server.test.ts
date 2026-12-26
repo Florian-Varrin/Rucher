@@ -18,7 +18,7 @@ import {
   WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { serverLockPath } from '@rucher/system';
+import { rucherPaths, serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -88,6 +88,14 @@ async function boot(idleMinutes = 0, pollMs = 20, closeTimeoutMs?: number) {
   });
   stops.push(() => server.stop());
   return { env, server, harness, repo };
+}
+
+// By default the session that leads a job judges its hand-ins first.
+function leaveToUser(env: NodeJS.ProcessEnv): void {
+  writeFileSync(
+    join(rucherPaths(env).config, 'config.json'),
+    JSON.stringify({ autonomy: { gestures: { question: 'human', triage: 'human' } } }),
+  );
 }
 
 async function connect(server: RunningServer): Promise<Client> {
@@ -1008,6 +1016,7 @@ test('chat.compact reaches the main, an agent and all, and refuses a thread', as
 
 test('agent.later puts a waiting agent off, and refuses an agent that is not running', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -1047,6 +1056,7 @@ test('agent.later puts a waiting agent off, and refuses an agent that is not run
 
 test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',

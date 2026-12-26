@@ -62,7 +62,10 @@ Expire carts
 
 // A connected client on its own session, and the gestures a human makes on it.
 async function bare() {
-  const host = await bootHost();
+  // The user's own: by default the session leading the job would answer first.
+  const host = await bootHost({
+    autonomy: { gestures: { question: 'human', triage: 'human' } },
+  });
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,

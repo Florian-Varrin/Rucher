@@ -12,6 +12,7 @@ import {
 import { hasFoldLines, selectLine } from '../chat/folds.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
+import { isMine } from '../desk/jobs.ts';
 import type { AgentView } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Series } from '../item/store.ts';
@@ -98,11 +99,12 @@ export function createHost(context: HostContext) {
     void nextTick(() => context.chatView()?.focusItem());
   }
 
-  // Those waiting, and those of an approved plan, which still take actions.
+  // Those waiting, and those of an approved plan or left to their job's owner, which still take
+  // actions.
   function actionable(): AgentView[] {
     const view = context.session()?.view;
-    const approved = view?.agents.filter((agent) => agent.planApproved) ?? [];
-    return [...(view?.waiting ?? []), ...approved];
+    const others = view?.agents.filter((agent) => agent.planApproved || agent.expected) ?? [];
+    return [...(view?.waiting ?? []), ...others];
   }
 
   // The agent a typed name means, `@` or not, or why it cannot be acted on.
@@ -172,7 +174,9 @@ export function createHost(context: HostContext) {
       return can?.message === true || can?.takeOver === true;
     },
     get canOpenPending() {
-      return context.openedItem() !== undefined || (context.session()?.pending.length ?? 0) > 0;
+      return (
+        context.openedItem() !== undefined || (context.session()?.pending.some(isMine) ?? false)
+      );
     },
     get canOpenDetail() {
       return context.readable() !== undefined;

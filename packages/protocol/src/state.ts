@@ -113,6 +113,8 @@ export const AgentViewSchema = z.object({
   // What it does or waits for, in a few words.
   doing: z.string().nullable().optional(),
   job: z.number().int().positive().nullable(),
+  // Set while its job's owner is to settle it: it does not wait for the user.
+  expected: z.enum(['orchestrator', 'session']).optional(),
   contextTokens: count.nullable(),
   // How often its conversation was compacted, and the same as a line; null at zero.
   compactions: count.optional(),

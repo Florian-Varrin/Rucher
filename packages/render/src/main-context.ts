@@ -361,7 +361,14 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
 const proposal = (data: ProposalLine) =>
   `launch proposal ${data.proposal}${data.agent ? ` (${data.agent})` : ''}`;
 
-const WAITS = ' · waits on the human';
+// Who a line says it waits on: `you` is the model that reads it.
+export type Waiter = 'human' | 'you' | 'orchestrator';
+
+const WAITS: Record<Waiter, string> = {
+  human: ' · waits on the human',
+  you: ' · waits on you',
+  orchestrator: ' · waits on the orchestrator',
+};
 
 /** A result of a job, told once: never dropped for room. */
 export const isJobResult = (kind: string): boolean =>
@@ -399,7 +406,7 @@ export interface MainContextText {
 export function renderMainContext(
   items: readonly MainContextItem[],
   limit = MAIN_CONTEXT_LIMIT,
-  waits = WAITS,
+  waiter: (agent: number | null) => Waiter = () => 'human',
 ): MainContextText {
   const groups: { name: string | undefined; items: MainContextItem[] }[] = [];
   const byAgent = new Map<number, (typeof groups)[number]>();
@@ -416,7 +423,7 @@ export function renderMainContext(
   const shown = groups.slice(0, limit);
   const lines = shown.map((group) => {
     const fragments = group.items.map(fragment);
-    const line = lineOf(fragments, waits);
+    const line = lineOf(fragments, WAITS[waiter(group.items[0]!.agentId)]);
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });

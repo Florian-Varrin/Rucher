@@ -3,6 +3,7 @@ import type { MethodParams, PendingEntry, PendingItem } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { ARM_MS, recommendedRow, sameChoice, skipped } from './series.ts';
+import { isMine } from '../desk/jobs.ts';
 
 export type ReplyInput = Pick<
   MethodParams<'pending.reply'>,
@@ -156,7 +157,9 @@ export function createSeries({
 
   function collect(): void {
     remember();
-    const waiting = items(state.session!).map((item) => item.id);
+    const waiting = items(state.session!)
+      .filter(isMine)
+      .map((item) => item.id);
     state.ids.push(...waiting.filter((id) => !state.ids.includes(id)));
   }
 
@@ -252,8 +255,9 @@ export function createSeries({
       typedFor(item).free[question] = text;
     },
     open(session: string, id?: string): void {
-      const waiting = items(session);
-      const target = [...waiting, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
+      const all = items(session);
+      const waiting = all.filter(isMine);
+      const target = [...all, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
       if (!target) return;
       if (!state.item || state.session !== session) {
         leave();

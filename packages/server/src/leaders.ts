@@ -37,6 +37,8 @@ export class Leaders {
   // What the turn under way has read: a wake, or nothing but a question.
   private readonly woken = new Set<number>();
   private readonly questioned = new Set<number>();
+  // The lines of the wake under way, as sent.
+  private readonly read = new Map<number, Map<number, string>>();
   // Waiting for a slot, starting, or with a wake on its way to the runner.
   private readonly busy = new Set<number>();
   private free = START_SLOTS;
@@ -114,7 +116,8 @@ export class Leaders {
     this.woken.delete(lead.id);
     // A turn that only answered a question has not judged what an earlier one left.
     if (this.questioned.delete(lead.id)) return;
-    leadDealtWith(carnet, lead);
+    leadDealtWith(carnet, lead, this.read.get(lead.id));
+    this.read.delete(lead.id);
   }
 
   /** Its turn or its process failed: restarted once, then left stopped for the human. */
@@ -193,6 +196,7 @@ export class Leaders {
             this.questioned.delete(id);
             if (carnet.agents.byId(id)?.status === 'closed') return;
             carnet.mainContext.deliver(lead.session, 'lead', due.ids);
+            this.read.set(id, new Map(due.read));
           },
         },
       );

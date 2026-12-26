@@ -14,6 +14,7 @@ import {
   stepClosedWhy,
   stepConfirmWhy,
   stepHeldText,
+  stepOnOwnerText,
   stepOnYouText,
   stepPausedWhy,
   stepRoundText,
@@ -24,6 +25,7 @@ import {
 } from '@rucher/render';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
+import { jobOwner } from './gestures.ts';
 import { CONFIRM_OPTION, RESUME_OPTION, STEP_OPTION } from './pending.ts';
 import { jobSchedule } from './scheduler.ts';
 
@@ -123,12 +125,19 @@ function stepReader(carnet: Carnet, session: string, job: number, host: StepLive
     return { text: STEP_TEXT.ready, tone: 'next', why: STEP_WHY.ready };
   }
 
+  function waitsFor(word: string, asked: PendingItem): Omit<StepLive, 'choices'> {
+    const why = asked.title;
+    if (asked.expected?.who !== 'owner') return { text: stepOnYouText(word), tone: 'yours', why };
+    const owner = jobOwner(carnet, session, job);
+    return { text: stepOnOwnerText(word, owner), tone: 'held', why };
+  }
+
   function base(view: JobStepView, row: PlanJobStep, asked: PendingItem | undefined): StepLive {
     const agent = row.agentId === null ? undefined : carnet.agents.byId(row.agentId);
     const { state } = view;
     if (SETTLED.has(state)) {
       const word = STEP_TEXT[state as 'applied' | 'done' | 'skipped'];
-      if (asked) return { text: stepOnYouText(word), tone: 'yours', why: asked.title };
+      if (asked) return waitsFor(word, asked);
       return { text: word, tone: state === 'skipped' ? 'skipped' : 'done' };
     }
     // An agent that waits for another is not stuck.
@@ -146,7 +155,8 @@ function stepReader(carnet: Carnet, session: string, job: number, host: StepLive
     }
     if (state === 'blocked') {
       const yours =
-        asked !== undefined || items.some((item) => item.id === `step:${job}:${view.step.id}`);
+        (asked !== undefined && asked.expected?.who !== 'owner') ||
+        items.some((item) => item.id === `step:${job}:${view.step.id}`);
       const why = blockedWhy(view, row, agent);
       return { text: STEP_TEXT.blocked, tone: yours ? 'yours' : 'held', why };
     }
@@ -167,7 +177,7 @@ function stepReader(carnet: Carnet, session: string, job: number, host: StepLive
     const atWork = state === 'running' && (!agent || agent.status === 'running');
     if (asked) {
       const word = state === 'running' ? STEP_TEXT.work : handedIn;
-      return { text: stepOnYouText(word), tone: 'yours', why: asked.title };
+      return waitsFor(word, asked);
     }
     if (state === 'held') {
       const why = heldBy.length > 0 ? { why: stepWaitsWhy(titles(heldBy)) } : {};

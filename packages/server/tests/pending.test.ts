@@ -14,9 +14,11 @@ afterEach(async () => {
 const IMPLEMENTED = '## Done\n\n- carts expire\n\n## Commit message\n\nExpire carts\n';
 // What the server does not apply: its Apply stays a turn of the session.
 const OWN_BRANCH = { deliver: { level: 'commit', target: 'own' } } as const;
+// The session leads its jobs: by default its hand-ins would not be the user's.
+const USERS_OWN = { autonomy: { gestures: { question: 'human', triage: 'human' } } };
 
 async function boot() {
-  const host = await bootHost();
+  const host = await bootHost(USERS_OWN);
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,

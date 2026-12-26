@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace } from '@rucher/core';
+import { createWorkspace, endsWakeText } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
@@ -117,7 +117,7 @@ test('an idle session is woken once by an end, and its woken turn wakes nothing 
   await vi.waitFor(() => expect(wakes()).toHaveLength(1));
   expect(wakes()[0]).toContain('agent look ');
   expect(wakes()[0]).toContain('ended · review');
-  expect(wakes()[0]).toContain('decide nothing');
+  expect(wakes()[0]).toContain('look waits on you');
   await settle();
   expect(wakes()).toHaveLength(1);
   expect(shown).toContain('Session woken up · look ended');
@@ -374,4 +374,12 @@ test('a block, then work again, then a block in one turn wakes twice', async () 
   await update('blocked', 'no key');
   await vi.waitFor(() => expect(wakes()).toHaveLength(2));
   expect(wakes()[1]).toContain('no key');
+});
+
+test('a wake tells the session to decide only what is its own to judge', () => {
+  const look = { name: 'look', how: 'ended' as const };
+  expect(endsWakeText([look])).toContain('decide nothing');
+  const mixed = endsWakeText([look, { name: 'scan', how: 'ended', yours: true }]);
+  expect(mixed).toContain('scan waits on you');
+  expect(mixed).toContain('For the rest, say in one or two lines what is ready');
 });

@@ -20,6 +20,7 @@ import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts'
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
 import { toolNoting } from './tool-noting.ts';
+import { oncePerRead } from './read-cache.ts';
 
 export type Maker = 'human' | 'orchestrator' | 'main';
 
@@ -130,6 +131,25 @@ const ACT_OF_ITEM: Partial<Record<PendingItem['type'], GestureAct>> = {
   commit: 'commit',
 };
 
+/** What the job's owner gets when it is asked to make a gesture itself. */
+function judgedByOwner(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  act: GestureAct,
+): GestureDecision {
+  const owner = jobOwner(carnet, session, job);
+  return decideGesture({
+    act,
+    maker: owner === 'session' ? 'main' : 'orchestrator',
+    job,
+    owner,
+    setting: oncePerRead(carnet, `setting:${act}`, () => gestureSetting(carnet, act)),
+    handover: carnet.jobs.require(session, job).handover !== null,
+    judging: true,
+  });
+}
+
 /** Who is to settle an item that waits. */
 export function expectedOf(
   carnet: Carnet,
@@ -146,15 +166,7 @@ export function expectedOf(
     return { who: 'human', why: GESTURE_REASONS.humanOnly };
   }
   const owner = jobOwner(carnet, session, job);
-  const decision = decideGesture({
-    act,
-    maker: owner === 'session' ? 'main' : 'orchestrator',
-    job,
-    owner,
-    setting: gestureSetting(carnet, act),
-    handover: carnet.jobs.require(session, job).handover !== null,
-    judging: true,
-  });
+  const decision = judgedByOwner(carnet, session, job, act);
   if (decision.result !== 'owner') return { who: 'human', why: decision.reason };
   const late = carnet.now().getTime() - Date.parse(item.at) >= OWNER_DEADLINE_MS;
   if (late || state.closed || state.down.has(job)) {
@@ -607,13 +619,19 @@ export function passUpUndecided(
   items: readonly PendingItem[],
   given: ReadonlyMap<string, string>,
   by: Owner,
+  // Its turn failed: what it was not told yet is left too.
+  failed = false,
 ): void {
   const handedIn = new Map(carnet.agents.list(session).map(({ name, doneAt }) => [name, doneAt]));
   for (const item of items) {
     if (item.expected?.who !== 'owner' || !item.agent) continue;
     const read = given.get(item.agent);
-    // Not the item's own date: the owner's answer moves it.
-    if (read === undefined || (handedIn.get(item.agent) ?? '') > read) continue;
+    if (failed) {
+      if (jobOwner(carnet, session, item.job?.id ?? null) !== by) continue;
+    } else if (read === undefined || (handedIn.get(item.agent) ?? '') > read) {
+      // Not the item's own date: the owner's answer moves it.
+      continue;
+    }
     carnet.passedUp.mark(session, item.id, {
       by: by === 'session' ? 'main' : 'orchestrator',
       why: GESTURE_REASONS.undecided(by),

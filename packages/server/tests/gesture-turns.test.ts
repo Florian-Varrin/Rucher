@@ -1,8 +1,11 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { databasePath } from '@rucher/system';
+import { databasePath, rucherPaths } from '@rucher/system';
 import { bootHost } from './bare-host.ts';
 import type { FakeRunner } from './fake-harness.ts';
 
@@ -13,6 +16,7 @@ afterEach(async () => {
 });
 
 const soon = { timeout: 8_000 };
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
 async function boot(config: object = {}) {
@@ -55,7 +59,7 @@ async function boot(config: object = {}) {
     await mcp.close();
     return JSON.stringify(result.content);
   };
-  const agent = async (name: string, kind = 'research') => {
+  const agent = async (name: string, kind = 'research', job?: string) => {
     const { agent: created } = await client.request('agent.create', {
       session: id,
       name,
@@ -63,6 +67,7 @@ async function boot(config: object = {}) {
       kind,
       mode: 'cold',
       mission: 'Look.',
+      ...(job ? { job } : {}),
     });
     const find = () => host.harness.runners.findLast((item) => item.opts.agent?.id === created.id);
     await expect.poll(() => find()?.sent.length ?? 0, soon).toBeGreaterThan(0);
@@ -118,6 +123,7 @@ async function boot(config: object = {}) {
     call,
     agent,
     asAgent,
+    handIn,
     woken,
     say,
     pending,
@@ -128,6 +134,7 @@ async function boot(config: object = {}) {
     restart,
     request,
     path: () => databasePath(host.env),
+    env: host.env,
   };
 }
 
@@ -314,3 +321,140 @@ test('setting an agent back to work by a step is a send back', async () => {
   expect(await s.call(s.main(), 'agent_step', args)).toContain(WAITS);
   expect(await s.gesture()).toMatchObject({ title: 'Waiting to send back look' });
 }, 45_000);
+
+const NAMES = ['look', 'read', 'scan'];
+
+const session = async (s: Booted) =>
+  (await s.request().request('state.snapshot', {})).workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((one) => one.id === s.id)!;
+
+// Three reports of one job, handed in while the session's woken turn stays open.
+async function threeReports() {
+  const s = await boot();
+  const called: string[] = [];
+  s.request().on('attention', (payload) => called.push(payload.agent ?? ''));
+  await s.request().request('state.subscribe', {});
+  for (const name of NAMES) await s.agent(name, 'research', 'Carts');
+  s.main().holding = true;
+  for (const name of NAMES) await s.handIn(name);
+  await expect.poll(() => NAMES.map(s.status), soon).toEqual(['review', 'review', 'review']);
+  await expect.poll(() => s.unread(), soon).toContain('<rucher-wake');
+  return { s, called };
+}
+
+const forSession = async (s: Booted) => {
+  const view = await session(s);
+  return {
+    waiting: view.waiting.map((one) => one.name),
+    count: view.waitingCount,
+    entries: view.entries,
+    agents: view.agents.map((one) => [one.expected, one.actionText]),
+  };
+};
+
+test('reports the session leads never wait on the user, before or after a restart', async () => {
+  const { s, called } = await threeReports();
+  const owned = {
+    waiting: [],
+    count: 0,
+    entries: [],
+    agents: NAMES.map(() => ['session', '→ session']),
+  };
+  expect(await forSession(s)).toEqual(owned);
+  expect((await s.pending()).map((item) => item.expected?.who)).toEqual([
+    'owner',
+    'owner',
+    'owner',
+  ]);
+  await pause(400);
+  expect(called).toEqual([]);
+  // What a terminal reads of the same Carnet.
+  const store = openCarnetStore({ env: s.env });
+  const carnet = store.workspace('shop');
+  const printed = carnet.status.sections(carnet.sessions.require(s.id));
+  store.close();
+  expect(printed).toContain('Waiting on you\n  nothing');
+  expect(printed.match(/→ session/g)).toHaveLength(3);
+  await s.restart();
+  expect(await forSession(s)).toEqual(owned);
+}, 60_000);
+
+test('what the session leaves at the end of its turn reaches the user, with why', async () => {
+  const { s, called } = await threeReports();
+  // The wake tells one end; the next turn ends the others.
+  await expect
+    .poll(async () => {
+      s.endTurn();
+      return (await session(s)).waitingCount;
+    }, soon)
+    .toBe(3);
+  const view = await session(s);
+  expect(view.waiting.map((one) => one.name).sort()).toEqual(NAMES);
+  expect(view.agents.map((one) => one.expected)).toEqual([undefined, undefined, undefined]);
+  expect(view.pending.map((item) => item.expected?.why)).toEqual(
+    NAMES.map(() => 'the session did not decide'),
+  );
+  await expect.poll(() => [...called].sort(), soon).toEqual(NAMES);
+  await s.restart();
+  expect((await session(s)).waitingCount).toBe(3);
+}, 60_000);
+
+test('a session that is closed leaves its reports to the user', async () => {
+  const { s } = await threeReports();
+  await s.request().request('session.close', { session: s.id });
+  await expect.poll(async () => (await session(s)).waitingCount, soon).toBe(3);
+}, 60_000);
+
+test('the session reads that a hand-in of its job waits on it, and one outside any job on the human', async () => {
+  const s = await boot();
+  await s.agent('look', 'research', 'Carts');
+  await s.agent('read');
+  s.db((open) => open.exec("UPDATE agents SET job = NULL WHERE name = 'read'"));
+  s.main().holding = true;
+  await s.handIn('look');
+  await s.handIn('read');
+  const read = () =>
+    s
+      .main()
+      .sent.map((input) => input.text)
+      .join('\n');
+  await expect
+    .poll(() => {
+      s.endTurn();
+      return read();
+    }, soon)
+    .toMatch(/agent read [^\n]*ended[\s\S]*<rucher-wake ends="[^"]*read:/);
+  expect(read()).toMatch(/agent look [^\n]*ended · review · waits on you$/m);
+  expect(read()).toMatch(/agent read [^\n]*ended · review · waits on the human$/m);
+  expect(read()).toContain(
+    'look waits on you: read each report, then answer, triage or send back.',
+  );
+  expect(read()).not.toMatch(/read waits? on you|and read wait on you/);
+}, 45_000);
+
+test('a turn of the session that failed leaves all its reports to the user at once', async () => {
+  const { s, called } = await threeReports();
+  expect((await session(s)).waitingCount).toBe(0);
+  s.main().report({ type: 'turn-end', reason: 'failed' });
+  await expect.poll(async () => (await session(s)).waitingCount, soon).toBe(3);
+  await expect.poll(() => [...called].sort(), soon).toEqual(NAMES);
+}, 60_000);
+
+test('a setting that makes held reports the user’s says so at once', async () => {
+  const { s, called } = await threeReports();
+  const config = join(rucherPaths(s.env).config, 'config.json');
+  const before = existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {};
+  writeFileSync(config, JSON.stringify({ ...before, autonomy: { gestures: { triage: 'human' } } }));
+  await expect.poll(() => [...called].sort(), soon).toEqual(NAMES);
+  expect((await session(s)).waitingCount).toBe(3);
+}, 60_000);
+
+test('a session whose process ends on its own calls the user to each report it held', async () => {
+  const { s, called } = await threeReports();
+  // What the hand-ins wrote is read by now: only the death is left to call from.
+  await pause(500);
+  await s.main().close();
+  await expect.poll(async () => (await session(s)).waitingCount, soon).toBe(3);
+  await expect.poll(() => [...called].sort(), soon).toEqual(NAMES);
+}, 60_000);

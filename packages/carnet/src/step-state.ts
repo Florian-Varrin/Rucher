@@ -13,6 +13,8 @@ export interface StepAgent {
   status: string;
   // On its environment, or on an open agent.
   blocked: boolean;
+  // Its job's owner is to settle it.
+  expected?: boolean;
 }
 
 export interface StepRun {
@@ -310,6 +312,7 @@ export function stepViews(runs: readonly StepRun[]): JobStepView[] {
     else if (current === 'running') {
       move = !agent || agent.status === 'running' ? 'agent' : 'user';
     }
+    if (move === 'user' && agent?.expected) move = null;
     return {
       step,
       ...appliedView(step),

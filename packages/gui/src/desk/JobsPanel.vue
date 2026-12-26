@@ -20,7 +20,7 @@ import ApplyPanel from './ApplyPanel.vue';
 import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
-import { type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
+import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
@@ -116,10 +116,6 @@ async function startNow(agent: string): Promise<void> {
   }
 }
 
-function itemOf(agent: string): PendingItem | undefined {
-  return pending.value.find((item) => item.agent === agent);
-}
-
 async function resumeLead(job: number): Promise<void> {
   try {
     await props.desk.resumeJob(props.session!.id, job);
@@ -133,7 +129,7 @@ const leadItem = (job: number) => pending.value.find((item) => item.id === `lead
 
 function row(agent: AgentView, job: JobGroup) {
   const session = props.session!.id;
-  const item = itemOf(agent.name);
+  const item = itemOf(pending.value, agent.name);
   const thread = props.chat.threads[threadKey({ session, agent: agent.name })];
   const stopped = agent.stopped ? agent.state : undefined;
   const compacting = !stopped && isCompacting(state, session, agent.name);
@@ -171,7 +167,7 @@ function row(agent: AgentView, job: JobGroup) {
         : (stopped ?? (compacting ? COMPACTING : (agent.doing ?? agent.status))),
     cause: agent.stopped?.cause ?? null,
     running: !stopped && agent.status === 'running' && !agent.blocked,
-    waits: !stopped && item !== undefined,
+    waits: !stopped && item !== undefined && isMine(item),
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
     warning: warning ?? null,
     title: [
@@ -274,7 +270,7 @@ function move(event: KeyboardEvent): void {
       <section aria-labelledby="waiting-title">
         <h2 id="waiting-title" :class="{ waits: waitingCount > 0 }">
           <span data-testid="waiting-title">{{
-            pending.length > 0 || offers ? 'Waiting on you' : 'Nothing waiting'
+            waiting.length > 0 || offers ? 'Waiting on you' : 'Nothing waiting'
           }}</span>
           <span v-if="waitingCount > 0" data-testid="waiting-count">{{ waitingCount }}</span>
         </h2>

@@ -134,7 +134,7 @@ test("an agent launched from a client and its end reach the main with the human'
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
   const line = (await delivered).lines[0]!;
   expect(line).toMatch(
-    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on the human$/,
+    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on you$/,
   );
   expect(main.sent[0]?.text).toBe(`<rucher-context>\n${line}\n</rucher-context>\n\nhi`);
   expect(await delivered).toMatchObject({

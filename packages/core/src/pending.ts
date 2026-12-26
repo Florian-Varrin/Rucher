@@ -72,7 +72,7 @@ import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
-import { expectedOf, heldGestures, isRunning, outdated } from './gestures.ts';
+import { expectedOf, heldGestures, isRunning, jobOwner, outdated } from './gestures.ts';
 import { leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -84,6 +84,7 @@ import { questionOptions } from './question-options.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
+import { oncePerRead } from './read-cache.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -109,6 +110,8 @@ interface Scope {
   session: string;
   host: PendingHost;
   jobs: ReadonlyMap<number, { id: number; title: string }>;
+  // Only who is to settle the items is asked: what the user would read of them is not made.
+  judging?: boolean;
 }
 
 function option(
@@ -427,6 +430,18 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   // An apply under way or queued: still changes to apply, with nothing to start.
   const queued = agent.status === 'apply' && waitingApply(scope.carnet, agent.id) !== undefined;
   const type = queued ? 'apply' : handedType(agent, options);
+  const head = {
+    id: `agent:${agent.id}`,
+    type,
+    what: PENDING_WHAT[type],
+    author: 'agent' as const,
+    agent: agent.name,
+    job: jobOf(scope, agent.job),
+    at: agent.statusSince,
+  };
+  if (scope.judging) {
+    return { ...head, title: '', text: '', note: null, options: [], freeText: null, detail: null };
+  }
   const promotions = options.filter((item) => item.type === 'promote');
   const plan =
     type === 'plan' ? planChoice(scope.carnet, scope.session, agent, scope.host) : undefined;
@@ -454,12 +469,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
       ? NOTHING_TO_APPLY
       : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
   return {
-    id: `agent:${agent.id}`,
-    type,
-    what: PENDING_WHAT[type],
-    author: 'agent',
-    agent: agent.name,
-    job: jobOf(scope, agent.job),
+    ...head,
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
     text: type !== 'plan' ? text : plan?.approved ? planApprovedText(plan.approved) : PLAN_QUESTION,
     note:
@@ -479,7 +489,6 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
       ? { type: type === 'plan' ? 'plan' : 'report', agent: agent.name }
       : null,
     ...(plan ? { version: plan.version } : {}),
-    at: agent.statusSince,
   };
 }
 
@@ -762,6 +771,79 @@ function leadEntries(scope: Scope): Entry[] {
     }));
 }
 
+// Marks what was passed up and, in a session the server runs, who is to settle each item.
+function judgeFacts(carnet: Carnet, session: string) {
+  const passed = carnet.passedUp.list(session);
+  if (!runsAgents(carnet, session)) {
+    return { passed, runs: false, closed: false, down: new Set<number>() };
+  }
+  const closed = carnet.sessions.require(session).attachedTo?.kind !== 'server';
+  const down = new Set(
+    sessionLeaders(carnet, session)
+      .filter((lead) => leadStays(lead))
+      .map((lead) => lead.job!),
+  );
+  return { passed, runs: true, closed, down };
+}
+
+function judge(carnet: Carnet, session: string, items: readonly PendingItem[]): void {
+  const { passed, runs, closed, down } = oncePerRead(carnet, `judge:${session}`, () =>
+    judgeFacts(carnet, session),
+  );
+  for (const item of items) {
+    const mark = passed.get(item.id);
+    if (mark) item.passedUp = mark;
+  }
+  if (!runs) return;
+  for (const item of items) {
+    item.expected = expectedOf(carnet, session, item, { closed, down });
+  }
+}
+
+// Building an agent's items costs too much for every read of a view: they are kept until the
+// database changes. Who is to settle them depends on the time too, so it is judged each time.
+const built = new WeakMap<Carnet, { at: string; items: Map<number, PendingItem[]> }>();
+
+function agentItems(carnet: Carnet, agent: Agent): PendingItem[] {
+  const at = carnet.revision();
+  let kept = built.get(carnet);
+  if (kept?.at !== at) built.set(carnet, (kept = { at, items: new Map() }));
+  let items = kept.items.get(agent.id);
+  if (!items) {
+    const { session } = agent;
+    const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+    const scope: Scope = {
+      carnet,
+      session,
+      host: { forkUnavailable: null },
+      jobs,
+      judging: true,
+    };
+    items = agentEntries(scope, agent).map((entry) => entry.item);
+    kept.items.set(agent.id, items);
+  }
+  return items.map((item) => ({ ...item }));
+}
+
+/** The job's owner when it is to settle everything an agent waits for. */
+export function agentExpected(
+  carnet: Carnet,
+  agent: Agent,
+): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  if (agent.job === null || !runsAgents(carnet, session)) return undefined;
+  return oncePerRead(carnet, `expected:${agent.id}`, () => expectedNow(carnet, agent));
+}
+
+function expectedNow(carnet: Carnet, agent: Agent): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  const items = agentItems(carnet, agent);
+  judge(carnet, session, items);
+  return items.length > 0 && items.every((item) => item.expected?.who === 'owner')
+    ? jobOwner(carnet, session, agent.job)
+    : undefined;
+}
+
 export interface PendingHost extends LaunchHost {
   // Nothing runs the session now.
   closed?: boolean | undefined;
@@ -786,8 +868,8 @@ export function pendingList(
   ].map((item) => permissionItem(scope, item));
   const shown = view ?? carnet.status.session(row);
   const entries = [
-    ...shown.waiting.flatMap((view) =>
-      agentEntries(scope, carnet.agents.require(session, view.name)),
+    ...[...shown.waiting, ...shown.agents.filter((agent) => agent.expected)].flatMap((view) =>
+      carnet.unjudged(() => agentEntries(scope, carnet.agents.require(session, view.name))),
     ),
     ...heldEntries(scope),
     ...proposalEntries(scope),
@@ -799,26 +881,13 @@ export function pendingList(
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
   ].filter((item) => !actedOn(item, acting));
-  const passed = carnet.passedUp.list(session);
-  for (const item of items) {
-    const mark = passed.get(item.id);
-    if (mark) item.passedUp = mark;
-  }
-  if (runsAgents(carnet, session)) {
-    const down = new Set(
-      sessionLeaders(carnet, session)
-        .filter((lead) => leadStays(lead))
-        .map((lead) => lead.job!),
-    );
-    for (const item of items) {
-      item.expected = expectedOf(carnet, session, item, { closed: host.closed, down });
-    }
-  }
+  judge(carnet, session, items);
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   const aside = runsAgents(carnet, session)
     ? shown.agents.filter((agent) => agent.planApproved).map(({ name }) => asideItem(scope, name))
     : [];
-  return { items: listed, entries: entriesOf(listed, entries), aside };
+  const mine = listed.filter((item) => item.expected?.who !== 'owner');
+  return { items: listed, entries: entriesOf(mine, entries), aside };
 }
 
 /** Drops the marks of items the server makes itself once they are gone: their id comes back. */

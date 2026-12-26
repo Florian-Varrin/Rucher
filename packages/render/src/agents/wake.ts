@@ -212,6 +212,8 @@ export type EndCase = (typeof END_CASES)[number];
 export interface AgentEnd {
   name: string;
   how: EndCase;
+  // What it handed in is the session's to judge.
+  yours?: boolean;
 }
 
 const told = (ends: readonly AgentEnd[]) =>
@@ -222,10 +224,15 @@ const told = (ends: readonly AgentEnd[]) =>
 
 /** The message that wakes a session when agents of its own ended. */
 export function endsWakeText(ends: readonly AgentEnd[]): string {
+  const yours = ends.filter((end) => end.yours).map((end) => end.name);
+  const left = 'say in one or two lines what is ready, then stop and decide nothing.';
+  const others = yours.length < ends.length ? ` For the rest, ${left}` : '';
   return [
     `<rucher-wake ends="${ends.map(({ name, how }) => `${name}:${how}`).join(',')}">`,
     `From the server, not the human: ${told(ends)}. The rucher-context lines say more, and what is next.`,
-    'If the human told you to handle this yourself, go on. If not, say in one or two lines what is ready, then stop and decide nothing.',
+    yours.length === 0
+      ? `If the human told you to handle this yourself, go on. If not, ${left}`
+      : `${listed(yours)} ${yours.length > 1 ? 'wait' : 'waits'} on you: read each report, then answer, triage or send back. What you leave undecided at the end of this turn goes to the human.${others}`,
     '</rucher-wake>',
   ].join('\n');
 }

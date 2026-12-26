@@ -290,7 +290,7 @@ import {
   settleReplies,
 } from './actions/reply.ts';
 import { withdrawOutdated } from './gestures.ts';
-import { type AskedPermission, dropGonePassedUp } from './pending.ts';
+import { agentExpected, type AskedPermission, dropGonePassedUp } from './pending.ts';
 import { checkPlan } from './plan-check.ts';
 import {
   approveSteps,
@@ -433,7 +433,7 @@ import {
 import { endTurn, failTurn, getTurn, getTurnStartedAt, startTurn, waitTurn } from '@rucher/carnet';
 import { sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
 import { CarnetStore } from './store.ts';
-import { transaction } from '@rucher/carnet';
+import { rollbackCount, transaction } from '@rucher/carnet';
 import {
   answer,
   type AnswerResult,
@@ -519,11 +519,43 @@ export class Carnet {
       now: options.now ?? (() => new Date()),
       workspace: workspace?.name ?? null,
       documents: DISK_DOCUMENTS,
+      expectedOn: (agent) => this.expectedOn(agent),
     };
+  }
+
+  /** No server answers for the sessions it held: nothing can wake them, so they hold nothing. */
+  serverGone = false;
+
+  private judging = false;
+
+  /** Reads views without saying who is to settle what they show. */
+  unjudged<T>(run: () => T): T {
+    const already = this.judging;
+    this.judging = true;
+    try {
+      return run();
+    } finally {
+      this.judging = already;
+    }
+  }
+
+  // Judging an agent reads views, which would judge it again.
+  private expectedOn(agent: Agent): ReturnType<typeof agentExpected> {
+    if (this.judging || this.serverGone) return undefined;
+    return this.unjudged(() => agentExpected(this, agent));
   }
 
   now(): Date {
     return this.ctx.now();
+  }
+
+  /** Differs once the database changed, whoever wrote. */
+  revision(): string {
+    const { data_version } = this.db.prepare('PRAGMA data_version').get() as {
+      data_version: number;
+    };
+    const { own } = this.db.prepare('SELECT total_changes() AS own').get() as { own: number };
+    return `${data_version}:${own}:${rollbackCount()}`;
   }
 
   // Every write method is one action: it commits whole or not at all.

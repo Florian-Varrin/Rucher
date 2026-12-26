@@ -82,6 +82,10 @@ export class Relay {
     this.publish(this.feed.observe(page), notify);
   }
 
+  reread(session: string, workspace: string, notify: Notify): void {
+    this.publish(this.feed.reread(session, workspace), notify);
+  }
+
   // The agents' log of a session as it stands now, without waiting for it to be quiet.
   settle(session: string, notify: Notify): void {
     this.poll(notify);

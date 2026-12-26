@@ -17,6 +17,7 @@ import {
   type Session,
   type SessionView,
 } from '@rucher/core';
+import { runningServer } from '@rucher/system';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
@@ -165,6 +166,7 @@ function singleView(
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
+  carnet.serverGone = !runningServer(io.env);
   const all = options.all ? carnet.status.view({ all: true, kind: options.kind }) : undefined;
   if (!all || all.sessions.length === 0) {
     return singleView(
@@ -215,7 +217,7 @@ const SHOW_CURSOR = '\x1b[?25h';
 export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Promise<void> {
   return new Promise((resolve) => {
     let last = '';
-    let painted = { seq: -1, minute: '' };
+    let painted = { seq: -1, minute: '', served: false };
     const moment = () => {
       let seq = Number.NaN;
       try {
@@ -223,7 +225,7 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       } catch {
         // NaN never equals itself: a failing read repaints on every tick.
       }
-      return { seq, minute: formatClock(carnet.now()) };
+      return { seq, minute: formatClock(carnet.now()), served: !!runningServer(io.env) };
     };
     const repaint = () => {
       painted = moment();
@@ -252,7 +254,13 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
     const timer = setInterval(() => {
       sweep();
       const now = moment();
-      if (now.seq !== painted.seq || now.minute !== painted.minute) repaint();
+      if (
+        now.seq !== painted.seq ||
+        now.minute !== painted.minute ||
+        now.served !== painted.served
+      ) {
+        repaint();
+      }
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);
     let stopped = false;

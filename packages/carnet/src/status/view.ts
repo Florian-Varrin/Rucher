@@ -109,6 +109,8 @@ export interface AgentView {
   // Set while its plan is approved and nothing else is asked of the human.
   planApproved?: true;
   step: AgentRunStep | null;
+  // Set while its job's owner is to settle it: it then does not wait for the user.
+  expected?: 'orchestrator' | 'session';
   job: number | null;
   compactions: number;
   // Warned that its context is nearly full, and not compacted since.
@@ -318,6 +320,12 @@ function stateOf(agent: Agent): Pick<AgentView, 'state' | 'stopped'> {
   return { state: kind, stopped: { cause, since } };
 }
 
+function expectedOf(ctx: Ctx, agent: Agent): AgentView['expected'] {
+  return agent.job !== null && isUserActionStatus(agent.status)
+    ? ctx.expectedOn?.(agent)
+    : undefined;
+}
+
 function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
   const laterWaiting = agent.later === 'after';
   const recalled = agent.later === 'recalled';
@@ -334,6 +342,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   const approved = !blocked && hasApprovedPlan(ctx, agent);
   const action = approved ? 'plan approved' : actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
+  const expected = blocked || approved ? undefined : expectedOf(ctx, agent);
   return {
     id: agent.id,
     name: agent.name,
@@ -368,6 +377,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     effort: agent.effort,
     context: agent.context,
     step: withStep ? stepOf(ctx, agent, open) : null,
+    ...(expected ? { expected } : {}),
     job: agent.job,
     compactions: open.compactions.get(agent.id) ?? 0,
     contextWarned: open.warned.has(agent.id),
@@ -430,6 +440,7 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
     isUserActionStatus(view.status) &&
     !view.planApproved &&
     !view.blocked &&
+    !view.expected &&
     !tableIsAbout(main, view.name)
   );
 }
@@ -488,6 +499,7 @@ export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): J
           name: agent.name,
           status: agent.status,
           blocked: agent.status === 'blocked' || (!!agent.blockedOn && open.has(agent.blockedOn)),
+          expected: !!expectedOf(ctx, agent),
         },
       };
     }),
@@ -613,9 +625,9 @@ function buildSession(
       // Whatever its status, even one registered as running before its launch.
       blocked: agents.filter((view) => view.blocked),
       // Running also takes any open agent no other section shows, so none drops off the board. An
-      // approved plan's agent is in no section: nothing runs and nothing waits.
+      // approved plan's agent and one its job's owner is to judge are in no section.
       running: agents.filter(
-        (view) => !view.blocked && !view.planApproved && !waitingIds.has(view.id),
+        (view) => !view.blocked && !view.planApproved && !view.expected && !waitingIds.has(view.id),
       ),
       proposals: proposals.map(launchProposalView),
       reported: all

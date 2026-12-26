@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -44,9 +44,13 @@ async function until<T>(read: () => Promise<T>, check: (value: T) => boolean): P
   throw new Error('timed out');
 }
 
-async function seeded(): Promise<{ client: Client; sessions: Map<string, string> }> {
+async function seeded(config?: object): Promise<{ client: Client; sessions: Map<string, string> }> {
   const { root, env } = home();
   seed(env, root);
+  if (config) {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    writeFileSync(join(root, 'config', 'config.json'), JSON.stringify(config));
+  }
   server = await startServer({
     env,
     version: '0.0.0-test',
@@ -104,7 +108,10 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
 });
 
 test('a series answers one item after the other through the server', async () => {
-  const { client, sessions } = await seeded();
+  // Else what the session's jobs hand in is its own to settle.
+  const { client, sessions } = await seeded({
+    autonomy: { gestures: { question: 'human', triage: 'human' } },
+  });
   const session = sessions.get('deps')!;
   await client.request('state.subscribe', {});
   let items = (await client.request('pending.list', { session })).items;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { createWorkspace } from '@rucher/core';
+import { rucherPaths } from '@rucher/system';
 import { type Client, type EventName, type EventPayload, LATER } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
@@ -36,6 +37,10 @@ async function boot() {
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   createWorkspace('shop', { repos: [repo], env });
+  writeFileSync(
+    join(rucherPaths(env).config, 'config.json'),
+    JSON.stringify({ autonomy: { gestures: { question: 'human', triage: 'human' } } }),
+  );
   const harness = fakeHarness();
   const server = await startServer({
     env,

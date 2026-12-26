@@ -25,6 +25,7 @@ import {
   type PutOffLine,
   type ResumedLine,
   type UnresumedLine,
+  type Waiter,
   type LaunchedLine,
   type ModifiedLine,
   type PromotedLine,
@@ -299,6 +300,16 @@ function dropOutdated(carnet: Carnet, session: string): void {
   }
 }
 
+// What an owner is to judge waits on it, not on the human.
+export function waiterOf(carnet: Carnet): (id: number | null) => Waiter {
+  return (id) => {
+    const agent = id === null ? undefined : carnet.agents.byId(id);
+    const expected = agent && carnet.status.agent(agent).expected;
+    if (!expected) return 'human';
+    return expected === 'session' ? 'you' : 'orchestrator';
+  };
+}
+
 /**
  * The session's pending lines as the block the main reads, marked delivered once built: a line
  * leaves the queue once, whatever the route.
@@ -315,7 +326,8 @@ export function takeMainContext(
     .pending(session)
     .filter((item) => ledJob(carnet, session, item) === undefined);
   if (pending.length === 0) return undefined;
-  const built = renderMainContext(pending);
+  const waiter = waiterOf(carnet);
+  const built = renderMainContext(pending, undefined, waiter);
   const due = pending.filter((item) => built.items.has(item.id) || !isJobResult(item.kind));
   const marked = carnet.mainContext.deliver(
     session,
@@ -324,7 +336,7 @@ export function takeMainContext(
   );
   if (marked.length === 0) return undefined;
   const { text, lines, items } =
-    marked.length === pending.length ? built : renderMainContext(marked);
+    marked.length === pending.length ? built : renderMainContext(marked, undefined, waiter);
   const read = marked.flatMap(({ id, line }) => {
     const told = items.get(id);
     return told === undefined ? [] : [{ id, line, text: told }];

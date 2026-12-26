@@ -461,7 +461,13 @@ export class Runners {
         continue;
       }
       const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
-      ends.set(agent.name, { name: agent.name, how, at: item.createdAt });
+      const yours = carnet.status.agent(agent).expected === 'session';
+      ends.set(agent.name, {
+        name: agent.name,
+        how,
+        at: item.createdAt,
+        ...(yours ? { yours } : {}),
+      });
     }
     return [...ends.values()];
   }
@@ -1160,6 +1166,8 @@ export class Runners {
         carnet.agents.list(session, { includeClosed: true }).length === 0 &&
         carnet.references.list(session, { all: true }).length === 0;
       if (discard) this.options.log(`session ${session} never started: removed`);
+      // An owner that dies has failed: the user is called, unlike for one that was closed.
+      else if (!this.stopping) this.closeTurn(carnet, live, true);
       this.release(carnet, live, { discard });
     } catch (error) {
       this.options.log(`session ${session} release failed: ${(error as Error).message}`);
@@ -1213,7 +1221,7 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
-    this.closeTurn(carnet, live);
+    this.closeTurn(carnet, live, reason === 'failed');
     if (reason === 'failed') {
       this.hold(live);
       await this.unforce(carnet, live);
@@ -1381,19 +1389,19 @@ export class Runners {
     if (failed) carnet.turn.fail(live.session);
     else carnet.turn.end(live.session);
     this.queue.announceAll(carnet, live.session);
-    this.closeTurn(carnet, live);
+    this.closeTurn(carnet, live, failed);
     this.options.changed();
     this.agents.mainIdle(live.session);
     if (!failed) void this.wakeForEnds(live.session);
   }
 
   // What it was woken to judge and left waiting becomes the user's.
-  private closeTurn(carnet: Carnet, live: Live): void {
+  private closeTurn(carnet: Carnet, live: Live, failed: boolean): void {
     delete live.origin;
-    if (live.given.size === 0) return;
+    if (live.given.size === 0 && !failed) return;
     try {
       const items = pendingItems(carnet, live.session, []);
-      passUpUndecided(carnet, live.session, items, live.given, 'session');
+      passUpUndecided(carnet, live.session, items, live.given, 'session', failed);
       live.given.clear();
     } catch (error) {
       this.options.log(`session ${live.session} items not passed up: ${(error as Error).message}`);

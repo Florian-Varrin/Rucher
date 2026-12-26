@@ -3,7 +3,7 @@ import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/p
 import { leadBrief, type LeadStep, leadWakeText, renderMainContext } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
-import { failedContext } from './main-context.ts';
+import { failedContext, waiterOf } from './main-context.ts';
 import { passUpUndecided } from './gestures.ts';
 import { pendingItems } from './pending.ts';
 import { workspaceRules } from './prompt/prompt.ts';
@@ -276,21 +276,30 @@ export interface LeadWake {
   text: string;
   // The lines it tells for the first time.
   ids: number[];
+  // Each line as it reads it, by item id.
+  read: [number, string][];
 }
 
 /** What to wake it with now; undefined when nothing needs it. */
 export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
   const { pending, unfinished } = leadQueue(carnet, lead.session, lead.job!);
   if (unfinished.length === 0 && !waking(carnet, lead.session, pending)) return undefined;
-  const { lines } = renderMainContext([...unfinished, ...pending], Infinity, ' · waits on you');
+  const waiter = waiterOf(carnet);
+  const told = [...unfinished, ...pending];
+  const { lines } = renderMainContext(told, Infinity, waiter);
   return {
     text: leadWakeText(lead.job!, lines, unfinished.length > 0),
     ids: pending.map((item) => item.id),
+    read: told.map((item) => [item.id, renderMainContext([item], 1, waiter).lines[0]!]),
   };
 }
 
 /** A turn of it ended well: what it read is dealt with. */
-export function leadDealtWith(carnet: Carnet, lead: Agent): void {
+export function leadDealtWith(
+  carnet: Carnet,
+  lead: Agent,
+  read: ReadonlyMap<number, string> = new Map(),
+): void {
   const { unfinished } = leadQueue(carnet, lead.session, lead.job!);
   const given = new Map<string, string>();
   for (const { agentId, createdAt } of unfinished) {
@@ -302,6 +311,7 @@ export function leadDealtWith(carnet: Carnet, lead: Agent): void {
     passUpUndecided(carnet, lead.session, items, given, 'orchestrator');
   }
   for (const item of unfinished) {
-    carnet.mainContext.setText(lead.session, item.id, renderMainContext([item]).lines[0]!);
+    const text = read.get(item.id) ?? renderMainContext([item]).lines[0]!;
+    carnet.mainContext.setText(lead.session, item.id, text);
   }
 }

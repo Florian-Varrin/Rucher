@@ -33,6 +33,7 @@ const WATCHED = new Set([
   'finding',
   'discussion',
   'launch_proposal',
+  'passed_up',
 ]);
 
 export const QUIET_MILLISECONDS = 100;
@@ -111,6 +112,13 @@ export class AgentFeed {
     const output: FeedOutput = { lines: [], attention: [] };
     if (!this.store.db.isTransaction) this.read(session, output);
     return output;
+  }
+
+  /** Reads a session again though nothing was written, as after a setting changed. */
+  reread(session: string, workspace: string): FeedOutput {
+    const at = new Date().toISOString();
+    this.pending.set(session, { workspace, at: 0, since: at, changedAt: at, failures: 0 });
+    return this.flush(session);
   }
 
   private read(id: string, output: FeedOutput): void {

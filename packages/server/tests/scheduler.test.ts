@@ -782,8 +782,8 @@ test('the approved plan says where each step stands, and its choices act', async
 
   await s.handIn('alpha');
   expect((await shown(s)).live('s1')).toMatchObject({
-    text: 'handed in · waits on you',
-    tone: 'yours',
+    text: 'handed in · → orchestrator',
+    tone: 'held',
   });
   await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
   await expect.poll(async () => (await shown(s)).live('s2').tone).toBe('yours');
@@ -840,7 +840,7 @@ test('a step its loop sent back says the round', async () => {
   s.change('alpha', 'a.txt');
   await s.handIn('alpha');
   const again = await shown(s);
-  expect(again.live('s1')).toMatchObject({ text: 'handed in · waits on you', tone: 'yours' });
+  expect(again.live('s1')).toMatchObject({ text: 'handed in · → orchestrator', tone: 'held' });
   expect(again.live('r1')).toEqual({
     text: 'ready to check again',
     tone: 'held',

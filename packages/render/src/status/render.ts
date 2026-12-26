@@ -149,6 +149,7 @@ function noteBeside(agent: AgentView): string | null {
 /** What the human does next on a waiting agent, what a blocked one waits on, what a running one is. */
 export function agentAction(agent: AgentView): string | null {
   if (agent.blocked) return `→ ${agent.blockedOn}`;
+  if (agent.expected) return `→ ${agent.expected}`;
   if (agent.status === 'running') {
     const wait = roomWait(agent);
     if (wait) return wait;
@@ -181,6 +182,7 @@ export function atWorkCounts(agents: readonly AgentView[]) {
 /** An agent's state for a client with no room for the next action: `2 questions`, `planning`. */
 export function agentDoing(agent: AgentView): string {
   if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
+  if (agent.expected) return `→ ${agent.expected}`;
   if (agent.status === 'running') {
     if (agent.stopped) return agent.state!;
     return roomWait(agent) ?? RUNNING_VERBS[agent.kind] ?? 'working';
