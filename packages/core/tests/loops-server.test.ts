@@ -27,14 +27,9 @@ function serverSession() {
   git(repo, 'commit', '-q', '-m', 'first');
   const config = rucherPaths(env).config;
   mkdirSync(join(config, 'kinds'), { recursive: true });
-  mkdirSync(join(config, 'workflows'), { recursive: true });
   writeFileSync(
     join(config, 'kinds', 'verify.md'),
     '---\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify.\n',
-  );
-  writeFileSync(
-    join(config, 'workflows', 'gen.md'),
-    '---\nname: gen\nsteps:\n  - kind: implement\n  - kind: verify\n    via: spawn\n    loop: { back: resume source, rounds: 2 }\n---\n',
   );
   const workspace = createWorkspace('shop', { env, repos: [repo] });
   const carnet = openWorkspaceCarnet(workspace, { env });
@@ -57,12 +52,13 @@ test('a server sends the target its round back, and wakes the looper once the ta
   carnet.agents.create(session, {
     name: 'ring',
     task: 't',
-    kind: 'gen',
+    kind: 'implement',
+    then: [{ kind: 'verify', via: 'spawn', loop: { rounds: 2 } }],
     cold: true,
     mission: 'Build the ring.',
   });
   carnet.agents.finishWith(session, 'ring', { reportPath: report('ring', '## Done\n\n- x') });
-  carnet.agents.create(session, { name: 'ring-two', task: 't', workflowRun: 1 });
+  carnet.agents.create(session, { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   carnet.agents.finishWith(session, 'ring-two', {
     reportPath: report('two', '## For the main\n\nNo index.\n'),
   });

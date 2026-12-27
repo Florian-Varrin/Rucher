@@ -30,7 +30,7 @@ export function runStepData(step: RunStep): RunStepData {
       id: run.id,
       name: run.name,
       status: run.status,
-      steps: run.workflow.steps.map((item) => ({
+      steps: run.steps.map((item) => ({
         kind: item.kind,
         ...(item.via ? { via: item.via } : {}),
       })),

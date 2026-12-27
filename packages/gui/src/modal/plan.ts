@@ -2,9 +2,12 @@ import { reactive } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
 import type { Desk } from '../desk/store.ts';
 import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
+import { coalesced } from './read.ts';
 import { changed, type Modal, type PlanEdit, planKey } from './store.ts';
 
 export type Plan = MethodResult<'plan.show'>;
+export type StepFields = MethodResult<'plan.stepChoices'>['fields'];
+export type RunField = StepFields[number]['field'];
 
 // A supervisor's or the session's edit that the current version does not hold.
 export interface Dropped {
@@ -27,6 +30,8 @@ interface ErrorData {
   code?: unknown;
   version?: number;
   content?: string;
+  // The change asked of a step, made on the version it was asked from.
+  yours?: string;
 }
 
 export function createPlanView(
@@ -40,6 +45,7 @@ export function createPlanView(
     plan: null as Plan | null,
     questions: [] as MethodResult<'questions.list'>['questions'],
     dropped: null as Dropped | null,
+    choices: null as { step: string; fields: StepFields } | null,
     // Lines the latest edit changed against the agent's own last version.
     edited: null as { author: Plan['author']; lines: LineDiff } | null,
     error: null as string | null,
@@ -61,12 +67,12 @@ export function createPlanView(
     });
   }
 
-  let reading = 0;
   // The version this view wrote: its arrival is no news.
   let written: number | null = null;
 
-  async function load(): Promise<void> {
-    const turn = ++reading;
+  const load = coalesced(read);
+
+  async function read(): Promise<void> {
     try {
       const plan = await show();
       const run = coveredRun(plan.versions);
@@ -85,15 +91,85 @@ export function createPlanView(
         edited = { author: plan.author, lines: lineDiff(base.content, plan.content) };
       }
       const { questions } = await desk.request('questions.list', { session, agent, all: true });
-      if (turn !== reading) return;
       const news = plan.version !== written && plan.version !== state.plan?.version;
       if (state.plan && news && !edit()) {
         state.updated = `Version ${plan.version}, by ${plan.author}, replaced what you read.`;
       }
       Object.assign(state, { plan, dropped, edited, questions, error: null });
     } catch (error) {
-      if (turn === reading) state.error = (error as Error).message;
+      state.error = (error as Error).message;
     }
+  }
+
+  let asking = 0;
+  async function choose(step: string | null): Promise<void> {
+    const turn = ++asking;
+    if (state.choices?.step !== step) state.choices = null;
+    const edits = state.plan?.stepEdit;
+    if (step === null || !edits || edits.refused !== undefined) {
+      state.choices = null;
+      return;
+    }
+    try {
+      const { fields } = await desk.request('plan.stepChoices', { session, agent, step });
+      if (turn === asking) state.choices = { step, fields };
+    } catch (error) {
+      if (turn === asking) state.error = (error as Error).message;
+    }
+  }
+
+  async function setStep(step: string, field: RunField, value: string | null): Promise<void> {
+    const { plan } = state;
+    if (!plan || edit() || state.saving) return;
+    state.saving = true;
+    state.saveError = null;
+    state.updated = null;
+    try {
+      const { version } = await desk.request('plan.setStep', {
+        session,
+        agent,
+        base: plan.version,
+        step,
+        field,
+        value,
+      });
+      written = version;
+      if (version !== plan.version) {
+        modal.state.saved = { session, agent, version, base: plan.version };
+      }
+    } catch (error) {
+      const data = (error as { data?: ErrorData }).data;
+      // Both texts side by side, as for an edit of the text.
+      if (data?.code === 'PLAN_CHANGED' && data.yours !== undefined && !edit()) {
+        const current = { version: data.version!, content: data.content! };
+        modal.state.edits[key] = {
+          session,
+          agent,
+          text: data.yours,
+          base: current.version,
+          original: current.content,
+          refused: current,
+        };
+      }
+      state.saveError = (error as Error).message;
+    }
+    // Busy until the version the next change is made on is read.
+    await load();
+    state.saving = false;
+  }
+
+  // A step's choice answers the item that waits, as the item itself would.
+  async function answer(item: string, option: string): Promise<void> {
+    if (state.saving) return;
+    state.saving = true;
+    state.saveError = null;
+    try {
+      await desk.request('pending.reply', { session, item, option });
+    } catch (error) {
+      state.saveError = (error as Error).message;
+    }
+    await load();
+    state.saving = false;
   }
 
   function open(beside?: string): void {
@@ -141,6 +217,9 @@ export function createPlanView(
     },
     write,
     discard,
+    choose,
+    setStep,
+    answer,
     // True when this layer took the Esc.
     escape(): boolean {
       const current = edit();
@@ -153,7 +232,7 @@ export function createPlanView(
       const current = edit();
       if (!current || state.saving) return;
       if (!changed(current) && !current.refused) return discard();
-      const sent = current.text;
+      const { text: sent, base } = current;
       state.saving = true;
       state.leaving = false;
       state.saveError = null;
@@ -162,7 +241,7 @@ export function createPlanView(
           session,
           agent,
           content: sent,
-          base: current.base,
+          base,
         });
         written = version;
         const now = edit();
@@ -175,7 +254,7 @@ export function createPlanView(
             restored: undefined,
           });
         } else delete modal.state.edits[key];
-        modal.state.saved = { session, agent, version };
+        modal.state.saved = { session, agent, version, base };
       } catch (error) {
         const data = (error as { data?: ErrorData }).data;
         const now = edit();

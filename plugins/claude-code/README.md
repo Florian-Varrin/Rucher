@@ -6,7 +6,7 @@ What it ships:
 
 - **Hooks** (`hooks/hooks.json`): `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `StopFailure`, `SubagentStart` and `SubagentStop`, each running `rucher hook <event>`. They record sessions, show the main agent's turn, pair agents and guard their tool calls (see the [CLI reference](../../docs/reference/cli.md)).
 - **Status line mod** `hooks/statusline.js`: pins the session's rucher line under the prompt (see [the status pane](../../docs/status-pane.md#in-claude-code)).
-- **Skills and commands:** the `rucher` skill (the workflow, from [docs/workflow.md](../../docs/workflow.md)), `/rucher:start <kind|workflow>` and `/rucher:next` (from [docs/kinds/](../../docs/kinds/) and [docs/actions/](../../docs/actions/), see [agents](../../docs/agents.md)).
+- **Skills and commands:** the `rucher` skill (the rules, from [docs/workflow.md](../../docs/workflow.md)), `/rucher:start <kind>` and `/rucher:next` (from [docs/kinds/](../../docs/kinds/) and [docs/actions/](../../docs/actions/), see [agents](../../docs/agents.md)).
 - **Cold agents** `rucher:<kind>`, one per built-in kind (`research`, `plan`, `implement`, `review`, `free`); a custom kind runs cold as the agent of its built-in root. The read-only ones have no Edit or NotebookEdit.
 
 The MCP server is not part of the plugin: the launcher passes it with `--mcp-config` as the server `rucher` (`rucher mcp`), listed in the [MCP reference](../../docs/reference/mcp.md).

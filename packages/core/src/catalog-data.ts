@@ -4,9 +4,6 @@ import {
   type KindsListResultSchema,
   type KindsShowResultSchema,
   type PresetsListResultSchema,
-  type WorkflowsListResultSchema,
-  type WorkflowsShowResultSchema,
-  WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import {
   type KindRegistry,
@@ -14,17 +11,14 @@ import {
   type PresetRegistry,
   presetText,
   requireKind,
-  requireWorkflow,
   type Resolved,
-  type WorkflowRegistry,
-  workflowSnapshot,
 } from '@rucher/config';
 import { readFile } from '@rucher/system';
 import type * as z from 'zod/v4';
 
-// The kinds and workflows a workspace resolves, as the protocol's reads return them.
+// The kinds a workspace resolves, as the protocol's reads return them.
 
-type Registry = KindRegistry | WorkflowRegistry;
+type Registry = KindRegistry;
 
 function definitionRow(registry: Registry, name: string) {
   const definition = registry.top.get(name)!;
@@ -173,49 +167,6 @@ export function kindsShowData(
     path: resolved.path ?? null,
     chain: chainOf(resolved),
     sources: kindSources(resolved),
-    file: fileOf(resolved.chain[0]!),
-    raw: rawOf(resolved.path),
-    valid: true,
-  };
-}
-
-export function workflowsListData(
-  workflows: WorkflowRegistry,
-): z.infer<typeof WorkflowsListResultSchema> {
-  return {
-    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
-    workflows: [...workflows.top.keys()].map((name) => {
-      const resolved = workflows.resolved.get(name);
-      return {
-        ...definitionRow(workflows, name),
-        steps: resolved ? workflowSnapshot(resolved).steps.map((step) => step.kind) : null,
-      };
-    }),
-  };
-}
-
-export function workflowsShowData(
-  workflows: WorkflowRegistry,
-  name: string,
-): z.infer<typeof WorkflowsShowResultSchema> {
-  const resolved = workflows.resolved.get(name);
-  if (!resolved) {
-    const top = workflows.top.get(name);
-    if (!top) requireWorkflow(workflows, name);
-    return {
-      workflow: null,
-      path: top?.path ?? null,
-      chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
-      file: top ? fileOf(top) : null,
-      raw: rawOf(top?.path),
-      valid: false,
-    };
-  }
-  const workflow = requireWorkflow(workflows, name);
-  return {
-    workflow,
-    path: resolved.path ?? null,
-    chain: chainOf(resolved),
     file: fileOf(resolved.chain[0]!),
     raw: rawOf(resolved.path),
     valid: true,

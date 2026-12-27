@@ -3,9 +3,12 @@ import {
   type EnqueueMainContextInput,
   isUserActionStatus,
   SEND_BACK,
+  sentBackName,
   type StoredReplyLine,
 } from '@rucher/carnet';
 import {
+  type ApplyChoice,
+  type ApplyEntry,
   LATER,
   type PendingItem,
   type PendingOption,
@@ -15,7 +18,13 @@ import {
 } from '@rucher/protocol';
 import {
   answerEffect,
+  APPLY_LABELS,
   applyingText,
+  loopLimitLine,
+  chainLeavesLine,
+  planApprovedText,
+  splitMessage,
+  applyOutcome,
   commitMessage,
   committingText,
   DISMISSED_REASON,
@@ -28,8 +37,16 @@ import {
   RESUMING,
   SESSION_TARGET,
   WITH_THE_OTHERS,
+  LEAD_REPLY,
+  retryMessage,
 } from '@rucher/render';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { answerHeld, type HeldGesture } from '../gestures.ts';
+import { acceptableStep, jobSchedule } from '../scheduler.ts';
+import { waitingApply } from '../apply-choices.ts';
+import type { ResolveInput } from '../apply-engine.ts';
+import type { ServerGesture } from './next.ts';
+import { jobLeader, startLeader } from '../orchestrator.ts';
 import type { Carnet } from '../carnet.ts';
 import { findingRows } from '../finding-routes.ts';
 import { findingsView } from '../kinds.ts';
@@ -39,15 +56,34 @@ import {
   discussionContexts,
   launchedContext,
   modifiedContext,
+  closedContext,
+  planApprovedContext,
   proposalContext,
   triagedContexts,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
-import { type AskedPermission, nextOptionId, pendingItems } from '../pending.ts';
+import {
+  APPLY_OPTION,
+  APPROVE_OPTION,
+  FAILED_OPTION,
+  SPLIT_OPTION,
+  HELD_OPTION,
+  RESUME_OPTION,
+  LEAD_OPTION,
+  STEP_OPTION,
+  VERIFY_OPTION,
+  type AskedPermission,
+  nextOptionId,
+  pendingList,
+} from '../pending.ts';
+import { planChoice } from '../plan-choice.ts';
 import { questionOptions } from '../question-options.ts';
 import { launchFixes } from './fixes.ts';
+import { heldVerifies } from '../verify-rounds.ts';
 import type { TriageInput } from './findings.ts';
 import type { NextPick } from './next.ts';
+import { refuseWithoutRepo } from '../no-repo.ts';
+import { turnFailure } from '../turn-failure.ts';
 
 export interface ReplyInput {
   item: string;
@@ -79,6 +115,12 @@ export interface ReplyOutcome {
   contexts: EnqueueMainContextInput[];
   toSession: SessionText[];
   toThread?: { id: number; text: string } | undefined;
+  // A choice on a blocked apply, which only the process that applies can carry out.
+  apply?: ResolveInput | undefined;
+  // An apply or a commit of an agent, which the server carries out itself.
+  server?: (ServerGesture & { agent: string }) | undefined;
+  // A gesture held for the user, now agreed to: whoever runs the agents makes the call.
+  held?: HeldGesture | undefined;
   permission?:
     | {
         id: string;
@@ -108,6 +150,9 @@ interface Done {
   toSession?: SessionText[];
   toThread?: ReplyOutcome['toThread'];
   permission?: ReplyOutcome['permission'];
+  apply?: ReplyOutcome['apply'];
+  server?: ReplyOutcome['server'];
+  held?: ReplyOutcome['held'];
 }
 
 interface Call {
@@ -288,6 +333,7 @@ function answerReply(call: Call): Done {
   const later = chosen?.role === 'later';
   if (later) putOffAgent(call.carnet, call.session, agent.name);
   return {
+    effects: result.effects,
     line: {
       to: later ? toServer : toAgent(agent.name),
       agent,
@@ -338,6 +384,8 @@ function findingDecision(call: Call, review: Agent, n: number): TriageInput {
   if (chosen) {
     const data = routeOf(call, review, n, chosen.id.slice('route:'.length));
     if (!data) throw notOffered(item, chosen.label);
+    const back = sentBackName(data.route);
+    if (back !== undefined) return { n, decision: data.decision, agent: back };
     if (data.decision !== 'spawned') return { n, decision: data.decision };
     const kind = data.kind!;
     return { n, decision: 'spawned', agent: spawnName(call, review, n, kind), kind };
@@ -442,11 +490,88 @@ function findingReply(call: Call): Done {
   };
 }
 
+function applyReply(call: Call, agent: Agent): Done {
+  const { carnet, chosen, text, item } = call;
+  const entry = waitingApply(carnet, agent.id);
+  if (!entry) throw gone(item.id);
+  // A text alone sends the work back with it.
+  const choice = (chosen?.id.slice(APPLY_OPTION.length) ?? 'send-back') as ApplyChoice;
+  const back = choice === 'send-back';
+  return {
+    apply: { agent: agent.name, id: entry.id, choice, feedback: text },
+    line: {
+      to: back ? toAgent(agent.name) : toServer,
+      agent,
+      text: replyText(APPLY_LABELS[choice], agent.name),
+      sent: back ? (text ?? null) : null,
+      open: back,
+    },
+  };
+}
+
+// The plan goes back to its agent, to come back as a new version.
+function splitReply({ carnet, session, host, chosen }: Call, agent: Agent): Done {
+  const { split } = planChoice(carnet, session, agent, host);
+  const words = splitMessage(split!.problems);
+  const result = carnet.agents.modify(session, agent.name, words);
+  return {
+    line: {
+      to: toAgent(agent.name),
+      agent,
+      text: replyText(chosen!.label, agent.name, RESUMING),
+      sent: words,
+      open: true,
+    },
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, words)],
+  };
+}
+
+// The server's own gesture: nothing is sent to the agent nor to the session.
+function approveReply(call: Call, agent: Agent, option: string): Done {
+  const { carnet, session, host } = call;
+  const version = Number(option.slice(APPROVE_OPTION.length));
+  const approval = carnet.plans.approve(session, agent.name, version, host);
+  const notes = [
+    ...approval.loops.map(loopLimitLine),
+    ...approval.warnings.map(({ step, message }) => (step ? `${step}: ${message}` : message)),
+    ...(approval.replaced.length ? [chainLeavesLine(approval.replaced)] : []),
+  ];
+  return {
+    line: {
+      to: toServer,
+      agent,
+      text: [planApprovedText(approval.steps), ...notes].join(' '),
+    },
+    contexts: [
+      planApprovedContext(
+        agent,
+        approval.steps,
+        carnet.jobs.require(session, agent.job!),
+        approval.leader === undefined ? undefined : carnet.agents.byId(approval.leader)!.name,
+      ),
+    ],
+    ...(approval.leader ? { effects: [{ type: 'launch', agent: approval.leader }] } : {}),
+  };
+}
+
 function agentReply(call: Call): Done {
   const { carnet, session, chosen, text, item, input, host } = call;
   const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
   if (!agent) throw gone(item.id);
+  if (item.options.some((option) => option.id.startsWith(APPLY_OPTION))) {
+    return applyReply(call, agent);
+  }
   const { name } = agent;
+  if (chosen?.id.startsWith(APPROVE_OPTION)) return approveReply(call, agent, chosen.id);
+  if (chosen?.id === SPLIT_OPTION) return splitReply(call, agent);
+  if (chosen?.id === STEP_OPTION.accept) {
+    const found = acceptableStep(carnet, session, agent)!;
+    carnet.steps.accept(session, found.job, found.step);
+    // The choice is the yes for the step it goes on to.
+    carnet.steps.confirm(session, found.job, [found.next]);
+    return { line: { to: toServer, agent, text: replyText(chosen.label, name) } };
+  }
   const resumes = (effects: AgentEffect[], words: string): Done => ({
     line: {
       to: toAgent(name),
@@ -457,6 +582,22 @@ function agentReply(call: Call): Done {
     },
     effects,
   });
+  if (item.type === 'failed') {
+    if (chosen?.id === FAILED_OPTION.close) {
+      const closed = carnet.agents.drop(session, name);
+      return {
+        line: { to: toServer, agent, text: replyText(chosen.label, name) },
+        effects: [{ type: 'close', agent: closed.id }],
+        contexts: [closedContext(closed)],
+      };
+    }
+    const words = text ?? retryMessage(turnFailure(carnet, agent)!.cause);
+    const result = carnet.agents.modify(session, name, words);
+    return {
+      ...resumes(result.effects, text ?? chosen!.label),
+      contexts: [modifiedContext(result.agent, words)],
+    };
+  }
   if (!chosen || (item.type === 'blocked' && chosen.id === 'next:resume' && text)) {
     if (item.type === 'blocked') {
       const step = carnet.agents.step(session, { name, step: 'answered', note: text });
@@ -479,6 +620,18 @@ function agentReply(call: Call): Done {
     mission: input.fields?.mission,
   };
   const result = carnet.agents.next(session, name, given, input.fields?.text ?? text, host);
+  if (result.server) {
+    return {
+      line: {
+        to: toServer,
+        agent,
+        text: replyText(chosen.label, name),
+        sent: null,
+        open: true,
+      },
+      server: { agent: name, ...result.server },
+    };
+  }
   if (result.open === 'promote') throw new RucherError('INVALID_INPUT', result.done);
   const sent = result.toMain
     ? result.toMain
@@ -534,6 +687,7 @@ function proposalReply(call: Call): Done {
     cold: cold || undefined,
     fork: !cold && fields!.mode === 'fork' ? true : undefined,
     models: host.models,
+    forkUnavailable: host.forkUnavailable,
     noFork:
       host.forkUnavailable !== null && fields!.mode !== 'cold'
         ? { reason: host.forkUnavailable, asked: fields!.mode }
@@ -546,7 +700,71 @@ function proposalReply(call: Call): Done {
   };
 }
 
+// The gestures on the steps of an approved plan.
+function stepReply({ carnet, session, item, chosen }: Call): Done {
+  const [, job, ...rest] = item.id.split(':');
+  const number = Number(job);
+  if (chosen!.id === STEP_OPTION.start) carnet.steps.restart(session, number, rest.join(':'));
+  else if (chosen!.id === STEP_OPTION.skip) carnet.steps.skip(session, number, rest.join(':'));
+  else if (chosen!.id === RESUME_OPTION) carnet.steps.hold(session, number, false);
+  else {
+    const { confirm } = jobSchedule(carnet, session, number)!;
+    carnet.steps.confirm(session, number, confirm!.steps);
+  }
+  return { line: { to: toServer, text: chosen!.label } };
+}
+
+// What holds the verify, settled as the user says: nothing is sent to anyone for it.
+function verifyReply({ carnet, session, item, chosen }: Call): Done {
+  const [, job, step] = item.id.split(':');
+  const held = heldVerifies(carnet, session, Number(job)).find((one) => one.step === step);
+  if (!held) throw gone(item.id);
+  const decision = chosen!.id === VERIFY_OPTION.ignored ? 'ignored' : 'fixed';
+  const reason = decision === 'ignored' ? DISMISSED_REASON : undefined;
+  const result = carnet.findings.decideAndClose(
+    session,
+    held.agent.name,
+    held.findings.map((n) => ({ n, decision, ...(reason ? { reason } : {}) })),
+    true,
+  );
+  return {
+    line: {
+      to: toServer,
+      agent: held.agent,
+      text: replyText(chosen!.label, held.agent.name),
+    },
+    effects: result.effects,
+    contexts: triagedContexts(result),
+  };
+}
+
+function leadReply({ carnet, session, item, chosen }: Call): Done {
+  const job = Number(item.id.split(':')[1]);
+  const old = jobLeader(carnet, session, job)!;
+  const replace = chosen!.id === LEAD_OPTION.replace;
+  carnet.agents.drop(session, old.name, chosen!.label);
+  const effects: AgentEffect[] = [{ type: 'close', agent: old.id }];
+  if (replace) effects.push({ type: 'launch', agent: startLeader(carnet, session, job).id });
+  return {
+    line: { to: toServer, text: replace ? LEAD_REPLY.replace : LEAD_REPLY.session },
+    effects,
+  };
+}
+
+function heldReply({ carnet, session, item, chosen }: Call): Done {
+  const run = chosen!.id === HELD_OPTION.run;
+  const held = answerHeld(carnet, session, Number(item.id.split(':')[1]), run);
+  return {
+    line: { to: toServer, text: chosen!.label },
+    ...(run ? { held } : {}),
+  };
+}
+
 function handle(call: Call): Done {
+  if (call.item.id.startsWith('gesture:')) return heldReply(call);
+  if (call.item.id.startsWith('lead:')) return leadReply(call);
+  if (call.item.id.startsWith('verify:')) return verifyReply(call);
+  if (/^(step|wave|job):/.test(call.item.id)) return stepReply(call);
   switch (call.item.type) {
     case 'permission':
     case 'session-question':
@@ -572,9 +790,9 @@ export function reply(
   input: ReplyInput,
   host: ReplyHost,
 ): ReplyOutcome {
-  const items = pendingItems(carnet, session, host.permissions, host, host.acting);
+  const { items, aside } = pendingList(carnet, session, host.permissions, host, host.acting);
   const served = runsAgents(carnet, session);
-  const item = items.find((entry) => entry.id === input.item);
+  const item = [...items, ...aside].find((entry) => entry.id === input.item);
   if (!item) throw gone(input.item);
   const chosen =
     input.option === undefined
@@ -582,7 +800,22 @@ export function reply(
       : item.options.find((entry) => entry.id === input.option);
   const refuse = (what: string) =>
     served ? notOffered(item, what) : notServed(carnet, session, item, what);
-  if (input.option !== undefined && !chosen) throw refuse(`option ${input.option}`);
+  if (input.option !== undefined && !chosen) {
+    const approves = input.option.startsWith(APPROVE_OPTION);
+    // Approved at the version it shows, the plan has nothing left to approve.
+    if (approves && item.version !== undefined && input.option !== APPROVE_OPTION + item.version) {
+      throw new RucherError(
+        'PLAN_CHANGED',
+        `The plan changed: it is now at version ${item.version}`,
+      );
+    }
+    throw refuse(`option ${input.option}`);
+  }
+  if (chosen?.unavailable) {
+    const kind = /^next:promote:(.+)$/.exec(chosen.id)?.[1];
+    if (kind) refuseWithoutRepo(carnet, carnet.kindDefinition(kind));
+    throw refuse(chosen.label);
+  }
   const text = input.text?.trim() || undefined;
   if (!chosen && text !== undefined && item.freeText === null) throw refuse('text');
   if (!chosen && text === undefined && !(input.answers && item.type === 'session-question')) {
@@ -611,7 +844,24 @@ export function reply(
     toSession: done.toSession ?? [],
     toThread: done.toThread,
     permission: done.permission,
+    apply: done.apply,
+    server: done.server,
+    held: done.held,
   };
+}
+
+/** The line of a choice, once carried out: what it wrote, or that it is blocked again. */
+export function settleApplyReply(
+  carnet: Carnet,
+  line: StoredReplyLine,
+  choice: ApplyChoice,
+  entry: ApplyEntry,
+): StoredReplyLine {
+  const changed = carnet.replies.update(line.id, {
+    text: applyOutcome(APPLY_LABELS[choice], entry),
+    ...(entry.state === 'blocked' ? { state: 'failed' } : {}),
+  });
+  return changed ?? line;
 }
 
 /** The open lines of a session whose round has left, or whose agent handed in, stopped or failed. */
@@ -710,4 +960,13 @@ export function passedOn(
     return { sent, question: questions.find((entry) => entry.n === n)?.text };
   });
   return { line: newest.id, replies };
+}
+
+/** The line of an apply or a commit, once the server took it. */
+export function settleServerReply(
+  carnet: Carnet,
+  line: StoredReplyLine,
+  text: string,
+): StoredReplyLine {
+  return carnet.replies.update(line.id, { text, state: 'done' }) ?? line;
 }

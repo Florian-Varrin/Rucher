@@ -1,13 +1,16 @@
 import { chooseRun, type Harness, kindBases, type RunChoice, type RunIssue } from '@rucher/config';
 import {
   type AgentMode,
+  defaultLevel,
   type Effort,
+  type Level,
   type KindDefinition,
   type ModelInfo,
   RucherError,
   type RunPair,
   type Step,
 } from '@rucher/protocol';
+import type { FrozenStep } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { type LaunchPreset, launchPreset, runPreset } from './launch-preset.ts';
@@ -22,6 +25,7 @@ export interface StepRunHost {
 export interface StepRun extends Partial<RunChoice> {
   kind?: string | undefined;
   mode?: AgentMode | undefined;
+  level?: Level | undefined;
   issues: RunIssue[];
 }
 
@@ -34,6 +38,19 @@ function failed(
 ): RunIssue {
   if (!(error instanceof RucherError)) throw error;
   return { type, field, source, message: error.message, code: error.code };
+}
+
+/** What an approved step runs on: what was stored, no config, preset nor kind read again. */
+export function frozenStepRun({ step }: FrozenStep): StepRun {
+  return {
+    kind: step.kind,
+    level: step.level,
+    mode: step.mode,
+    harness: step.run?.harness as RunChoice['harness'],
+    model: step.run?.model,
+    effort: step.run?.effort as RunChoice['effort'],
+    issues: [],
+  };
 }
 
 /**
@@ -60,8 +77,10 @@ export function chooseStepRun(
     const source = field === 'preset' || step.kind === undefined ? `preset ${step.preset}` : 'step';
     return { issues: [failed('definition', field, source, error)] };
   }
+  const level = step.level ?? preset?.level ?? defaultLevel(kindDef.access, kindDef.level);
   try {
-    const wanted = step.mode ?? preset?.mode ?? kindDef.mode;
+    // A step starts cold on its brief, when its kind has an agent for that.
+    const wanted = step.mode ?? preset?.mode ?? (kindDef.root ? 'cold' : kindDef.mode);
     const mode = wanted === 'fork' && host.forkUnavailable ? 'cold' : wanted;
     const context = step.continue === undefined ? mode : 'promote';
     const main = carnet.sessions.require(session);
@@ -81,8 +100,8 @@ export function chooseStepRun(
       config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
       catalogue: { models: host.models, efforts: host.efforts },
     });
-    return { kind, ...(context === 'promote' ? {} : { mode }), ...choice };
+    return { kind, level, ...(context === 'promote' ? {} : { mode }), ...choice };
   } catch (error) {
-    return { kind, issues: [failed('config', 'config', 'config', error)] };
+    return { kind, level, issues: [failed('config', 'config', 'config', error)] };
   }
 }

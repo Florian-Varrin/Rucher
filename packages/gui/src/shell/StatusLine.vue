@@ -4,7 +4,7 @@ import { contextOf, targetRuns } from '../chat/activity.ts';
 import { contextGauge, contextText } from '../desk/context.ts';
 import type { Desk } from '../desk/store.ts';
 import { formatTokens } from '../launch/launch.ts';
-import type { TreeSession } from '../tree/tree.ts';
+import { runningAgents, type TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
 
 const props = defineProps<{
@@ -19,7 +19,9 @@ const state = props.desk.state;
 const told = computed(
   () => props.session.view ?? state.sessions.find((item) => item.id === props.session.id),
 );
+const machine = computed(() => (state.connection === 'open' ? state.snapshot?.machine : undefined));
 const run = computed(() => told.value?.runLabel ?? told.value?.runTag);
+const running = computed(() => runningAgents(props.session).length);
 const context = computed(() => {
   const gauge = contextOf(state, props.session.id, null);
   if (!gauge) {
@@ -57,9 +59,19 @@ const context = computed(() => {
       >{{ context.text }}</span
     >
     <span>
-      {{ session.view?.running.length ?? 0 }} running ·
+      {{ running }} running ·
       <span :class="{ waits: session.waiting > 0 }">{{ session.waiting }} waiting</span>
     </span>
+    <span v-if="machine?.text" class="warn" role="status" data-testid="status-machine">{{
+      machine.text
+    }}</span>
+    <span
+      v-if="machine?.warning"
+      class="run"
+      data-testid="status-machine-warning"
+      :title="machine.warning"
+      >{{ machine.warning }}</span
+    >
     <span v-if="messagesOnly" class="run" data-testid="status-stream">messages only</span>
     <button
       type="button"

@@ -1,9 +1,22 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
-import { type Agent, outdatedByAnswers, resumesWithAnswers } from '@rucher/carnet';
-import { optionLabel, type OptionLabelInput, runThen } from '@rucher/render';
+import {
+  type Agent,
+  isOpen,
+  outdatedByAnswers,
+  resumesWithAnswers,
+  type ThenContext,
+} from '@rucher/carnet';
+import {
+  optionLabel,
+  type OptionLabelInput,
+  runThen,
+  WHOLE_PLAN_LABEL,
+  wholePlanConfirm,
+} from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
-import { heldBy, type RunStep, runStepOf } from './workflow-steps.ts';
+import { isWholePlan, keptToPromote, nextThen, thenContext } from './next-steps.ts';
+import { waitingApply } from './apply-choices.ts';
+import { heldBy, type RunStep, runStepOf } from './chain-steps.ts';
 
 function option(
   type: NextType,
@@ -32,30 +45,28 @@ function thenOptions(
   agent: Agent,
   step: RunStep | undefined,
   text: string,
-  planSteps: number,
+  { planSteps, blockSteps }: Pick<ThenContext, 'planSteps' | 'blockSteps'>,
 ): NextOptionData[] {
   const parsed = parseThen(text);
   switch (parsed?.primitive) {
     case 'inject':
       return [option('inject'), option('summarize')];
-    case 'promote':
+    case 'promote': {
+      const wholePlan = isWholePlan(parsed.kind, planSteps);
       return [
         option(
           'promote',
-          { kind: parsed.kind, wholePlan: isWholePlan(parsed.kind, planSteps) },
-          { kind: parsed.kind! },
-        ),
-      ];
-    case 'spawn': {
-      const run = step?.current && step.transition === text ? step.run.id : undefined;
-      return [
-        option(
-          'spawn',
-          { kind: parsed.kind },
-          { kind: parsed.kind!, ...(run ? { workflowRun: run } : {}) },
+          { kind: parsed.kind, wholePlan },
+          {
+            kind: parsed.kind!,
+            ...(wholePlan && blockSteps ? { confirm: wholePlanConfirm(blockSteps) } : {}),
+          },
         ),
       ];
     }
+    case 'spawn':
+      // A job's step is named by the job, which the launch proposal carries.
+      return [option('spawn', { kind: parsed.kind }, { kind: parsed.kind! })];
     case 'resume source': {
       const target = agent.target;
       if (!target) return [];
@@ -106,6 +117,54 @@ function recommendFirst(options: NextOptionData[]): NextOptionData[] {
   return options.map((item, index) => ({ ...item, recommended: index === 0 }));
 }
 
+const sameOption = (one: NextOptionData, other: NextOptionData) =>
+  one.type === other.type && one.after === other.after;
+
+// With every finding settled, sending back has nothing new to say.
+function settledOrder(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  options: NextOptionData[],
+): NextOptionData[] {
+  const sendBack = options.find((item) => item.type === 'send-back');
+  if (!sendBack) return options;
+  const findings = carnet.findings.list(session, agent.name);
+  if (!findings.length || findings.some(isOpen)) return options;
+  const kept = findings.some((finding) => finding.decision === 'promoted');
+  const kind = kept ? keptToPromote(carnet, session, agent) : undefined;
+  if (kept && !kind) return options;
+  // It fixes them itself: neither closed nor checking again before that.
+  const next = kind
+    ? option('promote', { kind }, { kind })
+    : settledNext(carnet, session, agent, findings, options);
+  const rest = options.filter((item) => !sameOption(item, next) && item !== sendBack);
+  return recommendFirst([next, ...rest, sendBack]);
+}
+
+function settledNext(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  findings: ReturnType<Carnet['findings']['list']>,
+  options: NextOptionData[],
+): NextOptionData {
+  const close = options.find((item) => item.type === 'close')!;
+  const sent = findings.filter((finding) => finding.decision === 'sent');
+  const target = carnet.agents.get(session, agent.target!);
+  if (!sent.length) return close;
+  if (target?.status === 'running' || target?.status === 'blocked') {
+    return option('later-after', { after: target.name }, { after: target.name });
+  }
+  const { doneAt } = agent;
+  const since = doneAt ? carnet.findings.decidedAfter(agent.id, doneAt) : undefined;
+  const checked =
+    !!since &&
+    !sent.some((finding) => since.has(finding.n)) &&
+    !(target?.doneAt && target.doneAt > doneAt!);
+  return checked ? close : option('back', { again: true }, { target: agent.name });
+}
+
 /** What the supervisor can do next on an agent waiting on it, the recommended one first. */
 export function nextOptions(carnet: Carnet, session: string, agent: Agent): NextOptionData[] {
   if (agent.status === 'closed' || agent.status === 'running') return [];
@@ -143,19 +202,26 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
     return recommendFirst([...lead, option('triage'), ...laterOptions(carnet, session, agent)]);
   }
   const held = heldBy(carnet, session, agent.name) !== undefined;
-  const { planSteps } = thenContext(carnet, session, agent, step);
+  const context = thenContext(carnet, session, agent, step);
   const then = nextThen(carnet, session, agent);
-  const steps = then.flatMap((text) => thenOptions(agent, step, text, planSteps));
+  const steps = then.flatMap((text) => thenOptions(agent, step, text, context));
   if (agent.status === 'apply' && !held && !steps.some((item) => item.type === 'apply')) {
     steps.unshift(option('apply'));
   }
-  // Apply stays right below the resume that goes first, or below the workflow's own step.
+  // Apply stays right below the resume that goes first, or below the chain's own step.
   const apply = steps.findIndex((item) => item.type === 'apply');
   if (apply > 0 && outdatedByAnswers(agent)) {
     const inRun = !!step?.current && !!runThen(step).first?.includes(then[0]!);
     steps.splice(inRun ? 1 : 0, 0, ...steps.splice(apply, 1));
   }
-  const options = [...lead, ...steps];
+  // An apply under way, or waiting for its choice, leaves no other to start.
+  const applying = agent.status === 'apply' && waitingApply(carnet, agent.id) !== undefined;
+  const options = [...lead, ...steps.filter((item) => !applying || item.type !== 'apply')];
   if (!options.some((item) => item.type === 'close')) options.push(option('close'));
-  return recommendFirst([...options, ...laterOptions(carnet, session, agent)]);
+  const later = laterOptions(carnet, session, agent);
+  // Waiting for its apply is not a reason to recommend closing it.
+  const ordered = recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
+  return settledOrder(carnet, session, agent, ordered).map((item) =>
+    item.label === WHOLE_PLAN_LABEL ? { ...item, recommended: false } : item,
+  );
 }

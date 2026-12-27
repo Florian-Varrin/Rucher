@@ -52,6 +52,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
     'agents/plan.md',
     'agents/research.md',
     'agents/review.md',
+    'agents/verify.md',
     'skills/next/SKILL.md',
     'skills/start/SKILL.md',
   ]);
@@ -81,6 +82,7 @@ test('Config holds every next step and contract, generated from docs/actions and
       'steps',
       'steps_server',
       'now',
+      'now_server',
       'commit',
     ],
     blocked: ['blocked', 'blocked_server'],
@@ -91,15 +93,15 @@ test('Config holds every next step and contract, generated from docs/actions and
     later: ['option', 'after'],
     modify: ['option', 'option_server'],
     more: ['option', 'page'],
-    plan: ['ask'],
-    promote: ['option', 'option_server', 'workflow', 'workflow_server', 'route'],
+    plan: ['approve', 'split', 'unsplit', 'ask'],
+    promote: ['option', 'option_server', 'job', 'job_server', 'route'],
     question: ['questions'],
     read: ['ask'],
-    'resume-source': ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
-    spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
+    'resume-source': ['option', 'option_server', 'route', 'job', 'job_server'],
+    spawn: ['option', 'option_server', 'route', 'job', 'job_server'],
     triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],
-    workflow: [
+    step: [
       'alternatives',
       'worktree',
       'worktree_server',
@@ -136,9 +138,7 @@ test('the start skill names agents without a kind word, a review <target>-check,
   for (const kind of KIND_NAMES) expect(start).not.toContain(`rucher:${kind}`);
   expect(start.length).toBeLessThan(3000);
   const fields = frontmatterOf(start);
-  expect(fields['argument-hint']).toMatch(
-    /^<kind\|workflow> <task> \[--from <kind>\] \[--fork\|--cold\]/,
-  );
+  expect(fields['argument-hint']).toMatch(/^<kind> <task> \[--fork\|--cold\]/);
   expect(start).toContain('`ISOLATION_REQUIRED`');
   expect(start).toContain('Arguments: $ARGUMENTS');
 });
@@ -218,6 +218,7 @@ test('the cold plan agent stays read-only, and the cold implement agent edits fr
   expect(frontmatterOf(implement).model).toBeUndefined();
   expect(implement).toContain('`cd <worktree> &&`');
   expect(implement).toContain('git reset --hard');
+  expect(implement).toContain('reset nothing');
 });
 
 test('each kind document declares the mode Carnet launches it in by default', () => {

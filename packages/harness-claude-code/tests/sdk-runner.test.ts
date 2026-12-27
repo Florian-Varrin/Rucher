@@ -22,6 +22,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
           type: 'result',
           subtype: 'error_during_execution',
           is_error: true,
+          errors: ['aborted'],
           total_cost_usd: 0,
           usage: { input_tokens: 0, output_tokens: 0 },
         });
@@ -62,6 +63,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
   await runner.interrupt();
   const ends: RunnerEvent[] = [];
   for await (const event of runner.events()) {
+    if (event.type === 'error') ends.push(event);
     if (event.type !== 'turn-end') continue;
     ends.push(event);
     break;
@@ -640,4 +642,53 @@ test("an agent's subagent is not handed what a tool call gives the agent", async
     hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'note' },
   });
   expect(asked).toEqual([3]);
+});
+
+test('a message taken back goes under a new uuid, and is delivered under its own', async () => {
+  stream = new AsyncQueue<unknown>();
+  const runner = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  }).start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  const id = '00000000-0000-4000-8000-000000000009';
+  const second = '00000000-0000-8000-0000-000000000009';
+  const third = '00000000-0000-9000-0000-000000000009';
+  await runner.steer!({ id, text: 'x' });
+  cancellable.add(id);
+  expect(await runner.withdraw!(id)).toBe(true);
+  await runner.steer!({ id, text: 'x' });
+  // Only the uuid it went under can be taken back.
+  expect(await runner.withdraw!(id)).toBe(false);
+  cancellable.add(second);
+  expect(await runner.withdraw!(id)).toBe(true);
+  await runner.steer!({ id, text: 'x' });
+  stream.push({
+    type: 'user',
+    uuid: third,
+    isReplay: true,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: 'x' },
+  });
+  stream.close();
+  const seen: string[] = [];
+  for await (const event of runner.events()) {
+    if (event.type === 'delivered') seen.push(event.id);
+  }
+  expect(seen).toEqual([id]);
 });

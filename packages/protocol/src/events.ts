@@ -1,8 +1,10 @@
 import type * as z from 'zod/v4';
 import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
 import { ApplyBlockedEventSchema, ApplyChangedEventSchema } from './apply.ts';
+import { JobEventSchema } from './orchestrator.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
+  ActionsChangedEventSchema,
   AttentionEventSchema,
   ChangesEventSchema,
   ChatCompactingEventSchema,
@@ -17,6 +19,7 @@ import {
   JobChangedEventSchema,
   JournalAppendedEventSchema,
   LineReceivedEventSchema,
+  MachineChangedEventSchema,
   PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
@@ -60,9 +63,12 @@ export const EVENTS = {
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
   'job.changed': finalEvent(JobChangedEventSchema),
+  'actions.changed': finalEvent(ActionsChangedEventSchema),
+  'job.event': finalEvent(JobEventSchema),
   'apply.changed': finalEvent(ApplyChangedEventSchema),
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),
   'presets.changed': finalEvent(PresetsChangedEventSchema),
+  'machine.changed': finalEvent(MachineChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

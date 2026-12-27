@@ -9,6 +9,18 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
   context: { coldAbove: 180_000, compactAbove: 80 },
+  machine: {
+    levels: {
+      '1': 'Light: reads and edits files.',
+      '2': 'Medium: runs a few tests or a small build.',
+      '3': 'Heavy: keeps the application or a simulator running, or runs a large build.',
+      '4': 'Very heavy: several heavy programs at once, a 3D render or a local model.',
+    },
+    close: { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 },
+    brake: { margin: 4, seconds: 20, availableMemory: 6 },
+    ignoredSensors: [],
+    sensors: {},
+  },
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },
   sessions: {

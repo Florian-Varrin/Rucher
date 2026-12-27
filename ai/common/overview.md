@@ -1,6 +1,6 @@
 # Overview
 
-Rucher is a set of components and workflows for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
+Rucher is a set of components for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
 
 ## Parts
 
@@ -13,9 +13,8 @@ Rucher is a set of components and workflows for multi-agent development with cod
 | MCP server `rucher` over stdio                                                                                  | `packages/mcp`                                                                                            | `docs/reference/mcp.md`                                    |
 | CLI `rucher`: workspaces, sessions, status pane, hooks entry, MCP entry; bundles the private packages           | `packages/cli`                                                                                            | `docs/reference/cli.md`                                    |
 | Claude Code plugin: hooks, skills (`rucher`, `start`, `next`), cold agents, status line mod; shipped in the CLI | `plugins/claude-code`                                                                                     | `plugins/claude-code/README.md`, `docs/getting-started.md` |
-| Workflow rules the main agent follows                                                                           | `docs/workflow.md`                                                                                        | source of the plugin's `rucher` skill                      |
-| Agent kinds: built-in ones (research, plan, implement, review, free), then yours and the workspace's            | `docs/kinds/*.md`, `packages/config/src/kind-registry.ts`                                                 | `docs/agents.md`                                           |
-| Workflows: built-in ones (feature, bugfix, plan-implement), then yours and the workspace's                      | `docs/workflows/*.md`, `packages/config/src/workflow-registry.ts`                                         | `docs/workflows.md`                                        |
+| Rules the main agent follows                                                                                    | `docs/workflow.md`                                                                                        | source of the plugin's `rucher` skill                      |
+| Agent kinds: built-in ones (research, plan, implement, review, verify, free), then yours and the workspace's    | `docs/kinds/*.md`, `packages/config/src/kind-registry.ts`                                                 | `docs/agents.md`                                           |
 | Configuration and definition files                                                                              | `packages/config`                                                                                         | `docs/config.md`                                           |
 | Workspaces (definition + run directory)                                                                         | `packages/core/src/workspace`, `packages/carnet/src/workspace/model.ts`                                   | `docs/workspaces.md`, `docs/reference/files-and-env.md`    |
 | System: paths, processes (PID plus start stamp), git, commands, editor, folders                                 | `packages/system`                                                                                         | `ai/common/architecture.md`                                |
@@ -37,7 +36,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 - **Waiting on you:** the agents whose next action is the human's, in Carnet's order.
 - **Harness:** the agent runtime a session or agent runs on (`claude-code`, `grok-build` declared). Claude-specific code sits in `packages/harness-claude-code`.
 - **Interface:** what the session is worked from, `claude-code` or `rucher`; it fixes the session's **mode**, `interactive` (the harness runs the agents) or `server` (the Rucher server does). Old names: backend for harness, host for interface, orchestration for mode; none is read any more.
-- **Workflow run:** a chain of kinds (`docs/workflows.md`) whose steps the human still takes one gesture at a time.
+- **Step chain:** the steps of a job, written by a launch's `then` or an approved plan, which the human still takes one gesture at a time.
 - **Report:** an agent's Markdown result, copied by `agent_done` into the run directory's `reports/`.
 - **Notes:** what a read-only agent keeps for itself in the run directory's `notes/`.
 

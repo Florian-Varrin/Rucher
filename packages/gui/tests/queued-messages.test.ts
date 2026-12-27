@@ -50,7 +50,7 @@ test('each next one goes after the one above', async () => {
 test('a forced message joins the turn, so the next one still goes when it ends', async () => {
   const { states } = await show(['forced', 'queued', 'queued'], turn);
   expect(states()).toEqual([
-    'Sending after this tool',
+    'Sending after this call',
     'Goes when this turn ends',
     'Goes after the one above',
   ]);
@@ -76,4 +76,48 @@ test("an agent's messages are only queued", async () => {
 test('the picked message is announced with when it goes', async () => {
   const { all } = await show(['queued', 'queued'], { ...turn, picked: 'm1' });
   expect(all('queued-announced')).toEqual(['2 of 2, goes after the one above: text 1']);
+});
+
+test('an impossible moment is greyed with its reason, and choosing it does nothing', async () => {
+  const chosen: string[] = [];
+  const reason = 'This harness cannot add a message to a running turn';
+  const host = document.body.appendChild(document.createElement('div'));
+  const message: QueuedMessage = {
+    id: 'm0',
+    text: 'text',
+    state: 'queued',
+    timing: {
+      chosen: 'turn',
+      next: 'now',
+      options: [
+        { moment: 'turn', label: 'After turn' },
+        { moment: 'call', label: 'After this call', unavailable: reason },
+        { moment: 'now', label: 'Now' },
+      ],
+    },
+  };
+  const app = createApp({
+    render: () =>
+      h(QueuedMessages, {
+        messages: [message],
+        name: 'shop',
+        ...turn,
+        onChoose: (_: string, moment: string) => chosen.push(moment),
+      }),
+  });
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  await nextTick();
+  const greyed = host.querySelector<HTMLButtonElement>('[data-testid="queued-call"]')!;
+  expect(greyed.getAttribute('aria-disabled')).toBe('true');
+  expect(greyed.title).toBe(reason);
+  expect(document.getElementById(greyed.getAttribute('aria-describedby')!)?.textContent).toBe(
+    reason,
+  );
+  greyed.click();
+  host.querySelector<HTMLButtonElement>('[data-testid="queued-now"]')!.click();
+  expect(chosen).toEqual(['now']);
 });

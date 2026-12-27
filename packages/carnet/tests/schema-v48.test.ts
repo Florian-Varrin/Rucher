@@ -5,13 +5,10 @@ import {
   agentAccess,
   deliverOf,
   getAgentById,
-  getRun,
-  loopHolds,
   migrate,
   openLaunchProposals,
   pendingMainContext,
   schemaVersion,
-  toAgent,
   updateAgent,
   V20_KIND_DEFS,
 } from '../src/index.ts';
@@ -178,18 +175,12 @@ test('v48 rewrites the kept kind definitions, which stay readable', () => {
   expect(kindDefOf(agent(closed))).toMatchObject({ access: ['isolated'] });
 });
 
-test('v48 leaves a running loop usable', () => {
-  const { db, run, cart, check } = populated();
+test('v48 leaves the agents of a running loop usable', () => {
+  const { db, cart } = populated();
 
-  migrate(db, 48);
+  migrate(db);
 
   const ctx = testContext(db);
-  expect(getRun(ctx, run)).toMatchObject({ status: 'looping', workflow: LOOP });
-  const agents = db
-    .prepare('SELECT * FROM agents')
-    .all()
-    .map((row) => toAgent(row as never));
-  expect(loopHolds(agents, [getRun(ctx, run)!]).get('cart')?.id).toBe(check);
   updateAgent(ctx, 's1', 'cart', { status: 'apply' });
   expect(getAgentById(ctx, cart)).toMatchObject({
     status: 'apply',

@@ -1,4 +1,4 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { type Client, ERROR_CODES, memoryTransportPair, ProtocolError } from '@rucher/protocol';
 import { suggest } from '../src/chat/complete.ts';
 import { createPresetSend } from '../src/chat/preset-send.ts';
@@ -213,7 +213,12 @@ test('the mock lists presets, launches one and refuses a broken one', async () =
   const said: string[] = [];
   const notice = { show: (text: string) => void said.push(text) };
   expect((await desk.request('presets.list', {})).presets[0]!.name).toBe('feature');
+  const request = vi.spyOn(desk, 'request');
   expect(await launchPreset(desk, notice, session, 'feature', 'add CSV export')).toBeNull();
+  expect(request).toHaveBeenCalledWith(
+    'agent.create',
+    expect.objectContaining({ typed: 'add CSV export' }),
+  );
   expect(said).toEqual(['add-csv-export launched']);
   expect(await launchPreset(desk, notice, session, 'fix', 'x')).toContain('No preset named fix');
   desk.stop();

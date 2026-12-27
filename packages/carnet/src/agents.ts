@@ -1,4 +1,6 @@
+import * as z from 'zod/v4';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { stepOfAgent } from './job-steps.ts';
 import {
   type Attachment,
   type AttachmentInput,
@@ -15,6 +17,8 @@ import {
   toJsonColumn,
 } from './agent-json.ts';
 import {
+  defaultLevel,
+  type Level,
   type AgentMode,
   DEFAULT_HARNESS,
   KIND_ALIASES,
@@ -22,15 +26,28 @@ import {
   type KindCatalog,
   type KindDefinition,
   kindDefOf,
+  ORCHESTRATOR_KIND,
   parseThen,
   RucherError,
+  type AgentStopKind,
+  type LaunchBrief,
+  LaunchBriefSchema,
+  type AgentRole,
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { statusWhenDone, thenOf } from './end-steps.ts';
-import { requireOpenJob } from './jobs.ts';
+import {
+  deliverablesOf,
+  type EndAgent,
+  isVerify,
+  onlyCloses,
+  statusWhenDone,
+  thenOf,
+} from './end-steps.ts';
+import { requireJob, requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
-import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
+import { moveSteps, recordSteps } from './step-records.ts';
+import { markAgentStarted } from './agent-lines.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -65,7 +82,16 @@ export function accessOf(
   return isolatedSpace && kindDef.access.includes('isolated') ? 'isolated' : kindDef.access[0]!;
 }
 
-export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>): KindAccess {
+/** The kind as a word, for what names an agent: an orchestrator has none. */
+export function kindWord(agent: Pick<Agent, 'kind'>): string {
+  return agent.kind ?? ORCHESTRATOR_KIND;
+}
+
+// An orchestrator has no space of its own, so it writes nothing.
+export function agentAccess(
+  agent: Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'> & Partial<Pick<Agent, 'role'>>,
+): KindAccess {
+  if (agent.role === 'orchestrator') return 'read-only';
   return accessOf(kindDefOf(agent), agent.isolatedSpace);
 }
 
@@ -119,13 +145,36 @@ export function mainTargetRange(target: string): string | null | undefined {
   return match ? (match[1]?.trim() ?? null) : undefined;
 }
 
+/** The target of a plan step that reads everything its job integrated. */
+export const JOB_TARGET = 'job';
+
+/** The agent a target names, when it names one. */
+export function agentTarget(target: string | null | undefined): string | undefined {
+  if (!target || target === JOB_TARGET || mainTargetRange(target) !== undefined) return undefined;
+  return target;
+}
+
+/** A target that names no agent, in words. */
+export function targetWords(target: string): string | undefined {
+  if (target === JOB_TARGET) return 'the whole job';
+  return mainTargetRange(target) || undefined;
+}
+
 export type AgentContext = 'fork' | 'cold';
+
+export interface AgentStop {
+  kind: AgentStopKind;
+  cause: string;
+  since: string;
+}
 
 export interface Agent {
   id: number;
   session: string;
   name: string;
-  kind: string;
+  role: AgentRole;
+  // Null for an orchestrator only.
+  kind: string | null;
   promotedFrom: string | null;
   // The agent whose work it takes, or main[:<range>], when its kind takes a target.
   target: string | null;
@@ -162,11 +211,14 @@ export interface Agent {
   attachments: Attachment[] | null;
   produced: Produced | null;
   recommendedThen: RecommendedThen | null;
-  // The workflow run it belongs to and the step it holds there.
-  workflowRun: number | null;
-  stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
+  // Set only on a running agent that nothing runs.
+  stopped: AgentStop | null;
+  // Its own level, else the one of its kind.
+  level: Level;
+  ownLevel: Level | null;
+  waitingForRoomSince: string | null;
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
@@ -177,6 +229,8 @@ export interface Agent {
   // One of those answers is not the recommendation it was asked with.
   answerDiffers: boolean;
   committed: boolean;
+  // Some finding is still to decide, or put off.
+  openFindings: boolean;
   job: number | null;
 }
 
@@ -198,13 +252,19 @@ export interface StartAgentInput {
   harness?: string | undefined;
   model?: string | undefined;
   effort?: string | undefined;
-  workflowRun?: number | undefined;
-  stepIndex?: number | undefined;
+  // It loops with its target, whatever that agent's kind.
+  onLoop?: boolean | undefined;
+  // Allows the target `job`, which only a plan step's caller can give it what to read for.
+  wholeJob?: boolean | undefined;
   job?: number | undefined;
   // The agent this new one takes over from: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
+  // What the brief adds to the mission.
+  brief?: StoredBrief | undefined;
   // The preset as it was at launch, so editing or removing its file changes nothing.
   preset?: Snapshot | undefined;
+  // Only when the launch names one: else the kind's.
+  level?: Level | undefined;
   // Why the agent runs on what it does, kept in its first journal entry.
   sources?: Snapshot | undefined;
 }
@@ -241,7 +301,8 @@ export interface AgentRow {
   id: number;
   session: string;
   name: string;
-  kind: string;
+  role: AgentRole;
+  kind: string | null;
   promoted_from: string | null;
   target: string | null;
   blocked_on: string | null;
@@ -270,15 +331,20 @@ export interface AgentRow {
   attachments: string | null;
   produced: string | null;
   recommended_then: string | null;
-  workflow_run: number | null;
-  step_index: number | null;
   blocked_cause: string | null;
+  stop_kind: AgentStopKind | null;
+  stop_cause: string | null;
+  stopped_at: string | null;
   effort: string | null;
+  level: Level | null;
+  waiting_for_room_since: string | null;
+  queued_waits_since: string | null;
   deferred: number;
   nothing_to_apply: number;
   answered?: number;
   answers_since_end?: string;
   committed?: number;
+  open_findings?: number;
   job: number | null;
 }
 
@@ -297,11 +363,24 @@ function differs(answers: string | undefined): boolean {
   );
 }
 
+/** The level a promoted agent keeps of its own: only one above its new kind's. */
+export function keptLevel(
+  agent: Agent,
+  access: readonly KindAccess[],
+  kindLevel?: Level,
+): Level | undefined {
+  const own = agent.ownLevel;
+  return own !== null && own > defaultLevel(access, kindLevel) ? own : undefined;
+}
+
 export function toAgent(row: AgentRow): Agent {
+  const kindDef = fromJsonColumn(snapshot, row.kind_def);
+  const access = (kindDef?.['access'] ?? []) as KindAccess[];
   return {
     id: Number(row.id),
     session: row.session,
     name: row.name,
+    role: row.role,
     kind: row.kind,
     promotedFrom: row.promoted_from,
     target: row.target,
@@ -325,43 +404,104 @@ export function toAgent(row: AgentRow): Agent {
     harness: row.harness,
     model: row.model,
     harnessRef: row.harness_ref,
-    kindDef: fromJsonColumn(snapshot, row.kind_def),
+    kindDef,
     context: row.context,
     mission: row.mission,
     attachments: fromJsonColumn(attachmentsSchema, row.attachments),
     produced: fromJsonColumn(producedSchema, row.produced),
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
-    workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
-    stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
+    stopped:
+      row.stop_kind === null
+        ? null
+        : { kind: row.stop_kind, cause: row.stop_cause!, since: row.stopped_at! },
+    level: row.level ?? defaultLevel(access, kindDef?.['level'] as Level | undefined),
+    ownLevel: row.level,
+    waitingForRoomSince: row.waiting_for_room_since ?? row.queued_waits_since ?? null,
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
     answered: row.answered === 1,
     answerDiffers: differs(row.answers_since_end),
     committed: row.committed === 1,
+    openFindings: row.open_findings === 1,
     job: row.job === null ? null : Number(row.job),
   };
+}
+
+/** An agent's place in the queue for room; its owner adds what it starts from. */
+export interface RoomEntry {
+  // Set once the agent has to wait.
+  waitsSince?: string | undefined;
+}
+
+export function keepRoomEntry(ctx: Ctx, id: number, entry: RoomEntry | null): void {
+  // A status change ends the wait noted on the row, not the one of the place in the queue.
+  ctx.db
+    .prepare('UPDATE agents SET queued_waits_since = ? WHERE id = ?')
+    .run(entry?.waitsSince ?? null, id);
+  if (entry === null) ctx.db.prepare('DELETE FROM room_queue WHERE agent_id = ?').run(id);
+  else {
+    ctx.db
+      .prepare(
+        `INSERT INTO room_queue (agent_id, entry) VALUES (?, ?)
+         ON CONFLICT (agent_id) DO UPDATE SET entry = excluded.entry`,
+      )
+      .run(id, JSON.stringify(entry));
+  }
+}
+
+/** In every workspace: the places kept for agents not closed, oldest agent first. */
+export function listRoomEntries(ctx: Ctx): { id: number; session: string; entry: RoomEntry }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT agents.id, agents.session, room_queue.entry FROM room_queue
+       JOIN agents ON agents.id = room_queue.agent_id
+       WHERE agents.status != 'closed' ORDER BY agents.id`,
+    )
+    .all() as unknown as { id: number; session: string; entry: string }[];
+  return rows.map(({ id, session, entry }) => ({
+    id,
+    session,
+    entry: JSON.parse(entry) as RoomEntry,
+  }));
 }
 
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
-// A pin, a Later and a waiting age belong to one status: all reset when it changes.
+const CLEAR_STOP_SET = 'stop_kind = NULL, stop_cause = NULL, stopped_at = NULL';
+const CLEAR_WAIT_SET = 'waiting_for_room_since = NULL';
+
+// A pin, a Later, a waiting age, a stop and a wait for room belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
     queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
     later = CASE WHEN status = ${next} THEN later ELSE NULL END,
-    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END`;
+    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END,
+    stop_kind = CASE WHEN status = ${next} THEN stop_kind ELSE NULL END,
+    stop_cause = CASE WHEN status = ${next} THEN stop_cause ELSE NULL END,
+    stopped_at = CASE WHEN status = ${next} THEN stopped_at ELSE NULL END,
+    waiting_for_room_since = CASE WHEN status = ${next} THEN waiting_for_room_since ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next, next, next];
+  return [next, at, next, next, next, next, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
 const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
-  later_after = NULL, blocked_on = NULL, status_since = ?, updated_at = ?`;
+  later_after = NULL, blocked_on = NULL, ${CLEAR_STOP_SET}, ${CLEAR_WAIT_SET}, status_since = ?, updated_at = ?`;
+
+// What an orchestrator read in a turn that never ended has been read by nobody.
+function restoreUnread(db: DatabaseSync, session: string, job: number): void {
+  db.prepare(
+    `UPDATE main_context SET delivered_at = NULL, via = NULL
+     WHERE session = ? AND via = 'lead' AND text IS NULL
+       AND (agent_id IN (SELECT id FROM agents WHERE session = ? AND job = ?)
+         OR json_extract(data, '$.job') = ?)`,
+  ).run(session, session, job, job);
+}
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -371,10 +511,21 @@ export function closeAgentsWhere(
   at: string,
 ): number {
   return transaction(db, () => {
+    const closing = db
+      .prepare(`SELECT id, session, job, role FROM agents WHERE status != 'closed' AND (${where})`)
+      .all(...params) as unknown as {
+      id: number;
+      session: string;
+      job: number | null;
+      role: string;
+    }[];
     const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
       .run(at, at, ...params).changes;
-    leaveRunsOf(db, where, params, at);
+    for (const { id } of closing) recordSteps(db, Number(id), at);
+    for (const { session, job, role } of closing) {
+      if (role === 'orchestrator' && job !== null) restoreUnread(db, session, Number(job));
+    }
     return Number(closed);
   });
 }
@@ -392,9 +543,60 @@ export function moveAgentStatus(
        WHERE id = ?`,
     )
     .run(status, note, ...statusChangeArgs(status, at), at, id);
+  recordSteps(ctx.db, id, at);
 }
 
-export function publishPending(ctx: Ctx, id: number, payload?: Record<string, unknown>): void {
+/**
+ * Records that nothing runs an agent whose work is not finished. No date of activity moves: noticing
+ * a stop is no work of the session. The first stop of a kind keeps its cause and date.
+ */
+export function markAgentStopped(
+  ctx: Ctx,
+  id: number,
+  { kind, cause }: { kind: AgentStopKind; cause: string },
+): Agent {
+  return transaction(ctx, () => {
+    const { changes } = ctx.db
+      .prepare(
+        `UPDATE agents SET stop_kind = ?, stop_cause = ?, stopped_at = ?, ${CLEAR_WAIT_SET}
+         WHERE id = ? AND status = 'running' AND pending_status IS NULL AND stop_kind IS NOT ?`,
+      )
+      .run(kind, sanitizeNote(cause), nowIso(ctx), id, kind);
+    const agent = agentById(ctx, id);
+    // No later failure is this start's; a deferred one still starts by itself.
+    if (changes && !agent.deferred) markAgentStarted(ctx, agent.session, agent.name);
+    return agent;
+  });
+}
+
+export function clearAgentStop(ctx: Ctx, id: number): void {
+  ctx.db
+    .prepare(`UPDATE agents SET ${CLEAR_STOP_SET} WHERE id = ? AND stop_kind IS NOT NULL`)
+    .run(id);
+}
+
+/** Records that an agent waits for the machine to have room; the first date is kept. */
+export function markAgentWaitingForRoom(ctx: Ctx, id: number): Agent {
+  ctx.db
+    .prepare(
+      `UPDATE agents SET waiting_for_room_since = ?
+       WHERE id = ? AND status = 'running' AND pending_status IS NULL
+         AND waiting_for_room_since IS NULL`,
+    )
+    .run(nowIso(ctx), id);
+  return agentById(ctx, id);
+}
+
+export function clearAgentWaitingForRoom(ctx: Ctx, id: number): void {
+  ctx.db.prepare(`UPDATE agents SET ${CLEAR_WAIT_SET} WHERE id = ?`).run(id);
+}
+
+export function publishPending(
+  ctx: Ctx,
+  id: number,
+  payload?: Record<string, unknown>,
+  keepOpen = false,
+): void {
   const row = ctx.db
     .prepare('SELECT session, name, pending_status, report_path FROM agents WHERE id = ?')
     .get(id) as Pick<AgentRow, 'session' | 'name' | 'pending_status' | 'report_path'> | undefined;
@@ -406,12 +608,25 @@ export function publishPending(ctx: Ctx, id: number, payload?: Record<string, un
        WHERE id = ? AND status != 'closed'`,
     )
     .run(nowIso(ctx), nowIso(ctx), id);
+  recordSteps(ctx.db, id, nowIso(ctx), true);
   logEvent(ctx, row.session, {
     type: 'finished',
     agent: row.name,
     agentId: id,
     link: row.report_path ?? undefined,
     payload,
+  });
+  if (!keepOpen) closeCleanVerify(ctx, id);
+}
+
+// A verification with nothing to triage or to apply waits for nobody.
+function closeCleanVerify(ctx: Ctx, id: number): void {
+  const agent = agentById(ctx, id);
+  if (agent.status !== 'review' || !isVerify(agent) || !onlyCloses(agent)) return;
+  closeAgent(ctx, agent.session, agent.name, {
+    type: 'triaged',
+    note: 'nothing to triage or apply',
+    link: agent.reportPath ?? undefined,
   });
 }
 
@@ -440,7 +655,10 @@ const AGENT_COLUMNS = `agents.*, (
     WHERE agent_id = agents.id AND answered_at >= agents.done_at
   ) AS answers_since_end, EXISTS (
     SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed'
-  ) AS committed`;
+  ) AS committed, EXISTS (
+    SELECT 1 FROM review_findings WHERE agent_id = agents.id
+      AND (decision IS NULL OR decision IN ('fix', 'deferred'))
+  ) AS open_findings`;
 
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
 export const AGENT_BY_NAME_SQL = `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? AND name = ?
@@ -484,8 +702,15 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
 // A loop step works with any open agent, whatever it hands in.
-function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
+function checkTarget(
+  ctx: Ctx,
+  session: string,
+  target: string,
+  anyAgent = false,
+  wholeJob = false,
+): string | null {
   if (mainTargetRange(target) !== undefined) return null;
+  if (wholeJob && target === JOB_TARGET) return null;
   const agent = getAgent(ctx, session, target);
   if (!agent || (!anyAgent && agentAccess(agent) !== 'isolated')) {
     return `Target "${target}" is no agent of this session working in an isolated space; use its name, or main[:<range>]`;
@@ -505,13 +730,14 @@ export function targetProblem(
   kindDef: Pick<KindDefinition, 'target'>,
   raw: string | undefined,
   anyAgent = false,
+  wholeJob = false,
 ): string | null {
   const target = raw?.trim() || null;
   if (kindDef.target === 'required' && !target) {
     return `A ${kind} agent needs a target: an agent with an isolated space, or main[:<range>]`;
   }
   if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
-  return target ? checkTarget(ctx, session, target, anyAgent) : null;
+  return target ? checkTarget(ctx, session, target, anyAgent, wholeJob) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -522,10 +748,67 @@ function targetFor(
   kindDef: KindDefinition,
   raw: string | undefined,
   anyAgent = false,
+  wholeJob = false,
 ): string | null {
-  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent);
+  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent, wholeJob);
   if (problem) throw new RucherError('INVALID_TARGET', problem);
   return raw?.trim() || null;
+}
+
+export interface StartOrchestratorInput {
+  name: string;
+  job: number;
+  task?: string | undefined;
+  context?: AgentContext | undefined;
+  mission?: string | undefined;
+  harness?: string | undefined;
+  model?: string | undefined;
+  effort?: string | undefined;
+  level?: Level | undefined;
+  kinds?: KindCatalog | undefined;
+}
+
+/** A job's leader: an agent with no kind, no deliverable and no space of its own; one per job. */
+export function startOrchestrator(ctx: Ctx, session: string, input: StartOrchestratorInput): Agent {
+  const name = sanitizeNote(input.name);
+  checkAgentName(name, input.kinds);
+  const existing = getAgent(ctx, session, name);
+  if (existing && existing.status !== 'closed') {
+    throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
+  }
+  // A closed job too: the insert opens it again.
+  requireJob(ctx, session, input.job);
+  const leads = listAgents(ctx, session).find(
+    (agent) => agent.role === 'orchestrator' && agent.job === input.job,
+  );
+  if (leads) {
+    throw new RucherError('AGENT_EXISTS', `Job ${input.job} already has ${leads.name} to lead it`);
+  }
+  const at = nowIso(ctx);
+  const result = ctx.db
+    .prepare(
+      `INSERT INTO agents (session, name, role, task, status, started_at, updated_at, status_since,
+         harness, model, effort, context, mission, job, level)
+       VALUES (?, ?, 'orchestrator', ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      session,
+      name,
+      input.task ?? null,
+      at,
+      at,
+      at,
+      input.harness ?? DEFAULT_HARNESS,
+      input.model ?? null,
+      input.effort ?? null,
+      input.context ?? null,
+      input.mission?.trim() || null,
+      input.job,
+      input.level ?? null,
+    );
+  const id = Number(result.lastInsertRowid);
+  logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
+  return agentById(ctx, id);
 }
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
@@ -541,14 +824,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no isolated space: start ${name} with a kind whose access allows isolated, or promote it with agent_promote`,
     );
   }
-  const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
-  const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
-  const onLoop =
-    input.stepIndex !== undefined &&
-    !!run?.workflow.steps[input.stepIndex]?.loop &&
-    !!previous &&
-    input.target?.trim() === previous.name;
-  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
+  const onLoop = input.onLoop ?? false;
+  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop, input.wholeJob);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.isolatedSpace), input.sandbox);
   const existing = getAgent(ctx, session, name);
@@ -561,8 +838,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, isolated_space, provider_data,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
-         attachments, kind_def, workflow_run, step_index, job)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, job, level)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -583,9 +860,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
-      input.workflowRun ?? null,
-      input.stepIndex ?? null,
       input.job ?? null,
+      input.level ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, {
@@ -593,8 +869,15 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     agent: name,
     agentId: id,
     note: input.task,
-    ...(input.origin || input.preset || input.sources
-      ? { payload: { origin: input.origin, preset: input.preset, sources: input.sources } }
+    ...(input.origin || input.preset || input.sources || input.brief
+      ? {
+          payload: {
+            origin: input.origin,
+            preset: input.preset,
+            sources: input.sources,
+            brief: input.brief,
+          },
+        }
       : {}),
   });
   return agentById(ctx, id);
@@ -616,6 +899,7 @@ export function resolveAttachments(
         return {
           type: 'ref',
           id: addReference(ctx, session, { path: input.path, scope: 'agent', runDirectory }).id,
+          ...(input.lines ? { lines: input.lines } : {}),
         };
       case 'ref': {
         const reference = getReference(ctx, input.id);
@@ -657,6 +941,7 @@ export function addAttachments(ctx: Ctx, id: number, added: readonly Attachment[
 }
 
 function producesFindings(agent: Agent): boolean {
+  if (agent.role === 'orchestrator') return false;
   const produces = kindDefOf(agent).produces;
   const possible = Array.isArray(produces) ? produces : produces.declared;
   return possible === 'all' || possible.includes('findings');
@@ -809,7 +1094,7 @@ export function updateAgent(
     blockedOn = input.blockedOn === null ? null : sanitizeNote(input.blockedOn);
     if (blockedOn) checkBlocker(ctx, session, name, blockedOn);
   }
-  if (current.pendingStatus) publishPending(ctx, current.id);
+  if (current.pendingStatus) publishPending(ctx, current.id, undefined, true);
   ctx.db
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
@@ -830,6 +1115,7 @@ export function updateAgent(
       input.status,
       current.id,
     );
+  recordSteps(ctx.db, current.id, nowIso(ctx));
   markActive(ctx, session);
   return agentById(ctx, current.id);
 }
@@ -870,6 +1156,7 @@ export function finishAgent(
       nothingToApply ? 1 : 0,
       agent.id,
     );
+  clearAgentStop(ctx, agent.id);
   if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
@@ -884,7 +1171,10 @@ export function closeAgent(
   ctx.db
     .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
     .run(nowIso(ctx), nowIso(ctx), agent.id);
-  endRunsOf(ctx, agent.id);
+  recordSteps(ctx.db, agent.id, nowIso(ctx));
+  if (agent.role === 'orchestrator' && agent.job !== null) {
+    restoreUnread(ctx.db, session, agent.job);
+  }
   logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
   return agentById(ctx, agent.id);
 }
@@ -904,6 +1194,7 @@ export function promotionsOf(agent: Agent, kinds: KindCatalog): string[] {
 }
 
 export interface PromoteAgentInput {
+  level?: Level | undefined;
   kind: string | undefined;
   isolatedSpace?: string | undefined;
   // Merged into what the agent keeps, or replacing it when its isolated space changes.
@@ -914,10 +1205,10 @@ export interface PromoteAgentInput {
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
+  brief?: LaunchBrief | undefined;
   target?: string | undefined;
+  wholeJob?: boolean | undefined;
   kinds?: KindCatalog | undefined;
-  // The workflow step the promotion moves it to; undefined takes it out of its run.
-  stepIndex?: number | undefined;
   // The agent has a conversation to be told of its new kind in.
   untold?: boolean | undefined;
   // Thrown as ISOLATION_REQUIRED when the agent would work in an isolated space it doesn't have.
@@ -941,8 +1232,8 @@ export function checkPromotion(
     throw new RucherError(
       'INVALID_KIND',
       allowed.length === 0
-        ? `A ${agent.kind} agent is never promoted: its then has no promote`
-        : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
+        ? `A ${kindWord(agent)} agent is never promoted: its then has no promote`
+        : `${name} is ${kindWord(agent)}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
     );
   }
   const targetDef = kindDefOf({ name, kindDef: input.kindDef });
@@ -990,6 +1281,66 @@ export function presetOf(ctx: Ctx, agentId: number): Snapshot | undefined {
   return snapshot.safeParse(payload?.preset).data;
 }
 
+// What an agent keeps of a brief: a plan step's documents too, when it takes over from one.
+export interface StoredBrief extends LaunchBrief {
+  refs?: string[] | undefined;
+}
+
+export interface KeptBrief extends StoredBrief {
+  // Said of a goal that a promotion kept as the former one.
+  formerDone?: string | undefined;
+}
+
+const storedBrief = LaunchBriefSchema.extend({ refs: z.array(z.string()).optional() });
+
+/** Whether the agent was promoted while it held this plan step. */
+export function promotedOnStep(ctx: Ctx, agentId: number, job: number, step: string): boolean {
+  return !!ctx.db
+    .prepare(
+      `SELECT 1 FROM events WHERE agent_id = ? AND type = 'promoted'
+         AND json_extract(payload, '$.step.job') = ? AND json_extract(payload, '$.step.id') = ?`,
+    )
+    .get(agentId, job, step);
+}
+
+/**
+ * The brief an agent was launched with, as its promotions changed it; with `step`, only what the
+ * promotions made on that plan step said.
+ */
+export function launchBriefOf(
+  ctx: Ctx,
+  agentId: number,
+  step?: { job: number; id: string },
+): KeptBrief {
+  const rows = ctx.db
+    .prepare(
+      "SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('started', 'promoted') ORDER BY id",
+    )
+    .all(agentId) as { type: string; payload: string | null }[];
+  let kept: KeptBrief = {};
+  for (const row of rows) {
+    const payload = fromJsonColumn(snapshot, row.payload);
+    if (step) {
+      const on = payload?.step as { job?: unknown; id?: unknown } | undefined;
+      if (row.type === 'started' || on?.job !== step.job || on.id !== step.id) continue;
+    }
+    const given: StoredBrief = storedBrief.safeParse(payload?.brief ?? {}).data ?? {};
+    if (row.type === 'started') {
+      kept = given;
+      continue;
+    }
+    // A reason and a budget outlast a promotion; how one sees it done belongs to its goal.
+    kept = {
+      why: given.why ?? kept.why,
+      refs: kept.refs,
+      budget: given.budget ?? kept.budget,
+      done: given.done,
+      formerDone: payload?.mission_kept === true ? (kept.done ?? kept.formerDone) : undefined,
+    };
+  }
+  return kept;
+}
+
 /** The agent a new one replaced, from its first journal entry. */
 export function originOf(ctx: Ctx, agentId: number): AgentOrigin | undefined {
   const row = ctx.db
@@ -1012,8 +1363,17 @@ export function promoteAgent(
   input: PromoteAgentInput,
 ): Agent {
   const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
-  const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
+  const nextTarget = targetFor(
+    ctx,
+    session,
+    target,
+    targetDef,
+    input.target,
+    false,
+    input.wholeJob,
+  );
   const data = toJsonColumn(providerData, input.providerData, 'provider_data');
+  const held = stepOfAgent(ctx, agent.id);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
@@ -1022,8 +1382,7 @@ export function promoteAgent(
          provider_data = CASE WHEN ? != isolated_space THEN ?
            ELSE COALESCE(json_patch(COALESCE(provider_data, '{}'), ?), provider_data) END, mission = COALESCE(?, mission), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
-         workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
+         kind_def = ?, level = ?, ${CLEAR_WAIT_SET}, produced = NULL, recommended_then = NULL, nothing_to_apply = 0
        WHERE id = ?`,
     )
     .run(
@@ -1038,10 +1397,12 @@ export function promoteAgent(
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
-      input.stepIndex ?? null,
-      input.stepIndex ?? null,
+      input.level ?? keptLevel(agent, targetDef.access, targetDef.level) ?? null,
       agent.id,
     );
+  moveSteps(ctx.db, agent.id, agent.id, target, nowIso(ctx));
+  recordSteps(ctx.db, agent.id, nowIso(ctx));
+  clearAgentStop(ctx, agent.id);
   logEvent(ctx, session, {
     type: 'promoted',
     agent: agent.name,
@@ -1055,6 +1416,8 @@ export function promoteAgent(
       recommended_then: agent.recommendedThen,
       former_target: agent.target ?? undefined,
       mission_kept: (agent.context === 'cold' && !input.mission?.trim()) || undefined,
+      brief: input.brief,
+      step: held && { job: held.job, id: held.step.id },
       untold: input.untold || undefined,
     },
   });
@@ -1066,14 +1429,24 @@ export interface Promotion {
   formerTarget: string | undefined;
   // The mission is still the former kind's.
   missionKept: boolean;
+  // The former kind handed in a plan.
+  fromPlan: boolean;
   untold: boolean;
+}
+
+// From the contract and declaration a promotion kept of the former kind.
+function handedPlan(payload: Record<string, unknown> | null | undefined): boolean {
+  const { kind_def: kindDef, produced } = payload ?? {};
+  if (!kindDef) return false;
+  return deliverablesOf({ kindDef, produced: produced ?? null } as EndAgent).includes('plan');
 }
 
 /** The last promotion an agent went on from. */
 export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
   const rows = ctx.db
     .prepare(
-      "SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('promoted', 'told') ORDER BY id",
+      `SELECT type, payload FROM events WHERE agent_id = ? AND type IN ('promoted', 'told')
+       AND json_extract(payload, '$.verify') IS NULL ORDER BY id`,
     )
     .all(id) as { type: string; payload: string | null }[];
   const at = rows.findLastIndex((row) => row.type === 'promoted');
@@ -1082,8 +1455,45 @@ export function promotionOf(ctx: Ctx, id: number): Promotion | undefined {
   return {
     formerTarget: typeof payload?.former_target === 'string' ? payload.former_target : undefined,
     missionKept: payload?.mission_kept === true,
+    fromPlan: handedPlan(payload),
     untold: payload?.untold === true && at === rows.length - 1,
   };
+}
+
+/** The verifies whose findings, sent to the agent, have yet to reach its conversation. */
+export function untoldRounds(ctx: Ctx, id: number): number[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type, json_extract(payload, '$.verify') AS verify FROM events
+       WHERE agent_id = ? AND type IN ('round_sent', 'told') ORDER BY id`,
+    )
+    .all(id) as { type: string; verify: number | null }[];
+  const unread = new Set<number>();
+  for (const { type, verify } of rows) {
+    if (type === 'round_sent') unread.add(verify!);
+    else if (verify === null) unread.clear();
+    else unread.delete(verify);
+  }
+  return [...unread];
+}
+
+/** Who decided each finding whose agent is still to be launched, by finding number. */
+export function heldSpawns<Decider>(ctx: Ctx, id: number): Map<number, Decider> {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type, payload FROM events
+       WHERE agent_id = ? AND type IN ('spawn_held', 'spawn_released') ORDER BY id`,
+    )
+    .all(id) as { type: string; payload: string | null }[];
+  const held = new Map<number, Decider>();
+  for (const { type, payload } of rows) {
+    if (type === 'spawn_released') held.clear();
+    else {
+      const { findings, by } = JSON.parse(payload!) as { findings: number[]; by: Decider };
+      for (const n of findings) held.set(n, by);
+    }
+  }
+  return held;
 }
 
 export interface KindStep {
@@ -1094,6 +1504,7 @@ export interface KindStep {
 
 // Every kind the agent held, oldest first, each with the contract it ran under.
 export function kindHistory(ctx: Ctx, id: number): KindStep[] {
+  if (getAgentById(ctx, id)?.role === 'orchestrator') return [];
   const agent = agentById(ctx, id);
   const rows = ctx.db
     .prepare("SELECT at, payload FROM events WHERE agent_id = ? AND type = 'promoted' ORDER BY id")
@@ -1109,7 +1520,7 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
     steps.push({ kind, kindDef: kindDef.success ? kindDef.data : null, at: since });
     since = row.at;
   }
-  steps.push({ kind: agent.kind, kindDef: agent.kindDef, at: since });
+  steps.push({ kind: kindWord(agent), kindDef: agent.kindDef, at: since });
   return steps;
 }
 
@@ -1120,6 +1531,17 @@ export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions
       `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`,
     )
     .all(session) as unknown as unknown as AgentRow[];
+  return rows.map(toAgent);
+}
+
+/** In every workspace: the agents marked at work, stopped or not. */
+export function listAgentsAtWork(ctx: Ctx): Agent[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT ${AGENT_COLUMNS} FROM agents WHERE status = 'running' AND pending_status IS NULL
+       ORDER BY started_at ASC, id ASC`,
+    )
+    .all() as unknown as AgentRow[];
   return rows.map(toAgent);
 }
 

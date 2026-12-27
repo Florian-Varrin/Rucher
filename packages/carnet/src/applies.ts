@@ -16,6 +16,9 @@ import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
 
 const files = z.array(z.string());
+const touched = z.union([files, z.object({ files, unwritten: files })]);
+// What was written, and what was left out.
+const LEFT_OUT: readonly ApplyState[] = ['applied', 'committed', 'unapplied'];
 const blocks = z.array(ApplyBlockSchema);
 const flags = z.array(ApplyFlagSchema);
 
@@ -51,6 +54,8 @@ export interface ApplyLock {
   writingAt: string | null;
   // What the provider restores from; Carnet never reads inside.
   providerData: ProviderData | null;
+  // Kept with no operation left to free it.
+  left?: true;
 }
 
 interface ApplyRow {
@@ -87,10 +92,46 @@ function toEntry(ctx: Ctx, row: ApplyRow): ApplyEntry {
     session: row.session,
     agent: row.agent,
     state: row.state,
-    repos: repos.map((r) => ({ repo: r.repo, files: fromJsonColumn(files, r.files) ?? [] })),
+    repos: repos.map(({ repo, files: kept }) => {
+      const found = fromJsonColumn(touched, kept) ?? [];
+      if (Array.isArray(found)) return { repo, files: found };
+      const { unwritten } = found;
+      return { repo, files: found.files, ...(LEFT_OUT.includes(row.state) ? { unwritten } : {}) };
+    }),
+    ...(row.state === 'queued' ? waitsFor(ctx, row) : {}),
     ...(kept ? { flags: kept } : {}),
     ...(blocked ? { blocked } : {}),
   };
+}
+
+// The agent whose apply a queued one waits behind: earlier in its request, or a failed check.
+function holder(
+  ctx: Ctx,
+  row: Pick<ApplyRow, 'id' | 'request'>,
+): { id: number; name: string } | undefined {
+  const found = ctx.db
+    .prepare(
+      `SELECT g.id, g.name FROM applies ahead JOIN agents g ON g.id = ahead.agent_id
+       WHERE ahead.id != ? AND (
+         (ahead.request = ? AND ahead.id < ? AND ${waits('ahead', 'g')})
+         OR (${blockedBy('ahead', 'check')} AND EXISTS (
+           SELECT 1 FROM apply_repos held JOIN apply_repos mine ON mine.repo = held.repo
+           WHERE held.apply_id = ahead.id AND mine.apply_id = ?)))
+       ORDER BY ${blockedBy('ahead', 'check')} DESC, ahead.id LIMIT 1`,
+    )
+    .get(row.id, row.request, row.id, row.id) as { id: number; name: string } | undefined;
+  return found && { id: Number(found.id), name: found.name };
+}
+
+function waitsFor(ctx: Ctx, row: ApplyRow): { waitsFor?: string } {
+  const found = holder(ctx, row);
+  return found ? { waitsFor: found.name } : {};
+}
+
+/** The agent a queued apply waits behind, which may be another session's. */
+export function applyAhead(ctx: Ctx, id: number): number | undefined {
+  const row = ctx.db.prepare('SELECT id, request FROM applies WHERE id = ?').get(id);
+  return row ? holder(ctx, row as unknown as ApplyRow)?.id : undefined;
 }
 
 export function getApply(ctx: Ctx, id: number): ApplyEntry | undefined {
@@ -103,6 +144,28 @@ export function applyAgentId(ctx: Ctx, id: number): number | undefined {
     | { agent_id: number }
     | undefined;
   return row && Number(row.agent_id);
+}
+
+/** Every apply of the agents of a job, in the order they reached the repos. */
+export function jobApplies(ctx: Ctx, session: string, job: number): ApplyEntry[] {
+  const rows = ctx.db
+    .prepare(
+      `${ENTRY} WHERE g.session = ? AND g.job = ?
+       ORDER BY a.stack_order IS NULL, a.stack_order, a.id`,
+    )
+    .all(session, job) as unknown as ApplyRow[];
+  return rows.map((row) => toEntry(ctx, row));
+}
+
+/** The jobs where a closed agent's work was committed or taken back. */
+export function settledApplyJobs(ctx: Ctx): { session: string; job: number }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT DISTINCT g.session, g.job FROM applies a JOIN agents g ON g.id = a.agent_id
+       WHERE g.status = 'closed' AND g.job IS NOT NULL AND a.state IN ('committed', 'unapplied')`,
+    )
+    .all() as unknown as { session: string; job: number }[];
+  return rows.map(({ session, job }) => ({ session, job: Number(job) }));
 }
 
 /** An agent's applies, oldest first. */
@@ -163,7 +226,7 @@ function heldByCheck(ctx: Ctx, repo: string, applyId: number | undefined): boole
  * The oldest queued apply that can go: its agent has handed it in, its repos are free of a lock and
  * of a failed check, and nothing before it in its request still waits.
  */
-export function nextApply(ctx: Ctx): ApplyEntry | undefined {
+export function nextApply(ctx: Ctx, skip?: ReadonlySet<number>): ApplyEntry | undefined {
   const rows = ctx.db
     .prepare(
       `${ENTRY} WHERE a.state = 'queued' AND g.status = 'apply' AND g.pending_status IS NULL
@@ -178,7 +241,29 @@ export function nextApply(ctx: Ctx): ApplyEntry | undefined {
     .all() as unknown as ApplyRow[];
   return rows
     .map((row) => toEntry(ctx, row))
-    .find((entry) => !entry.repos.some(({ repo }) => heldByCheck(ctx, repo, entry.id)));
+    .find(
+      (entry) =>
+        !skip?.has(entry.id) && !entry.repos.some(({ repo }) => heldByCheck(ctx, repo, entry.id)),
+    );
+}
+
+/** The open agents started to resolve another's apply. */
+export function applyResolvers(ctx: Ctx): { session: string; applyId: number }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT session, json_extract(provider_data, '$.resolves') AS applyId FROM agents
+       WHERE status != 'closed' AND json_extract(provider_data, '$.resolves') IS NOT NULL`,
+    )
+    .all() as unknown as { session: string; applyId: number }[];
+  return rows.map(({ session, applyId }) => ({ session, applyId: Number(applyId) }));
+}
+
+/** Every apply sent back to its agent, with when it was. */
+export function sentBackApplies(ctx: Ctx): { id: number; at: string }[] {
+  const rows = ctx.db
+    .prepare("SELECT id, updated_at AS at FROM applies WHERE state = 'sent-back' ORDER BY id")
+    .all() as unknown as { id: number; at: string }[];
+  return rows.map(({ id, at }) => ({ id: Number(id), at }));
 }
 
 // What the repo refused is neither written nor the agent's to fix.
@@ -243,6 +328,17 @@ export function releaseApplyLocks(ctx: Ctx, repos: readonly string[]): void {
   });
 }
 
+/** Marks the locks of these repos that are kept with no operation left to free them. */
+export function leaveApplyLocks(ctx: Ctx, repos: readonly string[]): void {
+  const leave = ctx.db.prepare(
+    `UPDATE apply_locks SET provider_data = json_set(COALESCE(provider_data, '{}'), '$.left', 1)
+     WHERE repo = ?`,
+  );
+  transaction(ctx, () => {
+    for (const repo of repos) leave.run(repo);
+  });
+}
+
 export function applyLocks(ctx: Ctx): ApplyLock[] {
   const rows = ctx.db
     .prepare('SELECT * FROM apply_locks ORDER BY repo')
@@ -253,8 +349,16 @@ export function applyLocks(ctx: Ctx): ApplyLock[] {
     applyId: row.apply_id === null ? null : Number(row.apply_id),
     takenAt: row.taken_at,
     writingAt: row.writing_at,
-    providerData: fromJsonColumn(providerData, row.provider_data),
+    ...lockData(row),
   }));
+}
+
+function lockData(row: LockRow): Pick<ApplyLock, 'providerData' | 'left'> {
+  const { left, ...data } = fromJsonColumn(providerData, row.provider_data) ?? {};
+  return {
+    providerData: Object.keys(data).length ? data : null,
+    ...(left ? { left: true } : {}),
+  };
 }
 
 /** What the provider found out about one repo of an apply; an absent field keeps what was there. */
@@ -262,15 +366,22 @@ export function recordApplyRepo(
   ctx: Ctx,
   id: number,
   repo: string,
-  found: { files?: readonly string[] | undefined; providerData?: ProviderData | undefined },
+  found: {
+    files?: readonly string[] | undefined;
+    unwritten?: readonly string[] | undefined;
+    providerData?: ProviderData | undefined;
+  },
 ): void {
+  const list = found.files as string[] | undefined;
+  const unwritten = found.unwritten as string[] | undefined;
+  const kept = list && unwritten?.length ? { files: list, unwritten } : list;
   const recorded = ctx.db
     .prepare(
       `UPDATE apply_repos SET files = COALESCE(?, files), provider_data = COALESCE(?, provider_data)
        WHERE apply_id = ? AND repo = ?`,
     )
     .run(
-      toJsonColumn(files, found.files as string[] | undefined, 'files'),
+      toJsonColumn(touched, kept, 'files'),
       toJsonColumn(providerData, found.providerData, 'provider_data'),
       id,
       repo,

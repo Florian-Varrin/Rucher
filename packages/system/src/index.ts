@@ -12,6 +12,7 @@ export {
   readdirEntries,
   readFile,
   readStart,
+  readStartBytes,
   removeEmptyFolder,
   removeFile,
   rename,
@@ -45,6 +46,7 @@ export {
   realDatabasePaths,
   reportPath,
   reportsDirectory,
+  reviewTargetDirectory,
   type RucherPaths,
   rucherPaths,
   type RunDirectoryOwner,
@@ -54,7 +56,32 @@ export {
   workspacesDirectory,
   worktreesDirectory,
 } from './paths.ts';
-export { processAlive, processMatches, processParent, processStart } from './process.ts';
+export {
+  type AliveMark,
+  machineBootId,
+  machineBootTime,
+  readAliveMark,
+  writeAliveMark,
+} from './alive-file.ts';
+export {
+  availableFromVmStat,
+  type MemoryReading,
+  readSensors,
+  type SensorReading,
+} from './machine.ts';
+export {
+  createMachineMonitor,
+  MACHINE_INTERVAL_MS,
+  type MachineMonitor,
+  type MachineMonitorOptions,
+  type MachineReading,
+  type OwnerUsage,
+  type ProcessOwner,
+} from './machine-monitor.ts';
+export { parsePs, PROCESS_MARK } from './process-table.ts';
+export { endProcesses, freezeProcesses, signalProcess, thawProcesses } from './process-stop.ts';
+export type { ProcessRef, TreeUsage } from './process-usage.ts';
+export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
 export {
   git,
   runAsync,

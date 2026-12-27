@@ -10,6 +10,7 @@ import type {
 import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 import { entriesOf } from '../desk/jobs.ts';
+import { computed, type ComputedRef, isReactive } from 'vue';
 
 export interface TreeSession {
   id: string;
@@ -29,6 +30,8 @@ export interface TreeSession {
   waiting: number;
   // What waits, in the server's order.
   pending: PendingItem[];
+  // What agents that ask nothing still take.
+  aside?: PendingItem[];
   // What the list counts, one per gesture.
   entries: PendingEntry[];
   view: SessionView | null;
@@ -43,12 +46,22 @@ function waitingList({ pending, entries }: Pick<SessionView, 'pending' | 'entrie
   return { pending, entries: entriesOf(pending, entries) };
 }
 
+type Listed = Pick<DeskState, 'snapshot' | 'sessions'> &
+  Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>;
+
+const trees = new WeakMap<Listed, ComputedRef<TreeWorkspace[]>>();
+
+// Read by many parts at each change: built once for a state that says when it changes.
+export function treeOf(state: Listed): TreeWorkspace[] {
+  if (!isReactive(state)) return buildTree(state);
+  let tree = trees.get(state);
+  if (!tree) trees.set(state, (tree = computed(() => buildTree(state))));
+  return tree.value;
+}
+
 // The session list gives every open session, the status view their agents: the view leaves out a
 // session with no agent and no Main line.
-export function treeOf(
-  state: Pick<DeskState, 'snapshot' | 'sessions'> &
-    Partial<Pick<DeskState, 'unviewed' | 'unviewedEntries'>>,
-): TreeWorkspace[] {
+function buildTree(state: Listed): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {
@@ -86,6 +99,7 @@ export function treeOf(
           entries: state.unviewedEntries?.[summary.id],
         },
       ),
+      aside: views.get(summary.id)?.view.aside ?? [],
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -106,6 +120,7 @@ export function treeOf(
       lastActiveAt: null,
       waiting: view.waitingCount,
       ...waitingList(view),
+      aside: view.aside ?? [],
       view,
     });
   }
@@ -135,11 +150,14 @@ export function sessionUnread(
   return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
 }
 
-export type SessionAction = 'done' | 'hide' | 'rename' | 'archive';
+export type SessionAction = 'done' | 'hide' | 'rename' | 'detach' | 'archive';
 
-// What the server allows on a session, in menu order; an older one says nothing of Done and Hide.
+// What the server offers on a session, in menu order, Done also when it says why not; an older one
+// says nothing of Done and Hide.
 export function sessionActions(can: SessionCan): SessionAction[] {
-  return (['done', 'hide', 'rename', 'archive'] as const).filter((action) => can[action] === true);
+  return (['done', 'hide', 'rename', 'detach', 'archive'] as const).filter(
+    (action) => can[action] === true || (action === 'done' && can.doneBlocked !== undefined),
+  );
 }
 
 export interface RowState {
@@ -159,6 +177,11 @@ export function rowState(
   if (told) return { text: told, tone: 'waiting' };
   if (session.activity === 'waiting') return { text: 'waiting', tone: 'waiting' };
   return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
+}
+
+// A stored `running` status outlives what ran it.
+export function runningAgents({ view }: Pick<TreeSession, 'view'>): SessionView['running'] {
+  return view?.running.filter((agent) => !agent.stopped) ?? [];
 }
 
 export type SessionFilter = 'all' | 'waiting' | 'running';
@@ -188,7 +211,7 @@ export function groupSessions(
     (!needle || session.name.toLowerCase().includes(needle)) &&
     (show === 'all' ||
       rowState(session).tone === show ||
-      (show === 'running' && (session.view?.running.length ?? 0) > 0));
+      (show === 'running' && runningAgents(session).length > 0));
   const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
   return {
     recent: sessions.filter(

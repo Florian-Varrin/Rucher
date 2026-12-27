@@ -1,5 +1,6 @@
 import {
   agentTag,
+  kindWord,
   type Carnet,
   type CarnetEvent,
   eventUsage,
@@ -114,7 +115,7 @@ export function logOnce(carnet: Carnet, io: Io, options: LogOptions): void {
   const kinds: AgentKinds = new Map(
     carnet.agents
       .list(session.id, { includeClosed: true })
-      .map((agent) => [agent.id, { name: agent.kind, tag: agentTag(agent) }]),
+      .map((agent) => [agent.id, { name: kindWord(agent), tag: agentTag(agent) }]),
   );
   io.stdout(
     `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session), kinds) : formatEvents(events, io, kinds)}\n`,

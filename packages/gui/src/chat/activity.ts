@@ -128,13 +128,20 @@ export function capabilitiesOf(
 }
 
 // agent.status says it first; the snapshot covers the runners working before this client came.
+export function agentActivity(
+  state: Pick<DeskState, 'snapshot' | 'activities'>,
+  session: string,
+  agent: string,
+): string | undefined {
+  return state.activities[activityKey(session, agent)] ?? runnerOf(state, session, agent)?.activity;
+}
+
 export function agentWorks(
   state: Pick<DeskState, 'snapshot' | 'activities'>,
   session: string,
   agent: string,
 ): boolean {
-  const activity =
-    state.activities[activityKey(session, agent)] ?? runnerOf(state, session, agent)?.activity;
+  const activity = agentActivity(state, session, agent);
   return activity === 'working' || activity === 'waiting';
 }
 

@@ -1,4 +1,4 @@
-import type { JobLine, ReplyLine } from '@rucher/protocol';
+import type { ActionLine, JobLine, ReplyLine } from '@rucher/protocol';
 
 interface Timed {
   at: string | null;
@@ -32,7 +32,7 @@ export interface ReplyEntry {
 }
 
 // What Carnet keeps of a conversation and the transcript does not.
-export type KeptLine = JobLine | ReplyEntry;
+export type KeptLine = JobLine | ReplyEntry | ActionLine;
 
 export function replyEntry(line: ReplyLine, received?: Received): ReplyEntry {
   const { id, text, at } = line;
@@ -62,6 +62,7 @@ export interface PageEdges {
 function entryOf(line: KeptLine): JobEntry | ReplyEntry {
   if ('reply' in line) return line;
   const { id, text, at } = line;
+  // An action line takes a job line's kind, which a client that does not know it shows as nothing.
   return { id, role: 'assistant', text, at, kind: 'job', context: [] };
 }
 

@@ -1,6 +1,6 @@
 # Presets
 
-A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there. A preset is checked and shown from the command line, and launched in a [server session](server.md).
+A preset says once how to launch one agent: its kind, what it runs on, and in free text how to work from there (it replaces [former workflows](agents.md#former-workflows)). A preset is checked and shown from the command line, and launched in a [server session](server.md).
 
 ## Format
 
@@ -16,7 +16,8 @@ run: { harness: claude-code, model: opus, effort: medium }
 How to work from the plan on:
 
 - implement: Claude Code, sonnet, effort medium;
-- review: Claude Code, opus, effort low, in a loop with the implement, 3 rounds at most.
+- review: Claude Code, opus, effort low, in a loop with the implement, 3 rounds at most;
+- the plan ends with a verify step, written last, whose `deps` are all the other steps.
 ```
 
 | Key       | Value                                                                                                                   |
@@ -26,6 +27,7 @@ How to work from the plan on:
 | `kind`    | an [agent kind](agents.md#kind-definitions); the only key a preset must end up with                                     |
 | `run`     | `harness`, `harness/model`, or `{ harness, model, effort }`; what is left out follows the [usual resolution](config.md) |
 | `mode`    | `fork` or `cold`, else the kind's; `cold` needs a kind with a built-in one in its `extends` chain                       |
+| `level`   | `1` to `4`, the [load](server.md#levels) its agent puts on the machine, else the kind's                                 |
 
 The body is the preset's text. Rucher does not read it.
 
@@ -33,21 +35,21 @@ The body is the preset's text. Rucher does not read it.
 
 Presets load like kinds, each layer replacing a same name below it: the built-in ones, yours in `~/.config/rucher/presets/*.md`, then the workspace's in `presets/*.md` of its definition.
 
-To change a preset, give the new file the same name, `extends` that name, and write only what differs. `run` is taken key by key; a `run` that changes the harness keeps neither the model nor the effort below it. A body, when given, replaces the one below.
+To change a preset, give the new file the same name, `extends` that name, and write only what differs. `run` is taken key by key; a `run` that changes the harness keeps neither the model nor the effort below it. A body, when given, replaces the one below, all of it: the built-in [`feature`](presets/feature.md) asks for a final verify step, so a body of yours that replaces it has to ask for one too.
 
 A definition that fails its checks is ignored and reported, and its name falls back to the valid definition below it.
 
 ## Built in
 
-[`feature`](presets/feature.md): a forked plan that does its own research, then a cold implement and a cold review in a loop. It names no model.
+[`feature`](presets/feature.md): a forked plan that does its own research, then a cold implement and a cold review in a loop, and a last [verify](kinds/verify.md) step, once all the others are done, that tries the result as a whole. It names no model.
 
 ## Launching
 
 A preset and a mission start the agent, with no turn of the main: a client calls `agent.create` with `preset` and `mission`, and the server names the agent from the mission. The main reads one line about it with its next turn. The main can also pass `preset` to `agent_create`, or propose it with `launch_propose`. Claude Code outside a server has no presets.
 
-In the app, `/<name> <mission>` in the message field launches the preset in the session shown, and Ctrl+K lists them too, under "Presets". A preset wins over a skill or harness command of the same name. Two kinds are listed with the reason why they cannot be launched: one with a problem, which leaves a harness command of its name usable, and one named like a group of actions (`gui`, `session`, `agent`, `job`, `ref`) or like a word that already runs an action (`vim`, `rename`, `compact`). Only the app knows those names: `presets check` does not report them. Changes to the files show up without a restart.
+In the app, `/<name> <mission>` in the message field launches the preset in the session shown, and Ctrl+K lists them too, under "Presets". What you type there is kept as your words on the new job: `apply and commit at the end` lets its orchestrator do both without asking ([who decides](server.md#who-decides)). A preset wins over a skill or harness command of the same name. Two kinds are listed with the reason why they cannot be launched: one with a problem, which leaves a harness command of its name usable, and one named like a group of actions (`gui`, `session`, `agent`, `job`, `ref`) or like a word that already runs an action (`vim`, `rename`, `compact`). Only the app knows those names: `presets check` does not report them. Changes to the files show up without a restart.
 
-The agent's brief holds the mission as written, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
+The agent's brief holds the mission as written, as its goal, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
 
 Each value comes from what is said at launch, else the preset, else the [usual resolution](config.md) (for a fork, the main's run). The launch says where each one came from.
 
@@ -66,7 +68,7 @@ A command or skill file of the same name changes nothing here: `preset` only nam
 
 `check` reports:
 
-- an unknown key, or a `run`, `effort` or `mode` outside its values;
+- an unknown key, or a `run`, `effort`, `mode` or `level` outside its values;
 - no `kind`, or one that does not exist or does not resolve;
 - `extends` of an unknown preset, or a cycle;
 - the name of a command Claude Code ships and offers without a terminal: the preset does not resolve.

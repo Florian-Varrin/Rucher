@@ -5,7 +5,6 @@ import {
   type Job,
   JOB_TITLE_MAX,
   type LaunchProposal,
-  type WorkflowRun,
 } from '@rucher/carnet';
 import { type LaunchProposalFields, RucherError } from '@rucher/protocol';
 import type { JobRenamedLine } from '@rucher/render';
@@ -17,8 +16,7 @@ export interface JobSource {
   // The launched agent's, which titles a job given no short name.
   name: string;
   task: string;
-  run?: WorkflowRun | undefined;
-  // The run's former agent, whose deliverable the next step takes.
+  // The former step's agent, whose deliverable the next step takes.
   previous?: Agent | undefined;
   // The agent the launched one replaces.
   origin?: AgentOrigin | undefined;
@@ -101,16 +99,12 @@ function proposalInherits(
   session: string,
   fields: LaunchProposalFields,
 ): number | null | undefined {
-  const run = fields.workflowRun === undefined ? undefined : carnet.runs.get(fields.workflowRun);
-  return (
-    run?.job ??
-    followed(carnet, session, {
-      name: fields.name,
-      task: fields.task,
-      target: fields.target,
-      attachments: fields.attachments,
-    }).find((agent) => agent?.job != null)?.job
-  );
+  return followed(carnet, session, {
+    name: fields.name,
+    task: fields.task,
+    target: fields.target,
+    attachments: fields.attachments,
+  }).find((agent) => agent?.job != null)?.job;
 }
 
 /** The number of the job a proposal names, else what it says: a name can change or close. */
@@ -152,15 +146,20 @@ function join(carnet: Carnet, session: string, id: number): number {
   return id;
 }
 
+/** The job a launch would join, if it is one of the session's already. */
+export function joinedJob(carnet: Carnet, session: string, source: JobSource): number | undefined {
+  const number = jobNumber(source.job);
+  if (number !== undefined) return number;
+  const inherited = followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
+  const text = oneLine(String(source.job ?? ''));
+  return (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited ?? undefined;
+}
+
 /** The job a launched agent belongs to, opened when it starts a new objective. */
 export function jobOf(carnet: Carnet, session: string, source: JobSource): number {
-  const number = jobNumber(source.job);
-  if (number !== undefined) return join(carnet, session, number);
-  const inherited =
-    source.run?.job ?? followed(carnet, session, source).find((agent) => agent?.job != null)?.job;
+  const kept = joinedJob(carnet, session, source);
+  if (kept !== undefined) return join(carnet, session, kept);
   const text = oneLine(String(source.job ?? ''));
-  const kept = (text ? jobNamed(carnet, session, text, inherited) : undefined) ?? inherited;
-  if (kept != null) return join(carnet, session, kept);
   const title = text && text.length <= JOB_TITLE_MAX ? text : readableName(source.name);
   return carnet.jobs.open(session, title).id;
 }

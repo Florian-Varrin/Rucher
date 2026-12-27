@@ -114,6 +114,15 @@ export function copyRefusal(carnet: Carnet, agent: Agent): string | undefined {
   return undefined;
 }
 
+/** Why resuming everything leaves alone what a copy took from the real data. */
+export function beforeCopy(carnet: Carnet, ...created: string[]): string | undefined {
+  const home = dataHome(carnet);
+  if (home.kind !== 'copy') return undefined;
+  const copied = home.copiedAt ? Date.parse(home.copiedAt) : Infinity;
+  if (created.every((at) => Date.parse(at) >= copied)) return undefined;
+  return 'it was there before this copy of the data';
+}
+
 export function refuseOutsideCopy(refusal: string | undefined): void {
   if (refusal) throw new RucherError('OUTSIDE_COPY', refusal);
 }

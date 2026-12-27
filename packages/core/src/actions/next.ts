@@ -2,6 +2,7 @@ import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protoc
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
   answersMessage,
+  recheckMessage,
   applyLabel,
   applyMessage,
   commitLabel,
@@ -24,16 +25,24 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
+import { runStepOf } from '../chain-steps.ts';
+import { serverTakes } from '../apply-choices.ts';
 import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
 export type NextPick = Pick<NextOptionData, 'type'> &
-  Partial<Pick<NextOptionData, 'kind' | 'workflowRun' | 'target' | 'after'>> & {
+  Partial<Pick<NextOptionData, 'kind' | 'target' | 'after'>> & {
     mode?: AgentMode | undefined;
     mission?: string | undefined;
     repo?: string | undefined;
   };
+
+// What the server carries out on an agent, its message being the commit's.
+export interface ServerGesture {
+  gesture: 'apply' | 'commit';
+  message?: string | undefined;
+}
 
 export interface NextOutcome {
   done: string;
@@ -46,6 +55,7 @@ export interface NextOutcome {
   // A message for the main to act on, and the line that stands for it.
   toMain?: string | undefined;
   toMainLabel?: string | undefined;
+  server?: ServerGesture | undefined;
 }
 
 const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome => ({
@@ -61,8 +71,7 @@ function offered(options: readonly NextOptionData[], pick: NextPick): NextOption
       item.type === pick.type &&
       item.kind === pick.kind &&
       item.after === pick.after &&
-      (pick.target === undefined || item.target === pick.target) &&
-      (pick.workflowRun === undefined || item.workflowRun === pick.workflowRun),
+      (pick.target === undefined || item.target === pick.target),
   );
   if (!found) {
     throw new RucherError(
@@ -85,12 +94,15 @@ function spawnProposal(
   const targeted =
     agentAccess(agent) === 'isolated' && carnet.kindDefinition(option.kind!).target !== 'none';
   const target = targeted ? { target: agent.name } : {};
+  const step = runStepOf(carnet, agent);
+  const next = step?.current && step.transition === `spawn ${option.kind}`;
+  const job = next ? { job: step.run.id } : {};
   const suggestion = carnet.suggestLaunch(
     session,
     {
       kind: option.kind!,
-      ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
       ...target,
+      ...job,
       task,
     },
     host,
@@ -107,8 +119,8 @@ function spawnProposal(
     name,
     task: suggestion.label ?? taskLabel(task),
     kind: suggestion.kind,
-    ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
     ...target,
+    ...job,
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),
@@ -176,6 +188,7 @@ function promoteOutcome(
     kind,
     efforts: host.efforts,
     models: host.models,
+    forkUnavailable: host.forkUnavailable,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),
@@ -330,16 +343,33 @@ export function nextAction(
     case 'resume':
       return resumeOutcome(carnet, session, agent, text?.trim() || undefined);
     case 'back':
-      return backOutcome(carnet, session, option.target!, text?.trim());
+      return backOutcome(
+        carnet,
+        session,
+        option.target!,
+        // Itself with no blocker: it is told what to check.
+        text?.trim() ||
+          (option.target === agent.name && !agent.blockedOn && agent.target
+            ? recheckMessage(agent.target)
+            : undefined),
+      );
     case 'inject':
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
+      if (serverTakes(carnet, session, agent, 'apply')) {
+        return outcome(`${name}: queued to be applied.`, { server: { gesture: 'apply' } });
+      }
       return outcome(`${name}: the session applies it.`, {
         toMain: applyMessage(name),
         toMainLabel: applyLabel(name),
       });
     case 'commit':
+      if (serverTakes(carnet, session, agent, 'commit')) {
+        return outcome(`${name}: committed.`, {
+          server: { gesture: 'commit', message: text?.trim() || undefined },
+        });
+      }
       return outcome(`${name}: the session commits it.`, {
         toMain: commitMessage(name),
         toMainLabel: commitLabel(name),

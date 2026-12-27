@@ -37,9 +37,10 @@ const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [dormant?: boolean, query?: string] }>();
 const state = props.desk.state;
 
-const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
+const tree = computed(() => treeOf(state));
+const workspaceName = computed(() => workspaceChoice(props.workspace, tree.value));
 const sessions = computed(
-  () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
+  () => tree.value.find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
 );
 const filter = ref('');
 const show = ref<SessionFilter>('all');
@@ -156,6 +157,18 @@ async function act(run: () => Promise<void>): Promise<void> {
   }
 }
 
+// What the server says a detach would interrupt, kept until answered.
+const detaching = ref<{ session: string; text: string } | null>(null);
+
+function detach(session: string, confirmed = false): void {
+  detaching.value = null;
+  state.error = null;
+  void act(async () => {
+    const text = await props.desk.detachSession(session, confirmed);
+    if (text) detaching.value = { session, text };
+  });
+}
+
 // A row has no button: the key asks in the row, then a second press acts.
 const confirm = ref<{ session: string; key: 'c' | 'a' } | null>(null);
 const CONFIRMS = {
@@ -244,12 +257,27 @@ async function rename(session: TreeSession): Promise<void> {
 function menuItem(session: TreeSession, action: SessionAction): MenuItem {
   const { id } = session;
   switch (action) {
-    case 'done':
-      return { id: action, label: 'Done', run: () => act(() => props.desk.doneSession(id)) };
+    case 'done': {
+      // Read as the menu shows, so an open one follows the session.
+      const can = () => tree.value.flatMap((w) => w.sessions).find((s) => s.id === id)?.can;
+      return {
+        id: action,
+        label: 'Done',
+        get disabled() {
+          return can()?.done !== true;
+        },
+        get reason() {
+          return can()?.doneBlocked;
+        },
+        run: () => act(() => props.desk.doneSession(id)),
+      };
+    }
     case 'hide':
       return { id: action, label: 'Hide', run: () => act(() => props.desk.hideSession(id)) };
     case 'rename':
       return { id: action, label: 'Rename', run: () => startRename(session) };
+    case 'detach':
+      return { id: action, label: 'Detach', run: () => detach(id) };
     case 'archive':
       return {
         id: action,
@@ -616,6 +644,27 @@ function key(
               >
                 {{ CONFIRMS[confirm.key] }}
               </div>
+              <div
+                v-if="detaching?.session === session.id"
+                class="confirm"
+                role="alertdialog"
+                :aria-label="detaching.text"
+                data-testid="tree-detach"
+                @click.stop
+                @keydown.esc.stop.prevent="detaching = null"
+              >
+                <p>{{ detaching.text }}</p>
+                <button
+                  type="button"
+                  data-testid="tree-detach-confirm"
+                  @click="detach(session.id, true)"
+                >
+                  Detach
+                </button>
+                <button type="button" data-testid="tree-detach-cancel" @click="detaching = null">
+                  Cancel
+                </button>
+              </div>
             </div>
           </li>
         </template>
@@ -870,6 +919,12 @@ button.more {
 .confirm {
   font-size: var(--fs);
   color: var(--warning);
+}
+.confirm p {
+  margin: 4px 0;
+}
+.confirm button {
+  margin-right: 6px;
 }
 .group {
   color: var(--muted);

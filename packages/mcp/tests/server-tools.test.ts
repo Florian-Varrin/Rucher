@@ -66,7 +66,9 @@ function served(options: { failing?: string } = {}) {
     interrupt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
     passOn: () => Promise.resolve(),
+    blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
+    held: () => Promise.resolve(),
   };
   const tokens = new Map<string, CallerIdentity>([
     ['main-token', { session, agent: null }],
@@ -270,7 +272,7 @@ test('launch_propose readies a launch the human did not ask for and never launch
   const { client, call } = await connect(fetch, 'main-token');
   const listed = (await client.listTools()).tools.find((tool) => tool.name === 'launch_propose');
   expect(listed?.inputSchema.properties?.kind).toMatchObject({
-    description: expect.stringContaining('required unless workflow_run'),
+    description: expect.stringContaining('Required unless preset'),
   });
   const fields = { name: 'expiry', task: 'Find where carts expire', kind: 'research' };
   expect(await call('launch_propose', { ...fields, mode: 'cold' })).toMatch(/mission/);

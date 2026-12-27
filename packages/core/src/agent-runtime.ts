@@ -3,9 +3,11 @@ import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from 
 import {
   type Agent,
   type AgentContext,
+  type AgentGesture,
   agentAccess,
   type EnqueueMainContextInput,
   type Session,
+  kindWord,
 } from '@rucher/carnet';
 import { kindDefOf } from '@rucher/protocol';
 import { SERVER_AGENT_RULES } from '@rucher/config';
@@ -13,21 +15,39 @@ import {
   coldLaunchMessage,
   coldSystemAppend,
   forkLaunchMessage,
+  leadFirstMessage,
+  ORCHESTRATOR_CONTRACT,
   promotedMessage,
+  type ResumedInput,
   resourcesText,
 } from '@rucher/render';
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { leadBriefText } from './orchestrator.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
 import { agentNotes, writePlaces, promotedReport } from './notes.ts';
 import { agentResources } from './resources.ts';
+import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
+
+export interface PendingAnswer {
+  text: string;
+  // Called when the caller still waits for the answer.
+  answered?: (() => void) | undefined;
+}
+
+export interface JobDoneRequest {
+  job: number;
+  summary: string;
+  commit?: boolean | undefined;
+  stamp?: string | undefined;
+}
 
 export interface PassOn {
   session: string;
@@ -49,22 +69,38 @@ export type AgentEffect =
   | { type: 'wake'; agent: number; message: string }
   | { type: 'restart'; agent: number; message: string }
   | { type: 'close'; agent: number }
-  | { type: 'interrupt'; agent: number }
+  // Untold: whoever asked knows, so nothing says the agent stopped short.
+  | { type: 'interrupt'; agent: number; untold?: boolean | undefined }
   | { type: 'compact'; agent: number; focus?: string | undefined }
+  // An agent set its own status: its session hears of a block.
+  | { type: 'blocked'; agent: number; blocked: boolean }
+  // A verify nothing moves any more: the session that leads its job is to hear of it.
+  | { type: 'held'; agent: number; line: number }
   // An agent hands its session a reply of the supervisor; `line` is the reply it was.
   | ({ type: 'pass-on' } & PassOn);
 
 /** The port a server implements so core gestures move the agents it runs. */
 export interface AgentRuntime {
+  // Whether the session's turn under way is one that no message of the user opened.
+  woken?: ((session: string) => boolean) | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
+  held(agent: number, line: number): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
-  interrupt(agent: number): Promise<unknown>;
+  // Applies the agents' work in order and answers one line for each.
+  apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
+  interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  // An orchestrator's answer on who the machine takes first; throws when it is refused.
+  pick?(lead: number, names: readonly string[]): string;
+  blocked(agent: number, blocked: boolean): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
+  // Starts the named agents again, or every one down, and says what became of each.
+  resume?(session: string, names?: readonly string[]): Promise<ResumedInput>;
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
@@ -72,6 +108,8 @@ export interface AgentRuntime {
   // The models last read from the harness; empty before a read succeeds.
   models?(): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
+  // Records a gesture as a line of its thread; the returned function turns it into a failure.
+  noted?: (session: string, note: ActionNote) => (reason: string) => void;
   atWork?(agent: number): boolean;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
@@ -89,9 +127,16 @@ export interface AgentLiveResources {
   context?: ContextGaugeView | undefined;
 }
 
+// A gesture on agents as whoever made it tells it.
+export interface ActionNote extends AgentGesture {
+  agents: readonly string[];
+}
+
 export async function applyEffects(
   runtime: AgentRuntime,
   effects: readonly AgentEffect[],
+  // What came of each interrupt: whether a turn was cut, or why it could not be.
+  interrupted?: (agent: number, outcome: boolean | Error) => void,
 ): Promise<void> {
   const failures: unknown[] = [];
   for (const effect of effects) {
@@ -110,10 +155,22 @@ export async function applyEffects(
         break;
       case 'interrupt':
         // One agent that fails to stop must not leave the next ones running.
-        await runtime.interrupt(effect.agent).catch((error: unknown) => failures.push(error));
+        await runtime.interrupt(effect.agent, { untold: effect.untold }).then(
+          (cut) => interrupted?.(effect.agent, cut !== false),
+          (error: unknown) => {
+            failures.push(error);
+            interrupted?.(effect.agent, error as Error);
+          },
+        );
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);
+        break;
+      case 'blocked':
+        await runtime.blocked(effect.agent, effect.blocked);
+        break;
+      case 'held':
+        await runtime.held(effect.agent, effect.line);
         break;
       case 'pass-on':
         await runtime.passOn(effect);
@@ -168,7 +225,7 @@ export function agentCallContext(
   return {
     access: fence.access,
     context: {
-      label: `the ${agent.kind} contract`,
+      label: `the ${kindWord(agent)} contract`,
       isolatedSpace: agent.isolatedSpace,
       ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
       // Every root but the isolated space and sandbox is a file of the agent's own.
@@ -183,11 +240,16 @@ export function agentCallContext(
 
 /** What its conversation has yet to read of a promotion. */
 export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
-  return carnet.agents.untold(agent.id) ? promotionMessage(carnet, agent) : undefined;
+  return carnet.agents.untold(agent.id) ? untoldMessage(carnet, agent) : undefined;
+}
+
+/** What an agent has yet to read: a round a verify sent it, else its promotion. */
+export function untoldMessage(carnet: Carnet, agent: Agent): string {
+  return roundMessage(carnet, agent) || promotionMessage(carnet, agent);
 }
 
 export function promotionMessage(carnet: Carnet, agent: Agent): string {
-  return promotedMessage(agent.kind, promotedReport(requireWorkspace(carnet), agent));
+  return promotedMessage(kindWord(agent), promotedReport(requireWorkspace(carnet), agent));
 }
 
 /** What a harness adapter needs to run an agent of a server session. */
@@ -201,6 +263,8 @@ export interface AgentStart {
   systemAppend: string;
   // A cold brief shows the resources the agent starts with.
   firstMessage(live?: AgentLiveResources): string;
+  // To call once that message has gone to the agent.
+  delivered?(): void;
   reportPath: string;
   // The throwaway folder made for this start, to remove once it is empty.
   temporary?: string | undefined;
@@ -230,6 +294,11 @@ function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   }
 }
 
+function contractText(agent: Agent): string | undefined {
+  if (agent.role === 'orchestrator') return ORCHESTRATOR_CONTRACT;
+  return kindDefOf(agent).contract || undefined;
+}
+
 // cold: a fork the server cannot make, such as from a main with no conversation yet. A cold start's
 // brief is its first message, so preparing one records the brief as received.
 export function prepareAgentStart(
@@ -250,7 +319,7 @@ export function prepareAgentStart(
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     task: agent.task,
     reportPath: fence.reportPath,
   };
@@ -264,13 +333,30 @@ export function prepareAgentStart(
     reportPath: fence.reportPath,
     temporary,
   };
+  if (agent.role === 'orchestrator') {
+    const firstMessage = () => leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold');
+    return mode === 'cold'
+      ? {
+          ...base,
+          systemAppend: coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+          firstMessage,
+        }
+      : {
+          ...base,
+          systemAppend: assemblePrompt(workspace, main, carnet.env).text,
+          firstMessage,
+          forkOf: main.harnessRef ?? main.id,
+        };
+  }
   if (mode === 'cold') {
-    const brief = { ...carnet.brief(agent.session, agent.name), contract: undefined };
+    const toSend = carnet.briefToSend(agent.session, agent.name);
+    const brief = { ...toSend.brief, contract: undefined };
     return {
       ...base,
+      delivered: toSend.delivered,
       systemAppend: coldSystemAppend({
-        kind: agent.kind,
-        contract: kindDefOf(agent).contract || undefined,
+        kind: kindWord(agent),
+        contract: contractText(agent),
         rules: agentRules(workspace),
       }),
       firstMessage: (live) =>

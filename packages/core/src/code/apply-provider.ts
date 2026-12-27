@@ -1,14 +1,33 @@
 import type { Agent, ProviderData } from '@rucher/carnet';
-import { realPath } from '@rucher/system';
+import type { ApplyEntry } from '@rucher/protocol';
+import { exists, processStart, realPath } from '@rucher/system';
 import * as z from 'zod/v4';
-import { type ApplyProvider, ApplyRefusal, type PreparedRepo } from '../apply-provider.ts';
+import {
+  type ApplyProvider,
+  ApplyRefusal,
+  type CommitStep,
+  type PreparedRepo,
+} from '../apply-provider.ts';
 import type { Carnet } from '../carnet.ts';
-import { type Change, type Entry, Git } from './apply-git.ts';
+import { extractSection, readReport } from '../report.ts';
+import { type Change, type Entry, fields, Git } from './apply-git.ts';
 
 const spaceSchema = z.object({
   path: z.string(),
   baseCommit: z.string().optional(),
   branch: z.string().optional(),
+  // The labels of the conflict markers last handed to it, which its work must no longer add.
+  markers: z.array(z.string()).optional(),
+  // Conflicted files handed back with no marker, as they were then.
+  unmarked: z.record(z.string(), z.string()).optional(),
+  // Refs keeping the work whose versions a hand back replaced.
+  kept: z.array(z.string()).optional(),
+  // Of those files, the ref holding the agent's version.
+  versions: z.record(z.string(), z.string()).optional(),
+  // Handed back files another agent's report says to leave as they are.
+  asIs: z.array(z.string()).optional(),
+  // Applies whose work the base of a hand back already holds.
+  holds: z.array(z.number()).optional(),
 });
 type Space = z.infer<typeof spaceSchema>;
 
@@ -16,6 +35,12 @@ type Space = z.infer<typeof spaceSchema>;
 const agentSchema = z.looseObject({
   baseCommit: z.string().optional(),
   branch: z.string().optional(),
+  markers: z.array(z.string()).optional(),
+  unmarked: z.record(z.string(), z.string()).optional(),
+  kept: z.array(z.string()).optional(),
+  versions: z.record(z.string(), z.string()).optional(),
+  asIs: z.array(z.string()).optional(),
+  holds: z.array(z.number()).optional(),
   spaces: z.array(spaceSchema).optional(),
 });
 
@@ -27,16 +52,57 @@ const dataSchema = z.looseObject({
   base: z.string().optional(),
   branch: z.string().optional(),
   space: z.string().optional(),
+  // The tree of the agent's work, which outlives its commit.
+  workTree: z.string().optional(),
   // The folder of refs that keeps those commits.
   refs: z.string(),
+  // Conflicted files that carry no marker, and those of them without the agent's version.
+  unmarked: z.array(z.string()).optional(),
+  unwritten: z.array(z.string()).optional(),
+  // The agent's applies this one was made on top of, and those on the stack then.
+  rests: z.array(z.number()).optional(),
+  stack: z.array(z.number()).optional(),
+  // The agent's applies taken back whose changes this one brings again.
+  brought: z.array(z.number()).optional(),
+  // Files that came back as handed, with the ref of the earlier work holding the agent's version.
+  untouched: z.record(z.string(), z.string()).optional(),
 });
 type Data = z.infer<typeof dataSchema>;
+
+// `ref` is the branch the commits are made on, `head` where it stood, `stashes` those there were.
+const planSchema = z.looseObject({
+  head: z.string(),
+  ref: z.string(),
+  tag: z.string(),
+  stashes: z.array(z.string()),
+});
+type Plan = z.infer<typeof planSchema>;
+
+// How the reflog names the commits of one plan.
+const actionOf = (tag: string) => `rucher-commit ${tag}`;
 
 const REF_NAMES = ['before', 'after', 'work'] as const;
 const GITLINK = '160000';
 
 const same = (a: Entry | undefined, b: Entry | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.mode === b.mode && a.oid === b.oid);
+const stamp = (entry: Entry | undefined) => (entry ? `${entry.mode} ${entry.oid}` : '');
+// Where an agent says which files it leaves as they were handed to it.
+const KEPT_SECTION = 'kept as is';
+
+// One whole path per line, bare or listed.
+function keptAsIs(report: string | null): Set<string> {
+  const section = extractSection(readReport(report) ?? '', [KEPT_SECTION]) ?? '';
+  return new Set(
+    section.split('\n').map((line) =>
+      line
+        .trim()
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+        .replaceAll('`', '')
+        .replace(/^\.\//, ''),
+    ),
+  );
+}
 
 export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   const open = (path: string) => new Git(path, env);
@@ -44,8 +110,9 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
   function spacesOf(agent: Agent): Space[] {
     if (!agent.isolatedSpace) throw new ApplyRefusal([`${agent.name} has no worktree`]);
     const data = agentSchema.parse(agent.providerData ?? {});
-    const own = { path: agent.isolatedSpace, baseCommit: data.baseCommit, branch: data.branch };
-    return [own, ...(data.spaces ?? [])];
+    const { spaces = [], ...first } = data;
+    const own = { ...first, path: agent.isolatedSpace };
+    return [own, ...spaces];
   }
 
   // The top level of the workspace repo a worktree belongs to.
@@ -124,6 +191,36 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     };
   }
 
+  // The files of `commit` holding a conflict marker labelled with one of these ids.
+  async function marked(git: Git, commit: string, paths: string[], markers: readonly string[]) {
+    if (!markers.length || !paths.length) return [];
+    const patterns = markers.flatMap((id) => ['-e', `<<<<<<< ${id}`, '-e', `>>>>>>> ${id}`]);
+    const found = await git.run(['grep', '-l', '-z', '-F', ...patterns, commit, '--', ...paths], {
+      accept: [1],
+    });
+    return fields(found.stdout).map((name) => name.slice(commit.length + 1));
+  }
+
+  // Conflict markers handed back to the agent, which its work still adds.
+  async function leftMarkers(git: Git, data: Data, markers: readonly string[] = []) {
+    const paths = (await changesOf(git, data)).filter((c) => c.to).map((c) => c.path);
+    const files = await marked(git, data.after, paths, markers);
+    return files.length
+      ? { files, lines: ['These files still hold the conflict markers', ...files] }
+      : undefined;
+  }
+
+  // What was handed back with no marker and came back as it was, unsaid.
+  async function untouched(git: Git, work: string, agent: Agent, space: Space) {
+    const handed = space.unmarked ?? {};
+    const paths = Object.keys(handed);
+    if (!paths.length) return [];
+    const now = await git.entries(work, paths);
+    const said = keptAsIs(agent.reportPath);
+    for (const path of space.asIs ?? []) said.add(path);
+    return paths.filter((path) => stamp(now.get(path)) === handed[path] && !said.has(path));
+  }
+
   // A file the write would create, which something is already at, ignored ones included.
   const occupied = (git: Git, changes: readonly Change[]) =>
     changes.filter((c) => !c.from && git.isFile(c.path)).map((c) => c.path);
@@ -139,12 +236,309 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
     return changes.filter((c) => !same(now.get(c.path), c.to)).map((c) => c.path);
   }
 
+  // Each apply's own change, put on top of `onto`.
+  async function onTop(git: Git, onto: string, step: CommitStep) {
+    let commit = onto;
+    for (const raw of step) {
+      const data = dataSchema.parse(raw);
+      const merged = await git.merge(data.before, commit, data.after);
+      if (merged.conflict) return { commit, conflict: merged.conflict };
+      commit = await git.commit(merged.tree, commit);
+    }
+    return { commit, conflict: undefined };
+  }
+
+  const exist = async (git: Git, ref: string) => {
+    const found = await git.run(['rev-parse', '--verify', '-q', `${ref}^{commit}`], {
+      accept: [1],
+    });
+    return found.status === 0;
+  };
+
+  // Newest first. Hooks inherit the reflog action, so their own moves of the branch bear it too:
+  // only what was built on the plan's commit counts.
+  async function madeBy(git: Git, { head, ref, tag }: Plan): Promise<string[]> {
+    const prefix = `${actionOf(tag)}:`;
+    const found = new Set<string>();
+    // A branch renamed or deleted since: HEAD's reflog named its commits too.
+    for (const { commit, subject } of await git.reflog((await exist(git, ref)) ? ref : 'HEAD')) {
+      if (subject.startsWith(prefix) && commit !== head) found.add(commit);
+    }
+    const made: string[] = [];
+    for (const commit of found) if (await git.isAncestor(head, commit)) made.push(commit);
+    return made;
+  }
+
+  const notAlone = (repo: string, files: string[], what: string) => ({
+    files,
+    lines: [
+      `Cannot commit in ${repo} without taking other changes: these files of the stack overlap ${what}`,
+      ...files,
+    ],
+  });
+
+  interface Start {
+    from: string;
+    rests: number[];
+    stack: number[];
+    brought: number[];
+    // Files of an apply taken back that could not be brought again.
+    missed: string[];
+  }
+
+  // Where the merge starts: once applied, what that apply took, so only what changed since comes.
+  async function mergeBase(
+    git: Git,
+    carnet: Carnet,
+    agent: Agent,
+    repo: string,
+    space: Space,
+    base: string,
+  ): Promise<Start> {
+    const applies = carnet.applies.ofAgent(agent.id);
+    let last: Data | undefined;
+    let lastId: number | undefined;
+    const stack: number[] = [];
+    for (const { id, state } of applies) {
+      if (state !== 'applied' && state !== 'committed') continue;
+      stack.push(id);
+      const data = dataSchema.safeParse(carnet.applies.providerData(id, repo)).data;
+      // Another base: its space was handed the repo's state since.
+      if (data?.work && data.base === base && data.space === space.path) {
+        last = data;
+        lastId = id;
+      }
+    }
+    const usable = last && (await exist(git, last.work!)) ? last : undefined;
+    const rests = usable ? [...(usable.rests ?? []), lastId!] : (space.holds ?? []);
+    let from = usable?.work ?? base;
+    if (usable?.unwritten?.length) {
+      // What it left out is still to be applied.
+      const before = await git.entries(base, usable.unwritten);
+      const tree = await git.treeWith(
+        from,
+        usable.unwritten.map((path) => ({ path, entry: before.get(path) })),
+      );
+      from = await git.commit(tree, base);
+    }
+    const taken = applies.filter(({ id, state }) => state === 'unapplied' && rests.includes(id));
+    return { stack, ...(await withoutTaken(git, carnet, repo, from, rests, taken)) };
+  }
+
+  // Leaves out of `from` what was taken back since, which the merge then brings again.
+  async function withoutTaken(
+    git: Git,
+    carnet: Carnet,
+    repo: string,
+    start: string,
+    rests: readonly number[],
+    taken: readonly ApplyEntry[],
+  ): Promise<Omit<Start, 'stack'>> {
+    let from = start;
+    const missed = new Set<string>();
+    const kept = new Set(rests);
+    const brought = new Set<number>();
+    for (const { id, repos } of taken.toReversed()) {
+      const raw = carnet.applies.providerData(id, repo);
+      if (!raw) {
+        kept.delete(id);
+        continue;
+      }
+      const data = dataSchema.parse(raw);
+      if (!(await exist(git, data.before)) || !(await exist(git, data.after))) {
+        for (const path of repos.find((one) => one.repo === repo)!.files) missed.add(path);
+        continue;
+      }
+      const changes = await git.changes(data.before, data.after);
+      const paths = changes.map((change) => change.path);
+      const merged = await git.merge(data.after, from, data.before);
+      const there = await git.entries(from, paths);
+      const left = await git.entries(merged.tree, paths);
+      const failed = new Set(merged.conflict?.files);
+      const stuck = changes.filter(
+        ({ path, from: old }) =>
+          failed.has(path) ||
+          (same(there.get(path), left.get(path)) && !same(there.get(path), old)),
+      );
+      const tree = await git.treeWith(
+        from,
+        paths
+          .filter((path) => !stuck.some((change) => change.path === path))
+          .map((path) => ({ path, entry: left.get(path) })),
+      );
+      from = await git.commit(tree, start);
+      if (stuck.length) for (const { path } of stuck) missed.add(path);
+      else {
+        kept.delete(id);
+        for (const each of [id, ...(data.brought ?? [])]) brought.add(each);
+      }
+    }
+    return { from, rests: [...kept], brought: [...brought], missed: [...missed] };
+  }
+
   return {
+    async planCommit(repo, steps) {
+      const git = open(repo);
+      await git.requireVersion();
+      await git.unmerged();
+      await git.unfinished();
+      await git.indexLocked();
+      const head = await git.text(['rev-parse', '--verify', 'HEAD^{commit}']);
+      const tag = Math.random().toString(36).slice(2, 10);
+      const data: Plan = { head, ref: await git.headRef(), tag, stashes: await git.stashes() };
+      let commit = head;
+      let staged = await git.commit(await git.indexTree(), head);
+      for (const step of steps) {
+        const next = await onTop(git, commit, step);
+        if (next.conflict) {
+          const what = 'what is not committed, or what was committed since';
+          return { data, conflict: notAlone(repo, next.conflict.files, what) };
+        }
+        const index = await onTop(git, staged, step);
+        if (index.conflict) {
+          return { data, conflict: notAlone(repo, index.conflict.files, 'what you staged') };
+        }
+        commit = next.commit;
+        staged = index.commit;
+      }
+      const tree = (of: string) => git.text(['rev-parse', `${of}^{tree}`]);
+      return { data, empty: (await tree(commit)) === (await tree(head)) };
+    },
+
+    async commit(repo, raw, step, message, started) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      const tip = () => git.text(['rev-parse', '--verify', `${plan.ref}^{commit}`]);
+      const at = await tip();
+      if (
+        (await git.headRef()) !== plan.ref ||
+        at !== ((await madeBy(git, plan))[0] ?? plan.head)
+      ) {
+        throw new ApplyRefusal([`${repo} moved to another commit or branch meanwhile: try again`]);
+      }
+      const next = await onTop(git, at, step);
+      if (next.conflict) {
+        throw new ApplyRefusal(
+          notAlone(repo, next.conflict.files, 'what a hook committed').lines,
+          next.conflict.files,
+        );
+      }
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      // Already there, committed by hand.
+      if ((await tree(next.commit)) === (await tree(at))) return at;
+      const before = await git.snapshot();
+      const paths = async (from: string, to: string) =>
+        (await git.changes(from, to)).map((c) => c.path);
+      try {
+        await git.commitAsUser(next.commit, message, actionOf(plan.tag), (processId) => {
+          const start = processStart(processId);
+          if (start) started({ processId, start });
+        });
+      } catch (error) {
+        const changed = await paths(before, await git.snapshot());
+        const lines = [...(error as ApplyRefusal).lines];
+        if (changed.length) {
+          lines.push('A hook changed these files, left as they are now', ...changed);
+        }
+        throw new ApplyRefusal(lines, changed);
+      }
+      const made = await tip();
+      if ((await git.headRef()) !== plan.ref || made === at || !(await git.isAncestor(at, made))) {
+        throw new ApplyRefusal([`A hook of ${repo} switched branches or moved ${plan.ref}`]);
+      }
+      // What a hook added on top of the plan, where the checkout held more than the plan.
+      const users = new Set(await paths(next.commit, before));
+      const taken = (await paths(next.commit, made)).filter((path) => users.has(path));
+      if (taken.length) {
+        throw new ApplyRefusal(
+          [
+            `A commit hook of ${repo} added changes that are not of this commit, from these files`,
+            ...taken,
+          ],
+          taken,
+        );
+      }
+      return made;
+    },
+
+    async uncommit(repo, raw) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      const stashed = (await git.stashes()).filter((line) => !plan.stashes.includes(line));
+      const left = stashed.length
+        ? [`New stashes in ${repo}, which may hold edits a hook set aside`, ...stashed]
+        : [];
+      if (!(await exist(git, plan.ref))) {
+        const branch = plan.ref.replace('refs/heads/', '');
+        return [
+          ...left,
+          `Branch ${branch} of ${repo} is gone: the commits made on it stay where they are, and the next commit finds them done`,
+        ];
+      }
+      const made = new Set(await madeBy(git, plan));
+      if (!made.size) return left;
+      const at = await git.text(['rev-parse', '--verify', `${plan.ref}^{commit}`]);
+      let back = at;
+      while (made.has(back)) {
+        if (await git.onRemote(back)) {
+          const named = await git.text(['log', '-1', '--format=%h %s', back]);
+          left.push(
+            `${named} is already on a remote of ${repo}, so it stays, with what is under it. Its entry stays in the stack: commit again to take it off`,
+          );
+          break;
+        }
+        back = await git.text(['rev-parse', `${back}^`]);
+      }
+      if (back !== at) {
+        await git.run(['update-ref', '-m', 'rucher: commit undone', plan.ref, back, at]);
+      }
+      return left;
+    },
+
+    async syncIndex(repo, raw) {
+      const git = open(repo);
+      const plan = planSchema.parse(raw);
+      let last: string | undefined;
+      // The reflog also names commits that were undone.
+      for (const commit of await madeBy(git, plan)) {
+        if (!(await git.isAncestor(commit, 'HEAD'))) continue;
+        last = commit;
+        break;
+      }
+      if (!last) return;
+      const staged = await git.commit(await git.indexTree(), plan.head);
+      const merged = await git.merge(plan.head, staged, last);
+      // What is staged wins where the two do not combine.
+      const kept = new Set(merged.conflict?.files);
+      const changes = await git.changes(staged, await git.commit(merged.tree, staged));
+      await git.stage(
+        changes.filter((c) => !kept.has(c.path)).map((c) => ({ path: c.path, entry: c.to })),
+      );
+    },
+
+    head(repo) {
+      return open(repo).text(['rev-parse', '--verify', 'HEAD^{commit}']);
+    },
+
+    async state(repo) {
+      const git = open(repo);
+      return git.text(['rev-parse', `${await git.snapshot()}^{tree}`]);
+    },
+
+    async holdsOnly(raw) {
+      const { space, work, unwritten } = dataSchema.parse(raw);
+      if (unwritten?.length) return false;
+      if (!space || !work || !exists(space)) return true;
+      const git = open(space);
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      return (await tree(await git.snapshot())) === (await tree(work));
+    },
+
     async repos(carnet, agent) {
       return [...(await targets(carnet, agent)).keys()].sort();
     },
 
-    async prepare(carnet, agent, repo, tag) {
+    async prepare(carnet, agent, repo, tag, anyway) {
       const git = open(repo);
       await git.requireVersion();
       const space = (await targets(carnet, agent)).get(repo);
@@ -165,20 +559,58 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       const before = await git.snapshot();
       const worktree = open(space.path);
       const work = await worktree.snapshot();
-      const merged = await git.merge(base, before, work);
+      const start = await mergeBase(git, carnet, agent, repo, space, base);
+      const { from, rests, stack, brought, missed } = start;
+      const merged = await git.merge(from, before, work);
       const branch =
         space.branch ?? ((await worktree.text(['branch', '--show-current'])) || undefined);
       const data: Data = {
         before,
         after: await git.commit(merged.tree, before),
         work,
+        rests,
+        stack,
+        brought,
+        workTree: await worktree.text(['rev-parse', `${work}^{tree}`]),
         base,
         space: space.path,
         refs: `refs/rucher/apply/${tag}`,
         ...(branch ? { branch } : {}),
       };
-      const conflict = merged.conflict;
-      if (!conflict) {
+      let conflict = merged.conflict ?? (await leftMarkers(git, data, space.markers));
+      let unmarked: string[] = [];
+      let unwritten: string[] = [];
+      if (merged.conflict) {
+        const { files } = merged.conflict;
+        const ids = [...(space.markers ?? []), before, work];
+        const shown = new Set(await marked(git, data.after, files, ids));
+        unmarked = files.filter((path) => !shown.has(path));
+        const mine = await git.entries(work, unmarked);
+        const written = await git.entries(data.after, unmarked);
+        unwritten = unmarked.filter((path) => !same(mine.get(path), written.get(path)));
+      }
+      const back = await untouched(git, work, agent, space);
+      if (back.length) {
+        data.untouched = Object.fromEntries(
+          back.map((path) => [path, space.versions?.[path] ?? work]),
+        );
+        unwritten = [...new Set([...unwritten, ...back])];
+        conflict = {
+          files: [...new Set([...(conflict?.files ?? []), ...back])],
+          lines: [
+            ...(conflict?.lines ?? []),
+            'These files came back as they were handed to you, without your version',
+            ...back,
+          ],
+        };
+      }
+      if (unmarked.length) data.unmarked = unmarked;
+      if (unwritten.length) {
+        data.unwritten = unwritten;
+        // Its worktree, or the refs of its hand backs, hold the only copy.
+        delete data.workTree;
+      }
+      if (!conflict || anyway) {
         const taken = occupied(git, await changesOf(git, data));
         if (taken.length) {
           throw new ApplyRefusal(
@@ -187,23 +619,32 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
           );
         }
       }
-      return prepared(git, data, conflict);
+      return {
+        ...(await prepared(git, data, conflict)),
+        unwritten: [...new Set([...unwritten, ...missed])],
+      };
     },
 
-    async prepareRevert(repo, raw, tag) {
+    async prepareRevert(repo, steps, tag) {
       const git = open(repo);
-      const data = dataSchema.parse(raw);
+      const applied = steps.map((raw) => dataSchema.parse(raw));
       await git.unmerged();
       await git.unfinished();
-      const now = await current(git, await git.changes(data.before, data.after));
-      // Three ways, so that what changed since the write stays.
-      const merged = await git.merge(data.after, now, data.before);
-      const reverted: Data = {
-        before: now,
-        after: await git.commit(merged.tree, now),
-        refs: `refs/rucher/apply/${tag}`,
-      };
-      return prepared(git, reverted, merged.conflict);
+      const changes = [];
+      for (const data of applied) changes.push(...(await git.changes(data.before, data.after)));
+      const now = await current(git, changes);
+      let after = now;
+      for (const data of applied) {
+        // Three ways, so that what changed since the write stays.
+        const merged = await git.merge(data.after, after, data.before);
+        after = await git.commit(merged.tree, after);
+        if (merged.conflict) {
+          const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+          return prepared(git, reverted, merged.conflict);
+        }
+      }
+      const reverted: Data = { before: now, after, refs: `refs/rucher/apply/${tag}` };
+      return prepared(git, reverted, undefined);
     },
 
     async moved(repo, raw) {
@@ -266,29 +707,138 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       return { left, rebuilt, reverted: back.length };
     },
 
+    async missing(repo, raw) {
+      const git = open(repo);
+      const data = dataSchema.parse(raw);
+      const changes = await git.changes(data.before, data.after);
+      const paths = changes.map((c) => c.path);
+      const now = await current(git, changes);
+      // What applying it again would add to the repo is not there.
+      const merged = await git.merge(data.before, now, data.after);
+      const reworked = new Set(merged.conflict?.files);
+      const there = await git.entries(now, paths);
+      const again = await git.entries(merged.tree, paths);
+      return changes
+        .filter(
+          (c) =>
+            same(there.get(c.path), c.from) ||
+            (!reworked.has(c.path) && !same(there.get(c.path), again.get(c.path))),
+        )
+        .map((c) => c.path);
+    },
+
+    sides(raw) {
+      const { space, base, before, work, unmarked = [], untouched = {} } = dataSchema.parse(raw);
+      if (!space || !base || !work) return [];
+      const lines = [
+        `In ${space}, \`git diff ${base} ${work}\` is what the agent changed and \`git diff ${base} ${before}\` what the repo did meanwhile.`,
+      ];
+      const versions = {
+        ...Object.fromEntries(unmarked.map((path) => [path, work])),
+        ...untouched,
+      };
+      const shown = Object.entries(versions).map(([path, at]) => `\`git show ${at}:${path}\``);
+      if (shown.length) {
+        lines.push(
+          `In ${space}, these conflicted files carry no marker and may hold the repo's version only: ${Object.keys(versions).join(', ')}. The agent's versions: ${shown.join(', ')}. Change them, or list those to leave as they are, one path per line, under a \`## Kept as is\` heading of your report.`,
+        );
+      }
+      return lines;
+    },
+
+    async handable(agent, repo, raw) {
+      const data = dataSchema.parse(raw);
+      const space = spacesOf(agent).find((s) => s.path === data.space);
+      if (!space || !data.work || !exists(space.path)) {
+        throw new ApplyRefusal([`${agent.name} has no worktree of ${repo}`]);
+      }
+      const git = open(space.path);
+      await git.unmerged();
+      await git.indexLocked();
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      const now = await tree(await git.snapshot());
+      if (now === (await tree(data.after))) return 'handed';
+      return now === (await tree(data.work)) ? 'ready' : 'stale';
+    },
+
     async handBack(agent, repo, raw) {
       const data = dataSchema.parse(raw);
       const space = spacesOf(agent).find((s) => s.path === data.space);
       if (!space || !data.work)
         throw new ApplyRefusal([`${agent.name} has no worktree of ${repo}`]);
       const git = open(space.path);
-      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
-      if ((await tree(await git.snapshot())) !== (await tree(data.work))) {
-        throw new ApplyRefusal([`${space.path} changed since the apply was tried`]);
+      const kept = [...(space.kept ?? [])];
+      const ref = `refs/rucher/handed/${data.work}`;
+      if (data.unmarked?.length) {
+        await git.run(['update-ref', ref, data.work]);
+        if (!kept.includes(ref)) kept.push(ref);
       }
-      await git.run(['add', '-A', '.']);
-      await git.run(['read-tree', '--reset', '-u', data.after]);
+      const tree = (commit: string) => git.text(['rev-parse', `${commit}^{tree}`]);
+      // Else it is there already, handed back before a crash.
+      if ((await tree(await git.snapshot())) !== (await tree(data.after))) {
+        await git.run(['add', '-A', '.']);
+        await git.run(['read-tree', '--reset', '-u', data.after]);
+      }
       await git.run(['update-ref', 'HEAD', data.before]);
       await git.run(['read-tree', 'HEAD']);
-      const kept = agentSchema.parse(agent.providerData ?? {});
+      const unmarked = await git.entries(data.after, data.unmarked ?? []);
+      const handed = {
+        baseCommit: data.before,
+        holds: [...new Set([...(data.rests ?? []), ...(data.stack ?? [])])],
+        markers: [...new Set([...(space.markers ?? []), data.before, data.work])],
+        unmarked: {
+          ...space.unmarked,
+          ...Object.fromEntries(
+            (data.unmarked ?? []).map((path) => [path, stamp(unmarked.get(path))]),
+          ),
+        },
+        kept,
+        versions: {
+          ...space.versions,
+          ...Object.fromEntries((data.unmarked ?? []).map((path) => [path, ref])),
+          ...data.untouched,
+        },
+        // Handed back anew, what was said of them no longer holds.
+        asIs: space.asIs?.filter((path) => !data.unmarked?.includes(path)),
+      };
+      const own = agentSchema.parse(agent.providerData ?? {});
       return space.path === agent.isolatedSpace
-        ? { ...kept, baseCommit: data.before }
+        ? { ...own, ...handed }
         : {
-            ...kept,
-            spaces: kept.spaces!.map((s) =>
-              s.path === space.path ? { ...s, baseCommit: data.before } : s,
-            ),
+            ...own,
+            spaces: own.spaces!.map((s) => (s.path === space.path ? { ...s, ...handed } : s)),
           };
+    },
+
+    keepSaid(agent, report) {
+      const data = agentSchema.parse(agent.providerData ?? {});
+      const said = keptAsIs(report);
+      const add = <T extends { unmarked?: Space['unmarked']; asIs?: Space['asIs'] }>(of: T) => {
+        const listed = Object.keys(of.unmarked ?? {}).filter((path) => said.has(path));
+        return listed.length ? { ...of, asIs: [...new Set([...(of.asIs ?? []), ...listed])] } : of;
+      };
+      return { ...add(data), ...(data.spaces ? { spaces: data.spaces.map(add) } : {}) };
+    },
+
+    async settled(agent) {
+      const data = agentSchema.parse(agent.providerData ?? {});
+      for (const space of agent.isolatedSpace ? spacesOf(agent) : []) {
+        for (const ref of space.kept ?? []) {
+          // A ref that stays only keeps objects alive.
+          await open(space.path)
+            .run(['update-ref', '-d', ref])
+            .catch(() => undefined);
+        }
+      }
+      const clear = <T extends object>(of: T) => ({
+        ...of,
+        markers: undefined,
+        unmarked: undefined,
+        kept: undefined,
+        versions: undefined,
+        asIs: undefined,
+      });
+      return { ...clear(data), ...(data.spaces ? { spaces: data.spaces.map(clear) } : {}) };
     },
 
     async discard(repo, raw) {

@@ -145,7 +145,8 @@ export async function serverRun(io: Io): Promise<number> {
     await serverPackage()
   ).runServer({ env: io.env, version: packageJson.version });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => void server.stop());
+    // Ctrl+C is the user's own stop; a shutting down machine sends SIGTERM.
+    process.once(signal, () => void server.stop({ signal: signal === 'SIGTERM' }));
   }
   await server.stopped;
   return 0;
@@ -227,6 +228,8 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       ...(status.mcp ? [`mcp: ${status.mcp.url}`] : []),
       `log: ${status.logPath}`,
       ...(status.harness ? [harnessLine(status.harness)] : []),
+      ...(status.machine?.text ? [`machine: ${status.machine.text}`] : []),
+      ...(status.machine?.warning ? [status.machine.warning] : []),
       `clients: ${status.clients}, sessions: ${status.runners}`,
       ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',
@@ -273,6 +276,8 @@ export async function serverStop(io: Io, force: boolean): Promise<number> {
     const client = await askServer(io);
     result = await client.request('server.stop', { force });
     client.close();
+    // A start made right after would find the closing server and leave none.
+    if (result.stopping) await serverGone(io);
   } catch (error) {
     const mismatch = protocolMismatch(error);
     if (mismatch) result = await stopSpeaking(io, mismatch.server, force);

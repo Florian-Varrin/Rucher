@@ -1,4 +1,10 @@
-import { type Agent, deliverablesOf, DISCUSS, type Discussion } from '@rucher/carnet';
+import {
+  type Agent,
+  deliverablesOf,
+  DISCUSS,
+  type Discussion,
+  type SessionView,
+} from '@rucher/carnet';
 import {
   LATER,
   type NextOptionData,
@@ -8,8 +14,14 @@ import {
   type PendingPermission,
 } from '@rucher/protocol';
 import {
+  APPLY_LABELS,
+  applyFeedbackHint,
   applyMessage,
+  waitsText,
+  leftLockText,
   approveLabel,
+  blockedText,
+  blockedTitle,
   WHOLE_PLAN_LABEL,
   ASK_LABELS,
   askTitle,
@@ -21,6 +33,34 @@ import {
   findingTitle,
   permissionTitle,
   PLAN_QUESTION,
+  approveStepsLabel,
+  SPLIT_LABEL,
+  splitNote,
+  splitUnavailableLabel,
+  acceptStepLabel,
+  closedSessionText,
+  CLOSED_SESSION_TITLE,
+  heldStepText,
+  heldStepTitle,
+  heldVerifyTitle,
+  VERIFY_LABELS,
+  JOB_MISSING,
+  STEP_LABELS,
+  HELD_LABELS,
+  heldWhat,
+  heldText,
+  heldTitle,
+  STOPPED_JOB_TITLE,
+  FAILED_LABELS,
+  failedText,
+  failedTitle,
+  noRepoPromoteText,
+  NOT_TAKEN_UP,
+  notTakenUpTitle,
+  stoppedJobText,
+  waveText,
+  waveTitle,
+  planApprovedText,
   FREE_TEXT,
   grantsLine,
   handedTitle,
@@ -34,19 +74,31 @@ import {
   routeLabel,
   SESSION_SPEAKER,
   taskLabel,
+  LEAD_ITEM_TITLE,
+  LEAD_LABELS,
+  leadItemText,
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
+import { acceptableStep, sessionSchedules } from './scheduler.ts';
+import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
+import { expectedOf, heldGestures, isRunning, jobOwner, outdated } from './gestures.ts';
+import { leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
 import { findingsView } from './kinds.ts';
 import type { LaunchHost } from './launch-suggest.ts';
 import { nextOptions } from './next-options.ts';
+import { canSplit, type PlanChoice, planChoice, recommendedThenOf } from './plan-choice.ts';
 import { questionOptions } from './question-options.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
+import { oncePerRead } from './read-cache.ts';
+import { heldVerifies } from './verify-rounds.ts';
+import { turnFailure } from './turn-failure.ts';
+import { lacksRepo, stuckStepText } from './no-repo.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -63,13 +115,17 @@ interface Entry {
 export interface PendingList {
   items: PendingItem[];
   entries: PendingEntry[];
+  // What agents that ask nothing still take.
+  aside: PendingItem[];
 }
 
 interface Scope {
   carnet: Carnet;
   session: string;
-  host: LaunchHost;
+  host: PendingHost;
   jobs: ReadonlyMap<number, { id: number; title: string }>;
+  // Only who is to settle the items is asked: what the user would read of them is not made.
+  judging?: boolean;
 }
 
 function option(
@@ -273,6 +329,14 @@ function promotionAsk(scope: Scope, agent: Agent, next: NextOptionData): Pending
   ];
 }
 
+// A promotion that has no repository to work in.
+function lacksRepoFor(carnet: Carnet, next: NextOptionData): boolean {
+  if (next.type !== 'promote') return false;
+  return carnet.kinds().resolved.has(next.kind!)
+    ? lacksRepo(carnet, carnet.kindDefinition(next.kind!))
+    : false;
+}
+
 function nextPendingOption(
   scope: Scope,
   agent: Agent,
@@ -290,15 +354,21 @@ function nextPendingOption(
         ? 'later'
         : 'act';
   const ask =
-    next.type === 'promote'
+    next.type === 'promote' && !lacksRepoFor(scope.carnet, next)
       ? promotionAsk(scope, agent, next)
       : next.type === 'send-back' && !next.round
         ? [{ field: 'text' as const, label: ASK_LABELS.rework(next.target!) }]
         : [];
+  const blocked = lacksRepoFor(scope.carnet, next);
   return option(nextOptionId(next), label, {
-    recommended: next.recommended,
+    ...(blocked ? { unavailable: true } : {}),
+    ...(next.confirm ? { confirm: next.confirm } : {}),
+    recommended: next.recommended && !blocked,
     role,
-    turn: next.type === 'apply' || next.type === 'commit' || next.type === 'summarize',
+    turn:
+      next.type === 'summarize' ||
+      ((next.type === 'apply' || next.type === 'commit') &&
+        !serverTakes(scope.carnet, scope.session, agent, next.type)),
     ask,
   });
 }
@@ -314,21 +384,45 @@ function excerpt(carnet: Carnet, agent: Agent, type: HandedType): string {
         ? ['done']
         : FOR_MAIN_SECTIONS;
   const section = report === undefined ? undefined : extractSection(report, names);
-  return unheaded(firstLines(section, EXCERPT_LINES)).join('\n') || (agent.task ?? '');
+  return plain(firstLines(section, EXCERPT_LINES)).join('\n') || (agent.task ?? '');
 }
 
-// Drops the heading marks, which a fenced line keeps: there a '#' is code.
-function unheaded(lines: readonly string[]): string[] {
+// Drops the Markdown marks, which fenced lines keep: there they are code.
+function plain(lines: readonly string[]): string[] {
   let fence: string | undefined;
-  return lines.map((line) => {
+  return lines.flatMap((line) => {
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
-      if (mark?.startsWith(fence)) fence = undefined;
-      return line;
+      if (!mark?.startsWith(fence)) return [line];
+      fence = undefined;
+      return [];
     }
     fence = mark;
-    return line.replace(/^#{1,6}\s+/, '');
+    return mark ? [] : [plainMarks(line.replace(/^#{1,6}\s+/, ''))];
   });
+}
+
+// A link or an image, its address holding at most one level of parentheses.
+const LINK = /!?\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g;
+
+function unmarked(text: string): string {
+  return text
+    .replace(LINK, '$1')
+    .replace(/\*\*(?=\S)(.*?\S)\*\*/g, '$1')
+    .replace(/(?<![\w.])__(?=\S)((?:(?!__).)*?\S)__(?![\w(]|\.\w)/g, '$1')
+    .replace(/(^|[^\w*/])\*(?=[^\s*/.])([^*]*?[^\s*/])\*(?![\w*])/g, '$1$2');
+}
+
+// Code spans and escaped characters are kept as written, without what marks them.
+function plainMarks(line: string): string {
+  const kept: string[] = [];
+  const hidden = line.replace(
+    /(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)|\\([\\`*_[\]()#+.!|-])/g,
+    (_, _ticks, code: string | undefined, escaped: string | undefined) =>
+      `\0${kept.push(code?.trim() ?? escaped!) - 1}\0`,
+  );
+  // oxlint-disable-next-line no-control-regex
+  return unmarked(hidden).replace(/\0(\d+)\0/g, (_, index: string) => kept[Number(index)]!);
 }
 
 function handedType(agent: Agent, options: readonly NextOptionData[]): HandedType {
@@ -338,42 +432,235 @@ function handedType(agent: Agent, options: readonly NextOptionData[]): HandedTyp
   return deliverablesOf(agent).includes('plan') ? 'plan' : 'report';
 }
 
+// The gesture that gives each step its own agent: approving them, else having them written.
+function planOption(
+  agent: Agent,
+  plan: PlanChoice,
+  offered: readonly PendingOption[],
+): PendingOption | undefined {
+  if (plan.approvable?.noRepo) {
+    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+      unavailable: true,
+    });
+  }
+  if (plan.approvable) {
+    return option(`${APPROVE_OPTION}${plan.version}`, approveStepsLabel(plan.approvable.steps), {
+      recommended: plan.several || !offered.some((entry) => entry.recommended),
+    });
+  }
+  if (!plan.split) return undefined;
+  return canSplit(agent)
+    ? option(SPLIT_OPTION, SPLIT_LABEL, { recommended: true })
+    : option(SPLIT_OPTION, splitUnavailableLabel(agent.name), { unavailable: true });
+}
+
 function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
-  const type = handedType(agent, options);
-  const promotions = options.filter((item) => item.type === 'promote');
-  const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
-  const text = excerpt(scope.carnet, agent, type);
-  const reason = agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null);
-  return {
+  const holder = agent.status === 'apply' ? waitingApply(scope.carnet, agent.id)?.waitsFor : null;
+  // An apply under way or queued: still changes to apply, with nothing to start.
+  const queued = agent.status === 'apply' && waitingApply(scope.carnet, agent.id) !== undefined;
+  const type = queued ? 'apply' : handedType(agent, options);
+  const head = {
     id: `agent:${agent.id}`,
     type,
     what: PENDING_WHAT[type],
-    author: 'agent',
+    author: 'agent' as const,
     agent: agent.name,
     job: jobOf(scope, agent.job),
+    at: agent.statusSince,
+  };
+  if (scope.judging) {
+    return { ...head, title: '', text: '', note: null, options: [], freeText: null, detail: null };
+  }
+  const promotions = options.filter((item) => item.type === 'promote');
+  const plan =
+    type === 'plan' ? planChoice(scope.carnet, scope.session, agent, scope.host) : undefined;
+  // With steps to approve on their own, a promotion does not stand for the approval.
+  const approve =
+    type === 'plan' && !plan?.approvable && !plan?.approved && !plan?.split
+      ? { several: promotions.length > 1 }
+      : undefined;
+  const served = runsAgents(scope.carnet, scope.session);
+  const accepts =
+    served && !scope.host.closed ? acceptableStep(scope.carnet, scope.session, agent) : undefined;
+  const offered = options
+    .map((next) => nextPendingOption(scope, agent, next, approve))
+    .map((entry) => (accepts || plan?.several ? { ...entry, recommended: false } : entry));
+  if (accepts) {
+    offered.unshift(
+      option(STEP_OPTION.accept, acceptStepLabel(accepts.next), { recommended: !plan?.several }),
+    );
+  }
+  const steps = plan && planOption(agent, plan, offered);
+  const text = excerpt(scope.carnet, agent, type);
+  const left = scope.carnet.applies.leftLock(agent);
+  const reason = left
+    ? leftLockText(left.repo, left.operation)
+    : holder
+      ? waitsText(holder)
+      : agent.nothingToApply
+        ? NOTHING_TO_APPLY
+        : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
+  const stuck = promotions.find((next) => lacksRepoFor(scope.carnet, next));
+  const noRepo =
+    plan?.approvable?.noRepo ??
+    (stuck && noRepoPromoteText(stuck.kind!, scope.carnet.workspace!.name));
+  return {
+    ...head,
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
-    text: type === 'plan' ? PLAN_QUESTION : text,
-    note: type === 'plan' ? [text, reason].filter(Boolean).join('\n\n') || null : reason,
-    options: options.map((next) => nextPendingOption(scope, agent, next, approve)),
+    text: type !== 'plan' ? text : plan?.approved ? planApprovedText(plan.approved) : PLAN_QUESTION,
+    note:
+      type === 'plan'
+        ? [
+            noRepo,
+            text,
+            plan?.approvable?.notes,
+            served && plan?.split && splitNote(plan.split.problems),
+            reason,
+          ]
+            .filter(Boolean)
+            .join('\n\n') || null
+        : [noRepo, reason].filter(Boolean).join('\n\n') || null,
+    options: steps ? [steps, ...offered] : offered,
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
     detail: agent.reportPath
       ? { type: type === 'plan' ? 'plan' : 'report', agent: agent.name }
       : null,
-    ...(type === 'plan' ? { version: scope.carnet.plans.latest(agent.id)?.n ?? 0 } : {}),
+    ...(plan ? { version: plan.version } : {}),
+  };
+}
+
+export const APPLY_OPTION = 'apply:';
+// Followed by the version of the plan it approves.
+export const APPROVE_OPTION = 'approve:';
+export const SPLIT_OPTION = 'plan:split';
+
+// Why the server could not take up what was sent back.
+function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
+  const why = carnet.passedUp.list(agent.session).get(`agent:${agent.id}`)?.why;
+  return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
+}
+
+// Sent back and handed in since: nothing but the server has to move it.
+function takingUp(carnet: Carnet, agent: Agent): boolean {
+  if (agent.status !== 'apply' || agent.pendingStatus || carnet.serverGone) return false;
+  const entry = waitingApply(carnet, agent.id);
+  if (entry?.state !== 'sent-back' || resolverOf(carnet, agent.session, agent)) return false;
+  if (takeUpFailure(carnet, agent)) return false;
+  const sent = carnet.applies.sentBack().find(({ id }) => id === entry.id);
+  return !!sent && (agent.doneAt ?? '') >= sent.at;
+}
+
+// A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
+function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
+  const { carnet, session } = scope;
+  if (agent.status !== 'apply' || agent.pendingStatus || !runsAgents(carnet, session)) return;
+  const entry = waitingApply(carnet, agent.id);
+  if (!entry || (entry.state === 'sent-back' && resolverOf(carnet, session, agent))) return;
+  const choices = applyChoices(entry, false);
+  if (!choices.length) return;
+  const files = [...new Set(entry.blocked?.flatMap((block) => block.files))];
+  const failure = entry.state === 'sent-back' ? takeUpFailure(carnet, agent) : undefined;
+  return {
+    id: `agent:${agent.id}`,
+    type: 'apply',
+    what: PENDING_WHAT.apply,
+    author: 'agent',
+    agent: agent.name,
+    job: jobOf(scope, agent.job),
+    title: failure ? notTakenUpTitle(agent.name) : blockedTitle(agent.name, entry.blocked),
+    text: failure ?? blockedText(entry.blocked),
+    note: files.join('\n') || null,
+    options: choices.map((choice, index) =>
+      option(`${APPLY_OPTION}${choice}`, APPLY_LABELS[choice], {
+        recommended: index === 0,
+        role: choice === 'cancel' ? 'close' : 'act',
+        turn: choice === 'send-back',
+      }),
+    ),
+    freeText: choices.includes('send-back') ? applyFeedbackHint(agent.name) : null,
+    detail: agent.reportPath ? { type: 'report', agent: agent.name } : null,
     at: agent.statusSince,
   };
 }
 
+// Whether an agent that waits has an item: the server moves the others by itself.
+function isListed(carnet: Carnet, agent: Agent): boolean {
+  // Its apply is queued again as soon as the server gets to it.
+  return !takingUp(carnet, agent) && !carnet.applies.underWay(agent);
+}
+
+// What waits with no gesture of an agent behind it.
+function serverEntries(scope: Scope): Entry[] {
+  return [
+    ...heldEntries(scope),
+    ...proposalEntries(scope),
+    ...stepEntries(scope),
+    ...failedEntries(scope),
+    ...leadEntries(scope),
+  ];
+}
+
+export interface WaitingEntry {
+  // The agent whose row stands for it; null when a title does.
+  agent: string | null;
+  title: string | null;
+  later: boolean;
+}
+
+/**
+ * Who and what the entries of the pending list are, without making what an agent's row already says.
+ */
+export function waitingEntries(
+  carnet: Carnet,
+  view: SessionView,
+  host: PendingHost,
+): WaitingEntry[] {
+  const session = view.id;
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host, jobs };
+  // Only an agent to apply may have no item: the others are not read again.
+  const applying = view.waiting.some(({ status }) => status === 'apply');
+  const byName = new Map(
+    applying ? carnet.agents.list(session).map((agent) => [agent.name, agent]) : [],
+  );
+  const rows = view.waiting.filter(
+    ({ name, status }) => status !== 'apply' || isListed(carnet, byName.get(name)!),
+  );
+  const agents = rows.map(({ name, later }) => ({
+    agent: name,
+    title: null,
+    later: later === 'plain',
+  }));
+  const shown = new Set<string | null>(rows.map(({ name }) => name));
+  const others = serverEntries(scope).filter(({ item }) => !shown.has(item.agent));
+  if (others.length > 0) {
+    judge(
+      carnet,
+      session,
+      others.map(({ item }) => item),
+    );
+  }
+  const titled = others
+    .filter(({ item }) => item.expected?.who !== 'owner')
+    .map(({ item, later }) => ({ agent: null, title: item.title, later }));
+  const all = [...agents, ...titled];
+  return [...all.filter((entry) => !entry.later), ...all.filter((entry) => entry.later)];
+}
+
 function agentEntries(scope: Scope, agent: Agent): Entry[] {
+  if (!isListed(scope.carnet, agent)) return [];
   const options = nextOptions(scope.carnet, scope.session, agent);
   const later = agent.later === 'plain';
+  const apply = applyItem(scope, agent);
   const entries = options.some((item) => item.type === 'answer')
     ? questionEntries(scope, agent)
     : options.some((item) => item.type === 'triage')
       ? findingEntries(scope, agent)
-      : options.length > 0
-        ? [{ item: handedItem(scope, agent, options), later: false }]
-        : [];
+      : apply
+        ? [{ item: apply, later: false }]
+        : options.length > 0
+          ? [{ item: handedItem(scope, agent, options), later: false }]
+          : [];
   return later ? entries.map((entry) => ({ ...entry, later })) : entries;
 }
 
@@ -464,13 +751,303 @@ function entriesOf(items: readonly PendingItem[], found: readonly Entry[]): Pend
   });
 }
 
+// What an agent that asks nothing still takes; there is nothing to put off.
+function asideItem(scope: Scope, name: string): PendingItem {
+  const agent = scope.carnet.agents.require(scope.session, name);
+  const item = handedItem(scope, agent, nextOptions(scope.carnet, scope.session, agent));
+  return { ...item, options: item.options.filter((entry) => entry.role !== 'later') };
+}
+
+export const FAILED_OPTION = { resume: 'next:resume', close: 'next:close' } as const;
+
+function failedEntry(scope: Scope, agent: Agent): Entry | undefined {
+  // An orchestrator that fails is restarted, then said to be gone.
+  if (agent.role === 'orchestrator') return undefined;
+  const failure = turnFailure(scope.carnet, agent);
+  if (!failure) return undefined;
+  return {
+    later: false,
+    item: {
+      id: `agent:${agent.id}`,
+      type: 'failed',
+      what: PENDING_WHAT.failed,
+      author: 'server',
+      agent: agent.name,
+      job: jobOf(scope, agent.job),
+      title: failedTitle(agent.name),
+      text: failedText(failure.cause),
+      note: null,
+      options: [
+        option(FAILED_OPTION.resume, FAILED_LABELS.resume, { recommended: true }),
+        option(FAILED_OPTION.close, FAILED_LABELS.close, { role: 'close' }),
+      ],
+      freeText: FREE_TEXT.resume(agent.name),
+      detail: null,
+      at: failure.at,
+    },
+  };
+}
+
+function failedEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return carnet.agents.list(session).flatMap((agent) => failedEntry(scope, agent) ?? []);
+}
+
+/** The job's owner, when it is to settle an agent's failed turn. */
+export function failedExpected(
+  carnet: Carnet,
+  agent: Agent,
+): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  if (agent.job === null || !runsAgents(carnet, session)) return undefined;
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host: { forkUnavailable: null }, jobs };
+  const item = failedEntry(scope, agent)?.item;
+  if (!item) return undefined;
+  judge(carnet, session, [item]);
+  return item.expected?.who === 'owner' ? jobOwner(carnet, session, agent.job) : undefined;
+}
+
+export const STEP_OPTION = {
+  start: 'step:start',
+  skip: 'step:skip',
+  accept: 'step:accept',
+} as const;
+export const CONFIRM_OPTION = 'wave:start';
+export const RESUME_OPTION = 'job:resume';
+export const VERIFY_OPTION = { fixed: 'verify:fixed', ignored: 'verify:ignored' } as const;
+
+// What the steps of approved plans wait for.
+function stepEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return sessionSchedules(carnet, session).flatMap((schedule) => {
+    const { job, held, left, start, confirm, blocked } = schedule;
+    const item = (id: string, title: string, text: string, options: PendingOption[]): Entry => ({
+      later: false,
+      item: {
+        id,
+        type: 'blocked',
+        what: 'step',
+        author: 'server',
+        agent: null,
+        job: jobOf(scope, job),
+        title,
+        text,
+        note: null,
+        options,
+        freeText: null,
+        detail: null,
+        at: carnet.jobs.require(session, job).createdAt,
+      },
+    });
+    return [
+      ...blocked.map(({ step, reason, holds }) => {
+        const frozen = carnet.steps.frozen(job).find((one) => one.step.id === step)!;
+        // Starting it again cannot work until the workspace changes.
+        const stuck = stuckStepText(carnet, session, frozen);
+        const why = stuck ?? reason;
+        return item(`step:${job}:${step}`, heldStepTitle(step), heldStepText(why, holds), [
+          ...(stuck ? [] : [option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true })]),
+          option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
+        ]);
+      }),
+      ...heldVerifies(carnet, session, job).map(({ step, agent, why, findings }) =>
+        item(
+          `verify:${job}:${step}`,
+          heldVerifyTitle(agent.name),
+          [...why, JOB_MISSING.verify(agent.name, findings).client].join(' '),
+          [
+            option(VERIFY_OPTION.fixed, VERIFY_LABELS.fixed),
+            option(VERIFY_OPTION.ignored, VERIFY_LABELS.ignored, { role: 'close' }),
+          ],
+        ),
+      ),
+      ...(confirm
+        ? [
+            item(`wave:${job}:${confirm.wave}`, waveTitle(confirm.wave), waveText(confirm.steps), [
+              option(CONFIRM_OPTION, STEP_LABELS.confirm, { recommended: true }),
+            ]),
+          ]
+        : []),
+      ...(scope.host.closed && start.length > 0
+        ? [item(`closed:${job}`, CLOSED_SESSION_TITLE, closedSessionText(start), [])]
+        : []),
+      ...(held && left > 0
+        ? [
+            item(`job:${job}`, STOPPED_JOB_TITLE, stoppedJobText(left), [
+              option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true }),
+            ]),
+          ]
+        : []),
+    ];
+  });
+}
+
+export const HELD_OPTION = { run: 'gesture:run', refuse: 'gesture:refuse' } as const;
+
+// The gestures of an owner that wait for the user.
+function heldEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return heldGestures(carnet, session)
+    .filter((held) => !isRunning(session, held.id) && !outdated(carnet, session, held))
+    .map((held) => {
+      const agents = held.agents.map(({ name }) => name);
+      const steps =
+        held.job === null
+          ? []
+          : carnet.steps
+              .views(session, held.job)
+              .filter((view) => view.agent !== null && agents.includes(view.agent))
+              .map((view) => view.step.id);
+      const what = heldWhat(held.act, held.subjects);
+      return {
+        later: false,
+        item: {
+          id: `gesture:${held.id}`,
+          type: 'blocked' as const,
+          what,
+          author: 'server' as const,
+          agent: null,
+          job: jobOf(scope, held.job),
+          title: heldTitle(held.act, held.subjects),
+          text: heldText({ ...held, agents: held.subjects, steps }),
+          note: null,
+          options: [
+            option(HELD_OPTION.run, HELD_LABELS.run(what), { recommended: true }),
+            option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
+          ],
+          freeText: null,
+          detail: null,
+          at: held.at,
+        },
+      };
+    });
+}
+
+export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
+
+// A job whose orchestrator stays stopped.
+function leadEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return sessionLeaders(carnet, session)
+    .filter((lead) => leadStays(lead))
+    .map((lead) => ({
+      later: false,
+      item: {
+        id: `lead:${lead.job}`,
+        type: 'blocked' as const,
+        what: 'orchestrator',
+        author: 'server' as const,
+        agent: null,
+        job: jobOf(scope, lead.job!),
+        title: LEAD_ITEM_TITLE,
+        text: leadItemText(lead.name, lead.stopped!.cause),
+        note: null,
+        options: [
+          option(LEAD_OPTION.replace, LEAD_LABELS.replace, { recommended: true }),
+          option(LEAD_OPTION.session, LEAD_LABELS.session, { role: 'close' }),
+        ],
+        freeText: null,
+        detail: null,
+        at: lead.stopped!.since,
+      },
+    }));
+}
+
+// Marks what was passed up and, in a session the server runs, who is to settle each item.
+function judgeFacts(carnet: Carnet, session: string) {
+  const passed = carnet.passedUp.list(session);
+  if (!runsAgents(carnet, session)) {
+    return { passed, runs: false, closed: false, down: new Set<number>() };
+  }
+  const closed =
+    carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
+  const down = new Set(
+    sessionLeaders(carnet, session)
+      .filter((lead) => leadStays(lead))
+      .map((lead) => lead.job!),
+  );
+  return { passed, runs: true, closed, down };
+}
+
+function judge(carnet: Carnet, session: string, items: readonly PendingItem[]): void {
+  const { passed, runs, closed, down } = oncePerRead(
+    carnet,
+    `judge:${session}:${carnet.serverGone}`,
+    () => judgeFacts(carnet, session),
+  );
+  for (const item of items) {
+    const mark = passed.get(item.id);
+    if (mark) item.passedUp = mark;
+  }
+  if (!runs) return;
+  for (const item of items) {
+    item.expected = expectedOf(carnet, session, item, { closed, down });
+  }
+}
+
+// Building an agent's items costs too much for every read of a view: they are kept until the
+// database changes. Who is to settle them depends on the time too, so it is judged each time.
+const built = new WeakMap<Carnet, { at: string; items: Map<number, PendingItem[]> }>();
+
+function agentItems(carnet: Carnet, agent: Agent): PendingItem[] {
+  const at = carnet.revision();
+  let kept = built.get(carnet);
+  if (kept?.at !== at) built.set(carnet, (kept = { at, items: new Map() }));
+  let items = kept.items.get(agent.id);
+  if (!items) {
+    const { session } = agent;
+    const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+    const scope: Scope = {
+      carnet,
+      session,
+      host: { forkUnavailable: null },
+      jobs,
+      judging: true,
+    };
+    items = agentEntries(scope, agent).map((entry) => entry.item);
+    kept.items.set(agent.id, items);
+  }
+  return items.map((item) => ({ ...item }));
+}
+
+/** The job's owner when it is to settle everything an agent waits for. */
+export function agentExpected(
+  carnet: Carnet,
+  agent: Agent,
+): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  if (agent.job === null || !runsAgents(carnet, session)) return undefined;
+  return oncePerRead(carnet, `expected:${agent.id}`, () => expectedNow(carnet, agent));
+}
+
+function expectedNow(carnet: Carnet, agent: Agent): 'orchestrator' | 'session' | undefined {
+  const { session } = agent;
+  const items = agentItems(carnet, agent);
+  judge(carnet, session, items);
+  return items.length > 0 && items.every((item) => item.expected?.who === 'owner')
+    ? jobOwner(carnet, session, agent.job)
+    : undefined;
+}
+
+export interface PendingHost extends LaunchHost {
+  // Nothing runs the session now.
+  closed?: boolean | undefined;
+}
+
 /** What waits on the supervisor in a session, as one ordered list. It writes nothing. */
 export function pendingList(
   carnet: Carnet,
   session: string,
   permissions: readonly AskedPermission[],
-  host: LaunchHost = { forkUnavailable: null },
+  host: PendingHost = { forkUnavailable: null },
   acting: readonly string[] = [],
+  // The session's view, when the caller already built it.
+  view?: SessionView,
 ): PendingList {
   const row = carnet.sessions.require(session);
   const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
@@ -479,19 +1056,37 @@ export function pendingList(
     ...permissions.filter((item) => !item.question),
     ...permissions.filter((item) => item.question),
   ].map((item) => permissionItem(scope, item));
+  const shown = view ?? carnet.status.session(row);
   const entries = [
-    ...carnet.status
-      .session(row)
-      .waiting.flatMap((view) => agentEntries(scope, carnet.agents.require(session, view.name))),
-    ...proposalEntries(scope),
+    ...[...shown.waiting, ...shown.agents.filter((agent) => agent.expected)].flatMap((view) =>
+      carnet.unjudged(() => agentEntries(scope, carnet.agents.require(session, view.name))),
+    ),
+    ...serverEntries(scope),
   ];
   const items = [
     ...asked,
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
   ].filter((item) => !actedOn(item, acting));
+  judge(carnet, session, items);
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
-  return { items: listed, entries: entriesOf(listed, entries) };
+  const aside = runsAgents(carnet, session)
+    ? shown.agents.filter((agent) => agent.planApproved).map(({ name }) => asideItem(scope, name))
+    : [];
+  const mine = listed.filter((item) => item.expected?.who !== 'owner');
+  return { items: listed, entries: entriesOf(mine, entries), aside };
+}
+
+/** Drops the marks of items the server makes itself once they are gone: their id comes back. */
+export function dropGonePassedUp(carnet: Carnet, session: string): void {
+  if (!runsAgents(carnet, session)) return;
+  const made = /^(step|verify|wave|job|lead|gesture):/;
+  const marked = [...carnet.passedUp.list(session).keys()].filter((id) => made.test(id));
+  if (marked.length === 0) return;
+  const waits = new Set(pendingItems(carnet, session, []).map((item) => item.id));
+  for (const id of marked) {
+    if (!waits.has(id)) carnet.passedUp.drop(session, id);
+  }
 }
 
 export function pendingItems(...args: Parameters<typeof pendingList>): PendingItem[] {

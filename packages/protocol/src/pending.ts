@@ -1,5 +1,6 @@
 import * as z from 'zod/v4';
 import { ResolvedDeliverSchema } from './kinds.ts';
+import { JobLeadSchema, PassedUpSchema } from './orchestrator.ts';
 import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
@@ -37,6 +38,10 @@ export const PendingOptionSchema = z.object({
       choices: z.array(z.string()).optional(),
     }),
   ),
+  // What the client shows, and has confirmed, before it sends the choice.
+  confirm: z.string().optional(),
+  // Shown to say why, never to be sent.
+  unavailable: z.boolean().optional(),
 });
 export type PendingOption = z.infer<typeof PendingOptionSchema>;
 
@@ -52,6 +57,7 @@ export const PendingItemSchema = z.object({
     'apply',
     'commit',
     'blocked',
+    'failed',
     'proposal',
   ]),
   author: z.enum(['agent', 'session', 'server']),
@@ -78,6 +84,10 @@ export const PendingItemSchema = z.object({
       z.object({ type: z.literal('raw'), text: z.string() }),
     ])
     .nullable(),
+  // Set once it was passed up to the human.
+  passedUp: PassedUpSchema.optional(),
+  // Who is expected to settle it, and why; of a server that decides it.
+  expected: z.object({ who: z.enum(['owner', 'human']), why: z.string() }).optional(),
   at: z.string(),
 });
 export type PendingItem = z.infer<typeof PendingItemSchema>;
@@ -110,21 +120,64 @@ export const ReplyLineSchema = z.object({
 });
 export type ReplyLine = z.infer<typeof ReplyLineSchema>;
 
+// What a client shows to declare a job done, its texts included.
+export const JobDoneOfferSchema = z.object({
+  // What the summary is when the user writes none.
+  hint: z.string(),
+  // Set when the end commits without asking.
+  commits: z.string().optional(),
+  // What the client shows while the end is made.
+  busy: z.string(),
+  // Of what keeps the job from being done and what a commit would take: a refusal's list and
+  // question hold while it stays the same.
+  stamp: z.string().optional(),
+  // An end of the job is being made.
+  underWay: z.literal(true).optional(),
+});
+export type JobDoneOffer = z.infer<typeof JobDoneOfferSchema>;
+
+/** What the `data` of a refused `job.done` holds. */
+export interface JobDoneRefusal {
+  // As the offer's, when the refusal was made.
+  stamp?: string;
+  // What keeps the job from being done; `agent` when one point is about one agent.
+  missing?: { text: string; agent?: string | undefined }[];
+  // `commit` has to be said: none of the choices is a default.
+  ask?: { text: string; choices: { commit: boolean; label: string; busy: string }[] };
+}
+
 export const JobViewSchema = z.object({
   id: jobId,
   title: z.string(),
+  // Always `session`, the only value protocol 7 reads: `lead` says who leads the job.
   owner: z.literal('session'),
+  // Absent: the session.
+  lead: JobLeadSchema.optional(),
   state: z.enum(['open', 'closed']),
-  // Its open agents, by name.
+  // Its open agents, by name, the orchestrator first.
   agents: z.array(z.string()),
+  // Of a job an orchestrator leads; without `name`, nobody does.
+  leader: z
+    .object({
+      name: z.string().optional(),
+      state: z.string(),
+      // `job.resume` puts it back to work.
+      resume: z.literal(true).optional(),
+    })
+    .optional(),
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
   // Absent on an older server. stop: one of its agents is in a turn.
-  can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
+  // done: the job can be declared done with `job.done`, even if refused with what is missing.
+  can: z
+    .object({ rename: z.boolean(), stop: z.boolean(), done: JobDoneOfferSchema.optional() })
+    .optional(),
   // What it gave back once finished.
   summary: z.string().optional(),
   // How far its changes go, and where they land.
   deliver: z.object(ResolvedDeliverSchema.shape).optional(),
   // In the order written; absent for a job without steps.
   steps: z.array(JobStepViewSchema).optional(),
+  // How far a job of several steps is; `plan` is the agent whose approved plan shows them.
+  progress: z.object({ text: z.string(), plan: z.string().optional() }).optional(),
 });
 export type JobView = z.infer<typeof JobViewSchema>;

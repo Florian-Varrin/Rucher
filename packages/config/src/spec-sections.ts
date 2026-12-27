@@ -10,6 +10,8 @@ export interface SpecHeading {
 
 export interface SpecSectionText {
   text: string;
+  /** The whole title of its heading. */
+  heading: string;
   /** Its first and last lines in the file, counted from 1. */
   from: number;
   to: number;
@@ -17,7 +19,10 @@ export interface SpecSectionText {
 
 export interface SpecDocument {
   headings: SpecHeading[];
-  /** The section of the first heading starting with `title`. */
+  /**
+   * The section of the first heading starting with `title` and going on with no more of the same
+   * word or number, else of the first starting with it.
+   */
   section(title: string): SpecSectionText | undefined;
 }
 
@@ -48,6 +53,9 @@ function headingsOf(lines: readonly string[]): SpecHeading[] {
   return headings;
 }
 
+// More of the word or number the title ends in, as `0` or `.5` after `1`.
+const goesOn = /^[._-]?[\p{L}\p{N}]/u;
+
 /** A markdown text parsed once, for the sections asked of it. */
 export function specDocument(text: string): SpecDocument {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
@@ -56,12 +64,15 @@ export function specDocument(text: string): SpecDocument {
   return {
     headings,
     section(title) {
-      const heading = headings.find((candidate) => candidate.title.startsWith(title));
+      const starting = headings.filter((candidate) => candidate.title.startsWith(title));
+      const heading =
+        starting.find((candidate) => !goesOn.test(candidate.title.slice(title.length))) ??
+        starting[0];
       if (!heading) return undefined;
       const own = lines.slice(heading.start, heading.end);
       while (own.length && !own.at(-1)!.trim()) own.pop();
       const to = heading.start + own.length;
-      return { text: `${own.join('\n')}\n`, from: heading.start + 1, to };
+      return { text: `${own.join('\n')}\n`, heading: heading.title, from: heading.start + 1, to };
     },
   };
 }

@@ -262,9 +262,10 @@ test('following a tab never resumes a session, whatever the remembered or first 
   await nextTick();
   expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
   expect(calls.filter((method) => method.startsWith('session.resume'))).toEqual([]);
-  expect(
-    calls.filter((method) => !method.endsWith('.list') && method !== 'state.snapshot'),
-  ).toEqual([]);
+  const reads = ['state.snapshot', 'apply.status'];
+  expect(calls.filter((method) => !method.endsWith('.list') && !reads.includes(method))).toEqual(
+    [],
+  );
   desk.stop();
 });
 

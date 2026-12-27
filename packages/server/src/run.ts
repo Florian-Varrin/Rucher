@@ -20,8 +20,13 @@ export interface RunServerOptions {
 
 export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   return {
-    preToolUse: ({ session, agent, tool, input, cwd, access, fenced }) =>
-      guardServerCall(store.forSession(session), {
+    preToolUse: ({ session, agent, tool, input, cwd, access, fenced }) => {
+      // Its hand in still passes: it is short, and ends the work.
+      if (agent !== undefined && !tool.startsWith('mcp__rucher') && main.agentPausing(agent)) {
+        const reason = 'The server is pausing you for the computer: start nothing now.';
+        return { decision: 'deny', reason };
+      }
+      return guardServerCall(store.forSession(session), {
         session,
         agent,
         tool,
@@ -29,7 +34,8 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         cwd,
         access,
         fenced,
-      }),
+      });
+    },
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
@@ -45,6 +51,7 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
       if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },
+    processStarted: (session, agent, pid, mark) => main.processStarted(session, agent, pid, mark),
     // A thread turn owes no agent_done, even once a gesture has set its agent back to work.
     stop: (session, agent) =>
       agent === undefined || main.inThread(agent)

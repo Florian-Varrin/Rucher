@@ -196,6 +196,8 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
 // What the commands need from the app: state they test and effects they run.
 export interface CommandHost {
   readonly canLaunch: boolean;
+  readonly canShowSpecs: boolean;
+  showSpecs(): void;
   readonly canMessage: boolean;
   // The message field holds the focus.
   readonly composing: boolean;
@@ -263,8 +265,11 @@ export interface CommandHost {
   renameJob(args: string): Ran;
   stoppableJobs(): Value[];
   stopJob(job: string): Ran;
+  doableJobs(): Value[];
+  declareJobDone(job: string): Ran;
   toggleStream(): void;
   toggleVim(): void;
+  toggleTimes(): void;
   stop(): void;
   compact(focus?: string): void;
   resume(): void;
@@ -428,6 +433,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host) => host.toggleJobs(),
   },
   {
+    id: 'gui-times',
+    namespace: 'gui',
+    name: 'times',
+    explain: 'show or hide the time of every item',
+    keys: [alt('KeyH')],
+    modal: true,
+    run: (host) => host.toggleTimes(),
+  },
+  {
     id: 'session-new',
     namespace: 'session',
     name: 'new',
@@ -487,8 +501,8 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'session-attach',
     namespace: 'session',
     name: 'attach',
-    explain: 'move the session from its terminal to the server',
-    confirm: 'Confirm: attach to the server, for good',
+    explain: 'move the detached session to the server',
+    confirm: 'Confirm: attach to the server',
     when: (host) => host.canTakeOver,
     run: (host) => host.takeOver(),
   },
@@ -530,7 +544,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'agent-launch',
     namespace: 'agent',
     name: 'launch',
-    explain: 'launch an agent or a workflow',
+    explain: 'launch an agent',
     params: [
       { name: 'type', values: (host) => host.launchTypes(), searched: true },
       { name: 'instruction' },
@@ -628,6 +642,24 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     why: 'No job has an agent at work.',
     when: (host) => host.stoppableJobs().length > 0,
     run: (host, args) => host.stopJob(args),
+  },
+  {
+    id: 'job-done',
+    namespace: 'job',
+    name: 'done',
+    explain: 'declare it done',
+    params: [{ name: 'job', required: true, values: (host) => host.doableJobs() }],
+    why: 'No job can be declared done.',
+    when: (host) => host.doableJobs().length > 0,
+    run: (host, args) => host.declareJobDone(args),
+  },
+  {
+    id: 'specs',
+    namespace: 'gui',
+    name: 'specs',
+    explain: 'show the specs of the workspace',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs(),
   },
   {
     id: 'ref-add',

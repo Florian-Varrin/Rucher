@@ -1,0 +1,52 @@
+{
+  "method": "spec.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 140,
+    "method": "spec.list",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 140,
+    "result": {
+      "folders": [
+        {
+          "level": "workspace",
+          "path": "/home/dev/src/shop-api/specs",
+          "indexFile": "rucher-index.yaml",
+          "revision": "45",
+          "entries": [
+            {
+              "id": "checkout",
+              "path": "checkout.md",
+              "description": "Checkout in the web shop"
+            }
+          ],
+          "changed": [
+            {
+              "ref": "checkout#9.2",
+              "entry": "checkout",
+              "change": "modified",
+              "readers": [
+                {
+                  "session": "shop-cache",
+                  "agent": "cache",
+                  "job": "cache",
+                  "revision": "44",
+                  "readAt": "2026-12-20T09:00:00.000Z"
+                }
+              ]
+            }
+          ],
+          "outdated": ["checkout"],
+          "unlisted": ["draft.md"],
+          "problems": [],
+          "request": "Launch a cold implement agent to update the spec index."
+        }
+      ]
+    }
+  }
+}

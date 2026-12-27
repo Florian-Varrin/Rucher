@@ -1,0 +1,23 @@
+{
+  "method": "spec.read",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "method": "spec.read",
+    "params": {
+      "workspace": "shop",
+      "folder": "/home/dev/src/shop-api/specs",
+      "index": "rucher-index.yaml",
+      "entry": "checkout"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "result": {
+      "file": "/home/dev/src/shop-api/specs/checkout.md",
+      "text": "# Checkout\n",
+      "revision": "45"
+    }
+  }
+}

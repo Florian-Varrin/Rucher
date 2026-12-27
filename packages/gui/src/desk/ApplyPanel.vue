@@ -1,0 +1,410 @@
+<script setup lang="ts">
+import type { ApplyChoice, ApplyEntry, ApplyRepo } from '@rucher/protocol';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onBeforeUpdate,
+  onUpdated,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue';
+import { applyFiles, gestureKey, hasApplies, repoName } from './applies.ts';
+import type { Hold } from './hold.ts';
+import type { Desk } from './store.ts';
+
+const props = defineProps<{ desk: Desk; session: string; hold: Hold }>();
+// The block left the page while it held the focus.
+const emit = defineEmits<{ lost: [] }>();
+
+const CHOICES: Record<ApplyChoice, string> = {
+  'send-back': 'Send back',
+  'apply-anyway': 'Apply anyway',
+  retry: 'Retry',
+  cancel: 'Cancel apply',
+};
+const CAUSES = { conflict: 'Conflict', check: 'Check failed', target: 'Refused by the repo' };
+const FLAGS = { conflicts: 'conflict markers', 'check-failed': 'check failed' };
+const GESTURES = { apply: 'Applying…', unapply: 'Unapplying…', commit: 'Committing…' };
+
+const live = computed(() => {
+  const read = props.desk.state.applies;
+  return read.session === props.session ? read.repos.filter(hasApplies) : [];
+});
+// What was shown when the pointer clicked: it stays until the pointer moves.
+const frozen = shallowRef<ApplyRepo[] | null>(null);
+const repos = computed(() => frozen.value ?? live.value);
+const committable = computed(() =>
+  live.value.some(({ stack }) =>
+    stack.some((entry) => entry.session === props.session && entry.commitsAll),
+  ),
+);
+const asking = ref<string | null>(null);
+const root = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.hold.held.value,
+  (held) => {
+    if (held) return;
+    frozen.value = null;
+    if (asking.value && !has('stack', Number(asking.value.split(' ').at(-1)))) asking.value = null;
+  },
+);
+onBeforeUnmount(() => props.hold.release());
+
+function has(list: 'queue' | 'stack', id: number): boolean {
+  return live.value.some((repo) => repo[list].some((entry) => entry.id === id));
+}
+
+const lockOf = ({ repo }: ApplyRepo) => live.value.find((one) => one.repo === repo)?.lock;
+
+function running(key: string): boolean {
+  return props.desk.state.applies.running.includes(`${props.session}/${key}`);
+}
+
+function accept(event: MouseEvent): boolean {
+  const shown = repos.value;
+  if (!props.hold.accept(event)) return false;
+  frozen.value = props.hold.held.value ? shown : null;
+  return true;
+}
+
+function commit(event: MouseEvent, entry?: ApplyEntry): void {
+  if (!accept(event) || (entry && !has('stack', entry.id))) return;
+  void props.desk.applies.commit(props.session, entry, entry?.byHand);
+}
+
+function unapply(event: MouseEvent, entry: ApplyEntry): void {
+  if (!accept(event) || !has('stack', entry.id)) return;
+  // The pointer keeps the question in place until it moves.
+  if (!props.hold.held.value) asking.value = null;
+  void props.desk.applies.unapply(props.session, entry);
+}
+
+function resolve(event: MouseEvent, entry: ApplyEntry, choice: ApplyChoice): void {
+  if (!accept(event) || !has('queue', entry.id)) return;
+  void props.desk.applies.resolve(props.session, entry, choice);
+}
+
+async function ask(key: string | null, event: MouseEvent): Promise<void> {
+  if (!accept(event)) return;
+  const holder = (event.currentTarget as HTMLElement).closest('li')!;
+  asking.value = key;
+  await nextTick();
+  holder.querySelector<HTMLElement>(key ? '[data-cancel]' : '[data-unapply]')?.focus();
+}
+
+// An entry with several repos is listed in each; its choices stand in one.
+function offersIn(entry: ApplyEntry, { repo }: ApplyRepo): boolean {
+  return (entry.blocked?.[0]?.repo ?? entry.repos[0]?.repo) === repo;
+}
+
+function stateOf(entry: ApplyEntry): string {
+  if (entry.state === 'queued') {
+    return entry.waitsFor ? `waits for ${entry.waitsFor}` : 'queued';
+  }
+  return entry.state === 'sent-back' ? 'sent back' : entry.state;
+}
+
+function who(entry: ApplyEntry): string {
+  if (entry.session === props.session) return entry.agent;
+  const session = props.desk.state.sessions.find((item) => item.id === entry.session);
+  return `${entry.agent} (${session?.name ?? entry.session})`;
+}
+
+const unwritten = (entry: ApplyEntry) => entry.repos.flatMap((repo) => repo.unwritten ?? []);
+
+// Never on another button: a second Enter would act on something else.
+let held: string | null = null;
+onBeforeUpdate(() => {
+  const active = document.activeElement as HTMLElement;
+  held = root.value?.contains(active)
+    ? (active.closest<HTMLElement>('[data-entry]')?.dataset.entry ?? '')
+    : null;
+});
+onUpdated(() => {
+  const active = document.activeElement;
+  // A button just disabled may still hold the focus, which the browser then gives to the page.
+  if (held === null || (active && active !== document.body && !active.matches(':disabled'))) return;
+  const target =
+    root.value?.querySelector<HTMLElement>(`[data-entry="${held}"]`) ??
+    root.value?.querySelector('section');
+  if (target) target.focus({ preventScroll: true });
+  else emit('lost');
+});
+</script>
+
+<template>
+  <div ref="root" class="applies">
+    <section
+      v-if="repos.length > 0"
+      aria-labelledby="applies-title"
+      data-testid="applies"
+      tabindex="-1"
+    >
+      <div class="head">
+        <h2 id="applies-title">Applies</h2>
+        <button
+          type="button"
+          data-testid="commit-all"
+          :class="{ hidden: !committable }"
+          :disabled="!committable"
+          :aria-disabled="running(gestureKey('commit'))"
+          @click="commit($event)"
+        >
+          Commit all
+        </button>
+      </div>
+      <div
+        v-for="repo in repos"
+        :key="repo.repo"
+        class="repo"
+        role="group"
+        :aria-label="`Applies in ${repoName(repo.repo)}`"
+        :data-testid="`applies-${repoName(repo.repo)}`"
+      >
+        <div class="head">
+          <h3 :title="repo.repo">{{ repoName(repo.repo) }}</h3>
+          <span class="muted" role="status" data-testid="apply-lock">{{
+            lockOf(repo) ? GESTURES[lockOf(repo)!.operation] : ''
+          }}</span>
+        </div>
+        <template v-if="repo.queue.length > 0">
+          <h4>Queue</h4>
+          <ul>
+            <li
+              v-for="entry in repo.queue"
+              :key="entry.id"
+              :class="{ gone: !has('queue', entry.id) }"
+              :data-testid="`queued-${entry.id}`"
+              :data-entry="entry.id"
+              tabindex="-1"
+            >
+              <p>
+                <span class="name">{{ who(entry) }}</span>
+                <span class="state" :class="{ blocked: entry.state === 'blocked' }">{{
+                  stateOf(entry)
+                }}</span>
+              </p>
+              <template v-for="block in entry.blocked" :key="`${block.repo} ${block.cause}`">
+                <p class="blocked">{{ CAUSES[block.cause] }} in {{ repoName(block.repo) }}</p>
+                <ul v-if="block.files.length > 0" class="files" aria-label="Files">
+                  <li v-for="file in block.files" :key="file">{{ file }}</li>
+                </ul>
+                <pre
+                  v-if="block.lines.length > 0"
+                  tabindex="0"
+                  role="group"
+                  :aria-label="`${CAUSES[block.cause]} lines of ${entry.agent}`"
+                  @keydown.stop
+                  >{{ block.lines.join('\n') }}</pre>
+              </template>
+              <p v-if="entry.choices && offersIn(entry, repo)" class="actions">
+                <button
+                  v-for="choice in entry.choices"
+                  :key="choice"
+                  type="button"
+                  :data-testid="`${choice}-${entry.id}`"
+                  :aria-label="`${CHOICES[choice]}: ${entry.agent}`"
+                  :aria-disabled="!has('queue', entry.id) || running(gestureKey('resolve', entry))"
+                  @click="resolve($event, entry, choice)"
+                >
+                  {{ CHOICES[choice] }}
+                </button>
+              </p>
+            </li>
+          </ul>
+        </template>
+        <template v-if="repo.stack.length > 0">
+          <h4>Applied, not committed</h4>
+          <ol>
+            <li
+              v-for="entry in repo.stack"
+              :key="entry.id"
+              :class="{ gone: !has('stack', entry.id) }"
+              :data-testid="`stacked-${entry.id}`"
+              :data-entry="entry.id"
+              tabindex="-1"
+            >
+              <p :title="applyFiles(entry).join('\n')">
+                <span class="name">{{ who(entry) }}</span>
+                <span v-for="flag in entry.flags" :key="flag" class="flag">{{ FLAGS[flag] }}</span>
+                <span v-if="entry.session === session && entry.commitsAll === false" class="state"
+                  >not in Commit all</span
+                >
+              </p>
+              <p v-if="unwritten(entry).length > 0" class="blocked">
+                Left out: {{ unwritten(entry).join(', ') }}
+              </p>
+              <p v-if="entry.note" class="state" role="status">{{ entry.note }}</p>
+              <template v-if="asking === `${repo.repo} ${entry.id}`">
+                <p :data-testid="`unapply-question-${entry.id}`">
+                  Take back what {{ entry.agent }} changed in these files?
+                </p>
+                <ul class="files" aria-label="Files">
+                  <li v-for="file in applyFiles(entry)" :key="file">{{ file }}</li>
+                </ul>
+                <p class="actions">
+                  <button
+                    type="button"
+                    :data-testid="`unapply-confirm-${entry.id}`"
+                    :aria-label="`Unapply ${entry.agent}: ${applyFiles(entry).join(', ')}`"
+                    :aria-disabled="
+                      !has('stack', entry.id) || running(gestureKey('unapply', entry))
+                    "
+                    @click="unapply($event, entry)"
+                  >
+                    Unapply
+                  </button>
+                  <button type="button" data-cancel @click="ask(null, $event)">Cancel</button>
+                </p>
+              </template>
+              <p v-else class="actions">
+                <button
+                  type="button"
+                  :data-testid="`commit-${entry.id}`"
+                  :aria-label="`${entry.byHand ? 'Committed by hand' : 'Commit'}: ${entry.agent}`"
+                  :aria-disabled="!has('stack', entry.id) || running(gestureKey('commit', entry))"
+                  @click="commit($event, entry)"
+                >
+                  {{ entry.byHand ? 'Committed by hand' : 'Commit' }}
+                </button>
+                <button
+                  type="button"
+                  data-unapply
+                  :data-testid="`unapply-${entry.id}`"
+                  :aria-label="`Unapply ${entry.agent}`"
+                  :aria-disabled="!has('stack', entry.id) || running(gestureKey('unapply', entry))"
+                  @click="ask(`${repo.repo} ${entry.id}`, $event)"
+                >
+                  Unapply…
+                </button>
+              </p>
+            </li>
+          </ol>
+        </template>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+section {
+  padding-top: 20px;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+section > .head {
+  padding: 0 10px 4px;
+}
+h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+h3,
+h4 {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+h3 {
+  font-size: var(--fs-xl);
+  font-weight: 500;
+}
+h4 {
+  padding-top: 4px;
+  font-size: var(--fs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.repo {
+  padding: 4px 10px 8px;
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+ul,
+ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+li {
+  padding: 3px 0;
+}
+.name {
+  font-weight: 500;
+}
+.state,
+.flag {
+  margin-left: 8px;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.blocked,
+.flag {
+  color: var(--warning);
+}
+.muted {
+  color: var(--muted);
+}
+.files {
+  font-family: var(--mono);
+  font-size: var(--fs);
+  overflow-wrap: anywhere;
+}
+.files li {
+  padding: 0;
+}
+pre {
+  max-height: 160px;
+  overflow: auto;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: var(--fs);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.hidden {
+  visibility: hidden;
+}
+.gone {
+  opacity: 0.45;
+}
+button {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: none;
+  font-size: var(--fs);
+}
+button:hover {
+  background: var(--hover);
+}
+button:focus-visible,
+pre:focus-visible,
+li:focus-visible,
+section:focus-visible {
+  outline: 2px solid var(--focus);
+}
+button[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+</style>

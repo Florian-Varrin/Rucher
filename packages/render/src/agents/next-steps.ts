@@ -7,12 +7,11 @@ import {
   outdatedByAnswers,
   recommendedStep,
   resumesWithAnswers,
-  type WorkflowRun,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
-import { WHOLE_PLAN_LABEL } from './next-options.ts';
+import { WHOLE_PLAN_LABEL, wholePlanConfirm } from './next-options.ts';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { type RunStep, runThen } from './run-step.ts';
+import { type RunStep, runTitle, runThen } from './run-step.ts';
 
 const ACTION_FILE: Readonly<Record<string, string>> = { 'resume source': 'resume-source' };
 
@@ -56,7 +55,7 @@ function worktreeHint(
   kind: string | undefined,
   server: boolean,
 ): string {
-  return kind && isolatedKinds.includes(kind) ? (part('workflow', 'worktree', server) ?? '') : '';
+  return kind && isolatedKinds.includes(kind) ? (part('step', 'worktree', server) ?? '') : '';
 }
 
 function stepText(
@@ -71,8 +70,8 @@ function stepText(
   return found && fill(found, { kind: step.kind, target: agent.target, ...values });
 }
 
-/** The workflow's own wording of a then step, else its usual option. */
-export function workflowStepText(
+/** A job step's own wording of a then step, else its usual option. */
+export function chainStepText(
   text: string,
   agent: Agent,
   run: number,
@@ -83,8 +82,7 @@ export function workflowStepText(
   const kind = parseThen(text)?.kind;
   const values = { run, worktree: worktreeHint(isolatedKinds, kind, server), ...extra };
   return (
-    stepText(text, 'workflow', agent, server, values) ??
-    stepText(text, 'option', agent, server, values)
+    stepText(text, 'job', agent, server, values) ?? stepText(text, 'option', agent, server, values)
   );
 }
 
@@ -101,36 +99,52 @@ function loopBackLine(
   rounds: number | undefined,
   server: boolean,
 ): string | undefined {
-  const text = part('workflow', 'back', server);
+  const text = part('step', 'back', server);
   return text && fill(text, { agent: agentName, round, rounds });
 }
 
-/** The then step an agent's options lead with: its run's step, else its recommendation. */
+/** The then step an agent's options lead with: its chain's step, else its recommendation. */
 export function leadingThen(
   agent: Agent,
   applicable: readonly string[],
   step: RunStep | undefined,
-): { workflowStep?: string | undefined; recommended?: string | undefined } {
+): { chainStep?: string | undefined; recommended?: string | undefined } {
   const back = step?.backTo;
   const runStep = step?.current
     ? runThen(step).first?.find((text) => applicable.includes(text))
     : undefined;
-  // A looping run refuses a spawn into it until Back is taken.
-  const workflowStep =
+  // A looping chain refuses a spawn into it until Back is taken.
+  const chainStep =
     back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
   const closes = onlyCloses(agent) ? 'none' : undefined;
   const recommended =
-    back !== undefined ? undefined : (closes ?? workflowStep ?? recommendedStep(agent, applicable));
-  return { workflowStep, recommended };
+    back !== undefined ? undefined : (closes ?? chainStep ?? recommendedStep(agent, applicable));
+  return { chainStep, recommended };
 }
 
 export function orderedThen(applicable: readonly string[], leading: string | undefined): string[] {
   return leading ? [leading, ...applicable.filter((text) => text !== leading)] : [...applicable];
 }
 
+// How a plan of several steps gets an agent each.
+function approvalLine(agent: string, approval: Approval): string {
+  if ('steps' in approval) {
+    const text = part('plan', 'approve', true) ?? '';
+    return recommend(text.replace('{{steps}}', String(approval.steps)));
+  }
+  const { message } = approval;
+  const text = fill(part('plan', message ? 'split' : 'unsplit', true) ?? '', { agent });
+  if (!message) return text;
+  // A function, so that a `$` in the message is kept.
+  return recommend(text.replace('{{message}}', () => message.replaceAll('\n', '\n  ')));
+}
+
+// Its steps left to approve, else the message that has them written; none for an agent gone for good.
+export type Approval = { steps: number } | { message?: string | undefined };
+
 /**
  * The options of an agent's then, its recommended step first, then every agent's own. In a
- * workflow run, the run's step leads and the other then steps follow as alternatives.
+ * job's chain, the chain's step leads and the other then steps follow as alternatives.
  */
 function optionsBlock(
   input: NextStepsInput,
@@ -144,19 +158,22 @@ function optionsBlock(
   const server = input.server === true;
   const back = step?.backTo;
   const leading = leadingThen(agent, applicable, step);
-  const { workflowStep } = leading;
-  const recommended = own ? undefined : leading.recommended;
+  const { chainStep } = leading;
+  const { approval } = input;
+  // One agent is never what to recommend for several steps.
+  const oneForAll = input.wholePlan && leading.recommended === 'promote implement';
+  const recommended = own || approval || oneForAll ? undefined : leading.recommended;
   const demoted = own?.outdated && applicable.includes('apply') ? 'apply' : undefined;
-  const ordered = orderedThen(applicable, recommended ?? workflowStep ?? demoted);
-  const lead: string[] = own ? [recommend(own.option)] : [];
+  const ordered = orderedThen(applicable, recommended ?? chainStep ?? demoted);
+  const lead: string[] = own ? [approval ? own.option : recommend(own.option)] : [];
   const options: string[] = [];
   const steps: string[] = own ? [own.steps] : [];
   if (back && step) {
-    const loopStep = step.run.workflow.steps[step.index + 1];
+    const loopStep = step.run.steps[step.index + 1];
     const rounds = step.loop?.rounds ?? (loopStep ? input.nextLoopRounds : undefined);
     const round = step.loop?.used ?? step.run.reviewRounds;
     const line = loopBackLine(back.name, round, rounds, server);
-    if (line) lead.push(own ? line : recommend(line));
+    if (line) lead.push(own || approval ? line : recommend(line));
   }
   // A round of a loop with no findings is counted by the send-back step, not by a plain resume.
   const loop = step?.current ? step.loop : undefined;
@@ -164,27 +181,31 @@ function optionsBlock(
   for (const text of ordered) {
     const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
     let option =
-      text === workflowStep || sendsBack
-        ? workflowStepText(text, agent, step!.run.id, input.isolatedKinds, server, loopValues)
+      text === chainStep || sendsBack
+        ? chainStepText(text, agent, step!.run.id, input.isolatedKinds, server, loopValues)
         : stepText(text, 'option', agent, server);
     if (!option) continue;
     if (input.wholePlan && text === 'promote implement') {
       option = option.replace('**Implement next', `**${WHOLE_PLAN_LABEL}`);
+      if (input.blockSteps) {
+        option += ` ${wholePlanConfirm(input.blockSteps)} Ask the human to confirm that first.`;
+      }
     }
     if (text === recommended) lead.push(recommend(option));
     else options.push(option);
     const extra = stepText(text, 'steps', agent, server);
     if (extra) steps.push(extra);
   }
-  if (own?.instead) options.splice(workflowStep ? 1 : 0, 0, own.instead);
+  if (approval) lead.unshift(approvalLine(agent.name, approval));
+  if (own?.instead) options.splice(chainStep ? 1 : 0, 0, own.instead);
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
   const close = part('close', 'option', server);
   // One step can offer several options, like inject and inject and summarize.
   const [head, ...rest] = [...lead, ...options].flatMap((option) => option.split(/\n(?=- )/));
-  // Back leads a resumed loop step, the run's own step right after it. Behind an option of the
+  // Back leads a resumed loop step, the chain's own step right after it. Behind an option of the
   // agent's own, what it displaced comes right after.
-  const runHead = (back && (workflowStep || own)) || own?.outdated ? rest.shift() : undefined;
+  const runHead = (back && (chainStep || own)) || own?.outdated ? rest.shift() : undefined;
   const first = [
     closeRecommended && close ? recommend(close) : '',
     head ?? '',
@@ -195,21 +216,21 @@ function optionsBlock(
   if (rest.length && first.length >= QUESTION_OPTIONS) {
     rest.unshift(...first.splice(QUESTION_OPTIONS - 1));
   }
-  const offWorkflow = workflowStep !== undefined && !back;
+  const offChain = chainStep !== undefined && !back;
   const after = part('later', 'after', server) ?? '';
   rest.push(...(input.running ?? []).map((agent) => fill(after, { agent })));
   const modify = part('modify', 'option', server) ?? '';
-  return [...optionPages(first, rest, offWorkflow, server), modify, ...steps].filter(Boolean);
+  return [...optionPages(first, rest, offChain, server), modify, ...steps].filter(Boolean);
 }
 
 /**
  * AskUserQuestion holds four options: the rest goes behind More options, a page at a time. In a
- * workflow run, every option but the run's step goes behind it, under the off-the-run warning.
+ * job's chain, every option but the chain's step goes behind it, under the off-the-chain warning.
  */
 function optionPages(
   first: string[],
   rest: string[],
-  offWorkflow: boolean,
+  offChain: boolean,
   server: boolean,
 ): string[] {
   const more = part('more', 'option', server) ?? '';
@@ -218,7 +239,7 @@ function optionPages(
   let left = rest;
   let header: string | undefined;
   for (;;) {
-    const room = offWorkflow && !pages.length ? 0 : QUESTION_OPTIONS - page.length;
+    const room = offChain && !pages.length ? 0 : QUESTION_OPTIONS - page.length;
     const fits = left.length <= room;
     const take = fits ? left.length : Math.max(room - 1, 0);
     const shown = left.slice(0, take);
@@ -226,8 +247,8 @@ function optionPages(
     pages.push([header, ...page, ...shown, ...(fits ? [] : [more])].filter(Boolean).join('\n'));
     if (fits) return pages;
     header =
-      pages.length === 1 && offWorkflow
-        ? part('workflow', 'alternatives', server)
+      pages.length === 1 && offChain
+        ? part('step', 'alternatives', server)
         : part('more', 'page', server);
     page = [];
   }
@@ -238,6 +259,10 @@ export interface NextStepsInput {
   agent: Agent;
   // Its plan has several steps.
   wholePlan?: boolean | undefined;
+  // The number of steps of its plan's block.
+  blockSteps?: number | undefined;
+  // Set in a server session for a plan that several agents can take.
+  approval?: Approval | undefined;
   step?: RunStep | undefined;
   // Its open discussions.
   discussions: readonly Discussion[];
@@ -370,7 +395,7 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
   }
   if (step?.current && step.loop && agent.blockedOn) {
     if (input.blockedOnOpen) {
-      const waiting = fill(part('workflow', 'waiting', server) ?? '', {
+      const waiting = fill(part('step', 'waiting', server) ?? '', {
         agent: agent.blockedOn,
         round: step.loop.used,
         rounds: step.loop.rounds,
@@ -378,7 +403,7 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
       return [...parts, waiting].join('\n\n');
     }
     const resumed = { ...step, backTo: agent };
-    parts.push(part('workflow', 'ask', server) ?? '');
+    parts.push(part('step', 'ask', server) ?? '');
     parts.push(...optionsBlock(input, input.resumedApplicable ?? [], resumed));
     const text = parts.filter(Boolean).join('\n\n');
     return text || undefined;
@@ -432,16 +457,17 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
   return text || undefined;
 }
 
-/** What a run does once its current agent's triage ended: its next step, or its end. */
+/** What a chain does once its current agent's triage ended: its next step, or its end. */
 export function runAfterCloseText(
-  run: WorkflowRun,
+  run: RunStep['run'],
   transition: string | undefined,
   agent: Agent,
   isolatedKinds: readonly string[],
   server = false,
 ): string | undefined {
-  if (run.status === 'done') return `Workflow ${run.name} (run ${run.id}) done`;
+  if (run.status === 'done') return `${runTitle(run)} done`;
   if (run.status !== 'running' || !transition?.startsWith('spawn ')) return undefined;
-  const option = workflowStepText(transition, agent, run.id, isolatedKinds, server);
-  return option && `${fill(part('workflow', 'next', server) ?? '', { run: run.id })}\n${option}`;
+  const option = chainStepText(transition, agent, run.id, isolatedKinds, server);
+  const next = part('step', 'next', server) ?? '';
+  return option && `${fill(next, { run: run.id })}\n${option}`;
 }

@@ -1,6 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import { getAgentById } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
+import { listPlanSteps } from './job-steps.ts';
 import { transaction } from './db/transaction.ts';
 
 export type PlanAuthor = 'agent' | 'supervisor' | 'session';
@@ -53,7 +54,7 @@ export function listPlanVersions(ctx: Ctx, agentId: number): PlanVersion[] {
 }
 
 // `base` is the version the content was written from, 0 when there was none. An approved plan takes
-// no edit, only a new deliverable of its agent.
+// no edit, only a new deliverable of its agent, unless its steps are in a job and can be amended.
 export function savePlanVersion(
   ctx: Ctx,
   agentId: number,
@@ -66,7 +67,7 @@ export function savePlanVersion(
       throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${agentId}`);
     }
     const latest = latestPlan(ctx, agentId);
-    if (latest?.frozenAt && author !== 'agent') {
+    if (latest?.frozenAt && author !== 'agent' && !listPlanSteps(ctx, agentId).length) {
       throw new RucherError('PLAN_FROZEN', `The plan is approved at version ${latest.n}`);
     }
     if (base !== (latest?.n ?? 0)) {

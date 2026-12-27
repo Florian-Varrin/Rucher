@@ -119,9 +119,9 @@ test('status, start and stop talk to a running server', async () => {
     socketPath: server.socketPath,
   });
   io.output.length = 0;
-  const stopped = server.stopped;
   expect(await serverStop(io, false)).toBe(0);
-  await stopped;
+  expect(runningServer(io.env)).toBeFalsy();
+  await server.stopped;
   running.length = 0;
   io.output.length = 0;
   expect(await serverStatus(io, false)).toBe(1);

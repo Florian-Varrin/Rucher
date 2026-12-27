@@ -30,7 +30,30 @@ export {
   type SpecSectionChange,
   type StaleSpecRead,
 } from './specs.ts';
-export { ApplyEngine, type ApplyEngineOptions, type RevertResult } from './apply-engine.ts';
+export {
+  ApplyEngine,
+  type ApplyEngineOptions,
+  type CommitInput,
+  type CommitResult,
+  type ResolveInput,
+  type ResolveResult,
+  type RevertResult,
+  type UnapplyResult,
+} from './apply-engine.ts';
+export { applyChoices } from './apply-choices.ts';
+export { REVIEW_TARGETS } from './domains.ts';
+export type { PreparedTarget } from './review-target.ts';
+export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
+export {
+  jobCommittedAnswer,
+  jobDoneAnswer,
+  JOB_DONE_UNSAID,
+  jobDoneNotice,
+  jobEndedAlready,
+  jobMissingText,
+  jobCommitFailed,
+  jobWorkChangedText,
+} from '@rucher/render';
 export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
@@ -73,13 +96,7 @@ export {
   reportSummaryData,
   runStepData,
 } from './agent-data.ts';
-export {
-  kindsListData,
-  presetsListData,
-  kindsShowData,
-  workflowsListData,
-  workflowsShowData,
-} from './catalog-data.ts';
+export { kindsListData, presetsListData, kindsShowData } from './catalog-data.ts';
 export {
   type LaunchHost,
   type LaunchSuggestInput,
@@ -87,7 +104,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
-export { chooseStepRun, type StepRun, type StepRunHost } from './step-run.ts';
+export { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -280,6 +297,9 @@ export {
   type AgentFence,
   type AgentLiveResources,
   type AgentRuntime,
+  type ActionNote,
+  type JobDoneRequest,
+  type PendingAnswer,
   type AgentStart,
   applyEffects,
   type PassOn,
@@ -289,7 +309,7 @@ export {
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
 export { type FixOutcome, launchFixes } from './actions/fixes.ts';
-export { type NextOutcome, type NextPick } from './actions/next.ts';
+export { type NextOutcome, type NextPick, type ServerGesture } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
@@ -301,15 +321,23 @@ export {
   receivedLines,
   discussionContexts,
   endedContext,
+  failedContext,
   injectedContext,
   launchedContext,
   modifiedContext,
   promotedContext,
   type MainContextDelivery,
   queueForMain,
+  resumedContext,
+  unresumedContext,
   planEditedContext,
+  applyContext,
+  type SessionVia,
   takeMainContext,
   triagedContexts,
+  waitingContext,
+  pausedContext,
+  sensorContext,
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {
@@ -345,6 +373,7 @@ export {
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
+export { waitingRows } from './status/waiting.ts';
 export {
   attachableOf,
   enrichAgent,
@@ -356,6 +385,7 @@ export {
   type EnrichedProposalView,
   type EnrichedSessionView,
   type EnrichedStatusView,
+  doneBlockers,
   sessionCan,
   sessionExtras,
   sessionHolder,
@@ -383,12 +413,15 @@ export {
   type DirectLine,
   putOffAgent,
   replyLineView,
+  settleApplyReply,
+  settleServerReply,
   type ReplyHost,
   type ReplyInput,
   type ReplyOutcome,
   type SessionText,
 } from './actions/reply.ts';
 export {
+  APPROVE_OPTION,
   type AskedPermission,
   nextOptionId,
   pendingItems,
@@ -411,6 +444,9 @@ export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
+export * from './detach.ts';
+export * from './resume-all.ts';
+export * from './room.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';
@@ -424,10 +460,18 @@ export {
 } from './config.ts';
 export {
   effectiveRun,
+  followedSensors,
   globalConfigPath,
+  sensorOverride,
+  sensorProblem,
+  type MachineSettings,
+  SENSOR_CEILING,
+  SUGGESTED_HEADROOM,
+  suggestedLimits,
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,
+  oldWorkflowsWarning,
   type KindRegistry,
   type LayerProblem,
   type PresetRegistry,
@@ -438,17 +482,14 @@ export {
   type ResolvedConfig,
   type Source,
   sourceLabel,
-  type WorkflowRegistry,
   SPEC_INDEX_FILE,
   SPEC_SKILL,
-  workflowSnapshot,
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
   checkDraft,
   customizeDefinition,
   deleteDefinition,
-  type DefinitionCategory,
   type DefinitionDraft,
   type DefinitionProblem,
   type DeletedDefinition,
@@ -458,6 +499,7 @@ export {
 } from './definition-files.ts';
 export {
   COPY_MARKER,
+  beforeCopy,
   copyRefusal,
   dataHome,
   type DataHome,
@@ -465,3 +507,71 @@ export {
   outsideCopy,
   refuseOutsideCopy,
 } from './data-home.ts';
+export * from './scheduler.ts';
+export {
+  jobLeader,
+  LEAD_CRASHED,
+  LEAD_STOPPED,
+  leadBriefText,
+  leadDealtWith,
+  type LeadWake,
+  leadWake,
+  leadStays,
+  leadState,
+  type LeadMove,
+  type LeadState,
+  machineLead,
+  moveLead,
+  passUpItems,
+  ledJob,
+  sessionLeaders,
+  startLeader,
+} from './orchestrator.ts';
+export * from './job-block.ts';
+export * from './job-events.ts';
+export {
+  answerHeld,
+  decideGesture,
+  expectedOf,
+  gateTool,
+  gestureSetting,
+  heldGestures,
+  OWNER_DEADLINE_MS,
+  passUpUndecided,
+  passUpLapsed,
+  runHeld,
+  userGesture,
+  withdrawOutdated,
+  type GestureDecision,
+  type GestureRequest,
+  type GestureSetting,
+  type HeldGesture,
+  type Maker,
+} from './gestures.ts';
+export { type ToolNoting, toolNoting } from './tool-noting.ts';
+export {
+  commitAsk,
+  commitDue,
+  commitMissing,
+  jobEndBlocks,
+  commitOf,
+  commitUnsaid,
+  dropJobPatches,
+  type JobEnd,
+  jobEnded,
+  jobDoneOffer,
+  jobDoneStamp,
+  readingAgentsOnce,
+  jobMissing,
+  type JobPoint,
+  noteJobReady,
+  requireSteps,
+  uncommittedApplies,
+} from './job-end.ts';
+export { noteRoundRead } from './verify-rounds.ts';
+export {
+  findOldWorkflows,
+  queueRemovedWorkflows,
+  takeOldWorkflowsWarning,
+} from './removed-workflows.ts';
+export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';

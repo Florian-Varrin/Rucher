@@ -1,0 +1,21 @@
+{
+  "method": "job.done",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "method": "job.done",
+    "params": {
+      "session": "cache",
+      "job": 3,
+      "summary": "Carts expire",
+      "commit": true
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "result": {
+      "summary": "Carts expire · skipped: s2"
+    }
+  }
+}

@@ -84,6 +84,18 @@ function toSnapshot(row: SnapshotRow): SpecSnapshot {
   };
 }
 
+function toRead(row: ReadRow): SpecReadRow {
+  return {
+    folder: row.folder,
+    indexFile: row.index_file,
+    entry: row.entry,
+    section: row.section,
+    revision: row.revision,
+    hash: row.hash,
+    readAt: row.read_at,
+  };
+}
+
 // The session's folders, then the agent's own.
 export function listSpecFolders(
   ctx: Ctx,
@@ -96,6 +108,14 @@ export function listSpecFolders(
        ORDER BY agent_id IS NOT NULL, id`,
     )
     .all(session, agentId) as unknown as FolderRow[];
+  return rows.map(toFolder);
+}
+
+/** Every folder of a session, its agents' own included. */
+export function listAttachedSpecFolders(ctx: Ctx, session: string): SpecFolderRow[] {
+  const rows = ctx.db
+    .prepare('SELECT * FROM spec_folders WHERE session = ? ORDER BY agent_id IS NOT NULL, id')
+    .all(session) as unknown as FolderRow[];
   return rows.map(toFolder);
 }
 
@@ -219,14 +239,30 @@ export function listSpecReads(ctx: Ctx, session: string, agentId: number | null)
   const rows = ctx.db
     .prepare('SELECT * FROM spec_reads WHERE session = ? AND agent_id IS ? ORDER BY id')
     .all(session, agentId) as unknown as ReadRow[];
+  return rows.map(toRead);
+}
+
+export interface FolderSpecReadRow extends SpecReadRow {
+  session: string;
+  agentId: number | null;
+}
+
+/** What every reader read of a folder. */
+export function listFolderSpecReads(
+  ctx: Ctx,
+  folder: string,
+  indexFile: string,
+): FolderSpecReadRow[] {
+  const rows = ctx.db
+    .prepare('SELECT * FROM spec_reads WHERE folder = ? AND index_file = ? ORDER BY id')
+    .all(folder, indexFile) as unknown as (ReadRow & {
+    session: string;
+    agent_id: number | null;
+  })[];
   return rows.map((row) => ({
-    folder: row.folder,
-    indexFile: row.index_file,
-    entry: row.entry,
-    section: row.section,
-    revision: row.revision,
-    hash: row.hash,
-    readAt: row.read_at,
+    ...toRead(row),
+    session: row.session,
+    agentId: row.agent_id === null ? null : Number(row.agent_id),
   }));
 }
 

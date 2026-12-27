@@ -49,10 +49,27 @@ export const ApplyEntrySchema = z.object({
   session,
   agent,
   state: ApplyStateSchema,
-  repos: z.array(z.object({ repo: z.string().min(1), files: z.array(z.string()) })),
+  repos: z.array(
+    z.object({
+      repo: z.string().min(1),
+      files: z.array(z.string()),
+      // Applied without them: a conflict no marker shows, where the agent's version was left out.
+      unwritten: z.array(z.string()).optional(),
+    }),
+  ),
+  // Queued behind this agent's apply.
+  waitsFor: z.string().optional(),
   flags: z.array(ApplyFlagSchema).min(1).optional(),
   // One per repo and cause.
   blocked: z.array(ApplyBlockSchema).min(1).optional(),
+  // What `apply.resolve` takes now, the default first; given by `apply.status` and `apply.changed`.
+  choices: z.array(ApplyChoiceSchema).min(1).optional(),
+  // On the stack: whether its session's `apply.commit` of everything takes it. Given as `choices` is.
+  commitsAll: z.boolean().optional(),
+  // On the stack: what the commit holding it waits for. Given as `choices` is.
+  note: z.string().optional(),
+  // On the stack: the server cannot commit it, so it takes `apply.commit` with `byHand`.
+  byHand: z.boolean().optional(),
 });
 export type ApplyEntry = z.infer<typeof ApplyEntrySchema>;
 
@@ -88,7 +105,7 @@ export const ApplyEnqueueResultSchema = z.object({ entries: z.array(ApplyEntrySc
 export const ApplyStatusParamsSchema = z.object({ session });
 export const ApplyStatusResultSchema = z.object({ repos: z.array(ApplyRepoSchema) });
 
-// Without `id`, the agent's latest entry of the stack.
+// Without `id`, every entry the agent has on the stack; the answer is the latest.
 export const ApplyUnapplyParamsSchema = z.object({ session, agent, id: id.optional() });
 export const ApplyUnapplyResultSchema = z.object({ entry: ApplyEntrySchema });
 
@@ -96,9 +113,17 @@ export const ApplyUnapplyResultSchema = z.object({ entry: ApplyEntrySchema });
 export const ApplyCommitParamsSchema = z.object({
   session,
   agents: z.array(agent).min(1).optional(),
+  // Instead of `agents`: the entries of this entry's agent, which a name used again cannot tell.
+  id: id.optional(),
   message: z.string().min(1).optional(),
+  // The user committed them already: they only leave the stack.
+  byHand: z.boolean().optional(),
 });
-export const ApplyCommitResultSchema = z.object({ entries: z.array(ApplyEntrySchema) });
+// `kept`: what of the agents was not closed or taken back, and why.
+export const ApplyCommitResultSchema = z.object({
+  entries: z.array(ApplyEntrySchema),
+  kept: z.array(z.string()).optional(),
+});
 
 // `feedback` goes to the agent with send-back. Without `id`, the agent's waiting entry; `id` reaches
 // the entry of a closed agent whose name is used again.

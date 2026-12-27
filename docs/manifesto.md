@@ -25,7 +25,7 @@ Agents work at the same time; the human handles their results one by one, when t
 
 ## What Rucher is
 
-Rucher is not an application. It is a **series of components and workflows** for agentic development and sub-agent management, each useful on its own, assembled progressively.
+Rucher is not an application. It is a **series of components** for agentic development and sub-agent management, each useful on its own, assembled progressively.
 
 We do not write a big TUI in one go. We add a brick when the lack is felt, use it daily, and the next one builds on it.
 
@@ -44,22 +44,22 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 
 ## Components
 
-| Component                | Role                                                                                                                      | Form                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| **Multi-agent workflow** | The rules of the game: two-phase forks, parallel work and sequential review, reports in files, applying a fork, worktrees | [docs](workflow.md) + the plugin's `rucher` skill         |
-| **Workspaces**           | One workspace per set of related repos (a product's api, web and infra): repo map, shared instructions, directory access  | definition in `~/.config/rucher` + rendered run directory |
-| **Carnet**               | The shared state: agent statuses, the Main line, sessions, journal                                                        | library + SQLite database + MCP server for the agents     |
-| **CLI `rucher`**         | The human entry point: `status`, `log`, `sessions`, `resume`, and later the TUI                                           | CLI built on Carnet                                       |
-| **Sessions**             | A small set of named, resumable sessions; the others temporary                                                            | registry in Carnet + `SessionStart` hook                  |
-| **Journal**              | What was done, decided, committed; enough to rebuild a session                                                            | events table + markdown export                            |
-| **Core**                 | The engine: SDK wrapper, agents, forks, permissions, normalized events; reads and writes Carnet                           | TypeScript library, later                                 |
-| **TUI**                  | One window: chat, `@agent` routing, agent list, permission queue                                                          | Ink on top of Core, later                                 |
-| **GUI**                  | The same sessions, chat and jobs in graphical form, as a client of the server                                             | Vue over the protocol                                     |
-| **Harnesses**            | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
+| Component             | Role                                                                                                                      | Form                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| **Multi-agent rules** | The rules of the game: two-phase forks, parallel work and sequential review, reports in files, applying a fork, worktrees | [docs](workflow.md) + the plugin's `rucher` skill         |
+| **Workspaces**        | One workspace per set of related repos (a product's api, web and infra): repo map, shared instructions, directory access  | definition in `~/.config/rucher` + rendered run directory |
+| **Carnet**            | The shared state: agent statuses, the Main line, sessions, journal                                                        | library + SQLite database + MCP server for the agents     |
+| **CLI `rucher`**      | The human entry point: `status`, `log`, `sessions`, `resume`, and later the TUI                                           | CLI built on Carnet                                       |
+| **Sessions**          | A small set of named, resumable sessions; the others temporary                                                            | registry in Carnet + `SessionStart` hook                  |
+| **Journal**           | What was done, decided, committed; enough to rebuild a session                                                            | events table + markdown export                            |
+| **Core**              | The engine: SDK wrapper, agents, forks, permissions, normalized events; reads and writes Carnet                           | TypeScript library, later                                 |
+| **TUI**               | One window: chat, `@agent` routing, agent list, permission queue                                                          | Ink on top of Core, later                                 |
+| **GUI**               | The same sessions, chat and jobs in graphical form, as a client of the server                                             | Vue over the protocol                                     |
+| **Harnesses**         | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
 
 _Carnet_ is French for notebook.
 
-## Workflows
+## How agents work
 
 **One fork, one task, one report.** Each sub-agent starts from the main agent's context, works alone, writes its report and its questions to a file, updates its status, then waits.
 
@@ -78,11 +78,11 @@ _Carnet_ is French for notebook.
 
 ## Progression
 
-1. **Workflow** — the rules of the game, [documented](workflow.md). _Done._
+1. **Rules** — the rules of the game, [documented](workflow.md). _Done._
 2. **Workspaces** — one workspace per set of repos, managed by `rucher` and usable from anywhere. _Done._
 3. **Carnet + CLI** — state leaves markdown and moves into a database, written by the agents through MCP; the `rucher` CLI replaces the status files. _Done._
 4. **Sessions** — registry, resume by name, temporary sessions. _Done._
-5. **`rucher` skill + plugin** — the workflow packaged, installable in one command. _Done._
+5. **`rucher` skill + plugin** — the rules packaged, installable in one command. _Done._
 6. **Core + TUI** — the engine, then the terminal interface launched by `rucher`, once the previous bricks have shown what is really missing. _Next._
 7. **Multiple harnesses** — when the need for other models is real. _Prepared: Claude Code is one harness behind the harness interface._
 8. **GUI** — a graphical client of the Rucher server, on the same Core, with a desktop shell for local builds.
@@ -91,4 +91,4 @@ Each step stops where it is useful. The next one starts only if the lack is felt
 
 ---
 
-Documentation: [index](README.md) · [CLI](reference/cli.md) · [workflow](workflow.md) · [sessions](sessions.md)
+Documentation: [index](README.md) · [CLI](reference/cli.md) · [rules](workflow.md) · [sessions](sessions.md)

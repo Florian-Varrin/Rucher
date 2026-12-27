@@ -4,13 +4,14 @@ The main agent of a session hands work to agents: forks that see the conversatio
 
 ## The built-in kinds
 
-| Kind        | Tag    | Role                                                    | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
-| ----------- | ------ | ------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
-| `research`  | `[rs]` | answers one question from the code, the docs or the web | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
-| `plan`      | `[pl]` | plans a task and asks its open questions                | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
-| `implement` | `[im]` | implements a task in its own worktree                   | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
-| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
-| `free`      | `[fr]` | does its task and declares what it hands in             | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
+| Kind        | Tag    | Role                                                     | Writes code                  | Runs as                     | Waits on you as            | Next action                                                                    |
+| ----------- | ------ | -------------------------------------------------------- | ---------------------------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
+| `research`  | `[rs]` | answers one question from the code, the docs or the web  | no                           | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
+| `plan`      | `[pl]` | plans a task and asks its open questions                 | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
+| `implement` | `[im]` | implements a task in its own worktree                    | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
+| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo      | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
+| `verify`    | `[vf]` | runs the full tests and the application, fixes the small | in its own worktree          | cold                        | 👀, 📥, or closes itself   | triage what it hands back, then apply its fixes                                |
+| `free`      | `[fr]` | does its task and declares what it hands in              | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
@@ -30,6 +31,7 @@ produces: [findings] # a fixed list, { declared: [report, plan] } or { declared:
 supervisor: [triage] # gestures awaited, in order: read, question, plan, apply, triage
 then: [resume source, inject, none] # next steps, the first is the default
 deliver: { level: apply, target: main } # isolated kinds: how far the code goes
+level: 3 # 1 to 4: the load of its agents, else 1 read-only and 2 isolated
 ---
 
 You review the worktree for security: injections, secrets, authorization…
@@ -48,7 +50,7 @@ Kinds load in layers, each replacing a same name below it: the built-in ones, yo
 - a kind never extends one whose deliverable is `{ declared: all }`;
 - a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's, and a kind with `mode: cold` needs such a built-in.
 
-When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives is its definition's body, else the nearest one up its `extends` chain.
+When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only; your own kind named `verify` is such a kind, unless it says `extends: verify`. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives is its definition's body, else the nearest one up its `extends` chain.
 
 ## How an agent ends
 
@@ -58,7 +60,7 @@ Any agent may end without its deliverable when its environment keeps it from wor
 
 Each deliverable waits for one **gesture** from you, in this order when there are several: questions → `question`, plan → `plan`, report → `read`, findings → `triage`, changes → `apply`. A kind may list them in `supervisor`; with a declared deliverable they follow what the agent declared. The status follows: ❓ answer while questions are open, then 📥 apply for changes, 👀 review otherwise; "Waiting on you" shows the gesture as validate, inject, triage or apply. At each `agent_done`, a worktree with no uncommitted change, no untracked file and no commit since its base drops the `apply` gesture: any other gesture the agent has still comes, and when none is left it waits 👀 review, shown as `close`, with Close the recommended step. A `deliver: isolated` agent is not checked.
 
-After the gesture comes one of the kind's **`then`** steps, alternatives in order. A step that does not apply is left out: `apply` without a worktree, with nothing changed in it or once applied, `resume source` once the target is applied or closed, `waves` without a plan of two steps or more, `promote` or `spawn` of a kind that no longer exists, and any step the session's interface cannot run (Claude Code never runs `waves`). The first step left is the default, unless the agent recommends another at `agent_done` with `recommended_then` (`{ then, reason }`): it is shown as Recommended, with its reason in the summary, and ignored with one line in the `agent_done` result when it does not apply. A kind with a declared deliverable and no `then` gets the steps that fit it: inject for a report or findings, apply for a worktree, a promotion to each kind whose deliverable goes further and that takes no target, a spawn of each kind that works on a target when it hands in a worktree. Nothing declared leaves only `none`.
+After the gesture comes one of the kind's **`then`** steps, alternatives in order. A step that does not apply is left out: `inject` when the report has no "For the main" section or plan to give (so never on a review), `apply` without a worktree, with nothing changed in it or once applied, `resume source` once the target is applied or closed, `waves` without a plan of two steps or more, `promote` or `spawn` of a kind that no longer exists, and any step the session's interface cannot run (Claude Code never runs `waves`). The first step left is the default, unless the agent recommends another at `agent_done` with `recommended_then` (`{ then, reason }`): it is shown as Recommended, with its reason in the summary, and ignored with one line in the `agent_done` result when it does not apply. When the step left out is the `inject` that would have led and the agent recommended no other, Close leads; it also leads for a review with no finding, unless its Verdict says "Needs rework". A kind with a declared deliverable and no `then` gets the steps that fit it: inject for a report or findings, apply for a worktree, a promotion to each kind whose deliverable goes further and that takes no target, a spawn of each kind that works on a target when it hands in a worktree. Nothing declared leaves only `none`.
 
 - `inject` feeds the deliverable to the main, as is or summarized. It never closes the agent: Close is its own step. A server client's `agent.next` `inject` and `summarize` inject and close in one call.
 - `promote <kind>` continues the same agent as another kind, and takes a target when that kind requires one, the same as a start, never the agent itself; a kind that takes none drops the previous target; `spawn <kind>` starts a new one on it (the target, when that kind needs one), and the spawning agent keeps waiting for its own gesture: an implement agent can be reviewed before it is applied.
@@ -66,6 +68,12 @@ After the gesture comes one of the kind's **`then`** steps, alternatives in orde
 - A review's `then` steps are the routes of its findings: `resume source` is send back, `inject` is in main, `spawn <kind>` a new agent, `promote <kind>` the reviewer itself, which keeps the finding and fixes it once promoted (a review promoted to implement works in the worktree of the agent it reviewed, which is dropped; in an interactive session, a cold review is replaced by a new implement agent). Each finding gets the reviewer's route while it still applies, else the first that applies.
 
 Every agent also offers **Modify** (send it changes, as the question's free text), **Close** and **Later**; `none` shows as Close. A question holds four options: the recommended step, Close, Later, then **More options (e)** when others remain. Later also works per item: a finding deferred, or a question answered `later`, stays open for the next time.
+
+### Verify
+
+A `verify` agent checks by running what a review only reads. It is cold, at level 3, in a worktree that starts from what the checkout holds, applied and uncommitted work included, so the configured `deliver` does not move it (`deliver` at launch still does). Started by hand in a terminal session, Carnet gives the commit to create that worktree from. It runs the build, the checks and the full test suite, opens the application when that helps, fixes what it judges small and says why, and hands in a report, findings for what is big, and its fixes as changes.
+
+Findings are triaged first, then the changes applied: triaging does not close an agent whose changes still wait, and a deferred finding holds them until decided. With no finding, its changes go straight to 📥 apply. With neither findings nor changes it closes by itself, its report kept. As a step of a job, it also holds what comes after it and sends big findings back to their implement ([Verify steps](server.md#verify-steps)).
 
 `free` is the general case: read-only by default, in a worktree when started with one, its deliverable declared at the end and its next steps from it. No kind extends it.
 
@@ -95,7 +103,7 @@ Each step is one of your gestures, carried out by the main: `deliver` says how f
 You launch agents; the main agent never does on its own. In Claude Code, one command launches every kind, custom ones included:
 
 ```text
-/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]
+/rucher:start <kind> <task> [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]
 ```
 
 | Option             | Effect                                                                                                                                     |
@@ -105,12 +113,11 @@ You launch agents; the main agent never does on its own. In Claude Code, one com
 | `--effort`         | how hard the model thinks, over the [configuration](config.md#effort)                                                                      |
 | `--sandbox <name>` | a throwaway folder a read-only agent may build and run things in, removed when it closes                                                   |
 | `--worktree`       | a git worktree for a kind whose `access` allows one besides read-only (`free`); implement gets one by default, when you allow worktrees    |
-| `--from <kind>`    | a [workflow](workflows.md) started at that step instead of its first                                                                       |
 | `--deliver <how>`  | how far an isolated agent's code goes: `isolated`, `apply`, `commit`, `commit own` or `pr own` ([deliver](#how-far-the-code-goes-deliver)) |
 
 A kind that works on a target takes it first: `/rucher:start review <agent | main[:<range>]>`, on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range. Asking in words ("start a research on …") works the same way.
 
-The skill registers the agent with `agent_start`, always with its kind or a [workflow](workflows.md), which starts its first step (Carnet refuses a start without one, an unknown name, a worktree on a read-only kind, and no worktree for a kind whose `access` starts with `isolated`, unless `isolated: false` keeps it in the main repo), and Carnet returns the exact launch in a `Launch:` line: a fork, or the cold agent of the kind's built-in root, the end of its `extends` chain (`rucher:review` for a `security-review`). No agent definition is generated per custom kind. The contract never goes through the prompt: a fork gets it from its start hook and `agent_brief`; a cold agent has its root's contract in its definition, and a kind with a contract of its own gets that one from `agent_brief`, which says it replaces the definition's.
+The skill takes a kind and nothing else, and registers the agent with `agent_start` (Carnet refuses a start without a kind, an unknown one, naming the known ones, a worktree on a read-only kind, and no worktree for a kind whose `access` starts with `isolated`, unless `isolated: false` keeps it in the main repo), and Carnet returns the exact launch in a `Launch:` line: a fork, or the cold agent of the kind's built-in root, the end of its `extends` chain (`rucher:review` for a `security-review`). No agent definition is generated per custom kind. The contract never goes through the prompt: a fork gets it from its start hook and `agent_brief`; a cold agent has its root's contract in its definition, and a kind with a contract of its own gets that one from `agent_brief`, which says it replaces the definition's.
 
 A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: it starts from a mission the main writes and what the main attaches by reference, which it reads with `agent_brief` ([briefs and references](references.md)), so its view isn't shaped by the author's reasoning. That's why a review is cold by default. A fork also costs more: it starts at the size of the main conversation and reads it again on every turn, where a cold agent starts small. `rucher log` shows each agent's token use when it finishes, so the two can be compared. A cold plan or implement agent suits a task that is written down (a validated plan, findings, a spec); in a server session its promotion keeps it and its conversation, in an interactive one a new agent takes over, briefed with its report (see [Promoting an agent](workflow.md#promoting-an-agent)).
 
@@ -131,13 +138,102 @@ or in words: "auth report", "inject auth", "validate cache", "ask me the questio
 
 To talk a finding or a question over instead, pick "Chat about this" in the question dialog, or say so in your own words: the main agent marks it under discussion (💬), gives its view, and stops asking until you settle it, over as many messages as you need. Carnet keeps the item open, and each of your messages reminds the main agent of it, so once you settle it the triage or the questions resume where they stopped.
 
+## Chaining agents
+
+A kind's `then` says what can follow its agent. Each follow-up is a gesture of yours: read, validate, triage or apply.
+
+In a session run in a terminal, the main agent chains the steps in plain language, from the discussion or the plan: "plan it, implement it, then have it reviewed until it is clean". The usual path:
+
+1. A plan agent: answer its questions, validate, and it is promoted to implement.
+2. The implement agent finishes: spawn a review of it before applying.
+3. Triage the review: the findings sent back resume the implement agent, which fixes them.
+4. Have it reviewed again, by a new reviewer. After the number of rounds you gave (3 unless said), route the findings still open to **Promote to implement**: the reviewer fixes them in the implementer's worktree.
+5. Apply.
+
+A research is worth launching on its own before the plan when it brings something: once injected, a forked plan gets its report with the discussion.
+
+In the app, a [preset](presets.md) saves how to start such a path, and a plan's [steps](server.md#job-steps) fix it before you approve them.
+
+### Steps fixed at launch
+
+A launch can fix the steps after its kind: `agent_start` (a server main's `agent_create` and `launch_propose`), and `agent.create` or `launch.suggest` for a client, take `then`, each step `{kind, via, loop?, mode?, run?}`.
+
+- `via`: `promote` (the same agent) or `spawn` (a new one).
+- `loop`: `{ rounds?, exhausted? }`, a step that sends its work back to the one before (see [Loops](#loops)).
+- `run`: the step's harness, model and effort, the launch level of the [configuration](config.md#resolution).
+- `mode`: `fork` or `cold`. A step's fork is always a fork of the main, never of the agent before. On a `promote` step, `cold` starts a new cold agent in the old one's place.
+
+The chain is checked at launch: every kind exists; `via: promote` needs `promote <kind>` in the `then` of the kind before, with no other harness or model and no `mode: fork`; `loop` goes on a `spawn` step, whose kind has `resume source` in its `then`, and `exhausted` among them too, other than `resume source`. It is written as the steps of the agent's job, named after its first kinds (`implement-review`, then `-plus<n>` past two) and shown by its job (`Job 3: step 1/2`).
+
+- Once you have made a step's gesture, `/rucher:next` leads with the chain's next step, marked Recommended. The kind's other `then` steps wait behind **More options (e)**, and a promotion among them takes the agent out of the chain.
+- A spawned step is taken by the launch of its kind in that job (`agent_start` with `job` and `kind`): Carnet sets the target and attaches the deliverable of the step before. A step after a loop waits while a round of it is out: naming the job is refused, and a launch that only follows one of its agents, or carries findings, takes no step.
+- A review of `main` takes a step only once the agent before is closed, or when that agent wrote nothing and the step has no loop.
+- A step whose agent is dropped before handing in, or with work never applied, is `skipped`, with the steps that need it, and so is every step left when the session is archived. A job with a step left stays open.
+
+### Loops
+
+A loop, on a chain or on a plan's steps, goes back and forth between two agents: the implementer keeps its context, the reviewer knows what it asked. Any pair of steps can loop; the step that loops (the looper) takes the agent before it as its target.
+
+- **A round** is one send-back from the looper to its target. A review sends findings back, decided `sent`. Any other kind sends its deliverable (its "For the main", its plan, its answers, and the report's path) with `agent_step sent_back` (a server client's `agent.next` with a `send-back` option), plus what the supervisor adds as `note`; the target is moved back to work with that message. The looper stays open, waiting on its target, and the round is counted (`rounds`, default `autonomy.budget.reviewRounds`). For a kind with no findings, the next step leads the options, unless the agent recommends `resume source` at `agent_done`. Once `rounds` are spent, send back no longer shows.
+- **Both agents are held** while the loop runs. While the target reworks, promoting the looper, launching an agent on it and applying it are refused; a message to it goes through. The target is held from the looper's start to the end of the loop: only its own work in progress, Back to the looper, Close, Later and Modify are offered, and apply, promotion and new agents targeting it are refused with `TARGET_HELD`. The hold ends when the loop ends, when the looper closes, or when all the looper's findings are deferred.
+- **Once the target has finished,** its next step is **Back to the looper**, resumed to check what changed. If the target is closed instead (committed or dropped), the looper stops waiting and offers **Back** itself.
+- **Findings already sent** are not offered again as the recommended step, on a review in a loop or not: **Check again** resumes it on the rework, once the target has handed in (while the target works, **Later, after** it comes first). **Close** comes first once the reviewer handed in after the target did, or when no finding was sent.
+- **With `exhausted: promote implement`,** once `rounds` are spent, the findings still open come to triage with **Promote to implement** first: the reviewer keeps the ones to fix, then `agent_promote` continues it, or a new agent in an interactive session when it ran cold, in the implementer's worktree. The implementer is dropped. A loop that ends clean never takes `exhausted`.
+- **The loop ends** when a triage sends nothing back, or when you pick the next step instead of sending a round back. The next step's brief then gets the findings still open.
+
+### Former workflows
+
+Workflows are gone since 0.8.0. Their files (`workflows/*.md` in your config or a workspace's definition) and the `workflows` config key are no longer read: they are left as they are, and `rucher config check` lists them.
+
+| You used                        | Use now                                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------------------------- |
+| `/rucher:start <workflow>`      | `/rucher:start <kind>` with its first kind, and chain the rest; in the app, a preset      |
+| `--from <kind>`                 | start that kind                                                                           |
+| the `feature` workflow          | the [`feature` preset](presets.md#built-in)                                               |
+| `bugfix`, `plan-implement`      | a plan, then chain from it                                                                |
+| a workflow file of your own     | a preset, its steps said in its text                                                      |
+| `then`, `loop`, `run` of a step | a plan's [steps](server.md#job-steps), or [steps fixed at launch](#steps-fixed-at-launch) |
+| `rucher workflows`              | `rucher presets`                                                                          |
+
+A workflow file such as this one:
+
+```markdown
+---
+name: feature-mix
+steps:
+  - kind: plan
+  - kind: implement
+    via: spawn
+    run: claude-code/sonnet
+  - kind: review
+    via: spawn
+    loop: { back: resume source, rounds: 3, exhausted: promote implement }
+---
+```
+
+becomes `~/.config/rucher/presets/feature-mix.md`, launched in the app with `/feature-mix <mission>`:
+
+```markdown
+---
+name: feature-mix
+kind: plan
+---
+
+How to work from the plan on:
+
+- implement: a new agent, Claude Code, sonnet;
+- review: in a loop with the implement, 3 rounds at most; when findings are still open after 3 rounds sent back, the reviewer is promoted to implement and finishes the fixes.
+```
+
 ## Plan versions
 
 A plan is the report's `Understanding` and `Plan` sections, kept in Carnet as numbered versions. An agent that hands in a plan saves one, unless the plan did not change since its own last one, so an edit made on it is never covered by the same text.
 
 In a session the server runs, the supervisor (`plan.save`) and the session (`plan_save`) save their own versions, each naming the version it was edited from: a newer one answers `PLAN_CHANGED` and nothing is written. An agent takes no edit while a turn of it runs or a message is on its way to it (`INVALID_STATUS`), whatever its status. When the agent goes on (modify, resume, promotion, findings or a loop's work sent back, a message), the changes since its own last version go ahead of that message, until it has read them. A `/` command and a thread message go without them; if the agent then hands in a changed plan, `agent_done` hands nothing in, answers with the changes and asks it to call again with them. The same plan is refused again; a changed one is accepted, so an agent that already took the changes in, or leaves one out, says so in the plan.
 
-Starting work on a plan approves it: a promotion to, or a launch of, an agent with a worktree that is given the plan or targets its author. An agent that only reads it (a research, a review, a free agent without a worktree) approves nothing. The approved version takes no edit (`PLAN_FROZEN`); a redo by its agent is a new version, open to edits until approved in turn. A cold agent's brief holds the approved version with the answers to the plan's questions, not the report file; a review of a plan still being written holds the latest one.
+In a server session a plan with a [`steps` block](server.md#job-steps) is approved by its own gesture, **Approve the N steps**, which writes them to the job and starts nothing. A plan of several steps that has no block, or a faulty one, is [split](server.md#job-steps) by its agent first; giving the whole plan to one agent is never the recommended choice. Starting work on a plan also approves it, without writing any step: a promotion to, or a launch of, an agent with a worktree that is given the plan or targets its author. An agent that only reads it (a research, a review, a free agent without a worktree) approves nothing. A plan whose [`steps` block](server.md#job-steps) has an error is not approved: that launch or promotion is refused with each error, its line and what to write. `agent_done` and `plan_save` give the same list, and keep the plan; `agent_done` counts the lines in the report handed in, unless the saved plan is no longer the report's. The approved version takes no edit (`PLAN_FROZEN`), except when its steps are in the job, where a new version [amends them](server.md#job-steps); a redo by its agent is a new version, open to edits until approved in turn. A plan agent promoted to write code, or the new agent that takes over from it, gets the plan as its work: its own mission, with the limits of a plan, is left out. A cold agent's brief holds the approved version with the answers to the plan's questions, not the report file; a review of a plan still being written holds the latest one.
+
+Before a plan is approved, the harness, model and effort of a step can also be changed from its graph, which writes them into the text as a new version ([server](server.md#job-steps)). Once approved, the same graph follows the job, step by step ([server](server.md#job-steps)).
 
 The latest version is the plan `agent_inject`, the report summary and the waiting item read. `plan.show` takes a `version` to read an older one, such as an edit a later hand-in dropped.
 

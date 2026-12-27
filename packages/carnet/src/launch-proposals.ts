@@ -4,6 +4,7 @@ import {
   type LaunchRequest,
   LaunchRequestSchema,
   RucherError,
+  WORKFLOWS_REMOVED,
 } from '@rucher/protocol';
 import { fromJsonColumn } from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
@@ -39,6 +40,13 @@ interface LaunchProposalRow {
   updated_at: string;
 }
 
+// A step of a workflow run was saved with no kind of its own.
+function lostRun(fields: LaunchProposalFields | null, stored: string | null): string | null {
+  if (!fields || fields.kind || fields.preset) return null;
+  if ((JSON.parse(stored!) as { workflowRun?: unknown }).workflowRun === undefined) return null;
+  return `This proposal was a step of a workflow run. ${WORKFLOWS_REMOVED}. Dismiss it, or pick a kind`;
+}
+
 function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
   const request = fromJsonColumn(LaunchRequestSchema, row.request);
   if (!request) return undefined;
@@ -51,7 +59,7 @@ function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
     status: row.status,
     request,
     fields,
-    problem: row.problem,
+    problem: lostRun(fields, row.fields) ?? row.problem,
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     laterAt: row.later_at,
     createdAt: row.created_at,

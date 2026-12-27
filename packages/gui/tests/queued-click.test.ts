@@ -81,47 +81,72 @@ async function busy(actions?: Registry<CommandHost>) {
   });
   await nextTick();
 
-  const button = () => host.querySelector<HTMLButtonElement>('[data-testid="queued-steer"]')!;
+  const rows = () => [...host.querySelectorAll('[data-testid="queued-message"]')];
+  const button = (moment: 'turn' | 'call' | 'now', row = 0) =>
+    rows()[row]!.querySelector<HTMLButtonElement>(`[data-testid="queued-${moment}"]`)!;
+  const pressed = (row = 0) =>
+    [...rows()[row]!.querySelectorAll('[aria-pressed="true"]')].map((node) =>
+      node.textContent?.trim(),
+    );
   const field = () => host.querySelector<HTMLElement>('[data-testid="composer"]')!;
   const waiting = () => thread.queued.map((item) => [item.text, item.state]);
-  const click = async (detail = 1) => {
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+  const click = async (moment: 'turn' | 'call' | 'now' = 'call', detail = 1, row = 0) => {
+    button(moment, row).dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
     await nextTick();
   };
-  return { chat, thread, host, button, field, waiting, click };
+  return { chat, thread, host, button, pressed, field, waiting, click };
 }
 
-test('a click sends the queued message, a second one on it interrupts the turn', async () => {
-  const { thread, button, field, waiting, click } = await busy();
-  expect(button().getAttribute('aria-label')).toBe('Send now (Ctrl+Enter)');
-  button().focus();
-  await click();
-  expect(document.activeElement).toBe(field());
+test('each queued message shows the three moments, the chosen one pressed', async () => {
+  const { thread, host, button, pressed, waiting, click } = await busy();
+  expect(host.querySelectorAll('[role="group"]')).toHaveLength(2);
+  expect(button('turn').parentElement?.getAttribute('aria-label')).toBe('When to send: first');
+  expect([pressed(0), pressed(1)]).toEqual([['After turn'], ['After turn']]);
+  await click('call');
   await until(() => thread.queued[0]?.state === 'forced');
+  await nextTick();
+  expect(pressed(0)).toEqual(['After this call']);
+  expect(host.querySelector('[data-testid="queued-moved"]')?.textContent).toBe(
+    'After this call: first',
+  );
+  await click('turn');
+  await until(() => thread.queued[0]?.state === 'queued');
   expect(waiting()).toEqual([
-    ['first', 'forced'],
+    ['first', 'queued'],
     ['second', 'queued'],
   ]);
-  await nextTick();
-  expect(button().getAttribute('aria-label')).toBe('Interrupt the turn (Ctrl+Enter)');
+});
 
-  await click();
-  await until(() => thread.items.some((item) => item.kind === 'message' && item.text === 'first'));
+test('now sends that message at once, the other stays', async () => {
+  const { thread, field, waiting, click } = await busy();
+  await click('now', 1, 1);
+  expect(document.activeElement).toBe(field());
+  await until(() => thread.items.some((item) => item.kind === 'message' && item.text === 'second'));
+  expect(waiting()).toEqual([['first', 'queued']]);
   expect(thread.items).not.toContainEqual(
     expect.objectContaining({ text: 'Mocked reply to: add a test' }),
   );
 });
 
 test('the second click of a double click does nothing', async () => {
-  const { thread, waiting, click } = await busy();
-  await click(1);
-  await click(2);
-  await until(() => thread.queued[0]?.state === 'forced');
+  const { waiting, click } = await busy();
+  await click('now', 2);
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(waiting()).toEqual([
-    ['first', 'forced'],
+    ['first', 'queued'],
     ['second', 'queued'],
   ]);
+});
+
+test('Ctrl+Enter from the field moves the first message to its next moment', async () => {
+  const { thread, field, pressed } = await busy();
+  const steer = () => field().closest('form')!.dispatchEvent(new CustomEvent('steer'));
+  steer();
+  await until(() => thread.queued[0]?.state === 'forced');
+  await nextTick();
+  expect(pressed(0)).toEqual(['After this call']);
+  steer();
+  await until(() => thread.items.some((item) => item.kind === 'message' && item.text === 'first'));
 });
 
 test('a click leaves the text being written in the field, unsent', async () => {
@@ -157,7 +182,7 @@ test('a click while another message is rewritten leaves the edit open and unsave
   expect(host.querySelector('[data-testid="editing"]')).not.toBeNull();
 });
 
-test('the message being rewritten has no button until the edit is left', async () => {
+test('the message being rewritten has no buttons until the edit is left', async () => {
   const { button, field } = await busy();
   const press = async (key: string) => {
     field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -167,9 +192,9 @@ test('the message being rewritten has no button until the edit is left', async (
   await press('ArrowUp');
   await press('Enter');
   expect(field().textContent).toBe('first');
-  expect(button()).toBeNull();
+  expect(button('call')).toBeNull();
   await press('Escape');
-  expect(button()).not.toBeNull();
+  expect(button('call')).not.toBeNull();
 });
 
 test('rewriting a queued message into a harness line waits for the list without losing text', async () => {
@@ -201,4 +226,19 @@ test('rewriting a queued message into a harness line waits for the list without 
   await until(() => thread.queued[1]?.text === '/agent:other now and more');
   expect(edit).toHaveBeenCalledTimes(1);
   expect(waiting()[0]).toEqual(['first', 'queued']);
+});
+
+test('a message moved between the moments still shows when it was sent', async () => {
+  const { thread, click } = await busy();
+  const sent = thread.queued[0]!.at;
+  expect(sent).toBeDefined();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await click('call');
+  await until(() => thread.queued[0]?.state === 'forced');
+  await click('turn');
+  await until(() => thread.queued[0]?.state === 'queued');
+  await click('now');
+  const read = () => thread.items.find((item) => item.kind === 'message' && item.text === 'first');
+  await until(() => read() !== undefined);
+  expect(read()).toMatchObject({ sentAt: sent });
 });

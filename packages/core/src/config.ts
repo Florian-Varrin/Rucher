@@ -6,14 +6,12 @@ import {
   loadKinds,
   loadPresets,
   loadProfiles,
-  loadWorkflows,
   type PresetRegistry,
   profileLookup,
   resolveConfig,
   type ResolvedConfig,
   type Source,
   usableWorkspaceConfig,
-  type WorkflowRegistry,
   type WorkspaceConfigOwner,
 } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
@@ -56,7 +54,6 @@ export function resolvedConfig(
 
 export interface Definitions {
   kinds(): KindRegistry;
-  workflows(): WorkflowRegistry;
   profiles(): Layered<Source>;
   presets(): PresetRegistry;
 }
@@ -67,13 +64,11 @@ export function definitions(
 ): Definitions {
   const folder = rucherPaths(env).config;
   let kinds: KindRegistry | undefined;
-  let workflows: WorkflowRegistry | undefined;
   let profiles: Layered<Source> | undefined;
   let presets: PresetRegistry | undefined;
   const kindRegistry = () => (kinds ??= loadKinds(folder, workspace));
   return {
     kinds: kindRegistry,
-    workflows: () => (workflows ??= loadWorkflows(kindRegistry(), folder, workspace)),
     profiles: () => (profiles ??= loadProfiles(folder, workspace)),
     presets: () =>
       (presets ??= loadPresets(

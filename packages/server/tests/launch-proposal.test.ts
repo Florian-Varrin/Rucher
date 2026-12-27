@@ -7,6 +7,7 @@ import { type MethodName, ProtocolError } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -44,6 +45,7 @@ async function boot(harness = fakeHarness(), again?: string) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 60_000,
     idleMinutes: 0,
+    decider: roomy,
   });
   let stopped: Promise<void> | undefined;
   const stop = () => (stopped ??= server.stop());
@@ -63,25 +65,17 @@ function fixture(method: MethodName): { params: never; result: unknown } {
   return { params: request.params, result: response.result };
 }
 
-test('the fixtures of the kinds and workflows reads run against the live handlers', async () => {
+test('the fixtures of the kinds reads run against the live handlers', async () => {
   const { client } = await boot();
-  for (const method of ['kinds.list', 'workflows.list'] as const) {
-    const { params, result } = fixture(method);
-    const live = (await client.request(method, params)) as unknown as Record<string, unknown[]>;
-    const key = method === 'kinds.list' ? 'kinds' : 'workflows';
-    const builtIns = (result as Record<string, { layer: string }[]>)[key]!.filter(
-      (row) => row.layer === 'built-in',
-    );
-    expect(live[key]).toEqual(expect.arrayContaining(builtIns));
-  }
+  const { params, result } = fixture('kinds.list');
+  const live = await client.request('kinds.list', params);
+  const builtIns = (result as { kinds: { layer: string }[] }).kinds.filter(
+    (row) => row.layer === 'built-in',
+  );
+  expect(live.kinds).toEqual(expect.arrayContaining(builtIns));
   const kind = await client.request('kinds.show', fixture('kinds.show').params);
   expect(kind).toMatchObject({ kind: { name: 'plan', layer: 'built-in' }, path: null });
   expect(kind.sources).toEqual((fixture('kinds.show').result as { sources: unknown }).sources);
-  const workflow = await client.request('workflows.show', fixture('workflows.show').params);
-  // The fixture shortens the notes.
-  expect({ ...workflow, workflow: { ...workflow.workflow, notes: '' } }).toEqual(
-    fixture('workflows.show').result,
-  );
   await expect(client.request('kinds.show', { name: 'nope' })).rejects.toMatchObject({
     data: { code: 'INVALID_KIND' },
   });
@@ -258,6 +252,133 @@ test('a launch request reaches the main, which readies a proposal the human laun
       proposal,
     }),
   ).rejects.toMatchObject({ data: { code: 'LAUNCH_PROPOSAL_NOT_READY' } });
+});
+
+test("a proposal's why, done and budget reach the client and the agent, whatever is edited", async () => {
+  const harness = fakeHarness();
+  const { client, root } = await boot(harness);
+  const SESSION = await serverSession(client);
+  const { proposal } = await client.request('launch.request', {
+    session: SESSION,
+    instruction: 'Find where carts expire',
+    kind: 'research',
+  });
+  await client.request('launch.prepare', {
+    session: SESSION,
+    proposal,
+    name: 'expiry',
+    task: 'Find where carts expire',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+    why: 'Carts vanish early.',
+    done: 'The expiry is named.',
+    budget: { tokens: '600k', timeout: '2h' },
+  });
+  const [ready] = (await proposalsOf(client, SESSION))!.proposals;
+  expect(ready).toMatchObject({
+    budgetText: '600k tokens · 2 h',
+    fields: { why: 'Carts vanish early.', done: 'The expiry is named.' },
+  });
+
+  await client.request('agent.create', {
+    session: SESSION,
+    name: 'expiry-again',
+    mode: 'cold',
+    mission: 'Find why carts expire.',
+    proposal,
+  });
+  const store = openCarnetStore({ env: { RUCHER_HOME: root, HOME: root } });
+  const carnet = store.workspace('shop');
+  expect(carnet.agents.taskBrief(carnet.agents.require(SESSION, 'expiry-again'))).toMatchObject({
+    why: 'Carts vanish early.',
+    done: 'The expiry is named.',
+    budget: { tokens: 600_000, timeout: 7200 },
+  });
+  expect(carnet.brief(SESSION, 'expiry-again')).toMatchObject({
+    mission: 'Find why carts expire.',
+    why: 'Carts vanish early.',
+    done: 'The expiry is named.',
+  });
+  store.close();
+});
+
+test('a launch takes no field of its proposal it names as cleared, and the rest as before', async () => {
+  const { client, root } = await boot();
+  const SESSION = await serverSession(client);
+  const prepare = async (name: string) => {
+    const { proposal } = await client.request('launch.request', {
+      session: SESSION,
+      instruction: name,
+    });
+    await client.request('launch.prepare', {
+      session: SESSION,
+      proposal,
+      name,
+      task: name,
+      kind: 'research',
+      mode: 'cold',
+      mission: name,
+      model: 'claude-sonnet-5-6',
+      why: 'Carts vanish early.',
+    });
+    return proposal;
+  };
+
+  await client.request('agent.create', { session: SESSION, proposal: await prepare('kept') });
+  await client.request('agent.create', {
+    session: SESSION,
+    proposal: await prepare('cleared'),
+    cleared: ['model'],
+  });
+
+  const store = openCarnetStore({ env: { RUCHER_HOME: root, HOME: root } });
+  const carnet = store.workspace('shop');
+  expect(carnet.agents.require(SESSION, 'kept').model).toBe('claude-sonnet-5-6');
+  expect(carnet.agents.require(SESSION, 'cleared').model).not.toBe('claude-sonnet-5-6');
+  expect(carnet.brief(SESSION, 'cleared')).toMatchObject({ why: 'Carts vanish early.' });
+  store.close();
+});
+
+test('a launch naming a version the proposal no longer has starts nothing', async () => {
+  const { client } = await boot();
+  const SESSION = await serverSession(client);
+  const { proposal } = await client.request('launch.request', {
+    session: SESSION,
+    instruction: 'Audit',
+  });
+  const prepare = async (why: string) =>
+    (
+      await client.request('launch.prepare', {
+        session: SESSION,
+        proposal,
+        name: 'audit',
+        task: 'Audit',
+        kind: 'research',
+        mode: 'cold',
+        mission: 'Audit.',
+        why,
+      })
+    ).proposal;
+  const first = await prepare('old why');
+  const second = await prepare('new why');
+  expect(second.version).not.toBe(first.version);
+
+  await expect(
+    client.request('agent.create', {
+      session: SESSION,
+      proposal,
+      proposalVersion: first.version,
+    }),
+  ).rejects.toMatchObject({ data: { code: 'LAUNCH_PROPOSAL_CHANGED' } });
+  const view = await proposalsOf(client, SESSION);
+  expect(view?.agents).toEqual([]);
+  expect(view?.proposals).toMatchObject([{ status: 'ready', version: second.version }]);
+
+  await client.request('agent.create', {
+    session: SESSION,
+    proposal,
+    proposalVersion: view!.proposals[0]!.version,
+  });
 });
 
 test('agent.create with a proposal takes the stored cold mode when the client omits it', async () => {

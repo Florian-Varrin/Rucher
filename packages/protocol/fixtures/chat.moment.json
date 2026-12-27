@@ -1,0 +1,20 @@
+{
+  "method": "chat.moment",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 72,
+    "method": "chat.moment",
+    "params": {
+      "session": "cache",
+      "messageId": "5cb6dd16-9d61-4f03-af20-75ac62b67b97",
+      "moment": "turn"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 72,
+    "result": {
+      "refused": "The model has already read this message"
+    }
+  }
+}

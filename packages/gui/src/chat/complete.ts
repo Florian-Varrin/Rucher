@@ -37,7 +37,10 @@ export function asTyped(row: Row, from: number, text: string): boolean {
   return row.insert === text.slice(from);
 }
 
-export type AgentChoice = Pick<AgentView, 'name' | 'kind' | 'status' | 'actionText'>;
+export type AgentChoice = Pick<AgentView, 'name' | 'kind' | 'status' | 'actionText'> & {
+  // The title of the job it is the orchestrator of.
+  leads?: string | undefined;
+};
 
 export interface CompletionData<Host = unknown> {
   commands: readonly Command<Host>[];
@@ -50,11 +53,19 @@ export interface CompletionData<Host = unknown> {
 }
 
 export function agentDetail(agent: AgentChoice): string {
-  return [agent.kind, statusEmoji(agent.status), agent.actionText].filter(Boolean).join(' · ');
+  const kind = agent.leads === undefined ? agent.kind : `${agent.kind} of ${agent.leads}`;
+  return [kind, statusEmoji(agent.status), agent.actionText].filter(Boolean).join(' · ');
 }
 
 function agentRows(agents: readonly AgentChoice[], word: string): Row[] {
-  return ranked(agents, (agent) => agent.name, word).map((agent) => ({
+  const leadersFirst = agents.toSorted(
+    (left, right) => Number(right.leads !== undefined) - Number(left.leads !== undefined),
+  );
+  // Also found by its job's title.
+  const names = (agent: AgentChoice) => ranked([agent], () => agent.leads ?? '', word).length > 0;
+  const byName = ranked(leadersFirst, (agent) => agent.name, word);
+  const byJob = word ? leadersFirst.filter((agent) => agent.leads && names(agent)) : [];
+  return [...new Set([...byName, ...byJob])].map((agent) => ({
     insert: `@${agent.name} `,
     label: `@${agent.name}`,
     detail: agentDetail(agent),

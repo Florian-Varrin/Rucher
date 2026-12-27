@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { closeAgentsWhere } from './agents.ts';
+import { skipStepsWhere } from './step-records.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 import {
@@ -474,6 +475,7 @@ export function clearChosenAge(ctx: Ctx, id: string): void {
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
   closeAgentsWhere(ctx.db, 'session = ?', [id], at);
+  skipStepsWhere(ctx.db, 'session = ?', [id], at);
   dismissOpenLaunchProposals(ctx, id);
   ctx.db
     .prepare('UPDATE sessions SET archived_at = ?, last_active_at = ? WHERE id = ?')
@@ -670,7 +672,7 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   return requireSession(ctx, id);
 }
 
-// The session moves to another interface for good: its mode follows, and so does its harness.
+// The session moves to another interface: its mode follows, and so does its harness.
 export function setSessionInterface(
   ctx: Ctx,
   id: string,

@@ -1,5 +1,5 @@
 // Carnet rows reach the search index through triggers, so no write site has to remember it.
-// A migration that rebuilds one of these tables drops its triggers: it runs SEARCH_TRIGGERS again.
+// A migration that rebuilds one of these tables drops its triggers: it runs SEARCH_TRIGGERS_V34 again.
 
 interface RowSource {
   source: string;

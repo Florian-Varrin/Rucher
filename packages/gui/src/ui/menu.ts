@@ -4,6 +4,8 @@ export interface MenuItem {
   id: string;
   label: string;
   disabled?: boolean;
+  // Why it is disabled.
+  reason?: string | undefined;
   // A second pick confirms it.
   confirm?: string;
   run: () => unknown;

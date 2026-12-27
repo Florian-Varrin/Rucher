@@ -16,7 +16,7 @@ export function webPlatform(options: WebOptions): Platform {
       if (options.mock || !options.url) {
         const { serveMock } = await import('../mock/server.ts');
         const [client, server] = memoryTransportPair();
-        serveMock(server);
+        serveMock(server, undefined, undefined, { liveJob: true });
         return client;
       }
       return webSocketTransport(options.url);

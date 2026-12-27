@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { createWorkspace } from '@rucher/core';
+import { rucherPaths } from '@rucher/system';
 import { type Client, type EventName, type EventPayload, LATER } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -35,6 +37,10 @@ async function boot() {
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   createWorkspace('shop', { repos: [repo], env });
+  writeFileSync(
+    join(rucherPaths(env).config, 'config.json'),
+    JSON.stringify({ autonomy: { gestures: { question: 'human', triage: 'human' } } }),
+  );
   const harness = fakeHarness();
   const server = await startServer({
     env,
@@ -44,6 +50,7 @@ async function boot() {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -115,16 +122,16 @@ test('the snapshot carries the session rules and the agent lines a client shows 
     session: session.id,
     name: 'ttl',
     task: 'Expire carts after a day',
-    kind: 'feature',
+    kind: 'plan',
+    then: [{ kind: 'implement', via: 'promote' }],
     mode: 'cold',
     mission: 'Plan the cart expiry',
   });
   const running = (await snapshotOf(client, session.id)).agents.find((one) => one.name === 'ttl')!;
   expect(running.step).toMatchObject({
-    run: created.step!.run.id,
+    job: created.step!.run.id,
     index: 0,
-    of: created.step!.run.steps.length,
-    workflow: 'feature',
+    of: 2,
   });
   expect(running.runTag).toMatch(/^cc·/);
 
@@ -150,7 +157,7 @@ test('the snapshot carries the session rules and the agent lines a client shows 
 
   const { agents } = await client.request('agent.list', { session: session.id });
   expect(agents[0]).toMatchObject({ name: 'ttl', actionText: 'validate · 1 question' });
-  expect(agents[0]?.step).toMatchObject({ workflow: 'feature', index: 0 });
+  expect(agents[0]?.step).toMatchObject({ index: 0, of: 2 });
 
   const listed = await client.request('session.list', { workspace: 'shop' });
   expect(listed.sessions.find((one) => one.id === session.id)).toMatchObject({

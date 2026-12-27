@@ -130,7 +130,7 @@ test('carnet errors come back as tool errors, validation errors too', async () =
   expect(kindless.text).toContain('kind is required: a registered kind');
   const unknown = await call('agent_start', { name: 'u', task: 't', kind: 'poem' });
   expect(unknown.text).toContain(
-    'No kind or workflow named poem: research, plan, implement, review, free, bugfix, feature',
+    'No kind named poem: research, plan, implement, review, verify, free',
   );
   const planWithWorktree = await call('agent_start', {
     name: 'p',

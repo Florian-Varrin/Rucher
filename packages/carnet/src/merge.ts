@@ -53,7 +53,6 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     ctx.db
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
-    ctx.db.prepare('UPDATE workflow_runs SET session = ? WHERE session = ?').run(intoId, fromId);
     // The merged queue goes out after the one already there.
     const { shift } = ctx.db
       .prepare(
@@ -71,6 +70,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       'jobs',
       'message_queue',
       'reply_lines',
+      'passed_up',
     ]) {
       ctx.db.prepare(`UPDATE ${table} SET session = ? WHERE session = ?`).run(intoId, fromId);
     }

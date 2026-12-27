@@ -1,75 +1,34 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   applyRefs,
   files,
-  type Fixture,
   git,
   indexBytes,
   makeFixture,
   mark,
   put,
+  SESSION,
   status,
 } from '../../core/tests/apply-fixture.ts';
-import { startServer } from '../src/index.ts';
-import { fakeHarness } from './fake-harness.ts';
+import {
+  AFTER,
+  at,
+  disposeFixtures,
+  fixtures,
+  KILL,
+  killedApply,
+  runKilled,
+  serverStart,
+  stacked,
+} from './apply-recovery-fixture.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
 
-const fixtures: Fixture[] = [];
-afterEach(() => {
-  for (const made of fixtures.splice(0)) made.dispose();
-});
-
-// What `rucher server run` does at start, on the fixture's home.
-async function serverStart(f: Fixture): Promise<void> {
-  const server = await startServer({
-    env: f.env,
-    version: '0.0.0-test',
-    harness: () => fakeHarness(),
-    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
-    socketPath: join(f.root, 'run', 'server.sock'),
-    idleMinutes: 0,
-    log: { path: join(f.root, 'server.log'), write: () => undefined },
-  });
-  await server.stop();
-}
-
-const child = fileURLToPath(new URL('./apply-crash-child.ts', import.meta.url));
-
-function runKilled(f: Fixture, script: string, ...args: string[]): void {
-  f.wrapGit(script);
-  const run = spawnSync(
-    process.execPath,
-    ['--experimental-transform-types', '--conditions=development', child, ...args],
-    { env: f.env, encoding: 'utf8' },
-  );
-  f.env.PATH = process.env.PATH;
-  expect(run.signal).toBe('SIGKILL');
-}
-
-/** Applies in another process, which the wrapped git kills. */
-async function killedApply(script: string, check?: string) {
-  const f = makeFixture();
-  fixtures.push(f);
-  const w = f.agent('one');
-  mark(w, 'mod.txt', 3, 'A');
-  mark(w, 'other.txt', 3, 'A');
-  put(w, 'new', 'n\n');
-  mark(f.repo, 'mod.txt', 30, 'USER');
-  if (check) f.check(check);
-  const before = { files: files(f.repo), index: indexBytes(f.repo), status: status(f.repo) };
-  const [entry] = await f.queue('one');
-  runKilled(f, script, String(entry!.id));
-  const carnet = f.store.workspace('shop');
-  expect(carnet.applies.locks()).toMatchObject([{ repo: f.repo, applyId: entry!.id }]);
-  expect(carnet.applies.get(entry!.id)!.state).toBe('applying');
-  return { f, before, carnet, id: entry!.id };
-}
+afterEach(disposeFixtures);
 
 const PART = `case " $* " in *" apply --whitespace"*) "$REAL" "$@" --include=mod.txt --include=new; kill -9 $PPID; exit 1;; esac`;
 
@@ -232,4 +191,28 @@ test('a file emptied since the crash is put back, and named', async () => {
     `Put back in ${f.repo}, as they were missing or cut short:`,
     'mod.txt',
   ]);
+});
+
+test.each([
+  ['in the middle of the write', PART.replace(' --include=new', ''), 'applied'],
+  ['once written', at(' apply --whitespace', AFTER), 'applied'],
+  ['once settled, before its refs are dropped', at(' update-ref -d ', KILL), 'unapplied'],
+])('an unapply killed %s ends in a right state', async (_, script, state) => {
+  const { f, before, carnet } = await stacked();
+  runKilled(f, script, 'unapply', SESSION, 'one');
+
+  await serverStart(f);
+
+  expect(carnet.applies.locks()).toEqual([]);
+  expect(indexBytes(f.repo).equals(before.index)).toBe(true);
+  if (state === 'applied') {
+    expect(files(f.repo)).toEqual(before.files);
+    expect(carnet.applies.repo(f.repo).stack.map((entry) => entry.agent)).toEqual(['one', 'two']);
+  } else {
+    expect(readFileSync(join(f.repo, 'mod.txt'), 'utf8')).not.toContain('ONE');
+    expect(carnet.applies.repo(f.repo).stack.map((entry) => entry.agent)).toEqual(['two']);
+    expect(carnet.agents.get(SESSION, 'one')!.status).toBe('apply');
+    // Only those of the entry still stacked.
+    expect(applyRefs(f.repo)).toHaveLength(3);
+  }
 });

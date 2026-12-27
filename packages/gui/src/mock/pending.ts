@@ -118,9 +118,15 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
       ),
     ...view.proposals
       .filter((proposal) => proposal.status === 'ready')
-      .map((proposal) =>
-        item(`proposal:${proposal.id}`, 'proposal', null, `Launch ${proposal.label}`),
-      ),
+      .map((proposal) => {
+        const listed = item(
+          `proposal:${proposal.id}`,
+          'proposal',
+          null,
+          `Launch ${proposal.label}`,
+        );
+        return { ...listed, options: [option('edit', 'Edit', 'edit'), ...listed.options] };
+      }),
   ];
   const agents = view.agents.map((agent) => agent.name);
   const entries = entriesOf(pending, view.agents);

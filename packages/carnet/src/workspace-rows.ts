@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AttachedTo } from './sessions.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { transaction } from './db/transaction.ts';
+import { skipStepsWhere } from './step-records.ts';
 
 export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): string | undefined {
   const row = db.prepare('SELECT workspace FROM sessions WHERE id = ?').get(sessionId) as
@@ -13,6 +14,7 @@ export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): strin
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
   return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
+    skipStepsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     db.prepare(
       `UPDATE launch_proposals SET status = 'dismissed', updated_at = ?
        WHERE session IN (SELECT id FROM sessions WHERE workspace = ?)

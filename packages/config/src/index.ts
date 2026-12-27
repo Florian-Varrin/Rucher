@@ -7,7 +7,6 @@ export {
 export { BUILT_IN_KINDS } from './generated/kinds.ts';
 export { BUILT_IN_PRESETS } from './generated/presets.ts';
 export { NEXT_ACTIONS } from './generated/next-actions.ts';
-export { BUILT_IN_WORKFLOWS } from './generated/workflows.ts';
 export {
   HARNESSES,
   type Harness,
@@ -66,16 +65,12 @@ export {
   presetValues,
 } from './preset-registry.ts';
 export {
-  type BuiltInWorkflow,
-  findWorkflow,
-  loadWorkflows,
-  requireWorkflow,
-  type WorkflowRegistry,
-  WORKFLOWS_DIRECTORY,
-  workflowMerged,
-  workflowSnapshot,
-  workflowStepProblems,
-} from './workflow-registry.ts';
+  type OldWorkflows,
+  oldWorkflows,
+  oldWorkflowsWarning,
+  removedWorkflowSentence,
+  WORKFLOWS_REMOVED,
+} from './removed-workflows.ts';
 export {
   type Definition,
   type DefinitionOwner,
@@ -90,6 +85,7 @@ export {
   type Resolved,
 } from './layers.ts';
 export { SPEC_SKILL } from './generated/spec-skill.ts';
+export * from './machine.ts';
 export { loadSpecIndex, parseSpecIndex, SPEC_INDEX_FILE, specIndexLines } from './spec-index.ts';
 export * from './spec-sections.ts';
 export {

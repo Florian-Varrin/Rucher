@@ -15,6 +15,7 @@ function user(content: unknown, extra: Partial<HistoryRecord> = {}): HistoryReco
 }
 
 const entry = (record: HistoryRecord) => historyEntry(record);
+import { wireUuid } from '../src/sdk/wire-uuid.ts';
 
 test('human text stays as written, with or without an origin', () => {
   expect(entry(user('add a test', { origin: { kind: 'human' } }))).toEqual({
@@ -555,4 +556,19 @@ test('the message that woke a session is an event that keeps what was read', () 
     context: ['agent api launched'],
     received: { text: wake },
   });
+});
+
+test('a message sent again under another uuid reads under its own', () => {
+  const read = (uuid: string) =>
+    historyEntry(
+      transcriptRecord({ type: 'user', uuid, parentUuid: null, message: { content: 'go' } })!,
+    )?.id;
+  const id = '00000000-0000-4000-b000-000000000009';
+  for (let attempt = 0; attempt <= 24; attempt++) {
+    expect(read(wireUuid(id, attempt))).toBe(id);
+  }
+  expect(new Set(Array.from({ length: 25 }, (_, at) => wireUuid(id, at))).size).toBe(25);
+  expect(read(wireUuid(id, 25))).not.toBe(id);
+  const other = '00000000-0000-8000-8000-000000000009';
+  expect(read(other)).toBe(other);
 });

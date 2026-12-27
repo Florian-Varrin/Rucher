@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import ActionLine from './ActionLine.vue';
 import FoldLine from './FoldLine.vue';
 import { useFold } from './folds.ts';
 import { imageUrl } from './images.ts';
+import ItemTime from './ItemTime.vue';
 import JobEvents from './JobEvents.vue';
 import ReplyLine from './ReplyLine.vue';
-import type { Received, ViewItem } from './thread.ts';
+import { type Received, timeOf, type ViewItem } from './thread.ts';
+import { spoken, times } from './times.ts';
 import Markdown from './Markdown.vue';
 import WorkBlock from './WorkBlock.vue';
 import type { Ask, ToolCall } from './tools.ts';
@@ -17,7 +20,16 @@ const props = defineProps<{
   receivedOf?:
     | ((line: { id: string; received?: Received | undefined }) => Received | undefined)
     | undefined;
+  // The thread ends with it: its age stays shown.
+  last?: boolean;
 }>();
+const at = computed(() => timeOf(props.item));
+// The stamp is made only when asked: a long thread pays nothing for it.
+const over = ref(false);
+const focused = ref(false);
+function focusIn(event: FocusEvent): void {
+  focused.value = (event.target as Element).matches(':focus-visible');
+}
 const received = (line: { id: string; received?: Received | undefined }) =>
   props.receivedOf ? props.receivedOf(line) : line.received;
 const got = computed(() => (props.item.kind === 'event' ? received(props.item) : undefined));
@@ -34,7 +46,15 @@ function contextLabel(lines: string[]): string {
 </script>
 
 <template>
-  <li class="row" :class="item.kind" :data-testid="`item-${item.kind}`">
+  <li
+    class="row"
+    :class="item.kind"
+    :data-testid="`item-${item.kind}`"
+    @mouseenter="over = true"
+    @mouseleave="over = false"
+    @focusin="focusIn"
+    @focusout="focused = false"
+  >
     <template v-if="item.kind === 'message'">
       <div :class="item.role === 'user' ? 'bubble' : 'answer'">
         <div
@@ -89,16 +109,32 @@ function contextLabel(lines: string[]): string {
       </div>
     </template>
     <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
+    <ActionLine v-else-if="item.kind === 'action'" :item="item" />
     <JobEvents v-else-if="item.kind === 'job'" :item="item" :received-of="received" />
     <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
+    <template v-if="at !== null">
+      <span class="said-at">{{ spoken(at) }}</span>
+      <ItemTime v-if="over || focused || times.shown" :at="at" />
+      <ItemTime v-if="last" :at="at" under />
+    </template>
   </li>
 </template>
 
 <style scoped src="./line.css"></style>
 <style scoped>
 .row {
+  position: relative;
   min-width: 0;
   list-style: none;
+}
+.said-at {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  user-select: none;
 }
 .bubble {
   padding: 12px 16px;

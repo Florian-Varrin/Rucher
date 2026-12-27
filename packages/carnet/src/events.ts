@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type Authorisation, AuthorisationSchema, RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 
 export const EVENT_TYPES = [
@@ -19,16 +19,58 @@ export const EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
   'told',
+  'round_sent',
+  'spawn_held',
+  'spawn_released',
   'compacted',
   'context_warned',
+  'step_given',
+  'launched',
+  'steps_confirmed',
+  'step_held',
+  'step_restarted',
+  'step_skipped',
+  'job_held',
+  'job_resumed',
+  'unapplied',
+  'lead_turn',
+  'gesture',
+  'gesture_held',
+  'job_move',
+  'job_seen',
+  'job_done',
+  'job_notified',
+  'turn_failed',
+  'turn_recovered',
 ] as const;
 
 const SERVER_EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
   'told',
+  'round_sent',
+  'spawn_held',
+  'spawn_released',
   'compacted',
   'context_warned',
+  'step_given',
+  'launched',
+  'steps_confirmed',
+  'step_held',
+  'step_restarted',
+  'step_skipped',
+  'job_held',
+  'job_resumed',
+  'unapplied',
+  'lead_turn',
+  'gesture',
+  'gesture_held',
+  'job_move',
+  'job_seen',
+  'job_done',
+  'job_notified',
+  'turn_failed',
+  'turn_recovered',
 ] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
@@ -62,6 +104,8 @@ export interface CarnetEvent {
   link: string | null;
   note: string | null;
   payload: unknown;
+  // What authorised the gesture, when it was told.
+  authorisation: Authorisation | null;
 }
 
 export interface LogEventInput {
@@ -73,6 +117,7 @@ export interface LogEventInput {
   commit?: string | undefined;
   link?: string | undefined;
   note?: string | undefined;
+  authorisation?: Authorisation | undefined;
 }
 
 export interface ReadEventsOptions {
@@ -93,6 +138,8 @@ interface EventRow {
   link: string | null;
   note: string | null;
   payload: string | null;
+  authorised_by: Authorisation['by'] | null;
+  authorised_words: string | null;
 }
 
 export function isEventType(value: unknown): value is EventType {
@@ -121,6 +168,13 @@ function toEvent(row: EventRow): CarnetEvent {
     link: row.link,
     note: row.note,
     payload: row.payload === null ? null : (JSON.parse(row.payload) as unknown),
+    authorisation:
+      row.authorised_by === null
+        ? null
+        : {
+            by: row.authorised_by,
+            ...(row.authorised_words === null ? {} : { words: row.authorised_words }),
+          },
   };
 }
 
@@ -128,12 +182,20 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
   if (!isEventType(input.type)) {
     throw new RucherError('INVALID_EVENT_TYPE', `Unknown event type "${String(input.type)}"`);
   }
+  const authorisation = AuthorisationSchema.optional().safeParse(input.authorisation);
+  if (!authorisation.success) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      'Only an orchestrator or a session claims the words of a person',
+    );
+  }
   const agentId =
     input.agentId ?? (input.agent === undefined ? null : agentIdByName(ctx, session, input.agent));
   const result = ctx.db
     .prepare(
-      `INSERT INTO events (session, at, type, agent, agent_id, commit_sha, link, note, payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO events (session, at, type, agent, agent_id, commit_sha, link, note, payload,
+         authorised_by, authorised_words)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -145,6 +207,8 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
       input.link ?? null,
       input.note ?? null,
       input.payload === undefined ? null : JSON.stringify(input.payload),
+      input.authorisation?.by ?? null,
+      input.authorisation?.words ?? null,
     );
   const row = ctx.db
     .prepare('SELECT * FROM events WHERE id = ?')
@@ -158,7 +222,7 @@ export function readEvents(
 ): CarnetEvent[] {
   const filters = [
     // Frequent, and they would push out what a short read is for.
-    "AND type NOT IN ('session.active', 'compacted', 'context_warned')",
+    "AND type NOT IN ('session.active', 'compacted', 'context_warned', 'launched', 'lead_turn', 'job_move', 'job_seen', 'turn_recovered')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -171,6 +235,71 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/**
+ * The gestures held for the user that no later line settles, oldest first. One whose call began and
+ * has no outcome is one of them, its payload saying `started`.
+ */
+export function heldGestures(ctx: Ctx, session: string): CarnetEvent[] {
+  const answers = `SELECT 1 FROM events WHERE session = ?1 AND type = 'gesture' AND at >= held.at
+    AND json_extract(payload, '$.held') = held.id AND json_extract(payload, '$.started') IS`;
+  const rows = ctx.db
+    .prepare(
+      `SELECT *, EXISTS (${answers} NOT NULL) AS started FROM events AS held
+       WHERE session = ?1 AND type = 'gesture_held' AND NOT EXISTS (${answers} NULL)
+       ORDER BY at, id`,
+    )
+    .all(session) as unknown as (EventRow & { started: number })[];
+  return rows.map(({ started, ...row }) => {
+    const event = toEvent(row);
+    return started ? { ...event, payload: { ...(event.payload as object), started: true } } : event;
+  });
+}
+
+/** The last time a job was declared done. */
+export function lastJobEnd(ctx: Ctx, session: string, job: number): CarnetEvent | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT * FROM events WHERE session = ? AND type = 'job_done'
+         AND json_extract(payload, '$.job') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(session, job) as EventRow | undefined;
+  return row && toEvent(row);
+}
+
+/**
+ * When the agent was last set to work: its start, or what took it up again. A message added to work
+ * under way is not one.
+ */
+export function lastSetToWork(ctx: Ctx, agentId: number): string | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT max(at) AS at FROM events WHERE agent_id = ?
+         AND (type IN ('started', 'launched', 'promoted') OR json_extract(payload, '$.resumed'))`,
+    )
+    .get(agentId) as { at: string | null };
+  return row.at ?? undefined;
+}
+
+/** Each job that was declared done, and whether its last end was told to the user. */
+export function recordedJobEnds(ctx: Ctx): { session: string; job: number; notified: boolean }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT d.session, json_extract(d.payload, '$.job') AS job, EXISTS (
+         SELECT 1 FROM events n WHERE n.type = 'job_notified' AND n.session = d.session
+           AND json_extract(n.payload, '$.job') = json_extract(d.payload, '$.job') AND n.id > d.id
+       ) AS notified
+       FROM events d WHERE d.id IN (
+         SELECT max(id) FROM events WHERE type = 'job_done'
+         GROUP BY session, json_extract(payload, '$.job'))`,
+    )
+    .all() as unknown as { session: string; job: number; notified: number }[];
+  return rows.map((row) => ({
+    session: row.session,
+    job: Number(row.job),
+    notified: !!row.notified,
+  }));
 }
 
 /** A compaction of an agent's conversation; `uuid` is its boundary's in the harness's transcript. */
@@ -283,6 +412,35 @@ export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boole
   return !!ctx.db
     .prepare('SELECT 1 FROM events WHERE agent_id = ? AND type = ?')
     .get(agentId, type);
+}
+
+/** The events of these types an agent had, oldest first. */
+export function agentEventTypes(
+  ctx: Ctx,
+  agentId: number,
+  types: readonly EventType[],
+): EventType[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT type FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
+       ORDER BY id`,
+    )
+    .all(agentId, ...types) as unknown as { type: EventType }[];
+  return rows.map(({ type }) => type);
+}
+
+/** The agent's last event of these types. */
+export function lastAgentEvent(
+  ctx: Ctx,
+  agentId: number,
+  types: readonly EventType[],
+): { type: EventType; at: string; note: string | null } | undefined {
+  return ctx.db
+    .prepare(
+      `SELECT type, at, note FROM events WHERE agent_id = ? AND type IN (${types.map(() => '?').join(', ')})
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId, ...types) as { type: EventType; at: string; note: string | null } | undefined;
 }
 
 /** Token usage of a conversation, as a harness reads it from its transcript. */

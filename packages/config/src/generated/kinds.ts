@@ -40,10 +40,59 @@ End with \`agent_done\` (your name, the report path) as your last tool action, t
 Report sections, in this order:
 
 - \`## Understanding\`: the task restated, with its scope.
-- \`## Plan\`: always present. The steps, the files touched, the choices made by default. The plan assumes every recommendation below is accepted.
+- \`## Plan\`: always present. The files touched and the choices made by default, then, when there is work to launch, the \`steps\` block below. The plan assumes every recommendation below is accepted.
 - \`## Learnings\`: candidate learnings, or \`none\`.
 
-When the task asks for no change, say so in Understanding and answer it there, write Plan as \`none: no change asked\`, and ask no implementation question.
+When the task asks for no change, say so in Understanding and answer it there, write Plan as \`none: no change asked\` with no block, and ask no implementation question.
+
+### The steps block
+
+It is what gets launched: one \`yaml\` block with a \`steps:\` list, inside \`## Plan\`. Write each \`brief\` as "Writing a brief" says in yours.
+
+\`\`\`yaml
+steps:
+  - id: s1
+    title: Cache client
+    kind: implement
+    run: { harness: claude-code, model: sonnet, effort: medium }
+    level: 2
+    brief:
+      goal: One cache client shared by the search routes
+      why: Each route opens its own connection, and load passes the limit
+      done: Every search route uses it, tests pass
+  - id: r1
+    title: Review of the cache client
+    kind: review
+    run: { harness: claude-code, model: opus, effort: low }
+    target: s1
+    loop: { back: s1, rounds: 3, exhausted: promote implement }
+    level: 1
+    brief:
+      goal: Find what is wrong in the cache client
+      why: Every search route will rest on it
+      done: Each finding has a severity and a route
+\`\`\`
+
+- **Splitting:** a step is one agent's work, handed in and applied on its own. Split where a part needs an earlier one applied, where parts can run side by side, and between work and its review. A small task is one step.
+- **\`deps\`:** the steps to be applied, or finished with nothing to apply, before this one starts. \`target\` instead reads another step's work as soon as it is handed in; \`target: job\` reviews everything the job applied, once all the steps before it are applied; \`target: main:<from>..<to>\` reviews a git range.
+- **Verify:** add a \`verify\` step after a risky one, such as a migration. A step written below a \`verify\` one, that waits for a step it waits for, has to wait for it too.
+- **\`loop\`,** on the second step of a pair: what it returns goes back to \`back\`, at most \`rounds\` times. With items still open then, \`exhausted: promote implement\` has its agent fix them; without \`exhausted\` they go to the human. A \`target: job\` or \`main:\` step has no agent to send back to: its loop needs \`exhausted\`, or leave it out.
+- **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: \`preset\` when it names one, else \`kind\` with the \`run\` it gives; in both cases the \`loop\` and \`mode\` it gives. Leave out what neither says: it is resolved at launch.
+- **\`level\`:** from "Levels" in your brief, on every step, except one with a \`preset\`, unless its level is known to differ.
+- **\`repos\`:** the repos of the workspace the step changes, by name; give it when the workspace has several.
+- A step starts cold, on its brief alone, unless it or its preset says \`mode: fork\`.
+
+The block is checked when saved:
+
+- One block.
+- A step takes only \`id\`, \`title\`, \`kind\` or \`preset\` (exactly one, existing), \`run\` (\`harness\`, \`model\`, \`effort\`), \`mode\` (\`fork\`, \`cold\`), \`level\` (1 to 4), \`repos\`, \`deps\`, \`target\`, \`continue\`, \`loop\` (\`back\`, \`rounds\`, \`exhausted\`), \`deliver\` and \`brief\` (\`goal\`, \`why\`, \`done\`, \`budget\` with \`tokens\` and \`timeout\`, \`refs\`).
+- \`id\`: letters, digits, \`-\` and \`_\`, starting with a letter or digit, unique, not \`job\` or \`main\`.
+- \`deps\`, \`target\`, \`continue\` and \`loop.back\` name other steps (\`target\` may also be \`job\` or \`main:<range>\`), and no chain of them comes back to its start.
+- A kind that works on a target, as review, needs \`target\`; the others take none.
+- \`continue\` gives the step to that step's agent: no \`mode\`, no other harness or model, and a kind it has or is promoted to. A fork keeps the session's harness and model.
+- The only harness is \`claude-code\`, and the model is one the account has.
+- \`loop.rounds\` is at least 1; \`exhausted\` is \`promote <kind>\`, a kind the step's agent can be promoted to.
+- \`deliver\` is \`isolated\`, \`apply\`, \`commit\` or \`pr\`, alone or as \`{ level, target }\` with \`target\` \`main\`, \`task\` or \`own\`: no \`pr\` on \`main\`, no \`apply\` on \`own\`, and \`own\` only when a single step changes code.
 
 When your prompt gives you a sandbox folder, you may write, install packages and commit there only, without pushing or installing globally. Start each writing shell command with \`cd <sandbox> &&\`, since commands start outside it. For a copy of a repo, clone or copy it into the sandbox (\`git clone <repo>\`, \`cp -al\`): \`git worktree add\` would write into the real repo. Carnet removes the sandbox when you close, so add a \`## Cleanup\` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 
@@ -64,9 +113,9 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
     },
     contract: `You are an implement agent: implement the task in your worktree.
 
-- First, \`git reset --hard <base commit>\` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit. Promoted from a review, skip the reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
+- Start from the base commit. When your brief says the worktree is on it, reset nothing; otherwise \`git reset --hard <base commit>\` in the worktree first: it can be created from a stale commit. Install dependencies with the lockfile frozen only when they are missing, or a reset changed the lockfile. Promoted from a review, never reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
 - Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
-- Run the build, the checks and the tests before you finish.
+- Run the build, the checks and only the tests of what you changed; never the full suite.
 
 Report sections, in this order:
 
@@ -111,6 +160,44 @@ Report sections, in this order:
 Findings go through \`agent_done\`, not the report: Carnet adds them to it, blocking first. Each finding has a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`, how you recommend it be fixed: \`send back\` (to the agent you review, only before it is applied), \`in main\`, the kind of a new agent (\`implement\`, \`plan\` or \`research\`), or \`promote implement\` (you fix it yourself once promoted, in the worktree of the agent you review).
 
 End with \`agent_done\` (your name, the report path, \`findings\`) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
+  },
+  {
+    name: 'verify',
+    fields: {
+      abbr: 'vf',
+      mode: 'cold',
+      access: 'isolated',
+      produces: ['report', 'findings', 'changes'],
+      supervisor: ['triage', 'apply'],
+      then: ['apply', 'inject', 'spawn implement', 'spawn plan', 'spawn research', 'none'],
+      deliver: { level: 'apply', target: 'main' },
+      level: 3,
+    },
+    contract: `You are a verify agent: check by running it that the work does what was asked. Your worktree starts from what the checkout holds, applied and uncommitted work included: your brief says what to verify, else it is what \`git show\` gives when the last commit is a \`rucher snapshot\`, the last commits otherwise.
+
+In this order:
+
+1. Install dependencies with the lockfile frozen.
+2. Run the build, the checks and the full test suite. Run heavy commands as the project's instructions say.
+3. When it helps, start the application from your worktree and use the feature as its user would, on temporary data, never the user's own. An application you cannot open (service down, port taken, key missing) is not a reason to end blocked: finish the rest, say why in your report, and hand in a finding for what was asked and could not be checked, so that you do not close as if it were fine. End blocked only when the test suite itself cannot run. Never report as working what you did not see.
+4. Fix the small problems yourself, in your worktree, then run again what covers them. Do not fix a big one: report it as a finding. Which is small and which is big is your judgment; say why in your report.
+5. Stop everything you started (servers, browsers, background processes), and nothing else. Leave in your worktree only your fixes: remove every other file your runs made there (screenshots, temporary data, output of the suite), and check with \`git status\`.
+
+Write only in your worktree, plus your report. Don't commit, push or stash.
+
+Report sections, in this order:
+
+- \`## Ran\`: each command and its result.
+- \`## Seen running\`: what you did and saw, or why you did not open it.
+- \`## Not checked\`
+- \`## Fixed\`: each fix and why it was small, or \`none\`.
+- \`## Handed back\`: why each finding is big, or \`none\`.
+- \`## Commit message\`: one line, only when you changed something.
+- \`## Learnings\`: candidate learnings, or \`none\`.
+
+Big problems go through \`agent_done\` as \`findings\`: a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`: \`implement\`, \`plan\`, \`research\` or \`in main\`. As a step of a job, a big one's route is \`send back <step or agent>\`, naming the implement that made it, or \`send back\` when you cannot tell.
+
+End with \`agent_done\` (your name, the report path, \`findings\` when you have some) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
   },
   {
     name: 'free',

@@ -1,17 +1,16 @@
 import { reactive } from 'vue';
 import type { Client, LaunchProposalView, MethodParams, MethodResult } from '@rucher/protocol';
 import {
+  briefRows,
+  changedFields,
   createParams,
   emptyForm,
   formFromProposal,
-  groupOf,
   type KindRow,
   type LaunchForm,
-  type LaunchGroup,
   requestParams,
   type Suggestion,
   suggestParams,
-  type WorkflowRow,
 } from './launch.ts';
 
 const SUGGEST_DELAY_MS = 200;
@@ -24,11 +23,10 @@ export interface LauncherState {
   proposal: number | null;
   // Why that proposal waits for the supervisor, when the server said.
   proposalProblem: string | null;
+  // Its why, done and budget, shown and not edited.
+  brief: ReturnType<typeof briefRows>;
   kinds: KindRow[];
-  workflows: WorkflowRow[];
   form: LaunchForm;
-  // What the first step lists.
-  group: LaunchGroup;
   // Set by a hand edit: the suggestion no longer fills it.
   nameEdited: boolean;
   labelEdited: boolean;
@@ -42,19 +40,19 @@ export interface LauncherState {
   error: string | null;
 }
 
-export type LaunchPreset = Partial<
-  Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'target' | 'mode'>
-> & { spawn?: boolean };
+export type LaunchPreset = Partial<Pick<LaunchForm, 'task' | 'pick' | 'target' | 'mode'>> & {
+  spawn?: boolean;
+};
 
-// A spawn from a finished agent or a workflow step opens the proposal, not the request.
+// A spawn from a finished agent opens the proposal, not the request.
 function opensProposal(preset: LaunchPreset): boolean {
-  return preset.spawn === true || preset.workflowRun != null || preset.target != null;
+  return preset.spawn === true || preset.target != null;
 }
 
 export interface Launcher {
   readonly state: LauncherState;
   attach(client: Client): void;
-  // The kinds and workflows of a workspace, for the selector and the palette.
+  // The kinds of a workspace, for the selector and the palette.
   load(workspace: string | null): Promise<void>;
   open(session: string, workspace: string | null, preset?: LaunchPreset): Promise<void>;
   // Confirms a proposal the main prepared.
@@ -66,8 +64,6 @@ export interface Launcher {
   // The first step's secondary action: the proposal pre-filled from the instruction, the main left out.
   direct(): Promise<void>;
   back(): void;
-  // Shows the other group, dropping a pick the list would no longer show.
-  setGroup(group: LaunchGroup): void;
   dismiss(): Promise<boolean>;
   close(): void;
   setLabel(label: string): void;
@@ -88,10 +84,9 @@ export function createLauncher(): Launcher {
     step: 'request',
     proposal: null,
     proposalProblem: null,
+    brief: [],
     kinds: [],
-    workflows: [],
     form: emptyForm(),
-    group: 'Agents',
     nameEdited: false,
     labelEdited: false,
     missionEdited: false,
@@ -108,7 +103,14 @@ export function createLauncher(): Launcher {
   const unsent = new Map<string, string>();
   // The texts changed on a prepared proposal, until it is launched or dismissed.
   const edits = new Map<string, Partial<Pick<LaunchForm, 'task' | 'mission'>>>();
-  let prepared: { key: string; task: string; mission: string } | null = null;
+  let prepared: {
+    key: string;
+    workspace: string | null;
+    task: string;
+    mission: string;
+    given: LaunchForm;
+    version: string | undefined;
+  } | null = null;
   // An answer may come after its window was closed, even after another one opened.
   let opening = 0;
   // The open window began on its instruction: a proposal from elsewhere holds someone else's text.
@@ -179,9 +181,9 @@ export function createLauncher(): Launcher {
     Object.assign(state, {
       session,
       step: 'request',
-      group: 'Agents',
       proposal: null,
       proposalProblem: null,
+      brief: [],
       nameEdited: false,
       labelEdited: false,
       missionEdited: false,
@@ -197,12 +199,8 @@ export function createLauncher(): Launcher {
     if (!client) return;
     const definitions = workspace ? { workspace } : {};
     try {
-      const [kinds, workflows] = await Promise.all([
-        client.request('kinds.list', definitions),
-        client.request('workflows.list', definitions),
-      ]);
+      const kinds = await client.request('kinds.list', definitions);
       state.kinds = kinds.kinds.filter((row) => row.valid);
-      state.workflows = workflows.workflows.filter((row) => row.valid);
     } catch (error) {
       state.error = (error as Error).message;
     }
@@ -211,7 +209,7 @@ export function createLauncher(): Launcher {
   // Only what the server cannot know: an empty form. The rest is the suggestion's problems.
   function problemOf(stale: boolean): string | null {
     if (!state.form.task.trim()) return 'Write the task';
-    if (!state.suggestion) return 'Pick a kind or a workflow';
+    if (!state.suggestion) return 'Pick a kind';
     if (!state.form.name.trim()) return 'Name the agent';
     return stale ? null : (state.suggestion.problems[0] ?? null);
   }
@@ -221,6 +219,63 @@ export function createLauncher(): Launcher {
     clearTimeout(timer);
     state.pending = true;
     timer = setTimeout(() => void suggest(), SUGGEST_DELAY_MS);
+  }
+
+  async function openProposal(
+    session: string,
+    workspace: string | null,
+    proposal: LaunchProposalView,
+  ): Promise<void> {
+    begin(session, formFromProposal(proposal));
+    const { task, mission } = state.form;
+    const given = formFromProposal(proposal);
+    const { version } = proposal;
+    prepared = { key: `${session}/${proposal.id}`, workspace, task, mission, given, version };
+    const edited = edits.get(prepared.key);
+    Object.assign(state.form, edited);
+    state.step = 'proposal';
+    state.proposal = proposal.id;
+    state.proposalProblem = proposal.problem;
+    state.brief = briefRows(proposal);
+    state.nameEdited = true;
+    state.labelEdited = state.form.label !== '';
+    state.missionEdited = edited?.mission !== undefined || state.form.mission !== '';
+    await load(workspace);
+    await suggest();
+  }
+
+  // Shows the proposal as it now is, under what the human had changed, and waits for a new launch.
+  async function showNewVersion(why: string): Promise<void> {
+    const { session, proposal: id, editing } = state;
+    if (!client || !session || !prepared) return;
+    const { given, workspace } = prepared;
+    const changes = changedFields(given, state.form);
+    if (!state.missionEdited) delete changes.mission;
+    const sending = opening;
+    const snapshot = await client.request('state.snapshot', {});
+    const current = snapshot.workspaces
+      .flatMap((one) => one.sessions)
+      .find((view) => view.id === session)
+      ?.proposals.find((one) => one.id === id);
+    if (sending !== opening) return;
+    if (!current) {
+      state.error = why;
+      return;
+    }
+    const shown = openProposal(session, workspace, current);
+    const reopened = opening;
+    // Nothing launches before the new version can be read.
+    state.busy = true;
+    await shown;
+    if (reopened !== opening) return;
+    Object.assign(state.form, changes);
+    state.editing = editing;
+    if (changes.label !== undefined) state.labelEdited = changes.label.trim() !== '';
+    if (changes.mission !== undefined) state.missionEdited = true;
+    await suggest();
+    if (reopened !== opening) return;
+    state.error = why;
+    state.busy = false;
   }
 
   return {
@@ -238,24 +293,9 @@ export function createLauncher(): Launcher {
       if (typing) unsent.delete(session);
       state.step = typing ? 'request' : 'proposal';
       await load(workspace);
-      if (state.form.pick) state.group = groupOf(state.form.pick, state.kinds, state.workflows);
       if (state.step === 'proposal') await suggest();
     },
-    async openProposal(session, workspace, proposal) {
-      begin(session, formFromProposal(proposal));
-      const { task, mission } = state.form;
-      prepared = { key: `${session}/${proposal.id}`, task, mission };
-      const edited = edits.get(prepared.key);
-      Object.assign(state.form, edited);
-      state.step = 'proposal';
-      state.proposal = proposal.id;
-      state.proposalProblem = proposal.problem;
-      state.nameEdited = true;
-      state.labelEdited = state.form.label !== '';
-      state.missionEdited = edited?.mission !== undefined || state.form.mission !== '';
-      await load(workspace);
-      await suggest();
-    },
+    openProposal,
     async direct() {
       if (!state.form.pick || !state.form.task.trim()) return;
       state.step = 'proposal';
@@ -268,6 +308,7 @@ export function createLauncher(): Launcher {
       state.step = 'request';
       state.proposal = null;
       state.proposalProblem = null;
+      state.brief = [];
       state.editing = false;
       state.missionEdited = false;
       state.form.mission = '';
@@ -275,11 +316,6 @@ export function createLauncher(): Launcher {
       if (!state.labelEdited) state.form.label = '';
       state.form.then = null;
       state.suggestion = null;
-    },
-    setGroup(group) {
-      if (group === state.group) return;
-      state.group = group;
-      state.form.pick = '';
     },
     async dismiss() {
       const session = state.session;
@@ -338,17 +374,24 @@ export function createLauncher(): Launcher {
       state.busy = true;
       const sent = typing ? state.form.task : null;
       const proposal = state.proposal;
+      const params = createParams(session, state.form, suggestion, proposal, prepared ?? undefined);
+      // Their instruction, unless they changed the mission: what they took out of it is not asked for.
+      const typed = typing ? (state.missionEdited ? params.mission : sent?.trim()) : undefined;
       try {
-        const result = await client.request(
-          'agent.create',
-          createParams(session, state.form, suggestion, state.proposal),
-        );
+        const result = await client.request('agent.create', {
+          ...params,
+          ...(typed ? { typed } : {}),
+        });
         if (sent !== null) forget(session, sent);
         if (proposal !== null) edits.delete(`${session}/${proposal}`);
         if (sending === opening) state.session = null;
         return result;
       } catch (error) {
-        if (sending === opening) state.error = (error as Error).message;
+        if (sending !== opening) return null;
+        const { message, data } = error as Error & { data?: { code?: unknown } };
+        if (data?.code === 'LAUNCH_PROPOSAL_CHANGED') {
+          await showNewVersion(message);
+        } else state.error = message;
         return null;
       } finally {
         if (sending === opening) state.busy = false;

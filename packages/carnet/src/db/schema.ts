@@ -16,6 +16,9 @@ import {
   SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
 import { V51_JOB_STEPS } from './v51-job-steps.ts';
+import { V56_ORCHESTRATOR } from './v56-orchestrator.ts';
+import { V58_NO_RUNS } from './v58-no-runs.ts';
+import { V59_TYPED_WORDS } from './v59-typed-words.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1399,6 +1402,34 @@ DROP TABLE job_repair_new;
 ALTER TABLE sessions ADD COLUMN chosen_age TEXT;
 ALTER TABLE sessions ADD COLUMN chosen_age_at TEXT;
 `,
+  // Until now, an agent nothing ran any more only said so in its note, written with the row.
+  `
+ALTER TABLE agents ADD COLUMN stop_kind TEXT CHECK (stop_kind IN ('down', 'paused'));
+ALTER TABLE agents ADD COLUMN stop_cause TEXT;
+ALTER TABLE agents ADD COLUMN stopped_at TEXT;
+UPDATE agents SET stop_kind = 'down', stop_cause = substr(note, 10), stopped_at = updated_at
+WHERE status = 'running' AND pending_status IS NULL AND note IN ('stopped: server restarted', 'stopped: session closed');
+`,
+  // No level of its own stands for the one of the kind.
+  `
+ALTER TABLE agents ADD COLUMN level INTEGER CHECK (level BETWEEN 1 AND 4);
+ALTER TABLE agents ADD COLUMN waiting_for_room_since TEXT;
+`,
+  `
+ALTER TABLE agents ADD COLUMN queued_waits_since TEXT;
+-- Apart from agents: an entry may hold images, and every read of an agent would load them.
+CREATE TABLE room_queue (
+  agent_id INTEGER PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+  entry TEXT NOT NULL
+);
+`,
+  V56_ORCHESTRATOR,
+  // A gesture on agents, told as its own line of a thread: the other lines leave it null.
+  `
+ALTER TABLE agent_lines ADD COLUMN gesture TEXT;
+`,
+  V58_NO_RUNS,
+  V59_TYPED_WORDS,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

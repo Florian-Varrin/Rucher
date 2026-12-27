@@ -1,30 +1,31 @@
 ---
 name: rucher
-description: Rucher multi-agent workflow. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
+description: Rucher multi-agent rules. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
 ---
 
 <!-- Generated from docs/workflow.md by pnpm run build. Do not edit. -->
 
-# Multi-agent workflow
+# Multi-agent rules
 
 ## Agent kinds
 
 Every agent has a kind: it sets what the agent may do, what it hands in and its next action.
 
-| Kind        | Role                                    | Writes code                  | Runs as                     | Next action           |
-| ----------- | --------------------------------------- | ---------------------------- | --------------------------- | --------------------- |
-| `research`  | answers one question                    | no                           | fork, or cold with `--cold` | inject                |
-| `plan`      | plans a task, asks its open questions   | no                           | fork                        | validate              |
-| `implement` | implements a task in its own worktree   | yes                          | fork with a worktree        | apply                 |
-| `review`    | reviews an implement agent or main      | no                           | cold, fork with `--fork`    | triage                |
-| `free`      | does its task, declares its deliverable | in a worktree given at start | fork                        | from what it declares |
+| Kind        | Role                               | Writes code         | Runs as                  | Next action    |
+| ----------- | ---------------------------------- | ------------------- | ------------------------ | -------------- |
+| `research`  | answers one question               | no                  | fork, `--cold` for cold  | inject         |
+| `plan`      | plans a task, asks open questions  | no                  | fork                     | validate       |
+| `implement` | implements a task in a worktree    | yes                 | fork with a worktree     | apply          |
+| `review`    | reviews an implement agent or main | no                  | cold, fork with `--fork` | triage         |
+| `verify`    | checks the work by running it      | small fixes         | cold, isolated           | triage, apply  |
+| `free`      | does any task, declares its output | in a given worktree | fork                     | as it declares |
 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
-- **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
+- **Launch:** `/rucher:start <kind> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line; the contract comes from Carnet, not the prompt.
 - **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on the user". When the agent meant is unclear, ask back.
 
-- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
+- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` (its goal), `why`, `done` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
 
 ## Status
 
@@ -34,7 +35,7 @@ Update statuses before and after each piece of work, not at the end of the turn,
 
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
-- A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
+- Offer first, over `agent_report`'s recommendation, the next step the human or plan set: review, send back, review anew (3 send-backs unless said), then promote that reviewer to implement; apply.
 - Only an isolated kind gets a worktree, when the human allows worktrees; `ISOLATION_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent

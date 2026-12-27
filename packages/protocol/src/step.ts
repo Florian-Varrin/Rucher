@@ -8,6 +8,7 @@ import {
   DeliverLevelSchema,
   parseThen,
 } from './kinds.ts';
+import { LevelSchema } from './level.ts';
 import { PresetRunObjectSchema } from './preset.ts';
 import { type RunPair, RunPairSchema } from './run.ts';
 
@@ -28,8 +29,22 @@ const briefShape = {
 export const BriefSchema = z.strictObject(briefShape);
 export type TaskBrief = z.infer<typeof BriefSchema>;
 
+// What a launch or a promotion adds to its mission, which is the goal. All optional.
+export const launchBriefShape = {
+  why: z.string().optional(),
+  done: z.string().optional(),
+  budget: z.object(budgetShape).optional(),
+};
+export const LaunchBriefSchema = z.object(launchBriefShape);
+export type LaunchBrief = z.infer<typeof LaunchBriefSchema>;
+export type LaunchBriefInput = z.input<typeof LaunchBriefSchema>;
+
 // `job` and `main:<range>` are targets, so no step may be called so.
 export const STEP_ID = /^(?!(job|main)$)[A-Za-z0-9][A-Za-z0-9_-]*$/;
+/** Starts the ids of the steps a launch writes for its chain, which leaves the others to plans. */
+export const CHAIN_STEP_PREFIX = 'then-';
+export const chainStepId = (n: number): string => `${CHAIN_STEP_PREFIX}${n}`;
+
 const stepId = z
   .string()
   .regex(STEP_ID, 'letters, digits, dashes and underscores; job and main are taken');
@@ -50,8 +65,12 @@ const StepRunSchema = z.unknown().transform((value, context): RunPair => {
     value,
   );
   if (parsed.success) return parsed.data;
-  for (const { message, path } of parsed.error.issues) {
-    context.addIssue({ code: 'custom', message, path });
+  for (const issue of parsed.error.issues) {
+    if (issue.code === 'unrecognized_keys') {
+      for (const key of issue.keys) {
+        context.addIssue({ code: 'custom', message: 'is not a field', path: [...issue.path, key] });
+      }
+    } else context.addIssue({ code: 'custom', message: issue.message, path: issue.path });
   }
   return z.NEVER;
 });
@@ -74,6 +93,7 @@ const stepShape = {
   preset: definitionName.optional(),
   run: StepRunSchema.optional(),
   mode: AgentModeSchema.optional(),
+  level: LevelSchema.optional(),
   repos: unique(text).optional(),
   deps: unique(stepId).optional(),
   target: StepTargetSchema.optional(),
@@ -106,8 +126,52 @@ export const StepProblemSchema = z.object({
   step: z.string().nullable(),
   field: z.string(),
   message: z.string(),
+  // In the plan's text, from 1.
+  line: z.number().int().positive().optional(),
+  // What to write instead.
+  fix: z.string().optional(),
 });
 export type StepProblem = z.infer<typeof StepProblemSchema>;
+
+// A written step that cannot be drawn: without a readable id, or with that of another.
+export const UndrawnStepSchema = z.object({
+  title: z.string(),
+  line: z.number().int().positive(),
+  problems: z.array(StepProblemSchema),
+  warnings: z.array(StepProblemSchema).optional(),
+});
+export type UndrawnStep = z.infer<typeof UndrawnStepSchema>;
+
+function readFields(shape: z.ZodRawShape, value: unknown): Record<string, unknown> {
+  const read: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(shape)) {
+    const parsed = z.safeParse(schema, (value as Record<string, unknown> | null)?.[key]);
+    if (parsed.success && parsed.data !== undefined) read[key] = parsed.data;
+  }
+  return read;
+}
+
+/** What is right of a refused step: `loop` and `run` field by field, `deps` item by item. */
+export function readableStepFields(value: unknown): Partial<Step> {
+  const read = readFields(stepShape, value);
+  if (read['loop'] === undefined) {
+    const loop = readFields(loopShape, (value as { loop?: unknown } | null)?.loop);
+    if (Object.keys(loop).length > 0) read['loop'] = loop;
+  }
+  const { run, deps } = (value ?? {}) as { run?: unknown; deps?: unknown };
+  if (read['run'] === undefined && typeof run === 'object' && run !== null) {
+    const fields = Object.entries(run).map(
+      ([key, one]) => StepRunSchema.safeParse({ [key]: one }).data ?? {},
+    );
+    const right = Object.assign({}, ...fields) as RunPair;
+    if (Object.keys(right).length > 0) read['run'] = right;
+  }
+  if (read['deps'] === undefined && Array.isArray(deps)) {
+    const right = deps.filter((id): id is string => stepId.safeParse(id).success);
+    if (right.length > 0) read['deps'] = [...new Set(right)];
+  }
+  return read as Partial<Step>;
+}
 
 /** Each step on its own, plus unique ids; how steps refer to each other is not checked. */
 export function readSteps(values: readonly unknown[]): {
@@ -178,6 +242,19 @@ export type StepState = z.infer<typeof StepStateSchema>;
 export const StepMoveSchema = z.enum(['agent', 'user', 'server']).nullable();
 export type StepMove = z.infer<typeof StepMoveSchema>;
 
+/** Where a step of a running job stands, as a client shows it. */
+export const StepLiveSchema = z.object({
+  text: z.string(),
+  // done, skipped, working, yours, held or next; a client shows one it does not know as next.
+  tone: z.string(),
+  why: z.string().optional(),
+  // Each answers that option of a pending item.
+  choices: z
+    .array(z.object({ item: z.string(), option: z.string(), label: z.string() }))
+    .optional(),
+});
+export type StepLive = z.infer<typeof StepLiveSchema>;
+
 export const JobStepViewSchema = z.object({
   // Not strict: a client reads a step with fields it does not know.
   step: z.object({
@@ -192,15 +269,33 @@ export const JobStepViewSchema = z.object({
       .optional(),
     brief: z.object({ ...briefShape, budget: z.object(budgetShape).optional() }),
   }),
+  // What a step that targets no agent reads, in words.
+  reads: z.string().optional(),
+  // False for a loop with no agent to send back to.
+  sendsBack: z.boolean().optional(),
   // From 1: the steps of one wave can run side by side.
   wave: z.number().int().positive(),
   // From 0: its place from left to right, after what it reads or waits for.
   column: z.number().int().nonnegative(),
+  // From 0, halves included: its place from top to bottom.
+  row: z.number().nonnegative().optional(),
+  // The steps an arrow comes from, all in earlier columns; a loop's way back is not one.
+  after: z.array(z.string()).optional(),
   state: StepStateSchema,
   waitsOn: z.array(z.string()),
   move: StepMoveSchema,
   agent: z.string().nullable(),
   // The loop's rounds already sent back, on the step that declares it.
   round: z.number().int().nonnegative(),
+  // Those its loop may send back.
+  rounds: z.number().int().nonnegative().optional(),
+  // What it would run on: the kind's short tag, `harness·context·model·effort` and the load level.
+  abbr: z.string().optional(),
+  runTag: z.string().optional(),
+  level: LevelSchema.optional(),
+  // Only on the steps of an approved plan, as `plan.show` gives them.
+  live: StepLiveSchema.optional(),
+  // How an amendment that waits differs from the approved plan.
+  change: z.string().optional(),
 });
 export type JobStepView = z.infer<typeof JobStepViewSchema>;

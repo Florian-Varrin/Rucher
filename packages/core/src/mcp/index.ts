@@ -11,4 +11,6 @@ export {
   type ToolOutput,
   TOOLS,
   toolsFor,
+  resumeOutcomes,
+  type Outcome,
 } from './tools.ts';

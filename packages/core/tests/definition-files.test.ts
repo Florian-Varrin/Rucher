@@ -10,7 +10,6 @@ import {
   kindsListData,
   kindsShowData,
   saveDefinition,
-  workflowsShowData,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -32,7 +31,7 @@ const CHECKER = {
 
 test('a saved kind is read back at once, in its layer', () => {
   const { env, workspace, user } = setup();
-  const saved = saveDefinition(env, workspace, 'kinds', {
+  const saved = saveDefinition(env, workspace, {
     layer: 'user',
     name: 'checker',
     fields: CHECKER,
@@ -49,7 +48,7 @@ test('a saved kind is read back at once, in its layer', () => {
     abbr: 'ck',
     contract: 'Check the docs.',
   });
-  const again = saveDefinition(env, workspace, 'kinds', {
+  const again = saveDefinition(env, workspace, {
     layer: 'user',
     name: 'checker',
     fields: { ...CHECKER, abbr: 'chk' },
@@ -70,39 +69,16 @@ test('an invalid kind is refused with its problems, and nothing is written', () 
     fields: { ...CHECKER, produces: ['changes'], supervisor: ['triage'] },
     body: '',
   };
-  const problems = checkDraft(env, workspace, 'kinds', draft).problems;
+  const problems = checkDraft(env, workspace, draft).problems;
   expect(problems.map((problem) => problem.message).join('\n')).toMatch(
     /produces changes needs access isolated only/,
   );
   expect(problems[0]).toMatchObject({ name: 'broken', layer: 'workspace' });
-  expect(() => saveDefinition(env, workspace, 'kinds', draft)).toThrow(
+  expect(() => saveDefinition(env, workspace, draft)).toThrow(
     /kind broken not saved: .*supervisor triage needs produces findings/,
   );
   expect(existsSync(join(workspace.definition, 'kinds', 'broken.md'))).toBe(false);
   expect(existsSync(join(user, 'kinds'))).toBe(false);
-});
-
-test('a kind draft that would break a workflow is refused', () => {
-  const { env, workspace } = setup();
-  saveDefinition(env, workspace, 'kinds', {
-    layer: 'user',
-    name: 'checker',
-    fields: CHECKER,
-    body: '',
-  });
-  saveDefinition(env, workspace, 'workflows', {
-    layer: 'workspace',
-    name: 'check-then-review',
-    fields: { steps: [{ kind: 'checker' }, { kind: 'review', via: 'spawn' }] },
-    body: '',
-  });
-  const problems = checkDraft(env, workspace, 'kinds', {
-    layer: 'user',
-    name: 'checker',
-    fields: { ...CHECKER, mode: 'nope' },
-    body: '',
-  }).problems;
-  expect(problems.map((problem) => problem.name)).toEqual(['checker', 'check-then-review']);
 });
 
 test('check without a draft lists every problem of the layers, a draft only those it brings', () => {
@@ -110,24 +86,24 @@ test('check without a draft lists every problem of the layers, a draft only thos
   const directory = join(workspace.definition, 'kinds');
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'old.md'), '---\nname: old\nabbr: X\n---\n');
-  expect(checkDraft(env, workspace, 'kinds').problems).toEqual([
+  expect(checkDraft(env, workspace).problems).toEqual([
     expect.objectContaining({ name: 'old', layer: 'workspace', path: join(directory, 'old.md') }),
   ]);
   expect(
-    checkDraft(env, workspace, 'kinds', {
+    checkDraft(env, workspace, {
       layer: 'workspace',
       name: 'checker',
       fields: CHECKER,
       body: '',
     }).problems,
   ).toEqual([]);
-  expect(checkDraft(env, null, 'kinds').problems).toEqual([]);
+  expect(checkDraft(env, null).problems).toEqual([]);
 });
 
 test('the workspace layer needs a workspace; a file holding another definition is never overwritten', () => {
   const { env, workspace } = setup();
   expect(() =>
-    saveDefinition(env, null, 'kinds', {
+    saveDefinition(env, null, {
       layer: 'workspace',
       name: 'checker',
       fields: CHECKER,
@@ -138,7 +114,7 @@ test('the workspace layer needs a workspace; a file holding another definition i
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'checker.md'), `---\nname: other\n---\n`);
   expect(() =>
-    saveDefinition(env, workspace, 'kinds', {
+    saveDefinition(env, workspace, {
       layer: 'workspace',
       name: 'checker',
       fields: CHECKER,
@@ -149,7 +125,7 @@ test('the workspace layer needs a workspace; a file holding another definition i
 
 test('customizing a built-in kind writes the masking version, extending it under its name', () => {
   const { env, workspace } = setup();
-  const saved = customizeDefinition(env, workspace, 'kinds', {
+  const saved = customizeDefinition(env, workspace, {
     name: 'review',
     layer: 'workspace',
   });
@@ -160,17 +136,17 @@ test('customizing a built-in kind writes the masking version, extending it under
     'workspace',
     'built-in',
   ]);
-  expect(() =>
-    customizeDefinition(env, workspace, 'kinds', { name: 'review', layer: 'workspace' }),
-  ).toThrow(/already in the workspace layer/);
-  expect(() =>
-    customizeDefinition(env, workspace, 'kinds', { name: 'nothing', layer: 'user' }),
-  ).toThrow(/No kind named nothing below the user layer/);
+  expect(() => customizeDefinition(env, workspace, { name: 'review', layer: 'workspace' })).toThrow(
+    /already in the workspace layer/,
+  );
+  expect(() => customizeDefinition(env, workspace, { name: 'nothing', layer: 'user' })).toThrow(
+    /No kind named nothing below the user layer/,
+  );
 });
 
 test('customizing under another name copies every field and keeps the cold root', () => {
   const { env, workspace } = setup();
-  const saved = customizeDefinition(env, workspace, 'kinds', {
+  const saved = customizeDefinition(env, workspace, {
     name: 'review',
     layer: 'user',
     as: 'security-review',
@@ -184,37 +160,10 @@ test('customizing under another name copies every field and keeps the cold root'
   );
 });
 
-test('a workflow saves, customizes and copies through the same layers', () => {
-  const { env, workspace } = setup();
-  const masked = customizeDefinition(env, workspace, 'workflows', {
-    name: 'feature',
-    layer: 'user',
-  });
-  expect(readFileSync(masked.path, 'utf8')).toBe('---\nname: feature\nextends: feature\n---\n');
-  const copy = customizeDefinition(env, workspace, 'workflows', {
-    name: 'feature',
-    layer: 'workspace',
-    as: 'my-feature',
-  });
-  const workflows = definitions(env, workspace).workflows();
-  expect(workflows.resolved.get('my-feature')?.value).toEqual(
-    workflows.resolved.get('feature')?.value,
-  );
-  expect(copy.layer).toBe('workspace');
-  expect(() =>
-    saveDefinition(env, workspace, 'workflows', {
-      layer: 'user',
-      name: 'loose',
-      fields: { steps: [{ kind: 'nothing' }] },
-      body: '',
-    }),
-  ).toThrow(/workflow loose not saved: .*no valid kind named nothing/);
-});
-
 test("show gives a layer definition's own file for the editors, null for a built-in", () => {
   const { env, workspace } = setup();
-  customizeDefinition(env, workspace, 'kinds', { name: 'review', layer: 'workspace' });
-  saveDefinition(env, workspace, 'kinds', {
+  customizeDefinition(env, workspace, { name: 'review', layer: 'workspace' });
+  saveDefinition(env, workspace, {
     layer: 'user',
     name: 'checker',
     fields: CHECKER,
@@ -228,24 +177,17 @@ test("show gives a layer definition's own file for the editors, null for a built
     body: 'Check the docs.',
   });
   expect(kindsShowData(kinds, 'plan').file).toBeNull();
-  customizeDefinition(env, workspace, 'workflows', { name: 'feature', layer: 'user' });
-  const workflows = definitions(env, workspace).workflows();
-  expect(workflowsShowData(workflows, 'feature').file).toEqual({
-    extends: 'feature',
-    fields: {},
-    body: '',
-  });
 });
 
 test('a draft check gives the definition it merges to, even with problems', () => {
   const { env, workspace } = setup();
   const draft = { layer: 'user' as const, name: 'checker', fields: CHECKER, body: 'Check.' };
-  expect(checkDraft(env, workspace, 'kinds')).toEqual({
+  expect(checkDraft(env, workspace)).toEqual({
     problems: [],
     resolved: null,
     sources: null,
   });
-  const valid = checkDraft(env, workspace, 'kinds', draft);
+  const valid = checkDraft(env, workspace, draft);
   expect(valid.problems).toEqual([]);
   expect(valid.resolved).toMatchObject({
     name: 'checker',
@@ -254,17 +196,17 @@ test('a draft check gives the definition it merges to, even with problems', () =
     target: 'none',
     contract: 'Check.',
   });
-  const broken = checkDraft(env, workspace, 'kinds', {
+  const broken = checkDraft(env, workspace, {
     ...draft,
     fields: { ...CHECKER, supervisor: ['triage'] },
   });
   expect(broken.problems).not.toEqual([]);
   expect(broken.resolved).toMatchObject({ name: 'checker', abbr: 'ck', supervisor: ['triage'] });
-  const partial = checkDraft(env, workspace, 'kinds', { ...draft, fields: { abbr: 'ck' } });
+  const partial = checkDraft(env, workspace, { ...draft, fields: { abbr: 'ck' } });
   expect(partial.problems).not.toEqual([]);
   expect(partial.resolved).toMatchObject({ abbr: 'ck', contract: 'Check.' });
   expect(partial.resolved).not.toHaveProperty('mode');
-  const unreadable = checkDraft(env, workspace, 'kinds', {
+  const unreadable = checkDraft(env, workspace, {
     ...draft,
     fields: { ...CHECKER, abbr: '', mode: 'nope' },
   });
@@ -273,7 +215,7 @@ test('a draft check gives the definition it merges to, even with problems', () =
   expect(unreadable.resolved).not.toHaveProperty('abbr');
   expect(unreadable.resolved).not.toHaveProperty('mode');
 
-  const inherited = checkDraft(env, workspace, 'kinds', {
+  const inherited = checkDraft(env, workspace, {
     ...draft,
     extends: 'review',
     fields: { abbr: 'x' },
@@ -281,7 +223,7 @@ test('a draft check gives the definition it merges to, even with problems', () =
   expect(inherited.problems).not.toEqual([]);
   expect(inherited.resolved).toMatchObject({ abbr: expect.any(String), mode: 'cold' });
 
-  const missingBase = checkDraft(env, workspace, 'kinds', {
+  const missingBase = checkDraft(env, workspace, {
     ...draft,
     extends: 'nowhere',
     fields: { abbr: 'ck', mode: 'nope' },
@@ -293,7 +235,7 @@ test('a draft check gives the definition it merges to, even with problems', () =
   const brokenBase = join(workspace.definition, 'kinds');
   mkdirSync(brokenBase, { recursive: true });
   writeFileSync(join(brokenBase, 'base.md'), '---\nname: base\nabbr: bs\nmode: fork\n---\n');
-  const onBrokenBase = checkDraft(env, workspace, 'kinds', {
+  const onBrokenBase = checkDraft(env, workspace, {
     ...draft,
     layer: 'workspace',
     extends: 'base',
@@ -302,51 +244,8 @@ test('a draft check gives the definition it merges to, even with problems', () =
   expect(onBrokenBase.problems).not.toEqual([]);
   expect(onBrokenBase.resolved).toMatchObject({ abbr: 'bs', mode: 'fork', access: ['read-only'] });
 
-  saveDefinition(env, workspace, 'kinds', { ...draft, layer: 'workspace' });
-  expect(checkDraft(env, workspace, 'kinds', draft).resolved).toBeNull();
-});
-
-test('a workflow draft merges to its steps, even invalid, and null when masked', () => {
-  const { env, workspace } = setup();
-  const draft = {
-    layer: 'user' as const,
-    name: 'review-twice',
-    fields: { steps: [{ kind: 'review' }, { kind: 'review', via: 'spawn' }] },
-    body: 'Twice.',
-  };
-  const valid = checkDraft(env, workspace, 'workflows', draft);
-  expect(valid.problems).toEqual([]);
-  expect(valid.resolved).toMatchObject({ name: 'review-twice', notes: 'Twice.' });
-
-  const invalid = checkDraft(env, workspace, 'workflows', {
-    ...draft,
-    fields: { steps: [{ kind: 'review' }, { kind: 'review' }] },
-  });
-  expect(invalid.problems).not.toEqual([]);
-  expect(invalid.resolved).toMatchObject({
-    name: 'review-twice',
-    steps: [{ kind: 'review' }, { kind: 'review' }],
-  });
-
-  const kindless = checkDraft(env, workspace, 'workflows', {
-    ...draft,
-    fields: { steps: [{ kind: 'review' }, { kind: '', via: 'spawn' }, { kind: 'review' }] },
-  });
-  expect(kindless.problems).not.toEqual([]);
-  expect(kindless.resolved).toMatchObject({
-    steps: [{ kind: 'review' }, { via: 'spawn' }, { kind: 'review' }],
-  });
-
-  const missingBase = checkDraft(env, workspace, 'workflows', {
-    ...draft,
-    extends: 'nowhere',
-    fields: { steps: [{ kind: 'review' }] },
-  });
-  expect(missingBase.problems).not.toEqual([]);
-  expect(missingBase.resolved).toMatchObject({ steps: [{ kind: 'review' }] });
-
-  saveDefinition(env, workspace, 'workflows', { ...draft, layer: 'workspace' });
-  expect(checkDraft(env, workspace, 'workflows', draft).resolved).toBeNull();
+  saveDefinition(env, workspace, { ...draft, layer: 'workspace' });
+  expect(checkDraft(env, workspace, draft).resolved).toBeNull();
 });
 
 test('a cyclic base is left out of the draft, and an invalid row keeps its declared extends', () => {
@@ -361,7 +260,7 @@ test('a cyclic base is left out of the draft, and an invalid row keeps its decla
     fields: { abbr: 'aa' },
     body: '',
   };
-  const cyclic = checkDraft(env, workspace, 'kinds', draft);
+  const cyclic = checkDraft(env, workspace, draft);
   expect(cyclic.problems).not.toEqual([]);
   expect(cyclic.resolved).toMatchObject({ name: 'a', abbr: 'aa' });
   expect(cyclic.resolved).not.toHaveProperty('mode');

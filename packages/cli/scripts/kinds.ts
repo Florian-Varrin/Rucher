@@ -3,24 +3,19 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Sources, not the packages: this script runs while the workspace packages build.
 import { parseFrontmatter } from '../../config/src/frontmatter.ts';
-import {
-  type KindFields,
-  KindFieldsSchema,
-  WorkflowFieldsSchema,
-} from '../../protocol/src/kinds.ts';
+import { type KindFields, KindFieldsSchema } from '../../protocol/src/kinds.ts';
 import { type PresetFields, PresetFieldsSchema } from '../../protocol/src/preset.ts';
 import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
-export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
 export const PRESETS_DIRECTORY = `${repositoryRoot}docs/presets`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
 export const SPEC_SKILL_SOURCE = `${repositoryRoot}docs/spec-skill/SKILL.md`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
-export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
+export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'verify', 'free'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
@@ -109,7 +104,7 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export const START_ARGUMENTS =
-  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]';
+  '<kind> <task> [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]';
 
 const START_MARKER = '<!-- skill:start -->';
 
@@ -124,7 +119,7 @@ export function renderStartSkill(body: string): string {
   return `${frontmatter({
     name: 'start',
     description:
-      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; free, a custom kind, or a workflow (feature, bugfix…). Only when the human asks for an agent.',
+      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; verify runs the full tests and the app, and fixes what is small; free or a custom kind. Only when the human asks for an agent.',
     'argument-hint': START_ARGUMENTS,
   })}
 ${GENERATED('docs/kinds/README.md')}
@@ -199,47 +194,6 @@ export function renderBuiltInKinds(docs: KindDoc[]): string {
   return `${GENERATED_TS('docs/kinds/*.md')}\nimport type { BuiltInKind } from '../kind-registry.ts';\n\nexport const BUILT_IN_KINDS: readonly BuiltInKind[] = [\n${kinds.join('\n')}\n];\n`;
 }
 
-export interface WorkflowDoc {
-  name: string;
-  source: string;
-}
-
-// Checked here so a broken built-in fails the build; Carnet parses the kept source itself.
-export function parseWorkflow(file: string, text: string): WorkflowDoc {
-  const { meta } = parseFrontmatter(text);
-  const { name, extends: base, ...rest } = meta;
-  if (name !== file) throw new Error(`docs/workflows/${file}.md declares name ${String(name)}`);
-  if (base !== undefined) throw new Error(`docs/workflows/${file}.md: a built-in extends nothing`);
-  const parsed = WorkflowFieldsSchema.safeParse(rest);
-  const kindless = parsed.data?.steps?.some((step) => step.kind === undefined);
-  if (!parsed.success || !parsed.data.steps || kindless) {
-    const issues = parsed.success
-      ? [kindless ? 'steps: each needs a kind' : 'steps: required']
-      : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
-    throw new Error(`docs/workflows/${file}.md: ${issues.join('; ')}`);
-  }
-  return { name, source: text.trim() };
-}
-
-export function readWorkflows(): WorkflowDoc[] {
-  return readdirSync(WORKFLOWS_DIRECTORY)
-    .filter((file) => file.endsWith('.md') && file !== 'README.md')
-    .sort()
-    .map((file) =>
-      parseWorkflow(
-        file.slice(0, -'.md'.length),
-        readFileSync(`${WORKFLOWS_DIRECTORY}/${file}`, 'utf8'),
-      ),
-    );
-}
-
-export function renderBuiltInWorkflows(docs: WorkflowDoc[]): string {
-  const workflows = docs.map(
-    (doc) => `  {\n    name: '${doc.name}',\n    source: ${templateLiteral(doc.source)},\n  },`,
-  );
-  return `${GENERATED_TS('docs/workflows/*.md')}\nimport type { BuiltInWorkflow } from '../workflow-registry.ts';\n\nexport const BUILT_IN_WORKFLOWS: readonly BuiltInWorkflow[] = [\n${workflows.join('\n')}\n];\n`;
-}
-
 export interface PresetDoc {
   name: string;
   fields: PresetFields;
@@ -286,15 +240,10 @@ export function renderSpecSkill(text: string): string {
   return `${GENERATED_TS('docs/spec-skill/SKILL.md')}\nexport const SPEC_SKILL = ${templateLiteral(text)};\n`;
 }
 
-export function generatedFiles(
-  docs: KindDoc[],
-  actions: ActionDoc[],
-  workflows: WorkflowDoc[] = readWorkflows(),
-): Map<string, string> {
+export function generatedFiles(docs: KindDoc[], actions: ActionDoc[]): Map<string, string> {
   return new Map([
     ['next-actions.ts', renderNextSteps(actions)],
     ['kinds.ts', renderBuiltInKinds(docs)],
-    ['workflows.ts', renderBuiltInWorkflows(workflows)],
     ['presets.ts', renderBuiltInPresets(readPresets())],
     ['spec-skill.ts', renderSpecSkill(readFileSync(SPEC_SKILL_SOURCE, 'utf8'))],
   ]);

@@ -1,0 +1,324 @@
+import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
+import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
+import {
+  leadBrief,
+  type LeadStep,
+  leadWakeText,
+  renderMainContext,
+  VERIFY_HELD,
+} from '@rucher/render';
+import { reportPath } from '@rucher/system';
+import type { Carnet } from './carnet.ts';
+import { failedContext, waiterOf } from './main-context.ts';
+import { passUpUndecided } from './gestures.ts';
+import { pendingItems } from './pending.ts';
+import { workspaceRules } from './prompt/prompt.ts';
+
+export const LEAD_STOPPED = 'stopped by hand';
+export const LEAD_CRASHED = 'it failed again right after its restart';
+
+const SESSION_LINES: ReadonlySet<string> = new Set([
+  'plan.approved',
+  'job.launched',
+  'job.step',
+  'job.ended',
+  'job.done',
+]);
+
+// What makes it take a turn; the other lines wait for that turn.
+const WAKING = new Set([
+  'agent.ended',
+  'agent.failed',
+  'agent.unresumed',
+  'agent.closed',
+  'agent.stopped',
+  'step.blocked',
+  'lead.answered',
+  'gesture.answered',
+  'job.ready',
+  VERIFY_HELD,
+]);
+
+const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);
+
+/**
+ * The states of an orchestrator. `moveLead` makes every move between them, but for the ones its
+ * turns make (not started or at rest, to at work and back) and for giving its job back, which is
+ * closing it.
+ */
+export type LeadState =
+  | 'not_started'
+  | 'at_rest'
+  | 'at_work'
+  // Its session is closed, or a server restart stopped it.
+  | 'session_closed'
+  | 'stopped'
+  | 'failed'
+  | 'given_back';
+
+export type LeadMove =
+  // A person stops it.
+  | { to: 'stop' }
+  // It failed again right after its restart.
+  | { to: 'fail' }
+  // Its session closes or the server stops.
+  | { to: 'close'; cause: string }
+  // The server brings it back by itself.
+  | { to: 'reopen' }
+  // A person brings it back.
+  | { to: 'resume' };
+
+const UP: readonly LeadState[] = ['not_started', 'at_rest', 'at_work', 'session_closed'];
+
+const FROM: Record<LeadMove['to'], readonly LeadState[]> = {
+  stop: [...UP, 'failed'],
+  fail: UP,
+  close: UP,
+  reopen: UP,
+  resume: [...UP, 'stopped', 'failed'],
+};
+
+export function leadState(lead: Agent, atWork = false): LeadState {
+  if (lead.status === 'closed') return 'given_back';
+  const cause = lead.stopped?.cause;
+  if (cause === LEAD_STOPPED) return 'stopped';
+  if (cause === LEAD_CRASHED) return 'failed';
+  if (lead.stopped) return 'session_closed';
+  if (atWork) return 'at_work';
+  return lead.harnessRef ? 'at_rest' : 'not_started';
+}
+
+/** A stop only a person lifts. */
+export function leadStays(agent: Agent): boolean {
+  const state = leadState(agent);
+  return state === 'stopped' || state === 'failed';
+}
+
+/** False when its state does not allow the move. */
+export function moveLead(carnet: Carnet, id: number, move: LeadMove): boolean {
+  const lead = carnet.agents.byId(id);
+  if (!lead || !FROM[move.to].includes(leadState(lead))) return false;
+  if (move.to === 'reopen' || move.to === 'resume') {
+    if (!lead.stopped) return true;
+    carnet.agents.clearStop(id);
+    tellDown(carnet, lead);
+    return true;
+  }
+  const cause = move.to === 'close' ? move.cause : move.to === 'stop' ? LEAD_STOPPED : LEAD_CRASHED;
+  if (lead.stopped) carnet.agents.recause(id, cause);
+  else carnet.agents.markStopped(id, { kind: 'down', cause });
+  return true;
+}
+
+// Every way back says which agents of the job are down, unless it has read it already.
+function tellDown(carnet: Carnet, lead: Agent): void {
+  const { session } = lead;
+  const lines = carnet.mainContext.list(session);
+  for (const agent of carnet.agents.list(session)) {
+    const { stopped } = agent;
+    if (agent.job !== lead.job || agent.role === 'orchestrator' || stopped?.kind !== 'down') {
+      continue;
+    }
+    const told = lines.some(
+      (line) =>
+        line.agentId === agent.id &&
+        line.kind === 'agent.failed' &&
+        line.createdAt >= stopped.since &&
+        (line.deliveredAt === null || (line.via === 'lead' && line.deliveredAt >= lead.startedAt)),
+    );
+    if (!told) carnet.mainContext.enqueue(session, failedContext(agent, stopped.cause));
+  }
+}
+
+export function jobLeader(carnet: Carnet, session: string, job: number): Agent | undefined {
+  return carnet.agents
+    .list(session)
+    .find((agent) => agent.role === 'orchestrator' && agent.job === job);
+}
+
+/** The orchestrators that have their job in hand. */
+export function sessionLeaders(carnet: Carnet, session: string): Agent[] {
+  return carnet.agents
+    .list(session)
+    .filter(
+      (agent) =>
+        agent.role === 'orchestrator' &&
+        agent.job !== null &&
+        carnet.jobs.require(session, agent.job).owner === 'orchestrator',
+    );
+}
+
+/**
+ * Marks what waits on the human as passed up: an agent's items, or under the orchestrator's own
+ * name what the job's steps wait for.
+ */
+export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: string): number {
+  const { session } = lead;
+  const own = sanitizeNote(name) === lead.name;
+  const items = pendingItems(carnet, session, []).filter((item) =>
+    own ? item.agent === null && item.job?.id === lead.job : item.agent === sanitizeNote(name),
+  );
+  for (const item of items) {
+    carnet.passedUp.mark(session, item.id, { by: 'orchestrator', why });
+  }
+  return items.length;
+}
+
+/** The orchestrator that says which of its job's agents the machine takes first. */
+export function machineLead(carnet: Carnet, agent: Agent): Agent | undefined {
+  if (agent.role === 'orchestrator' || agent.job === null) return undefined;
+  return sessionLeaders(carnet, agent.session).find(
+    (lead) => lead.job === agent.job && !leadStays(lead),
+  );
+}
+
+/** Creates the orchestrator of a job and hands it the job. */
+export function startLeader(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  handover?: Handover,
+): Agent {
+  const row = carnet.sessions.require(session);
+  const taken = new Set(carnet.agents.list(session).map((agent) => agent.name));
+  let name = `lead-${job}`;
+  for (let n = 2; taken.has(name); n++) name = `lead-${job}-${n}`;
+  const agent = carnet.jobs.startOrchestrator(session, {
+    name,
+    job,
+    task: `Lead job ${job}`,
+    context: 'fork',
+    harness: row.harness ?? DEFAULT_HARNESS,
+    model: row.model ?? undefined,
+    effort: isEffort(row.effort) ? row.effort : undefined,
+    level: 1,
+  });
+  carnet.jobs.handToOrchestrator(session, job, handover);
+  tellDown(carnet, agent);
+  return agent;
+}
+
+/** The job whose orchestrator a line is for; undefined for a line of the session. */
+export function ledJob(carnet: Carnet, session: string, item: MainContextItem): number | undefined {
+  // What the session follows its jobs by.
+  if (SESSION_LINES.has(item.kind)) return undefined;
+  let job: number | null | undefined;
+  if (item.agentId === null) job = (item.data as { job?: number } | null)?.job;
+  else {
+    const agent = carnet.agents.byId(item.agentId);
+    job = agent?.role === 'orchestrator' ? undefined : agent?.job;
+  }
+  if (job == null || carnet.jobs.require(session, job).owner !== 'orchestrator') return undefined;
+  // What was queued before the job was first handed over stays the session's.
+  const first = carnet.agents
+    .list(session, { includeClosed: true })
+    .find((agent) => agent.role === 'orchestrator' && agent.job === job);
+  return first && item.createdAt >= first.startedAt ? job : undefined;
+}
+
+interface LeadQueue {
+  // Not read yet.
+  pending: MainContextItem[];
+  // Read in a turn that never ended.
+  unfinished: MainContextItem[];
+}
+
+function leadQueue(carnet: Carnet, session: string, job: number): LeadQueue {
+  const own = (item: MainContextItem) => ledJob(carnet, session, item) === job;
+  return {
+    pending: carnet.mainContext.pending(session).filter(own),
+    unfinished: carnet.mainContext
+      .list(session, { delivered: true })
+      .toReversed()
+      .filter((item) => item.via === 'lead' && item.text === null && own(item)),
+  };
+}
+
+export function leadBriefText(carnet: Carnet, agent: Agent): string {
+  const { session } = agent;
+  const job = carnet.jobs.require(session, agent.job!);
+  const frozen = carnet.steps.frozen(job.id);
+  if (!carnet.workspace)
+    throw new RucherError('NO_WORKSPACE', 'The server runs agents of a workspace only');
+  const views = new Map(carnet.steps.views(session, job.id).map((view) => [view.step.id, view]));
+  const steps: LeadStep[] = frozen.map(({ step }) => ({
+    id: step.id,
+    title: step.title,
+    kind: step.kind,
+    state: views.get(step.id)!.state,
+    goal: step.brief?.goal,
+  }));
+  const reports = [
+    ...new Set(
+      carnet.agents
+        .list(session, { includeClosed: true })
+        .filter((one) => one.job === job.id && carnet.steps.ofPlan(one.id).length > 0)
+        .map((one) => one.reportPath ?? reportPath(carnet.workspace!, one.name, one.id)),
+    ),
+  ];
+  return leadBrief({
+    name: agent.name,
+    job: job.id,
+    title: job.title,
+    steps,
+    reports,
+    words: job.handover?.words,
+    rules: workspaceRules(carnet.workspace) || undefined,
+  });
+}
+
+// A hand-in that waits on the human alone says nothing the orchestrator is to judge.
+function waking(carnet: Carnet, session: string, pending: readonly MainContextItem[]): boolean {
+  const woken = pending.filter(wakesLead);
+  if (woken.some(({ kind }) => kind !== 'agent.ended')) return true;
+  if (woken.length === 0) return false;
+  const items = pendingItems(carnet, session, []);
+  return woken.some(({ agentId }) => {
+    const own = items.filter((item) => item.agent === carnet.agents.byId(agentId ?? 0)?.name);
+    return own.length === 0 || own.some((item) => item.expected?.who === 'owner');
+  });
+}
+
+export interface LeadWake {
+  text: string;
+  // The lines it tells for the first time.
+  ids: number[];
+  // Each line as it reads it, by item id.
+  read: [number, string][];
+}
+
+/** What to wake it with now; undefined when nothing needs it. */
+export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
+  const { pending, unfinished } = leadQueue(carnet, lead.session, lead.job!);
+  if (unfinished.length === 0 && !waking(carnet, lead.session, pending)) return undefined;
+  const waiter = waiterOf(carnet);
+  const told = [...unfinished, ...pending];
+  const { lines } = renderMainContext(told, Infinity, waiter);
+  return {
+    text: leadWakeText(lead.job!, lines, unfinished.length > 0),
+    ids: pending.map((item) => item.id),
+    read: told.map((item) => [item.id, renderMainContext([item], 1, waiter).lines[0]!]),
+  };
+}
+
+/** A turn of it ended well: what it read is dealt with. */
+export function leadDealtWith(
+  carnet: Carnet,
+  lead: Agent,
+  read: ReadonlyMap<number, string> = new Map(),
+): void {
+  const { unfinished } = leadQueue(carnet, lead.session, lead.job!);
+  const given = new Map<string, string>();
+  for (const { agentId, createdAt } of unfinished) {
+    const name = carnet.agents.byId(agentId ?? 0)?.name;
+    if (name !== undefined && createdAt > (given.get(name) ?? '')) given.set(name, createdAt);
+  }
+  if (given.size) {
+    const items = pendingItems(carnet, lead.session, []);
+    passUpUndecided(carnet, lead.session, items, given, 'orchestrator');
+  }
+  for (const item of unfinished) {
+    const text = read.get(item.id) ?? renderMainContext([item]).lines[0]!;
+    carnet.mainContext.setText(lead.session, item.id, text);
+  }
+}

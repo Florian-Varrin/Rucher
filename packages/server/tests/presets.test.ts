@@ -9,6 +9,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -52,6 +53,7 @@ async function boot({ spoken = true, models = MODELS as ModelInfo[] } = {}) {
       pollMs: 20,
       presetPollMs: 20,
       idleMinutes: 0,
+      decider: roomy,
       closeTimeoutMs: 1_000,
       log: { path: join(root, 'server.log'), write: () => undefined },
     });

@@ -10,11 +10,8 @@ export interface ParityEntry {
 }
 
 const CLIENT = 'Client plumbing: a main has no use for it';
-const NOT_SERVED =
-  'The server does not apply yet: a main applies with its own git, then agent_step';
 const HUMAN = "The human's gesture on a session, never a main's";
-const KINDS =
-  'For the launch proposal; a main names a kind or a workflow and agent_create resolves it';
+const KINDS = 'For the launch proposal; a main names a kind and agent_create resolves it';
 const EDITORS =
   "The editors' gesture; a main edits a definition file like any other, rucher kinds check checks it";
 
@@ -33,12 +30,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.create': { action: 'runners.create', tool: null, reason: HUMAN },
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
+  'session.detach': { action: 'runners.detach', tool: null, reason: HUMAN },
   'session.archive': { action: 'runners.archive', tool: 'session_archive' },
   'session.rename': { action: 'runners.rename', tool: 'session_new' },
   'session.done': { action: 'runners.done', tool: null, reason: HUMAN },
   'session.hide': { action: 'runners.hide', tool: null, reason: HUMAN },
   'job.rename': { action: 'jobs.rename', tool: 'job_rename' },
   'job.stop': { action: 'runners.stopJob', tool: 'agent_interrupt' },
+  'job.done': { action: 'jobs.end', tool: 'job_done' },
+  'job.step': { action: 'steps.skip', tool: null, reason: HUMAN },
+  'job.resume': { action: 'steps.hold', tool: null, reason: HUMAN },
   find: { action: 'search.find', tool: 'session_find' },
   'launch.suggest': {
     action: 'suggestLaunch',
@@ -64,6 +65,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'agent.inject': { action: 'agents.inject', tool: 'agent_inject' },
   'agent.modify': { action: 'agents.modify', tool: 'agent_modify' },
   'agent.close': { action: 'agents.drop', tool: 'agent_drop' },
+  'agent.resume': { action: 'agents.atWork', tool: 'agent_resume' },
   'agent.later': { action: 'agents.later', tool: 'agent_step' },
   'agent.next': {
     action: 'agents.next',
@@ -79,6 +81,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   },
   'chat.edit': { action: null, tool: null, reason: HUMAN },
   'chat.force': { action: null, tool: null, reason: HUMAN },
+  'chat.moment': { action: null, tool: null, reason: HUMAN },
   'chat.withdraw': { action: 'runners.withdraw', tool: null, reason: HUMAN },
   'chat.interrupt': { action: 'runners.interrupt', tool: 'agent_interrupt' },
   'chat.compact': { action: 'runners.compact', tool: 'agent_compact' },
@@ -116,6 +119,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   },
   'plan.show': { action: 'plans.show', tool: 'agent_report' },
   'plan.save': { action: 'plans.edit', tool: 'plan_save' },
+  'plan.stepChoices': {
+    action: 'plans.stepChoices',
+    tool: null,
+    reason: "A main edits the plan's text with plan_save",
+  },
+  'plan.setStep': {
+    action: 'plans.setStep',
+    tool: null,
+    reason: "A main edits the plan's text with plan_save",
+  },
   'kinds.list': { action: 'kinds', tool: null, reason: KINDS },
   'kinds.show': { action: 'kinds', tool: null, reason: KINDS },
   'kinds.check': { action: null, tool: null, reason: EDITORS },
@@ -127,18 +140,12 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'For a client that offers them; a main names a preset and agent_create resolves it',
   },
-  'workflows.list': { action: 'workflows', tool: null, reason: KINDS },
-  'workflows.show': { action: 'workflows', tool: null, reason: KINDS },
-  'workflows.check': { action: null, tool: null, reason: EDITORS },
-  'workflows.save': { action: null, tool: null, reason: EDITORS },
-  'workflows.customize': { action: null, tool: null, reason: EDITORS },
-  'workflows.delete': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
-  'apply.enqueue': { action: null, tool: null, reason: NOT_SERVED },
+  'apply.enqueue': { action: null, tool: 'agent_apply' },
   'apply.status': {
     action: 'applies.status',
     tool: null,
-    reason: NOT_SERVED,
+    reason: 'agent_apply answers with where each apply stands',
   },
   'apply.unapply': { action: null, tool: null, reason: HUMAN },
   'apply.commit': { action: null, tool: null, reason: HUMAN },
@@ -150,15 +157,26 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'ref.add': { action: 'references.add', tool: 'ref_add' },
   'ref.list': { action: 'references.list', tool: 'ref_list' },
   'ref.remove': { action: 'references.remove', tool: 'ref_remove' },
+  'spec.list': {
+    action: 'specs.panel',
+    tool: null,
+    reason: "The user's view of the spec folders; a main has their map and spec_read",
+  },
+  'spec.read': {
+    action: 'specs.show',
+    tool: null,
+    reason: 'Notes no read; a main reads with spec_read',
+  },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.
 export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_set: "The Main line is the main's own; clients read it from the changes feed",
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
+  job_start: "The main writes the steps; a client's job comes from a plan it approves",
   launch_propose:
     "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:
-    "Code domain until step 5: apply steps stay the main's until the server applies; a client's agent.next asks the main. Its later steps are agent.later, its sent_back step a client's agent.next send-back",
+    "Code domain until step 5: the steps of a delivery the server does not apply stay the main's. Its later steps are agent.later, its sent_back step a client's agent.next send-back",
 };

@@ -90,6 +90,7 @@ test('every key of the scheme runs its command', () => {
     ['KeyN', { altKey: true }, 'pending'],
     ['KeyS', { altKey: true }, 'sessions-panel'],
     ['KeyV', { altKey: true }, 'vim'],
+    ['KeyH', { altKey: true }, 'times'],
   ];
   for (const [code, init, call] of cases) {
     const target = host();
@@ -355,7 +356,7 @@ test('a name is found without its namespace, and a launch by the kind alone', as
 });
 
 test('what is not possible now is in neither list', async () => {
-  const target = host({ stoppableJobs: () => [], canStream: false });
+  const target = host({ stoppableJobs: () => [], doableJobs: () => [], canStream: false });
   expect(await rowsOf('job ', target)).toEqual(['job:rename']);
   expect(await rowsOf('gui ', target)).not.toContain('gui:stream');
   expect(paletteOf('job ', target).labels()).toEqual(['job:rename']);

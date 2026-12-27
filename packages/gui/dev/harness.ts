@@ -46,6 +46,8 @@ export interface ScriptOptions {
   stepMs?: number;
   // The turn to play for a text, instead of the default ones.
   script?: (said: string, stage: Stage) => Step[] | undefined;
+  // The models it lists, the first the default.
+  models?: string[];
 }
 
 export type Step =
@@ -213,7 +215,7 @@ class ScriptedRunner implements Runner {
     if (input.id) this.output.push({ type: 'delivered', id: input.id });
   }
 
-  private turnEnds(reason: 'done' | 'interrupted'): void {
+  private turnEnds(reason: 'done' | 'interrupted' | 'failed'): void {
     this.output.push({ type: 'turn-end', reason });
     this.busy = false;
     const next = this.waiting.shift();
@@ -559,11 +561,16 @@ class ScriptedRunner implements Runner {
     ];
   }
 
+  private tell(event: RunnerEvent): void {
+    if (event.type === 'turn-end') this.turnEnds(event.reason);
+    else this.output.push(event);
+  }
+
   private play(steps: Step[]): void {
     const [step, ...rest] = steps;
     if (!step) return;
     const next = () => {
-      const running = 'event' in step ? this.output.push(step.event) : step.run();
+      const running = 'event' in step ? this.tell(step.event) : step.run();
       if (running instanceof Promise) void running.then(() => this.play(rest));
       else this.play(rest);
     };
@@ -658,7 +665,10 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       effort: () => [],
     },
     clearCommands: ['clear'],
-    models: () => Promise.resolve([{ id: 'scripted', default: true }]),
+    models: () =>
+      Promise.resolve(
+        (options.models ?? ['scripted']).map((id, at) => ({ id, default: at === 0 })),
+      ),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
     ...(options.script ? { fork: (_parent: string, opts: StartOpts) => make(opts) } : {}),

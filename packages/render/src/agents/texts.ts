@@ -18,8 +18,8 @@ import {
   isOpen,
   type Question,
   recommendedRoute,
-  type WorkflowRun,
   outdatedByAnswers,
+  kindWord,
 } from '@rucher/carnet';
 import { EMOJI } from '../status/symbols.ts';
 import { formatFinding, underDiscussionText } from './items.ts';
@@ -38,7 +38,7 @@ export const RESOURCES_RULE =
 
 export function loopRule(target: string | null): string {
   const before = target ? `\`${target}\`` : 'the agent before you';
-  return `You are a step of a workflow loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
+  return `You are a step of a loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
 }
 
 export function notesRule(path: string): string {
@@ -68,7 +68,7 @@ export function writeRule(places: WritePlaces): string {
     !places.sandbox && places.temporary
       ? ' The temporary folder is yours, for throwaway files: create it if you need it, and delete it before you finish.'
       : '';
-  return `Write only to ${writePlacesText(places)}. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
+  return `Write only to ${writePlacesText(places)}. Write the report and notes with Write or Edit, never the shell: their folders exist. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
 }
 
 export function contextWarningText(path: string): string {
@@ -103,11 +103,12 @@ const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${k
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
 export function forkStartContext(
-  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'>,
+  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'> & Partial<Pick<Agent, 'role'>>,
 ): string | undefined {
+  if (agent.role === 'orchestrator') return undefined;
   const contract = kindDefOf(agent).contract;
   if (!contract) return undefined;
-  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n${ENVIRONMENT_RULE}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+  return `You are agent \`${agent.name}\`, ${article(kindWord(agent))} agent. Your contract:\n\n${contract}\n\n${ENVIRONMENT_RULE}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
 }
 
 /** The Agent call that launches a started agent, in the mode it started in. */
@@ -219,7 +220,7 @@ export function createText(input: CreateTextInput): string {
   const { agent, cold, step } = input;
   const choice = `\n${runLines(agent, input.preset?.sources ?? input.sources)}`;
   const presetLine = input.preset ? `\nPreset ${input.preset.name}` : '';
-  const workflowLine = step ? `\n${runLabel(step)}` : '';
+  const chainLine = step ? `\n${runLabel(step)}` : '';
   const briefLine =
     agent.mission || agent.attachments?.length
       ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
@@ -227,7 +228,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${presetLine}${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${presetLine}${chainLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${choice}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -283,7 +284,9 @@ export function answerText(result: AnswerTextInput): string {
     lines.unshift(
       open || !status
         ? `answered ${answered}${put} · ${open} of ${total} open`
-        : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
+        : agent.status === 'running'
+          ? `all ${total} answered · ${EMOJI.running} ${agent.name} back to work`
+          : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
     );
     if (!open && status && outdatedByAnswers(agent)) {
       lines.splice(1, 0, `resume ${agent.name} with the answers before applying it`);
@@ -308,6 +311,8 @@ export interface StepTextInput {
   released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
+  // Dropped with changes still applied.
+  applied?: boolean | undefined;
   untriaged: readonly string[];
   // Put off until this agent has handed in or closed.
   laterAfter?: string | undefined;
@@ -319,6 +324,12 @@ export interface StepTextInput {
 
 export function sandboxRemovedSuffix(removed: boolean): string {
   return removed ? ', sandbox removed' : '';
+}
+
+export function stillAppliedSuffix(applied: boolean | undefined): string {
+  return applied
+    ? '\nIts changes are still applied in the checkout: the human takes them back with Unapply (apply.unapply).'
+    : '';
 }
 
 export function stepText(result: StepTextInput): string {
@@ -338,7 +349,7 @@ export function stepText(result: StepTextInput): string {
     case 'pr':
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
     case 'dropped':
-      return `${agent.name} dropped, closed${removed}`;
+      return `${agent.name} dropped, closed${removed}${stillAppliedSuffix(result.applied)}`;
     case 'later':
       return `${agent.name} put off to the end of the queue`;
     case 'later_after':
@@ -430,7 +441,7 @@ export interface PromoteTextInput {
   agent: Agent & { sandboxRemoved?: boolean | undefined };
   from: string;
   cold: boolean;
-  run?: { run: WorkflowRun; left: boolean } | undefined;
+  run?: { run: RunStep['run']; left: boolean } | undefined;
   kept?: string | undefined;
   handedOver?: string | undefined;
   // The agent a new one replaced, closed.
@@ -448,12 +459,13 @@ export function promoteResultText(result: PromoteTextInput): string {
       : `${EMOJI.running} ${agent.name} promoted to ${agent.kind}`,
   ];
   if (run) {
+    const title = `job ${run.run.id}`;
     lines.push(
       run.left
-        ? `workflow ${run.run.name} (run ${run.run.id}) left: ${agent.kind} is off its path`
+        ? `${title} left: ${agent.kind} is off its path`
         : run.run.status === 'done'
-          ? `workflow ${run.run.name} (run ${run.run.id}) done: ${agent.name} fixes what its loop left`
-          : `workflow ${run.run.name} (run ${run.run.id}): step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
+          ? `${title} done: ${agent.name} fixes what its loop left`
+          : `${title}: step ${run.run.stepIndex + 1}/${run.run.steps.length} ${agent.kind}`,
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
@@ -471,14 +483,14 @@ export function promoteResultText(result: PromoteTextInput): string {
     lines.push(
       result.replaced
         ? `The server starts it cold, with its mission and ${result.replaced}'s report`
-        : `The server tells it it is now ${article(agent.kind)} agent`,
+        : `The server tells it it is now ${article(kindWord(agent))} agent`,
     );
     return lines.join('\n');
   }
   lines.push(
     result.replaced
       ? launchText(agent)
-      : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
+      : `message: You are now ${article(kindWord(agent))} agent: read your contract with agent_brief.`,
   );
   return lines.join('\n');
 }
@@ -491,7 +503,7 @@ export interface FindingsTextInput {
   discussed: readonly number[];
   // The routes a finding can take now, in its then's order.
   routes: readonly string[];
-  // A workflow keeps its own route; the reviewer's other one only shows.
+  // A chain keeps its own route; the reviewer's other one only shows.
   inRun: boolean;
 }
 
@@ -568,9 +580,13 @@ export interface DecideTextInput {
   outcome: string;
   round?: { used: number; rounds: number } | undefined;
   promoteTo?: string | undefined;
+  // The steps a verify's round goes back to.
+  sentTo?: string | undefined;
   note?: string | undefined;
+  applies?: boolean | undefined;
   // The server sent the findings itself.
   server?: boolean | undefined;
+  holding?: readonly number[] | undefined;
 }
 
 // after: what the run does next, once the triage closed the reviewer.
@@ -585,7 +601,9 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
   const lines: string[] = [];
   if (result.outcome === 'looping' && result.round) {
     lines.push(
-      `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
+      result.sentTo
+        ? `${name}: round ${result.round.used} of ${result.round.rounds} goes back to ${result.sentTo} once its changes are applied, then it runs again`
+        : `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
     );
   } else if (result.outcome === 'promoting') {
     const kept = findings.filter((finding) => finding.decision === 'promoted');
@@ -595,6 +613,8 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
       `${name}: keeps ${kept.map((finding) => finding.n).join(', ')} to fix itself${where}, stays open`,
       promotingText(agent, kind, result.server),
     );
+  } else if (result.applies) {
+    lines.push(`${name} triaged: its changes wait to be applied`);
   } else if (result.outcome === 'deferred') {
     lines.push(`${name}: ${result.deferred} deferred, stays open`);
   } else if (result.outcome === 'corrected') {
@@ -609,6 +629,38 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
     );
   }
   if (after) lines.push(after);
+  if (result.holding?.length) {
+    lines.push(`The Verify waits for finding ${result.holding.join(', ')}.`);
+  }
   lines.push(...discussing);
   return lines.join('\n');
+}
+
+// The reason of a start the answer did not wait for.
+export const STILL_STARTING = 'still starting';
+
+export interface ResumedInput {
+  agents: readonly {
+    agent: string;
+    started: boolean;
+    reason?: string | undefined;
+    waiting?: boolean | undefined;
+    warning?: string | undefined;
+  }[];
+  leftOut?: readonly { reason: string; count: number }[] | undefined;
+}
+
+export function resumedText({ agents, leftOut = [] }: ResumedInput): string {
+  const started = agents.filter((entry) => entry.started).map((entry) => entry.agent);
+  const lines = [
+    ...(started.length ? [`Resumed: ${started.join(', ')}`] : []),
+    ...agents.flatMap(({ agent, started, reason, waiting, warning }) => {
+      if (started) return warning ? [`${agent}: ${warning}`] : [];
+      if (!waiting) return [`${agent} not resumed: ${reason}`];
+      const then = reason === STILL_STARTING ? 'you are told if it fails' : 'starts by itself';
+      return [`${agent}: ${reason}; ${then}`];
+    }),
+    ...leftOut.map(({ reason, count }) => `${count} left down: ${reason}`),
+  ];
+  return lines.length ? lines.join('\n') : 'No agent is down';
 }

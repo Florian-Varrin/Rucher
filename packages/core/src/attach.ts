@@ -1,6 +1,6 @@
 import { RucherError } from '@rucher/protocol';
 import type { AttachedTo, RunningSessionRow, Session } from '@rucher/carnet';
-import { processAlive, processStart, runningServer } from '@rucher/system';
+import { processAlive, processStart, runningServer, sameStart } from '@rucher/system';
 
 export interface ProcessProbe {
   alive(pid: number): boolean;
@@ -21,7 +21,8 @@ export function localProcesses(env: NodeJS.ProcessEnv = process.env): ProcessPro
 // A pid is recycled: only the same pid with the same start time is still the holder.
 export function holderAlive(holder: AttachedTo, probe: ProcessProbe = localProcesses()): boolean {
   if (holder.kind === 'server') return probe.serverAlive();
-  return probe.alive(holder.pid) && probe.start(holder.pid) === holder.pidStart;
+  const start = probe.alive(holder.pid) ? probe.start(holder.pid) : null;
+  return start !== null && sameStart(start, holder.pidStart);
 }
 
 /** The live holder of a session; a dead one reads as detached, and is left for the next write. */

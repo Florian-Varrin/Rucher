@@ -71,7 +71,7 @@ A path is absolute or starts with `~`. The index is a file at the root of the fo
 ## Reading
 
 - `id` gives the whole file of an entry, `id#start of a title` one section of it, listed in the index or not.
-- A section runs from the first heading whose text starts with the title to the next heading of the same or a higher level. Files are read as CommonMark: a `#` in a code block, an HTML comment or the frontmatter is no heading, and neither is a heading inside a list or a quote.
+- A section runs from the first heading whose text starts with the title and goes on with no more of its last word or number (`1` takes `1 Rules` over `10 Ten` or `1.5 Later`), else from the first that starts with it, to the next heading of the same or a higher level. Files are read as CommonMark: a `#` in a code block, an HTML comment or the frontmatter is no heading, and neither is a heading inside a list or a quote.
 - An unknown entry or title is an error that lists the entries or headings there are.
 - When several folders hold an id, the folder has to be named, with its index when it is attached with two.
 - A file is read only when it really is in its folder: a link or `..` leading out is refused.
@@ -92,6 +92,22 @@ A folder attached or detached later shows in the next map. After a detach `spec_
 ## `spec_read`
 
 The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id). The answer is headed by the revision, the status, the file and, for a section, its lines.
+
+## In a brief
+
+A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece of a spec as `id` or `id#start of a title`, seen from the workspace's and the session's folders (at the brief, the agent's own too). Once a folder is attached, anything that is no absolute path or link is read as such a name, in this order: an entry of that id; else a file of that relative path in a repo of the workspace, which stays a file; else it is refused. Without a folder it is listed as written. A launch's `doc` that is an existing file stays a file unless an entry has its name.
+
+- The brief carries the piece with the author's revision and the whole title of the section's heading, and it counts as read by the agent once the brief has gone to it: a resumed agent is sent none. The [size rule of attached files](references.md) applies (4 kB per item, 16 kB per brief, shared with them): past it the brief names the piece and the agent reads it with `spec_read`.
+- An unknown entry or title is told when the brief is written: the plan check names its line, a launch or a launch proposal is refused with the list of what there is.
+- An entry or section removed since is listed in the brief as missing, with the reason; a folder that cannot be read is named there.
+- A ref cannot say which folder it means. When two folders hold the id, a new launch or plan is refused: name the file by its absolute path, or rename the entry. A brief already written points to `spec_read` with its `folder`.
+- `agent.context` lists each piece with the revision the agent was given, also once the piece is gone.
+
+## In the app
+
+The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the markdown files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read.
+
+`Regenerate these entries` sends the selected session the request `rucher spec regen` prints. It is never automatic, and Rucher writes nothing in a spec folder.
 
 ## What changed
 

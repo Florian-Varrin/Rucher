@@ -15,6 +15,8 @@ import {
   migrate,
   promoteSession,
   readEvents,
+  keepJobSeen,
+  logJobMove,
   releaseSession,
   V20_KIND_DEFS,
   sessionState,
@@ -135,6 +137,19 @@ test('a session the server releases keeps the age it had', () => {
   const released = releaseSession(ctx, 'a');
   expect(released.lastActiveAt).toBe('2026-01-01T12:00:00.000Z');
   expect(sessionState(ctx, released).age).toBe('past');
+  expect(activeDays(ctx)).not.toContain('2026-01-05');
+});
+
+test('what the server records of a job by itself leaves the age and the active days', () => {
+  const { ctx, at } = setup();
+  const old = newSession(ctx, 'a');
+  newSession(ctx, 'b');
+  for (const day of [2, 3, 4]) activeOn(ctx, at, 'b', day);
+  at('2026-01-05T12:00:00.000Z');
+  keepJobSeen(ctx, 'a', { job: 1, ended: true, snapshot: '{}' });
+  logJobMove(ctx, 'a', { job: 1, text: 'ended' });
+  logEvent(ctx, 'a', { type: 'job_notified', payload: { job: 1 } });
+  expect(sessionState(ctx, old).age).toBe('past');
   expect(activeDays(ctx)).not.toContain('2026-01-05');
 });
 

@@ -1,7 +1,7 @@
 import type { Carnet } from './carnet.ts';
 import type { CarnetEvent } from '@rucher/carnet';
 import type { Session } from '@rucher/carnet';
-import { agentAction, formatClock } from '@rucher/render';
+import { agentAction, atWorkCounts, formatClock } from '@rucher/render';
 
 export const RESUME_EVENTS = 20;
 export const RESUME_MAX_CHARACTERS = 2000;
@@ -46,8 +46,8 @@ export function resumeContext(
   return text.length > maxCharacters ? `${text.slice(0, maxCharacters - 1)}…` : text;
 }
 
-function count(lines: readonly unknown[], label: string): string | undefined {
-  return lines.length ? `${lines.length} ${label}` : undefined;
+function count(length: number, label: string): string | undefined {
+  return length ? `${length} ${label}` : undefined;
 }
 
 // A resumed conversation already holds its history: one line says what changed hands, and
@@ -59,11 +59,14 @@ export function resumeSummary(carnet: Carnet, session: Session): string {
     ? `${view.waiting.length} waiting on the user, first ${next.name} (${[next.kind, agentAction(next)].filter(Boolean).join(' ')})`
     : undefined;
   const [last] = carnet.events.read(session.id, 1, true);
+  const { running, down, paused } = atWorkCounts(view.running);
   const parts = [
     view.main ? `Main: ${view.main.text}` : undefined,
     waiting,
-    count(view.running, 'running'),
-    count(view.blocked, 'blocked'),
+    count(running, 'running'),
+    count(down, 'down'),
+    count(paused, 'paused'),
+    count(view.blocked.length, 'blocked'),
     last ? `last event ${formatEventLine(last)}` : undefined,
   ].filter(Boolean);
   const state = parts.length ? parts.join('; ') : 'no open agent';

@@ -1,0 +1,23 @@
+{
+  "method": "plan.setStep",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 77,
+    "method": "plan.setStep",
+    "params": {
+      "session": "cache",
+      "agent": "redis-plan",
+      "base": 2,
+      "step": "s1",
+      "field": "model",
+      "value": "opus"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 77,
+    "result": {
+      "version": 3
+    }
+  }
+}

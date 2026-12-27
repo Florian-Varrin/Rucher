@@ -109,6 +109,75 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
   return [...entries, ...tail];
 }
 
+type ActionLine = NonNullable<Page['actions']>[number];
+
+// One action line of each kind before the last `keep` entries, the first standing for the calls
+// made just before.
+export function withActions(
+  conversation: readonly Entry[],
+  keep: number,
+): {
+  entries: Entry[];
+  actions: ActionLine[];
+} {
+  const entries = conversation.slice(0, conversation.length - keep);
+  const last = entries.findLast((entry) => entry.tools?.length);
+  const since = Date.parse(entries.findLast((entry) => entry.at !== null)?.at ?? '') || FIRST_AT;
+  const agents = (...names: string[]) => names.map((name) => ({ name, known: true }));
+  const lines: Omit<ActionLine, 'id' | 'at'>[] = [
+    {
+      text: 'Session started',
+      by: 'session' as const,
+      agents: agents('redis-plan', 'api-schema'),
+      calls: (last?.tools ?? []).map((tool) => tool.id),
+    },
+    {
+      text: 'Orchestrator stopped',
+      by: 'orchestrator' as const,
+      agents: agents('redis-plan'),
+      lead: 'conductor',
+      calls: [],
+    },
+    {
+      text: 'Rucher paused',
+      by: 'rucher' as const,
+      agents: agents('api-schema'),
+      reason: 'board 83 °C',
+      calls: [],
+    },
+    { text: 'You resumed', by: 'user' as const, agents: agents('api-schema'), calls: [] },
+    { text: 'You promoted', by: 'user' as const, agents: agents('redis-plan'), calls: [] },
+    {
+      text: 'Session could not start',
+      by: 'session' as const,
+      agents: [{ name: 'cache-warmup', known: false }],
+      reason: 'No kind warmup',
+      failed: true,
+      calls: [],
+    },
+  ];
+  const actions = lines.map((line, index) => ({
+    ...line,
+    id: `act-${index}`,
+    at: new Date(since + (index + 1) * 1000).toISOString(),
+  }));
+  return {
+    actions,
+    entries: [
+      ...entries,
+      ...actions.map(({ id, at, text }): Entry => ({
+        id,
+        at,
+        text,
+        role: 'assistant',
+        kind: 'job',
+        context: [],
+      })),
+      ...conversation.slice(entries.length),
+    ],
+  };
+}
+
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
 

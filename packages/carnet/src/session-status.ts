@@ -1,6 +1,7 @@
 import type { Ctx } from './context.ts';
 import type { Session, SessionKind } from './sessions.ts';
-import { hasWaitingAgent } from './status/view.ts';
+import { getAgentById } from './agents.ts';
+import { applyUnderWay, hasWaitingAgent } from './status/view.ts';
 
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 export type SessionAge = 'recent' | 'past' | 'dormant' | 'archived';
@@ -44,7 +45,7 @@ export function activeDays(ctx: Ctx): string[] {
     .prepare(
       `SELECT DISTINCT date(events.at, 'localtime') AS day FROM events
        JOIN sessions ON sessions.id = events.session
-       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived')
+       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived', 'job_seen', 'job_move', 'job_notified')
        ORDER BY day DESC`,
     )
     .all(ctx.workspace) as { day: string }[];
@@ -57,7 +58,7 @@ export function idleSince(ctx: Ctx, session: Session): string {
       `SELECT MAX(
          last_active_at,
          COALESCE((SELECT MAX(at) FROM events
-           WHERE session = sessions.id AND type != 'session.ended'), ''),
+           WHERE session = sessions.id AND type NOT IN ('session.ended', 'job_seen', 'job_move', 'job_notified')), ''),
          COALESCE((SELECT MAX(updated_at) FROM agents WHERE session = sessions.id), '')
        ) AS at FROM sessions WHERE id = ?`,
     )
@@ -67,8 +68,17 @@ export function idleSince(ctx: Ctx, session: Session): string {
 
 function hasRunningAgent(ctx: Ctx, session: string): boolean {
   return !!ctx.db
-    .prepare("SELECT 1 FROM agents WHERE session = ? AND status = 'running' LIMIT 1")
+    .prepare(
+      "SELECT 1 FROM agents WHERE session = ? AND status = 'running' AND stop_kind IS NULL LIMIT 1",
+    )
     .get(session);
+}
+
+function hasApplyUnderWay(ctx: Ctx, session: string): boolean {
+  return ctx.db
+    .prepare("SELECT id FROM agents WHERE session = ? AND status = 'apply'")
+    .all(session)
+    .some((row) => applyUnderWay(ctx, getAgentById(ctx, Number(row['id']))!));
 }
 
 // Not live (no process, nothing attached), stale rows say nothing: only the overlay does.
@@ -79,6 +89,7 @@ export function sessionActivity(
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
   if (overlay.permissionPending) return 'waiting';
+  if (hasApplyUnderWay(ctx, session.id)) return 'running';
   if (session.status !== 'running' && session.attachedTo === null) {
     return overlay.agentRunner ? 'running' : 'idle';
   }

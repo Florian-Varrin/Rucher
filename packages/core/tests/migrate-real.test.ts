@@ -78,11 +78,18 @@ test('a populated v19 database migrates to the current schema whole', () => {
   const db = openDatabase(path, UNGUARDED);
   expect(schemaVersion(db)).toBe(migrations.length);
   const after = tableCounts(db);
-  const dropped = ['notes', 'note_repos', 'note_citations', 'active_days', 'session_repos'];
+  const dropped = [
+    'notes',
+    'note_repos',
+    'note_citations',
+    'active_days',
+    'session_repos',
+    'workflow_runs',
+  ];
   for (const [table, count] of Object.entries(counts)) {
     expect(after[table], table).toBe(dropped.includes(table) ? undefined : count);
   }
-  expect(after).toMatchObject({ workflow_runs: 0, discussions: 0 });
+  expect(after).toMatchObject({ discussions: 0 });
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(db.prepare('PRAGMA integrity_check').all()).toEqual([{ integrity_check: 'ok' }]);
   expect(() =>
@@ -118,8 +125,6 @@ test('a populated v19 database migrates to the current schema whole', () => {
       'agents_later_release',
       'agents_job_state',
       'agents_job_state_insert',
-      'workflow_runs_job_state',
-      'workflow_runs_job_state_insert',
     ]),
   );
   db.close();

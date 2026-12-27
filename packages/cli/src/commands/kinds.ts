@@ -60,6 +60,7 @@ const FIELDS: readonly (keyof KindFields)[] = [
   'produces',
   'supervisor',
   'then',
+  'level',
 ];
 
 export function kindsShow(io: Io, name: string, options: KindsOptions = {}): number {

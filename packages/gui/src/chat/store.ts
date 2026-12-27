@@ -9,6 +9,7 @@ import {
   ProtocolError,
   renumberImages,
   shownMessage,
+  type SendMoment,
 } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
@@ -23,6 +24,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyActions,
   applyJob,
   applyReply,
   type ChatEvent,
@@ -150,6 +152,8 @@ export interface Chat {
   // Puts a queued message of the session, the first one without an id, into the running turn;
   // one already there interrupts it.
   force(target: ThreadTarget, id?: string): Promise<void>;
+  // Chooses when a queued message of the session is sent; the server's sentence when it refuses.
+  moment(target: ThreadTarget, id: string, moment: SendMoment): Promise<string | undefined>;
   // Takes back a message the model has not read; one it is about to read stays.
   withdraw(target: ThreadTarget, id: string): Promise<void>;
   interrupt(target: ThreadTarget): Promise<void>;
@@ -645,6 +649,15 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       client.on('job.changed', ({ session, line }) => {
         applyJob(thread({ session, agent: null }), line);
       });
+      client.on('actions.changed', ({ session, lines }) => {
+        applyActions(thread({ session, agent: null }), lines);
+        for (const agent of new Set(lines.flatMap((line) => line.lead ?? []))) {
+          applyActions(
+            thread({ session, agent }),
+            lines.filter((line) => line.lead === agent),
+          );
+        }
+      });
       client.on('line.received', ({ session, lines }) => {
         const { receipts } = thread({ session, agent: null });
         for (const { id, at, text } of lines) receipts[id] = { at, text };
@@ -656,6 +669,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           event.lines,
           event.via,
           event.messageId ?? event.at,
+          event.at,
         );
       });
       if (reconnected) for (const each of [shown, above]) if (each) void chatOpen(each);
@@ -824,6 +838,19 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         });
       } catch (error) {
         failed(target, error);
+      }
+    },
+    async moment(target, id, moment) {
+      try {
+        const result = await client?.request('chat.moment', {
+          session: target.session,
+          messageId: id,
+          moment,
+        });
+        return result?.refused;
+      } catch (error) {
+        failed(target, error);
+        return undefined;
       }
     },
     async withdraw(target, id) {

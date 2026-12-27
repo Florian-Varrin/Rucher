@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type StdioOptions } from 'node:child_process';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 import { SystemError } from './system-error.ts';
 
 export interface RunOptions {
@@ -8,6 +9,7 @@ export interface RunOptions {
   stdio?: StdioOptions | undefined;
   shell?: boolean | undefined;
   timeout?: number | undefined;
+  maxBuffer?: number | undefined;
 }
 
 export interface RunResult {
@@ -30,6 +32,7 @@ export function runCommand(
     stdio: options.stdio ?? 'pipe',
     shell: options.shell,
     timeout: options.timeout,
+    ...(options.maxBuffer ? { maxBuffer: options.maxBuffer } : {}),
     encoding: 'utf8',
   });
   return {
@@ -56,6 +59,12 @@ export interface RunAsyncOptions {
   shell?: boolean | undefined;
   // Aborting kills the command with everything it started.
   signal?: AbortSignal | undefined;
+  // Puts the command out of reach of what stops this process's group.
+  detached?: boolean | undefined;
+  started?: ((processId: number) => void) | undefined;
+  // A file that takes both outputs, given back as `stdout`: with pipes, a command that outlives this
+  // process is killed by its next print.
+  output?: string | undefined;
   // Only the end of each output is kept past this many bytes.
   keep?: number | undefined;
 }
@@ -99,19 +108,22 @@ export function runAsync(
     return Promise.resolve({ status: null, stdout: none, stderr: none, aborted: true });
   }
   return new Promise((resolve) => {
-    const group = signal !== undefined && process.platform !== 'win32';
+    const group = (signal !== undefined || options.detached) && process.platform !== 'win32';
     const out = collector(options.keep ?? Number.MAX_SAFE_INTEGER);
     const err = collector(options.keep ?? Number.MAX_SAFE_INTEGER);
     let aborted = false;
     let failure: Error | undefined;
     let drain: NodeJS.Timeout | undefined;
+    const file = options.output === undefined ? undefined : openSync(options.output, 'a');
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env,
       shell: options.shell,
       detached: group,
-      stdio: 'pipe',
+      stdio: ['pipe', file ?? 'pipe', file ?? 'pipe'],
     });
+    if (file !== undefined) closeSync(file);
+    if (child.pid) options.started?.(child.pid);
     const abort = () => {
       aborted = true;
       try {
@@ -122,22 +134,23 @@ export function runAsync(
       }
     };
     signal?.addEventListener('abort', abort, { once: true });
-    child.stdout.on('data', (chunk: Buffer) => out.add(chunk));
-    child.stderr.on('data', (chunk: Buffer) => err.add(chunk));
+    child.stdout?.on('data', (chunk: Buffer) => out.add(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => err.add(chunk));
     child.on('error', (error) => (failure = error));
     // A command may end without reading its input.
-    child.stdin.on('error', () => undefined);
-    child.stdin.end(options.input);
+    child.stdin!.on('error', () => undefined);
+    child.stdin!.end(options.input);
     // A process it leaves behind may hold the pipes open for ever.
     child.on('exit', () => {
       drain = setTimeout(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
       }, 500);
     });
     child.on('close', (status) => {
       clearTimeout(drain);
       signal?.removeEventListener('abort', abort);
+      if (options.output !== undefined) out.add(readFileSync(options.output));
       resolve({ status, stdout: out.read(), stderr: err.read(), error: failure, aborted });
     });
   });

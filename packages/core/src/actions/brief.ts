@@ -1,4 +1,4 @@
-import { buildBrief, type Brief } from '../brief.ts';
+import { buildBrief, type Brief, type SpecRefs } from '../brief.ts';
 import type { Carnet } from '../carnet.ts';
 import type { Ctx } from '@rucher/carnet';
 import { hasAgentEvent } from '@rucher/carnet';
@@ -8,9 +8,15 @@ export interface BriefResult extends Brief {
   received: boolean;
 }
 
-export function receiveBrief(carnet: Carnet, ctx: Ctx, session: string, name: string): BriefResult {
+export function receiveBrief(
+  carnet: Carnet,
+  ctx: Ctx,
+  session: string,
+  name: string,
+  specs?: SpecRefs,
+): BriefResult {
   const agent = carnet.agents.require(session, name);
-  const brief = buildBrief(ctx, agent.id, carnet);
+  const brief = buildBrief(ctx, agent.id, carnet, specs);
   const received = !hasAgentEvent(ctx, agent.id, 'briefed');
   if (received) {
     carnet.events.log(session, {

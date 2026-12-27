@@ -75,8 +75,8 @@ export function readdirEntries(path: string): Dirent[] {
   return readdirSync(path, { withFileTypes: true });
 }
 
-export function writeFile(path: string, text: string): void {
-  writeFileSync(path, text);
+export function writeFile(path: string, content: string | Uint8Array): void {
+  writeFileSync(path, content);
 }
 
 export function rename(from: string, to: string): void {
@@ -91,15 +91,19 @@ export function rm(path: string, options?: RmOptions): void {
   rmSync(path, options);
 }
 
-export function readStart(path: string, bytes: number): string {
+export function readStartBytes(path: string, bytes: number): Buffer {
   const fd = openSync(path, 'r');
   try {
     const buffer = Buffer.alloc(bytes);
     const read = readSync(fd, buffer, 0, bytes, 0);
-    return buffer.subarray(0, read).toString('utf8');
+    return buffer.subarray(0, read);
   } finally {
     closeSync(fd);
   }
+}
+
+export function readStart(path: string, bytes: number): string {
+  return readStartBytes(path, bytes).toString('utf8');
 }
 
 export function appendFile(path: string, text: string): void {

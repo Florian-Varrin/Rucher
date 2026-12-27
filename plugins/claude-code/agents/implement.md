@@ -9,9 +9,9 @@ You do not see the conversation. Your first call is `agent_brief` with your name
 
 You are an implement agent: implement the task in your worktree.
 
-- First, `git reset --hard <base commit>` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit. Promoted from a review, skip the reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
+- Start from the base commit. When your brief says the worktree is on it, reset nothing; otherwise `git reset --hard <base commit>` in the worktree first: it can be created from a stale commit. Install dependencies with the lockfile frozen only when they are missing, or a reset changed the lockfile. Promoted from a review, never reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
 - Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
-- Run the build, the checks and the tests before you finish.
+- Run the build, the checks and only the tests of what you changed; never the full suite.
 
 Report sections, in this order:
 

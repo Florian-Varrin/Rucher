@@ -12,6 +12,7 @@ import {
 import { hasFoldLines, selectLine } from '../chat/folds.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
+import { isMine } from '../desk/jobs.ts';
 import type { AgentView } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Series } from '../item/store.ts';
@@ -24,6 +25,7 @@ import { createReport } from '../report/store.ts';
 import { typedForm, typedOption } from '../report/typed.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
+import { times } from '../chat/times.ts';
 import type { Workspaces } from '../workspaces/store.ts';
 import type { Value } from './actions.ts';
 import { type CommandHost, step } from './commands.ts';
@@ -55,6 +57,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
+  specs: () => { readonly shown: boolean; open(): void } | null;
   tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
@@ -96,11 +99,19 @@ export function createHost(context: HostContext) {
     void nextTick(() => context.chatView()?.focusItem());
   }
 
+  // Those waiting, and those of an approved plan or left to their job's owner, which still take
+  // actions.
+  function actionable(): AgentView[] {
+    const view = context.session()?.view;
+    const others = view?.agents.filter((agent) => agent.planApproved || agent.expected) ?? [];
+    return [...(view?.waiting ?? []), ...others];
+  }
+
   // The agent a typed name means, `@` or not, or why it cannot be acted on.
   function waitingAgent(typed: string): { session: string; agent: AgentView } | string {
     const name = bare(typed);
     const session = context.session();
-    const agent = session?.view?.waiting.find((item) => item.name === name);
+    const agent = actionable().find((item) => item.name === name);
     return session && agent ? { session: session.id, agent } : `${name} does not wait on you.`;
   }
 
@@ -154,6 +165,8 @@ export function createHost(context: HostContext) {
         job.can !== undefined && job.agents.some((agent) => agentWorks(state, session, agent)),
     );
 
+  const doable = () => jobsWhere((_, job) => job.can?.done !== undefined);
+
   const host: CommandHost = {
     get canLaunch() {
       return served() !== null;
@@ -163,18 +176,29 @@ export function createHost(context: HostContext) {
       return can?.message === true || can?.takeOver === true;
     },
     get canOpenPending() {
-      return context.openedItem() !== undefined || (context.session()?.pending.length ?? 0) > 0;
+      return (
+        context.openedItem() !== undefined || (context.session()?.pending.some(isMine) ?? false)
+      );
     },
     get canOpenDetail() {
       return context.readable() !== undefined;
     },
     get modalOpen() {
-      return modal.state.view !== null || context.chatView()?.referencesOpen === true;
+      return (
+        modal.state.view !== null ||
+        desk.state.jobDone.open !== null ||
+        context.chatView()?.referencesOpen === true ||
+        context.specs()?.shown === true
+      );
     },
     get hasThread() {
       return shownThread() !== null;
     },
     jumpInThread,
+    get canShowSpecs() {
+      return context.workspace() !== null;
+    },
+    showSpecs: () => context.specs()?.open(),
     get canReference() {
       return context.session() !== undefined;
     },
@@ -273,10 +297,7 @@ export function createHost(context: HostContext) {
       await spawnAgent(desk, launcher, target.session, args ? { pick, task } : {});
       return null;
     },
-    launchTypes: () => [
-      ...launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
-      ...launcher.state.workflows.map((row) => ({ value: row.name, detail: 'workflow' })),
-    ],
+    launchTypes: () => launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
     focusComposer() {
       series.leave();
       void focusComposer();
@@ -329,7 +350,10 @@ export function createHost(context: HostContext) {
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       const { session, agent } = found;
-      const item = context.session()?.pending.find((one) => one.agent === agent.name);
+      const current = context.session();
+      const item = [...(current?.pending ?? []), ...(current?.view?.aside ?? [])].find(
+        (one) => one.agent === agent.name,
+      );
       if (!action) {
         if (!item) return `${agent.name} has nothing to answer.`;
         open(item.id);
@@ -345,7 +369,7 @@ export function createHost(context: HostContext) {
       notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
       return null;
     },
-    waitingAgents: () => (context.session()?.view?.waiting ?? []).map(agentValue),
+    waitingAgents: () => actionable().map(agentValue),
     async nextOptions(typed) {
       const found = waitingAgent(typed);
       if (typeof found === 'string') return [];
@@ -408,6 +432,16 @@ export function createHost(context: HostContext) {
       });
       return null;
     },
+    doableJobs: () => doable().map(jobValue),
+    declareJobDone(args) {
+      const session = context.session();
+      const found = jobIn(doable(), args);
+      if (!session || !found || found.rest) return `Job ${args} cannot be declared done now.`;
+      // Where a refusal is listed.
+      layout.hidden.right = false;
+      desk.jobDone.start({ session: session.id, job: found.job.id });
+      return null;
+    },
     stoppableJobs: () => stoppable().map(jobValue),
     async stopJob(args) {
       const session = context.session();
@@ -431,6 +465,7 @@ export function createHost(context: HostContext) {
       if (target && current) chat.setMode(target, current.mode === 'full' ? 'messages' : 'full');
     },
     toggleVim: () => vimStore.toggle(),
+    toggleTimes: () => times.toggle(),
     stop() {
       if (state.selected) void chat.interrupt(state.selected);
     },

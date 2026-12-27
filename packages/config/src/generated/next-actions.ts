@@ -17,17 +17,18 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 **A conflict you can't resolve:** revert the partial apply, \`agent_step answered\` with \`next: running\` and note \`conflict\`, then \`SendMessage\` the fork the new base: it rebases and finishes again.`,
     steps_server: `**Apply:** the work lands uncommitted in the main repo, where the human tests it.
 
-1. \`agent_step applying\`. It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
-2. Diff the worktree (\`git add -N\` for new files) and \`git apply -3\` it into the main repo, uncommitted; resolve conflicts.
-3. Run typecheck and tests in the main repo, and audit the comments.
-4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. \`agent_step applied\`: the agent moves to 🧪 test, first in "Waiting on the user". \`tested\` is optional: it logs the test and keeps the agent on test until the commit.
+1. \`agent_apply\` with the agents, in the order to apply. The server applies them, runs \`apply.check\` and moves each to 🧪 test, and answers one line per agent.
+2. Tell the human what each line says, how to test, the open questions with recommendations and the one-line commit message.
 
-**A conflict you can't resolve:** revert the partial apply, then \`agent_step answered\` with \`next: running\` and the conflict and the new base as \`note\`: the server sends the note to the agent, which rebases and finishes again.`,
+A blocked apply waits for the human's choice in their waiting list: give them the choices, never resolve it by hand.`,
     now: `**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with \`AskUserQuestion\`:
 
 - **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Test first:** \`agent_step applied\`: it moves to 🧪 test, and Commit comes once tested.`,
+    now_server: `**Deliver commit:** this agent goes up to the commit. Once applied, ask with \`AskUserQuestion\`:
+
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
+- **Test first:** it stays on 🧪 test, and Commit comes once tested.`,
     commit: `**Tested:** the human has tested the applied work. Ask with \`AskUserQuestion\`:
 
 - **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
@@ -97,13 +98,17 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     page: `More options (e), in a second \`AskUserQuestion\`:`,
   },
   plan: {
+    approve: `- **Approve the {{steps}} steps:** one agent per step. You have no tool for it: the human picks it on the item waiting in Rucher; say so.`,
+    split: `- **Split it into steps, one agent each:** \`agent_modify\` {{agent}} with this text:
+  {{message}}`,
+    unsplit: `- **One agent per step is not possible:** {{agent}} cannot be resumed to write the \`steps\` block. Say so; a new plan agent can write it.`,
     ask: `**Plan.** Once no question is open, show the plan's steps from the summary, adjusted to the answers; the summary is enough, so don't fetch the plan. A plan of \`none: no change asked\` has nothing to implement: recommend Close. Then ask with \`AskUserQuestion\`, naming \`rucher report <name>\` (the whole plan with each answer beside its question) and \`rucher report <name> --edit\` (opens it in \`$EDITOR\`) for a human who wants to read it first:`,
   },
   promote: {
-    option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: {{kind}}\`.`,
+    option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the rucher skill, with \`kind: {{kind}}\`.`,
     option_server: `- **{{Kind}} next:** ask what it should do, unless the human said it, then \`agent_promote\` with \`kind: {{kind}}\`, plus \`cold: true\` and a \`mission\` only to start a new agent: otherwise the server continues the same one.`,
-    workflow: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.`,
-    workflow_server: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.`,
+    job: `- **{{Kind}} next:** the job's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the rucher skill. The task stays: nothing to ask about what it does.`,
+    job_server: `- **{{Kind}} next:** the job's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.`,
     route: `- **Promote to {{kind}},** the finding is kept for the promoted agent to fix, in {{target}}'s worktree: record \`promoted\`;`,
   },
   question: {
@@ -130,15 +135,25 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     option: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\`, then \`SendMessage\` it what to rework: it finishes again.`,
     option_server: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\` and what to rework as \`note\`: the server sends it the note, and it finishes again.`,
     route: `- **Send back to {{target}},** only while it is not applied: the finding joins its list of fixes;`,
-    workflow: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something. It returns the message for {{target}}, which is back at work: \`SendMessage\` it that message. {{agent}} waits on {{target}}, then the loop goes on.`,
-    workflow_server: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something: the server sends {{target}} the report and the note, and {{agent}} waits on it.`,
+    job: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something. It returns the message for {{target}}, which is back at work: \`SendMessage\` it that message. {{agent}} waits on {{target}}, then the loop goes on.`,
+    job_server: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something: the server sends {{target}} the report and the note, and {{agent}} waits on it.`,
   },
   spawn: {
     option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start {{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
     option_server: `- **Spawn {{kind}}:** a {{kind}} agent on this one: \`launch_propose\` with \`kind: {{kind}}\`, a name, a task, this agent as \`target\` when the kind takes one, and a \`mission\` when it runs cold; the human launches the proposal. This agent keeps waiting for its own next action, which comes after.`,
     route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
-    workflow: `- **Spawn {{kind}}:** the workflow's next step: \`agent_start\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
-    workflow_server: `- **Spawn {{kind}}:** the workflow's next step: \`agent_create\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
+    job: `- **Spawn {{kind}}:** the job's next step: \`agent_start\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
+    job_server: `- **Spawn {{kind}}:** the job's next step: \`agent_create\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
+  },
+  step: {
+    alternatives: `Alternatives, off the job's chain, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its chain:`,
+    worktree: `, in a worktree when the human allows one (without it, \`ISOLATION_REQUIRED\` gives the \`git worktree add\` command), or \`isolated: false\``,
+    worktree_server: `, in a worktree the server makes (\`repo\` names it when the workspace has several repos), or \`isolated: false\` when the human wants none`,
+    ask: `The agent it waited on is closed. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
+    back: `- **Back to {{agent}}:** the step's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to check again what changed since its work was sent back. It sends work back again while rounds are left.`,
+    back_server: `- **Back to {{agent}}:** the step's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it check again what changed since its work was sent back. It sends work back again while rounds are left.`,
+    waiting: `Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
+    next: `Job {{run}} goes on with its next step:`,
   },
   triage: {
     triage: `\`review_findings(name)\` lists the open findings, each with its recommended route: **To decide** (no decision yet, blocking first, then those deferred in an earlier round) and **To route** (chosen for a fix, route not set). Its last line, \`next: decide\`, \`next: route\` or \`next: discuss <n>\`, says where to go on, so a triage cut halfway resumes where it stopped. Record each answer as it comes with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`.`,
@@ -172,20 +187,10 @@ Record each route: \`sent\`, \`fixed\` (in main), \`promoted\` (the reviewer kee
 - **Sent findings:** nothing to do: the server sent them to the target, which fixes them and finishes again.
 - **In main:** fix them one at a time.
 - **New agents,** once every finding is routed: \`agent_create\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\`; the server runs it, and its brief carries the findings. Choosing Fix with an agent is the human's request to launch it.`,
-    promote: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`, then see "Promoting an agent" in the workflow. It works in {{target}}'s worktree, and its brief lists the findings it kept.`,
+    promote: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`, then see "Promoting an agent" in the rucher skill. It works in {{target}}'s worktree, and its brief lists the findings it kept.`,
     promote_server: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`: the server continues it in {{target}}'s worktree, and its brief lists the findings it kept.`,
   },
   waves: {
-    option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
-  },
-  workflow: {
-    alternatives: `Alternatives, off the workflow, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its run:`,
-    worktree: `, in a worktree when the human allows one (without it, \`ISOLATION_REQUIRED\` gives the \`git worktree add\` command), or \`isolated: false\``,
-    worktree_server: `, in a worktree the server makes (\`repo\` names it when the workspace has several repos), or \`isolated: false\` when the human wants none`,
-    ask: `The agent it waited on is closed. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
-    back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to check again what changed since its work was sent back. It sends work back again while rounds are left.`,
-    back_server: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it check again what changed since its work was sent back. It sends work back again while rounds are left.`,
-    waiting: `Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
-    next: `Workflow run {{run}} goes on with its next step:`,
+    option: `- **Waves:** the plan's steps are approved by the human, from what waits on them: no call to make.`,
   },
 };

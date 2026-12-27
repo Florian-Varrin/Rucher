@@ -35,10 +35,13 @@ import type {
 } from '@rucher/protocol';
 import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+import { PROCESS_MARK } from '@rucher/system';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
 import { ModelCatalogue } from './models.ts';
+import { spawnReporting } from './spawn.ts';
 import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { wireUuid } from './wire-uuid.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -89,6 +92,8 @@ export interface ClaudeCodeHooks {
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
   // A reason keeps the agent going instead of stopping; its main is never held.
   stop(session: string, agent: number | undefined): string | undefined;
+  // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
+  processStarted?(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -574,6 +579,9 @@ export function createTranslator(
         thoughts.length = 0;
         const turn = context;
         context = undefined;
+        const failed = message.subtype !== 'success' || message.is_error;
+        // An API error comes as the text of the turn.
+        const cause = message.subtype === 'success' ? message.result : message.errors?.join('; ');
         return [
           {
             type: 'usage',
@@ -583,10 +591,8 @@ export function createTranslator(
             ...(turn ? { firstContextTokens: turn.first, lastContextTokens: turn.last } : {}),
             costUsd: message.total_cost_usd,
           },
-          {
-            type: 'turn-end',
-            reason: message.subtype === 'success' && !message.is_error ? 'done' : 'failed',
-          },
+          ...(failed && cause ? [{ type: 'error' as const, message: cause }] : []),
+          { type: 'turn-end', reason: failed ? 'failed' : 'done' },
         ];
       }
       default:
@@ -705,12 +711,16 @@ export class ClaudeCodeRunner implements Runner {
     }
   >();
   // Messages sent with an id, until the model reads them.
-  private readonly unread = new Set<string>();
+  // By the uuid Claude Code was given: the message's own id.
+  private readonly unread = new Map<string, string>();
+  private readonly takenBack = new Map<string, number>();
   private readonly translate = createTranslator();
   // The commands Claude Code ties to a terminal, as each turn's init message names them.
   private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
+  private explain: ((message: string) => Promise<string>) | undefined;
+  private exited: () => Promise<void> = () => Promise.resolve();
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
   private effort: string | undefined;
@@ -743,10 +753,27 @@ export class ClaudeCodeRunner implements Runner {
     });
     this.query = query({
       prompt: this.input,
-      options: { ...options, ...conversationOptions(start, opts) },
+      options: {
+        ...options,
+        ...this.reported(harness.hooks, opts, options.env),
+        ...conversationOptions(start, opts),
+      },
     });
     void this.pump();
     if (!catalogue.known) void this.readModels(catalogue);
+  }
+
+  private reported(hooks: ClaudeCodeHooks, opts: StartOpts, env: Options['env']): Partial<Options> {
+    const mark = randomUUID();
+    const spawner = spawnReporting((pid) =>
+      hooks.processStarted?.(opts.agent?.session ?? this.id, opts.agent?.id, pid, mark),
+    );
+    this.explain = spawner.explain;
+    this.exited = spawner.exited;
+    return {
+      ...(hooks.processStarted ? { env: { ...env, [PROCESS_MARK]: mark } } : {}),
+      spawnClaudeCodeProcess: spawner.spawn,
+    };
   }
 
   private async readModels(catalogue: ModelCatalogue): Promise<void> {
@@ -836,12 +863,15 @@ export class ClaudeCodeRunner implements Runner {
         if (message.type === 'system' && message.subtype === 'init') {
           this.terminalCommands = new Set(message.terminal_slash_commands);
         }
-        for (const id of readIds(message)) {
-          if (!this.unread.delete(id)) continue;
+        for (const uuid of readIds(message)) {
+          const id = this.unread.get(uuid);
+          if (id === undefined) continue;
+          this.unread.delete(uuid);
           this.output.push({ type: 'activity', activity: 'working' });
           this.output.push({ type: 'delivered', id });
         }
         for (const event of this.translate(message)) {
+          if (event.type === 'error' && this.interrupted) continue;
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
             this.output.push({ type: 'turn-end', reason: 'interrupted' });
@@ -852,7 +882,8 @@ export class ClaudeCodeRunner implements Runner {
         }
       }
     } catch (error) {
-      this.output.push({ type: 'error', message: (error as Error).message });
+      const { message } = error as Error;
+      this.output.push({ type: 'error', message: (await this.explain?.(message)) ?? message });
       this.output.push({ type: 'turn-end', reason: 'failed' });
     } finally {
       this.output.close();
@@ -894,23 +925,27 @@ export class ClaudeCodeRunner implements Runner {
   private push(input: RunnerInput, priority?: 'next'): Promise<void> {
     const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    if (input.id) this.unread.add(input.id);
+    const uuid = input.id && wireUuid(input.id, this.takenBack.get(input.id) ?? 0);
+    if (uuid) this.unread.set(uuid, input.id!);
     this.input.push({
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
-      ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(uuid ? { uuid: uuid as UUID } : {}),
       ...(priority ? { priority } : {}),
     });
     return Promise.resolve();
   }
 
   async withdraw(id: string): Promise<boolean> {
-    if (!this.unread.has(id)) return false;
+    const uuid = [...this.unread].find(([, held]) => held === id)?.[0];
+    if (uuid === undefined) return false;
     // The SDK has it without typing it.
     const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
-    if (!(await query.cancelAsyncMessage(id))) return false;
-    return this.unread.delete(id);
+    if (!(await query.cancelAsyncMessage(uuid))) return false;
+    if (!this.unread.delete(uuid)) return false;
+    this.takenBack.set(id, (this.takenBack.get(id) ?? 0) + 1);
+    return true;
   }
 
   async interrupt(): Promise<void> {
@@ -939,7 +974,7 @@ export class ClaudeCodeRunner implements Runner {
     }
     this.input.close();
     this.query.close();
-    return Promise.resolve();
+    return this.exited();
   }
 
   events(): AsyncIterable<RunnerEvent> {

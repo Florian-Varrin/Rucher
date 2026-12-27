@@ -1,5 +1,12 @@
 import type { FindingData, FindingRouteOption, FindingSeverity } from '@rucher/protocol';
-import { type Finding, IN_MAIN, isOpen, recommendedRoute, SEND_BACK } from '@rucher/carnet';
+import {
+  type Finding,
+  IN_MAIN,
+  isOpen,
+  recommendedRoute,
+  SEND_BACK,
+  sentBackName,
+} from '@rucher/carnet';
 
 // The recommended route and the next ones.
 const ROUTE_CHOICES = 4;
@@ -9,14 +16,14 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = { blocking: 0, to_fix: 1,
 export interface FindingRouting {
   // The routes a finding can take now, in the reviewer's then order.
   routes: readonly string[];
-  // A workflow run keeps its own route, whatever the reviewer proposed.
+  // A chain keeps its own route, whatever the reviewer proposed.
   inRun: boolean;
   // Numbers of the findings under discussion.
   discussed: readonly number[];
 }
 
 function routeOption(route: string): FindingRouteOption {
-  if (route === SEND_BACK) return { route, decision: 'sent' };
+  if (route === SEND_BACK || sentBackName(route) !== undefined) return { route, decision: 'sent' };
   if (route === IN_MAIN) return { route, label: 'in this session', decision: 'fixed' };
   if (route.startsWith('promote ')) return { route, decision: 'promoted' };
   return { route, decision: 'spawned', kind: route };
@@ -51,15 +58,25 @@ export function findingRows(
   return shown.map((finding) => {
     const order = queue.indexOf(finding.n) + 1 || null;
     if (!isOpen(finding)) return { ...finding, order, recommendedRoute: null, routeOptions: [] };
+    // A finding that names where it goes back to is offered that one alone.
+    const named =
+      sentBackName(finding.route) !== undefined &&
+      routing.routes.some((route) => sentBackName(route) !== undefined);
+    const routes = named
+      ? [finding.route!, ...routing.routes.filter((route) => sentBackName(route) === undefined)]
+      : routing.routes;
     const recommended =
-      recommendedRoute(routing.routes, routing.inRun ? undefined : finding.route) ?? IN_MAIN;
-    const rest = routing.routes.filter((route) => route !== recommended);
+      recommendedRoute(routes, routing.inRun ? undefined : finding.route) ?? IN_MAIN;
+    const rest = routes.filter((route) => route !== recommended);
+    // Each implement to go back to is one choice more.
+    const ways = routes.filter((route) => sentBackName(route) !== undefined).length;
+    const choices = ROUTE_CHOICES + Math.max(ways - 1, 0);
     return {
       ...finding,
       order,
       recommendedRoute: recommended,
       routeOptions: [
-        ...[recommended, ...rest].slice(0, ROUTE_CHOICES).map(routeOption),
+        ...[recommended, ...rest].slice(0, choices).map(routeOption),
         { route: 'ignore', decision: 'ignored' as const },
       ],
     };

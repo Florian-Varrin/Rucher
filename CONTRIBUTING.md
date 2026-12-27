@@ -21,7 +21,7 @@ Each package imports only the ones listed before it; `vp check` fails any other 
 
 - `protocol`: shared types, zod schemas, `RucherError`. Published.
 - `system`: paths, processes, commands, git, folders: the only access to the machine.
-- `config`: definition files, kinds, workflows, config resolution, generated texts.
+- `config`: definition files, kinds, presets, config resolution, generated texts.
 - `carnet`: the SQLite schema and one function per read or write; data only. Published.
 - `render`: text built from Carnet data.
 - `core`: the `Carnet` facade and its actions, hooks, guard, launch, MCP tools, attach.
@@ -38,7 +38,7 @@ To use a local build instead of the published CLI: `ln -s "$PWD/packages/cli/dis
 
 ### Generated files
 
-- `plugins/claude-code/skills/rucher/SKILL.md`, the core rules and the server rules (`packages/config/src/generated/core-rules.ts`, between the `prompt:core` and `prompt:server` markers) are generated from [docs/workflow.md](docs/workflow.md); `plugins/claude-code/skills/start/SKILL.md` (from [docs/kinds/README.md](docs/kinds/README.md)), `plugins/claude-code/skills/next/SKILL.md`, the cold agents (`plugins/claude-code/agents/*`) and Carnet's built-in kinds (`packages/config/src/generated/kinds.ts`) from [docs/kinds/](docs/kinds/); Carnet's next steps (`packages/config/src/generated/next-actions.ts`) from [docs/actions/](docs/actions/), cut into parts by `<!-- next:<part> -->` markers; Carnet's built-in workflows (`packages/config/src/generated/workflows.ts`) from [docs/workflows/](docs/workflows/). Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift. The build then copies `plugins/claude-code` into `packages/cli/plugin` (git-ignored), the copy the CLI package ships; the cli package's own build copies it too, for the publish jobs.
+- `plugins/claude-code/skills/rucher/SKILL.md`, the core rules and the server rules (`packages/config/src/generated/core-rules.ts`, between the `prompt:core` and `prompt:server` markers) are generated from [docs/workflow.md](docs/workflow.md); `plugins/claude-code/skills/start/SKILL.md` (from [docs/kinds/README.md](docs/kinds/README.md)), `plugins/claude-code/skills/next/SKILL.md`, the cold agents (`plugins/claude-code/agents/*`) and Carnet's built-in kinds (`packages/config/src/generated/kinds.ts`) from [docs/kinds/](docs/kinds/); Carnet's next steps (`packages/config/src/generated/next-actions.ts`) from [docs/actions/](docs/actions/), cut into parts by `<!-- next:<part> -->` markers; Carnet's built-in presets (`packages/config/src/generated/presets.ts`) from [docs/presets/](docs/presets/). Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift. The build then copies `plugins/claude-code` into `packages/cli/plugin` (git-ignored), the copy the CLI package ships; the cli package's own build copies it too, for the publish jobs.
 - Docs describe the current state only; history lives in git and the changelogs.
 
 ## Releasing

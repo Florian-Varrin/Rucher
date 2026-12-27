@@ -15,12 +15,12 @@ import {
   type EventPayload,
   KIND_DEFAULTS,
   ProtocolError,
-  WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { serverLockPath } from '@rucher/system';
+import { rucherPaths, serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -69,6 +69,7 @@ function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
   };
 }
 
@@ -86,6 +87,14 @@ async function boot(idleMinutes = 0, pollMs = 20, closeTimeoutMs?: number) {
   });
   stops.push(() => server.stop());
   return { env, server, harness, repo };
+}
+
+// By default the session that leads a job judges its hand-ins first.
+function leaveToUser(env: NodeJS.ProcessEnv): void {
+  writeFileSync(
+    join(rucherPaths(env).config, 'config.json'),
+    JSON.stringify({ autonomy: { gestures: { question: 'human', triage: 'human' } } }),
+  );
 }
 
 async function connect(server: RunningServer): Promise<Client> {
@@ -439,8 +448,8 @@ test('agents, reports, questions and findings read through the socket, and answe
   });
 });
 
-test('the editors check, save and customize kinds and workflows in their layers', async () => {
-  const { server, env } = await boot();
+test('the editors check, save and customize kinds in their layers', async () => {
+  const { server } = await boot();
   const client = await connect(server);
   const draft = {
     layer: 'workspace' as const,
@@ -494,31 +503,9 @@ test('the editors check, save and customize kinds and workflows in their layers'
     mode: 'cold',
     contract: 'Review the worktree for security.',
   });
-  const flowDraft = {
-    layer: 'workspace' as const,
-    name: 'two-reviews',
-    fields: { steps: [{ kind: 'review' }, { kind: 'review' }] },
-    body: '',
-  };
-  const flowCheck = await client.request('workflows.check', {
-    workspace: 'shop',
-    draft: flowDraft,
-  });
-  expect(flowCheck.problems).not.toEqual([]);
-  expect(flowCheck.resolved).toMatchObject({ name: 'two-reviews', steps: flowDraft.fields.steps });
-  expect(await client.request('workflows.check', { workspace: 'shop' })).toEqual({
-    problems: [],
-    resolved: null,
-  });
   expect((await client.request('kinds.list', { workspace: 'shop' })).defaults).toEqual(
     KIND_DEFAULTS,
   );
-  expect((await client.request('workflows.list', { workspace: 'shop' })).defaults).toEqual(
-    WORKFLOW_STEP_DEFAULTS,
-  );
-
-  const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
-  expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));
   const builtIn = await client
     .request('kinds.save', { layer: 'built-in', name: 'review', fields: {}, body: '' } as never)
     .catch((error: unknown) => error);
@@ -1006,6 +993,7 @@ test('chat.compact reaches the main, an agent and all, and refuses a thread', as
 
 test('agent.later puts a waiting agent off, and refuses an agent that is not running', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -1043,8 +1031,9 @@ test('agent.later puts a waiting agent off, and refuses an agent that is not run
   ).rejects.toBeInstanceOf(ProtocolError);
 });
 
-test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
+test('queue.reorder, kinds.delete and agent.context answer a client', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -1097,17 +1086,6 @@ test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a c
   });
   expect(await client.request('kinds.delete', { name: 'checker' })).toMatchObject({
     name: 'checker',
-    layer: 'user',
-  });
-  await client.request('workflows.save', {
-    layer: 'user',
-    name: 'short',
-    extends: 'feature',
-    fields: {},
-    body: '',
-  });
-  expect(await client.request('workflows.delete', { name: 'short' })).toMatchObject({
-    name: 'short',
     layer: 'user',
   });
 });
@@ -1288,7 +1266,8 @@ test("a message sent during the main's turn is queued, and told where the main r
   await send('ask again', randomUUID());
   await send('unread', randomUUID());
   await client.request('session.close', { session: 'queue' });
-  expect(await waiting()).toEqual(['unread']);
+  // The runner holds both: neither was read.
+  await vi.waitFor(async () => expect(await waiting()).toEqual(['ask again', 'unread']));
 });
 
 test('a turn that waits on a message taken back ends with it', async () => {

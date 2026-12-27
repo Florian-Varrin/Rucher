@@ -1,9 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import {
   type AgentRuntime,
   applyEffects,
+  toolNoting,
+  gateTool,
   gestureFailure,
   type Carnet,
   INSTRUCTIONS,
@@ -18,10 +21,17 @@ import {
   type SessionResolver,
   type SessionResolverOptions,
 } from '@rucher/core';
-import { toolsFor } from '@rucher/core';
+import { type ToolOutput, toolsFor } from '@rucher/core';
 
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
+
+// Under which a harness names the tool call it sends.
+const CALL_KEYS = ['claudecode/toolUseId'];
+
+function callOf(meta: Record<string, unknown> | undefined): string | undefined {
+  return CALL_KEYS.map((key) => meta?.[key]).find((id): id is string => typeof id === 'string');
+}
 
 const GESTURES: ReadonlySet<string> = new Set(['interrupt', 'compact', 'pass-on']);
 
@@ -36,7 +46,8 @@ export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carne
 
 type JsonSchema = Record<string, unknown>;
 
-// Zod's int bounds, the $schema URL and a type beside a const tell the model nothing, yet Claude
+// Zod's int bounds, the $schema URL, a type beside a const and what a free record says of its keys
+// and values tell the model nothing, yet Claude
 // Code keeps every tool definition in context: drop them from what tools/list advertises, while
 // validation stays Zod's.
 function leanJsonSchema(node: unknown): unknown {
@@ -48,6 +59,8 @@ function leanJsonSchema(node: unknown): unknown {
     if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) continue;
     if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) continue;
     if (key === 'type' && 'const' in node) continue;
+    if (key === 'propertyNames' && isDeepStrictEqual(value, { type: 'string' })) continue;
+    if (key === 'additionalProperties' && isDeepStrictEqual(value, {})) continue;
     out[key] = leanJsonSchema(value);
   }
   return out;
@@ -109,7 +122,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
-      async (args: Record<string, unknown>): Promise<CallToolResult> => {
+      async (args: Record<string, unknown>, context): Promise<CallToolResult> => {
         try {
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
@@ -136,15 +149,44 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             const agent = carnet.agents.get(sessionId, String(args.name));
             if (agent) await options.runtime.refreshResources(agent.id);
           }
-          const out = tool.run(carnet, sessionId, args, currentId, options.runtime);
+          const caller = resolver.boundAgent()?.id;
+          const woken = options.runtime?.woken?.(sessionId);
+          const held = gateTool(carnet, sessionId, tool, args, caller, woken);
+          if (held) {
+            options.afterTool?.(carnet, sessionId);
+            return { content: [{ type: 'text', text: held.waits }] };
+          }
+          const noting = toolNoting(
+            carnet,
+            options.runtime,
+            tool,
+            sessionId,
+            args,
+            caller,
+            callOf(context.mcpReq._meta),
+          );
+          let out: ToolOutput;
+          try {
+            out = tool.run(carnet, sessionId, args, currentId, options.runtime, caller);
+          } catch (error) {
+            return noting.refused(error);
+          }
+          noting.ran(out);
+          let text = out.later ? await out.later.catch(noting.refused) : out.text;
+          await noting.settled(out);
           if (write) options.afterTool?.(carnet, sessionId);
-          let text = out.text;
+          if (out.pending) {
+            const answer = await out.pending;
+            text = answer.text;
+            if (!context.mcpReq.signal.aborted) answer.answered?.();
+          }
           if (out.effects?.length && options.runtime) {
             // The write is done: an error here would tell the model it was not.
             try {
-              await applyEffects(options.runtime, out.effects);
+              await applyEffects(options.runtime, out.effects, noting.interrupted);
             } catch (error) {
               const { message } = error as Error;
+              noting.failed(message);
               // These save nothing: their answer is the failure alone.
               if (out.effects.every(({ type }) => GESTURES.has(type))) {
                 text = gestureFailure(message);

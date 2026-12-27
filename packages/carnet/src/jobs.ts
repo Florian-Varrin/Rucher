@@ -1,4 +1,10 @@
-import { type Deliver, RucherError } from '@rucher/protocol';
+import {
+  type Deliver,
+  type Handover,
+  HandoverSchema,
+  type JobLead,
+  RucherError,
+} from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 
 export type JobState = 'open' | 'closed';
@@ -9,7 +15,10 @@ export interface Job {
   id: number;
   session: string;
   title: string;
-  owner: 'session';
+  // Who leads it.
+  owner: JobLead;
+  // The words of the person that handed it over.
+  handover: Handover | null;
   // Follows its agents and runs: triggers keep it.
   state: JobState;
   summary: string | null;
@@ -22,7 +31,8 @@ interface JobRow {
   id: number;
   session: string;
   title: string;
-  owner: 'session';
+  owner: JobLead;
+  handover: string | null;
   state: JobState;
   summary: string | null;
   deliver: string | null;
@@ -36,6 +46,7 @@ function toJob(row: JobRow): Job {
     session: row.session,
     title: row.title,
     owner: row.owner,
+    handover: row.handover === null ? null : (JSON.parse(row.handover) as Handover),
     state: row.state,
     summary: row.summary,
     deliver: row.deliver === null ? null : (JSON.parse(row.deliver) as Deliver),
@@ -101,6 +112,42 @@ export function updateJob(
       id,
     );
   return requireJob(ctx, session, id);
+}
+
+/** The job stays the same one; its open orchestrator leads it from now on. */
+export function handJobToOrchestrator(
+  ctx: Ctx,
+  session: string,
+  id: number,
+  handover?: Handover,
+): Job {
+  requireOpenJob(ctx, session, id);
+  const leader = ctx.db
+    .prepare(
+      `SELECT 1 FROM agents
+       WHERE job = ? AND session = ? AND role = 'orchestrator' AND status != 'closed'`,
+    )
+    .get(id, session);
+  if (!leader) throw new RucherError('INVALID_INPUT', `Job ${id} has no open orchestrator`);
+  const parsed = HandoverSchema.optional().safeParse(handover);
+  if (!parsed.success) {
+    throw new RucherError('INVALID_INPUT', 'A handover needs the words and where they come from');
+  }
+  ctx.db
+    .prepare(
+      `UPDATE jobs SET owner = 'orchestrator', handover = COALESCE(?, handover), updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(handover ? JSON.stringify(handover) : null, nowIso(ctx), id);
+  return requireJob(ctx, session, id);
+}
+
+/** Keeps who asked for a job that no orchestrator takes. */
+export function noteHandover(ctx: Ctx, session: string, id: number, handover: Handover): void {
+  requireJob(ctx, session, id);
+  ctx.db
+    .prepare('UPDATE jobs SET handover = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(HandoverSchema.parse(handover)), nowIso(ctx), id);
 }
 
 export function requireOpenJob(ctx: Ctx, session: string, id: number): Job {

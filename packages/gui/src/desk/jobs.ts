@@ -7,6 +7,12 @@ export interface JobGroup {
   title: string;
   agents: AgentView[];
   finished: JobView['finished'];
+  progress?: JobView['progress'];
+  // Set for a job an orchestrator leads.
+  id?: number;
+  leader?: JobView['leader'];
+  // Absent for the agents no job lists.
+  view?: JobView;
 }
 
 // The open jobs with their agents, then the agents no job lists.
@@ -17,6 +23,9 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
     title: job.title,
     agents: job.agents.flatMap((name) => view.agents.filter((agent) => agent.name === name)),
     finished: job.finished,
+    view: job,
+    ...(job.leader ? { id: job.id, leader: job.leader } : {}),
+    ...(job.progress ? { progress: job.progress } : {}),
   }));
   const listed = new Set(groups.flatMap((group) => group.agents.map((agent) => agent.name)));
   const rest = view.agents.filter((agent) => !listed.has(agent.name));
@@ -30,13 +39,24 @@ export interface WaitingRow {
   items: PendingItem[];
 }
 
+// Not left to its job's owner.
+export const isMine = (item: PendingItem): boolean => item.expected?.who !== 'owner';
+
+// The one to show of an agent's items: the user's first.
+export const itemOf = (
+  items: readonly PendingItem[],
+  agent: string | null,
+): PendingItem | undefined =>
+  items.find((item) => item.agent === agent && isMine(item)) ??
+  items.find((item) => item.agent === agent);
+
 // An older server lists no entries: each item then stands for itself.
 export function entriesOf(
   items: readonly PendingItem[],
   entries: readonly PendingEntry[] | undefined,
 ): PendingEntry[] {
   if (entries?.length) return [...entries];
-  return items.map((item) => ({
+  return items.filter(isMine).map((item) => ({
     id: item.id,
     items: [item.id],
     count: 1,

@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'vite-plus/test';
-import { ERROR_CODES } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { bootHost } from './bare-host.ts';
 
@@ -9,7 +8,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-test('apply.status is served, and what needs an engine says it is not available', async () => {
+test('apply.status is served, and an unknown agent is refused by name', async () => {
   const host = await bootHost();
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
@@ -26,5 +25,5 @@ test('apply.status is served, and what needs an engine says it is not available'
   expect(await client.request('apply.status', { session: session.id })).toEqual({ repos: [] });
   await expect(
     client.request('apply.enqueue', { session: session.id, agents: ['cart'] }),
-  ).rejects.toMatchObject({ code: ERROR_CODES.NOT_SUPPORTED });
+  ).rejects.toMatchObject({ message: expect.stringContaining('cart: refused') });
 });

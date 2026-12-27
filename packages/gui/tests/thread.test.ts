@@ -1185,7 +1185,9 @@ test('history joins the live thread by the ids of the messages, read together or
     queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' }],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
-  expect(thread.queued).toEqual([{ id: 'u5', text: 'later', state: 'queued' }]);
+  expect(thread.queued).toEqual([
+    { id: 'u5', text: 'later', state: 'queued', at: '2026-01-01T00:00:00Z' },
+  ]);
 });
 
 test('a compaction is said whether or not a turn runs; a permission still comes first', () => {

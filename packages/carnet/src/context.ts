@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { JobLead } from '@rucher/protocol';
+import type { Agent } from './agents.ts';
 
 export interface Ctx {
   db: DatabaseSync;
@@ -6,6 +8,10 @@ export interface Ctx {
   // null: no workspace resolved, so nothing can be written for a session.
   workspace: string | null;
   documents: DocumentFiles;
+  // Who is to settle what an agent waits for, when that is not the user.
+  expectedOn?: ((agent: Agent) => JobLead | 'session' | undefined) | undefined;
+  // No server answers for the sessions it held.
+  serverGone?: (() => boolean) | undefined;
 }
 
 /** What Carnet needs to know of the files its rows point to; Carnet never reads the disk. */

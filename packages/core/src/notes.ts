@@ -62,11 +62,15 @@ export function promotedReport(
 }
 
 /** What an agent whose context was compacted rereads before going on. */
+const LEAD_COMPACTED =
+  'Your context was compacted: read your contract and steps again with `agent_brief`.';
+
 export function compactionReminder(
   workspace: RunDirectoryOwner | null,
   agent: Agent,
   specs = false,
 ): string {
+  if (agent.role === 'orchestrator') return LEAD_COMPACTED;
   const path = workspace ? agentNotes(workspace, agent) : undefined;
   return compactionText({
     path,

@@ -28,8 +28,19 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
   apply: 'apply',
 };
 
-type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
-  Partial<Pick<Agent, 'nothingToApply' | 'answered' | 'answerDiffers' | 'committed' | 'status'>>;
+export type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
+  Partial<
+    Pick<
+      Agent,
+      | 'role'
+      | 'nothingToApply'
+      | 'answered'
+      | 'answerDiffers'
+      | 'committed'
+      | 'status'
+      | 'openFindings'
+    >
+  >;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'isolatedSpace'>;
 
 /** How far the agent's changes go; snapshots older than deliver read as apply on main. */
@@ -57,17 +68,28 @@ function isFixed(kindDef: KindDefinition): kindDef is KindDefinition & { produce
 
 /** What the agent hands in: its kind's fixed list, else what it declared at agent_done. */
 export function deliverablesOf(agent: EndAgent): readonly Deliverable[] {
+  if (agent.role === 'orchestrator') return [];
   const kindDef = kindDefOf(agent);
   return isFixed(kindDef) ? kindDef.produces : (agent.produced ?? []);
 }
 
 /** The supervisor's gestures, from the kind or from the declared deliverable. */
 export function gesturesOf(agent: EndAgent): readonly SupervisorGesture[] {
+  if (agent.role === 'orchestrator') return [];
   const produced = deliverablesOf(agent);
   const gestures =
     kindDefOf(agent).supervisor ??
     GESTURE_ORDER.filter((gesture) => produced.includes(GESTURE_DELIVERABLE[gesture]));
-  return agent.nothingToApply ? gestures.filter((gesture) => gesture !== 'apply') : gestures;
+  // A verification that found nothing to decide goes straight to its changes.
+  const decided = isVerify(agent) && agent.openFindings === false;
+  return gestures.filter(
+    (gesture) =>
+      !(gesture === 'apply' && agent.nothingToApply) && !(gesture === 'triage' && decided),
+  );
+}
+
+export function isVerify(agent: EndAgent): boolean {
+  return agent.role !== 'orchestrator' && kindDefOf(agent).root === 'verify';
 }
 
 /** The gesture the agent waits for once its questions are answered. */
@@ -82,6 +104,7 @@ export function onlyCloses(agent: EndAgent): boolean {
 
 /** Its changes do not follow the answers: it changed, and one is not what was recommended. */
 export function outdatedByAnswers(agent: EndAgent): boolean {
+  if (agent.role === 'orchestrator') return false;
   const kindDef = kindDefOf(agent);
   return (
     agent.answered === true &&
@@ -145,6 +168,7 @@ export function gestureWord(agent: EndAgent & Pick<Agent, 'isolatedSpace'>): str
 }
 
 export function mayProduce(agent: EndAgent, deliverable: Deliverable): boolean {
+  if (agent.role === 'orchestrator') return false;
   const { produces } = kindDefOf(agent);
   if (Array.isArray(produces)) return produces.includes(deliverable);
   return produces.declared === 'all' || produces.declared.includes(deliverable);
@@ -160,6 +184,13 @@ export function checkProduced(
   produced: readonly Deliverable[] | undefined,
   items: { questions: boolean; findings: boolean },
 ): Deliverable[] | undefined {
+  if (agent.role === 'orchestrator') {
+    if (!produced?.length && !items.findings) return undefined;
+    throw new RucherError(
+      'INVALID_DELIVERABLE',
+      `${agent.name} leads a job: it hands in no deliverable`,
+    );
+  }
   const kindDef = kindDefOf(agent);
   const fixed = isFixed(kindDef);
   const fallback = items.findings ? (['findings'] as const) : (['report'] as const);
@@ -233,6 +264,7 @@ function compatibleThen(
 
 /** The kind's then, or what fits the declared deliverable. */
 export function thenOf(agent: EndAgent, kinds: KindCatalog): string[] {
+  if (agent.role === 'orchestrator') return [];
   const kindDef = kindDefOf(agent);
   return kindDef.then ?? compatibleThen(kindDef.name, deliverablesOf(agent), kinds);
 }
@@ -244,7 +276,11 @@ export interface ThenContext {
   // A target that can still take sent work back.
   canResumeSource: boolean;
   planSteps: number;
-  // A workflow run's steps, put first in this order, and the one its agent already took.
+  // The steps of its plan's block.
+  blockSteps: number;
+  // Its plan holds steps that are not approved yet.
+  approvable: boolean;
+  // A chain's steps, put first in this order, and the one its agent already took.
   first?: readonly string[] | undefined;
   drop?: string | undefined;
 }
@@ -275,7 +311,7 @@ export function applicableThen(
       case 'resume source':
         return context.canResumeSource;
       case 'waves':
-        return deliverablesOf(agent).includes('plan') && context.planSteps >= 2;
+        return deliverablesOf(agent).includes('plan') && context.approvable;
       case 'promote':
       case 'spawn':
         return context.kinds.resolved.has(step.kind!);

@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import { EffortSchema } from './effort.ts';
 import { AgentModeSchema, DEFINITION_NAME } from './kinds.ts';
+import { LevelSchema } from './level.ts';
 import { HARNESS_IDS, RunPairSchema } from './run.ts';
 
 /** The object form of a preset's `run`, apart from the string one so an error names its key. */
@@ -15,6 +16,7 @@ export const PresetFieldsSchema = z.strictObject({
   kind: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes').optional(),
   run: RunPairSchema.optional(),
   mode: AgentModeSchema.optional(),
+  level: LevelSchema.optional(),
 });
 export type PresetFields = z.infer<typeof PresetFieldsSchema>;
 
@@ -38,6 +40,7 @@ export const PresetSnapshotSchema = z.object({
   kind: z.string(),
   run: PresetRunObjectSchema.optional(),
   mode: AgentModeSchema.optional(),
+  level: LevelSchema.optional(),
   text: z.string(),
   sources: LaunchSourcesSchema,
 });

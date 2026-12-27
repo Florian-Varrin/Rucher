@@ -31,6 +31,9 @@ export class FakeRunner implements Runner {
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
   died: Error | undefined;
+  // Set while its process starts: a message is queued and reported at work, as the Claude adapter
+  // does, and nothing else is said until boot().
+  booting: RunnerInput[] | undefined;
   // As the Claude adapter tells it: an error, then a failed turn.
   deathReported = false;
   private readonly output = new AsyncQueue<RunnerEvent>();
@@ -91,6 +94,16 @@ export class FakeRunner implements Runner {
 
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
+    if (this.booting) {
+      this.booting.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
+    if (this.compaction === 'running') {
+      this.after.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
     if (this.holding && input.id !== undefined) {
       this.unread.push(input);
       return;
@@ -98,7 +111,24 @@ export class FakeRunner implements Runner {
     return this.take(input);
   }
 
+  // A first message opens a turn that reports nothing yet, its `activity` event included.
+  mute = false;
+
+  // The process answers, or dies with `failure`.
+  async boot(failure?: string): Promise<void> {
+    const queued = this.booting ?? [];
+    this.booting = undefined;
+    if (failure === undefined) {
+      for (const input of queued) await this.take(input);
+      return;
+    }
+    this.output.push({ type: 'error', message: failure });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+    this.output.close();
+  }
+
   private async take(input: RunnerInput): Promise<void> {
+    if (this.mute && input.id === undefined) return;
     this.output.push({ type: 'activity', activity: 'working' });
     if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
@@ -141,6 +171,8 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
+    // A turn that stays under way until the test ends it.
+    if (text === 'open') return;
     // What a wake quotes is no script either.
     const script = text.startsWith('<rucher-wake') ? '' : text;
     const calls = script.split('\n').filter((line) => line.startsWith('call '));
@@ -150,6 +182,7 @@ export class FakeRunner implements Runner {
     }
     if (text.startsWith('fail ')) {
       this.output.push({ type: 'turn-end', reason: 'failed' });
+      this.compaction = undefined;
       return;
     }
     this.reply(`echo: ${input.text}`);
@@ -184,7 +217,9 @@ export class FakeRunner implements Runner {
         status: 'started',
       });
       try {
-        const result = await (await this.connect()).callTool({ name, arguments: args });
+        const result = await (
+          await this.connect()
+        ).callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': id } });
         const text = (result.content as { type: string; text?: string }[])
           .map((block) => block.text ?? '')
           .join('');
@@ -226,6 +261,7 @@ export class FakeRunner implements Runner {
     if (this.gauge) this.output.push({ type: 'context', ...this.gauge });
     this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1, ...this.turnUsage });
     this.output.push({ type: 'turn-end', reason: 'done' });
+    if (this.compaction === 'asked') this.compaction = 'running';
   }
 
   resolvePermission(
@@ -254,7 +290,35 @@ export class FakeRunner implements Runner {
     return Promise.resolve();
   }
 
+  // Takes a compaction as Claude Code does one asked during a turn: it starts as that turn ends and
+  // runs until compactDone(), and what is sent meanwhile is read after it.
+  compactHeld = false;
+  compactions = 0;
+  private compaction: 'asked' | 'running' | undefined;
+  private readonly after: RunnerInput[] = [];
+
+  // Its process ends by itself.
+  die(): void {
+    this.output.close();
+  }
+
+  // Unreported as Claude Code may leave one it refused: its turn ends and nothing else.
+  async compactDone(reported: 'compacted' | 'unreported' = 'compacted'): Promise<void> {
+    this.compaction = undefined;
+    if (reported === 'compacted') {
+      this.output.push({ type: 'compacted', id: randomUUID(), trigger: 'manual' });
+    }
+    this.output.push({ type: 'turn-end', reason: 'done' });
+    for (const input of this.after.splice(0)) await this.take(input);
+  }
+
   compact(focus?: string): Promise<void> {
+    this.compactions++;
+    if (this.compactHeld) {
+      this.compaction = 'asked';
+      this.output.push({ type: 'activity', activity: 'working' });
+      return Promise.resolve();
+    }
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
   }
 
@@ -305,11 +369,18 @@ type FakeHarness = Harness & {
   startError?: Error | undefined;
   streamError?: Error | undefined;
   deathReported?: boolean;
+  mute?: boolean;
+  // Each new agent runner waits for boot().
+  slowBoot?: boolean;
+  // Each new agent runner keeps its messages until read().
+  holdAgents?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
   // The highest image number each conversation's record holds.
   recordedImages?: Record<string, number>;
+  // Mains still starting: what they are sent is held, unread.
+  bootsSlowly?: boolean;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -318,8 +389,12 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
+    if (harness.slowBoot && opts.agent) runner.booting = [];
+    if (harness.bootsSlowly && !opts.agent) runner.booting = [];
+    if (harness.holdAgents && opts.agent) runner.holding = true;
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
+    runner.mute = harness.mute ?? false;
     runner.usageGate = harness.usageGate;
     runners.push(runner);
     return runner;

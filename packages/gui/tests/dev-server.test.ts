@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -44,9 +44,13 @@ async function until<T>(read: () => Promise<T>, check: (value: T) => boolean): P
   throw new Error('timed out');
 }
 
-async function seeded(): Promise<{ client: Client; sessions: Map<string, string> }> {
+async function seeded(config?: object): Promise<{ client: Client; sessions: Map<string, string> }> {
   const { root, env } = home();
   seed(env, root);
+  if (config) {
+    mkdirSync(join(root, 'config'), { recursive: true });
+    writeFileSync(join(root, 'config', 'config.json'), JSON.stringify(config));
+  }
   server = await startServer({
     env,
     version: '0.0.0-test',
@@ -104,7 +108,10 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
 });
 
 test('a series answers one item after the other through the server', async () => {
-  const { client, sessions } = await seeded();
+  // Else what the session's jobs hand in is its own to settle.
+  const { client, sessions } = await seeded({
+    autonomy: { gestures: { question: 'human', triage: 'human' } },
+  });
   const session = sessions.get('deps')!;
   await client.request('state.subscribe', {});
   let items = (await client.request('pending.list', { session })).items;
@@ -332,7 +339,7 @@ test('the launch proposal starts a cold worktree agent on the seeded server', as
   launcher.changed();
   await vi.waitFor(() => expect(state.pending).toBe(false));
   expect(state.suggestion).toMatchObject({ kind: 'implement', stepIndex: 0 });
-  expect(state.suggestion!.workflow).toBe('implement-review');
+  expect(state.suggestion!.chain).toBe('implement-review');
   const result = await launcher.launch();
   expect(state.error).toBeNull();
   expect(result).toMatchObject({
@@ -415,5 +422,160 @@ test('the report card reads a summary with its options, and agent.next carries t
     reason: 'dropped',
   });
   expect(dropped.agent.status).toBe('closed');
+  await closed(client);
+});
+
+test('what the supervisor clears on a proposal does not come back at launch', async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('deps')!;
+  const repo = 'shop-web';
+  const propose = async (name: string, fields: Record<string, unknown>) => {
+    const { proposal } = await client.request('launch.request', { session, instruction: name });
+    const prepared = await client.request('launch.prepare', {
+      session,
+      proposal,
+      name,
+      task: name,
+      mode: 'cold',
+      mission: name,
+      kind: 'research',
+      ...fields,
+    });
+    return prepared.proposal;
+  };
+  const launcher = createLauncher();
+  launcher.attach(client);
+  const { form } = launcher.state;
+
+  const { chains, models } = await client.request('launch.suggest', {
+    session,
+    kind: 'implement',
+    mode: 'cold',
+    repo,
+  });
+  await launcher.openProposal(
+    session,
+    WORKSPACE,
+    await propose('cleared', {
+      kind: 'implement',
+      task: 'Stored label',
+      repo,
+      then: chains[0]!.then,
+      model: models[0]!.id,
+      attachments: [{ type: 'deliverable', agent: 'pool-size', section: 'report' }],
+    }),
+  );
+  Object.assign(form, { then: null, model: '', attachments: [] });
+  launcher.setLabel('');
+  launcher.changed();
+  const launched = await launcher.launch();
+  expect(launcher.state.error).toBeNull();
+  const { attachments, task } = await client.request('agent.context', {
+    session,
+    agent: 'cleared',
+  });
+
+  await launcher.openProposal(
+    session,
+    WORKSPACE,
+    await propose('aimed', { kind: 'review', target: 'main' }),
+  );
+  form.target = null;
+  launcher.changed();
+  const refused = await launcher.launch();
+  const problem = launcher.state.error;
+  await closed(client);
+
+  // A kind takes a target or none at all, so clearing one stops the launch.
+  expect(refused).toBeNull();
+  expect(problem).toMatch(/needs a target/);
+  expect({
+    task,
+    then: launched!.agent.step,
+    model: launched!.agent.model,
+    attachments: attachments.map((attachment) => attachment.type),
+  }).toEqual({ task: 'cleared', then: null, model: null, attachments: ['reference'] });
+});
+
+async function withProposal() {
+  const { root, env } = home();
+  seed(env, root);
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness({ script: () => undefined }),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
+    idleMinutes: 0,
+  });
+  await seedServerSession(env, server.socketPath, root);
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const { sessions } = await client.request('session.list', {});
+  const session = sessions.find((item) => item.name === 'deps')!.id;
+  const { proposal } = await client.request('launch.request', { session, instruction: 'Audit' });
+  const prepare = async (fields: Record<string, unknown>) =>
+    (
+      await client.request('launch.prepare', {
+        session,
+        proposal,
+        name: 'audit-ttls',
+        task: 'Audit the TTLs',
+        kind: 'research',
+        mode: 'cold',
+        mission: 'ORIGINAL text',
+        ...fields,
+      })
+    ).proposal;
+  const launcher = createLauncher();
+  launcher.attach(client);
+  const launchedMission = async () =>
+    (await client.request('agent.context', { session, agent: 'audit-ttls' })).mission;
+  return { client, session, prepare, launcher, launchedMission };
+}
+
+test('an edited mission goes with the launch after a switch to fork', async () => {
+  const { client, session, prepare, launcher, launchedMission } = await withProposal();
+  await client.request('chat.send', { session, target: { to: 'main' }, text: 'hello' });
+  await vi.waitFor(async () => {
+    const { forkUnavailable } = await client.request('launch.suggest', {
+      session,
+      kind: 'research',
+    });
+    expect(forkUnavailable).toBeNull();
+  });
+  await launcher.openProposal(session, WORKSPACE, await prepare({}));
+  launcher.setMission('EDITED text');
+  launcher.state.form.mode = 'fork';
+  launcher.changed();
+  const result = await launcher.launch();
+  expect(launcher.state.error).toBeNull();
+  expect(result?.mode).toBe('fork');
+  expect(await launchedMission()).toBe('EDITED text');
+  await closed(client);
+});
+
+test('a proposal the session changed is shown again, under the edits, and not launched', async () => {
+  const { client, session, prepare, launcher, launchedMission } = await withProposal();
+  const first = await prepare({ why: 'old why', budget: { tokens: 600_000 } });
+  await launcher.openProposal(session, WORKSPACE, first);
+  const { state } = launcher;
+  launcher.setMission('EDITED text');
+  await prepare({ why: 'NEW why', budget: { tokens: 5_000_000 }, effort: undefined });
+
+  const refused = launcher.launch();
+  await vi.waitFor(() => expect(state.brief[0]?.text).toBe('NEW why'), { interval: 1 });
+  expect(state.busy).toBe(true);
+  expect(await launcher.launch()).toBeNull();
+  expect(await refused).toBeNull();
+  expect(state.busy).toBe(false);
+  expect(state.error).toMatch(/session changed launch proposal/);
+  expect(state.brief.map((row) => row.text)).toEqual(['NEW why', '5.0M tokens']);
+  expect(state.form.mission).toBe('EDITED text');
+  expect(state.session).toBe(session);
+  expect(
+    (await client.request('agent.list', { session })).agents.map((one) => one.name),
+  ).not.toContain('audit-ttls');
+
+  expect(await launcher.launch()).not.toBeNull();
+  expect(await launchedMission()).toBe('EDITED text');
   await closed(client);
 });

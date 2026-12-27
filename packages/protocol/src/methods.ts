@@ -3,6 +3,8 @@ import { ClientInfoSchema } from './actor.ts';
 import {
   AgentCloseParamsSchema,
   AgentCloseResultSchema,
+  AgentResumeParamsSchema,
+  AgentResumeResultSchema,
   AgentLaterParamsSchema,
   AgentNextParamsSchema,
   AgentNextResultSchema,
@@ -50,6 +52,12 @@ import {
   RefRemoveParamsSchema,
 } from './agents.ts';
 import {
+  SpecListParamsSchema,
+  SpecListResultSchema,
+  SpecReadParamsSchema,
+  SpecReadResultSchema,
+} from './spec-index.ts';
+import {
   ApplyCommitParamsSchema,
   ApplyCommitResultSchema,
   ApplyEnqueueParamsSchema,
@@ -73,9 +81,6 @@ import {
   PresetsListResultSchema,
   KindsCheckResultSchema,
   KindsShowResultSchema,
-  WorkflowsListResultSchema,
-  WorkflowsCheckResultSchema,
-  WorkflowsShowResultSchema,
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
@@ -87,6 +92,8 @@ import {
   ChatEditResultSchema,
   ChatForceParamsSchema,
   ChatForceResultSchema,
+  ChatMomentParamsSchema,
+  ChatMomentResultSchema,
   ChatHistoryParamsSchema,
   ChatHistoryResultSchema,
   ChatInterruptParamsSchema,
@@ -102,8 +109,11 @@ import {
   PendingReplyResultSchema,
   PlanSaveParamsSchema,
   PlanSaveResultSchema,
+  PlanSetStepParamsSchema,
   PlanShowParamsSchema,
   PlanShowResultSchema,
+  PlanStepChoicesParamsSchema,
+  PlanStepChoicesResultSchema,
   PermissionResolveParamsSchema,
   QueueReorderParamsSchema,
   QueueReorderResultSchema,
@@ -113,11 +123,18 @@ import {
   SessionListResultSchema,
   SessionRefParamsSchema,
   SessionArchiveParamsSchema,
+  SessionDetachParamsSchema,
   SessionRenameParamsSchema,
   JobRenameParamsSchema,
   JobRenameResultSchema,
   JobStopParamsSchema,
+  JobDoneParamsSchema,
+  JobDoneResultSchema,
   JobStopResultSchema,
+  JobStepParamsSchema,
+  JobStepResultSchema,
+  JobResumeParamsSchema,
+  JobResumeResultSchema,
   FindParamsSchema,
   FindResultSchema,
   SessionResumeParamsSchema,
@@ -127,7 +144,12 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { HarnessInfoSchema, ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
+import {
+  HarnessInfoSchema,
+  MachineStateSchema,
+  ResolvedConfigSchema,
+  SessionSummarySchema,
+} from './state.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -147,6 +169,8 @@ export const InitializeResultSchema = z.object({
 });
 
 export const ServerStatusResultSchema = z.object({
+  // Absent while the machine is calm, and on an older server.
+  machine: MachineStateSchema.optional(),
   version: z.string().min(1),
   protocolVersion: z.number().int().positive(),
   pid: z.number().int().positive(),
@@ -210,12 +234,20 @@ export const METHODS = {
   'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
   'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
+  // confirm: what it would interrupt; present, nothing was done.
+  'session.detach': finalMethod(
+    SessionDetachParamsSchema,
+    sessionResult.extend({ confirm: z.string().optional() }),
+  ),
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
   'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
   'session.done': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.hide': finalMethod(SessionRefParamsSchema, sessionResult),
   'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
   'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
+  'job.done': finalMethod(JobDoneParamsSchema, JobDoneResultSchema),
+  'job.step': finalMethod(JobStepParamsSchema, JobStepResultSchema),
+  'job.resume': finalMethod(JobResumeParamsSchema, JobResumeResultSchema),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),
@@ -229,6 +261,7 @@ export const METHODS = {
   'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
+  'agent.resume': finalMethod(AgentResumeParamsSchema, AgentResumeResultSchema),
   'agent.later': finalMethod(AgentLaterParamsSchema, AgentLaterResultSchema),
   'agent.next': finalMethod(AgentNextParamsSchema, AgentNextResultSchema),
   'queue.reorder': finalMethod(QueueReorderParamsSchema, QueueReorderResultSchema),
@@ -237,6 +270,7 @@ export const METHODS = {
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
   'chat.edit': finalMethod(ChatEditParamsSchema, ChatEditResultSchema),
   'chat.force': finalMethod(ChatForceParamsSchema, ChatForceResultSchema),
+  'chat.moment': finalMethod(ChatMomentParamsSchema, ChatMomentResultSchema),
   'chat.withdraw': finalMethod(ChatWithdrawParamsSchema, ChatWithdrawResultSchema),
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
   'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
@@ -265,12 +299,6 @@ export const METHODS = {
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'presets.list': finalMethod(DefinitionsParamsSchema, PresetsListResultSchema),
-  'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
-  'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
-  'workflows.check': finalMethod(DefinitionCheckParamsSchema, WorkflowsCheckResultSchema),
-  'workflows.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
-  'workflows.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
-  'workflows.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'profiles.list': draft('config (P2)'),
   'profiles.show': draft('config (P2)'),
   'profiles.check': draft('config (P2)'),
@@ -280,12 +308,16 @@ export const METHODS = {
   'ref.add': finalMethod(RefAddParamsSchema, ReferenceResultSchema),
   'ref.list': finalMethod(RefListParamsSchema, RefListResultSchema),
   'ref.remove': finalMethod(RefRemoveParamsSchema, ReferenceResultSchema),
+  'spec.list': finalMethod(SpecListParamsSchema, SpecListResultSchema),
+  'spec.read': finalMethod(SpecReadParamsSchema, SpecReadResultSchema),
   'context.files': draft('context-files'),
 
   find: finalMethod(FindParamsSchema, FindResultSchema),
 
   'plan.show': finalMethod(PlanShowParamsSchema, PlanShowResultSchema),
   'plan.save': finalMethod(PlanSaveParamsSchema, PlanSaveResultSchema),
+  'plan.stepChoices': finalMethod(PlanStepChoicesParamsSchema, PlanStepChoicesResultSchema),
+  'plan.setStep': finalMethod(PlanSetStepParamsSchema, PlanSaveResultSchema),
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 

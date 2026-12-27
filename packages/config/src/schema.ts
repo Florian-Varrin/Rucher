@@ -16,6 +16,7 @@ import {
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import { renamedInConfig } from './renamed.ts';
+import { hasWorkflowsKey } from './removed-workflows.ts';
 
 export const HARNESSES = HARNESS_IDS;
 export type Harness = HarnessId;
@@ -123,6 +124,43 @@ const deliverSchema = z.union([
     }),
 ]);
 
+const within = (min: number, max: number, unit: string) => {
+  const error = `${unit}, from ${min} to ${max}`;
+  return z.number({ error }).min(min, { error }).max(max, { error });
+};
+const availableMemory = z
+  .number()
+  .refine(
+    (value) => value === 0 || (value >= 1 && value <= 50),
+    'percent of the memory, from 1 to 50, or 0 for no limit',
+  );
+const limitShape = {
+  margin: within(0, 30, '°C under the critical point').optional(),
+  // The server keeps ten minutes of readings: a much longer time could never be reached.
+  seconds: within(0, 300, 'seconds').int('whole seconds').optional(),
+  availableMemory: availableMemory.optional(),
+};
+const description = z.string().trim().min(1).optional();
+
+const sensorDegrees = within(20, 150, '°C').optional();
+const sensorSchema = z.strictObject({ close: sensorDegrees, brake: sensorDegrees });
+
+const machineSchema = z.strictObject({
+  points: z.number().int().positive().optional(),
+  levels: z
+    .strictObject({ '1': description, '2': description, '3': description, '4': description })
+    .optional(),
+  close: z
+    .strictObject({
+      ...limitShape,
+      cpu: within(10, 100, 'percent of the processors').optional(),
+    })
+    .optional(),
+  brake: z.strictObject(limitShape).optional(),
+  ignoredSensors: z.array(z.string().trim().min(1)).optional(),
+  sensors: z.record(z.string().trim().min(1), sensorSchema).optional(),
+});
+
 const ageThresholds = z.strictObject({
   past: z.number().int().positive().optional(),
   dormant: z.number().int().positive().optional(),
@@ -132,6 +170,9 @@ const ageSchema = z.strictObject({
   named: ageThresholds.optional(),
   tmp: ageThresholds.optional(),
 });
+
+export const MACHINE_ELSEWHERE =
+  'machine is a setting of this computer: set it in the global config';
 
 export const configSchema = z.strictObject({
   run: z
@@ -167,6 +208,7 @@ export const configSchema = z.strictObject({
       compactAt: CountSchema.pipe(z.number().min(100_000)).optional(),
     })
     .optional(),
+  machine: machineSchema.optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),
@@ -230,7 +272,7 @@ export function obsoleteMessage(origin: string, key: string): string {
 }
 
 function withoutObsolete(value: unknown): unknown {
-  const found = obsoleteKeys(value);
+  const found = [...obsoleteKeys(value), ...(hasWorkflowsKey(value) ? ['workflows'] : [])];
   if (!found.length) return value;
   const copy = structuredClone(value) as Record<string, unknown>;
   for (const key of found) {
@@ -261,6 +303,8 @@ export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
+    // A sensor's name may hold dots.
+    key === 'machine.sensors' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 &&
       path[0] === 'run' &&

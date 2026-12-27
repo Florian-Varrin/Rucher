@@ -48,7 +48,7 @@ function start(
 
 function done(input: Partial<FinishWithInput> = {}) {
   const reportPath = join(root, 'cart-scratch.md');
-  writeFileSync(reportPath, '## Done\n\n- Looked at the cart.\n');
+  writeFileSync(reportPath, '## For the main\n\nFine.\n\n## Done\n\n- Looked at the cart.\n');
   return carnet.agents.finishWith(SESSION, 'cart', { reportPath, ...input });
 }
 
@@ -166,7 +166,7 @@ test('Close wins over a recommended step, and a recommended apply is ignored', (
   expectCloses();
 });
 
-test('Close leads in a workflow run too', () => {
+test('Close leads in a chain too', () => {
   start({ kind: 'implement' });
   carnet.agents.drop(SESSION, 'cart');
   carnet.agents.create(SESSION, {

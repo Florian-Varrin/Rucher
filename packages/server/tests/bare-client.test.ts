@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -61,7 +62,12 @@ Expire carts
 
 // A connected client on its own session, and the gestures a human makes on it.
 async function bare() {
-  const host = await bootHost();
+  // The user's own: by default the session leading the job would answer first.
+  const host = await bootHost(
+    { autonomy: { gestures: { question: 'human', triage: 'human' } } },
+    // No turn but the client's, however slow the computer.
+    { wakeDelayMs: 600_000 },
+  );
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,
@@ -384,7 +390,10 @@ test('a bare client applies, commits and unblocks through the list and the reply
   const { host, client, id, running, handIn } = await bare();
   const list = async () => (await client.request('pending.list', { session: id })).items;
   const waiting = async (type: PendingItem['type']) => {
-    await expect.poll(async () => (await list()).some((item) => item.type === type)).toBe(true);
+    // Git runs in between.
+    await expect
+      .poll(async () => (await list()).some((item) => item.type === type), { timeout: 15_000 })
+      .toBe(true);
     return (await list()).find((item) => item.type === type)!;
   };
   const reply = (item: PendingItem, label: string) => {
@@ -412,17 +421,18 @@ test('a bare client applies, commits and unblocks through the list and the reply
   writeFileSync(join(worktree, 'cart.ts'), 'export {};\n');
   await handIn('ttl', IMPLEMENTED);
 
-  // Apply and commit are the session's to do, and each line says so.
+  // Apply and commit are the server's, with no turn of the session.
+  const repo = join(host.root, 'repos', 'shop-api');
+  execFileSync('git', ['config', 'user.name', 't'], { cwd: repo });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: repo });
   const applied = await reply(await waiting('apply'), 'Apply');
-  expect(applied.line).toMatchObject({ to: { type: 'session' }, sent: 'Apply ttl.' });
-  await client.request('chat.send', {
-    session: id,
-    target: { to: 'main' },
-    text: 'call agent_step {"name":"ttl","step":"applied"}',
-  });
+  expect(applied.line).toMatchObject({ to: { type: 'server' }, state: 'done' });
   const commit = await waiting('commit');
-  const committed = await reply(commit, commit.options.find((entry) => entry.turn)!.label);
-  expect(committed.line).toMatchObject({ to: { type: 'session' } });
+  const committed = await reply(commit, 'Commit');
+  expect(committed.line).toMatchObject({ text: expect.stringContaining('ttl: committed.') });
+  expect(
+    host.harness.runners.filter((runner) => !runner.opts.agent).flatMap((r) => r.sent),
+  ).toEqual([]);
 
   await launch('stuck', 'research');
   await handIn('stuck', '', {
@@ -442,7 +452,7 @@ test('a bare client applies, commits and unblocks through the list and the reply
   });
   expect(sent.line).toMatchObject({ to: { type: 'agent', name: 'stuck' } });
   await resumed;
-});
+}, 45_000);
 
 test('a bare client renames a session and a job, and stops the job, by what the server says', async () => {
   const { host, client, id, running, handIn, sessionView } = await bare();

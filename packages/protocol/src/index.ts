@@ -82,10 +82,6 @@ export {
   KindDefaultsSchema,
   KindDraftDefinitionSchema,
   type KindDraftDefinition,
-  WORKFLOW_STEP_DEFAULTS,
-  WorkflowDefaultsSchema,
-  WorkflowDraftDefinitionSchema,
-  type WorkflowDraftDefinition,
   type Deliver,
   type DeliverInput,
   DeliverInputSchema,
@@ -114,13 +110,9 @@ export {
   type ThenPrimitive,
   type ThenStep,
   stepTransition,
-  WORKFLOW_VIAS,
-  type WorkflowDefinition,
-  WorkflowDefinitionSchema,
-  type WorkflowFields,
-  WorkflowFieldsSchema,
-  type WorkflowStep,
-  WorkflowStepSchema,
+  STEP_VIAS,
+  WORKFLOWS_REMOVED,
+  type ChainLink,
 } from './kinds.ts';
 export { type EventName, type EventPayload, EVENTS, type Events, isEventName } from './events.ts';
 export {
@@ -196,7 +188,9 @@ export { PARITY, type ParityEntry, TOOLS_WITHOUT_METHOD } from './parity.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { CountSchema, DurationSchema } from './budget.ts';
+export * from './level.ts';
 export * from './step.ts';
+export * from './orchestrator.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';

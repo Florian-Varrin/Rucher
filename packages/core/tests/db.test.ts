@@ -28,10 +28,12 @@ test('migrates an in-memory database to the latest version', () => {
     'launch_proposals',
     'main_context',
     'message_queue',
+    'passed_up',
     'plan_versions',
     'reference_docs',
     'reply_lines',
     'review_findings',
+    'room_queue',
     'search_docs',
     'search_index',
     'search_index_config',
@@ -45,7 +47,6 @@ test('migrates an in-memory database to the latest version', () => {
     'spec_snapshots',
     'sqlite_sequence',
     'table_items',
-    'workflow_runs',
   ]);
   db.close();
 });

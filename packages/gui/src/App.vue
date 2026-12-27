@@ -16,9 +16,12 @@ import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import { openLaunchProposal } from './desk/actions.ts';
 import { createSeries } from './item/store.ts';
+import JobDoneDialog from './desk/JobDoneDialog.vue';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
+import SpecsWindow from './specs/Specs.vue';
+import { createSpecs } from './specs/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import ContextMenu from './ui/ContextMenu.vue';
@@ -32,6 +35,7 @@ import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
 import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
+import { OPEN_AGENT } from './chat/thread.ts';
 import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
@@ -41,12 +45,14 @@ const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
 const presets = createPresets();
+const specs = createSpecs();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
     presets.attach(client);
+    specs.attach(client);
   },
 });
 const modal = createModal();
@@ -59,6 +65,7 @@ const series = createSeries({
   desk,
   chat,
   items: (session) => sessionOf(session)?.pending ?? [],
+  aside: (session) => sessionOf(session)?.aside ?? [],
   entries: (session) => sessionOf(session)?.entries ?? [],
 });
 const layout = createLayout();
@@ -69,8 +76,14 @@ const paletteQuery = ref('');
 const paletteRecents = ref<string[]>([]);
 provide(
   OPEN_WINDOWS,
-  openWindows(modal, paletteOpen, launcher, () => chatView.value?.referencesOpen === true),
+  openWindows(
+    modal,
+    paletteOpen,
+    launcher,
+    () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
+  ),
 );
+provide(OPEN_AGENT, openAgent);
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {
@@ -115,7 +128,9 @@ function openFound(session: string, report?: string): void {
 }
 const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
+const specsView = ref<InstanceType<typeof SpecsWindow> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
+const modalView = ref<InstanceType<typeof Modal> | null>(null);
 
 const selectedSession = computed(() =>
   treeOf(state)
@@ -139,7 +154,7 @@ const unsavedItem = computed(() => {
 });
 watch(
   () => modal.state.saved,
-  (saved) => saved && series.saved(saved.session, saved.agent, saved.version),
+  (saved) => saved && series.saved(saved.session, saved.agent, saved.version, saved.base),
 );
 // What Ctrl+O reads: the open item's detail, else an unsaved plan edit.
 const readable = computed(() => {
@@ -183,6 +198,7 @@ const { host, open } = createHost({
     },
   },
   chatView: () => chatView.value,
+  specs: () => specsView.value,
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
@@ -249,7 +265,7 @@ function editProposal(item: PendingItem): void {
 }
 
 watch(
-  () => JSON.stringify(selectedSession.value?.pending),
+  () => JSON.stringify([selectedSession.value?.pending, selectedSession.value?.aside]),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
   },
@@ -271,9 +287,21 @@ watch(
   },
 );
 
+// The request comes worded: it goes to the session's main.
+function askSession(text: string): void {
+  const session = selectedSession.value?.id;
+  if (!session) return;
+  void chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
+}
+
 function openAgent(name: string): void {
   const session = state.selected?.session;
   if (session) modal.open({ type: 'thread', session, agent: name });
+}
+
+function openPlan(agent: string): void {
+  const session = selectedSession.value?.id;
+  if (session) modal.open({ type: 'plan', session, agent });
 }
 
 // The button goes once the gauge drops.
@@ -286,6 +314,12 @@ function compactFromStatus(): void {
 function returnFocus(): void {
   if (openedItem.value) chatView.value?.focusItem();
   else void focusComposer();
+}
+
+function returnFromJobDone(job: number | undefined): void {
+  if (modal.state.view) return modalView.value?.focus();
+  if (job === undefined) returnFocus();
+  else goToJob(String(job));
 }
 
 // A command that moves the focus keeps it: it may take some ticks to do so.
@@ -361,6 +395,15 @@ onUnmounted(() => {
         <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
+        <button
+          type="button"
+          class="bar-button"
+          data-testid="open-specs"
+          :disabled="!workspace"
+          @click="specsView?.open()"
+        >
+          Specs
+        </button>
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
@@ -481,11 +524,27 @@ onUnmounted(() => {
           :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
           @open="(item) => open(item.id)"
           @agent="openAgent"
+          @plan="openPlan"
         />
       </div>
     </div>
+    <SpecsWindow
+      ref="specsView"
+      :specs="specs"
+      :workspace="workspace"
+      :can-ask="selectedSession?.can.message === true"
+      @ask="askSession"
+    />
     <ContextMenu :platform="desk.platform" @error="fail" />
-    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
+    <Modal
+      ref="modalView"
+      :desk="desk"
+      :chat="chat"
+      :modal="modal"
+      @returned="returnFocus"
+      @item="open"
+    />
+    <JobDoneDialog :desk="desk" @returned="returnFromJobDone" />
     <Palette
       :open="paletteOpen"
       :registry="registry"
@@ -618,6 +677,18 @@ dialog::backdrop {
   padding: 0.3rem 1rem;
   color: var(--warning);
   font-size: var(--fs);
+}
+.bar-button {
+  align-self: center;
+  padding: 3px 10px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+.bar-button:hover:enabled {
+  background: var(--selected);
+  color: var(--fg-strong);
 }
 .panels {
   flex: 1;

@@ -1,15 +1,15 @@
-import { loadKinds, loadWorkflows } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
+import type { ChainStep } from '@rucher/protocol';
 import type { Carnet } from '../src/index.ts';
 import { loopAgain } from '../src/loop.ts';
-import { runStepOf } from '../src/workflow-steps.ts';
+import { runStepOf } from '../src/chain-steps.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
-import { makeCarnet, SESSION, testHome } from './helpers.ts';
+import { makeCarnet, SESSION } from './helpers.ts';
 
 let carnet: Carnet;
 let root: string;
@@ -43,30 +43,19 @@ const CHECK_KIND = [
   'Check the work of your target.',
 ].join('\n');
 
-function workflow(env: NodeJS.ProcessEnv, name: string, loop: string): void {
-  definition(
-    env,
-    'workflows',
-    `${name}.md`,
-    [
-      '---',
-      `name: ${name}`,
-      'steps:',
-      '  - kind: implement',
-      '  - kind: verify',
-      '    via: spawn',
-      `    loop: ${loop}`,
-      '---',
-    ].join('\n'),
-  );
-}
+const verify = (loop: NonNullable<ChainStep['loop']> = {}): ChainStep[] => [
+  { kind: 'verify', via: 'spawn', loop },
+];
+const REVIEW: ChainStep[] = [
+  { kind: 'review', via: 'spawn', loop: { rounds: 3, exhausted: 'promote implement' } },
+];
+const GEN = verify({ rounds: 2 });
 
 beforeEach(async () => {
   const made = makeCarnet();
   carnet = made.carnet;
   root = made.root;
   definition(carnet.env, 'kinds', 'verify.md', CHECK_KIND);
-  workflow(carnet.env, 'gen', '{ back: resume source, rounds: 2 }');
   const server = createCarnetServer({
     carnet,
     env: { CLAUDE_CODE_SESSION_ID: SESSION },
@@ -87,12 +76,23 @@ function report(name: string, body: string): string {
 }
 
 const agent = (name: string) => carnet.agents.require(SESSION, name);
-const run = () => carnet.runs.get(1)!;
+const run = (looper = 'ring-two') => runStepOf(carnet, agent(looper))!.run;
 
 async function startPair(): Promise<void> {
-  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', isolated: '/wt/ring' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'implement',
+    then: GEN,
+    isolated: '/wt/ring',
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
-  const checker = await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  const checker = await call('agent_start', {
+    name: 'ring-two',
+    task: 't',
+    kind: 'verify',
+    job: 1,
+  });
   expect(checker.isError).toBe(false);
 }
 
@@ -103,11 +103,10 @@ async function checkerDone(note: string): Promise<void> {
   });
 }
 
-test('a loop on a report kind is accepted, a looper with no step before or no resume source is not', () => {
-  const env = testHome();
-  definition(env, 'kinds', 'verify.md', CHECK_KIND);
+test('a loop on a report kind is accepted, one with no resume source is not', async () => {
+  await call('agent_start', { name: 'seed', task: 't', kind: 'implement' });
   definition(
-    env,
+    carnet.env,
     'kinds',
     'quick.md',
     CHECK_KIND.replace('then: [inject, resume source, none]', 'then: [inject, none]').replace(
@@ -115,42 +114,17 @@ test('a loop on a report kind is accepted, a looper with no step before or no re
       'abbr: qk',
     ),
   );
-  workflow(env, 'ok', '{ back: resume source, rounds: 2, exhausted: inject }');
-  workflow(env, 'wrongback', '{ back: inject }');
-  definition(
-    env,
-    'workflows',
-    'first.md',
-    '---\nname: first\nsteps:\n  - kind: verify\n    loop: { back: resume source }\n---\n',
+  const problems = (then: ChainStep[]) =>
+    carnet.suggestLaunch(SESSION, { kind: 'implement', then, task: 't' }, { forkUnavailable: null })
+      .problems;
+
+  expect(problems(verify({ rounds: 2, exhausted: 'inject' }))).toEqual([]);
+  expect(problems([{ kind: 'verify', via: 'promote', loop: {} }]).join(' ')).toContain(
+    'loop needs via spawn',
   );
-  definition(
-    env,
-    'workflows',
-    'promoted.md',
-    '---\nname: promoted\nsteps:\n  - kind: implement\n  - kind: verify\n    via: promote\n    loop: { back: resume source }\n---\n',
+  expect(problems([{ kind: 'quick', via: 'spawn', loop: {} }]).join(' ')).toContain(
+    "loop back resume source is not in quick's then",
   );
-  definition(
-    env,
-    'workflows',
-    'noresume.md',
-    '---\nname: noresume\nsteps:\n  - kind: implement\n  - kind: quick\n    via: spawn\n    loop: { back: resume source }\n---\n',
-  );
-  const workflows = loadWorkflows(
-    loadKinds(rucherPaths(env).config, null),
-    rucherPaths(env).config,
-    null,
-  );
-  const problem = (name: string) =>
-    workflows.problems
-      .filter((item) => item.name === name)
-      .map((item) => item.message)
-      .join(' | ');
-  expect(problem('ok')).toBe('');
-  expect(workflows.resolved.has('ok')).toBe(true);
-  expect(problem('wrongback')).toContain('loop back must be resume source');
-  expect(problem('first')).toContain('the first step has no step before it to loop with');
-  expect(problem('promoted')).toContain('loop needs via spawn');
-  expect(problem('noresume')).toContain("loop back resume source is not in quick's then");
 });
 
 test('a looping step gets the step before as its target, and holds it for every round', async () => {
@@ -204,7 +178,7 @@ test('a report is sent back with its round counted, the target resumes it, and t
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- index') });
   expect(carnet.status.agent(agent('ring'))).toMatchObject({ awaiting: null, blocked: false });
   const held = (await call('agent_report', { name: 'ring' })).text;
-  expect(held).toContain("**Back to ring-two (Recommended):** the workflow's loop, round 1 of 2");
+  expect(held).toContain("**Back to ring-two (Recommended):** the step's loop, round 1 of 2");
   expect(held).not.toContain('**Apply');
   expect(held).not.toContain('Promote');
   expect(held).toContain('**Close:**');
@@ -255,14 +229,20 @@ test('closing the target releases it, and the looper waits on the supervisor', a
 });
 
 test('a target waiting on a question is awaiting the looper too', async () => {
-  await call('agent_start', { name: 'ring', task: 't', kind: 'gen', isolated: '/wt/ring' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'implement',
+    then: GEN,
+    isolated: '/wt/ring',
+  });
   await call('agent_done', {
     name: 'ring',
     report_path: report('ring', '## Done\n\n- x'),
     questions: [{ text: 'Which index?', recommendation: 'btree' }],
   });
   expect(carnet.status.agent(agent('ring'))).toMatchObject({ status: 'answer', awaiting: null });
-  await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   expect(carnet.status.agent(agent('ring'))).toMatchObject({
     status: 'answer',
     awaiting: 'ring-two',
@@ -271,10 +251,15 @@ test('a target waiting on a question is awaiting the looper too', async () => {
 });
 
 test('spent rounds lead with exhausted, and applying it releases the target', async () => {
-  workflow(carnet.env, 'once', '{ back: resume source, rounds: 1, exhausted: inject }');
-  await call('agent_start', { name: 'ring', task: 't', kind: 'once', isolated: '/wt/ring' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'implement',
+    then: verify({ rounds: 1, exhausted: 'inject' }),
+    isolated: '/wt/ring',
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
-  await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   await checkerDone('One round.');
   await call('agent_step', { name: 'ring-two', step: 'sent_back' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- y') });
@@ -291,20 +276,28 @@ test('spent rounds lead with exhausted, and applying it releases the target', as
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
 });
 
-test('picking the next step of the run ends the loop and releases the target', async () => {
-  definition(
-    carnet.env,
-    'workflows',
-    'three.md',
-    '---\nname: three\nsteps:\n  - kind: implement\n  - kind: verify\n    via: spawn\n    loop: { back: resume source }\n  - kind: implement\n    via: spawn\n---\n',
-  );
-  await call('agent_start', { name: 'ring', task: 't', kind: 'three', isolated: '/wt/ring' });
+test('the loop holds its target past the next step, until its looper ends', async () => {
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'implement',
+    then: [...verify(), { kind: 'implement', via: 'spawn' }],
+    isolated: '/wt/ring',
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
-  await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   await checkerDone('Fine.');
   expect(carnet.status.held(SESSION).has('ring')).toBe(true);
-  await call('agent_start', { name: 'ring-next', task: 't', workflow_run: 1, isolated: false });
-  expect(run()).toMatchObject({ stepIndex: 2 });
+  await call('agent_start', {
+    name: 'ring-next',
+    task: 't',
+    kind: 'implement',
+    job: 1,
+    isolated: false,
+  });
+  expect(run('ring-next')).toMatchObject({ stepIndex: 2 });
+  expect(carnet.status.held(SESSION).has('ring')).toBe(true);
+  await call('agent_step', { name: 'ring-two', step: 'dropped' });
   expect(carnet.status.held(SESSION).size).toBe(0);
   expect((await call('agent_step', { name: 'ring', step: 'applying' })).isError).toBe(false);
 });
@@ -324,12 +317,18 @@ test('findings loops keep their per-item send back, and refuse the step for the 
   await call('agent_start', {
     name: 'cart',
     task: 't',
-    kind: 'feature',
-    from: 'implement',
+    kind: 'implement',
+    then: REVIEW,
     isolated: '/wt/cart',
   });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
-  await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
+  await call('agent_start', {
+    name: 'cart-check',
+    task: 't',
+    kind: 'review',
+    job: 1,
+    mission: 'm',
+  });
   expect((await call('agent_step', { name: 'cart', step: 'applying' })).text).toContain(
     'TARGET_HELD',
   );
@@ -357,12 +356,18 @@ test('a findings loop that ends clean releases its target', async () => {
   await call('agent_start', {
     name: 'cart',
     task: 't',
-    kind: 'feature',
-    from: 'implement',
+    kind: 'implement',
+    then: REVIEW,
     isolated: '/wt/cart',
   });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
-  await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
+  await call('agent_start', {
+    name: 'cart-check',
+    task: 't',
+    kind: 'review',
+    job: 1,
+    mission: 'm',
+  });
   await call('agent_done', {
     name: 'cart-check',
     report_path: report('check', '## Verdict\n\nOK'),
@@ -384,15 +389,19 @@ test('a looper is told how it loops in its brief', async () => {
 });
 
 test('a read-only target goes through a round, the hold and the release', async () => {
-  definition(
-    carnet.env,
-    'workflows',
-    'ask.md',
-    '---\nname: ask\nsteps:\n  - kind: research\n  - kind: verify\n    via: spawn\n    loop: { back: resume source, rounds: 2 }\n---\n',
-  );
-  await call('agent_start', { name: 'ring', task: 't', kind: 'ask' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'research',
+    then: verify({ rounds: 2 }),
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## For the main\n\nx\n') });
-  const started = await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  const started = await call('agent_start', {
+    name: 'ring-two',
+    task: 't',
+    kind: 'verify',
+    job: 1,
+  });
   expect(started.isError).toBe(false);
   expect(agent('ring-two').target).toBe('ring');
   const brief = (await call('agent_brief', { name: 'ring-two' })).text;
@@ -426,21 +435,20 @@ test('a read-only target goes through a round, the hold and the release', async 
 });
 
 test('launch.suggest and a later round name the read-only target', async () => {
-  definition(
-    carnet.env,
-    'workflows',
-    'ask.md',
-    '---\nname: ask\nsteps:\n  - kind: research\n  - kind: verify\n    via: spawn\n    loop: { back: resume source, rounds: 2 }\n---\n',
-  );
-  await call('agent_start', { name: 'ring', task: 't', kind: 'ask' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'research',
+    then: verify({ rounds: 2 }),
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## For the main\n\nx\n') });
   const suggestion = carnet.suggestLaunch(
     SESSION,
-    { task: 't', workflowRun: 1 },
+    { task: 't', kind: 'verify', job: 1 },
     { forkUnavailable: null },
   );
   expect(suggestion.problems).toEqual([]);
-  await call('agent_start', { name: 'ring-two', task: 't', workflow_run: 1 });
+  await call('agent_start', { name: 'ring-two', task: 't', kind: 'verify', job: 1 });
   await checkerDone('Dig deeper.');
   await call('agent_step', { name: 'ring-two', step: 'sent_back' });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## For the main\n\ny\n') });
@@ -452,20 +460,20 @@ test('launch.suggest and a later round name the read-only target', async () => {
 });
 
 test('a loop step refuses a read-only target that is not the step before', async () => {
-  definition(
-    carnet.env,
-    'workflows',
-    'ask.md',
-    '---\nname: ask\nsteps:\n  - kind: research\n  - kind: verify\n    via: spawn\n    loop: { back: resume source, rounds: 2 }\n---\n',
-  );
   await call('agent_start', { name: 'other', task: 't', kind: 'research' });
   await call('agent_done', { name: 'other', report_path: report('other', '## Done\n\n- x') });
-  await call('agent_start', { name: 'ring', task: 't', kind: 'ask' });
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: 'research',
+    then: verify({ rounds: 2 }),
+  });
   await call('agent_done', { name: 'ring', report_path: report('ring', '## For the main\n\nx\n') });
   const started = await call('agent_start', {
     name: 'ring-two',
     task: 't',
-    workflow_run: 1,
+    kind: 'verify',
+    job: 2,
     target: 'other',
   });
   expect(started.isError).toBe(true);

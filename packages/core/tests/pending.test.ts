@@ -75,18 +75,23 @@ test('a context warning adds nothing to what waits on the user', () => {
   expect(pendingItems(carnet, SESSION, [])).toEqual(before);
 });
 
-test('a waiting plan asks one line and notes its excerpt, code kept as written', () => {
+test('a waiting plan asks one line and notes its excerpt without Markdown marks, code kept', () => {
   const { carnet, root } = withSession();
   carnet.agents.create(SESSION, { name: 'ttl', task: 't', kind: 'plan' });
   const reportPath = join(root, 'ttl.md');
-  writeFileSync(reportPath, '## Plan\n\n### Cache\n\n```sh\n# install\n```\n');
+  writeFileSync(
+    reportPath,
+    '## Plan\n\n### Cache\n\n**May start** on `a**b**` and *.ts, see [the doc](docs/a.md), [wiki](https://x.org/A_(b)) ![shot](a.png) ``a `b` c`` __bold__ \\*kept\\* __init__.py.\n\n```sh\n# install\n```\n',
+  );
   carnet.agents.finishWith(SESSION, 'ttl', {
     reportPath,
     recommendedThen: { then: 'promote implement', reason: 'one step' },
   });
   const [item] = pendingItems(carnet, SESSION, []);
   expect(item!.text).toBe('Approve the plan?');
-  expect(item!.note).toBe('Cache\n```sh\n# install\n```\n\none step');
+  expect(item!.note).toBe(
+    'Cache\nMay start on a**b** and *.ts, see the doc, wiki shot a `b` c bold *kept* __init__.py.\n# install\n\none step',
+  );
 });
 
 test("an agent's findings make one entry, as its questions do, each item kept", () => {
@@ -136,4 +141,15 @@ test("an agent's findings make one entry, as its questions do, each item kept", 
   expect(pendingList(carnet, SESSION, []).entries).toContainEqual(
     expect.objectContaining({ what: '3 deferred, 2 blocking' }),
   );
+});
+
+test('a terminal session is told of no approval it cannot give', () => {
+  const { carnet, root } = withSession();
+  carnet.agents.create(SESSION, { name: 'ttl', task: 't', kind: 'plan' });
+  const reportPath = join(root, 'ttl.md');
+  writeFileSync(reportPath, '## Plan\n\n1. Cache\n2. Routes\n');
+  carnet.agents.finishWith(SESSION, 'ttl', { reportPath });
+  const [item] = pendingItems(carnet, SESSION, []);
+  expect(item!.options.map(({ id }) => id)).toEqual(['next:close', 'next:later']);
+  expect(item!.note).not.toContain('steps block');
 });

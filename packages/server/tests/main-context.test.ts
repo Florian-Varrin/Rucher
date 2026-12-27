@@ -8,6 +8,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -43,6 +44,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -132,7 +134,7 @@ test("an agent launched from a client and its end reach the main with the human'
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
   const line = (await delivered).lines[0]!;
   expect(line).toMatch(
-    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on the human$/,
+    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on you$/,
   );
   expect(main.sent[0]?.text).toBe(`<rucher-context>\n${line}\n</rucher-context>\n\nhi`);
   expect(await delivered).toMatchObject({
@@ -258,7 +260,7 @@ test('a line leaves the queue once, whatever the route, even across a server res
   const again = await serve(root, env);
   const after = again.channel.context(session.id, 'compaction')!;
   expect(after).toContain('agent second launched');
-  expect(after).not.toContain('first');
+  expect(after).not.toContain('agent first launched');
   expect(again.channel.context(session.id, 'compaction')).toBeUndefined();
 });
 

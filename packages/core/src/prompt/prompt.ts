@@ -14,6 +14,8 @@ import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { withDomainRules } from '../domains.ts';
 import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
+import { levelsRule } from '../levels.ts';
+import { BRIEF_WRITING_RULE } from '@rucher/render';
 
 export const PROMPT_FILE = 'prompt.md';
 
@@ -59,7 +61,8 @@ export function rulesText(
   mode: Mode = 'interactive',
 ): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${baseRules(env, mode)}`;
+  const levels = mode === 'server' ? `\n\n${levelsRule(env)}` : '';
+  const base = `Rucher rules:\n${baseRules(env, mode)}\n\n${BRIEF_WRITING_RULE}${levels}`;
   return extra && workspace
     ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}`
     : base;

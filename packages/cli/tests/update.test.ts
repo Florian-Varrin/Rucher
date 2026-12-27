@@ -252,6 +252,12 @@ test('with no terminal and no --yes, agents at work stop the update', async () =
   expect(changes(on)).toEqual([]);
 });
 
+test('a new CLI asks to restart the sessions still open', async () => {
+  const on = await setUp({ rootNpm: true });
+  expect(await run(on, { yes: true })).toBe(0);
+  expect(said(on)).toContain('Restart the Claude Code sessions still open');
+});
+
 test('a yes stops the server, installs, and starts the new CLI’s server', async () => {
   const on = await setUp({ rootNpm: true });
   await boot(on, 'ask rm -rf build');

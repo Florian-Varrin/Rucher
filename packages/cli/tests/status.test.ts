@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
 import { LEGEND } from '@rucher/core';
+import { takeServerLock } from '@rucher/system';
 import { renderStatusView, statusWatch } from '../src/commands/status.ts';
 import { CliError } from '../src/session.ts';
 import { makeCarnet, makeIo, SESSION } from './helpers.ts';
@@ -409,4 +410,24 @@ test('small job blocks give way entirely before the waiting list', () => {
   expect(text).toContain('Job 1 · auth flow');
   expect(text).not.toContain('Job 2');
   expect(text).toContain('\n\n  … 4 more\n');
+});
+
+test('what a server session was to judge waits on you once no server runs', () => {
+  const { carnet, root } = makeCarnet();
+  const id = '7c1e0a52-4f0e-4a43-9d55-0b7f3f1f6a10';
+  carnet.sessions.create({ id, kind: 'active', name: 'cart', cwd: root, interface: 'rucher' });
+  carnet.sessions.attach(id, { kind: 'server' });
+  const { id: job } = carnet.jobs.open(id, 'Carts');
+  carnet.agents.start(id, { name: 'look', task: 't', kind: 'research', job });
+  const reportPath = join(root, 'look.md');
+  writeFileSync(reportPath, '## For the main\n\nDone.\n');
+  carnet.agents.finishWith(id, 'look', { reportPath });
+  const io = makeIo();
+  const lock = takeServerLock(io.env);
+  const view = () => renderStatusView(carnet, io, { session: 'cart' });
+  expect(view()).toContain('→ session');
+  if (!('release' in lock)) throw new Error('the lock is taken');
+  lock.release();
+  expect(view()).not.toContain('→ session');
+  expect(view()).toMatch(/Waiting on you\n {2}1\. .*look/);
 });

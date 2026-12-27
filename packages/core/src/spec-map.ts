@@ -10,11 +10,12 @@ export function specMap(
   session: string,
   agent?: string,
   room = SPEC_MAP_MAX_CHARS,
+  specs = carnet.specs.open(session, { agent }),
 ): string | undefined {
   try {
-    if (!carnet.specs.folders(session, { agent }).length) return undefined;
+    if (!specs.folders().length) return undefined;
     const max = Math.min(room, SPEC_MAP_MAX_CHARS);
-    const map = renderSpecMap(carnet.specs.read(session, { agent }), { agent, max });
+    const map = renderSpecMap(specs.read(), { agent, max });
     if (map.length <= max) return map;
     return within(
       room,

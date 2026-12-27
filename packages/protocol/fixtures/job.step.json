@@ -1,0 +1,19 @@
+{
+  "method": "job.step",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "method": "job.step",
+    "params": {
+      "session": "cache",
+      "job": 3,
+      "step": "2",
+      "action": "skip"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "result": {}
+  }
+}

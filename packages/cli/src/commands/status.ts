@@ -16,7 +16,9 @@ import {
   formatClock,
   type Session,
   type SessionView,
+  waitingRows,
 } from '@rucher/core';
+import { runningServer } from '@rucher/system';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
@@ -95,15 +97,16 @@ function sessionHeader(session: Named, io: Io): string {
   return paint(io).cyan(truncate(sessionTitle(session), io.columns));
 }
 
-function sessionLines(view: SessionView, io: Io): string[] {
+function sessionLines(carnet: Carnet, view: SessionView, io: Io, kind?: string): string[] {
   if (view.age === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
-  return renderSections(view, { runTags: true, contextHints: true })
+  const waiting = waitingRows(carnet, view, kind);
+  return renderSections(view, { runTags: true, contextHints: true, waiting })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }
 
-function sessionBlock(view: SessionView, io: Io): string {
-  return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
+function sessionBlock(carnet: Carnet, view: SessionView, io: Io, kind?: string): string {
+  return [sessionHeader(view, io), ...sessionLines(carnet, view, io, kind)].join('\n');
 }
 
 const CUT_ORDER = [JOB_HEADER_PATTERN, WAITING_HEADER];
@@ -158,13 +161,14 @@ function singleView(
   const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
   return layout(io, rows, {
     head: [title, ''],
-    body: sessionLines(view, io),
+    body: sessionLines(carnet, view, io, kind),
     cutOrder: CUT_ORDER,
     kinds: status.kinds,
   });
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
+  carnet.serverGone = !runningServer(io.env);
   const all = options.all ? carnet.status.view({ all: true, kind: options.kind }) : undefined;
   if (!all || all.sessions.length === 0) {
     return singleView(
@@ -176,7 +180,7 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     );
   }
   const time = formatClock(new Date(all.at));
-  const blocks = all.sessions.map((view) => sessionBlock(view, io));
+  const blocks = all.sessions.map((view) => sessionBlock(carnet, view, io, options.kind));
   const colors = paint(io);
   const separator = ' - ';
   const workspace = truncate(
@@ -215,7 +219,7 @@ const SHOW_CURSOR = '\x1b[?25h';
 export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Promise<void> {
   return new Promise((resolve) => {
     let last = '';
-    let painted = { seq: -1, minute: '' };
+    let painted = { seq: -1, minute: '', served: false };
     const moment = () => {
       let seq = Number.NaN;
       try {
@@ -223,7 +227,7 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       } catch {
         // NaN never equals itself: a failing read repaints on every tick.
       }
-      return { seq, minute: formatClock(carnet.now()) };
+      return { seq, minute: formatClock(carnet.now()), served: !!runningServer(io.env) };
     };
     const repaint = () => {
       painted = moment();
@@ -252,7 +256,13 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
     const timer = setInterval(() => {
       sweep();
       const now = moment();
-      if (now.seq !== painted.seq || now.minute !== painted.minute) repaint();
+      if (
+        now.seq !== painted.seq ||
+        now.minute !== painted.minute ||
+        now.served !== painted.served
+      ) {
+        repaint();
+      }
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);
     let stopped = false;

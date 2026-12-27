@@ -24,9 +24,10 @@ function atOf(item: ViewItem): string | null {
   return 'at' in item ? (item.at ?? null) : null;
 }
 
-// The human's own messages, notices, context and work alone are never new.
+// The human's own messages and gestures, notices, context and work alone are never new.
 function raises(item: ViewItem): boolean {
   if (item.kind === 'message') return item.role === 'assistant' && item.text !== '';
+  if (item.kind === 'action') return item.line.by !== 'user';
   return item.kind === 'event' || item.kind === 'job';
 }
 
@@ -189,6 +190,12 @@ export interface UnreadView extends UnreadOptions {
   scroller: Ref<HTMLElement | null>;
   rows: () => HTMLElement[];
   markerElement: () => HTMLElement | null;
+  // How many items come before the first row.
+  skipped: () => number;
+  // Where the reader is says nothing of what they saw.
+  placing: () => boolean;
+  // The last row drawn is the thread's last.
+  toEnd: () => boolean;
   covered: () => boolean;
 }
 
@@ -197,21 +204,29 @@ export function useUnread(options: UnreadView) {
 
   function markerSight(view: DOMRect): Sight['marker'] {
     const line = options.markerElement()?.getBoundingClientRect();
-    if (!line) return null;
+    if (!line) {
+      const at = options.items().findIndex((item) => item.id === unread.marker.value?.id);
+      return at >= 0 && at < options.skipped() ? 'above' : null;
+    }
     if (line.bottom < view.top) return 'above';
     return line.top > view.bottom ? 'below' : 'inside';
   }
 
+  function lastOf(view: Box): number {
+    const last = lastRowSeen(view, options.rows());
+    return last < 0 ? last : last + options.skipped();
+  }
+
   function look(): void {
     const element = options.scroller.value;
-    if (!element) return;
-    const atBottom = nearBottom(element);
+    if (!element || options.placing()) return;
+    const atBottom = options.toEnd() && nearBottom(element);
     unread.look({
       present:
         element.clientHeight > 0 && document.visibilityState === 'visible' && document.hasFocus(),
       covered: options.covered(),
       atBottom,
-      lastRow: atBottom ? -1 : lastRowSeen(element, options.rows()),
+      lastRow: atBottom ? -1 : lastOf(element),
       marker: markerSight(element.getBoundingClientRect()),
     });
   }

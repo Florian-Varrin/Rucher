@@ -154,3 +154,16 @@ test("a step's fork names only the session's own run", () => {
     { type: 'fixed', field: 'model', source: 'step' },
   ]);
 });
+
+test('a model said as harness/model is read as its two parts', () => {
+  expect(cold({ said: { model: 'claude-code/opus' } })).toMatchObject({
+    harness: 'claude-code',
+    model: 'opus',
+  });
+  const fork = cold({
+    context: 'fork',
+    parent: { model: 'opus' },
+    said: { model: 'claude-code/opus' },
+  });
+  expect(fork).toMatchObject({ model: 'opus', issues: [] });
+});

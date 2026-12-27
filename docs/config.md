@@ -6,7 +6,7 @@ Which harness, model and effort each agent runs on, and the autonomy settings th
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
-- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or a workflow step's `run`.
+- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), `--effort`, or the `run` of a step [fixed at launch](agents.md#steps-fixed-at-launch).
 
 Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
 
@@ -20,7 +20,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 }
 ```
 
-- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model, and the effort.
+- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model, and the effort. A launch also takes `harness/model` where it asks for a model.
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.
@@ -37,7 +37,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomy.gestures.<gesture>`                                            | `auto` or `human`, for `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`.                                                                                                                                                                                                                             |
 | `autonomy.permissions`                                                   | `default` or `auto`: the Claude Code permission mode of a server runner, set by the profile (`off`, `assist` → `default`; `auto`, `bot` → `auto`) and read when each runner starts. `autonomy.gestures.permission` and `decide.decisions.permission` are obsolete: ignored, with a warning from `config check` and `profiles check` |
-| `autonomy.budget`                                                        | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them                                                   |
+| `autonomy.budget`                                                        | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [loop](agents.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them                                                               |
 | `decide.fallback`, `decide.decisions.<usage>`                            | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                                                                                                                                                                    |
 | `context.coldAbove`                                                      | context size over which a cold agent is suggested (`180k` by default)                                                                                                                                                                                                                                                               |
 | `context.compactAbove`                                                   | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/session:compact` between two steps and a server agent is [told to update its notes](agents.md#notes); a terminal agent is told the same past that percent of an estimated threshold (`80` by default)                          |
@@ -45,9 +45,9 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `server.idleMinutes`                                                     | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                                                                                                                                                                   |
 | `sessions.promptSuggestions`                                             | `true` has a server session's harness propose your [next message](server.md#next-message-suggestion); `false` by default. Read at each runner start                                                                                                                                                                                 |
 | `sessions.age.named.<past\|dormant\|archived>`, `sessions.age.tmp.<...>` | active days of the workspace an idle session waits before it is shown folded, hidden, then archived (named: `3`, `10`, `60`; temp: `1`, `3`, `10`); positive integers with past < dormant < archived                                                                                                                                |
-| `waves.launch`                                                           | `confirm` or `auto`; the profile sets it                                                                                                                                                                                                                                                                                            |
+| `waves.launch`                                                           | `confirm` or `auto`; the profile sets it. Whether an approved plan's [new waves](server.md#starting-the-steps) wait for a yes                                                                                                                                                                                                       |
 | `branches.prefix`                                                        | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                                                                                                                                                                               |
-| `apply.check`                                                            | the test command run after an apply, by the main in the claude-code interface and by the [server](server.md) for its own applies                                                                                                                                                                                                    |
+| `apply.check`                                                            | a light check set per project, for example a type check, never the full test suite. It runs after an apply, by the main in the claude-code interface and by the [server](server.md) for its own applies, which also run it [before a commit](server.md#applying)                                                                    |
 | `providers.<name>`                                                       | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                                                                                                                                                                     |
 
 **Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove`, `branches.prefix` and `autonomy.budget.timeout` act in the claude-code interface:**
@@ -60,6 +60,47 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 - an agent's Resources line shows `autonomy.budget.timeout` beside its time.
 
 Every other key is checked, resolved and shown by `rucher config show`, and waits for the Rucher server.
+
+## The machine
+
+`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room agents share and when the machine is too loaded.
+
+```json
+{
+  "machine": {
+    "points": 8,
+    "levels": { "3": "Heavy: keeps a game engine running." },
+    "close": { "margin": 8, "seconds": 60, "availableMemory": 15, "cpu": 85 },
+    "brake": { "margin": 4, "seconds": 20, "availableMemory": 6 },
+    "ignoredSensors": [],
+    "sensors": { "sensor-a": { "close": 85, "brake": 92 } }
+  }
+}
+```
+
+| Key                      | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machine.points`         | the room for agents, in [level](server.md#levels) points. Unset: 8 from 16 processor threads and 32 GB of memory, 4 from 8 threads and 16 GB, 2 below                                                                                                                                                                    |
+| `machine.levels.<1-4>`   | what each level means, given to whoever chooses one                                                                                                                                                                                                                                                                      |
+| `machine.close`          | a limit is close, no agent [starts](server.md#room) and agents are [paused](server.md#pause-and-emergency-brake): a sensor within `margin` °C of its own critical point (or at its own [`close`](#sensors)) for `seconds`, less than `availableMemory` percent of memory, or processors over `cpu` percent for `seconds` |
+| `machine.brake`          | the emergency, when agents are [frozen](server.md#pause-and-emergency-brake) and none starts, forced or not: a sensor within `margin` °C (or at its own [`brake`](#sensors)) for `seconds`, or less than `availableMemory` percent of memory. Processor use alone never counts                                           |
+| bounds                   | `margin` 0 to 30 °C; `seconds` 0 to 300; `cpu` 10 to 100; `availableMemory` 1 to 50, or 0 for no limit. The brake's `margin` and `availableMemory` must be under the close ones, defaults included                                                                                                                       |
+| `machine.ignoredSensors` | sensors the limits leave out, by name (a driver's name such as `acpitz`, or a chip's name and label such as `coretemp Package id 0`) or id (`thermal_zone0`); ids may change at a reboot                                                                                                                                 |
+| `machine.sensors`        | limits of one sensor, by name or id: `{ "close": °C, "brake": °C }`, each from 20 to 150. See [Sensors](#sensors)                                                                                                                                                                                                        |
+
+### Sensors
+
+Every temperature sensor the computer offers, thermal zone or chip, is read. By default its limits are those it declares: `close.margin` and `brake.margin` °C under its critical point. A sensor that declares no usable critical point is left out, and placeholder readings are always refused.
+
+`machine.sensors` gives a sensor its own limits:
+
+- `close` stops new agents and starts the pauses, `brake` is the [emergency](server.md#pause-and-emergency-brake). Each is used as given, with no margin taken from it. How long a sensor must stay past them is still `machine.close.seconds` and `machine.brake.seconds`.
+- One may be given alone: the other then follows the declared limit. On a sensor that declares none, only the given one applies, so give it a `brake` to have the emergency.
+- An entry under the sensor's id wins over one under its name. A name shared by several sensors covers them all.
+- `brake` must be above `close`, both given or one of them from the declared limit. Both given in the wrong order is a config error. When only the declared limit shows the wrong order, the error is logged and shown, and each limit is the lower of the given and the declared one.
+- A name no sensor has is said once in the server's log, as for `ignoredSensors`.
+
+While the global config cannot be loaded, whatever is wrong in it, the server keeps the `machine` settings that last loaded and shows the error until it is fixed. A server that starts on a broken config has none: it runs on the defaults, applies no [learned limit](server.md#sensors-that-read-high) and shows the error.
 
 ## Resolution
 
@@ -87,7 +128,7 @@ For each key, the last value written wins:
 Every way an agent is launched settles the three values the same way, each on its own. The first of these that sets one wins:
 
 1. what you say for this launch (a flag, `agent_create`, a launch proposal);
-2. the step (of a workflow or a plan);
+2. the step (of a chain or a plan);
 3. the [preset](presets.md);
 4. the config, for a cold agent; for a fork the main's run, for a promotion the agent's.
 
@@ -135,4 +176,4 @@ The claude-code interface runs the `claude-code` harness only. A cold agent reso
 - `apply.target`, replaced by `deliver`;
 - a decider whose provider is neither built in nor declared under `providers`;
 - an unknown or invalid profile, with the [profile checks](profiles.md#checks).
-- an invalid kind or workflow, with the [kind checks](agents.md#kind-definitions) and the [workflow checks](workflows.md#format).
+- an invalid kind, with the [kind checks](agents.md#kind-definitions).

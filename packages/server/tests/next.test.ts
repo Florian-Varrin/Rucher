@@ -10,6 +10,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -51,6 +52,7 @@ async function boot() {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -160,7 +162,7 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
     .flatMap((workspace) => workspace.sessions)
     .flatMap((item) => item.proposals)
     .find((item) => item.id === spawned.proposal)!;
-  expect(proposal.fields).toMatchObject({ kind: 'verify', workflowRun: created.step!.run.id });
+  expect(proposal.fields).toMatchObject({ kind: 'verify', job: created.step!.run.id });
   const launched = await client.request('agent.create', {
     session: session.id,
     proposal: proposal.id,

@@ -1,5 +1,6 @@
 import { watch } from 'vue';
 import type { DeskState } from '../desk/store.ts';
+import { itemOf } from '../desk/jobs.ts';
 import { treeOf } from '../tree/tree.ts';
 
 interface OpeningHost {
@@ -28,7 +29,7 @@ export function followOpening(
         .flatMap((item) => item.sessions)
         .find((item) => item.id === wanted.session);
       if (!session) return;
-      const item = session.pending.find((one) => one.agent === wanted.agent);
+      const item = itemOf(session.pending, wanted.agent);
       if (revealed !== wanted) {
         revealed = wanted;
         host.close();

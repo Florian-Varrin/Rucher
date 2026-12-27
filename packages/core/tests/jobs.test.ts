@@ -183,20 +183,19 @@ describe.each([
     expect(titles()).toEqual(['Auth', 'Cache']);
   });
 
-  test('a workflow run keeps the job of its first agent', () => {
+  test("a then's next step keeps the job of its first agent", () => {
     const { carnet, session, launch, done } = setup();
     const then = [{ kind: 'implement', via: 'spawn' }];
     const first = launch('auth', { then, job: 'Sign-in' });
     done('auth');
     const next = launch('login', {
-      kind: undefined,
-      workflowRun: first.workflowRun,
+      kind: 'implement',
       isolated: false,
-      job: 'Other',
+      job: first.job!,
       mission: 'go',
     });
     expect(next.job).toBe(first.job);
-    expect(carnet.runs.get(first.workflowRun!)?.job).toBe(first.job);
+    expect(carnet.status.agent(next).step).toMatchObject({ index: 1, of: 2 });
     expect(carnet.jobs.list(session)).toHaveLength(1);
   });
 

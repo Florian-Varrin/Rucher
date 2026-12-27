@@ -1,7 +1,9 @@
-import { extname, isAbsolute, relative } from 'node:path';
+import { exists } from '@rucher/system';
+import { isAbsolute, relative, resolve } from 'node:path';
 import {
   type AgentMode,
   DEFAULT_HARNESS,
+  defaultLevel,
   type Effort,
   type HarnessId,
   type KindCatalog,
@@ -23,17 +25,19 @@ import { chooseRun, type Harness, kindBases, requireRun } from '@rucher/config';
 import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
+import type { OpenSpecs } from './specs.ts';
 import { configLevels } from './config.ts';
-import { DISK_DOCUMENTS } from './documents.ts';
+import { configuredLevels } from './levels.ts';
+import { DISK_DOCUMENTS, textProblem } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
 import {
   chainLabel,
-  chainWorkflow,
+  chainLinks,
   handedOn,
-  planRunStart,
+  planChainStart,
   suggestedChains,
-} from './workflow-steps.ts';
+} from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from './domains.ts';
 
@@ -94,13 +98,23 @@ function targetChoices(carnet: Carnet, session: string): string[] {
 function documentProblem(path: string): string | undefined {
   if (!isAbsolute(path)) return `A document is given by absolute path, not ${path}`;
   if (DISK_DOCUMENTS.size(path) === undefined) return `No file ${path}`;
-  if (extname(path).toLowerCase() !== '.md') return `A reference is a markdown file, not ${path}`;
-  return undefined;
+  return textProblem(path);
 }
 
 function documentLabel(path: string, cwd: string | null): string {
   const rest = cwd ? relative(cwd, path) : '';
   return rest && !rest.startsWith('..') && !isAbsolute(rest) ? rest : path;
+}
+
+/** A launch's document: a piece of a spec, else the file it names. */
+export function launchDocument(
+  specs: OpenSpecs,
+  path: string,
+): { ref: string; file?: undefined } | { ref?: undefined; file: string } {
+  if (specs.holdsEntry(path)) return { ref: path };
+  if (exists(resolve(path))) return { file: path };
+  if (specs.isRef(path)) return { ref: path };
+  return { file: specs.repoFile(path) ?? path };
 }
 
 // Each attachment named for the mission, or why agent.create would refuse it; a read never stores
@@ -118,12 +132,19 @@ export function missionAttachments(
     problems.push(`No agent ${String(agent)} in this session`);
     return undefined;
   };
+  const specs = carnet.specs.open(session.id);
   return inputs.flatMap((input): MissionAttachment[] => {
     switch (input.type) {
       case 'doc': {
-        const problem = documentProblem(input.path);
+        const { ref, file } = launchDocument(specs, input.path);
+        if (ref !== undefined) {
+          const problem = specs.problem(ref);
+          if (problem) problems.push(problem);
+          return problem ? [] : [{ type: 'doc', label: ref }];
+        }
+        const problem = documentProblem(file);
         if (problem) problems.push(problem);
-        return problem ? [] : [{ type: 'doc', label: documentLabel(input.path, session.cwd) }];
+        return problem ? [] : [{ type: 'doc', label: documentLabel(file, session.cwd) }];
       }
       case 'ref': {
         const reference = carnet.references.get(session.id, input.id);
@@ -158,10 +179,10 @@ export function suggestLaunch(
   const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
   const planned = preset ? { ...input, kind: input.kind ?? preset.kind } : input;
   const { then, ...plain } = planned;
-  const chain = then?.length ? chainWorkflow(carnet, { ...plain, then }) : undefined;
+  const chain = then?.length ? chainLinks(carnet, { ...plain, then }) : undefined;
   if (chain) problems.push(...chain.problems);
-  const runStart = planRunStart(carnet, session.id, chain && !chain.workflow ? plain : planned);
-  const step = runStart?.workflow.steps[runStart.index];
+  const chainStart = planChainStart(carnet, session.id, chain && !chain.links ? plain : planned);
+  const step = chainStart?.links[chainStart.index];
   const kind = step?.kind ?? planned.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const kindDef = carnet.kindDefinition(kind);
@@ -230,11 +251,8 @@ export function suggestLaunch(
 
   const target =
     input.target?.trim() ||
-    (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
-  const onLoop =
-    !!runStart?.workflow.steps[runStart.index]?.loop &&
-    !!target &&
-    target === runStart.previous?.name;
+    (kindDef.target === 'required' && chainStart?.previous ? chainStart.previous.name : undefined);
+  const onLoop = !!step?.loop && !!target && target === chainStart?.previous?.name;
   const targetIssue = carnet.agents.targetProblem(session.id, kind, kindDef, target, onLoop);
   if (targetIssue) problems.push(targetIssue);
 
@@ -254,16 +272,16 @@ export function suggestLaunch(
   const handed = missionAttachments(
     carnet,
     session,
-    runStart?.previous ? handedOn(carnet, runStart.previous) : [],
+    chainStart?.previous ? handedOn(carnet, chainStart.previous) : [],
     problems,
   );
   const added = missionAttachments(carnet, session, input.attachments ?? [], problems);
-  const workflowStep = runStart && { workflow: runStart.workflow.name, index: runStart.index };
+  const chainStep = chainStart && { chain: chainStart.name, index: chainStart.index };
   const mission =
     mode === 'cold'
       ? coldMissionText({
           task: input.task,
-          step: workflowStep,
+          step: chainStep,
           attachments: [...handed, ...added],
         })
       : null;
@@ -279,13 +297,15 @@ export function suggestLaunch(
 
   return {
     kind,
-    workflow: runStart?.workflow.name ?? null,
-    stepIndex: runStart?.index ?? null,
+    chain: chainStart?.name ?? null,
+    stepIndex: chainStart?.index ?? null,
     mode,
     forkUnavailable: host.forkUnavailable,
     harness,
     model,
     effort,
+    level: input.level ?? preset?.level ?? defaultLevel(kindDef.access, kindDef.level),
+    levels: configuredLevels(carnet.env),
     ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
     runSource: sources ? (sources.model ?? sources.harness) : 'unresolved',
     effortSource: sources?.effort ?? null,
@@ -309,9 +329,9 @@ export function suggestLaunch(
         }
       : {}),
     notes,
-    // A workflow or a run has its steps already: a chain offered there would be refused.
-    thenLabel: then?.length && chain?.workflow ? chainLabel(kind, then) : null,
-    chains: runStart && !chain?.workflow ? [] : suggestedChains(carnet, kind),
+    // A step of a job has its steps already: a chain offered there would be refused.
+    thenLabel: then?.length && chain?.links ? chainLabel(kind, then) : null,
+    chains: chainStart && !chain?.links ? [] : suggestedChains(carnet, kind),
     repos: needsWorkspace ? (carnet.workspace?.repos ?? []).map((repo) => repo.name) : [],
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,

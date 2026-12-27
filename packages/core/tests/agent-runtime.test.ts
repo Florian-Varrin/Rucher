@@ -365,7 +365,7 @@ test('a promoted cold review reads its old mission as done, and whom it reviewed
   carnet.agents.promoteWith(session, 'expiry-check', { kind: 'implement' });
   const text = renderBrief(carnet.brief(session, 'expiry-check'));
   expect(text).toContain(
-    '## Mission\n\nNow, as implement: fix the findings listed below.\n\n### Former mission, as review: already done\n\nReview the diff.',
+    '## Goal\n\nNow, as implement: fix the findings listed below.\n\n### Former goal, as review: already done\n\nReview the diff.',
   );
   expect(text).toContain('From review expiry-check of expiry.');
   expect(text).toContain('target expiry (implement, closed)\ntask: t\nreport: ');
@@ -467,6 +467,8 @@ test('the runtime carries effects out in order', async () => {
     interrupt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
     passOn: () => Promise.resolve(),
+    held: () => Promise.resolve(),
+    blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
   };
   const effects: AgentEffect[] = [

@@ -289,6 +289,8 @@ watch(
     view.dispatch({ effects: past.reconfigure([]) });
     view.dispatch({ effects: past.reconfigure(history()) });
   },
+  // The editor reads the selection, which lays the page out: once, when the page is all patched.
+  { flush: 'post' },
 );
 watch(
   () => props.vim,

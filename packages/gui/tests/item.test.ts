@@ -393,11 +393,42 @@ test("the person's own plan save leaves the item answerable, another one's does 
   listed[0] = plan(2);
   series.sync();
   expect(series.state.frozen).toBe('changed');
-  series.saved('s1', 'cart', 2);
+  series.saved('s1', 'cart', 2, 1);
   expect([series.state.frozen, series.state.item?.text]).toEqual([null, 'v2']);
   listed[0] = plan(3);
   series.sync();
   expect(series.state.frozen).toBe('changed');
+});
+
+test('the approve option moves to the version the person saved', () => {
+  const { series, listed } = world([]);
+  const plan = (version: number) => ({
+    ...item('p', { detail: { type: 'plan', agent: 'cart' }, version }),
+    options: [
+      { ...item('p').options[0]!, id: `approve:${version}`, label: `Approve the ${version} steps` },
+    ],
+  });
+  listed.push(plan(1));
+  series.open('s1');
+  series.saved('s1', 'cart', 2, 1);
+  listed[0] = plan(2);
+  series.sync();
+  expect([series.state.frozen, series.state.option]).toEqual([null, 'approve:2']);
+});
+
+test('an own save over the change of somebody else still says the plan changed', () => {
+  const { series, listed } = world([]);
+  const plan = (version: number) =>
+    item('p', { detail: { type: 'plan', agent: 'cart' }, version, text: `v${version}` });
+  listed.push(plan(1));
+  series.open('s1');
+  listed[0] = plan(2);
+  series.sync();
+  listed[0] = plan(3);
+  series.saved('s1', 'cart', 3, 2);
+  expect(series.state.frozen).toBe('changed');
+  series.saved('s1', 'cart', 2, 1);
+  expect(series.state.frozen).toBeNull();
 });
 
 test('a plan item with an unsaved edit says its approval waits', async () => {
@@ -493,4 +524,22 @@ test('a row opened again is still gone through before the next one', () => {
     return series.state.item!.id;
   });
   expect(seen).toEqual(['b', 'c', 'd']);
+});
+
+test('what waits on nobody opens by its id, and no series walks into it', () => {
+  const listed = [item('a'), item('b')];
+  const series = createSeries({
+    desk: { request: (async () => ({})) as never, refresh: () => Promise.resolve() },
+    chat: { keepUnsent: async () => {} },
+    items: () => listed,
+    aside: () => [item('approved')],
+  });
+  series.open('s1');
+  expect(series.state.ids).toEqual(['a', 'b']);
+  series.open('s1', 'approved');
+  series.sync();
+  expect([series.state.item?.id, series.state.frozen]).toEqual(['approved', null]);
+  series.skip();
+  series.skip();
+  expect(series.state.item?.id).not.toBe('approved');
 });

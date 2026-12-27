@@ -14,7 +14,7 @@ import TriageView from './TriageView.vue';
 // The one dialog over the session: what is in it reads, the decision stays in the thread.
 const props = defineProps<{ desk: Desk; chat: Chat; modal: Modal }>();
 // The element the focus came from is gone.
-const emit = defineEmits<{ returned: [] }>();
+const emit = defineEmits<{ returned: []; item: [id: string] }>();
 const view = computed(() => props.modal.state.view);
 const session = computed(() =>
   treeOf(props.desk.state)
@@ -36,6 +36,8 @@ interface Head {
   unsaved?: boolean;
   vim?: string | undefined;
   hint?: string;
+  // Almost as large as the app.
+  wide?: boolean;
 }
 
 interface Layer {
@@ -58,6 +60,11 @@ const title = computed(() => {
   const more = `${version ? ` · version ${version}` : ''}${editing ? ' · editing' : ''}`;
   return `${name} · ${TITLES[shown.type]}${more}`;
 });
+
+function openItem(id: string): void {
+  close();
+  emit('item', id);
+}
 
 // Its content mounts before the dialog opens, and opening it focuses its first button.
 function enter(): void {
@@ -102,9 +109,21 @@ function close(): void {
   props.modal.close();
 }
 
+// For what was over the window and had nothing to give the focus back to.
+defineExpose({ focus: () => layer.value?.focus() });
+
 function switchTo(type: ModalView['type']): void {
   if (view.value) props.modal.open({ ...view.value, type });
 }
+
+function openAgent(name: string, step: string | null): void {
+  const current = view.value;
+  if (!current) return;
+  const back = { agent: current.agent, step };
+  props.modal.open({ type: 'thread', session: current.session, agent: name, back });
+}
+
+const back = computed(() => (view.value?.type === 'thread' ? view.value.back : undefined));
 
 // The arrows scroll a reading by themselves.
 function scrollKey(event: KeyboardEvent): void {
@@ -137,8 +156,10 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function escape(): void {
-  if (!layer.value?.escape?.()) close();
-  else void nextTick(() => layer.value?.focus());
+  if (layer.value?.escape?.()) void nextTick(() => layer.value?.focus());
+  else if (back.value)
+    props.modal.open({ type: 'plan', session: view.value!.session, ...back.value });
+  else close();
 }
 
 const outside = clickOutside(escape);
@@ -149,7 +170,7 @@ const outside = clickOutside(escape);
     v-if="view"
     ref="dialog"
     class="modal"
-    :class="[view.type, { editing: head.editing }]"
+    :class="[view.type, { editing: head.editing, wide: head.wide }]"
     :aria-label="title"
     data-testid="modal"
     @keydown="keydown"
@@ -165,8 +186,11 @@ const outside = clickOutside(escape);
       </h2>
       <p class="hint">
         {{ head.hint }}
-        <button type="button" data-testid="modal-close" @click="close">
-          {{ head.editing ? (head.unsaved ? 'Close and keep' : 'Close') : 'Esc to close' }}
+        <button type="button" data-testid="modal-close" @click="back ? escape() : close()">
+          <template v-if="back">Esc to the graph</template>
+          <template v-else>{{
+            head.editing ? (head.unsaved ? 'Close and keep' : 'Close') : 'Esc to close'
+          }}</template>
         </button>
       </p>
     </header>
@@ -179,6 +203,8 @@ const outside = clickOutside(escape);
         :session="view.session"
         :agent="view.agent"
         :served="session.served === true"
+        :step="view.step"
+        @agent="openAgent"
       />
       <ReportView
         v-else-if="view.type === 'report'"
@@ -205,6 +231,7 @@ const outside = clickOutside(escape);
         :name="view.agent"
         @plan="switchTo('plan')"
         @report="switchTo('report')"
+        @item="openItem"
         @close="close"
       />
     </template>
@@ -222,6 +249,12 @@ const outside = clickOutside(escape);
   overflow: hidden;
   border-radius: 16px;
   font-size: 17px;
+}
+.modal.wide[open] {
+  width: calc(100vw - 56px);
+  max-width: none;
+  height: calc(100vh - 48px);
+  max-height: none;
 }
 .modal::backdrop {
   background: rgb(8 9 11 / 0.62);
@@ -277,5 +310,13 @@ h2 {
 .hint button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+@media (max-height: 700px) {
+  .modal.wide[open] {
+    height: calc(100vh - 16px);
+  }
+  .wide header {
+    padding-block: 8px;
+  }
 }
 </style>

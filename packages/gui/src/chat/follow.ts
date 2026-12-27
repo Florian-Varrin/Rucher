@@ -25,6 +25,10 @@ export function createFollow() {
     return resized;
   };
   return {
+    // The thread is about to be put where the reader left it, above its end.
+    leave(): void {
+      stick = false;
+    },
     reset(): void {
       stick = true;
       top = Infinity;
