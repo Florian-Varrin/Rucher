@@ -1430,6 +1430,16 @@ ALTER TABLE agent_lines ADD COLUMN gesture TEXT;
 `,
   V58_NO_RUNS,
   V59_TYPED_WORDS,
+  // Sent to an agent and not read yet; an id is shared by the agents one message reaches.
+  `
+CREATE TABLE agent_messages (
+  seq INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  entry TEXT NOT NULL,
+  UNIQUE (agent_id, id)
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

@@ -467,6 +467,55 @@ export function listRoomEntries(ctx: Ctx): { id: number; session: string; entry:
   }));
 }
 
+/** A message an agent has not read; its owner says what it holds. */
+export interface KeptMessage {
+  agentId: number;
+  session: string;
+  id: string;
+  entry: unknown;
+}
+
+/** Writes it, in the place of `replaces`; one written again keeps its turn. */
+export function keepAgentMessage(
+  ctx: Ctx,
+  agentId: number,
+  id: string,
+  entry: unknown,
+  replaces: readonly string[] = [],
+): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO agent_messages (agent_id, id, entry) VALUES (?, ?, ?)
+       ON CONFLICT (agent_id, id) DO UPDATE SET entry = excluded.entry`,
+    )
+    .run(agentId, id, JSON.stringify(entry));
+  for (const replaced of replaces) dropAgentMessage(ctx, agentId, replaced);
+}
+
+export function dropAgentMessage(ctx: Ctx, agentId: number, id: string): void {
+  ctx.db.prepare('DELETE FROM agent_messages WHERE agent_id = ? AND id = ?').run(agentId, id);
+}
+
+export function dropAgentMessages(ctx: Ctx, agentId: number): void {
+  ctx.db.prepare('DELETE FROM agent_messages WHERE agent_id = ?').run(agentId);
+}
+
+/** In every workspace, in the order they were sent. */
+export function listAgentMessages(ctx: Ctx): KeptMessage[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT m.agent_id, agents.session, m.id, m.entry FROM agent_messages m
+       JOIN agents ON agents.id = m.agent_id ORDER BY m.seq`,
+    )
+    .all() as unknown as { agent_id: number; session: string; id: string; entry: string }[];
+  return rows.map(({ agent_id, session, id, entry }) => ({
+    agentId: Number(agent_id),
+    session,
+    id,
+    entry: JSON.parse(entry) as unknown,
+  }));
+}
+
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 

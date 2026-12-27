@@ -13,6 +13,7 @@ test('migrates an in-memory database to the latest version', () => {
     .all() as unknown as { name: string }[];
   expect(tables.map((table) => table.name)).toEqual([
     'agent_lines',
+    'agent_messages',
     'agent_questions',
     'agents',
     'applies',

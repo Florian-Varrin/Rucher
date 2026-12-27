@@ -54,11 +54,34 @@ function source({ session, agent, thread }: OutboxMessage) {
  */
 export class Outbox {
   private held: Held[] = [];
+  private readonly emit: Emit;
+  private readonly unsent: (conversation: Conversation, messageId: string) => void;
+  private readonly settled: (
+    conversation: Conversation,
+    messageId: string,
+    unread: boolean,
+  ) => void;
+  private readonly keeps: (session: string) => boolean;
 
   constructor(
-    private readonly emit: Emit,
-    private readonly unsent: (conversation: Conversation, messageId: string) => void = () => {},
-  ) {}
+    emit: Emit,
+    {
+      unsent = () => {},
+      settled = () => {},
+      keeps = () => false,
+    }: {
+      unsent?: (conversation: Conversation, messageId: string) => void;
+      // Read or withdrawn; `unread` when it was to reach the model and did not.
+      settled?: (conversation: Conversation, messageId: string, unread: boolean) => void;
+      // What the session's agents hold is sent again later: none is told as not read.
+      keeps?: (session: string) => boolean;
+    } = {},
+  ) {
+    this.emit = emit;
+    this.unsent = unsent;
+    this.settled = settled;
+    this.keeps = keeps;
+  }
 
   private of({ session, agent }: Conversation): Held[] {
     return this.held.filter((item) => item.session === session && item.agent === agent);
@@ -82,6 +105,8 @@ export class Outbox {
   }
 
   private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
+    if (reason !== 'withdrawn' && item.agent !== undefined && this.keeps(item.session)) return;
+    this.settled(item, item.messageId, reason !== 'withdrawn');
     this.unsent(item, item.messageId);
     if (item.silent) return;
     this.emit('chat.withdrawn', {
@@ -162,8 +187,9 @@ export class Outbox {
   read(conversation: Conversation, messageId: string): void {
     const item = this.take(conversation, messageId);
     item?.onRead?.();
-    if (!item || item.shown) return;
-    this.show(item);
+    if (!item) return;
+    this.settled(item, messageId, false);
+    if (!item.shown) this.show(item);
   }
 
   remove(conversation: Conversation, messageId: string, reason: 'withdrawn' | 'failed'): void {
@@ -175,7 +201,10 @@ export class Outbox {
   turnEnded(conversation: Conversation): void {
     const shown = new Set(this.of(conversation).filter((item) => item.shown));
     this.held = this.held.filter((item) => !shown.has(item));
-    for (const item of shown) item.onRead?.();
+    for (const item of shown) {
+      item.onRead?.();
+      this.settled(item, item.messageId, false);
+    }
   }
 
   /** Its runner stopped: nothing it held will be read, but what `kept` is sent again. */

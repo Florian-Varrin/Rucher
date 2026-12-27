@@ -2448,6 +2448,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }
 
+  // After the places in the queue, whose messages are not sent twice.
+  try {
+    runners!.recoverMessages();
+  } catch (error) {
+    log.write(`unread messages not sent again: ${(error as Error).message}`);
+  }
+
   const alive = setInterval(() => {
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.

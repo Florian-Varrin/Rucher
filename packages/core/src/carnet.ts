@@ -40,6 +40,10 @@ import {
   markAgentWaitingForRoom,
   keepRoomEntry,
   listRoomEntries,
+  keepAgentMessage,
+  dropAgentMessage,
+  dropAgentMessages,
+  listAgentMessages,
   type RoomEntry,
   markAgentStopped,
   moveAgentStatus,
@@ -1297,6 +1301,11 @@ export class Carnet {
     leaveRoom: (id: number) => this.write(() => clearAgentWaitingForRoom(this.ctx, id)),
     keepRoomEntry: (id: number, entry: RoomEntry | null) =>
       this.write(() => keepRoomEntry(this.ctx, id, entry)),
+    keepMessage: (agent: number, id: string, entry: unknown, replaces?: readonly string[]) =>
+      this.write(() => keepAgentMessage(this.ctx, agent, id, entry, replaces)),
+    dropMessage: (agent: number, id: string) =>
+      this.write(() => dropAgentMessage(this.ctx, agent, id)),
+    dropMessages: (agent: number) => this.write(() => dropAgentMessages(this.ctx, agent)),
     moveStatus: (id: number, status: AgentStatus, note: string | null) =>
       this.write(() => moveAgentStatus(this.ctx, id, status, note)),
     finish: (session: string, name: string, input: FinishAgentInput) =>
@@ -1365,6 +1374,7 @@ export class Carnet {
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     atWork: () => listAgentsAtWork(this.ctx),
     roomEntries: () => listRoomEntries(this.ctx),
+    keptMessages: () => listAgentMessages(this.ctx),
     isolated: () => isolatedAgents(this.ctx),
     recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>

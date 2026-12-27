@@ -309,9 +309,14 @@ export class Runners {
       },
     );
     this.numbering = new ImageNumbering(options.harness, options.log);
-    this.outbox = new Outbox(options.emit, ({ session, agent }, id) =>
-      this.numbering.forget(conversationKey(session, agent), id),
-    );
+    this.outbox = new Outbox(options.emit, {
+      unsent: ({ session, agent }, id) =>
+        this.numbering.forget(conversationKey(session, agent), id),
+      settled: ({ session, agent }, id, unread) => {
+        if (agent !== undefined) this.agents.settled(session, agent, id, unread);
+      },
+      keeps: (session) => this.agents.keeps(session),
+    });
     this.queue = new SessionQueue(
       options.emit,
       (session, id) => this.numbering.forget(conversationKey(session), id),
@@ -336,6 +341,7 @@ export class Runners {
       outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
+      detaching: (session) => this.detaching.has(session),
       closing: (session) => this.leaving(session),
       openMain: (session) => {
         if (this.stopping || session.mode !== 'server') return;
@@ -582,6 +588,11 @@ export class Runners {
 
   waitReason(agent: number): string | undefined {
     return this.agents.waitReason(agent);
+  }
+
+  /** Sends the agents what a previous server, or a detach, left unread. */
+  recoverMessages(): void {
+    this.agents.recover();
   }
 
   get waitingForRoom(): number {
@@ -1031,7 +1042,10 @@ export class Runners {
     this.options.changed();
     void this.consume(carnet, live);
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
-    if (!created) this.agents.resumeDeferred(session.id);
+    if (!created) {
+      this.agents.resumeDeferred(session.id);
+      this.agents.recover(session.id);
+    }
     return this.summarize(carnet, attached);
   }
 
@@ -2193,7 +2207,7 @@ export class Runners {
           .filter((agent) => this.agents.inTurn(agent.id))
           .map((agent) => agent.name);
         facts.agents = [...new Set([...facts.agents, ...inTurn])];
-        facts.lost = carnet.agents.list(session.id).flatMap(({ name: agent }) => {
+        facts.unread = carnet.agents.list(session.id).flatMap(({ name: agent }) => {
           const unread = this.outbox.unreadTexts({ session: session.id, agent });
           return unread.map((text) => ({ agent, text }));
         });

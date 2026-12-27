@@ -742,6 +742,28 @@ test('two verifies of one implement each keep their own round until it is read',
     .toBe(2);
 });
 
+test('a round kept behind a message of yours is sent once, and your words stay', async () => {
+  const s = await verified(heldSteps, ['alpha']);
+  slowToRead(s);
+  await found(s, 'send back s1');
+  const told = () => s.sent('alpha').filter((text) => text.includes('findings of'));
+  await expect.poll(() => told().length, soon).toBe(1);
+  // Words the round holds too, kept ahead of it.
+  const db = new DatabaseSync(databasePath(s.host.env), { timeout: 5_000 });
+  db.exec('UPDATE agent_messages SET seq = seq + 1000');
+  db.exec(
+    `INSERT INTO agent_messages (seq, agent_id, id, entry)
+     SELECT 1, id, 'said', '{"input":{"id":"said","text":"findings of"}}'
+     FROM agents WHERE name = 'alpha'`,
+  );
+  db.close();
+  s.host.harness.slowBoot = false;
+  await s.restart();
+  await expect.poll(() => s.sent('alpha').filter((text) => text === 'findings of').length).toBe(1);
+  await expect.poll(() => s.rows('SELECT * FROM agent_messages').length, soon).toBe(0);
+  expect(told().filter((text) => text !== 'findings of')).toHaveLength(2);
+});
+
 test('a launch the user is to allow is proposed once the fixes are applied', async () => {
   const s = await verified(heldSteps, ['alpha']);
   writeFileSync(join(s.agent('check').isolated_space, 'small.txt'), 'small\n');

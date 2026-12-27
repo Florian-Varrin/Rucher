@@ -16,8 +16,8 @@ export interface DetachFacts {
   agents: string[];
   // In the session's queue: kept, but a terminal does not send them.
   waiting: string[];
-  // To agents that have not read them: gone with their runners.
-  lost: { agent: string; text: string }[];
+  // To agents that have not read them: sent once Rucher holds the session again.
+  unread: { agent: string; text: string }[];
 }
 
 function label(session: Session): string {
@@ -76,7 +76,7 @@ export function detachFacts(carnet: Carnet, session: Session): DetachFacts {
             .filter((row) => row.kind === 'message')
             .map((row) => row.text)
         : [],
-    lost: [],
+    unread: [],
   };
 }
 
@@ -94,7 +94,7 @@ function messages(count: number): string {
 /** What to confirm before a detach; undefined when it cuts and leaves nothing. */
 export function detachConfirmation(
   session: Session,
-  { turn, agents, waiting, lost }: DetachFacts,
+  { turn, agents, waiting, unread }: DetachFacts,
 ): string | undefined {
   const named = `${agents.length > 1 ? 'agents' : 'agent'} ${agents.join(', ')}`;
   const cut = [
@@ -107,8 +107,8 @@ export function detachConfirmation(
     waiting.length
       ? `${messages(waiting.length)} waiting in the queue of ${label(session)} will not be sent in a terminal, only once Rucher holds it again: ${waiting.map(quoted).join(', ')}.`
       : undefined,
-    lost.length
-      ? `Lost, not yet read: ${lost.map(({ agent, text }) => `${quoted(text)} to ${agent}`).join(', ')}.`
+    unread.length
+      ? `Not yet read, sent once Rucher holds ${label(session)} again: ${unread.map(({ agent, text }) => `${quoted(text)} to ${agent}`).join(', ')}.`
       : undefined,
   ].filter(Boolean);
   return told.length ? told.join(' ') : undefined;
