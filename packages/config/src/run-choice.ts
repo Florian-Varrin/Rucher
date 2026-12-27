@@ -1,6 +1,7 @@
 import {
   DEFAULT_HARNESS,
   type Effort,
+  HARNESS_IDS,
   type ModelInfo,
   modelNamed,
   RucherError,
@@ -343,12 +344,27 @@ function catalogueIssues(input: ChooseRunInput, choice: RunChoice): RunIssue[] {
   return issues;
 }
 
+// A model said as `harness/model`, the way the config writes a run.
+function saidApart(input: ChooseRunInput): ChooseRunInput {
+  const { said } = input;
+  const [prefix, ...rest] = said?.model?.split('/') ?? [];
+  const harness = HARNESS_IDS.find((id) => id === prefix);
+  if (!harness || !rest.length || (said?.harness && said.harness !== harness)) return input;
+  const inherited =
+    input.context !== 'cold' && harness === (input.parent?.harness ?? DEFAULT_HARNESS);
+  return {
+    ...input,
+    said: { ...said, ...(inherited ? {} : { harness }), model: rest.join('/') },
+  };
+}
+
 /**
  * Harness, model and effort, each with why: what was said, else the step, else the preset, else the
  * config, or the parent's for a fork and a promotion. A value that cannot run is an issue, not a
  * throw.
  */
-export function chooseRun(input: ChooseRunInput): RunChoice {
+export function chooseRun(asked: ChooseRunInput): RunChoice {
+  const input = saidApart(asked);
   const choice = input.context === 'cold' ? configuredRun(input) : inheritedRun(input);
   choice.issues.push(...catalogueIssues(input, choice));
   return choice;

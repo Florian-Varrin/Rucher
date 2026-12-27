@@ -60,6 +60,7 @@ import {
 } from '@rucher/carnet';
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
+import { turnFailure } from '../turn-failure.ts';
 import { AGENT_STEPS } from '../steps.ts';
 import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
 import {
@@ -742,7 +743,9 @@ const agentList = defineTool({
     const lead = ledBy(carnet, caller);
     const lines = (view?.agents ?? [])
       .filter((agent) => !lead || carnet.agents.byId(agent.id)?.job === lead.job)
-      .map(renderAgentListLine);
+      .map((agent) =>
+        renderAgentListLine(agent, turnFailure(carnet, carnet.agents.byId(agent.id)!)?.cause),
+      );
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
 });

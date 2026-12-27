@@ -189,6 +189,7 @@ export interface ServerOptions {
   idleMinutes?: number;
   // How long session.close waits for a runner to stop before releasing it anyway.
   closeTimeoutMs?: number;
+  compactTimeoutMs?: number;
   wakeDelayMs?: number;
   log?: Log;
   harnessStatus?: HarnessStatus;
@@ -2280,6 +2281,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         relay.settle(session, (event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
+      compactTimeoutMs: options.compactTimeoutMs,
       room,
       machine,
       thaw: (agent) => pauser?.release(agent),

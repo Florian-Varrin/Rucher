@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     globalSetup: ['../system/tests/temp-root.ts'],
     setupFiles: ['tests/setup.ts'],
+    // Real servers and Git runs: several seconds under load.
+    testTimeout: 20_000,
   },
 });

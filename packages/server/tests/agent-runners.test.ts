@@ -51,7 +51,7 @@ function home() {
   return { root, env };
 }
 
-async function serve(root: string, env: NodeJS.ProcessEnv) {
+async function serve(root: string, env: NodeJS.ProcessEnv, compactTimeoutMs?: number) {
   const harness = fakeHarness();
   let channel!: MainChannel;
   const server = await startServer({
@@ -72,6 +72,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     idleMinutes: 0,
     decider: roomy,
     closeTimeoutMs: 1_000,
+    ...(compactTimeoutMs ? { compactTimeoutMs } : {}),
     aliveMs: 30,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     // In memory: a line logged as a client leaves must not land in a removed folder.
@@ -81,10 +82,13 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
   return { harness, server, channel };
 }
 
-async function boot(extra: (root: string) => NodeJS.ProcessEnv = () => ({})) {
+async function boot(
+  extra: (root: string) => NodeJS.ProcessEnv = () => ({}),
+  compactTimeoutMs?: number,
+) {
   const { root, env } = home();
   Object.assign(env, extra(root));
-  const { harness, server, channel } = await serve(root, env);
+  const { harness, server, channel } = await serve(root, env, compactTimeoutMs);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -1947,4 +1951,243 @@ test('a verification with nothing to triage or apply closes itself, and its end 
 
   expect(await done).toMatchObject({ agent: 'check', status: 'closed' });
   await until(() => runner.closed, 'the runner to close');
+});
+
+// A research agent whose first turn is over, its runner up.
+async function resting(compactTimeoutMs?: number, kind: 'research' | 'plan' = 'research') {
+  const booted = await boot(undefined, compactTimeoutMs);
+  const { client, session, harness, report } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind,
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.length, 'the brief');
+  const runner = runnerOf(harness, agent.id)!;
+  const target = { to: 'agent' as const, name: 'look' };
+  const say = (text: string, timeoutMs?: number) =>
+    client.request(
+      'chat.send',
+      { session: session.id, target, text },
+      timeoutMs ? { timeoutMs } : undefined,
+    );
+  const handIn = (extra: Record<string, unknown> = {}) =>
+    say(call('agent_done', { name: 'look', report_path: report('look'), ...extra }));
+  const status = async () =>
+    (await client.request('agent.list', { session: session.id })).agents[0]!.status;
+  const compact = () => client.request('chat.compact', { session: session.id, target });
+  const runners = () => booted.harness.runners.filter((one) => one.opts.agent?.id === agent.id);
+  return { ...booted, agent, runner, runners, say, handIn, status, compact };
+}
+
+// Compacted during its turn, then handed in: its runner waits for the compaction.
+async function compacting(extra: Record<string, unknown> = {}, limit?: number) {
+  const booted = await resting(limit, extra.questions ? 'plan' : 'research');
+  const { runner, say, compact, handIn, status } = booted;
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  await handIn(extra);
+  await vi.waitFor(async () => expect(await status()).not.toBe('running'));
+  expect(runner.closed).toBe(false);
+  return booted;
+}
+
+const QUESTION = { questions: [{ text: 'Which?', recommendation: 'a' }] };
+const texts = (runner: FakeRunner) => runner.sent.map((input) => input.text).join('\n');
+const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+test('a compaction asked of an agent keeps its runner after the hand-in, until it ran', async () => {
+  const { runner, compact } = await compacting();
+  expect(await compact()).toEqual({ compacted: true });
+  expect(runner.compactions).toBe(1);
+  await runner.compactDone();
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a compaction that never comes back does not keep the runner', async () => {
+  const { runner } = await compacting({}, 300);
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a thread message sent during the compaction stays in its thread', async () => {
+  const { client, session, runner, runners } = await compacting(QUESTION);
+  const withdrawn: unknown[] = [];
+  client.on('chat.withdrawn', (event) => withdrawn.push(event));
+  const { thread } = await client.request('discussion.open', {
+    session: session.id,
+    agent: 'look',
+    item: 'question',
+    n: 1,
+  });
+  const answer = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'thread', id: thread.id },
+    text: 'WHY',
+  });
+  await runner.compactDone();
+  expect((await answer).thread).toBe(thread.id);
+  expect(withdrawn).toEqual([]);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a Modify made during the compaction is in the conversation at once', async () => {
+  const { client, session, runner, runners, status } = await compacting();
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  expect(await status()).toBe('running');
+  await runner.compactDone();
+  await pause();
+  expect(runner.closed).toBe(false);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a message sent during the compaction is not held, and is read once', async () => {
+  const { client, runner, runners, say } = await compacting();
+  const answer = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await say('HELLO', 1_000);
+  await runner.compactDone();
+  expect((await answer).text).toContain('HELLO');
+  await until(() => runner.closed, 'the runner to close');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a message queued behind the compaction before the hand-in is read after it', async () => {
+  const { client, runner, runners, say, compact, handIn, status } = await resting();
+  const withdrawn: unknown[] = [];
+  client.on('chat.withdrawn', (event) => withdrawn.push(event));
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  runner.holding = true;
+  await say('MORE');
+  runner.holding = false;
+  await handIn();
+  await runner.compactDone();
+  await pause();
+  expect(runner.closed).toBe(false);
+  await runner.read('prompt');
+  await until(() => runner.closed, 'the runner to close');
+  expect(await status()).not.toBe('running');
+  expect(withdrawn).toEqual([]);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a turn cut short or a compaction that says nothing leaves none pending', async () => {
+  const { runner, say, compact, handIn } = await resting();
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  runner.report({ type: 'turn-end', reason: 'interrupted' });
+  await pause();
+  await say('open');
+  await compact();
+  expect(runner.compactions).toBe(2);
+  await say('done');
+  await runner.compactDone('unreported');
+  await pause();
+  await compact();
+  expect(runner.compactions).toBe(3);
+  await say('done');
+  await runner.compactDone('unreported');
+  await pause();
+  await handIn();
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a message to all leaves an agent resting for its compaction alone', async () => {
+  const { client, session, runner, runners } = await compacting();
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'all' },
+    text: 'EVERYONE',
+  });
+  await pause();
+  expect(texts(runner)).not.toContain('EVERYONE');
+  await runner.compactDone();
+  await until(() => runner.closed, 'the runner to close');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a process that dies at rest is only released', async () => {
+  const { env, client, session, runner, runners, status } = await compacting();
+  runner.die();
+  await pause();
+  expect(await status()).toBe('review');
+  expect(
+    (await client.request('agent.list', { session: session.id })).agents[0],
+  ).not.toHaveProperty('stopped.kind');
+  expect(
+    inCarnet(env, (carnet) => carnet.mainContext.list(session.id).map((line) => line.kind)),
+  ).not.toContain('agent.failed');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a process that dies with a Modify given during the compaction starts no other', async () => {
+  const { client, session, runner, runners } = await compacting();
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  runner.die();
+  await pause();
+  expect(runners()).toHaveLength(1);
+});
+
+test('a server that stops during the compaction closes the runner', async () => {
+  const { server, runner, runners } = await compacting();
+  await server.stop();
+  expect(runner.closed).toBe(true);
+  expect(runners()).toHaveLength(1);
+});
+
+test('compacting an agent that handed in is refused by its name', async () => {
+  const { runner, handIn, compact } = await resting();
+  await handIn();
+  await until(() => runner.closed, 'the runner to close');
+  await expect(compact()).rejects.toThrow('Agent look has handed in');
+});
+
+test('resuming a paused agent goes on in its own runner', async () => {
+  const { client, session, harness, agent, runner, say } = await resting();
+  const target = { session: session.id, agents: ['look'] };
+  expect((await client.request('agent.resume', target)).agents).toMatchObject([
+    { started: false, reason: 'already running' },
+  ]);
+  const asked = next(client, 'permission.requested');
+  await say('ask look');
+  await asked;
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  const before = runner.sent.length;
+  await vi.waitFor(async () =>
+    expect((await client.request('agent.resume', target)).agents).toMatchObject([
+      { agent: 'look', started: true },
+    ]),
+  );
+  await until(() => runner.sent.length > before, 'the message');
+  expect(harness.runners.filter((one) => one.opts.agent?.id === agent.id)).toHaveLength(1);
+});
+
+test('agent_list shows an agent whose turn failed as failed', async () => {
+  const { client, session, main, runner, status } = await resting();
+  runner.report({ type: 'error', message: 'No such model' });
+  runner.report({ type: 'turn-end', reason: 'failed' });
+  await vi.waitFor(async () => {
+    const { items } = await client.request('pending.list', { session: session.id });
+    expect(items.map((item) => item.type)).toContain('failed');
+  });
+  expect(await status()).toBe('running');
+  const reply = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_list', {}),
+  });
+  expect((await reply).text).toContain('look research [failed: No such model]');
+  expect(main.closed).toBe(false);
 });

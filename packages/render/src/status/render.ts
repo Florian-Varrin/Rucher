@@ -303,7 +303,7 @@ export function renderReportHeader(agent: AgentView): string {
   return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 
-export function renderAgentListLine(agent: AgentView): string {
+export function renderAgentListLine(agent: AgentView, failure?: string): string {
   const next = agent.planApproved ? agent.action : `→ ${agent.gesture}`;
   const action = agent.status === 'running' ? '' : ` ${next}`;
   const target = agent.target ? ` on ${agent.target}` : '';
@@ -319,6 +319,6 @@ export function renderAgentListLine(agent: AgentView): string {
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-  const state = stopText(agent) ?? agent.status;
+  const state = failure === undefined ? (stopText(agent) ?? agent.status) : `failed: ${failure}`;
   return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

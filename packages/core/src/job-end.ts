@@ -40,6 +40,9 @@ export const JOB_DONE_TOOL = 'job_done';
 
 const SETTLED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
 
+export const stepsUnderWay = (carnet: Carnet, job: number): boolean =>
+  carnet.steps.list(job).some(({ status }) => !SETTLED.has(status));
+
 export interface JobEndInput {
   job: number;
   summary: string;
@@ -375,7 +378,7 @@ export function jobEnded(
   if (!event) return undefined;
   const { said, summary, lastAgent } = event.payload as Payload;
   const again =
-    carnet.steps.list(job).some(({ status }) => !SETTLED.has(status)) ||
+    stepsUnderWay(carnet, job) ||
     agentsOf(carnet, session, job).some(
       (agent) =>
         agent.id > lastAgent || (agent.status !== 'closed' && statusOf(agent) === 'running'),

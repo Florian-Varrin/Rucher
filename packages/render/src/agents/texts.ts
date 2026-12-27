@@ -68,7 +68,7 @@ export function writeRule(places: WritePlaces): string {
     !places.sandbox && places.temporary
       ? ' The temporary folder is yours, for throwaway files: create it if you need it, and delete it before you finish.'
       : '';
-  return `Write only to ${writePlacesText(places)}. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
+  return `Write only to ${writePlacesText(places)}. Write the report and notes with Write or Edit, never the shell: their folders exist. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
 }
 
 export function contextWarningText(path: string): string {

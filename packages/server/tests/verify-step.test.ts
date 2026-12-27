@@ -883,3 +883,16 @@ test.each(work)('its own fixes $state, an agent is taken for a finding: $in', as
     expect(s.agent('mender')?.status).toBe(launched ? 'closed' : undefined);
   }
 });
+
+test('a verify whose findings were all sent back leaves its report to nobody', async () => {
+  const s = await verified([implement('s1', 'alpha'), verify('v', ['s1'])], ['alpha']);
+  await s.handIn('check', { findings: [big('send back s1')] });
+  await expect.poll(() => s.told('alpha').length, soon).toBe(1);
+  await expect
+    .poll(() => s.runnersOf(s.lead().name).every((runner) => runner.closed), soon)
+    .toBe(true);
+  const mine = (await s.pending()).filter(
+    (item) => item.agent === 'check' && item.expected?.who !== 'owner',
+  );
+  expect(mine).toEqual([]);
+});

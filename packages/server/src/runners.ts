@@ -194,6 +194,7 @@ export interface RunnersOptions {
   // An orchestrator's answer on who the machine takes first.
   pick: (lead: number, names: readonly string[]) => string;
   closeTimeoutMs?: number | undefined;
+  compactTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
   wakeDelayMs?: number | undefined;
 }

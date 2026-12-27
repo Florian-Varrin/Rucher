@@ -47,6 +47,14 @@ export function verifyStepOf(carnet: Carnet, agent: Agent): JobStep | undefined 
   return carnet.steps.list(job).find((row) => row.agentId === agent.id && !row.step.loop);
 }
 
+/** A Verify that sent findings back and left none undecided: nothing of it is the user's. */
+export function allSentBack(carnet: Carnet, session: string, name: string): boolean {
+  const agent = carnet.agents.list(session).findLast((one) => one.name === name);
+  if (!agent || !verifyStepOf(carnet, agent)) return false;
+  const findings = carnet.findings.list(session, name);
+  return findings.some(({ decision }) => decision === 'sent') && !findings.some(isOpen);
+}
+
 const agentOfRow = (carnet: Carnet, row: JobStep) =>
   row.agentId === null ? undefined : carnet.agents.byId(row.agentId);
 

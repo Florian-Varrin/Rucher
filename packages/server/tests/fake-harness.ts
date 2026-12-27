@@ -99,6 +99,11 @@ export class FakeRunner implements Runner {
       this.output.push({ type: 'activity', activity: 'working' });
       return;
     }
+    if (this.compaction === 'running') {
+      this.after.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
     if (this.holding && input.id !== undefined) {
       this.unread.push(input);
       return;
@@ -177,6 +182,7 @@ export class FakeRunner implements Runner {
     }
     if (text.startsWith('fail ')) {
       this.output.push({ type: 'turn-end', reason: 'failed' });
+      this.compaction = undefined;
       return;
     }
     this.reply(`echo: ${input.text}`);
@@ -255,6 +261,7 @@ export class FakeRunner implements Runner {
     if (this.gauge) this.output.push({ type: 'context', ...this.gauge });
     this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1, ...this.turnUsage });
     this.output.push({ type: 'turn-end', reason: 'done' });
+    if (this.compaction === 'asked') this.compaction = 'running';
   }
 
   resolvePermission(
@@ -283,7 +290,35 @@ export class FakeRunner implements Runner {
     return Promise.resolve();
   }
 
+  // Takes a compaction as Claude Code does one asked during a turn: it starts as that turn ends and
+  // runs until compactDone(), and what is sent meanwhile is read after it.
+  compactHeld = false;
+  compactions = 0;
+  private compaction: 'asked' | 'running' | undefined;
+  private readonly after: RunnerInput[] = [];
+
+  // Its process ends by itself.
+  die(): void {
+    this.output.close();
+  }
+
+  // Unreported as Claude Code may leave one it refused: its turn ends and nothing else.
+  async compactDone(reported: 'compacted' | 'unreported' = 'compacted'): Promise<void> {
+    this.compaction = undefined;
+    if (reported === 'compacted') {
+      this.output.push({ type: 'compacted', id: randomUUID(), trigger: 'manual' });
+    }
+    this.output.push({ type: 'turn-end', reason: 'done' });
+    for (const input of this.after.splice(0)) await this.take(input);
+  }
+
   compact(focus?: string): Promise<void> {
+    this.compactions++;
+    if (this.compactHeld) {
+      this.compaction = 'asked';
+      this.output.push({ type: 'activity', activity: 'working' });
+      return Promise.resolve();
+    }
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
   }
 

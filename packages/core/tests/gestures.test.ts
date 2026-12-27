@@ -142,3 +142,25 @@ test('a failure after what the turn read is not left by it', () => {
   passUpUndecided(carnet, 's', items, given, 'orchestrator');
   expect(marked).toEqual(['read']);
 });
+
+test('a commit is not left by a turn while the job has steps to finish', () => {
+  const marked: string[] = [];
+  const carnet = {
+    agents: { list: () => [{ name: 'done', doneAt: '2026-01-01T10:00' }] },
+    steps: {
+      list: (job: number) => [{ status: 'applied' }, { status: job === 1 ? 'todo' : 'done' }],
+    },
+    passedUp: { mark: (_session: string, id: string) => marked.push(id) },
+  } as unknown as Carnet;
+  const item = (id: string, job: number) =>
+    ({
+      id,
+      agent: 'done',
+      type: 'commit',
+      job: { id: job, title: '' },
+      expected: { who: 'owner', why: '' },
+    }) as PendingItem;
+  const given = new Map([['done', '2026-01-01T11:00']]);
+  passUpUndecided(carnet, 's', [item('under-way', 1), item('over', 2)], given, 'orchestrator');
+  expect(marked).toEqual(['over']);
+});

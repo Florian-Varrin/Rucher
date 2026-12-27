@@ -20,7 +20,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 }
 ```
 
-- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model, and the effort.
+- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model, and the effort. A launch also takes `harness/model` where it asks for a model.
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus", "effort": "low" }` is accepted too. Only the long form takes an effort.

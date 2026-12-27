@@ -17,6 +17,7 @@ import {
 } from '@rucher/render';
 import { type AgentStep, requireStep, type StepAgentInput } from './actions/agents.ts';
 import { waitingApply } from './apply-choices.ts';
+import { allSentBack } from './verify-rounds.ts';
 import { resolvedConfig } from './config.ts';
 import { applyRefusals } from './apply-engine.ts';
 import {
@@ -27,6 +28,7 @@ import {
   jobEndBlocks,
   JOB_DONE_TOOL,
   requireSteps,
+  stepsUnderWay,
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
@@ -173,6 +175,19 @@ function judgedByOwner(
   });
 }
 
+// A commit is made when the job ends: it waits for nobody before its last step is done.
+function waitingSince(carnet: Carnet, item: PendingItem, job: number): number {
+  if (item.type !== 'commit') return Date.parse(item.at);
+  if (stepsUnderWay(carnet, job)) return Infinity;
+  const settled = carnet.steps.list(job).map(({ updatedAt }) => Date.parse(updatedAt));
+  return Math.max(Date.parse(item.at), ...settled);
+}
+
+// An item its owner may leave without it becoming the user's.
+function leavesNothing(carnet: Carnet, session: string, item: PendingItem): boolean {
+  return item.type === 'report' && !!item.agent && allSentBack(carnet, session, item.agent);
+}
+
 /** Who is to settle an item that waits. */
 export function expectedOf(
   carnet: Carnet,
@@ -191,7 +206,9 @@ export function expectedOf(
   const owner = jobOwner(carnet, session, job);
   const decision = judgedByOwner(carnet, session, job, act);
   if (decision.result !== 'owner') return { who: 'human', why: decision.reason };
-  const late = carnet.now().getTime() - Date.parse(item.at) >= OWNER_DEADLINE_MS;
+  const late =
+    carnet.now().getTime() - waitingSince(carnet, item, job) >= OWNER_DEADLINE_MS &&
+    !leavesNothing(carnet, session, item);
   if (late || state.closed || state.down.has(job)) {
     return { who: 'human', why: GESTURE_REASONS.undecided(owner) };
   }
@@ -704,6 +721,10 @@ export function passUpUndecided(
       continue;
     } else if (item.type === 'failed' && item.at > read) {
       // It failed again after what was read.
+      continue;
+    } else if (item.type === 'commit' && item.job && stepsUnderWay(carnet, item.job.id)) {
+      continue;
+    } else if (leavesNothing(carnet, session, item)) {
       continue;
     }
     carnet.passedUp.mark(session, item.id, {

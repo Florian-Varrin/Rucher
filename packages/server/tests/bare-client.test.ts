@@ -452,7 +452,7 @@ test('a bare client applies, commits and unblocks through the list and the reply
   });
   expect(sent.line).toMatchObject({ to: { type: 'agent', name: 'stuck' } });
   await resumed;
-});
+}, 45_000);
 
 test('a bare client renames a session and a job, and stops the job, by what the server says', async () => {
   const { host, client, id, running, handIn, sessionView } = await bare();

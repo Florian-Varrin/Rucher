@@ -1392,3 +1392,34 @@ test('a message refused by a live runner leaves no failure once it answers again
 
   await expect.poll(() => failedItem(s), soon).toBeUndefined();
 });
+
+test('a commit waits for nobody while its job has steps to finish, then counts from the last', async () => {
+  const s = await boot();
+  const words_ = 'apply and commit at the end';
+  const args = {
+    title: 'Export CSV',
+    words: words_,
+    steps: [building('s1', 'alpha'), research('s2', 'bravo')],
+  };
+  await s.say(`call job_start ${JSON.stringify(args)}`);
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  await s.started(s.lead().name);
+  await handInChange(s, 'alpha');
+  await s.call('agent_apply', { agents: ['alpha'], words: words_ });
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('test');
+  const past = new Date(Date.now() - 11 * 60_000).toISOString();
+  s.db((open) => {
+    open.prepare("UPDATE agents SET status_since = ? WHERE name = 'alpha'").run(past);
+    open.prepare('UPDATE job_steps SET updated_at = ?').run(past);
+  });
+  const commit = async () => (await applyItem(s, 'alpha'))?.who;
+  expect(await commit()).toBe('owner');
+  const settled = (at: string) =>
+    s.db((open) =>
+      open.prepare("UPDATE job_steps SET status = 'done', updated_at = ? WHERE id = 's2'").run(at),
+    );
+  settled(new Date().toISOString());
+  expect(await commit()).toBe('owner');
+  settled(past);
+  expect(await commit()).toBe('human');
+}, 45_000);

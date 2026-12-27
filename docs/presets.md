@@ -16,7 +16,8 @@ run: { harness: claude-code, model: opus, effort: medium }
 How to work from the plan on:
 
 - implement: Claude Code, sonnet, effort medium;
-- review: Claude Code, opus, effort low, in a loop with the implement, 3 rounds at most.
+- review: Claude Code, opus, effort low, in a loop with the implement, 3 rounds at most;
+- the plan ends with a verify step, written last, whose `deps` are all the other steps.
 ```
 
 | Key       | Value                                                                                                                   |
@@ -34,7 +35,7 @@ The body is the preset's text. Rucher does not read it.
 
 Presets load like kinds, each layer replacing a same name below it: the built-in ones, yours in `~/.config/rucher/presets/*.md`, then the workspace's in `presets/*.md` of its definition.
 
-To change a preset, give the new file the same name, `extends` that name, and write only what differs. `run` is taken key by key; a `run` that changes the harness keeps neither the model nor the effort below it. A body, when given, replaces the one below.
+To change a preset, give the new file the same name, `extends` that name, and write only what differs. `run` is taken key by key; a `run` that changes the harness keeps neither the model nor the effort below it. A body, when given, replaces the one below, all of it: the built-in [`feature`](presets/feature.md) asks for a final verify step, so a body of yours that replaces it has to ask for one too.
 
 A definition that fails its checks is ignored and reported, and its name falls back to the valid definition below it.
 

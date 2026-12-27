@@ -276,6 +276,8 @@ export async function serverStop(io: Io, force: boolean): Promise<number> {
     const client = await askServer(io);
     result = await client.request('server.stop', { force });
     client.close();
+    // A start made right after would find the closing server and leave none.
+    if (result.stopping) await serverGone(io);
   } catch (error) {
     const mismatch = protocolMismatch(error);
     if (mismatch) result = await stopSpeaking(io, mismatch.server, force);

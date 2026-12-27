@@ -77,6 +77,8 @@ import type { Room } from './room.ts';
 const STOPPED_BY_SHUTDOWN = 'server stopped';
 const PROCESS_DIED = 'its process died';
 const DEFERRED_REASON = "it starts when the main's turn ends";
+// How long a runner at rest is kept for a compaction asked of it.
+const COMPACT_WAIT_MS = 5 * 60_000;
 export const ALREADY_RUNNING = 'already running';
 const STOPPING_REASON = 'the server is stopping';
 // What heads a later message of a thread, in place of its opening.
@@ -143,6 +145,11 @@ interface AgentLive extends CompactionState, ProgressState {
   gaugeReadAt?: number;
   gaugeReading?: boolean;
   closing?: Promise<void>;
+  // A compaction asked: behind the turn under way, running as a turn of its own, or running with a
+  // message to read after it.
+  compaction?: 'queued' | 'running' | 'followed' | undefined;
+  // At rest, its runner kept for that compaction until this limit.
+  resting?: NodeJS.Timeout | undefined;
   // A new conversation that has received nothing: there is none to resume.
   unsent: boolean;
   // Its last turn was interrupted.
@@ -256,6 +263,7 @@ export interface AgentRunnersOptions {
   history: HistoryReader;
   env: NodeJS.ProcessEnv;
   closeTimeoutMs?: number | undefined;
+  compactTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
   // Lets the frozen processes of an agent run again.
@@ -563,7 +571,7 @@ export class AgentRunners {
   // The agents of a session a runner works for now: `@all` reaches them.
   working(session: string): number[] {
     return [...this.live.values()]
-      .filter((live) => live.session === session && !live.closing)
+      .filter((live) => live.session === session && !live.closing && !live.resting)
       .map((live) => live.id);
   }
 
@@ -657,7 +665,9 @@ export class AgentRunners {
       if (carnet.sessions.require(agent.session).archivedAt) return ARCHIVED_REASON;
       if (agent.status === 'closed') return 'it is closed';
       if (agent.status !== 'running' || agent.pendingStatus) return 'it is not stopped';
-      if (this.live.has(id)) return ALREADY_RUNNING;
+      const live = this.live.get(id);
+      if (live && (live.activity !== 'idle' || live.briefing || !live.interrupted))
+        return ALREADY_RUNNING;
       return this.deferred.has(id) ? DEFERRED_REASON : undefined;
     };
     const refused = check();
@@ -669,6 +679,11 @@ export class AgentRunners {
       this.options.openMain(carnet.sessions.require(agent.session));
       moveLead(carnet, id, { to: 'resume' });
       this.options.changed();
+      return {};
+    }
+    // Paused with its runner up: it goes on there, never in a second one.
+    if (this.live.has(id)) {
+      await this.forward(id, { text: cut() });
       return {};
     }
     if (force) return this.force(id, cut());
@@ -1351,7 +1366,8 @@ export class AgentRunners {
   atWork(id: number): boolean {
     if (this.deferred.has(id) || this.queued.has(id) || this.delivering.has(id)) return true;
     const live = this.live.get(id);
-    if (live && !live.closing && (live.activity !== 'idle' || live.briefing)) return true;
+    if (live && !live.closing && !live.resting && (live.activity !== 'idle' || live.briefing))
+      return true;
     const { agent } = this.locate(id);
     return this.options.outbox.unread({ session: agent.session, agent: agent.name });
   }
@@ -1373,6 +1389,7 @@ export class AgentRunners {
     const live = this.live.get(agent.id);
     if (!live?.runner.withdraw || !(await live.runner.withdraw(messageId))) return false;
     outbox.remove(conversation, messageId, 'withdrawn');
+    if (live.compaction === 'followed' && !outbox.waits(conversation)) live.compaction = 'running';
     if (live.goesOn && !outbox.waits(conversation)) {
       this.endTurn(this.locate(agent.id).carnet, live);
     }
@@ -1421,6 +1438,9 @@ export class AgentRunners {
     live.toldFailure = false;
     live.failure = undefined;
     live.toldBlock = false;
+    // It reads this after a compaction it rests for: it is at work again.
+    if (live.compaction === 'running') live.compaction = 'followed';
+    this.endRest(live);
     try {
       if (input.id !== undefined) live.sent.set(input.id, input);
       await live.runner.send(input);
@@ -1660,7 +1680,12 @@ export class AgentRunners {
   async compact(id: number, focus?: string): Promise<boolean> {
     const live = this.live.get(id);
     if (!live || live.closing) {
-      throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `Agent ${id} is not running`);
+      const { name, status } = this.locate(id).agent;
+      const why =
+        status === 'running'
+          ? 'is not running: send it a message first'
+          : 'has handed in and is not running: there is nothing left to compact';
+      throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `Agent ${name} ${why}`);
     }
     if (!live.runner.compact) {
       throw new ProtocolError(
@@ -1668,8 +1693,45 @@ export class AgentRunners {
         `The ${this.options.harness.id} harness cannot compact`,
       );
     }
-    await live.runner.compact(focus);
+    if (live.compaction) return true;
+    live.compaction = live.activity === 'idle' && !live.briefing ? 'running' : 'queued';
+    try {
+      await live.runner.compact(focus);
+    } catch (error) {
+      live.compaction = undefined;
+      throw error;
+    }
     return true;
+  }
+
+  // Its turn is over: the runner closes, after a compaction still to run.
+  private rest(live: AgentLive): void {
+    if (!live.compaction) return void this.stop(live.id);
+    if (live.resting) return;
+    const limit = this.options.compactTimeoutMs ?? COMPACT_WAIT_MS;
+    live.resting = setTimeout(() => {
+      this.options.log(`agent ${live.name} not compacted in ${limit} ms`);
+      void this.stop(live.id);
+    }, limit);
+    live.resting.unref();
+  }
+
+  private endRest(live: AgentLive): void {
+    clearTimeout(live.resting);
+    live.resting = undefined;
+  }
+
+  // The end of a compaction's own turn: the agent's end was told with the turn before.
+  private compactionEnded(live: AgentLive): void {
+    const followed = live.compaction === 'followed';
+    live.compaction = undefined;
+    endProgress(this.options.emit, live);
+    setCompacting(this.options.emit, live, live.session, live.name, false);
+    // A message it has not read yet: that turn ends as any other.
+    if (followed || this.goesOn(live.id)) return;
+    live.activity = 'idle';
+    this.status(live);
+    if (live.resting || this.handedIn(live.id)) void this.stop(live.id);
   }
 
   async close(id: number): Promise<void> {
@@ -1703,7 +1765,7 @@ export class AgentRunners {
 
   inTurn(id: number): boolean {
     const live = this.live.get(id);
-    return live !== undefined && !live.closing && live.activity !== 'idle';
+    return live !== undefined && !live.closing && !live.resting && live.activity !== 'idle';
   }
 
   goesOn(id: number): boolean {
@@ -2098,6 +2160,7 @@ export class AgentRunners {
     live.booted.resolve();
     live.toolsDone?.();
     this.options.stopped(live.session, live.id);
+    clearTimeout(live.resting);
     // Its room is free: not from within the stop that freed it.
     setImmediate(() => this.options.room.pump());
   }
@@ -2241,7 +2304,7 @@ export class AgentRunners {
     if (before?.pendingStatus && after)
       this.done(after, !(after.status === 'blocked' && live.toldBlock));
     // Waiting on the human, it needs no process: a gesture resumes it.
-    if (!after || after.status !== 'running') void this.stop(live.id);
+    if (!after || after.status !== 'running') this.rest(live);
   }
 
   /** The user wrote to it: an orchestrator's next answer is a line of its job's block. */
@@ -2340,7 +2403,7 @@ export class AgentRunners {
     } catch (error) {
       this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
     }
-    void this.stop(live.id);
+    this.rest(live);
     this.options.changed();
   }
 
@@ -2393,6 +2456,10 @@ export class AgentRunners {
           case 'compacting':
           case 'compacted':
             if (event.type === 'compacted') {
+              // Its turn has started, whatever was thought to be under way.
+              if (event.trigger === 'manual' && live.compaction === 'queued') {
+                live.compaction = 'running';
+              }
               log(`agent ${live.name} compacted (${event.trigger})`);
               this.noteCompaction(carnet, live, event);
             }
@@ -2425,6 +2492,14 @@ export class AgentRunners {
             break;
           }
           case 'turn-end': {
+            if (live.compaction === 'running' || live.compaction === 'followed') {
+              this.compactionEnded(live);
+              break;
+            }
+            // A turn cut short takes the compaction behind it along.
+            if (live.compaction) {
+              live.compaction = event.reason === 'done' ? 'running' : undefined;
+            }
             live.turns = (live.turns ?? 0) + 1;
             if (event.reason !== 'failed') {
               live.turned = true;
@@ -2445,6 +2520,8 @@ export class AgentRunners {
           }
           case 'delivered': {
             live.goesOn = false;
+            // A turn that reads a message is not the compaction's own.
+            if (live.compaction) live.compaction = 'queued';
             const input = live.sent.get(event.id);
             if (input) this.noteRoundRead(carnet, live, input.text);
             live.sent.delete(event.id);
@@ -2459,7 +2536,10 @@ export class AgentRunners {
     }
     if (live.closing || this.live.get(live.id) !== live) return;
     // The process stopped by itself.
+    const resting = live.resting !== undefined;
     this.release(live);
+    // At rest, its end was already told.
+    if (resting) return this.options.changed();
     if (this.held.has(live.id)) {
       void this.deliver(live.id, this.takeHeld(live.id));
       return;
