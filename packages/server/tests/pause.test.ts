@@ -221,7 +221,7 @@ const WHOLE = 'line\n'.repeat(20);
 
 const LISTENER = `
 const server = require('node:net').createServer().listen(0, '127.0.0.1', () =>
-  console.log(server.address().port));`;
+  process.stdout.write(String(server.address().port)));`;
 
 const IDLE = `setInterval(() => {}, 1000); console.log('up');`;
 
