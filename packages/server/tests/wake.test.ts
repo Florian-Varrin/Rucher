@@ -120,7 +120,7 @@ test('an idle session is woken once by an end, and its woken turn wakes nothing 
   expect(wakes()[0]).toContain('look waits on you');
   await settle();
   expect(wakes()).toHaveLength(1);
-  expect(shown).toContain('Session woken up · look ended');
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · look ended'));
 });
 
 test('ends that arrive together make one turn, one after the other two', async () => {
@@ -131,11 +131,11 @@ test('ends that arrive together make one turn, one after the other two', async (
   await handIn('one');
   await handIn('two');
   await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
-  expect(shown).toContain('Session woken up · one and two ended');
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · one and two ended'));
   await settle();
   await handIn('three');
   await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
-  expect(shown).toContain('Session woken up · three ended');
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · three ended'));
 }, 20_000);
 
 test('a working session is woken when its turn ends without having read the end', async () => {
