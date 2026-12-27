@@ -1,5 +1,27 @@
 # @rucher/cli
 
+## 0.8.0-beta.2
+
+### Minor Changes
+
+- e064d4a: The app shows what is applied, stacked and blocked, with Commit, Unapply and, for a conflict, send back, apply anyway or cancel.
+- 8b369c2: Code blocks have a Copy button.
+- e064d4a: Detach a session from the app or with `rucher detach`, then go on in a terminal or in the app.
+- e064d4a: Agents stopped by a crash, a shutdown or a closed terminal say so, with the cause, and resume in one action. A turn that failed says why and waits on whoever can act.
+- e064d4a: `rucher` refuses an unknown flag and names the right one.
+- e064d4a: A plan shows as a graph: change a step's model before approving, follow each step while the job runs, answer and apply from it, all by keyboard.
+- e064d4a: Each job is one live block in the thread, and each agent started, stopped, paused or resumed is one line with who did it.
+- e064d4a: A job ends when it is declared done, by its orchestrator or by you with Done, which says what is missing.
+- e064d4a: A plan's steps start by themselves once you approve it: side by side when they can, each with its own agent, harness, model and effort, with review loops and the applies between them. Skip, stop, resume or start a step again from the job.
+- e064d4a: Rucher watches the computer: nothing starts without room, the costliest agents pause near a limit, all freeze in an emergency and resume one at a time. Set limits and load levels in `machine`, per sensor if needed.
+- e064d4a: A job of several steps has an orchestrator that reads reports, sends findings back and passes to you only what is yours to decide. It applies and commits only with your words, such as "apply and commit at the end" in the request.
+- e064d4a: Workflows are gone: a plan's steps and presets replace them. A `workflows` folder or key is ignored with a warning (`rucher config check` lists it), and an open session is told once what its runs had left to start. Agents already started go on. This raises the protocol to version 8: update the CLI and the desktop app together, then restart the Claude Code sessions still open in a terminal.
+- e064d4a: Each queued message goes after the turn, after the running call or now, as you choose. A message taken back and sent again is no longer lost.
+- e064d4a: A brief can name one entry or section of an attached spec, and the app shows which specs changed since they were read.
+- e064d4a: New kind `verify`: it tests the applied work, fixes the small things and sends the big ones back. Implement agents test only what they change, and `apply.check` runs before Rucher commits.
+- e064d4a: "Waiting on you" holds only what waits on you: what the session or an orchestrator is to settle is grey, with who has it.
+- e064d4a: The session wakes when its agents end, so that work goes on without a message from you.
+
 ## 0.8.0-beta.1
 
 ### Minor Changes
