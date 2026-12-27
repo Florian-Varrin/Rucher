@@ -293,7 +293,7 @@ test('the dock shows what the server says of the item', async () => {
     }),
   );
   expect(html).toContain('a asks');
-  expect(html).toContain('1 of 1');
+  expect(html).toContain('1 of 2');
   expect(html).toMatch(/<code[^>]*>a<\/code>/);
   expect(html).toContain('data-testid="item-raw"');
   expect(html).toContain('aria-describedby="item-text item-note"');
@@ -486,23 +486,23 @@ test('the rows a list cuts are counted, to say how many are below', () => {
   expect(cutBelow([20, 40], 40)).toBe(0);
 });
 
-test('the items of one entry count as one, and are still read one by one', async () => {
+test('each item of one entry counts, and keeps its place once answered', async () => {
   const { series, listed, later } = world(['a', 'b', 'c']);
   listed[2] = item('c', { agent: 'banner' });
   series.open('s1');
-  expect(series.position()).toEqual({ at: 1, of: 2 });
+  expect(series.position()).toEqual({ at: 1, of: 3 });
   series.skip();
   expect(series.state.item?.id).toBe('b');
-  expect(series.position()).toEqual({ at: 1, of: 2 });
+  expect(series.position()).toEqual({ at: 2, of: 3 });
   series.skip();
   expect(series.state.item?.id).toBe('c');
-  expect(series.position()).toEqual({ at: 2, of: 2 });
+  expect(series.position()).toEqual({ at: 3, of: 3 });
   series.skip();
   expect(series.state.item?.id).toBe('a');
   later();
   await series.reply({ option: 'yes' });
   // The answered one stays counted in the series.
-  expect(series.position()).toEqual({ at: 1, of: 2 });
+  expect(series.position()).toEqual({ at: 2, of: 3 });
 });
 
 test('skipping from a row goes through its items before the next row', () => {

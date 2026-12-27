@@ -305,10 +305,9 @@ export function createSeries({
     },
     leave,
     sync,
-    // Where the item on screen stands among the rows of the series.
+    // Where the item on screen stands in the series.
     position(): { at: number; of: number } {
-      const keys = [...new Set(state.ids.map(rowOf))];
-      return { at: keys.indexOf(rowOf(state.item?.id ?? '')) + 1, of: keys.length };
+      return { at: state.ids.indexOf(state.item?.id ?? '') + 1, of: state.ids.length };
     },
     saved(session: string, agent: string, version: number, base: number): void {
       const at = `${session}/${agent}`;
