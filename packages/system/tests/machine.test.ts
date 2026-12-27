@@ -344,7 +344,7 @@ test.runIf(process.platform === 'linux')(
     const script = `
       const { spawn } = require('node:child_process');
       const sleep = 'setTimeout(() => {}, 30000)';
-      const detach = "const c = require('node:child_process').spawn(process.execPath, ['-e', '" + sleep + "'], { detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid)";
+      const detach = "const c = require('node:child_process').spawn(process.execPath, ['-e', '" + sleep + "'], { detached: true, stdio: 'ignore' }); c.unref(); process.stdout.write(String(c.pid))";
       const child = spawn(process.execPath, ['-e', sleep]);
       const middle = spawn(process.execPath, ['-e', detach]);
       let detached = '';
