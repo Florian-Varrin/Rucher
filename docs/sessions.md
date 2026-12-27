@@ -21,7 +21,7 @@ A session has a **kind**, which says whether it is worth keeping, and two comput
 
 | Activity  | Meaning                                                                                                                                 |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                    |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs, or the server is applying an agent's changes      |
 | `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on you list (question, review, apply, test, blocked) |
 | `idle`    | nothing works and nothing waits                                                                                                         |
 

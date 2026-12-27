@@ -1,6 +1,7 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
 import {
   type Agent,
+  isOpen,
   outdatedByAnswers,
   resumesWithAnswers,
   type ThenContext,
@@ -13,7 +14,7 @@ import {
   wholePlanConfirm,
 } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-import { isWholePlan, nextThen, thenContext } from './next-steps.ts';
+import { isWholePlan, keptToPromote, nextThen, thenContext } from './next-steps.ts';
 import { waitingApply } from './apply-choices.ts';
 import { heldBy, type RunStep, runStepOf } from './chain-steps.ts';
 
@@ -116,6 +117,54 @@ function recommendFirst(options: NextOptionData[]): NextOptionData[] {
   return options.map((item, index) => ({ ...item, recommended: index === 0 }));
 }
 
+const sameOption = (one: NextOptionData, other: NextOptionData) =>
+  one.type === other.type && one.after === other.after;
+
+// With every finding settled, sending back has nothing new to say.
+function settledOrder(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  options: NextOptionData[],
+): NextOptionData[] {
+  const sendBack = options.find((item) => item.type === 'send-back');
+  if (!sendBack) return options;
+  const findings = carnet.findings.list(session, agent.name);
+  if (!findings.length || findings.some(isOpen)) return options;
+  const kept = findings.some((finding) => finding.decision === 'promoted');
+  const kind = kept ? keptToPromote(carnet, session, agent) : undefined;
+  if (kept && !kind) return options;
+  // It fixes them itself: neither closed nor checking again before that.
+  const next = kind
+    ? option('promote', { kind }, { kind })
+    : settledNext(carnet, session, agent, findings, options);
+  const rest = options.filter((item) => !sameOption(item, next) && item !== sendBack);
+  return recommendFirst([next, ...rest, sendBack]);
+}
+
+function settledNext(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  findings: ReturnType<Carnet['findings']['list']>,
+  options: NextOptionData[],
+): NextOptionData {
+  const close = options.find((item) => item.type === 'close')!;
+  const sent = findings.filter((finding) => finding.decision === 'sent');
+  const target = carnet.agents.get(session, agent.target!);
+  if (!sent.length) return close;
+  if (target?.status === 'running' || target?.status === 'blocked') {
+    return option('later-after', { after: target.name }, { after: target.name });
+  }
+  const { doneAt } = agent;
+  const since = doneAt ? carnet.findings.decidedAfter(agent.id, doneAt) : undefined;
+  const checked =
+    !!since &&
+    !sent.some((finding) => since.has(finding.n)) &&
+    !(target?.doneAt && target.doneAt > doneAt!);
+  return checked ? close : option('back', { again: true }, { target: agent.name });
+}
+
 /** What the supervisor can do next on an agent waiting on it, the recommended one first. */
 export function nextOptions(carnet: Carnet, session: string, agent: Agent): NextOptionData[] {
   if (agent.status === 'closed' || agent.status === 'running') return [];
@@ -172,7 +221,7 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   const later = laterOptions(carnet, session, agent);
   // Waiting for its apply is not a reason to recommend closing it.
   const ordered = recommendFirst(applying ? [...later, ...options] : [...options, ...later]);
-  return ordered.map((item) =>
+  return settledOrder(carnet, session, agent, ordered).map((item) =>
     item.label === WHOLE_PLAN_LABEL ? { ...item, recommended: false } : item,
   );
 }

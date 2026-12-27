@@ -18,6 +18,7 @@ import {
   applyFeedbackHint,
   applyMessage,
   waitsText,
+  leftLockText,
   approveLabel,
   blockedText,
   blockedTitle,
@@ -491,11 +492,14 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   }
   const steps = plan && planOption(agent, plan, offered);
   const text = excerpt(scope.carnet, agent, type);
-  const reason = holder
-    ? waitsText(holder)
-    : agent.nothingToApply
-      ? NOTHING_TO_APPLY
-      : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
+  const left = scope.carnet.applies.leftLock(agent);
+  const reason = left
+    ? leftLockText(left.repo, left.operation)
+    : holder
+      ? waitsText(holder)
+      : agent.nothingToApply
+        ? NOTHING_TO_APPLY
+        : (recommendedThenOf(scope.carnet, agent)?.reason ?? null);
   const stuck = promotions.find((next) => lacksRepoFor(scope.carnet, next));
   const noRepo =
     plan?.approvable?.noRepo ??
@@ -536,18 +540,9 @@ function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
   return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
 }
 
-// Its apply goes by itself, as does the one it may wait behind.
-function underWay({ carnet, session }: Pick<Scope, 'carnet' | 'session'>, agent: Agent): boolean {
-  if (agent.status !== 'apply' || !runsAgents(carnet, session)) return false;
-  const entry = waitingApply(carnet, agent.id);
-  if (entry?.state !== 'queued' && entry?.state !== 'applying') return false;
-  const ahead = entry.waitsFor && carnet.agents.get(session, entry.waitsFor);
-  return !entry.waitsFor || (!!ahead && underWay({ carnet, session }, ahead));
-}
-
 // Sent back and handed in since: nothing but the server has to move it.
 function takingUp(carnet: Carnet, agent: Agent): boolean {
-  if (agent.status !== 'apply' || agent.pendingStatus) return false;
+  if (agent.status !== 'apply' || agent.pendingStatus || carnet.serverGone) return false;
   const entry = waitingApply(carnet, agent.id);
   if (entry?.state !== 'sent-back' || resolverOf(carnet, agent.session, agent)) return false;
   if (takeUpFailure(carnet, agent)) return false;
@@ -588,9 +583,72 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
   };
 }
 
-function agentEntries(scope: Scope, agent: Agent): Entry[] {
+// Whether an agent that waits has an item: the server moves the others by itself.
+function isListed(carnet: Carnet, agent: Agent): boolean {
   // Its apply is queued again as soon as the server gets to it.
-  if (takingUp(scope.carnet, agent) || underWay(scope, agent)) return [];
+  return !takingUp(carnet, agent) && !carnet.applies.underWay(agent);
+}
+
+// What waits with no gesture of an agent behind it.
+function serverEntries(scope: Scope): Entry[] {
+  return [
+    ...heldEntries(scope),
+    ...proposalEntries(scope),
+    ...stepEntries(scope),
+    ...failedEntries(scope),
+    ...leadEntries(scope),
+  ];
+}
+
+export interface WaitingEntry {
+  // The agent whose row stands for it; null when a title does.
+  agent: string | null;
+  title: string | null;
+  later: boolean;
+}
+
+/**
+ * Who and what the entries of the pending list are, without making what an agent's row already says.
+ */
+export function waitingEntries(
+  carnet: Carnet,
+  view: SessionView,
+  host: PendingHost,
+): WaitingEntry[] {
+  const session = view.id;
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host, jobs };
+  // Only an agent to apply may have no item: the others are not read again.
+  const applying = view.waiting.some(({ status }) => status === 'apply');
+  const byName = new Map(
+    applying ? carnet.agents.list(session).map((agent) => [agent.name, agent]) : [],
+  );
+  const rows = view.waiting.filter(
+    ({ name, status }) => status !== 'apply' || isListed(carnet, byName.get(name)!),
+  );
+  const agents = rows.map(({ name, later }) => ({
+    agent: name,
+    title: null,
+    later: later === 'plain',
+  }));
+  const shown = new Set<string | null>(rows.map(({ name }) => name));
+  const others = serverEntries(scope).filter(({ item }) => !shown.has(item.agent));
+  if (others.length > 0) {
+    judge(
+      carnet,
+      session,
+      others.map(({ item }) => item),
+    );
+  }
+  const titled = others
+    .filter(({ item }) => item.expected?.who !== 'owner')
+    .map(({ item, later }) => ({ agent: null, title: item.title, later }));
+  const all = [...agents, ...titled];
+  return [...all.filter((entry) => !entry.later), ...all.filter((entry) => entry.later)];
+}
+
+function agentEntries(scope: Scope, agent: Agent): Entry[] {
+  if (!isListed(scope.carnet, agent)) return [];
   const options = nextOptions(scope.carnet, scope.session, agent);
   const later = agent.later === 'plain';
   const apply = applyItem(scope, agent);
@@ -906,7 +964,8 @@ function judgeFacts(carnet: Carnet, session: string) {
   if (!runsAgents(carnet, session)) {
     return { passed, runs: false, closed: false, down: new Set<number>() };
   }
-  const closed = carnet.sessions.require(session).attachedTo?.kind !== 'server';
+  const closed =
+    carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
   const down = new Set(
     sessionLeaders(carnet, session)
       .filter((lead) => leadStays(lead))
@@ -916,8 +975,10 @@ function judgeFacts(carnet: Carnet, session: string) {
 }
 
 function judge(carnet: Carnet, session: string, items: readonly PendingItem[]): void {
-  const { passed, runs, closed, down } = oncePerRead(carnet, `judge:${session}`, () =>
-    judgeFacts(carnet, session),
+  const { passed, runs, closed, down } = oncePerRead(
+    carnet,
+    `judge:${session}:${carnet.serverGone}`,
+    () => judgeFacts(carnet, session),
   );
   for (const item of items) {
     const mark = passed.get(item.id);
@@ -1000,11 +1061,7 @@ export function pendingList(
     ...[...shown.waiting, ...shown.agents.filter((agent) => agent.expected)].flatMap((view) =>
       carnet.unjudged(() => agentEntries(scope, carnet.agents.require(session, view.name))),
     ),
-    ...heldEntries(scope),
-    ...proposalEntries(scope),
-    ...stepEntries(scope),
-    ...failedEntries(scope),
-    ...leadEntries(scope),
+    ...serverEntries(scope),
   ];
   const items = [
     ...asked,

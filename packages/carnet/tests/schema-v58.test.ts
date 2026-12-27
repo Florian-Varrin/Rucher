@@ -94,7 +94,8 @@ function populated() {
   const check = agent('search-check', 3, looping, { target: 'search', blockedOn: 'search' });
   db.prepare('UPDATE workflow_runs SET agent_id = ? WHERE id = ?').run(check, looping);
   db.prepare(
-    `INSERT INTO review_findings (agent_id, n, severity, text) VALUES (?, 1, 'blocking', 'no index')`,
+    `INSERT INTO review_findings (agent_id, n, severity, text, decision)
+     VALUES (?, 1, 'blocking', 'no index', 'sent')`,
   ).run(check);
   const planned = run(4, 'running');
   agent('pay', 4, planned, { status: 'closed' });
@@ -193,11 +194,12 @@ test('v58 drops workflow runs, tells what they had left and closes only what the
     ...(JSON.parse(row['data'] as string) as { runs: object[] }),
   }));
   const next = ['review', 'implement'];
-  const line = (id: number, agents: string[], rest = next) => ({
+  const line = (id: number, agents: string[], rest = next, recheck: string[][] = []) => ({
     id,
     name: 'feature',
     agents,
     next: rest,
+    recheck,
   });
   expect(told).toEqual([
     {
@@ -206,7 +208,7 @@ test('v58 drops workflow runs, tells what they had left and closes only what the
       runs: [
         line(1, ['cart']),
         line(2, [], ['implement']),
-        line(3, ['search', 'search-check'], ['implement']),
+        line(3, ['search', 'search-check'], ['implement'], [['search-check', 'search']]),
         line(4, []),
         line(5, []),
         line(6, []),

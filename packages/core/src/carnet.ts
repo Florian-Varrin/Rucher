@@ -134,6 +134,7 @@ import {
   applyResolvers,
   recordApplyRepo,
   releaseApplyLocks,
+  leaveApplyLocks,
   setAgentProviderData,
   settleRevert,
   type ProviderData,
@@ -408,6 +409,8 @@ import { enrichAgent } from './status/view.ts';
 import {
   agentView,
   agentViews,
+  applyUnderWay,
+  applyLeftLock,
   heldTargets,
   sessionView,
   statusView,
@@ -529,6 +532,7 @@ export class Carnet {
       workspace: workspace?.name ?? null,
       documents: DISK_DOCUMENTS,
       expectedOn: (agent) => this.expectedOn(agent),
+      serverGone: () => this.serverGone,
     };
   }
 
@@ -811,6 +815,8 @@ export class Carnet {
   };
 
   readonly applies = {
+    underWay: (agent: Agent) => applyUnderWay(this.ctx, agent),
+    leftLock: (agent: Agent) => applyLeftLock(this.ctx, agent),
     status: () => applyStatus(this.ctx),
     repo: (repo: string) => applyRepo(this.ctx, repo),
     get: (id: number) => getApply(this.ctx, id),
@@ -826,6 +832,8 @@ export class Carnet {
       this.write(() => takeApplyLock(this.ctx, ...args)),
     markWriting: (...args: Rest<typeof markApplyWriting>) =>
       this.write(() => markApplyWriting(this.ctx, ...args)),
+    leave: (...args: Rest<typeof leaveApplyLocks>) =>
+      this.write(() => leaveApplyLocks(this.ctx, ...args)),
     release: (...args: Rest<typeof releaseApplyLocks>) =>
       this.write(() => releaseApplyLocks(this.ctx, ...args)),
     record: (...args: Rest<typeof recordApplyRepo>) =>

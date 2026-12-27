@@ -65,6 +65,13 @@ INSERT INTO main_context (session, kind, data, created_at)
 SELECT session, 'workflows.removed', json_object('runs', json_group_array(json(run))), ${NOW}
 FROM (
   SELECT r.session, json_object('id', r.id, 'name', CAST(r.name AS TEXT),
+    'recheck', json((SELECT json_group_array(json_array(name, target)) FROM (
+      SELECT CAST(a.name AS TEXT) AS name, CAST(a.target AS TEXT) AS target FROM agents a
+      WHERE a.workflow_run = r.id AND a.status != 'closed' AND a.target IS NOT NULL
+        AND EXISTS (SELECT 1 FROM review_findings f WHERE f.agent_id = a.id AND f.decision = 'sent')
+        AND NOT EXISTS (SELECT 1 FROM review_findings f WHERE f.agent_id = a.id
+          AND (f.decision IS NULL OR f.decision IN ('fix', 'deferred')))
+      ORDER BY a.id))),
     'agents', json((SELECT json_group_array(name) FROM (
       SELECT CAST(name AS TEXT) AS name FROM agents WHERE workflow_run = r.id AND status != 'closed' ORDER BY id))),
     'next', json((SELECT json_group_array(kind) FROM (

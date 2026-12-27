@@ -10,6 +10,8 @@ export interface Ctx {
   documents: DocumentFiles;
   // Who is to settle what an agent waits for, when that is not the user.
   expectedOn?: ((agent: Agent) => JobLead | 'session' | undefined) | undefined;
+  // No server answers for the sessions it held.
+  serverGone?: (() => boolean) | undefined;
 }
 
 /** What Carnet needs to know of the files its rows point to; Carnet never reads the disk. */

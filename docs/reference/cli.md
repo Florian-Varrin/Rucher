@@ -90,7 +90,7 @@ Common options:
 4. It installs with one password at most, asked by `sudo` (by a window, through `pkexec`, with `--json`). The password covers the app, and the CLI too when the npm global folder is not yours. The `.deb` is copied to a folder only root writes and checked again there.
 5. It starts the server again if it was running, with the new CLI.
 
-If an install fails halfway, it says what is installed and what is not, keeps the `.deb` in `~/.local/state/rucher/update/` and prints the commands that finish the job. `--check` says what would change and changes nothing. The app is handled on Linux amd64 with apt, and only when the `rucher-desktop` package is installed; elsewhere only the CLI is updated. Windows is not supported: use `npm install -g @rucher/cli`. After an update, restart your Claude Code sessions and reopen the app.
+If an install fails halfway, it says what is installed and what is not, keeps the `.deb` in `~/.local/state/rucher/update/` and prints the commands that finish the job. `--check` says what would change and changes nothing. The app is handled on Linux amd64 with apt, and only when the `rucher-desktop` package is installed; elsewhere only the CLI is updated. Windows is not supported: use `npm install -g @rucher/cli`. After an update of the CLI, restart the Claude Code sessions still open, whose MCP server is the old one, and reopen the app; the last message of the command says it.
 
 The desktop app runs the same command from its "Update" button, shown when the installed CLI is older than the app: it says what would change first, asks before stopping what is at work, and offers to restart once the app itself was replaced. Closing the app does not stop the update. It can be cancelled there until an install begins.
 

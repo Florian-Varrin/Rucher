@@ -17,6 +17,8 @@ export interface OptionLabelInput {
   answers?: boolean | undefined;
   // Promotion to implement of a plan with several steps.
   wholePlan?: boolean | undefined;
+  // Back to a looper whose findings were all sent.
+  again?: boolean | undefined;
   // Later on an applied agent that is only waiting for a commit.
   notYet?: boolean | undefined;
 }
@@ -45,6 +47,7 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
     case 'send-back':
       return `Send back to ${input.target}${round}`;
     case 'back':
+      if (input.again) return 'Check again';
       return `Back to ${input.target}${input.round ? ` (round ${input.round.used} of ${input.round.rounds})` : ''}`;
     case 'close':
       return 'Close';
@@ -103,6 +106,15 @@ export function overlapLine(overlap: { first: string; second: string; repos: str
 
 export function chainLeavesLine(kinds: readonly string[]): string {
   return `Not started, leaving the job with the launch's chain: ${kinds.join(', ')}.`;
+}
+
+export function leftLockText(repo: string, operation: 'apply' | 'unapply' | 'commit'): string {
+  const what = operation === 'unapply' ? 'revert' : operation;
+  return `${repo} was left locked by a ${what} that did not end: restart the server to recover it.`;
+}
+
+export function recheckMessage(target: string): string {
+  return `Your findings were sent to ${target}: check its work again.`;
 }
 
 export function applyMessage(agent: string): string {

@@ -927,7 +927,8 @@ export class ApplyEngine {
       held = false;
       return { done: true };
     } finally {
-      if (!held) {
+      if (held) carnet.applies.leave(repos);
+      else {
         carnet.applies.release(repos);
         await this.discard([...parts, ...cut]);
       }
@@ -1228,6 +1229,8 @@ export class ApplyEngine {
       return await this.settleCommit(ids, plans, made);
     } finally {
       if (!marked) carnet.applies.release(repos);
+      // Those still held have nothing left running.
+      carnet.applies.leave(repos);
       for (const id of chosen.keys()) this.tell(carnet, carnet.applies.get(id)!);
     }
   }
@@ -1306,6 +1309,7 @@ export class ApplyEngine {
     }
     // Locks that stay have the next commit or start finish the job.
     if (synced) carnet.applies.release([...plans.keys()]);
+    else carnet.applies.leave([...plans.keys()]);
     return { done: true, entries, kept, effects };
   }
 
@@ -1375,6 +1379,7 @@ export class ApplyEngine {
       for (const id of marks[0]?.mark.ids ?? []) refused ??= this.refusedFor(carnet, id, repos);
       if (refused) {
         this.options.log?.(`commit not recovered: ${refused}`);
+        carnet.applies.leave(repos);
         continue;
       }
       const running = marks.flatMap(({ mark }) =>
@@ -1395,13 +1400,17 @@ export class ApplyEngine {
         } else {
           const { undone, left } = await this.undo(plans);
           if (left.length) this.options.log?.(left.join(', '));
-          if (!undone) continue;
+          if (!undone) {
+            carnet.applies.leave(group.map(({ repo }) => repo));
+            continue;
+          }
         }
         // Repos locked and not yet marked have nothing to finish or undo.
         const marked = new Set(made ? marks.map(({ repo }) => repo) : []);
         carnet.applies.release(group.map(({ repo }) => repo).filter((repo) => !marked.has(repo)));
       } catch (error) {
         this.options.log?.(`commit not recovered: ${(error as Error).message}`);
+        carnet.applies.leave(group.map(({ repo }) => repo));
       }
     }
   }
@@ -1439,11 +1448,13 @@ export class ApplyEngine {
         const refused = this.refusedFor(this.carnetOf(id), id, targets);
         if (refused) {
           this.options.log?.(`apply ${id} not recovered: ${refused}`);
+          this.carnetOf(id).applies.leave(targets);
           continue;
         }
         await this.recoverOne(id, locks);
       } catch (error) {
         this.options.log?.(`apply ${id} not recovered: ${(error as Error).message}`);
+        this.carnet().applies.leave(locks.map(({ repo }) => repo));
       }
     }
   }
@@ -1569,8 +1580,9 @@ export class ApplyEngine {
     this.options.log?.(`apply ${entry.id}: ${(error as Error).message}`);
     const writing = carnet.applies
       .locks()
-      .some((lock) => lock.applyId === entry.id && lock.writingAt !== null);
-    if (writing || carnet.applies.get(entry.id)?.state !== 'applying') return;
+      .filter((lock) => lock.applyId === entry.id && lock.writingAt !== null);
+    carnet.applies.leave(writing.map((lock) => lock.repo));
+    if (writing.length || carnet.applies.get(entry.id)?.state !== 'applying') return;
     carnet.applies.move(entry.id, 'blocked', {
       blocked: entry.repos.map(({ repo }) => refusal(repo, error)),
     });
@@ -1884,7 +1896,10 @@ export class ApplyEngine {
     const { left, rebuilt } = await this.restore(writes);
     if (!applying) {
       // A revert cut short: with files left, the lock stays on a repo that is half way.
-      if (left.length) return this.options.log?.(left.flatMap(({ lines }) => lines).join(', '));
+      if (left.length) {
+        carnet.applies.leave(repos);
+        return this.options.log?.(left.flatMap(({ lines }) => lines).join(', '));
+      }
       await this.discard(writes);
       carnet.applies.release(repos);
       return;

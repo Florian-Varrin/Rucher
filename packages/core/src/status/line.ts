@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Carnet } from '../carnet.ts';
 import { removeFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { renderStatusLine } from '@rucher/render';
+import { waitingRows } from './waiting.ts';
 
 export function statusLinePath(sessionId: string, env?: NodeJS.ProcessEnv): string {
   return join(rucherPaths(env).state, 'status', `${sessionId}.txt`);
@@ -24,6 +25,7 @@ export function writeStatusLine(
     removeFile(path);
     return;
   }
-  const line = renderStatusLine(carnet.status.session(session));
+  const view = carnet.status.session(session);
+  const line = renderStatusLine(view, waitingRows(carnet, view));
   writeFileAtomic(path, line ? `${line}\n` : '');
 }

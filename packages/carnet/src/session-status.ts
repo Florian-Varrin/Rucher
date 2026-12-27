@@ -1,6 +1,7 @@
 import type { Ctx } from './context.ts';
 import type { Session, SessionKind } from './sessions.ts';
-import { hasWaitingAgent } from './status/view.ts';
+import { getAgentById } from './agents.ts';
+import { applyUnderWay, hasWaitingAgent } from './status/view.ts';
 
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 export type SessionAge = 'recent' | 'past' | 'dormant' | 'archived';
@@ -73,6 +74,13 @@ function hasRunningAgent(ctx: Ctx, session: string): boolean {
     .get(session);
 }
 
+function hasApplyUnderWay(ctx: Ctx, session: string): boolean {
+  return ctx.db
+    .prepare("SELECT id FROM agents WHERE session = ? AND status = 'apply'")
+    .all(session)
+    .some((row) => applyUnderWay(ctx, getAgentById(ctx, Number(row['id']))!));
+}
+
 // Not live (no process, nothing attached), stale rows say nothing: only the overlay does.
 export function sessionActivity(
   ctx: Ctx,
@@ -81,6 +89,7 @@ export function sessionActivity(
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
   if (overlay.permissionPending) return 'waiting';
+  if (hasApplyUnderWay(ctx, session.id)) return 'running';
   if (session.status !== 'running' && session.attachedTo === null) {
     return overlay.agentRunner ? 'running' : 'idle';
   }

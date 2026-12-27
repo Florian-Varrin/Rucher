@@ -16,6 +16,7 @@ import {
   formatClock,
   type Session,
   type SessionView,
+  waitingRows,
 } from '@rucher/core';
 import { runningServer } from '@rucher/system';
 import { paint } from '../color.ts';
@@ -96,15 +97,16 @@ function sessionHeader(session: Named, io: Io): string {
   return paint(io).cyan(truncate(sessionTitle(session), io.columns));
 }
 
-function sessionLines(view: SessionView, io: Io): string[] {
+function sessionLines(carnet: Carnet, view: SessionView, io: Io, kind?: string): string[] {
   if (view.age === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
-  return renderSections(view, { runTags: true, contextHints: true })
+  const waiting = waitingRows(carnet, view, kind);
+  return renderSections(view, { runTags: true, contextHints: true, waiting })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }
 
-function sessionBlock(view: SessionView, io: Io): string {
-  return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
+function sessionBlock(carnet: Carnet, view: SessionView, io: Io, kind?: string): string {
+  return [sessionHeader(view, io), ...sessionLines(carnet, view, io, kind)].join('\n');
 }
 
 const CUT_ORDER = [JOB_HEADER_PATTERN, WAITING_HEADER];
@@ -159,7 +161,7 @@ function singleView(
   const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
   return layout(io, rows, {
     head: [title, ''],
-    body: sessionLines(view, io),
+    body: sessionLines(carnet, view, io, kind),
     cutOrder: CUT_ORDER,
     kinds: status.kinds,
   });
@@ -178,7 +180,7 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     );
   }
   const time = formatClock(new Date(all.at));
-  const blocks = all.sessions.map((view) => sessionBlock(view, io));
+  const blocks = all.sessions.map((view) => sessionBlock(carnet, view, io, options.kind));
   const colors = paint(io);
   const separator = ' - ';
   const workspace = truncate(

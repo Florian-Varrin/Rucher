@@ -307,6 +307,11 @@ function describeWorking(working: Working): string {
   return `  ${working.name}: ${who} ${what}`;
 }
 
+// Their MCP server is still the old one.
+function restartSessions({ cli }: Plan): string[] {
+  return cli.change ? ['Restart the Claude Code sessions still open'] : [];
+}
+
 class StillStopping extends CliError {}
 
 const HOLD_WAIT_MS = 10_000;
@@ -724,6 +729,7 @@ async function apply(
       const message = [
         `Updated: ${left.done.join(', ')}`,
         ...(restartApp ? ['Close and reopen the app if it is open'] : []),
+        ...restartSessions(plan),
         ...serverNote,
       ].join('\n');
       return result('updated', message, { cli: left.cli, app: left.app, restartApp });
@@ -731,6 +737,7 @@ async function apply(
     const message = [
       `The update did not finish${outcome.error ? `: ${outcome.error}` : ''}`,
       `Now: ${left.done.join(', ')}`,
+      ...(left.cli === plan.cli.installed ? [] : restartSessions(plan)),
       ...serverNote,
     ].join('\n');
     return result('failed', message, {

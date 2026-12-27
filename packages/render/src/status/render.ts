@@ -233,6 +233,8 @@ export interface SectionOptions {
   // Each agent's and the main's harness, model and effort: for the human's pane only.
   runTags?: boolean | undefined;
   reader?: Reader | undefined;
+  // What waits, when more than the view's agents; a title stands for what has no agent row.
+  waiting?: readonly (AgentView | string)[] | undefined;
   // For the supervisor only: an agent cannot narrow its own scope.
   contextHints?: boolean | undefined;
 }
@@ -255,10 +257,13 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
     '',
   );
   out.push(options.reader === 'model' ? 'Waiting on the user' : WAITING_HEADER);
-  if (view.waiting.length === 0) out.push('  nothing');
-  const waitingWidth = widthOf(view.waiting);
-  view.waiting.forEach((agent, index) => {
-    out.push(`  ${index + 1}.${agent.pinned ? '📌' : ''} ${line(agent, waitingWidth)}`);
+  const waiting = options.waiting ?? view.waiting;
+  if (waiting.length === 0) out.push('  nothing');
+  const waitingWidth = widthOf(waiting.filter((row) => typeof row !== 'string'));
+  waiting.forEach((row, index) => {
+    const text =
+      typeof row === 'string' ? ` ${row}` : `${row.pinned ? '📌' : ''} ${line(row, waitingWidth)}`;
+    out.push(`  ${index + 1}.${text}`);
   });
   const jobIds = new Set(view.jobs.map((job) => job.id));
   const blocks = [

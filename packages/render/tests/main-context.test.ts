@@ -137,3 +137,15 @@ test('an agent that closed as it ended waits on nobody', () => {
   expect(rendered.text).toContain('agent check ended, nothing to triage or apply, closed · report');
   expect(rendered.text).not.toContain('waits on');
 });
+
+test('a removed workflow names the reviewers that sent all their findings', () => {
+  const run = { id: 3, name: 'feature', agents: ['cart', 'check'], next: [] };
+  const line = (recheck: [string, string][]) =>
+    renderMainContext([
+      item('workflows.removed', null, { runs: [{ ...run, recheck }] }),
+    ])!.lines.join('\n');
+  expect(line([['check', 'cart']])).toContain(
+    'check sent all its findings to cart: once cart has handed in, message it to check again, or close it to free cart',
+  );
+  expect(line([])).not.toContain('findings');
+});

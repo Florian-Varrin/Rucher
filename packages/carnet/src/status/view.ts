@@ -11,7 +11,8 @@ import {
   parseThen,
   type Step,
 } from '@rucher/protocol';
-import { type Agent, kindWord, listAgents, originOf } from '../agents.ts';
+import { type Agent, getAgentById, kindWord, listAgents, originOf } from '../agents.ts';
+import { agentApplies, applyAhead, type ApplyLock, applyLocks } from '../applies.ts';
 import {
   actionWord,
   deliverablesOf,
@@ -20,7 +21,7 @@ import {
   gestureWord,
   mayProduce,
 } from '../end-steps.ts';
-import { compactionCounts, hasAgentEvent, warnedAgents } from '../events.ts';
+import { compactionCounts, hasAgentEvent, heldGestures, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { listJobSteps, listPlanSteps, listPlannedIds } from '../job-steps.ts';
@@ -185,6 +186,7 @@ const ACTION_RANK: Record<string, number> = {
   validate: 2,
   triage: 3,
   apply: 4,
+  'apply: repo left locked': 4,
   commit: 4,
   pr: 4,
   keep: 4,
@@ -301,6 +303,38 @@ function stateOf(agent: Agent): Pick<AgentView, 'state' | 'stopped'> {
   return { state: kind, stopped: { cause, since } };
 }
 
+const APPLYING_ACTION = 'being applied';
+const LOCKED_ACTION = 'apply: repo left locked';
+const APPLY_WAITING: readonly string[] = ['queued', 'applying', 'blocked', 'sent-back'];
+
+function waitingApplyOf(ctx: Ctx, agent: Agent) {
+  return agentApplies(ctx, agent.id).findLast(({ state }) => APPLY_WAITING.includes(state));
+}
+
+/** The lock, left by an operation that did not end, that keeps an agent's apply from going. */
+export function applyLeftLock(ctx: Ctx, agent: Agent): ApplyLock | undefined {
+  if (agent.status !== 'apply') return undefined;
+  const entry = waitingApplyOf(ctx, agent);
+  if (entry?.state !== 'queued' && entry?.state !== 'applying') return undefined;
+  return applyLocks(ctx).find(
+    (lock) => lock.left && entry.repos.some(({ repo }) => repo === lock.repo),
+  );
+}
+
+/** Whether an agent's apply goes by itself, as does the one it may wait behind. */
+export function applyUnderWay(ctx: Ctx, agent: Agent): boolean {
+  if (agent.status !== 'apply' || ctx.serverGone?.()) return false;
+  if (getSession(ctx, agent.session)?.mode !== 'server') return false;
+  const entry = waitingApplyOf(ctx, agent);
+  if (entry?.state !== 'queued' && entry?.state !== 'applying') return false;
+  if (applyLeftLock(ctx, agent)) return false;
+  if (!entry.waitsFor) return true;
+  // Behind a failed check or an earlier entry of its request, so never back to itself.
+  const id = applyAhead(ctx, entry.id);
+  const ahead = id === undefined ? undefined : getAgentById(ctx, id);
+  return !!ahead && applyUnderWay(ctx, ahead);
+}
+
 function expectedOf(ctx: Ctx, agent: Agent): AgentView['expected'] {
   return agent.job !== null && isUserActionStatus(agent.status)
     ? ctx.expectedOn?.(agent)
@@ -321,9 +355,16 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const blocked = blocker || awaited !== undefined || laterWaiting;
   const approved = !blocked && hasApprovedPlan(ctx, agent);
-  const action = approved ? 'plan approved' : actionWord(agent, committed);
+  const applying = applyUnderWay(ctx, agent);
+  const action = approved
+    ? 'plan approved'
+    : applying
+      ? APPLYING_ACTION
+      : applyLeftLock(ctx, agent)
+        ? LOCKED_ACTION
+        : actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
-  const expected = blocked || approved ? undefined : expectedOf(ctx, agent);
+  const expected = blocked || approved || applying ? undefined : expectedOf(ctx, agent);
   return {
     id: agent.id,
     name: agent.name,
@@ -331,7 +372,11 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     kind: kindWord(agent),
     abbr: abbrOf(agent),
     status: agent.status,
-    ...(approved ? { planApproved: true as const } : stateOf(agent)),
+    ...(approved
+      ? { planApproved: true as const }
+      : applying
+        ? { state: 'working' as const }
+        : stateOf(agent)),
     level: agent.level,
     ...(agent.waitingForRoomSince ? { waitingForRoom: { since: agent.waitingForRoomSince } } : {}),
     gesture: gestureWord(agent),
@@ -420,6 +465,7 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
   return (
     isUserActionStatus(view.status) &&
     !view.planApproved &&
+    view.action !== APPLYING_ACTION &&
     !view.blocked &&
     !view.expected &&
     !tableIsAbout(main, view.name)
@@ -616,7 +662,12 @@ function buildSession(
         .filter((agent) => agent.reportPath)
         .map((agent) => ({ name: agent.name, plan: mayProduce(agent, 'plan') })),
     },
-    shown: all.length > 0 || main !== null || proposals.length > 0 || jobs.some((job) => job.steps),
+    shown:
+      all.length > 0 ||
+      main !== null ||
+      proposals.length > 0 ||
+      jobs.some((job) => job.steps) ||
+      heldGestures(ctx, session.id).length > 0,
   };
 }
 

@@ -276,15 +276,28 @@ export interface StepLine {
 
 export type RemovedWorkflowsLine =
   | { text: string }
-  | { runs: { id: number; name: string; agents: string[]; next: string[] }[] };
+  | {
+      runs: {
+        id: number;
+        name: string;
+        agents: string[];
+        next: string[];
+        // Reviewers that sent all their findings, each with its target.
+        recheck?: [string, string][];
+      }[];
+    };
 
 function leftRuns(runs: Extract<RemovedWorkflowsLine, { runs: unknown }>['runs']): string {
-  const lines = runs.map(({ id, name, agents, next }) => {
+  const lines = runs.map(({ id, name, agents, next, recheck = [] }) => {
     const open = agents.length
       ? `${agents.join(', ')} ${agents.length > 1 ? 'stay' : 'stays'} open`
       : 'no agent is left open';
     const rest = next.length ? `not started: ${next.join(', then ')}` : 'nothing left to start';
-    return `- ${name} (run ${id}): ${open}; ${rest}`;
+    const sent = recheck.map(
+      ([reviewer, target]) =>
+        `; ${reviewer} sent all its findings to ${target}: once ${target} has handed in, message it to check again, or close it to free ${target}`,
+    );
+    return `- ${name} (run ${id}): ${open}; ${rest}${sent.join('')}`;
   });
   return `${WORKFLOWS_REMOVED}. These were under way, and nothing starts their next steps any more. Tell the user:\n${lines.join('\n')}`;
 }

@@ -54,6 +54,8 @@ export interface ApplyLock {
   writingAt: string | null;
   // What the provider restores from; Carnet never reads inside.
   providerData: ProviderData | null;
+  // Kept with no operation left to free it.
+  left?: true;
 }
 
 interface ApplyRow {
@@ -96,17 +98,20 @@ function toEntry(ctx: Ctx, row: ApplyRow): ApplyEntry {
       const { unwritten } = found;
       return { repo, files: found.files, ...(LEFT_OUT.includes(row.state) ? { unwritten } : {}) };
     }),
-    ...(row.state === 'queued' ? holder(ctx, row) : {}),
+    ...(row.state === 'queued' ? waitsFor(ctx, row) : {}),
     ...(kept ? { flags: kept } : {}),
     ...(blocked ? { blocked } : {}),
   };
 }
 
 // The agent whose apply a queued one waits behind: earlier in its request, or a failed check.
-function holder(ctx: Ctx, row: ApplyRow): { waitsFor?: string } {
+function holder(
+  ctx: Ctx,
+  row: Pick<ApplyRow, 'id' | 'request'>,
+): { id: number; name: string } | undefined {
   const found = ctx.db
     .prepare(
-      `SELECT g.name FROM applies ahead JOIN agents g ON g.id = ahead.agent_id
+      `SELECT g.id, g.name FROM applies ahead JOIN agents g ON g.id = ahead.agent_id
        WHERE ahead.id != ? AND (
          (ahead.request = ? AND ahead.id < ? AND ${waits('ahead', 'g')})
          OR (${blockedBy('ahead', 'check')} AND EXISTS (
@@ -114,8 +119,19 @@ function holder(ctx: Ctx, row: ApplyRow): { waitsFor?: string } {
            WHERE held.apply_id = ahead.id AND mine.apply_id = ?)))
        ORDER BY ${blockedBy('ahead', 'check')} DESC, ahead.id LIMIT 1`,
     )
-    .get(row.id, row.request, row.id, row.id) as { name: string } | undefined;
+    .get(row.id, row.request, row.id, row.id) as { id: number; name: string } | undefined;
+  return found && { id: Number(found.id), name: found.name };
+}
+
+function waitsFor(ctx: Ctx, row: ApplyRow): { waitsFor?: string } {
+  const found = holder(ctx, row);
   return found ? { waitsFor: found.name } : {};
+}
+
+/** The agent a queued apply waits behind, which may be another session's. */
+export function applyAhead(ctx: Ctx, id: number): number | undefined {
+  const row = ctx.db.prepare('SELECT id, request FROM applies WHERE id = ?').get(id);
+  return row ? holder(ctx, row as unknown as ApplyRow)?.id : undefined;
 }
 
 export function getApply(ctx: Ctx, id: number): ApplyEntry | undefined {
@@ -312,6 +328,17 @@ export function releaseApplyLocks(ctx: Ctx, repos: readonly string[]): void {
   });
 }
 
+/** Marks the locks of these repos that are kept with no operation left to free them. */
+export function leaveApplyLocks(ctx: Ctx, repos: readonly string[]): void {
+  const leave = ctx.db.prepare(
+    `UPDATE apply_locks SET provider_data = json_set(COALESCE(provider_data, '{}'), '$.left', 1)
+     WHERE repo = ?`,
+  );
+  transaction(ctx, () => {
+    for (const repo of repos) leave.run(repo);
+  });
+}
+
 export function applyLocks(ctx: Ctx): ApplyLock[] {
   const rows = ctx.db
     .prepare('SELECT * FROM apply_locks ORDER BY repo')
@@ -322,8 +349,16 @@ export function applyLocks(ctx: Ctx): ApplyLock[] {
     applyId: row.apply_id === null ? null : Number(row.apply_id),
     takenAt: row.taken_at,
     writingAt: row.writing_at,
-    providerData: fromJsonColumn(providerData, row.provider_data),
+    ...lockData(row),
   }));
+}
+
+function lockData(row: LockRow): Pick<ApplyLock, 'providerData' | 'left'> {
+  const { left, ...data } = fromJsonColumn(providerData, row.provider_data) ?? {};
+  return {
+    providerData: Object.keys(data).length ? data : null,
+    ...(left ? { left: true } : {}),
+  };
 }
 
 /** What the provider found out about one repo of an apply; an absent field keeps what was there. */

@@ -2,6 +2,7 @@ import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protoc
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
   answersMessage,
+  recheckMessage,
   applyLabel,
   applyMessage,
   commitLabel,
@@ -342,7 +343,16 @@ export function nextAction(
     case 'resume':
       return resumeOutcome(carnet, session, agent, text?.trim() || undefined);
     case 'back':
-      return backOutcome(carnet, session, option.target!, text?.trim());
+      return backOutcome(
+        carnet,
+        session,
+        option.target!,
+        // Itself with no blocker: it is told what to check.
+        text?.trim() ||
+          (option.target === agent.name && !agent.blockedOn && agent.target
+            ? recheckMessage(agent.target)
+            : undefined),
+      );
     case 'inject':
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
