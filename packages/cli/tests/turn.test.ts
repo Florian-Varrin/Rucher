@@ -11,6 +11,7 @@ import {
   stopHook,
   userPromptSubmit,
 } from '../src/commands/hook.ts';
+import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 function started() {
@@ -21,6 +22,7 @@ function started() {
     ...home,
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+    ...launchVersionEnv,
   };
   const send = (hook: (stdin: string, io: ReturnType<typeof makeIo>) => number, extra = {}) => {
     const io = makeIo({ env });

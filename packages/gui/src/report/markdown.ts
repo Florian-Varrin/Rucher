@@ -227,7 +227,8 @@ interface Opener {
 const MAX_DEPTH = 32;
 const SPECIAL = /[`*[\]]/g;
 const URL_END = /[)\s]/g;
-const SCHEME = /\((https?:)/y;
+// Links come from model output: the schemes the desktop shell opens, and no other.
+const SCHEME = /\((https?:|mailto:)/iy;
 const SPACE = /\s/;
 
 const text = (value: string): Span => ({ type: 'text', text: value });

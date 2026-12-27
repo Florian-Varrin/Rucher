@@ -218,7 +218,7 @@ A session that is not idle is skipped and reported, never an error.
 `clean` then removes the agent branches of the workspace's repos, those under `branches.prefix` (`rucher/<session>/<agent>-<suffix>`), with their worktree under the run directory's `worktrees/`. A branch pairs with its agent through the worktree path Carnet stored, so renaming or merging the session or the workspace changes nothing: the branch keeps its name, the session part is only a label.
 
 - Removed: the agent reached `committed`, or no agent row is left.
-- Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked. `--force` removes them too.
+- Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked, or, for an agent the server ran, its branch has commits that no other branch, tag or remote holds. `--force` removes them too.
 - Never touched: an open agent's branch, a branch checked out outside the run directory's `worktrees/`, branches outside the prefix (those created before 0.5.0 included), and worktrees given by another path.
 
 ```bash

@@ -445,6 +445,29 @@ jobs:
         working-directory: packages/cli
         run: pnpm publish "$RUNNER_TEMP/rucher-cli.tgz" --tag latest --no-git-checks --access public
 
+  # A job of its own: it can run again alone, when a published version cannot be published twice.
+  beta-tag:
+    name: Point the CLI's beta tag at the stable version
+    needs: [commit-tag, publish-cli]
+    if: ${{ !cancelled() && needs.publish-cli.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - name: Checkout at commit-tag SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commit-tag.outputs.sha }}
+
+      - name: Setup Node with npm registry auth
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+
+      - name: Move the tag, unless a newer beta holds it
+        run: bash .github/scripts/beta-tag.sh @rucher/cli "$(jq -r .version packages/cli/package.json)"
+
   github-release:
     name: GitHub release for the desktop app
     needs: [detect-changes, version, commit-tag, build-deb]

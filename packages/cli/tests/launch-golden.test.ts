@@ -40,11 +40,13 @@ function normaliser(ids: string[], paths: Record<string, string>): (text: string
 function captured(launch: Spawned, normalise: (text: string) => string): string {
   const promptIndex = launch.args.indexOf('--append-system-prompt-file');
   const prompt = promptIndex === -1 ? '' : readFileSync(launch.args[promptIndex + 1] ?? '', 'utf8');
+  // The version changes at each release.
+  const env = { ...launch.env, RUCHER_VERSION: '<version>' };
   const spawned = {
     command: launch.command,
     args: launch.args,
     cwd: launch.cwd,
-    env: Object.fromEntries(Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b))),
+    env: Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))),
   };
   return normalise(`${JSON.stringify(spawned, null, 2)}\n--- prompt ---\n${prompt}`);
 }

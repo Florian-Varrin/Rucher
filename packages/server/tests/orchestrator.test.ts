@@ -1,5 +1,6 @@
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -975,6 +976,7 @@ async function handInChange(s: Booted, name: string) {
   );
   writeFileSync(join(isolated_space, `${name}.txt`), 'x\n');
   await s.handIn(name);
+  return isolated_space;
 }
 
 const applyItem = async (s: Booted, name: string) =>
@@ -1127,8 +1129,16 @@ test('a follow-up a model launches reopens a job without its typed words', async
 test('gestures on one agent are told apart, and one that cannot run is not asked', async () => {
   const s = await boot();
   await s.led(BUILD);
-  await handInChange(s, 'alpha');
-  await s.call('agent_step', { name: 'alpha', step: 'committed', commit: 'abc1234' });
+  const space = await handInChange(s, 'alpha');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: space,
+      encoding: 'utf8',
+    }).trim();
+  git('add', '-A');
+  git('commit', '-q', '-m', 'alpha');
+  const commit = git('rev-parse', 'HEAD');
+  await s.call('agent_step', { name: 'alpha', step: 'committed', commit });
   await s.call('agent_step', { name: 'alpha', step: 'applied' });
   const rows = async () =>
     (await s.pending())
@@ -1141,6 +1151,7 @@ test('gestures on one agent are told apart, and one that cannot run is not asked
   for (const [args, refusal] of [
     [{ name: 'ghost', step: 'applied' }, 'No agent'],
     [{ name: 'alpha', step: 'committed' }, 'needs the commit'],
+    [{ name: 'alpha', step: 'committed', commit: 'abc1234' }, 'not known to be in'],
     [{ name: 'alpha', step: 'pushed' }, ''],
   ] as const) {
     expect(await s.call('agent_step', args)).toContain(refusal);

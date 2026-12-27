@@ -3,6 +3,7 @@ import type { IsolatedAgent } from '@rucher/carnet';
 import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import { outsideCopy } from '../data-home.ts';
+import { guarded, holdsOnlyCopy } from './work-in.ts';
 import { branchPrefix } from './worktree-name.ts';
 
 export interface GitCleanOptions {
@@ -61,7 +62,11 @@ function keepReasons(agents: readonly IsolatedAgent[], worktree: Worktree | unde
     reasons.push(`${agents.map((agent) => agent.name).join(', ')} closed without committed`);
   }
   if (worktree?.locked) reasons.push('locked');
-  if (worktree && !worktree.prunable && git(worktree.path, ['status', '--porcelain']).trim()) {
+  if (
+    worktree &&
+    !worktree.prunable &&
+    git(worktree.path, ['status', '--porcelain', '--untracked-files=normal']).trim()
+  ) {
     reasons.push('uncommitted changes');
   }
   return reasons;
@@ -138,6 +143,12 @@ export function gitCleanup(
           continue;
         }
         const reasons = keepReasons(owners, worktree);
+        if (
+          owners.some((agent) => guarded(carnet, agent)) &&
+          holdsOnlyCopy(carnet, repo.path, branch)
+        ) {
+          reasons.push('commits that no other branch or remote holds');
+        }
         if (reasons.length && !options.force) {
           report(`kept ${what}: ${reasons.join(', ')} (--force removes it)`);
           continue;

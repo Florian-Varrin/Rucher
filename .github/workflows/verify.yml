@@ -44,6 +44,9 @@ jobs:
       - name: App guard tests
         run: bash .github/scripts/app-guard.test.sh
 
+      - name: Beta tag tests
+        run: bash .github/scripts/beta-tag.test.sh
+
       - name: Branch contains the last stable release
         run: bash .github/scripts/release-guard.sh synced
 

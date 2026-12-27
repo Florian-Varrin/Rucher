@@ -148,6 +148,25 @@ test('code shows inside bold, and inside a link', () => {
   ]);
 });
 
+test('only web and mail addresses become links, any other stays as written', () => {
+  const hrefs = ['http://a.b', 'HTTPS://a.b', 'mailto:a@b.c'];
+  for (const href of hrefs) {
+    expect(markdownSpans(`[l](${href})`)).toEqual([
+      { type: 'link', href, children: [{ type: 'text', text: 'l' }] },
+    ]);
+  }
+  for (const href of [
+    'javascript:alert(1',
+    'JavaScript:x',
+    'file:///etc/passwd',
+    'data:,x',
+    '/a',
+  ]) {
+    const source = `[l](${href})`;
+    expect(markdownSpans(source)).toEqual([{ type: 'text', text: source }]);
+  }
+});
+
 test('lists nest by indentation and keep their wrapped lines', () => {
   const item = (...parts: unknown[]) => parts;
   const list = (ordered: boolean, ...items: unknown[]) => ({ ordered, items });

@@ -28,6 +28,7 @@ import {
   subagentStop,
   userPromptSubmit,
 } from '../src/commands/hook.ts';
+import { launchVersionEnv, UPDATED_NOTICE } from '../src/update-notice.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 const builtIn = (kind: string) =>
@@ -43,6 +44,7 @@ function workspace() {
     ...home,
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+    ...launchVersionEnv,
   };
   return { root, api, env };
 }
@@ -316,6 +318,50 @@ test('a helper subagent started next to a launch leaves the agent for its fork',
     harnessAgentId: 'a-fork',
   });
   after.close();
+});
+
+test('a session another version started is told once to restart, the human and the main', () => {
+  const { root, env } = workspace();
+  const { RUCHER_VERSION: _, ...older } = env;
+  const says = (hook: typeof postToolUse, extra = {}) => {
+    const io = makeIo({ env: older });
+    hook(JSON.stringify({ session_id: SESSION, cwd: root, ...extra }), io);
+    expect(io.errors).toEqual([]);
+    return io.output.join('');
+  };
+  says(sessionStart, { source: 'startup' });
+  expect(says(postToolUse, { tool_name: 'Read', agent_id: 'helper' })).toBe('');
+  expect(JSON.parse(says(postToolUse, { tool_name: 'Read' }))).toEqual({
+    systemMessage: UPDATED_NOTICE,
+    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: UPDATED_NOTICE },
+  });
+  expect(says(postToolUse, { tool_name: 'Read' })).toBe('');
+  expect(says(userPromptSubmit, { prompt: 'go' })).toBe('');
+});
+
+test('the prompt hook tells the update beside its reminder, a session of this version nothing', () => {
+  const { root, env } = workspace();
+  const prompt = JSON.stringify({ session_id: SESSION, cwd: root, prompt: 'go' });
+  const current = makeIo({ env });
+  userPromptSubmit(prompt, current);
+  expect(current.output).toEqual([]);
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  const reportPath = join(root, 'cache.md');
+  writeFileSync(reportPath, '# c\n');
+  const questions = [{ text: 'Where?', recommendation: 'Redis' }];
+  carnet.agents.finishWith(SESSION, 'cache', { reportPath, questions });
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'discuss' }]);
+  carnet.close();
+  const io = makeIo({ env: { ...env, RUCHER_VERSION: '0.0.1' } });
+  userPromptSubmit(prompt, io);
+  const told = JSON.parse(io.output.join('')) as {
+    systemMessage: string;
+    hookSpecificOutput: { additionalContext: string };
+  };
+  expect(told.systemMessage).toBe(UPDATED_NOTICE);
+  expect(told.hookSpecificOutput.additionalContext).toContain(UPDATED_NOTICE);
+  expect(told.hookSpecificOutput.additionalContext).toContain('Q 1/1 of cache under discussion');
 });
 
 test('post-tool-use stays silent', () => {

@@ -39,6 +39,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "RUCHER_PROMPT_VERSION": "abcdef012345",
     "RUCHER_SESSION_ID": "<id-2>",
     "RUCHER_SESSION_NAME": "shop-alt",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
@@ -91,6 +92,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "RUCHER_PROMPT_VERSION": "abcdef012345",
     "RUCHER_SESSION_ID": "<id-3>",
     "RUCHER_SESSION_NAME": "shop-keep",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
@@ -142,6 +144,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
     "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
@@ -189,6 +192,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
     "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
@@ -245,6 +249,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
     "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
@@ -292,6 +297,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
     "RUCHER_PROMPT_VERSION": "2dcb3f32a501",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
+    "RUCHER_VERSION": "<version>",
     "RUCHER_WS": "shop"
   }
 }
