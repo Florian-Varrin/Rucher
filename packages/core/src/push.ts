@@ -10,7 +10,7 @@ import {
 import type { Followed, PushAsk, PushOutcome } from './apply-provider.ts';
 import type { Carnet } from './carnet.ts';
 import { holdPush, owePush, settleOwedPush, showOwedPush } from './gestures.ts';
-import { permissionFor } from './permissions.ts';
+import { permissionFor, permissionsFor } from './permissions.ts';
 
 export interface MadeCommit {
   repo: string;
@@ -40,7 +40,8 @@ export interface Owed {
   // Its record in the journal; none where there is nowhere to push.
   id?: number | undefined;
   held: HeldPush;
-  jobs: (number | null)[];
+  // For each job, the permissions that covered the push when its commit was made.
+  permissions: number[][];
 }
 
 export type Push = (repo: string, ask: PushAsk, cancel?: AbortSignal) => Promise<PushOutcome>;
@@ -49,6 +50,19 @@ const WATCH_MS = 500;
 
 const permitted = (carnet: Carnet, session: string, jobs: readonly (number | null)[]) =>
   jobs.every((job) => permissionFor(carnet, session, job, 'push'));
+
+const covering = (carnet: Carnet, session: string, jobs: readonly (number | null)[]) =>
+  jobs.map((job) => permissionsFor(carnet, session, job, 'push').map(({ id }) => id));
+
+// The commit may close its job, which ends the permission: only a cancel or an archive takes it back.
+function stillPermitted(carnet: Carnet, session: string, permissions: readonly number[][]) {
+  const all = carnet.permissions.list(session);
+  const stands = (id: number) => {
+    const found = all.find((one) => one.id === id);
+    return !!found && found.ended !== 'cancelled' && found.ended !== 'archived';
+  };
+  return permissions.every((ids) => ids.some(stands));
+}
 
 /**
  * Keeps what is to be pushed of the commits just made, for the jobs whose permission names push.
@@ -66,6 +80,7 @@ export async function owePushes(
     const covered = made.filter((one) => one.repo === repo && permitted(carnet, session, one.jobs));
     const last = covered.at(-1);
     if (!last) continue;
+    const permissions = covered.flatMap((one) => covering(carnet, session, one.jobs));
     const { ref } = last;
     const commit = last.hashes[0]!;
     const found = await follows(repo, ref);
@@ -78,9 +93,8 @@ export async function owePushes(
       own: covered.flatMap((one) => one.hashes).toSorted(),
       attempt: 0,
     };
-    const jobs = covered.flatMap((one) => one.jobs);
     if (!found) {
-      owed.push({ held, jobs });
+      owed.push({ held, permissions });
       continue;
     }
     const record = { ...held, to: found.to, ...(found.unusual ? { wary: true } : {}) };
@@ -88,7 +102,7 @@ export async function owePushes(
     const id = underWay
       ? owePush(carnet, session, record, why)
       : holdPush(carnet, session, record, why);
-    owed.push({ id, held, jobs });
+    owed.push({ id, held, permissions });
   }
   return owed;
 }
@@ -153,9 +167,9 @@ export async function pushMade(
   stopping: () => boolean,
 ): Promise<string[]> {
   const lines: string[] = [];
-  for (const { id, held, jobs } of owed) {
+  for (const { id, held, permissions } of owed) {
     const { repo, ref, commit, own } = held;
-    const allowed = () => permitted(carnet, session, jobs);
+    const allowed = () => stillPermitted(carnet, session, permissions);
     let sending = false;
     let outcome: PushOutcome = { state: 'withdrawn' };
     if (allowed()) {

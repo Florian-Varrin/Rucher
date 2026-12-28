@@ -23,6 +23,7 @@ import {
   pausedContext,
   prepareAgentStart,
   refuseOutsideCopy,
+  replacedContext,
   runsAgents,
   SESSION_CLOSED_CAUSE,
   SESSION_CLOSED_REASON,
@@ -1280,6 +1281,7 @@ export class AgentRunners {
       },
     });
     this.options.outbox.rename({ session: agent.session, agent: agent.name }, next);
+    this.startThreadsAnew(carnet, id);
     this.lastEffort.delete(id);
     this.asked.delete(id);
     const entry = this.queued.get(id);
@@ -1291,8 +1293,19 @@ export class AgentRunners {
     this.options.log(
       `agent ${agent.name} of ${agent.session} replaced by ${next} on ${runName(run)}`,
     );
+    carnet.mainContext.enqueue(agent.session, replacedContext(agent, next, runName(run)));
     this.options.changed();
     if (this.goOnHeld(id, limit.id, false) === 'gone') this.options.limits.release(`agent:${id}`);
+  }
+
+  // Its conversation is new: the turn it answers begins where that one does.
+  private startThreadsAnew(carnet: Carnet, id: number): void {
+    if (this.turns.has(id)) this.turns.set(id, '');
+    for (const { agentId, id: messageId, entry } of carnet.agents.keptMessages()) {
+      const kept = entry as Kept;
+      if (agentId !== id || kept.opens === undefined) continue;
+      carnet.agents.keepMessage(id, messageId, { ...kept, opens: '' });
+    }
   }
 
   private transcriptOf(carnet: Carnet, agent: Agent): string | undefined {
@@ -2487,6 +2500,7 @@ export class AgentRunners {
   private async stopLead(id: number): Promise<boolean> {
     const { carnet } = this.locate(id);
     if (!moveLead(carnet, id, { to: 'stop' })) return false;
+    this.options.limits.release(`agent:${id}`);
     this.deferred.delete(id);
     carnet.agents.setDeferred(id, false);
     await this.stop(id);
@@ -2496,11 +2510,27 @@ export class AgentRunners {
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
     if (this.exempt(id)) return this.stopLead(id);
+    this.leaveHeld(id);
     if (!this.inTurn(id)) return false;
     const live = this.live.get(id)!;
     live.untold = options.untold;
     await live.runner.interrupt();
     return true;
+  }
+
+  /** The session's agents a token limit holds stay paused until a person starts them. */
+  leavePaused(session: string): void {
+    for (const [id, queued] of this.queued) if (queued.session === session) this.leaveHeld(id);
+  }
+
+  private leaveHeld(id: number): void {
+    const leave = () => {
+      if (this.queued.get(id)?.limit) this.options.limits.leave(`agent:${id}`);
+    };
+    // A pause under way holds it only at its end.
+    const pausing = this.live.get(id)?.pausing;
+    if (pausing) void pausing.then(leave);
+    else leave();
   }
 
   handedIn(id: number): boolean {

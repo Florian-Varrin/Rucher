@@ -44,8 +44,8 @@ export interface LimitHands {
   substitute: (subject: string, limit: TokenLimit) => 'replacing' | 'no';
   // Whether it is to be replaced, or is being.
   replaceable: (subject: string, limit: TokenLimit) => boolean;
-  // A limit is over: what waited only for it may go.
-  over: (sessions: readonly string[]) => void;
+  // A limit is over: what waited only for it may go, in any session.
+  over: () => void;
 }
 
 /** The limits of the harnesses the server runs, kept in Carnet: they are the account's, not a session's. */
@@ -149,6 +149,13 @@ export class TokenLimits {
     if (this.holdOf(subject)) this.carnet.tokenLimits.release(subject);
   }
 
+  /** The user stopped it: it stays paused until a person starts it, whatever its limit becomes. */
+  leave(subject: string): void {
+    if (!this.holdOf(subject)) return;
+    this.carnet.tokenLimits.leave(subject);
+    this.options.changed();
+  }
+
   /** The user closed the session, or took it to a terminal: no limit opens it again. */
   closed(session: string): void {
     if (this.carnet.tokenLimits.holds().length === 0) return;
@@ -221,7 +228,7 @@ export class TokenLimits {
         if (limit.lifted && (limit.choice !== null || !this.held(limit))) {
           carnet.tokenLimits.drop(limit.id);
           this.tried.delete(limit.id);
-          this.hands.over(limit.sessions);
+          this.hands.over();
         }
       });
     }
@@ -341,7 +348,10 @@ export class TokenLimits {
       if (!coversModel(limit, model) && this.tried.get(limit.id)?.subject !== by) continue;
       if (limit.choice === 'wait' || limit.choice === 'substitute' || this.unanswered(limit)) {
         carnet.tokenLimits.lift(limit.id);
-      } else carnet.tokenLimits.drop(limit.id);
+      } else {
+        carnet.tokenLimits.drop(limit.id);
+        this.hands.over();
+      }
       this.tried.delete(limit.id);
       this.options.log(`${limit.harness} has tokens again`);
       this.options.changed();

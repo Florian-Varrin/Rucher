@@ -24,7 +24,7 @@ A commit that rests on a permission is checked again after `apply.check`, just b
 
 ### Pushing
 
-Under a permission that names `push`, the server pushes after each commit it makes, by `job_done` or `apply.commit`, before the job ends. The permission is read again just before, and watched while it runs: cancelled then, the push is stopped and the answer says to check what the remote received. It runs `git push` itself, with the user's configuration and hooks, to the remote branch the current one already follows (`branch.<name>.remote` and `.merge`), never forced, no tags, no submodules; a push over 10 minutes is stopped. A branch that follows none, or whose remote branch is gone, is not pushed and none is created: the commit's answer and the job's summary say so.
+Under a permission that names `push`, the server pushes after each commit it makes, by `job_done` or `apply.commit`, before the job ends. The permission is read again just before, and watched while it runs: cancelled then, the push is stopped and the answer says to check what the remote received. The commit that closes a job without steps ends the permission, but its own push still goes, unless the user cancels it. It runs `git push` itself, with the user's configuration and hooks, to the remote branch the current one already follows (`branch.<name>.remote` and `.merge`), never forced, no tags, no submodules; a push over 10 minutes is stopped. A branch that follows none, or whose remote branch is gone, is not pushed and none is created: the commit's answer and the job's summary say so.
 
 Four cases ask the user, with a held `push job <n>` item (`gesture:<n>`) whose text says why and where it would go:
 

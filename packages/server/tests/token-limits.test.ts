@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,6 +17,7 @@ import type { RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
   createMachineMonitor,
+  databasePath,
   type MachineMonitor,
   PROCESS_MARK,
   rucherPaths,
@@ -1512,3 +1514,104 @@ test('a substitute refused by the limit it was made for is not started again', a
   expect(briefed(after.harness.runners, id)).toBeUndefined();
   expect(after.agent('cache-2')).toMatchObject({ id, model: null });
 });
+
+test.each(['job.stop', 'chat.interrupt', 'agent_interrupt'] as const)(
+  'after %s no limit starts a paused agent again, a restart included',
+  async (how) => {
+    const first = await serve();
+    const cache = await first.launch('cache', first.ids[0]!, 'opus');
+    const { job } = first.agent('cache');
+    const session = first.ids[0]!;
+    if (how === 'agent_interrupt') await first.client.request('session.resume', { session });
+    cache.outOfTokens({ until: first.time.in(2), models: ['opus'] });
+    await until(() => paused(first.agent('cache').note) === true, 'cache paused');
+    await wait(first);
+    if (how === 'job.stop') await first.client.request('job.stop', { session, job: job! });
+    else if (how === 'chat.interrupt') {
+      await first.client.request('chat.interrupt', { session, target: { to: 'all' } });
+    } else await toMain(first, `call agent_interrupt ${JSON.stringify({ job })}`, session);
+    await until(() => holds(first)[0]?.choice === 'nothing', 'left paused');
+
+    const s = await restart(first);
+    s.time.later(3 * HOUR);
+    await settle();
+    expect(s.runners('cache')).toEqual([]);
+    expect(paused(s.agent('cache').note)).toBe(true);
+    s.resume('cache').catch(() => undefined);
+    await until(() => sentTo(s, 'cache').length > 0, 'resumed by hand');
+    expect(holds(s)).toEqual([]);
+  },
+);
+
+test('a thread of a replaced agent goes on in its new conversation, and the session is told', async () => {
+  const s = await serve(clock(), equipped({ 'claude-code/opus': 'claude-code/sonnet' }));
+  const session = s.ids[0]!;
+  const id = await handedInOnOpus(s);
+  inCarnet(s.env, (carnet) =>
+    carnet.questions.add(session, 'cache', [{ text: 'Which store?', recommendation: 'redis' }]),
+  );
+  const { thread } = await s.client.request('discussion.open', {
+    session,
+    agent: 'cache',
+    item: 'question',
+    n: 1,
+  });
+  await hitOnOpus(s);
+  await s.client.request('chat.send', {
+    session,
+    target: { to: 'thread', id: thread.id },
+    text: 'why redis?',
+  });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  // Where a real transcript would have put it.
+  const db = new DatabaseSync(databasePath(s.env), { timeout: 5_000 });
+  db.exec("UPDATE discussion_turns SET start_ref = 'old-entry'");
+  db.close();
+
+  await choose(s, 'limit:substitute');
+
+  await until(
+    () =>
+      briefed(s.harness.runners, id)?.sent.some((one) => one.text.includes('why redis?')) === true,
+    'the thread message read',
+  );
+  const turns = inCarnet(s.env, (carnet) => carnet.discussions.turns(thread.id));
+  expect(turns).toMatchObject([{ startRef: '', endRef: null }]);
+  const lines = inCarnet(s.env, (carnet) => carnet.mainContext.list(session));
+  expect(lines.find((line) => line.kind === 'agent.replaced')?.data).toEqual({
+    name: 'cache',
+    by: 'cache-2',
+    model: 'sonnet',
+  });
+});
+
+test.each(['limit:wait', 'limit:nothing'])(
+  'an end held back by a limit of another session wakes its own once it is over, after %s',
+  async (choice) => {
+    const s = await serve();
+    const [cart, billing] = s.ids as [string, string];
+    await s.client.request('session.resume', { session: billing });
+    const other = await s.launch('other', cart, 'opus');
+    const done = await s.launch('done', billing, 'haiku');
+    other.outOfTokens({ until: s.time.in(1), models: ['opus'] });
+    await until(() => paused(s.agent('other').note) === true, 'other paused');
+    inCarnet(s.env, (carnet) => carnet.sessions.recordRun(billing, { model: 'opus' }));
+    await s.client.request('chat.send', {
+      session: billing,
+      target: { to: 'agent', name: 'done' },
+      text: s.done('done'),
+    });
+    await until(() => done.closed, 'done handed in');
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(main(s, billing).sent).toEqual([]);
+
+    await choose(s, choice);
+    s.time.later(2 * HOUR);
+    if (choice === 'limit:nothing') s.resume('other').catch(() => undefined);
+    await until(
+      () => main(s, billing).sent.some((one) => one.text.includes('done')),
+      'billing woken',
+    );
+  },
+  20_000,
+);

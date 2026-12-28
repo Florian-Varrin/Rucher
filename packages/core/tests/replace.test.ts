@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import { type HeldGesture, outdated } from '../src/gestures.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 test('a replaced agent is renamed wherever an open agent or launch names it', () => {
@@ -47,4 +48,52 @@ test('a replaced agent is renamed wherever an open agent or launch names it', ()
   });
   carnet.agents.drop(SESSION, 'slow-2');
   expect(carnet.agents.get(SESSION, 'waits')?.later).toBe('recalled');
+});
+
+test('a held gesture that names a replaced agent no longer waits', () => {
+  const { carnet } = withSession();
+  const { id, name, doneAt } = carnet.agents.start(SESSION, {
+    name: 'cache',
+    task: 't',
+    kind: 'implement',
+  });
+  const held: HeldGesture = {
+    id: 1,
+    at: '',
+    act: 'close',
+    tool: 'agent_drop',
+    args: { name },
+    by: 'session',
+    caller: null,
+    job: null,
+    agents: [{ id, name, doneAt, running: true }],
+    subjects: [name],
+    why: '',
+    seen: [],
+  };
+  expect(outdated(carnet, SESSION, held)).toBe(false);
+  carnet.agents.replace(SESSION, name, {
+    name: 'cache-2',
+    harness: 'claude-code',
+    model: 'sonnet',
+    takeover: { limit: 1 },
+  });
+  expect(outdated(carnet, SESSION, held)).toBe(true);
+});
+
+test('a merge takes along what a token limit holds, and its question', () => {
+  const { carnet } = withSession();
+  const into = 'b1f7c1d2-0000-4000-8000-000000000001';
+  carnet.sessions.upsertFromHook({ session_id: into, cwd: '/x', source: 'startup' });
+  const lead = carnet.agents.start(SESSION, { name: 'lead', task: 't', kind: 'implement' });
+  const limit = carnet.tokenLimits.put({ harness: 'claude-code', models: [], until: null });
+  carnet.tokenLimits.hold({ subject: `session:${SESSION}`, session: SESSION, limit: limit.id });
+  carnet.tokenLimits.hold({ subject: `agent:${lead.id}`, session: SESSION, limit: limit.id });
+
+  carnet.sessions.merge(SESSION, into);
+
+  expect(carnet.tokenLimits.list()[0]?.sessions).toEqual([into]);
+  expect(carnet.tokenLimits.holds()).toMatchObject([
+    { subject: `agent:${lead.id}`, session: into },
+  ]);
 });

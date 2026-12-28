@@ -50,6 +50,7 @@ import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
 import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
 import { givePermission } from '../permissions.ts';
+import { heldForTokens } from '../token-limits.ts';
 import { leadState, leadBriefText, passUpItems } from '../orchestrator.ts';
 import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
@@ -1440,6 +1441,10 @@ const agentInterrupt = defineTool({
     const waiting = asked.filter(
       (agent) => !isLead(agent) && agent.status === 'running' && agent.deferred,
     );
+    // In no turn, yet its limit would start it again.
+    const paused = asked.filter(
+      (agent) => !isLead(agent) && !running.includes(agent) && heldForTokens(agent),
+    );
     const byLead = !!ledBy(carnet, caller);
     const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
     // Stopping a job, or all of them, stops its steps from starting too.
@@ -1460,6 +1465,9 @@ const agentInterrupt = defineTool({
     if (stopped.length) {
       lines.push(`No step of job ${stopped.join(', ')} starts until the supervisor lets it go on`);
     }
+    if (paused.length) {
+      lines.push(`Paused, out of tokens, until started by hand: ${names(paused)}`);
+    }
     if (waiting.length) {
       lines.push(
         `Not started yet, starts when your turn ends: ${names(waiting)}; agent_drop cancels it`,
@@ -1467,7 +1475,7 @@ const agentInterrupt = defineTool({
     }
     return {
       text: lines.join('\n'),
-      effects: (named ? [named] : running).map((agent) => ({
+      effects: (named ? [named] : [...running, ...paused]).map((agent) => ({
         type: 'interrupt',
         agent: agent.id,
         ...(byLead ? { untold: true } : {}),

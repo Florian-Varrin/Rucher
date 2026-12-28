@@ -95,6 +95,12 @@ export interface PausedLine {
   resumes: boolean;
 }
 
+export interface ReplacedLine {
+  name: string;
+  by: string;
+  model: string;
+}
+
 export interface SensorLine {
   sensor: string;
   config: string;
@@ -340,6 +346,9 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
       : data.resumes
         ? `paused, ${data.reason}: it goes on by itself once the computer has stayed calm`
         : `stopped for the computer, ${data.reason}: what it left running was ended`,
+  }),
+  'agent.replaced': (data: ReplacedLine) => ({
+    line: `closed, out of tokens: ${data.by} goes on in its place, on ${data.model}`,
   }),
   'machine.sensor': (data: SensorLine) => ({
     line: data.advice ?? stuckSensorText(data.sensor, data.config),

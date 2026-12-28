@@ -48,6 +48,7 @@ import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { moveSteps, recordSteps } from './step-records.ts';
 import { markAgentStarted } from './agent-lines.ts';
+import { restartDiscussionTurns } from './discussions.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -1335,6 +1336,7 @@ export function replaceAgent(
     .prepare("UPDATE events SET agent_id = ? WHERE agent_id = ? AND type = 'launched'")
     .run(formerId, id);
   ctx.db.prepare('UPDATE spec_reads SET agent_id = ? WHERE agent_id = ?').run(formerId, id);
+  restartDiscussionTurns(ctx, id);
   logEvent(ctx, session, {
     type: 'dropped',
     agent: name,

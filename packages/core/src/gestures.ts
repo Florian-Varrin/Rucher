@@ -295,16 +295,17 @@ function launched(carnet: Carnet, session: string, held: HeldGesture): boolean {
 }
 
 /**
- * Its agent was closed or reworked since it was asked, or what it would write was written meanwhile.
+ * Its agent was closed, replaced or reworked since it was asked, or what it would write was written meanwhile.
  * A call that began is never one: only the user can say whether it was done.
  */
 export function outdated(carnet: Carnet, session: string, held: HeldGesture): boolean {
   if (held.started) return false;
   if (launched(carnet, session, held)) return true;
   if (!isDeepStrictEqual(written(carnet, session, held.tool, held.args), held.seen)) return true;
-  return held.agents.some(({ id, doneAt, running }) => {
+  return held.agents.some(({ id, name, doneAt, running }) => {
     const agent = carnet.agents.byId(id);
-    if (!agent || agent.status === 'closed') return true;
+    // The call names it: a substitute has another name.
+    if (!agent || agent.status === 'closed' || agent.name !== name) return true;
     return agent.doneAt !== doneAt || (!running && agent.status === 'running');
   });
 }

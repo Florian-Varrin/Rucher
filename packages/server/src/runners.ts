@@ -363,7 +363,7 @@ export class Runners {
         running: (subject) => this.heldRunning(subject),
         substitute: (subject, limit) => this.substituteHeld(subject, limit),
         replaceable: (subject, limit) => this.replaceableHeld(subject, limit),
-        over: (sessions) => this.limitOver(sessions),
+        over: () => this.limitOver(),
       },
     );
     this.agents = new AgentRunners({
@@ -686,8 +686,8 @@ export class Runners {
     return this.goingOn.has(id) || (!!live && live.activity !== 'idle');
   }
 
-  private limitOver(sessions: readonly string[]): void {
-    for (const session of sessions) void this.wakeForEnds(session);
+  private limitOver(): void {
+    for (const session of this.live.keys()) void this.wakeForEnds(session);
   }
 
   private mayGoOn(session: string): boolean {
@@ -2255,6 +2255,7 @@ export class Runners {
         for (const id of this.agents.working(session.id)) {
           interrupted = (await stop(id)) || interrupted;
         }
+        this.agents.leavePaused(session.id);
         return done(interrupted);
       }
       case 'thread':

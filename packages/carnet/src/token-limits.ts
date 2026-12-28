@@ -131,6 +131,13 @@ export function holdForTokens(
   addTokenLimitSession(ctx, limit, session);
 }
 
+/** Held for no limit any more, until a person starts it: none that comes or ends moves it. */
+export function leaveTokenHold(ctx: Ctx, subject: string): void {
+  ctx.db
+    .prepare(`UPDATE token_holds SET limit_id = 0, choice = 'nothing' WHERE subject = ?`)
+    .run(subject);
+}
+
 export function releaseTokenHold(ctx: Ctx, subject: string): void {
   ctx.db.prepare('DELETE FROM token_holds WHERE subject = ?').run(subject);
 }
@@ -146,6 +153,26 @@ export function closeTokenHolds(ctx: Ctx, session: string): void {
 
 export function reopenTokenHolds(ctx: Ctx, session: string): void {
   ctx.db.prepare(`UPDATE token_holds SET closed = 0 WHERE ${OF_SESSION}`).run(session);
+}
+
+/** The agents moved by a merge are asked about in their new session; the old one's own hold goes. */
+export function mergeTokenHolds(ctx: Ctx, from: string, into: string): void {
+  releaseTokenHold(ctx, `session:${from}`);
+  ctx.db
+    .prepare(
+      `UPDATE token_holds SET session = ?2, closed = CASE WHEN EXISTS (
+           SELECT 1 FROM sessions WHERE id = ?2 AND json_extract(attached_to, '$.kind') = 'server'
+         ) THEN 0 ELSE closed END
+       WHERE session = ?1`,
+    )
+    .run(from, into);
+  for (const { id, sessions } of listTokenLimits(ctx)) {
+    if (!sessions.includes(from)) continue;
+    const merged = new Set(sessions.map((session) => (session === from ? into : session)));
+    ctx.db
+      .prepare('UPDATE token_limits SET sessions = ? WHERE id = ?')
+      .run(JSON.stringify([...merged]), id);
+  }
 }
 
 export function addTokenLimitSession(ctx: Ctx, id: number, session: string): void {

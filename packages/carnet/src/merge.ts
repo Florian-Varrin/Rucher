@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
+import { mergeTokenHolds } from './token-limits.ts';
 import { requireSession, type Session } from './sessions.ts';
 
 export interface MergeResult {
@@ -104,6 +105,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     }
     ctx.db.prepare('UPDATE launch_proposals SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
+    mergeTokenHolds(ctx, fromId, intoId);
     mergeSpecRows(ctx, fromId, intoId);
     const movedEvents = Number(
       ctx.db

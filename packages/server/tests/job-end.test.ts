@@ -973,6 +973,52 @@ test('a permission to commit and push pushes what job_done commits', async () =>
   expect(await held(s)).toEqual([]);
 });
 
+test.each(['kept', 'cancelled'])(
+  'a job of one agent, closed by its commit, is pushed under a permission %s',
+  async (state) => {
+    const s = await boot();
+    const remote = withRemote(s);
+    const solo = { name: 'solo', task: 't', kind: 'implement', mode: 'cold', mission: 'Do it.' };
+    await s.say(`call agent_create ${JSON.stringify(solo)}`);
+    await s.atWork('solo');
+    const cancel = await allow(s, ['commit', 'push'], BOTH);
+    await s.change('solo');
+    await s.call('agent_apply', { agents: ['solo'], words: WORDS }, 'main');
+    await expect.poll(() => s.agent('solo').status, soon).toBe('test');
+    if (state === 'cancelled') await cancel();
+
+    const { kept } = await s.client().request('apply.commit', { session: s.id, agents: ['solo'] });
+
+    expect(s.commits()).toEqual(['Add solo']);
+    expect(s.rows('SELECT state FROM jobs')).toEqual([{ state: 'closed' }]);
+    expect(remote.sent()).toEqual(state === 'kept' ? ['Add solo'] : []);
+    expect(kept ?? []).toHaveLength(state === 'kept' ? 1 : 0);
+    expect(await held(s)).toEqual([]);
+  },
+);
+
+test('a permission cancelled during the push stops it, its job closed by the commit', async () => {
+  const s = await boot();
+  const remote = withRemote(s);
+  const started = join(s.repo, '..', 'pushing');
+  script(join(s.repo, '.git', 'hooks', 'pre-push'), `touch ${started}; exec sleep 30`);
+  const solo = { name: 'solo', task: 't', kind: 'implement', mode: 'cold', mission: 'Do it.' };
+  await s.say(`call agent_create ${JSON.stringify(solo)}`);
+  await s.atWork('solo');
+  const cancel = await allow(s, ['push'], 'Push until this job is finished');
+  await s.change('solo');
+  await s.call('agent_apply', { agents: ['solo'], words: WORDS }, 'main');
+  await expect.poll(() => s.agent('solo').status, soon).toBe('test');
+
+  const committed = s.client().request('apply.commit', { session: s.id, agents: ['solo'] });
+  await expect.poll(() => existsSync(started), soon).toBe(true);
+  expect(s.rows('SELECT state FROM jobs')).toEqual([{ state: 'closed' }]);
+  await cancel();
+
+  expect((await committed).kept?.join()).toContain('was cancelled while pushing');
+  expect(remote.sent()).toEqual([]);
+});
+
 test.each([
   ['no permission', undefined],
   ['a permission to commit only', ['commit']],

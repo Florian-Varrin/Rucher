@@ -91,12 +91,13 @@ export function addPermission(
   });
 }
 
+/** One its job's close ended may still be cancelled: the push of that job's commit may be under way. */
 export function cancelPermission(ctx: Ctx, session: string, id: number): Permission {
   return transaction(ctx, () => {
     const { changes } = ctx.db
       .prepare(
         `UPDATE permissions SET ended = 'cancelled', ended_at = ?
-         WHERE id = ? AND session = ? AND ended IS NULL`,
+         WHERE id = ? AND session = ? AND (ended IS NULL OR ended = 'closed')`,
       )
       .run(nowIso(ctx), id, session);
     if (!Number(changes)) {

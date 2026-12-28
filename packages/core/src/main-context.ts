@@ -20,6 +20,7 @@ import {
   type JobRenamedLine,
   type MessagedLine,
   type PausedLine,
+  type ReplacedLine,
   type SensorLine,
   type WaitingLine,
   type PutOffLine,
@@ -118,6 +119,11 @@ export function pausedContext(
 ): EnqueueMainContextInput {
   const data: PausedLine = { name: agent.name, reason, resumes };
   return { kind: 'agent.paused', agentId: agent.id, data };
+}
+
+export function replacedContext(agent: Agent, by: string, model: string): EnqueueMainContextInput {
+  const data: ReplacedLine = { name: agent.name, by, model };
+  return { kind: 'agent.replaced', agentId: agent.id, data };
 }
 
 export function sensorContext(

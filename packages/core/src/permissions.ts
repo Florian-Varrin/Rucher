@@ -101,10 +101,19 @@ export function permissionFor(
   job: number | null,
   act: string,
 ): Permission | undefined {
-  if (job === null) return undefined;
+  return permissionsFor(carnet, session, job, act)[0];
+}
+
+export function permissionsFor(
+  carnet: Carnet,
+  session: string,
+  job: number | null,
+  act: string,
+): Permission[] {
+  if (job === null) return [];
   return carnet.permissions
     .list(session)
-    .find((one) => !one.ended && one.job === job && (one.acts as string[]).includes(act));
+    .filter((one) => !one.ended && one.job === job && (one.acts as string[]).includes(act));
 }
 
 export interface PermissionRequest {

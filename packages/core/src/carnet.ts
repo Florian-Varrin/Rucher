@@ -46,6 +46,7 @@ import {
   chooseTokenLimit,
   holdForTokens,
   closeTokenHolds,
+  leaveTokenHold,
   listTokenHolds,
   releaseTokenHold,
   reopenTokenHolds,
@@ -756,6 +757,7 @@ export class Carnet {
     hold: (hold: Omit<TokenHold, 'choice' | 'closed'>) =>
       this.write(() => holdForTokens(this.ctx, hold)),
     release: (subject: string) => this.write(() => releaseTokenHold(this.ctx, subject)),
+    leave: (subject: string) => this.write(() => leaveTokenHold(this.ctx, subject)),
     closeSession: (session: string) => this.write(() => closeTokenHolds(this.ctx, session)),
     reopenSession: (session: string) => this.write(() => reopenTokenHolds(this.ctx, session)),
     choose: (id: number, choice: string) =>
