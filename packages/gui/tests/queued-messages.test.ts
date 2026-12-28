@@ -121,3 +121,23 @@ test('an impossible moment is greyed with its reason, and choosing it does nothi
   host.querySelector<HTMLButtonElement>('[data-testid="queued-now"]')!.click();
   expect(chosen).toEqual(['now']);
 });
+
+test('the hint promises no taking back of images this client does not hold', async () => {
+  const hint = async (session: boolean, imageCount?: number) => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const message: QueuedMessage = { id: 'm0', text: 'text', state: 'queued', imageCount };
+    const app = createApp({
+      render: () => h(QueuedMessages, { messages: [message], name: 'shop', session, picked: 'm0' }),
+    });
+    app.mount(host);
+    cleanups.push(() => {
+      app.unmount();
+      host.remove();
+    });
+    await nextTick();
+    return host.querySelector('[data-testid="queued-hint"]')!.textContent;
+  };
+  expect(await hint(false)).toContain('Enter takes it back');
+  expect(await hint(true, 1)).toContain('Enter edits');
+  expect(await hint(false, 1)).not.toContain('Enter');
+});

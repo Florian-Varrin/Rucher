@@ -7,6 +7,8 @@ import {
   type MethodParams,
   type MethodResult,
   ProtocolError,
+  isTimeout,
+  invalidResultMethod,
   renumberImages,
   shownMessage,
   type SendMoment,
@@ -85,6 +87,7 @@ export interface Submission {
 
 // steer: into the running turn rather than after it.
 export type SendMode = 'queue' | 'steer';
+export type Withdrawal = 'taken' | 'kept' | 'unanswered';
 
 // A message whose send was cut. checking: whether the server has it is being read; missing: it
 // shows no trace of it; unknown: nothing tells.
@@ -155,7 +158,8 @@ export interface Chat {
   // Chooses when a queued message of the session is sent; the server's sentence when it refuses.
   moment(target: ThreadTarget, id: string, moment: SendMoment): Promise<string | undefined>;
   // Takes back a message the model has not read; one it is about to read stays.
-  withdraw(target: ThreadTarget, id: string): Promise<void>;
+  // unanswered: the server may or may not have carried it out.
+  withdraw(target: ThreadTarget, id: string): Promise<Withdrawal>;
   interrupt(target: ThreadTarget): Promise<void>;
   // running: the harness takes it after what runs, so nothing says it is asked meanwhile.
   compact(target: ThreadTarget, focus?: string, running?: boolean): Promise<void>;
@@ -854,14 +858,22 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       }
     },
     async withdraw(target, id) {
+      const used = client;
       try {
-        await client?.request('chat.withdraw', {
+        const result = await used?.request('chat.withdraw', {
           session: target.session,
           ...(target.agent === null ? {} : { agent: target.agent }),
           messageId: id,
         });
+        return result?.withdrawn ? 'taken' : 'kept';
       } catch (error) {
         failed(target, error);
+        const unanswered =
+          used?.isClosed ||
+          isTimeout(error) ||
+          invalidResultMethod(error) !== null ||
+          (error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE);
+        return unanswered ? 'unanswered' : 'kept';
       }
     },
     async interrupt(target) {
