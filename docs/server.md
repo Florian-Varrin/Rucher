@@ -112,7 +112,7 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 **What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
 
-While a limit is close, the app's bottom bar and `rucher server status` say which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. While the machine is calm, nothing else shows. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
+While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent it holds or pauses. While the machine is calm, nothing else shows. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
 
 ### The orchestrator chooses
 
@@ -149,7 +149,7 @@ Some sensors declare a critical point far under what they reach at work. The ser
 - Sensors that share a name are noted each on its own, by id, and ids can move at a reboot: a reboot forgets them, and no line is suggested for them.
 - If what was noted cannot be written, nothing is trusted and the file is removed.
 - [`machine.sensors`](config.md#sensors) wins over all of it: a sensor it names is judged by the config and its declared limit only.
-- The app and `rucher server status` then say what was seen and the lines to put in the config, until the sensor has its own limits or is ignored. The suggestion fits what the config already holds and puts every sensor in one. The suggested `brake` is 2 °C above the highest survived, never above 105 °C; `close` is as far under it as your two margins are apart. The server never writes the config.
+- `rucher server status` then says what was seen and the lines to put in the config, until the sensor has its own limits or is ignored. The suggestion fits what the config already holds and puts every sensor in one. The suggested `brake` is 2 °C above the highest survived, never above 105 °C; `close` is as far under it as your two margins are apart. The server never writes the config.
 - When the emergency lasts 3 minutes, or comes back within 3 minutes of a release, the sessions of the agents frozen, paused or waiting are told once which sensor holds it, with the same suggestion, or to add it to [`machine.ignoredSensors`](config.md#the-machine) when no limit can be suggested.
 
 ## Machine readings

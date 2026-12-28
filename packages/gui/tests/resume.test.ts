@@ -150,18 +150,17 @@ test('an agent that waits for room says so and can be started by hand', async ()
   expect(rowOf(html, 'other-1')).not.toContain('data-testid="start-');
 });
 
-test('the bottom bar shows the machine while a limit is close, and nothing when calm', async () => {
+test('the bottom bar says nothing of the machine', async () => {
   const { desk, session } = await deskWith(['gone']);
   const bar = () => renderToString(createSSRApp(StatusLine, { desk, session: session() }));
-  expect(await bar()).not.toContain('status-machine');
   desk.state.snapshot!.machine = {
     text: 'agents frozen · sensor-a 66 °C, limit 60',
     warning: 'add sensor-a to machine.ignoredSensors',
   };
   const html = await bar();
   desk.stop();
-  expect(html).toContain('agents frozen · sensor-a 66 °C, limit 60');
-  expect(html).toContain('add sensor-a to machine.ignoredSensors');
+  expect(html).toContain('data-testid="status-line"');
+  expect(html).not.toContain('sensor-a');
 });
 
 test('Later hides the line until another agent stops', async () => {
