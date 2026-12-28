@@ -174,6 +174,10 @@ const ageSchema = z.strictObject({
 export const MACHINE_ELSEWHERE =
   'machine is a setting of this computer: set it in the global config';
 
+const harnessModel = z
+  .string()
+  .regex(new RegExp(`^(${HARNESS_IDS.join('|')})(/.+)?$`), 'harness or harness/model');
+
 export const configSchema = z.strictObject({
   run: z
     .object({
@@ -209,8 +213,14 @@ export const configSchema = z.strictObject({
     })
     .optional(),
   machine: machineSchema.optional(),
-  // A token limit that ends within this long is near.
-  tokens: z.strictObject({ nearHours: z.number().positive().optional() }).optional(),
+  tokens: z
+    .strictObject({
+      // A token limit that ends within this long is near.
+      nearHours: z.number().positive().optional(),
+      // What goes on in place of an agent whose model is out of tokens.
+      equivalents: z.record(harnessModel, harnessModel).optional(),
+    })
+    .optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),
@@ -305,8 +315,9 @@ export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
-    // A sensor's name may hold dots.
+    // A sensor's name may hold dots, as a model's may.
     key === 'machine.sensors' ||
+    key === 'tokens.equivalents' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 &&
       path[0] === 'run' &&

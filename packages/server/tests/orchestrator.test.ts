@@ -51,10 +51,20 @@ interface Row {
   stop_cause: string | null;
 }
 
-async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points = 0 } = {}) {
+async function boot({
+  talk = true,
+  fork = true,
+  closeTimeoutMs = 1_000,
+  points = 0,
+  equivalents = {} as Record<string, string>,
+} = {}) {
   // With points, the plain rule decides who starts, on a quiet made-up computer.
   const host = await bootHost(
-    { waves: { launch: 'auto' }, ...(points ? { machine: { points } } : {}) },
+    {
+      waves: { launch: 'auto' },
+      tokens: { equivalents },
+      ...(points ? { machine: { points } } : {}),
+    },
     {
       wakeDelayMs: 250,
       closeTimeoutMs,
@@ -63,6 +73,9 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
   );
   cleanups.push(() => host.stop());
   host.harness.capabilities.fork = fork;
+  if (equivalents['claude-code/none']) {
+    host.harness.models = () => Promise.resolve([{ id: 'haiku', resolved: 'claude-haiku-4-5' }]);
+  }
   let client: Awaited<ReturnType<typeof connectOrSpawn>>;
   const connect = async () => {
     client = await connectOrSpawn({
@@ -175,6 +188,7 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
     host,
     id,
     db,
+    rows,
     leads,
     lead,
     agent,
@@ -1536,7 +1550,10 @@ test.each([
   if (byHand) {
     await s.client().request('agent.resume', { session: s.id, agents: [name] });
   } else {
-    expect((await ask(s))!.options.map((one) => one.id)).toEqual(['limit:nothing']);
+    expect((await ask(s))!.options.map((one) => one.id)).toEqual([
+      'limit:nothing',
+      'limit:substitute',
+    ]);
     await s.say('hello');
     await expect.poll(async () => (await ask(s))?.options[0]?.id, soon).toBe('limit:wait');
     await quiet();
@@ -1546,6 +1563,28 @@ test.each([
   await expect.poll(got, { timeout: 15_000 }).toBe(1);
   await quiet();
   expect(got()).toBe(1);
+});
+
+test('substitute puts a new orchestrator in place of a cut one', async () => {
+  const s = await boot({ equivalents: { 'claude-code/none': 'claude-code/haiku' } });
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  const { name } = await cutLead(s, { until, models: ['none'] });
+  const { id } = s.lead();
+
+  await s.reply((await ask(s))!.id, 'limit:substitute');
+
+  const open = () => s.rows("role = 'orchestrator' AND status != 'closed'");
+  await expect.poll(() => open()[0]!.name, soon).not.toBe(name);
+  const next = () => s.runnersOf(open()[0]!.name).filter((runner) => runner.opts.model === 'haiku');
+  const read = () =>
+    next()
+      .flatMap((runner) => runner.sent)
+      .filter((input) => input.text.includes('keep the ttl short')).length;
+  await expect.poll(read, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(read()).toBe(1);
+  expect(open().map((one) => one.id)).toEqual([id]);
+  expect(next()[0]!.sent[0]!.text).toContain('You take over');
 });
 
 test('a close keeps what a held orchestrator has not read, sent once it goes on', async () => {

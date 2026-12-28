@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -11,8 +12,14 @@ import {
   openCarnetStore,
   prepareServerNew,
 } from '@rucher/core';
+import type { RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { rucherPaths } from '@rucher/system';
+import {
+  createMachineMonitor,
+  type MachineMonitor,
+  PROCESS_MARK,
+  rucherPaths,
+} from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 
@@ -68,12 +75,34 @@ function clock() {
   };
 }
 
-async function serve(time = clock(), { root, env } = home(), sessions = ['cart', 'billing']) {
+type FakeHarness = ReturnType<typeof fakeHarness>;
+
+// What each name stands for, the default being an Opus.
+function listModels(harness: FakeHarness): void {
+  harness.models = () =>
+    Promise.resolve([
+      { id: 'default', default: true, resolved: 'claude-opus-4-1' },
+      { id: 'sonnet', resolved: 'claude-sonnet-4-5' },
+      { id: 'haiku', resolved: 'claude-haiku-4-5' },
+      { id: 'fast' },
+    ]);
+}
+
+async function serve(
+  time = clock(),
+  { root, env } = home(),
+  sessions = ['cart', 'billing'],
+  others: FakeHarness[] = [],
+  machine?: MachineMonitor,
+) {
   const harness = fakeHarness();
+  listModels(harness);
   const server = await startServer({
     env,
     version: '0.0.0-test',
     harness: () => harness,
+    otherHarnesses: () => others,
+    ...(machine ? { machine } : {}),
     history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
@@ -232,6 +261,7 @@ test('agents of two sessions hit it: one question, one notice, nothing new start
   expect(question!.options.map((one) => [one.id, one.recommended])).toEqual([
     ['limit:wait', true],
     ['limit:nothing', false],
+    ['limit:substitute', false],
   ]);
   expect(s.told).toEqual(['Claude Code is out of tokens']);
 
@@ -575,9 +605,10 @@ test('a far or unknown limit recommends what it can offer', async () => {
   cache.outOfTokens({ until: s.time.in(30) });
   await expect.poll(async () => (await s.asked()).length).toBe(1);
   const [far] = await s.asked();
-  expect(far!.options.map((one) => [one.id, one.recommended])).toEqual([
-    ['limit:wait', true],
-    ['limit:nothing', false],
+  expect(far!.options.map((one) => [one.id, one.recommended, !!one.unavailable])).toEqual([
+    ['limit:wait', true, false],
+    ['limit:nothing', false, false],
+    ['limit:substitute', false, true],
   ]);
 });
 
@@ -679,7 +710,9 @@ test('still out at the time, with none: asked again', async () => {
   tried.outOfTokens();
   await expect.poll(async () => (await s.asked()).length).toBe(1);
   const [question] = await s.asked();
-  expect(question!.options.map((one) => one.id)).toEqual(['limit:nothing']);
+  expect(question!.options.filter((one) => !one.unavailable).map((one) => one.id)).toEqual([
+    'limit:nothing',
+  ]);
   expect(s.told).toHaveLength(2);
   await settle();
   expect(started(s)).toHaveLength(2);
@@ -1063,4 +1096,419 @@ test('a session the user closes after Wait and resume is not opened again', asyn
   s.time.later(2 * HOUR);
   await expectNotTriedAgain(s);
   await expect.poll(() => inCarnet(s.env, (carnet) => carnet.tokenLimits.list())).toEqual([]);
+});
+
+// A workspace whose repo takes worktrees, with these equivalents set.
+function equipped(equivalents: Record<string, string> = {}) {
+  const made = home();
+  const repo = join(made.root, 'repos', 'shop-api');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'cart.ts'), 'export const cart = [];\n');
+  git('add', '.');
+  git('commit', '-qm', 'cart');
+  const config = globalConfigPath(rucherPaths(made.env).config);
+  writeFileSync(config, JSON.stringify({ machine: { points: 8 }, tokens: { equivalents } }));
+  return made;
+}
+
+function secondHarness(): FakeHarness {
+  const harness = fakeHarness();
+  listModels(harness);
+  harness.id = 'grok-build';
+  return harness;
+}
+
+async function choose(s: Served, option: string) {
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  const [question] = await s.asked();
+  await s.client.request('pending.reply', {
+    session: s.ids[0]!,
+    item: question!.id,
+    option,
+  });
+}
+
+const offeredSubstitute = async (s: Served) => {
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  const [question] = await s.asked();
+  return {
+    text: question!.text,
+    substitute: question!.options.find((one) => one.id === 'limit:substitute'),
+    recommended: question!.options.find((one) => one.recommended)?.id,
+  };
+};
+
+const briefed = (runners: FakeHarness['runners'], id: number) =>
+  runners.filter((one) => one.opts.agent?.id === id).at(-1);
+
+test('substitute: the old agent closes first, its work and messages go on', async () => {
+  const s = await serve(clock(), equipped({ 'claude-code/opus': 'claude-code/sonnet' }));
+  await s.create('cache', s.ids[0]!, 'opus', 'implement');
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await s.say('cache', 'open');
+  const old = s.runners('cache')[0]!;
+  const { id, isolatedSpace } = s.agent('cache');
+  writeFileSync(join(isolatedSpace!, 'cart.ts'), 'export const cart = [1];\n');
+  writeFileSync(join(isolatedSpace!, 'total.ts'), 'export const total = 0;\n');
+  const transcript = join(
+    s.env.CLAUDE_CONFIG_DIR!,
+    'projects',
+    isolatedSpace!.replace(/[^a-zA-Z0-9]/g, '-'),
+    `${s.agent('cache').harnessRef}.jsonl`,
+  );
+  mkdirSync(dirname(transcript), { recursive: true });
+  writeFileSync(transcript, '');
+  inCarnet(s.env, (carnet) =>
+    carnet.questions.add(s.ids[0]!, 'cache', [{ text: 'Which store?', recommendation: 'redis' }]),
+  );
+  old.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+
+  const question = await offeredSubstitute(s);
+  expect(question.substitute).toMatchObject({ label: 'Substitute with sonnet' });
+  expect(question.recommended).toBe('limit:substitute');
+  await s.say('cache', 'also sum it');
+
+  // Whether every earlier runner of the agent was closed as the next one started.
+  const inOrder: boolean[] = [];
+  const start = s.harness.start.bind(s.harness);
+  s.harness.start = (opts) => {
+    if (opts.agent?.id === id) inOrder.push(s.runners('cache-2').every((one) => one.closed));
+    return start(opts);
+  };
+  await choose(s, 'limit:substitute');
+
+  await until(
+    () =>
+      briefed(s.harness.runners, id)!.sent.some((input: RunnerInput) =>
+        input.text.includes('also sum it'),
+      ),
+    'the message read',
+  );
+  expect(inOrder).toEqual([true]);
+  expect(old.closed).toBe(true);
+  const next = briefed(s.harness.runners, id)!;
+  expect(next.opts.model).toBe('sonnet');
+  expect(next.opts.cwd).toBe(isolatedSpace);
+  const brief = next.sent[0]!.text;
+  expect(brief).toContain('Look.');
+  expect(brief).toContain('You take over');
+  expect(brief).toContain('+export const cart = [1];');
+  expect(brief).toContain('total.ts');
+  expect(brief).toContain(transcript);
+  expect(readFileSync(join(isolatedSpace!, 'total.ts'), 'utf8')).toContain('total');
+  expect(s.agent('cache-2')).toMatchObject({ id, model: 'sonnet', isolatedSpace });
+  expect(s.agent('cache')).toMatchObject({ status: 'closed', isolatedSpace: null });
+  expect(await s.asked()).toEqual([]);
+  expect(brief).toContain('Which store?');
+  expect(inCarnet(s.env, (carnet) => carnet.questions.list(s.ids[0]!, 'cache-2'))).toHaveLength(1);
+
+  // It hits a limit too: asked about its own, with nothing set to take its place.
+  await s.say('cache-2', 'open');
+  next.outOfTokens({ until: s.time.in(30), models: ['sonnet'] });
+  await until(() => paused(s.agent('cache-2').note) === true, 'cache-2 paused');
+  const again = await offeredSubstitute(s);
+  expect(again.substitute).toMatchObject({
+    unavailable: true,
+    label: 'Substitute: no equivalent of claude-code/sonnet is set in tokens.equivalents',
+  });
+  expect(again.recommended).toBe('limit:wait');
+});
+
+test.each<[string, Record<string, string>, string]>([
+  ['no equivalent', {}, 'no equivalent of claude-code/opus is set in tokens.equivalents'],
+  [
+    'a harness the server cannot run',
+    { 'claude-code/opus': 'grok-build/fast' },
+    'this server cannot run grok-build',
+  ],
+  [
+    'an equivalent the limit covers',
+    { 'claude-code': 'claude-code/opus' },
+    'opus is out of tokens too',
+  ],
+  [
+    'an equivalent with no model, the default being limited',
+    { 'claude-code/opus': 'claude-code' },
+    'the default model of Claude Code is out of tokens too',
+  ],
+  [
+    'an alias of the limited default',
+    { 'claude-code/opus': 'claude-code/default' },
+    'default is out of tokens too',
+  ],
+  [
+    'an equivalent whose model cannot be told',
+    { 'claude-code/opus': 'claude-code/opusplan' },
+    'opusplan may be the limited model',
+  ],
+])('substitute is greyed out with %s', async (_, equivalents, reason) => {
+  const s = await serve(clock(), equipped(equivalents));
+  const cache = await s.launch('cache', s.ids[0]!, 'opus');
+  cache.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+
+  const question = await offeredSubstitute(s);
+  expect(question.substitute).toMatchObject({
+    unavailable: true,
+    label: `Substitute: ${reason}`,
+  });
+  expect(question.recommended).toBe('limit:wait');
+  await expect(choose(s, 'limit:substitute')).rejects.toThrow();
+});
+
+test('substitute on another harness, which a server without it leaves held', async () => {
+  const made = equipped({
+    'claude-code': 'grok-build/fast',
+    'grok-build/fast': 'claude-code/haiku',
+  });
+  const other = secondHarness();
+  const time = clock();
+  const s = await serve(time, made, ['cart', 'billing'], [other]);
+  const cache = await s.launch('cache');
+  const { id } = s.agent('cache');
+  // The whole account: nothing of the first harness can stand in.
+  cache.outOfTokens({ until: s.time.in(30) });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await choose(s, 'limit:substitute');
+
+  await until(() => (briefed(other.runners, id)?.sent.length ?? 0) > 0, 'briefed on the other');
+  const next = briefed(other.runners, id)!;
+  expect(next.opts.model).toBe('fast');
+  expect(s.agent('cache-2')).toMatchObject({ harness: 'grok-build', harnessRef: next.id });
+
+  await s.say('cache-2', 'open');
+  next.outOfTokens({ until: s.time.in(30) });
+  await until(() => paused(s.agent('cache-2').note) === true, 'cache-2 paused');
+  const question = await offeredSubstitute(s);
+  expect(question.substitute).toMatchObject({
+    unavailable: true,
+    label: 'Substitute: haiku is out of tokens too',
+  });
+  await choose(s, 'limit:wait');
+
+  await s.stop();
+  time.later(31 * 3_600_000);
+  const after = await serve(time, made, ['cart', 'billing']);
+  for (const session of after.ids) {
+    await after.client.request('session.resume', { session });
+  }
+  await settle();
+  expect(started(after)).toEqual([]);
+  expect(paused(after.agent('cache-2').note)).toBe(true);
+  expect(inCarnet(made.env, (carnet) => carnet.tokenLimits.holds())).toContainEqual(
+    expect.objectContaining({ subject: `agent:${id}`, choice: 'wait' }),
+  );
+});
+
+test('a substitution chosen before a restart is made after it', async () => {
+  const made = equipped({ 'claude-code/opus': 'claude-code/sonnet' });
+  const s = await serve(clock(), made);
+  const cache = await s.launch('cache', s.ids[0]!, 'opus');
+  const { id } = s.agent('cache');
+  cache.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await s.stop();
+  inCarnet(made.env, (carnet) => {
+    const [limit] = carnet.tokenLimits.list();
+    carnet.tokenLimits.choose(limit!.id, 'substitute');
+  });
+
+  const after = await restart(s);
+
+  await until(() => (briefed(after.harness.runners, id)?.sent.length ?? 0) > 0, 'briefed');
+  expect(briefed(after.harness.runners, id)!.opts.model).toBe('sonnet');
+  expect(after.agent('cache-2').id).toBe(id);
+});
+
+test('under substitute the session waits for its tokens, and is never replaced', async () => {
+  const s = await serve(clock(), equipped({ 'claude-code/opus': 'claude-code/sonnet' }));
+  const cache = await s.launch('cache', s.ids[0]!, 'opus');
+  await s.client.request('session.resume', { session: s.ids[0]! });
+  await toMain(s, 'open');
+  const session = main(s);
+  await until(() => session.sent.length > 0, 'main read');
+  const back = s.time.in(1);
+  session.outOfTokens({ until: back, models: ['opus'] });
+  cache.outOfTokens({ until: back, models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+
+  await choose(s, 'limit:substitute');
+
+  await until(() => s.harness.runners.some((one) => one.opts.model === 'sonnet'), 'replaced');
+  await settle();
+  const mains = () => s.harness.runners.filter((one) => !one.opts.agent);
+  const told = () =>
+    mains()
+      .flatMap((one) => one.sent)
+      .filter((input: RunnerInput) => input.text.includes('The tokens are back')).length;
+  expect(told()).toBe(0);
+  s.time.later(2 * HOUR);
+  await until(() => told() === 1, 'the session goes on');
+});
+
+test('a substitute that cannot start keeps the worktree and brief, and can be resumed', async () => {
+  const s = await serve(clock(), equipped({ 'claude-code/opus': 'claude-code/sonnet' }));
+  await s.create('cache', s.ids[0]!, 'opus', 'implement');
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await s.say('cache', 'open');
+  const { id, isolatedSpace } = s.agent('cache');
+  writeFileSync(join(isolatedSpace!, 'total.ts'), 'export const total = 0;\n');
+  s.runners('cache')[0]!.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  s.harness.startError = new Error('no process');
+
+  await choose(s, 'limit:substitute');
+  await expect.poll(() => s.agent('cache-2').stopped?.kind).toBe('down');
+
+  expect(readFileSync(join(isolatedSpace!, 'total.ts'), 'utf8')).toContain('total');
+  s.harness.startError = undefined;
+  await s.client.request('agent.resume', { session: s.ids[0]!, agents: ['cache-2'] });
+  await until(() => (briefed(s.harness.runners, id)?.opts.model ?? '') === 'sonnet', 'started');
+  await until(() => briefed(s.harness.runners, id)!.sent.length > 0, 'briefed');
+  expect(briefed(s.harness.runners, id)!.sent[0]!.text).toContain('You take over');
+});
+
+const HANDED_IN = 'it was handed in, do not redo it';
+
+// Hands in on opus, its process gone.
+async function handedInOnOpus(s: Served) {
+  await s.create('cache', s.ids[0]!, 'opus');
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await s.say('cache', s.done('cache'));
+  await until(() => s.runners('cache')[0]!.closed, 'cache handed in');
+  return s.agent('cache').id;
+}
+
+async function hitOnOpus(s: Served) {
+  const other = await s.launch('other', s.ids[0]!, 'opus');
+  other.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('other').note) === true, 'other paused');
+}
+
+test('a substitute for one that handed in does only what was asked since', async () => {
+  const s = await serve(clock(), equipped({ 'claude-code/opus': 'claude-code/sonnet' }));
+  const id = await handedInOnOpus(s);
+  await hitOnOpus(s);
+  await s.say('cache', 'also cover eviction');
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+
+  await choose(s, 'limit:substitute');
+
+  await until(
+    () =>
+      briefed(s.harness.runners, id)!.sent.some((input: RunnerInput) =>
+        input.text.includes('also cover eviction'),
+      ),
+    'the message read',
+  );
+  const next = briefed(s.harness.runners, id)!;
+  expect(next.opts.model).toBe('sonnet');
+  expect(next.sent[0]!.text).toContain(HANDED_IN);
+  expect(next.sent[0]!.text).toContain('Its report, as handed in:');
+});
+
+test('one that handed in and is asked nothing since is not replaced', async () => {
+  const made = equipped({ 'claude-code/opus': 'claude-code/sonnet' });
+  const s = await serve(clock(), made);
+  const id = await handedInOnOpus(s);
+  await hitOnOpus(s);
+  await s.say('cache', 'never mind');
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await s.stop();
+  // Held still, with nothing left for it to do.
+  inCarnet(made.env, (carnet) => {
+    for (const { id: agent, entry } of carnet.agents.roomEntries()) {
+      const emptied = { ...entry, messages: [], shown: [] };
+      if (agent === id) carnet.agents.keepRoomEntry(id, emptied);
+    }
+    for (const message of carnet.agents.keptMessages()) {
+      if (message.agentId === id) carnet.agents.dropMessage(id, message.id);
+    }
+  });
+
+  const after = await restart(s);
+
+  const question = await offeredSubstitute(after);
+  expect(question.text).toContain('Substitute replaces other with sonnet, in the same worktree.');
+  expect(question.text).toContain(
+    'Left to wait for the expected time, then go on by themselves: cache.',
+  );
+  await choose(after, 'limit:substitute');
+  await until(() => after.harness.runners.some((one) => one.opts.model === 'sonnet'), 'replaced');
+  await settle();
+  expect(after.agent('cache')).toMatchObject({ id, model: 'opus', status: 'review' });
+  expect(briefed(after.harness.runners, id)).toBeUndefined();
+});
+
+test('nothing the old agent left running outlives the start of its substitute', async () => {
+  const monitor = createMachineMonitor();
+  const made = equipped({ 'claude-code/opus': 'claude-code/sonnet' });
+  const s = await serve(clock(), made, ['cart', 'billing'], [], monitor);
+  const cache = await s.launch('cache', s.ids[0]!, 'opus');
+  const { id } = s.agent('cache');
+  cache.outOfTokens({ until: s.time.in(30), models: ['opus'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await until(() => cache.closed, 'cache stopped');
+  await settle();
+  // Left running after its pause.
+  const mark = randomUUID();
+  const left = spawn('sleep', ['60'], {
+    env: { ...process.env, [PROCESS_MARK]: mark },
+    stdio: 'ignore',
+  });
+  cleanups.push(() => void left.kill('SIGKILL'));
+  monitor.track({ session: s.ids[0]!, agent: id }, mark, left.pid!);
+  const ended: boolean[] = [];
+  const start = s.harness.start.bind(s.harness);
+  s.harness.start = (opts) => {
+    if (opts.agent?.id === id) ended.push(left.signalCode !== null);
+    return start(opts);
+  };
+
+  await choose(s, 'limit:substitute');
+
+  await until(() => ended.length > 0, 'replaced');
+  expect(ended).toEqual([true]);
+});
+
+test('a substitute refused by the limit it was made for is not started again', async () => {
+  const made = equipped({ 'claude-code/sonnet': 'claude-code' });
+  const s = await serve(clock(), made);
+  const cache = await s.launch('cache', s.ids[0]!, 'sonnet');
+  const { id } = s.agent('cache');
+  const back = s.time.in(30);
+  cache.outOfTokens({ until: back, models: ['sonnet'] });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await choose(s, 'limit:substitute');
+  await until(() => (briefed(s.harness.runners, id)?.sent.length ?? 0) > 0, 'briefed');
+  await until(() => briefed(s.harness.runners, id) !== cache, 'replaced');
+  await s.say('cache-2', 'open');
+  const refused = briefed(s.harness.runners, id)!;
+  const runners = () => s.harness.runners.filter((one) => one.opts.agent?.id === id).length;
+
+  refused.outOfTokens({ until: back, models: ['sonnet'] });
+
+  await until(() => paused(s.agent('cache-2').note) === true, 'cache-2 paused');
+  const count = runners();
+  await settle();
+  expect(runners()).toBe(count);
+  expect(await s.asked()).toEqual([]);
+
+  await s.client.request('agent.resume', { session: s.ids[0]!, agents: ['cache-2'] });
+  await until(() => runners() === count + 1, 'resumed by hand');
+  const resumed = briefed(s.harness.runners, id)!;
+  await until(() => resumed.sent.length > 0, 'told');
+  await s.say('cache-2', 'open');
+  resumed.outOfTokens({ until: back, models: ['sonnet'] });
+  await until(() => paused(s.agent('cache-2').note) === true, 'paused again');
+  await settle();
+  expect(runners()).toBe(count + 1);
+
+  const after = await restart(s);
+  await settle();
+  expect(briefed(after.harness.runners, id)).toBeUndefined();
+  expect(after.agent('cache-2')).toMatchObject({ id, model: null });
 });

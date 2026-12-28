@@ -32,6 +32,9 @@ import {
   presetOf,
   launchBriefOf,
   successorName,
+  replaceAgent,
+  takeoverOf,
+  type ReplaceAgentInput,
   type PromoteAgentInput,
   reorderQueue,
   setAgentLater,
@@ -1395,6 +1398,9 @@ export class Carnet {
     preset: (id: number) => PresetSnapshotSchema.safeParse(presetOf(this.ctx, id)).data,
     launchBrief: (id: number) => launchBriefOf(this.ctx, id),
     taskBrief: (agent: Agent) => taskBriefOf(this.ctx, agent),
+    replace: (session: string, name: string, input: ReplaceAgentInput) =>
+      this.write(() => replaceAgent(this.ctx, session, name, input)),
+    takeover: (id: number) => takeoverOf(this.ctx, id),
     successorName: (session: string, name: string) =>
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>

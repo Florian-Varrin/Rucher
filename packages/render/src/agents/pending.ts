@@ -185,7 +185,25 @@ export const stoppedJobText = (left: number) =>
 export const LIMIT_LABELS = {
   nothing: 'Do nothing',
   wait: 'Wait and resume',
+  substitute: 'Substitute',
 };
+
+export const substituteLabel = (models: readonly string[]) =>
+  `${LIMIT_LABELS.substitute} with ${models.join(', ')}`;
+export const noSubstituteLabel = (reason: string) => `${LIMIT_LABELS.substitute}: ${reason}`;
+/** What choosing Substitute does: who is replaced by which model, and who waits. */
+export function substituteText(
+  replaced: ReadonlyMap<string, readonly string[]>,
+  waiting: readonly string[],
+  timed: boolean,
+): string {
+  const who = [...replaced].map(([model, names]) =>
+    names.length > 0 ? `${names.join(', ')} with ${model}` : `each paused agent with ${model}`,
+  );
+  const until = timed ? 'for the expected time, then go on by themselves' : 'until you act';
+  const others = waiting.length > 0 ? ` Left to wait ${until}: ${waiting.join(', ')}.` : '';
+  return ` Substitute replaces ${who.join('; ')}, in the same worktree.${others}`;
+}
 
 export const LIMIT_GO_ON =
   'The account was out of tokens and your last turn was cut. The tokens are back: go on.';

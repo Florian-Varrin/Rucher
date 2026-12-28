@@ -234,6 +234,24 @@ export class Outbox {
     }
   }
 
+  /** Another agent goes on in the same conversation: what was not read is shown under its name. */
+  rename(conversation: Conversation, agent: string): void {
+    for (const item of this.of(conversation).filter((one) => !one.shown)) {
+      this.take(item, item.messageId);
+      if (!item.silent) {
+        this.emit('chat.withdrawn', {
+          ...source(item),
+          messageId: item.messageId,
+          text: item.text,
+          reason: 'withdrawn',
+        });
+      }
+      const { shown: _shown, away, ...message } = item;
+      this.add({ ...message, agent }, true);
+      if (away) this.setAway({ session: message.session, agent });
+    }
+  }
+
   /** Its runner stopped: nothing it held will be read, but what `kept` is sent again. */
   stopped(conversation: Conversation, kept?: ReadonlySet<string>): void {
     const items = new Set(this.here(conversation).filter((item) => !kept?.has(item.messageId)));

@@ -5,8 +5,10 @@ import {
   coversModel,
   harnessName,
   holdGone,
+  holdHarness,
   limitCause,
   limitTitle,
+  runsHarness,
   stillHeld,
   type TokenHold,
   type TokenLimit,
@@ -23,6 +25,8 @@ export interface TokenLimitsOptions {
   // Told once per limit.
   notify: (session: string, title: string, body: string) => void;
   changed: () => void;
+  // Read before the user is asked, and after a restart.
+  readModels: () => void;
   log: (line: string) => void;
 }
 
@@ -36,11 +40,15 @@ export interface LimitHands {
   // Whether one started still waits for its turn to start.
   queued: (subject: string) => boolean;
   running: (subject: string) => boolean;
+  // `no`: nothing is set to take its place, or it already did.
+  substitute: (subject: string, limit: TokenLimit) => 'replacing' | 'no';
+  // Whether it is to be replaced, or is being.
+  replaceable: (subject: string, limit: TokenLimit) => boolean;
   // A limit is over: what waited only for it may go.
   over: (sessions: readonly string[]) => void;
 }
 
-/** The limits of the server's harness, kept in Carnet: they are the account's, not a session's. */
+/** The limits of the harnesses the server runs, kept in Carnet: they are the account's, not a session's. */
 export class TokenLimits {
   // What each limit waited for has started, to see whether it is over.
   private readonly tried = new Map<number, { subject: string; at: number }>();
@@ -50,19 +58,25 @@ export class TokenLimits {
   constructor(
     private readonly options: TokenLimitsOptions,
     private readonly hands: LimitHands,
-  ) {}
+  ) {
+    if (this.mine().length > 0) options.readModels();
+  }
 
   private get carnet(): Carnet {
     return this.options.store.workspace(null);
   }
 
   private mine(): TokenLimit[] {
-    return this.carnet.tokenLimits.list().filter((one) => one.harness === this.options.harness);
+    return this.carnet.tokenLimits.list().filter((one) => runsHarness(one.harness));
   }
 
-  blocking(model: string | null | undefined, besides?: number): TokenLimit | undefined {
+  blocking(
+    model: string | null | undefined,
+    besides?: number,
+    harness: string = this.options.harness,
+  ): TokenLimit | undefined {
     const limits = this.mine().filter((limit) => limit.id !== besides);
-    return blockingLimit(limits, this.options.harness, model, this.carnet.now());
+    return blockingLimit(limits, harness, model, this.carnet.now());
   }
 
   covers(limit: TokenLimit, model: string | null | undefined): boolean {
@@ -78,12 +92,14 @@ export class TokenLimits {
     session: string,
     event: Extract<RunnerEvent, { type: 'out-of-tokens' }>,
     cut = false,
+    harness: string = this.options.harness,
   ): TokenLimit {
     const { carnet } = this;
-    const { harness } = this.options;
     const models = event.models ?? [];
     const key = [...models].toSorted().join();
-    const known = this.mine().find((limit) => limit.models.join() === key);
+    const known = this.mine().find(
+      (limit) => limit.harness === harness && limit.models.join() === key,
+    );
     const ahead = (time: string | null | undefined) =>
       time && Date.parse(time) > Date.parse(this.now()) ? time : null;
     const passed = !!known?.until && !ahead(known.until);
@@ -92,11 +108,12 @@ export class TokenLimits {
     let anew = another;
     let until = event.until ?? null;
     let kept: Parameters<Carnet['tokenLimits']['put']>[1];
-    if (!another && known.choice === 'wait') {
+    const waiting = known?.choice === 'wait' || (known?.choice === 'substitute' && !!known.until);
+    if (!another && waiting) {
       until = ahead(event.until) ?? ahead(known.until);
       // With no time left to wait for, the choice is the user's again.
       anew = until === null;
-      kept = { ...known, since: this.now(), choice: anew ? null : 'wait' };
+      kept = { ...known, since: this.now(), choice: anew ? null : known.choice };
     } else if (!another) {
       until ??= passed ? null : known.until;
       kept = { ...known, since: passed ? this.now() : known.since };
@@ -104,6 +121,7 @@ export class TokenLimits {
     const limit = carnet.tokenLimits.put({ harness, models, until }, kept);
     this.tried.delete(limit.id);
     carnet.tokenLimits.addSession(limit.id, session);
+    this.options.readModels();
     if (cut) {
       // It ran since what held it before, a Do nothing included.
       this.release(`session:${session}`);
@@ -144,6 +162,10 @@ export class TokenLimits {
     }
   }
 
+  isHeld(subject: string): boolean {
+    return !!this.holdOf(subject);
+  }
+
   isClosed(subject: string): boolean {
     return this.holdOf(subject)?.closed === true;
   }
@@ -176,7 +198,9 @@ export class TokenLimits {
 
   /** Whether the user waits for something still held. */
   get awaited(): boolean {
-    return this.waited().some((hold) => !this.failed.has(hold.subject));
+    return [...this.waited(), ...this.chosen('substitute')].some(
+      (hold) => !this.failed.has(hold.subject),
+    );
   }
 
   /**
@@ -201,11 +225,15 @@ export class TokenLimits {
         }
       });
     }
-    const standing = new Set(
+    const standing = new Map(
       this.mine()
         .filter((limit) => !limit.lifted)
-        .map(({ id }) => id),
+        .map((limit) => [limit.id, limit]),
     );
+    for (const hold of this.chosen('substitute')) {
+      const limit = standing.get(hold.limit);
+      if (limit) this.guarded(hold.subject, () => this.hands.substitute(hold.subject, limit));
+    }
     for (const hold of this.waited()) {
       if (!standing.has(hold.limit)) this.start(hold.subject, false);
     }
@@ -223,13 +251,27 @@ export class TokenLimits {
     }
   }
 
-  // Sessions go before agents.
+  // Those of this server's harnesses: another's stay held.
+  private chosen(choice: string): TokenHold[] {
+    const { carnet } = this;
+    return carnet.tokenLimits
+      .holds()
+      .filter(
+        (hold) => hold.choice === choice && !hold.closed && runsHarness(holdHarness(carnet, hold)),
+      );
+  }
+
+  // Sessions go before agents. Under Substitute, what nothing can replace waits too.
   private waited(): TokenHold[] {
     const isSession = ({ subject }: TokenHold) => Number(subject.startsWith('session:'));
-    return this.carnet.tokenLimits
-      .holds()
-      .filter((hold) => hold.choice === 'wait' && !hold.closed)
-      .toSorted((one, other) => isSession(other) - isSession(one));
+    const limits = this.mine();
+    const left = this.chosen('substitute').filter((hold) => {
+      const limit = limits.find((one) => one.id === hold.limit);
+      return !limit || limit.lifted || !this.hands.replaceable(hold.subject, limit);
+    });
+    return [...this.chosen('wait'), ...left].toSorted(
+      (one, other) => isSession(other) - isSession(one),
+    );
   }
 
   private start(subject: string, trial: boolean): Started {
@@ -250,7 +292,9 @@ export class TokenLimits {
 
   private tryOne(limit: TokenLimit): void {
     const now = Date.parse(this.now());
-    if (limit.choice !== 'wait' || limit.lifted) return;
+    if ((limit.choice !== 'wait' && limit.choice !== 'substitute') || limit.lifted) return;
+    // With no time, Substitute waits for nothing.
+    if (limit.until === null && limit.choice === 'substitute') return;
     if (limit.until !== null && Date.parse(limit.until) > now) return;
     const trial = this.tried.get(limit.id);
     if (trial) {
@@ -270,6 +314,10 @@ export class TokenLimits {
     this.options.changed();
   }
 
+  private unanswered(limit: TokenLimit): boolean {
+    return limit.choice === null && this.held(limit);
+  }
+
   /** The instant, to compare with the start of a limit. */
   now(): string {
     return this.carnet.now().toISOString();
@@ -279,14 +327,19 @@ export class TokenLimits {
    * The model did something after reading a message at `read`: the tokens it needed are back. An
    * unanswered limit stays while something is held for it.
    */
-  answered(model: string | null | undefined, read: string | undefined, by: string): void {
+  answered(
+    model: string | null | undefined,
+    read: string | undefined,
+    by: string,
+    harness: string = this.options.harness,
+  ): void {
     if (read === undefined) return;
     this.release(by);
     const { carnet } = this;
     for (const limit of this.mine()) {
-      if (limit.lifted || limit.since >= read) continue;
+      if (limit.harness !== harness || limit.lifted || limit.since >= read) continue;
       if (!coversModel(limit, model) && this.tried.get(limit.id)?.subject !== by) continue;
-      if (limit.choice === 'wait' || (limit.choice === null && this.held(limit))) {
+      if (limit.choice === 'wait' || limit.choice === 'substitute' || this.unanswered(limit)) {
         carnet.tokenLimits.lift(limit.id);
       } else carnet.tokenLimits.drop(limit.id);
       this.tried.delete(limit.id);

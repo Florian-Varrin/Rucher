@@ -4,6 +4,7 @@ import {
   DISCUSS,
   type Discussion,
   type SessionView,
+  type TokenLimit,
 } from '@rucher/carnet';
 import {
   LATER,
@@ -78,6 +79,9 @@ import {
   LEAD_LABELS,
   leadItemText,
   LIMIT_LABELS,
+  noSubstituteLabel,
+  substituteLabel,
+  substituteText,
   limitText,
   limitTitle,
 } from '@rucher/render';
@@ -105,6 +109,9 @@ import {
   harnessName,
   heldForTokens,
   stillHeld,
+  substituteFor,
+  askedSince,
+  runName,
   LIMIT_RECOMMENDED,
   limitCause,
   limitType,
@@ -971,7 +978,70 @@ function leadEntries(scope: Scope): Entry[] {
 export const LIMIT_OPTION = {
   nothing: 'limit:nothing',
   wait: 'limit:wait',
+  substitute: 'limit:substitute',
 } as const;
+
+function limitSubstitute(
+  carnet: Carnet,
+  limit: TokenLimit,
+): { option: PendingOption; text: string } {
+  const subjects = carnet.tokenLimits
+    .holds()
+    .filter((hold) => hold.limit === limit.id && stillHeld(carnet, hold))
+    .map(({ subject }) => subject.split(':') as [string, string]);
+  const replaced = new Map<string, string[]>();
+  const waiting: string[] = [];
+  const reasons: string[] = [];
+  const agents = subjects.flatMap(([kind, id]) =>
+    kind === 'agent' ? [carnet.agents.byId(Number(id))!] : [],
+  );
+  for (const agent of agents) {
+    const found = askedSince(carnet, agent) ? substituteFor(carnet, limit, agent) : undefined;
+    if (found && 'run' in found) {
+      const name = runName(found.run);
+      replaced.set(name, [...(replaced.get(name) ?? []), agent.name]);
+    } else {
+      waiting.push(agent.name);
+      reasons.push(found?.reason ?? 'nothing was asked of a paused agent since it handed in');
+    }
+  }
+  // Before any agent is held, the model the limit names stands for them.
+  if (agents.length === 0) {
+    const found = substituteFor(carnet, limit, {
+      harness: limit.harness,
+      model: limit.models[0],
+    });
+    if ('run' in found) replaced.set(runName(found.run), []);
+    else reasons.push(found.reason);
+  }
+  const sessions = subjects.filter(([kind]) => kind === 'session').length;
+  if (sessions > 0) waiting.unshift(sessions > 1 ? `${sessions} sessions` : 'the session');
+  if (replaced.size === 0) {
+    const label = noSubstituteLabel(reasons[0]!);
+    return { option: option(LIMIT_OPTION.substitute, label, { unavailable: true }), text: '' };
+  }
+  return {
+    option: option(LIMIT_OPTION.substitute, substituteLabel([...replaced.keys()])),
+    text: substituteText(replaced, waiting, limit.until !== null),
+  };
+}
+
+// Greyed out, Substitute comes last.
+function limitOptions(
+  substitute: PendingOption | undefined,
+  offered: readonly ('wait' | 'nothing')[],
+  recommended: string,
+): PendingOption[] {
+  const others = offered.map((choice) =>
+    option(LIMIT_OPTION[choice], LIMIT_LABELS[choice], {
+      role: choice === 'nothing' ? 'close' : 'act',
+      recommended: recommended === choice,
+    }),
+  );
+  if (!substitute) return others;
+  const own = { ...substitute, recommended: recommended === 'substitute' };
+  return substitute.unavailable ? [...others, own] : [own, ...others];
+}
 
 // One question per limit, shown in each session it stopped something in.
 function limitEntries(scope: Scope): Entry[] {
@@ -996,11 +1066,13 @@ function limitEntries(scope: Scope): Entry[] {
     const type = limitType(limit.until, now, nearHours(carnet));
     const when = limit.lifted ? 'back' : type;
     // With no time, only tokens seen back can be waited for.
-    const offered: readonly (keyof typeof LIMIT_OPTION)[] =
+    const offered: readonly ('wait' | 'nothing')[] =
       limit.until !== null || limit.lifted ? ['wait', 'nothing'] : ['nothing'];
+    const substitute = limit.lifted ? undefined : limitSubstitute(carnet, limit);
     const preferred = limit.lifted ? 'wait' : LIMIT_RECOMMENDED[type];
     // Without a substitute to offer, waiting stands in for it.
-    const recommended = preferred === 'substitute' ? 'wait' : preferred;
+    const recommended =
+      preferred === 'substitute' && substitute?.option.unavailable ? 'wait' : preferred;
     return {
       later: false,
       item: {
@@ -1011,15 +1083,10 @@ function limitEntries(scope: Scope): Entry[] {
         agent: null,
         job: null,
         title: limitTitle(harnessName(limit.harness), limit.models),
-        text: limitText(when, limitCause(limit, now), paused),
+        text: limitText(when, limitCause(limit, now), paused) + (substitute?.text ?? ''),
         note: null,
         // Closing, so a session no server runs keeps it.
-        options: offered.map((choice) =>
-          option(LIMIT_OPTION[choice], LIMIT_LABELS[choice], {
-            role: choice === 'nothing' ? 'close' : 'act',
-            recommended: recommended === choice,
-          }),
-        ),
+        options: limitOptions(substitute?.option, offered, recommended),
         freeText: null,
         detail: null,
         at: limit.since,

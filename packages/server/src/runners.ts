@@ -63,6 +63,8 @@ import {
   terminalInterface,
   passUpUndecided,
   pendingItems,
+  setRunnableHarnesses,
+  type TokenLimit,
 } from '@rucher/core';
 import {
   type Effort,
@@ -186,6 +188,7 @@ export interface RunnersOptions {
   store: CarnetStore;
   env: NodeJS.ProcessEnv;
   harness: Harness;
+  others?: readonly Harness[] | undefined;
   tokens: Tokens;
   mcpUrl: () => string;
   emit: Emit;
@@ -340,6 +343,10 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
+    setRunnableHarnesses(
+      [options.harness, ...(options.others ?? [])].map(({ id }) => id),
+      (harness) => this.catalogues.get(harness) ?? [],
+    );
     this.limits = new TokenLimits(
       {
         store: options.store,
@@ -347,12 +354,15 @@ export class Runners {
         notify: (session, title, body) =>
           options.emit('attention', { session, reason: 'waiting', title, body }),
         changed: options.changed,
+        readModels: () => void this.readCatalogues(),
         log: options.log,
       },
       {
         start: (subject, trial) => this.startHeld(subject, trial),
         queued: (subject) => this.heldQueued(subject),
         running: (subject) => this.heldRunning(subject),
+        substitute: (subject, limit) => this.substituteHeld(subject, limit),
+        replaceable: (subject, limit) => this.replaceableHeld(subject, limit),
         over: (sessions) => this.limitOver(sessions),
       },
     );
@@ -395,7 +405,7 @@ export class Runners {
       agents: this.agents,
       wakes: this.wakes,
       isOpen: (session) => this.isOpen(session),
-      blocked: (model) => !!this.limits.blocking(model),
+      blocked: (model, harness) => !!this.limits.blocking(model, undefined, harness ?? undefined),
       changed: options.changed,
       log: options.log,
     });
@@ -548,6 +558,17 @@ export class Runners {
 
   private modelList: readonly ModelInfo[] = [];
 
+  // The models of each harness, so that what a name stands for is known.
+  private readonly catalogues = new Map<string, readonly ModelInfo[]>();
+
+  private async readCatalogues(): Promise<void> {
+    for (const harness of [this.options.harness, ...(this.options.others ?? [])]) {
+      const models = await harness.models().catch(() => undefined);
+      if (models) this.catalogues.set(harness.id, models);
+    }
+    this.options.changed();
+  }
+
   async readModels(): Promise<readonly ModelInfo[]> {
     this.modelList = await this.options.harness.models().catch(() => this.modelList);
     return this.modelList;
@@ -631,6 +652,17 @@ export class Runners {
     if (!session) return 'gone';
     if (this.limits.blocking(session.model, limit.id)) return 'later';
     return this.goOnSession(id, trial);
+  }
+
+  // A session's conversation cannot move: only an agent is replaced.
+  private substituteHeld(subject: string, limit: TokenLimit): 'replacing' | 'no' {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' ? this.agents.substitute(Number(id), limit) : 'no';
+  }
+
+  private replaceableHeld(subject: string, limit: TokenLimit): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' && this.agents.replaceable(Number(id), limit);
   }
 
   private limitHolding(subject: string): { id: number } {

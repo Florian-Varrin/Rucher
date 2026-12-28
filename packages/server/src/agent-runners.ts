@@ -29,6 +29,10 @@ import {
   type RoomEntry,
   type Session,
   sessionFiles,
+  substituteFor,
+  askedSince,
+  runName,
+  type ModelRun,
   waitingContext,
   type TranscriptUsage,
   untoldPromotion,
@@ -128,6 +132,7 @@ interface AgentLive extends CompactionState, ProgressState {
   id: number;
   name: string;
   runner: Runner;
+  harness: Harness;
   // The effort asked of it, at its start or since.
   effort?: Effort | undefined;
   effortChange?: Promise<void> | undefined;
@@ -292,6 +297,8 @@ interface Wake {
 export interface AgentRunnersOptions {
   store: CarnetStore;
   harness: Harness;
+  // Those an agent can also run on, its session keeping `harness`.
+  others?: readonly Harness[] | undefined;
   tokens: Tokens;
   mcpUrl: () => string;
   emit: Emit;
@@ -467,6 +474,20 @@ export class AgentRunners {
   // Given room, until their start reads it.
   private readonly admitted = new Set<number>();
 
+  // Being put in place of one a limit holds.
+  private readonly replacing = new Set<number>();
+  // Waited for like the others, until the next server tries again.
+  private readonly unreplaced = new Set<number>();
+
+  private harnessOf(id: string | null | undefined): Harness {
+    return this.options.others?.find((harness) => harness.id === id) ?? this.options.harness;
+  }
+
+  // The limit that keeps this one from starting now.
+  private limitOn({ model, harness }: Agent, besides?: number): TokenLimit | undefined {
+    return this.options.limits.blocking(model, besides, harness ?? this.options.harness.id);
+  }
+
   constructor(private readonly options: AgentRunnersOptions) {
     // An orchestrator takes no room: asking it must not change what there is to share.
     options.room.running = () =>
@@ -510,13 +531,12 @@ export class AgentRunners {
     return [...this.live.values()].map((live) => ({
       session: live.session,
       agent: live.name,
-      harness: this.options.harness.id,
+      harness: live.harness.id,
       activity: live.activity,
       permissions: this.options.permissions.of(live.session, live.name),
       ...(live.context ? { context: live.context } : {}),
-      compact:
-        this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
-      images: this.options.harness.capabilities.images,
+      compact: live.harness.capabilities.compact && typeof live.runner.compact === 'function',
+      images: live.harness.capabilities.images,
       ...(live.compacting ? { compacting: true } : {}),
     }));
   }
@@ -760,7 +780,7 @@ export class AgentRunners {
       // Its messages are shown as queued while a token limit keeps it from reading them.
       const held = leadState(agent) === 'held';
       if (leadStays(agent) && !held) return release();
-      if (held || (!byHand && this.options.limits.blocking(agent.model))) {
+      if (held || (!byHand && this.limitOn(agent))) {
         this.showAway(agent, rows);
         return release();
       }
@@ -1039,7 +1059,8 @@ export class AgentRunners {
 
   private ask(id: number, entry: Queued, { later = false } = {}): void {
     if (!entry.byHand) {
-      const limit = this.options.limits.blocking(this.modelOf(id));
+      const agent = this.agentOf(id);
+      const limit = agent && this.limitOn(agent);
       if (limit || entry.limit) return this.park(id, entry, limit);
     }
     this.options.room.request(
@@ -1056,8 +1077,12 @@ export class AgentRunners {
     );
   }
 
+  private agentOf(id: number): Agent | undefined {
+    return this.options.store.workspace(null).agents.byId(id);
+  }
+
   private modelOf(id: number): string | null | undefined {
-    return this.options.store.workspace(null).agents.byId(id)?.model;
+    return this.agentOf(id)?.model;
   }
 
   // Out of the queue for room, which it would block, until a person starts it.
@@ -1097,6 +1122,7 @@ export class AgentRunners {
     for (const live of this.live.values()) {
       // A refused one is paused whatever its recorded model says.
       if (live.closing) continue;
+      if (live.harness.id !== limit.harness) continue;
       if (!live.limited && !limits.covers(limit, this.modelOf(live.id))) continue;
       const atWork =
         live.limited ||
@@ -1120,7 +1146,10 @@ export class AgentRunners {
       } else void this.pause(live.id, cause, false, limit);
     }
     for (const [id, entry] of this.queued) {
-      if (entry.byHand || !limits.covers(limit, this.modelOf(id))) continue;
+      const agent = this.agentOf(id);
+      const harness = agent?.harness ?? this.options.harness.id;
+      if (entry.byHand || harness !== limit.harness) continue;
+      if (!limits.covers(limit, agent?.model)) continue;
       this.park(id, entry, limit);
     }
   }
@@ -1177,10 +1206,100 @@ export class AgentRunners {
       // Its pause may still be under way.
       return this.live.get(id)?.pausing ? 'later' : 'gone';
     }
-    if (this.options.limits.blocking(agent.model, limit)) return 'later';
+    if (this.limitOn(agent, limit)) return 'later';
     if (lead) return this.wakeHeld(id) ? 'started' : 'gone';
     this.letGoOn(id, entry!, trial);
     return 'started';
+  }
+
+  /** Whether a new agent is to take its place under this limit, or is doing so. */
+  replaceable(id: number, limit: TokenLimit): boolean {
+    if (this.replacing.has(id)) return true;
+    const agent = this.agentOf(id);
+    if (!agent || agent.status === 'closed' || this.unreplaced.has(id)) return false;
+    const { carnet } = this.locate(id);
+    // One put there for this limit goes on by itself until it has started once.
+    if (carnet.agents.takeover(id)?.limit === limit.id) return agent.harnessRef === null;
+    // Handed in and asked nothing since, it only waits.
+    return askedSince(carnet, agent) && 'run' in substituteFor(carnet, limit, agent);
+  }
+
+  /** Puts a new agent in its place, then lets that one go on. */
+  substitute(id: number, limit: TokenLimit): 'replacing' | 'no' {
+    if (this.replacing.has(id)) return 'replacing';
+    if (!this.replaceable(id, limit)) return 'no';
+    const { carnet, agent } = this.locate(id);
+    // Already in its place, started as soon as nothing else holds it.
+    if (carnet.agents.takeover(id)?.limit === limit.id) {
+      if (this.goOnHeld(id, limit.id, false) === 'gone') this.options.limits.release(`agent:${id}`);
+      return 'replacing';
+    }
+    // Its pause may still be under way.
+    const lead = agent.role === 'orchestrator';
+    const paused = lead ? leadState(agent) === 'held' : !!this.queued.get(id)?.limit;
+    if (!paused || this.live.get(id)?.pausing) return 'replacing';
+    const found = substituteFor(carnet, limit, agent);
+    if (!('run' in found)) return 'no';
+    this.replacing.add(id);
+    void this.replace(id, limit, found.run)
+      .catch((error: unknown) => {
+        this.unreplaced.add(id);
+        this.options.log(`agent ${agent.name} not replaced: ${(error as Error).message}`);
+      })
+      .finally(() => this.replacing.delete(id));
+    return 'replacing';
+  }
+
+  // Two never write in one place: the old one and all it started end before the new one is made.
+  private async replace(id: number, limit: TokenLimit, run: ModelRun): Promise<void> {
+    await this.stop(id);
+    await endProcesses(await this.processesOf(id));
+    // Tried again at the next tick while anything of it runs.
+    const left = await this.processesOf(id);
+    if (left.length > 0) return;
+    // A person may have started it meanwhile.
+    if (this.stopping || this.live.has(id) || !this.options.limits.isHeld(`agent:${id}`)) return;
+    const { carnet, agent } = this.locate(id);
+    const { archivedAt } = carnet.sessions.require(agent.session);
+    if (agent.status === 'closed' || archivedAt || !runsAgents(carnet, agent.session)) return;
+    if (this.options.limits.isClosed(`agent:${id}`) || this.closingSessions.has(agent.session)) {
+      return;
+    }
+    const next = carnet.agents.successorName(agent.session, agent.name);
+    carnet.agents.replace(agent.session, agent.name, {
+      name: next,
+      harness: run.harness,
+      model: run.model ?? null,
+      takeover: {
+        limit: limit.id,
+        transcript: this.transcriptOf(carnet, agent),
+        handedIn: agent.doneAt !== null,
+        cut: this.queued.get(id)?.cut !== undefined,
+      },
+    });
+    this.options.outbox.rename({ session: agent.session, agent: agent.name }, next);
+    this.lastEffort.delete(id);
+    this.asked.delete(id);
+    const entry = this.queued.get(id);
+    if (entry) {
+      // It cut a conversation the new one never had.
+      entry.cut = undefined;
+      this.keep(id);
+    }
+    this.options.log(
+      `agent ${agent.name} of ${agent.session} replaced by ${next} on ${runName(run)}`,
+    );
+    this.options.changed();
+    if (this.goOnHeld(id, limit.id, false) === 'gone') this.options.limits.release(`agent:${id}`);
+  }
+
+  private transcriptOf(carnet: Carnet, agent: Agent): string | undefined {
+    const main = carnet.sessions.require(agent.session);
+    const ref = agent.harnessRef;
+    if (!ref || this.harnessOf(agent.harness) !== this.options.harness) return undefined;
+    return sessionFiles(main)
+      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
+      .find((path) => path.endsWith('.jsonl'));
   }
 
   /** Whether one let go on still waits for room. */
@@ -1527,7 +1646,10 @@ export class AgentRunners {
     this.refuseClosing(carnet, agent);
     refuseOutsideCopy(copyRefusal(carnet, agent));
     const main = carnet.sessions.require(agent.session);
-    const fork = agent.context !== 'cold' && this.canFork(main);
+    const fork =
+      agent.context !== 'cold' &&
+      this.harnessOf(agent.harness) === this.options.harness &&
+      this.canFork(main);
     if (fork && this.options.main(main).working) {
       this.deferred.set(agent.id, { session: agent.session, messages });
       carnet.agents.setDeferred(agent.id, true);
@@ -1544,7 +1666,7 @@ export class AgentRunners {
     if (this.admitted.delete(agent.id)) return true;
     // An orchestrator starts by itself only when its leader says so, which a limit holds back.
     if (agent.role === 'orchestrator') return true;
-    if (this.options.limits.blocking(agent.model)) return false;
+    if (this.limitOn(agent)) return false;
     return this.options.room.fits(agent.level);
   }
 
@@ -1580,7 +1702,7 @@ export class AgentRunners {
       start: async () => {
         const row = waits();
         if (!row) return;
-        if (this.options.limits.blocking(row.model)) {
+        if (this.limitOn(row)) {
           carnet.agents.setDeferred(id, false);
           return this.hold(row, {});
         }
@@ -1625,7 +1747,7 @@ export class AgentRunners {
   private takenEffort(agent: Agent): Effort | undefined {
     const { effort, model } = agent;
     if (!isEffort(effort)) return undefined;
-    const takes = model ? this.options.harness.capabilities.effort(model) : undefined;
+    const takes = model ? this.harnessOf(agent.harness).capabilities.effort(model) : undefined;
     return !takes || takes.includes(effort) ? effort : undefined;
   }
 
@@ -1636,11 +1758,12 @@ export class AgentRunners {
     how: How,
     messages: readonly RunnerInput[],
   ): Promise<void> {
-    const { harness, tokens } = this.options;
+    const { tokens } = this.options;
+    const harness = this.harnessOf(agent.harness);
     if (agent.harness && agent.harness !== harness.id) {
       throw new RucherError(
         'HARNESS_UNAVAILABLE',
-        `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
+        `${agent.name} runs on ${agent.harness}, this server on ${this.options.harness.id}`,
       );
     }
     if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
@@ -1692,6 +1815,7 @@ export class AgentRunners {
       id: agent.id,
       name: agent.name,
       runner,
+      harness,
       effort,
       token,
       temporary: prepared.temporary,
@@ -1782,7 +1906,7 @@ export class AgentRunners {
 
   // Whether a message sent now is read after something else: its turn, its brief or a message.
   private mustWait(agent: Agent): boolean {
-    if (!this.options.harness.capabilities.delivery) return false;
+    if (!this.harnessOf(agent.harness).capabilities.delivery) return false;
     if (this.deferred.has(agent.id) || this.queued.has(agent.id)) return true;
     if (this.options.outbox.unread({ session: agent.session, agent: agent.name })) return true;
     const live = this.live.get(agent.id);
@@ -2260,7 +2384,7 @@ export class AgentRunners {
     if (!live.runner.compact) {
       throw new ProtocolError(
         ERROR_CODES.NOT_SUPPORTED,
-        `The ${this.options.harness.id} harness cannot compact`,
+        `The ${live.harness.id} harness cannot compact`,
       );
     }
     if (live.compaction) return true;
@@ -3030,13 +3154,15 @@ export class AgentRunners {
           // Neither its end nor the death of its process is a failure of it.
           live.cutting = true;
           live.toldFailure = true;
-          this.options.limitHit(this.options.limits.report(live.session, event));
+          this.options.limitHit(
+            this.options.limits.report(live.session, event, false, live.harness.id),
+          );
           continue;
         }
         if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
           live.proved = live.readAt;
           const by = `agent:${live.id}`;
-          this.options.limits.answered(this.modelOf(live.id), live.readAt, by);
+          this.options.limits.answered(this.modelOf(live.id), live.readAt, by, live.harness.id);
         }
         this.noteTools(live, event);
         if (event.type === 'usage') {
@@ -3111,7 +3237,8 @@ export class AgentRunners {
             live.turns = (live.turns ?? 0) + 1;
             if (event.reason === 'done') {
               const by = `agent:${live.id}`;
-              this.options.limits.answered(this.modelOf(live.id), live.readAt, by);
+              const model = this.modelOf(live.id);
+              this.options.limits.answered(model, live.readAt, by, live.harness.id);
             }
             if (event.reason !== 'failed') {
               live.turned = true;

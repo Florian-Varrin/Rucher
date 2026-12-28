@@ -101,6 +101,7 @@ import {
   resumeOutcomes,
   type AgentRuntime,
   type JobDoneRequest,
+  runsHarness,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -182,6 +183,8 @@ export interface ServerOptions {
   version: string;
   // Built once the server holds Carnet, which the harness hooks read.
   harness: (store: CarnetStore, main: MainChannel) => Harness;
+  // Other harnesses an agent can run on: none is shipped.
+  otherHarnesses?: (store: CarnetStore, main: MainChannel) => readonly Harness[];
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
@@ -2255,7 +2258,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       blocked: (session, agent, id, blocked) =>
         broadcast('apply.blocked', { session, agent, id, blocked }, true),
       settled: tellSettled,
-      resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || ran === harness.id),
+      resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || runsHarness(ran)),
     });
     // Before any client can ask for an apply.
     await applies.recover();
@@ -2271,15 +2274,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();
     relay = new Relay(store, feed);
-    harness = options.harness(store, {
+    const channel: MainChannel = {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
       processStarted: (session, agent, pid, mark) =>
         machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
-    });
+    };
+    harness = options.harness(store, channel);
     runners = new Runners({
+      others: options.otherHarnesses?.(store, channel),
       pick: (lead, names) => chooser.pick(lead, names),
       store,
       env,

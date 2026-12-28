@@ -24,6 +24,7 @@ import {
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { leadBriefText } from './orchestrator.ts';
+import { takeover } from './takeover.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
@@ -340,7 +341,8 @@ export function prepareAgentStart(
     temporary,
   };
   if (agent.role === 'orchestrator') {
-    const firstMessage = () => leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold');
+    const firstMessage = () =>
+      leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold') + takeover(carnet, agent);
     return mode === 'cold'
       ? {
           ...base,
@@ -369,7 +371,7 @@ export function prepareAgentStart(
         coldLaunchMessage(
           launch,
           renderBrief(brief, resourcesText(agentResources(carnet, agent, live))),
-        ),
+        ) + takeover(carnet, agent),
     };
   }
   return {
