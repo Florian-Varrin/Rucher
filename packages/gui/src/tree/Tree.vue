@@ -483,15 +483,19 @@ function key(
           data-testid="new-session-name"
           :disabled="creating.busy"
         />
-        <label class="temp">
-          <input
-            v-model="creating.temp"
-            type="checkbox"
-            data-testid="new-session-temp"
+        <div class="lasting" role="group" aria-label="How long the session is kept">
+          <button
+            v-for="temp in [false, true]"
+            :key="String(temp)"
+            type="button"
+            :aria-pressed="creating.temp === temp"
             :disabled="creating.busy"
-          />
-          Temporary
-        </label>
+            :data-testid="temp ? 'new-session-temp' : 'new-session-named'"
+            @click="creating.temp = temp"
+          >
+            {{ temp ? 'Temporary' : 'Named' }}
+          </button>
+        </div>
         <button
           type="submit"
           data-testid="new-session-create"
@@ -783,17 +787,11 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   font-size: var(--fs-l);
 }
-.new-session .temp {
+.new-session .lasting {
   display: flex;
   flex: 1 0 100%;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  color: var(--muted);
-}
-.new-session .temp input {
-  margin: 0;
+  gap: 4px;
+  padding: 4px 0;
 }
 .new-session input::placeholder {
   color: var(--muted);
@@ -806,6 +804,18 @@ button:hover:not(:disabled) {
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
+}
+.new-session .lasting button {
+  height: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+}
+.new-session .lasting button[aria-pressed='true'] {
+  border-color: var(--focus);
+  background: var(--selected);
+  color: var(--fg-strong);
+  font-weight: 600;
 }
 .new-session .error {
   flex-basis: 100%;
