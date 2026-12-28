@@ -1,3 +1,4 @@
+use std::path::Path;
 use tauri::{AppHandle, Url};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -21,6 +22,31 @@ pub fn open_outside(app: &AppHandle, url: Url) {
                 .show(|_| {});
         }
     });
+}
+
+// A link is refused, and its target is what has to be an HTML file.
+fn is_page(path: &Path) -> bool {
+    let linked = path
+        .symlink_metadata()
+        .map_or(true, |found| found.file_type().is_symlink());
+    if linked || !path.is_absolute() {
+        return false;
+    }
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    let html = real.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+    });
+    html && real.is_file()
+}
+
+/// For the file of a listed spec entry, never for a link.
+pub fn open_page(path: &Path) -> Result<(), String> {
+    if !is_page(path) {
+        return Err(format!("Not an HTML file: {}", path.display()));
+    }
+    open::that_detached(path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -47,5 +73,26 @@ mod tests {
         ] {
             assert!(!opens(url), "{url}");
         }
+    }
+
+    #[test]
+    fn only_an_existing_html_file_is_a_page() {
+        let folder = std::env::temp_dir().join(format!("rucher-page-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("folder.html")).unwrap();
+        for name in ["page.html", "page.HTM", "notes.md"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        assert!(is_page(&folder.join("page.html")));
+        assert!(is_page(&folder.join("page.HTM")));
+        for name in ["notes.md", "missing.html", "folder.html"] {
+            assert!(!is_page(&folder.join(name)), "{name}");
+        }
+        assert!(!is_page(Path::new("page.html")));
+        #[cfg(unix)]
+        for (link, target) in [("link.html", "page.html"), ("other.html", "notes.md")] {
+            std::os::unix::fs::symlink(folder.join(target), folder.join(link)).unwrap();
+            assert!(!is_page(&folder.join(link)), "{link}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

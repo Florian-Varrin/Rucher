@@ -359,6 +359,7 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 const SPEC_FOLDERS: SpecFolderView[] = [
   {
     level: 'workspace',
+    holders: [{ level: 'workspace' }],
     path: '/home/dev/src/shop-api/specs',
     indexFile: 'rucher-index.yaml',
     revision: '45',
@@ -1265,6 +1266,10 @@ export function serveMock(
       }
       case 'spec.list':
         return { folders: structuredClone(SPEC_FOLDERS) };
+      case 'spec.attach':
+      case 'spec.detach':
+      case 'spec.move':
+        return { folder: (params as { folder: string }).folder };
       case 'spec.read':
         return {
           file: `${String(params.folder)}/${String(params.entry)}.md`,

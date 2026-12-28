@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { Client, SpecFolderView } from '@rucher/protocol';
+import type { Client, SpecFolderView, SpecHolder } from '@rucher/protocol';
 
 export interface SpecEntryShown {
   folder: string;
@@ -22,8 +22,17 @@ export interface Specs {
   readonly state: SpecsState;
   attach(client: Client): void;
   load(workspace: string): Promise<void>;
-  show(folder: SpecFolderView, entry: string): Promise<void>;
+  /** An HTML entry goes to `openPage` when there is one, with the file the server names. */
+  show(
+    folder: SpecFolderView,
+    entry: string,
+    openPage?: (file: string) => Promise<void>,
+  ): Promise<void>;
   back(): void;
+  /** False when refused: `state.error` says why. */
+  attachFolder(folder: string, holder: SpecHolder): Promise<boolean>;
+  move(folder: SpecFolderView, from: SpecHolder, to: SpecHolder): Promise<boolean>;
+  detach(folder: SpecFolderView, holder: SpecHolder): Promise<boolean>;
 }
 
 // The spec folders of a workspace. The feed does not carry them: they are read each time asked.
@@ -38,8 +47,49 @@ export function createSpecs(): Specs {
   let client: Client | undefined;
   let asked = 0;
 
-  return {
+  async function change(run: (client: Client, workspace: string) => Promise<unknown>) {
+    const workspace = state.workspace;
+    if (!client || !workspace) return false;
+    state.error = null;
+    try {
+      await run(client, workspace);
+    } catch (error) {
+      state.error = (error as Error).message;
+      return false;
+    }
+    await specs.load(workspace);
+    return true;
+  }
+
+  const holding = ({ level, session, agent }: SpecHolder): SpecHolder => ({
+    level,
+    ...(session !== undefined && { session }),
+    ...(agent !== undefined && { agent }),
+  });
+
+  const specs: Specs = {
     state,
+    attachFolder: (folder, holder) =>
+      change((rpc, workspace) => rpc.request('spec.attach', { workspace, folder, holder })),
+    move: (folder, from, to) =>
+      change((rpc, workspace) =>
+        rpc.request('spec.move', {
+          workspace,
+          folder: folder.path,
+          index: folder.indexFile,
+          from: holding(from),
+          to: holding(to),
+        }),
+      ),
+    detach: (folder, holder) =>
+      change((rpc, workspace) =>
+        rpc.request('spec.detach', {
+          workspace,
+          folder: folder.path,
+          index: folder.indexFile,
+          holder: holding(holder),
+        }),
+      ),
     attach(connected) {
       client = connected;
     },
@@ -62,7 +112,7 @@ export function createSpecs(): Specs {
         if (ask === asked) state.loading = false;
       }
     },
-    async show(folder, entry) {
+    async show(folder, entry, openPage) {
       const workspace = state.workspace;
       if (!client || !workspace) return;
       const ask = ++asked;
@@ -75,13 +125,17 @@ export function createSpecs(): Specs {
           index: indexFile,
           entry,
         });
-        if (ask === asked) state.shown = { folder: path, indexFile, entry, ...read };
+        if (ask !== asked) return;
+        if (openPage && /\.html?$/i.test(read.file)) await openPage(read.file);
+        else state.shown = { folder: path, indexFile, entry, ...read };
       } catch (error) {
-        if (ask === asked) state.error = (error as Error).message;
+        // The shell refuses with a string.
+        if (ask === asked) state.error = error instanceof Error ? error.message : String(error);
       }
     },
     back() {
       state.shown = null;
     },
   };
+  return specs;
 }

@@ -70,6 +70,9 @@ export interface Platform {
   // Paths dropped on the window; the web host has none, its drops are handled in the views.
   onDrop?(listener: (paths: string[]) => void): () => void;
   pickFiles?(options: { images?: boolean }): Promise<string[]>;
+  pickFolder?(): Promise<string | null>;
+  // Opens the HTML file of a listed spec entry in the browser.
+  openPage?(path: string): Promise<void>;
   // Only a path that was dropped or picked can be read; the web host reads files in the page.
   readImage?(path: string): Promise<NativeImage>;
   // The system clipboard's image, for a webview whose paste event leaves it out.

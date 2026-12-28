@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { AttachmentInput } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
@@ -153,8 +154,10 @@ function addDoc(): void {
 }
 
 // The desktop shell gives a drop's paths itself; an open proposal takes them, not the session.
+const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
   props.desk.platform.onDrop?.((paths) => {
+    if (windows?.takesDrops()) return;
     const added = newDocAttachments(routeDrop(paths, !!state.session).proposal, form.attachments);
     if (added.length === 0) return;
     form.attachments = [...form.attachments, ...added];

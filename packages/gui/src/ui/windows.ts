@@ -6,6 +6,8 @@ import type { Modal } from '../modal/store.ts';
 export interface OpenWindows {
   modal(): boolean;
   other(): boolean;
+  // A window that takes what is dropped on the app for itself.
+  takesDrops(): boolean;
 }
 
 export const OPEN_WINDOWS: InjectionKey<OpenWindows> = Symbol('open-windows');
@@ -15,9 +17,11 @@ export function openWindows(
   palette: Ref<boolean>,
   launcher: Pick<Launcher, 'state'>,
   references: () => boolean,
+  takesDrops: () => boolean = () => false,
 ): OpenWindows {
   return {
     modal: () => modal.state.view !== null,
+    takesDrops,
     other: () => palette.value || launcher.state.session !== null || references(),
   };
 }

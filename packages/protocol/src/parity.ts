@@ -165,6 +165,21 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: "The user's view of the spec folders; a main has their map and spec_read",
   },
+  'spec.attach': {
+    action: 'specs.add',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.detach': {
+    action: 'specs.remove',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
+  'spec.move': {
+    action: 'specs.add',
+    tool: null,
+    reason: 'What is attached is the choice of the user',
+  },
   'spec.read': {
     action: 'specs.show',
     tool: null,

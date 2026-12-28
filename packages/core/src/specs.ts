@@ -52,6 +52,7 @@ import { underRunDirectory } from './documents.ts';
 import { specIgnore } from './spec-ignore.ts';
 import { textParts } from './spec-parts.ts';
 import { specIndexRequestText } from './spec-request.ts';
+import { writeWorkspaceSpecs } from './workspace/workspace.ts';
 
 export type SpecLevel = 'workspace' | 'session' | 'agent';
 
@@ -362,8 +363,13 @@ function openAgentId(owner: SpecOwner): number | null {
   return agent.id;
 }
 
+export type AttachedSpecFolder = SpecFolder & {
+  /** False when the folder was already attached there. */
+  added: boolean;
+};
+
 /** With an agent, the folder is that open agent's own. */
-export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): SpecFolder {
+export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): AttachedSpecFolder {
   openAgentId(owner);
   const folder: SpecFolder = {
     level: owner.agent ? 'agent' : 'session',
@@ -373,15 +379,15 @@ export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): Spec
   const loaded = loadFolder(owner, folder);
   // Only a valid index is attached.
   if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
-  owner.write(() => {
+  const { added } = owner.write(() => {
     keep(owner, [loaded]);
-    addSpecFolder(owner.ctx, owner.session, {
+    return addSpecFolder(owner.ctx, owner.session, {
       path: folder.path,
       indexFile: folder.indexFile,
       agentId: openAgentId(owner),
     });
   });
-  return folder;
+  return { ...folder, added };
 }
 
 export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
@@ -401,6 +407,53 @@ export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void
     );
   }
   for (const row of rows) removeSpecFolder(owner.ctx, row.id);
+}
+
+function sameWorkspaceFolder(owner: SpecOwner, input: SpecFolderInput) {
+  const path = resolve(expandHome(input.path, owner.env));
+  return (folder: SpecFolder) =>
+    folder.path === path && (input.index === undefined || folder.indexFile === input.index);
+}
+
+function writtenSpecs(owner: SpecOwner) {
+  const { workspace } = owner;
+  if (!workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
+  return {
+    definition: workspace.definition,
+    folders: workspaceFolders(workspace, owner.env),
+    written: (workspace.specs ?? []) as unknown[],
+  };
+}
+
+export function attachWorkspaceSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+): AttachedSpecFolder {
+  const { definition, folders, written } = writtenSpecs(owner);
+  const absolute = resolve(expandHome(input.path, owner.env));
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  const folder: SpecFolder = { level: 'workspace', path: absolute, indexFile };
+  const loaded = loadFolder(owner, folder);
+  if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
+  owner.write(() => keep(owner, [loaded]));
+  const added = !folders.some(sameWorkspaceFolder(owner, { path: absolute, index: indexFile }));
+  if (added) {
+    // `~` is kept as typed.
+    const path = input.path.startsWith('~') ? input.path : absolute;
+    const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
+    writeWorkspaceSpecs(definition, [...written, item]);
+  }
+  return { ...folder, added };
+}
+
+export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
+  const { definition, folders, written } = writtenSpecs(owner);
+  const same = sameWorkspaceFolder(owner, input);
+  const kept = written.filter((_, at) => !same(folders[at]!));
+  if (kept.length === written.length) {
+    throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${input.path} on the workspace`);
+  }
+  writeWorkspaceSpecs(definition, kept);
 }
 
 /** Each folder with its index, or why it cannot be read. */
@@ -1277,7 +1330,15 @@ export interface SpecPanelChange {
   readers: SpecReader[];
 }
 
+export interface SpecHolder {
+  level: SpecLevel;
+  session?: string | undefined;
+  agent?: string | undefined;
+  sessionName?: string | undefined;
+}
+
 export interface SpecPanelFolder extends SpecFolder {
+  holders: SpecHolder[];
   problem?: string | undefined;
   revision: string | null;
   entries: { id: string; path: string; description: string }[];
@@ -1351,13 +1412,37 @@ function panelChanges(
   return [...changes.values()];
 }
 
+const holderKey = ({ path, indexFile }: { path: string; indexFile: string }) =>
+  `${stat(path) ? realPathStrict(path) : path}\n${indexFile}`;
+
+function holdersOf(owner: SpecOwner, sessions: readonly string[]): Map<string, SpecHolder[]> {
+  const holders = new Map<string, SpecHolder[]>();
+  const add = (folder: { path: string; indexFile: string }, holder: SpecHolder) => {
+    const key = holderKey(folder);
+    holders.set(key, [...(holders.get(key) ?? []), holder]);
+  };
+  for (const folder of workspaceFolders(owner.workspace, owner.env)) {
+    add(folder, { level: 'workspace' });
+  }
+  for (const session of sessions) {
+    const sessionName = getSession(owner.ctx, session)?.name ?? session;
+    for (const row of listAttachedSpecFolders(owner.ctx, session)) {
+      const agent = row.agentId === null ? undefined : getAgentById(owner.ctx, row.agentId)?.name;
+      add(row, { level: level(row), session, sessionName, ...(agent && { agent }) });
+    }
+  }
+  return holders;
+}
+
 function panelFolder(
   owner: SpecOwner,
   loaded: Attempt,
   sessions: ReadonlySet<string>,
+  holders: ReadonlyMap<string, SpecHolder[]>,
 ): SpecPanelFolder {
   const { level: folderLevel, path, indexFile } = loaded;
-  const base = { level: folderLevel, path, indexFile };
+  const held = holders.get(holderKey(loaded)) ?? [];
+  const base = { level: folderLevel, path, indexFile, holders: held };
   if ('problem' in loaded) {
     const empty = { entries: [], changed: [], outdated: [], unlisted: [], problems: [] };
     return { ...base, ...empty, problem: loaded.problem, revision: null };
@@ -1411,12 +1496,13 @@ export function specPanel(owner: SpecOwner, sessions: readonly string[]): SpecPa
   const folders = panelFolders(owner, sessions).map((folder) => tryLoad(owner, folder));
   owner.write(() => keep(owner, folders));
   const readers = new Set(sessions);
+  const holders = holdersOf(owner, sessions);
   return folders.map((folder) => {
     try {
-      return panelFolder(owner, folder, readers);
+      return panelFolder(owner, folder, readers, holders);
     } catch (error) {
       // One folder never takes the others' state with it.
-      return panelFolder(owner, { ...folder, problem: reason(error) }, readers);
+      return panelFolder(owner, { ...folder, problem: reason(error) }, readers, holders);
     }
   });
 }

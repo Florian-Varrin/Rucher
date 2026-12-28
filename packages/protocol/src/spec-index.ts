@@ -81,8 +81,17 @@ export const SpecReaderSchema = z.object({
   readAt: z.string(),
 });
 
+export const SpecHolderSchema = z.object({
+  level: z.enum(['workspace', 'session', 'agent']),
+  session: z.string().optional(),
+  agent: z.string().optional(),
+});
+export type SpecHolder = z.infer<typeof SpecHolderSchema>;
+
 export const SpecFolderViewSchema = z.object({
   level: z.enum(['workspace', 'session', 'agent']),
+  // Every attachment of the folder; `sessionName` is what to show for `session`.
+  holders: z.array(SpecHolderSchema.extend({ sessionName: z.string().optional() })),
   path: z.string(),
   indexFile: z.string(),
   problem: z.string().optional(),
@@ -120,3 +129,17 @@ export const SpecReadResultSchema = z.object({
   text: z.string(),
   revision: z.string().nullable(),
 });
+
+const specAttachment = z.object({
+  workspace: specWorkspace,
+  folder: z.string().min(1),
+  index: z.string().min(1).optional(),
+});
+
+export const SpecAttachParamsSchema = specAttachment.extend({ holder: SpecHolderSchema });
+export const SpecDetachParamsSchema = SpecAttachParamsSchema;
+export const SpecMoveParamsSchema = specAttachment.extend({
+  from: SpecHolderSchema,
+  to: SpecHolderSchema,
+});
+export const SpecChangeResultSchema = z.object({ folder: z.string() });

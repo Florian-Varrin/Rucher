@@ -13,12 +13,14 @@ import {
   readdir,
   readdirEntries,
   readFile,
+  realPath,
   rename,
   rm,
   stat as statPath,
   workspacesDirectory,
   workspaceDefinition,
   writeFile,
+  writeFileAtomic,
 } from '@rucher/system';
 
 export interface WorkspaceFile extends ConfigFile {
@@ -123,6 +125,47 @@ function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.Proc
   const path = workspaceFilePath(name, env);
   writeFile(path, serializeWorkspaceFile(file));
   for (const key of loaded.keys()) if (key.startsWith(`${path}\n`)) loaded.delete(key);
+}
+
+// Replaces or adds one top-level value in the text, so that every other byte stays.
+function withKey(source: string, key: string, value: unknown): string {
+  const indent = /\n([ \t]+)/.exec(source)?.[1] ?? '';
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const written = JSON.stringify(value, null, indent).replaceAll('\n', `${eol}${indent}`);
+  let depth = 0;
+  let from: number | undefined;
+  let to: number | undefined;
+  let name: string | undefined;
+  let inside = false;
+  for (const { 0: token, index } of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],:]/g)) {
+    if (depth === 1 && inside && (token === ',' || token === '}')) {
+      to = index;
+      inside = false;
+    }
+    if (token === '{' || token === '[') depth++;
+    else if (token === '}' || token === ']') depth--;
+    else if (depth === 1 && token === ':' && name === key) {
+      from = index + 1;
+      inside = true;
+    } else if (depth === 1 && token.startsWith('"')) name = JSON.parse(token) as string;
+  }
+  if (from !== undefined && to !== undefined) {
+    const tail = /\s*$/.exec(source.slice(from, to))![0];
+    return `${source.slice(0, from)} ${written}${tail}${source.slice(to)}`;
+  }
+  const end = source.lastIndexOf('}');
+  const body = source.slice(0, end).trimEnd();
+  const comma = body.endsWith('{') ? '' : ',';
+  const line = indent && eol;
+  const added = `${comma}${line}${indent}${JSON.stringify(key)}: ${written}${line}`;
+  return `${body}${added}${source.slice(end)}`;
+}
+
+/** Writes the `specs` key of a workspace.json alone. */
+export function writeWorkspaceSpecs(definition: string, specs: readonly unknown[]): void {
+  // A linked file is written where it points to, and stays a link.
+  const path = realPath(join(definition, WORKSPACE_FILE));
+  writeFileAtomic(path, withKey(readFile(path), 'specs', specs));
 }
 
 // Hooks of every session load workspaces, so a bad config key must not take the workspace down.

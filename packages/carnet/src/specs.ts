@@ -131,9 +131,9 @@ export function addSpecFolder(
   ctx: Ctx,
   session: string,
   folder: { path: string; indexFile: string; agentId: number | null },
-): SpecFolderRow {
+): SpecFolderRow & { added: boolean } {
   const { path, indexFile, agentId } = folder;
-  ctx.db
+  const { changes } = ctx.db
     .prepare(
       `INSERT OR IGNORE INTO spec_folders (session, agent_id, path, index_file, added_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -145,7 +145,7 @@ export function addSpecFolder(
        WHERE session = ? AND agent_id IS ? AND path = ? AND index_file = ?`,
     )
     .get(session, agentId, path, indexFile) as unknown as FolderRow;
-  return toFolder(row);
+  return { ...toFolder(row), added: Number(changes) > 0 };
 }
 
 export function removeSpecFolder(ctx: Ctx, id: number): void {

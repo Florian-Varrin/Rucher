@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   appendFileSync,
   closeSync,
   copyFileSync,
@@ -38,7 +39,10 @@ export function removeFile(path: string): void {
 export function writeFileAtomic(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, text);
+  // A file that is replaced keeps its permissions.
+  const mode = statSync(path, { throwIfNoEntry: false })?.mode;
+  writeFileSync(temporary, text, mode === undefined ? {} : { mode });
+  if (mode !== undefined) chmodSync(temporary, mode);
   renameSync(temporary, path);
 }
 

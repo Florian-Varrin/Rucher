@@ -124,7 +124,9 @@ A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece 
 
 ## In the app
 
-The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read.
+The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
+
+The window also attaches a folder, by its path, the folder picker or a drop (the last two in the desktop app), to the selected session or to the workspace. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` open the window on the matching control.
 
 `Regenerate these entries` sends the selected session the request `rucher spec regen` prints. It is never automatic, and Rucher writes nothing in a spec folder.
 

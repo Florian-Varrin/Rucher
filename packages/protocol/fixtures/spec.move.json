@@ -1,0 +1,26 @@
+{
+  "method": "spec.move",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "method": "spec.move",
+    "params": {
+      "workspace": "shop",
+      "folder": "/home/dev/specs",
+      "from": {
+        "level": "session",
+        "session": "s1"
+      },
+      "to": {
+        "level": "workspace"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "result": {
+      "folder": "/home/dev/specs"
+    }
+  }
+}

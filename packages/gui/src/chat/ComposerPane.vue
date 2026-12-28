@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
@@ -251,9 +252,11 @@ const canPickImages = computed(
 );
 defineExpose({ pickImages, canPickImages });
 
+const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
-    (() => {}),
+  props.desk.platform.onDrop?.((paths) => {
+    if (!windows?.takesDrops()) void addNativeImages(routeDrop(paths, false).images);
+  }) ?? (() => {}),
 );
 
 // An edit left unsaved goes to the drafts of its conversation.

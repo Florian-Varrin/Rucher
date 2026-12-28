@@ -66,7 +66,11 @@ async function pane(agent: boolean) {
         compacting: false,
       }),
   });
-  app.provide(OPEN_WINDOWS, { modal: () => modal.value, other: () => other.value });
+  app.provide(OPEN_WINDOWS, {
+    modal: () => modal.value,
+    other: () => other.value,
+    takesDrops: () => false,
+  });
   app.mount(host);
   cleanups.push(() => {
     app.unmount();

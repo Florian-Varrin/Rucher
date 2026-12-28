@@ -89,6 +89,7 @@ provide(
     paletteOpen,
     launcher,
     () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
+    () => specsView.value?.shown === true,
   ),
 );
 provide(OPEN_AGENT, openAgent);
@@ -541,6 +542,8 @@ onUnmounted(() => {
       :specs="specs"
       :workspace="workspace"
       :can-ask="selectedSession?.can.message === true"
+      :session="selectedSession?.id ?? null"
+      :platform="desk.platform"
       @ask="askSession"
     />
     <ContextMenu :platform="desk.platform" @error="fail" />

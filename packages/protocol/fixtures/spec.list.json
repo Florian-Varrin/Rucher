@@ -15,6 +15,7 @@
       "folders": [
         {
           "level": "workspace",
+          "holders": [{ "level": "workspace" }],
           "path": "/home/dev/src/shop-api/specs",
           "indexFile": "rucher-index.yaml",
           "revision": "45",

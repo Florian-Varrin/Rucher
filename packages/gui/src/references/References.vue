@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
@@ -80,7 +81,9 @@ function drop(event: DragEvent): void {
 
 // The desktop shell gives the paths of a drop itself; images go to the composer, and an open launch
 // proposal takes the documents.
+const windows = inject(OPEN_WINDOWS, null);
 const stopNativeDrop = props.desk.platform.onDrop?.((paths) => {
+  if (windows?.takesDrops()) return;
   const { references } = routeDrop(paths, !!props.launcher.state.session);
   if (session.value && references.length > 0) void props.references.drop(references);
 });

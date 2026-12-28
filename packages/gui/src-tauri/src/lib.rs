@@ -166,6 +166,18 @@ async fn pick_files(
 }
 
 #[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    let picked = app.dialog().file().blocking_pick_folder()?;
+    let path = picked.into_path().ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_spec_page(path: String) -> Result<(), String> {
+    links::open_page(std::path::Path::new(&path))
+}
+
+#[tauri::command]
 async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageData, String> {
     desktop::read_image(&state.allowed, &path).await
 }
@@ -292,6 +304,8 @@ pub fn run() {
             rucher_close,
             take_pending_open,
             pick_files,
+            pick_folder,
+            open_spec_page,
             read_image,
             clipboard_image,
             clipboard_text,

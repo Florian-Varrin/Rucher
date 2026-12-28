@@ -1,5 +1,12 @@
-import { expect, test } from 'vite-plus/test';
-import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vite-plus/test';
+import {
+  createClient,
+  handshake,
+  memoryTransportPair,
+  type SpecFolderView,
+} from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import { COMMANDS, listed } from '../src/shell/commands.ts';
 import { createSpecs } from '../src/specs/store.ts';
@@ -59,4 +66,86 @@ test('the list stays mounted under an open entry, so going back finds its place'
   expect(page).toContain('An open cart is not an order.');
   expect(page).toMatch(/data-testid="specs-list" style="display:none;?"/);
   expect(page).toContain('All entries (2)');
+});
+
+test('each attachment shows its holder, with a form to add one', async () => {
+  const page = await render(await loaded(), true);
+  expect(page).toContain('>workspace</span>');
+  expect(page).toContain('data-testid="specs-attach"');
+  expect(page).toContain('detach');
+});
+
+test('a refused attach keeps the list and says why', async () => {
+  const specs = createSpecs();
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  specs.attach({
+    ...rpc,
+    request: ((method: string, params: never) =>
+      method === 'spec.attach'
+        ? Promise.reject(new Error('line 3: unknown key'))
+        : rpc.request(method as 'spec.list', params)) as typeof rpc.request,
+  });
+  await specs.load('shop');
+  expect(await specs.attachFolder('/x', { level: 'workspace' })).toBe(false);
+  expect(specs.state.error).toBe('line 3: unknown key');
+  expect(specs.state.folders.length).toBeGreaterThan(0);
+});
+
+function serving(file: string, text: string) {
+  const specs = createSpecs();
+  const openPage = vi.fn((_file: string) => Promise.resolve());
+  specs.attach({
+    request: (method: string) =>
+      Promise.resolve(method === 'spec.read' ? { file, text, revision: null } : { folders: [] }),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  return { specs, openPage };
+}
+
+const FOLDER = { path: '/specs', indexFile: 'rucher-index.yaml' } as SpecFolderView;
+
+test('an HTML entry is opened with the file the server names, not shown', async () => {
+  const { specs, openPage } = serving('/real/page.HTML', '<p>hi</p>');
+  await specs.load('shop');
+  await specs.show(FOLDER, '../typed', openPage);
+  expect(openPage.mock.calls).toEqual([['/real/page.HTML']]);
+  expect(specs.state.shown).toBeNull();
+});
+
+test('a link written by a model never reaches the command that opens a file', async () => {
+  const link = '[open](file:///tmp/evil.html) and [it](/tmp/evil.html)';
+  const { specs, openPage } = serving('/specs/notes.md', link);
+  await specs.load('shop');
+  await specs.show(FOLDER, 'notes', openPage);
+  expect(await render(specs, true)).toContain('file:///tmp/evil.html');
+  expect(openPage).not.toHaveBeenCalled();
+
+  // A click on such a link is a navigation: nothing else in the page calls the command.
+  const source = join(import.meta.dirname, '../src');
+  const callers = readdirSync(source, { recursive: true, encoding: 'utf8' })
+    .filter((path) => /\.(ts|vue)$/.test(path))
+    .filter((path) => /openPage|open_spec_page/.test(readFileSync(join(source, path), 'utf8')));
+  expect(callers.sort()).toEqual([
+    'platform/platform.ts',
+    'platform/tauri.ts',
+    'specs/Specs.vue',
+    'specs/store.ts',
+  ]);
+});
+
+test('the palette opens the window where the gesture is', () => {
+  for (const [id, args, at] of [
+    ['spec-attach', ' ~/specs ', { to: 'attach', path: '~/specs' }],
+    ['spec-detach', '', { to: 'detach' }],
+    ['spec-move', '', { to: 'move' }],
+  ] as const) {
+    const asked: unknown[] = [];
+    const opened = { ...host(), showSpecs: (where?: unknown) => void asked.push(where) };
+    void listed(COMMANDS, opened)
+      .find((command) => command.id === id)!
+      .run(opened, args);
+    expect(asked).toEqual([at]);
+  }
 });

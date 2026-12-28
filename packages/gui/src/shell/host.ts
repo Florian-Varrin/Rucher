@@ -28,7 +28,7 @@ import { vimStore } from '../ui/vim.ts';
 import { times } from '../chat/times.ts';
 import type { Workspaces } from '../workspaces/store.ts';
 import type { Value } from './actions.ts';
-import { type CommandHost, step } from './commands.ts';
+import { type CommandHost, step, type SpecsAt } from './commands.ts';
 import type { Notice } from './notice.ts';
 
 export interface HostContext {
@@ -57,7 +57,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
-  specs: () => { readonly shown: boolean; open(): void } | null;
+  specs: () => { readonly shown: boolean; open(at?: SpecsAt): unknown } | null;
   tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
@@ -198,7 +198,7 @@ export function createHost(context: HostContext) {
     get canShowSpecs() {
       return context.workspace() !== null;
     },
-    showSpecs: () => context.specs()?.open(),
+    showSpecs: (at) => void context.specs()?.open(at),
     get canReference() {
       return context.session() !== undefined;
     },

@@ -176,6 +176,8 @@ import {
   openSpecs,
   type OpenSpecs,
   showSpecEntry,
+  attachWorkspaceSpecFolder,
+  detachWorkspaceSpecFolder,
   specPanel,
   readSpecPart,
   readSpecPiece,
@@ -1706,6 +1708,10 @@ export class Carnet {
     // Read once for all the refs of one launch, brief or plan check.
     open: (session: string, options: { agent?: string | undefined } = {}) =>
       openSpecs(this.specOwner(session, options.agent)),
+    attachToWorkspace: (input: Parameters<typeof attachWorkspaceSpecFolder>[1]) =>
+      attachWorkspaceSpecFolder(this.specOwner(''), input),
+    detachFromWorkspace: (input: Parameters<typeof detachWorkspaceSpecFolder>[1]) =>
+      detachWorkspaceSpecFolder(this.specOwner(''), input),
     // Every folder of the workspace and of these sessions, for the user.
     panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
     show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>
