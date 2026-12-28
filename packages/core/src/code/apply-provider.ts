@@ -10,7 +10,8 @@ import {
 } from '../apply-provider.ts';
 import type { Carnet } from '../carnet.ts';
 import { extractSection, readReport } from '../report.ts';
-import { type Change, type Entry, fields, Git } from './apply-git.ts';
+import { type Change, type Entry, fields, Git, linesOf } from './apply-git.ts';
+import { followed, pushCommit } from './git-push.ts';
 
 const spaceSchema = z.object({
   path: z.string(),
@@ -460,6 +461,16 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       }
       return made;
     },
+
+    async between(repo, from, to) {
+      return linesOf(await open(repo).text(['rev-list', `${from}..${to}`]));
+    },
+
+    made: (repo, plan) => madeBy(open(repo), planSchema.parse(plan)),
+
+    followed: (repo, ref) => followed(repo, env, ref),
+
+    push: (repo, ask, signal) => pushCommit(repo, env, ask, signal),
 
     async uncommit(repo, raw) {
       const git = open(repo);

@@ -698,6 +698,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ...runners.runtime,
     apply: applyList,
     endJob,
+    push: async (session, held) => ({
+      text: await applying(session, 'push').engine.pushAsked(session, held),
+    }),
   });
 
   const notDone = (result: {

@@ -33,6 +33,7 @@ import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
+import type { HeldPush } from './push.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
@@ -95,6 +96,7 @@ export interface AgentRuntime {
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
+  push?(session: string, held: HeldPush): Promise<PendingAnswer>;
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;

@@ -139,5 +139,25 @@ export const permissionWhichJob = 'Several jobs are open: name the one the user 
 export const permissionJobOver = (job: number) =>
   `Job ${job} is over: it takes no permission. Omit the job to keep it for the next one.`;
 
+export const commitPushed = (repo: string, to: string) => `${repo}: pushed to ${to}`;
+
+export const commitsNotPushed = (repo: string, why: string) =>
+  `${repo}: committed, not pushed, as ${why}`;
+
+export const pushFailed = (repo: string, to: string, lines: readonly string[]) =>
+  `${repo}: committed, but the push to ${to} failed. Run it again?\n${lines.join('\n')}`;
+
+export const pushNeedsYes = (repo: string, to: string, commits: readonly string[]) =>
+  `${repo}: committed, not pushed, as ${to} would also get commits that are not of this job. Push them too?\n${commits.join('\n')}`;
+
+export const pushUnusual = (repo: string, to: string, why: string) =>
+  `${repo}: committed, not pushed, as ${why}. Push to ${to}?`;
+
+export const pushOwed = (repo: string, to: string, why: string | undefined) =>
+  `${repo}: committed, and the push did not end${why ? `; ${why}` : ''}. Push to ${to}?`;
+
+export const pushStopped = (repo: string, to: string) =>
+  `${repo}: the permission to push was cancelled while pushing to ${to}: check what it received`;
+
 export const permissionWithdrawn =
   'The permission to commit was cancelled meanwhile: nothing was committed.';

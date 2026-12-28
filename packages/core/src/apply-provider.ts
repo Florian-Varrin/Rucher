@@ -57,6 +57,33 @@ export interface Restored {
   reverted: number;
 }
 
+export interface PushAsk {
+  // The branch the commit was made on.
+  ref: string;
+  commit: string;
+  // The commits that may be sent unasked; without it, all that is under `commit`.
+  own?: readonly string[] | undefined;
+  // The remote branch the user was asked about.
+  to?: string | undefined;
+  // Read right before anything is sent.
+  allowed?: (() => boolean) | undefined;
+}
+
+export type PushOutcome =
+  | { state: 'pushed' | 'there'; to: string }
+  | { state: 'unfollowed'; why: string }
+  | { state: 'others'; to: string; commits: string[] }
+  // `git push` would not go there on its own.
+  | { state: 'unusual'; to: string; why: string }
+  | { state: 'withdrawn' }
+  | { state: 'refused'; to?: string | undefined; branch: string; lines: string[] };
+
+export interface Followed {
+  to: string;
+  // Why it is not where `git push` would go on its own.
+  unusual?: string | undefined;
+}
+
 // How a domain brings an agent's work from its isolated space into a repo.
 export interface ApplyProvider {
   /** The repos the agent's work goes into, one spelling each. */
@@ -119,6 +146,14 @@ export interface ApplyProvider {
   uncommit(repo: string, plan: ProviderData): Promise<string[]>;
   /** Brings what is staged up to the plan's commits, keeping what else is staged. */
   syncIndex(repo: string, plan: ProviderData): Promise<void>;
+  /** The commits from `from`, excluded, to `to`, newest first. */
+  between(repo: string, from: string, to: string): Promise<string[]>;
+  /** The commits made under a plan, newest first. */
+  made(repo: string, plan: ProviderData): Promise<string[]>;
+  /** The remote branch `ref` follows, if any. */
+  followed(repo: string, ref: string): Promise<Followed | undefined>;
+  /** Sends a commit to the remote branch its branch already follows, never forced. */
+  push(repo: string, ask: PushAsk, signal: AbortSignal): Promise<PushOutcome>;
   /** The repo's current commit. */
   head(repo: string): Promise<string>;
   /** What the checkout holds now: the same again as long as nothing changed in it. */

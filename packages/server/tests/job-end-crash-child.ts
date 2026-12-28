@@ -18,6 +18,8 @@ const die = () => {
 // The first thing asked once the end is recorded, before the user is told.
 if (point === 'recorded') Runners.prototype.atWork = die as unknown as () => boolean;
 if (point === 'told') ApplyEngine.prototype.dropReviewRefs = die;
+// Every commit is there, and nothing of what follows is done.
+if (point === 'made') Object.assign(ApplyEngine.prototype, { settleCommit: die });
 
 const socketPath = join(root, 'run', 'child.sock');
 await startServer({

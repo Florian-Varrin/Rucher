@@ -40,8 +40,18 @@ import {
 } from './apply-provider.ts';
 import type { Carnet } from './carnet.ts';
 import { runStepOf } from './chain-steps.ts';
+import { showOwedPush } from './gestures.ts';
 import { resolvedConfig } from './config.ts';
 import { applyProvider, WORKSPACE_PROVIDER } from './domains.ts';
+import {
+  type HeldPush,
+  type MadeCommit,
+  type Owed,
+  owePushes,
+  type Push,
+  pushAgreed,
+  pushMade,
+} from './push.ts';
 import { pullRequestText, readReport } from './report.ts';
 import { copyRefusal, outsideCopy, refuseOutsideCopy } from './data-home.ts';
 import type { CarnetStore } from './store.ts';
@@ -101,6 +111,8 @@ export type CommitResult =
       kept: string[];
       // What the closed agents call for.
       effects: AgentEffect[];
+      // Read by the push that follows, and not answered.
+      owed?: Owed[] | undefined;
     }
   | Refused;
 
@@ -244,6 +256,7 @@ export class ApplyEngine {
   private readonly running = new Set<Promise<unknown>>();
   private readonly reverting = new Set<number>();
   private committing: Promise<unknown> | undefined;
+  private pushing: Promise<unknown> = Promise.resolve();
   private readonly waits = new Set<CommitWait>();
   // Applies whose choice is being carried out.
   private readonly resolving = new Set<number>();
@@ -752,8 +765,45 @@ export class ApplyEngine {
         return { done: false, busy: true, waiting: { reason: here[0]!.reason } };
       }
       const result = await this.alone(() => this.commitStack(session, input));
-      return 'command' in result ? this.commitOnceRoom(session, input, result) : result;
+      const settled =
+        'command' in result ? await this.commitOnceRoom(session, input, result) : result;
+      return this.pushed(session, settled);
     });
+  }
+
+  /** The push the user was asked about, once they said yes. */
+  pushAsked(session: string, held: HeldPush): Promise<string> {
+    return this.track(() =>
+      this.inTurn(() => pushAgreed(this.store.forSession(session), session, held, this.push)),
+    );
+  }
+
+  private readonly push: Push = (repo, ask, cancel) => {
+    const stop = this.stopping.signal;
+    return this.provider.push(repo, ask, cancel ? AbortSignal.any([stop, cancel]) : stop);
+  };
+
+  // One after the other: a push must find the earlier one done.
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.pushing.then(work);
+    this.pushing = done.catch(() => undefined);
+    return done;
+  }
+
+  private async pushed(session: string, result: CommitResult): Promise<CommitResult> {
+    if (!result.done || !result.owed) return result;
+    const { owed, ...rest } = result;
+    const carnet = this.store.forSession(session);
+    const stopping = () => this.stopping.signal.aborted;
+    try {
+      const lines = await this.inTurn(() => pushMade(carnet, session, owed, this.push, stopping));
+      return { ...rest, kept: [...rest.kept, ...lines] };
+    } catch (error) {
+      // The commits are there: a push that breaks must not say otherwise.
+      this.options.log?.(`push: ${(error as Error).message}`);
+      for (const { id } of owed) if (id !== undefined) showOwedPush(session, id);
+      return { ...rest, kept: [...rest.kept, `not pushed: ${(error as Error).message}`] };
+    }
   }
 
   /** The commit holding this entry until its check has run, if one is. */
@@ -1206,6 +1256,7 @@ export class ApplyEngine {
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
       const made = new Map<number, string>();
+      const added: MadeCommit[] = [];
       for (const { repo, commits } of work) {
         try {
           for (const { step, message, ids: of } of commits) {
@@ -1214,10 +1265,19 @@ export class ApplyEngine {
               throw new ApplyRefusal(['The server stopped before the stack was committed']);
             }
             const plan = plans.get(repo)!;
+            const at = await this.provider.head(repo);
             const hash = await this.provider.commit(repo, plan, step, message, (running) =>
               this.markCommit(carnet, repo, { ...plan, running }, ids),
             );
             for (const id of of) made.set(id, hash);
+            // Already there, committed by hand: not a commit of these.
+            if (hash === at) continue;
+            added.push({
+              repo,
+              ref: plan.ref as string,
+              hashes: await this.provider.between(repo, at, hash),
+              jobs: of.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!.job),
+            });
           }
         } catch (error) {
           const { undone, left } = await this.undo([...plans]);
@@ -1229,7 +1289,7 @@ export class ApplyEngine {
         }
       }
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids, 'made');
-      return await this.settleCommit(ids, plans, made);
+      return await this.settleCommit(ids, plans, made, added);
     } finally {
       if (!marked) carnet.applies.release(repos);
       // Those still held have nothing left running.
@@ -1270,8 +1330,12 @@ export class ApplyEngine {
     ids: readonly number[],
     plans: ReadonlyMap<string, ProviderData>,
     commits: ReadonlyMap<number, string>,
+    // What each commit added, where this process made it.
+    added?: readonly MadeCommit[],
   ): Promise<CommitResult> {
     const carnet = this.carnetOf(ids[0]!);
+    // Before anything that releases the repos: cut after it, the push is still asked.
+    const owed = await this.owedPushes(carnet, ids, plans, added);
     const kept: string[] = [];
     const effects: AgentEffect[] = [];
     let synced = true;
@@ -1313,7 +1377,47 @@ export class ApplyEngine {
     // Locks that stay have the next commit or start finish the job.
     if (synced) carnet.applies.release([...plans.keys()]);
     else carnet.applies.leave([...plans.keys()]);
-    return { done: true, entries, kept, effects };
+    return { done: true, entries, kept, effects, ...(owed.length ? { owed } : {}) };
+  }
+
+  private async owedPushes(
+    carnet: Carnet,
+    ids: readonly number[],
+    plans: ReadonlyMap<string, ProviderData>,
+    added: readonly MadeCommit[] | undefined,
+  ): Promise<Owed[]> {
+    const entries = ids.map((id) => carnet.applies.get(id)!);
+    // Settled before: its push was owed then.
+    if (!entries.some(({ state }) => state === 'applied')) return [];
+    try {
+      const made = added ?? (await this.madeUnder(carnet, ids, plans));
+      return await owePushes(
+        carnet,
+        entries[0]!.session,
+        made,
+        (repo, ref) => this.provider.followed(repo, ref),
+        added !== undefined,
+      );
+    } catch (error) {
+      this.options.log?.(`push not recorded: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
+  // Of a commit another process made: all its entries' jobs answer for each of its commits.
+  private async madeUnder(
+    carnet: Carnet,
+    ids: readonly number[],
+    plans: ReadonlyMap<string, ProviderData>,
+  ): Promise<MadeCommit[]> {
+    const jobs = ids.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!.job);
+    const made: MadeCommit[] = [];
+    for (const [repo, plan] of plans) {
+      if (!('tag' in plan)) continue;
+      const hashes = await this.provider.made(repo, plan);
+      if (hashes.length) made.push({ repo, ref: plan.ref as string, hashes, jobs });
+    }
+    return made;
   }
 
   // Closes an agent whose work is all committed, and takes back its spaces.

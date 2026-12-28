@@ -86,7 +86,7 @@ import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
-import { expectedOf, heldGestures, isRunning, jobOwner, outdated } from './gestures.ts';
+import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
 import { leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -915,10 +915,15 @@ function heldEntries(scope: Scope): Entry[] {
           agent: null,
           job: jobOf(scope, held.job),
           title: heldTitle(held.act, held.subjects),
-          text: heldText({ ...held, agents: held.subjects, steps }),
+          text:
+            held.tool === PUSH_TOOL
+              ? held.why
+              : heldText({ ...held, agents: held.subjects, steps }),
           note: null,
           options: [
-            option(HELD_OPTION.run, HELD_LABELS.run(what), { recommended: true }),
+            option(HELD_OPTION.run, HELD_LABELS.run(what), {
+              recommended: held.args['wary'] !== true,
+            }),
             option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
           ],
           freeText: null,

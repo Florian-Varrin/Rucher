@@ -32,6 +32,7 @@ import {
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
 import { lapsedWords, permissionFor } from './permissions.ts';
+import type { HeldPush } from './push.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
@@ -539,14 +540,14 @@ function requirePossible(
   }
 }
 
-function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): void {
+function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): number {
   const same = heldGestures(carnet, session).find(
     (held) =>
       held.tool === gesture.tool &&
       JSON.stringify(held.args) === JSON.stringify(gesture.args) &&
       !outdated(carnet, session, held),
   );
-  if (same) return;
+  if (same) return same.id;
   const { id } = carnet.events.log(session, {
     type: 'gesture_held',
     agent: gesture.agents[0]?.name,
@@ -556,7 +557,57 @@ function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' |
     by: gesture.by === 'orchestrator' ? 'orchestrator' : 'main',
     why: gesture.why,
   });
+  return id;
 }
+
+export const PUSH_TOOL = 'push';
+
+/** Asks the user for a push the server could not make, or may not make unasked. */
+export function holdPush(carnet: Carnet, session: string, push: HeldPush, why: string): number {
+  return hold(carnet, session, {
+    act: 'push',
+    tool: PUSH_TOOL,
+    args: { ...push },
+    by: jobOwner(carnet, session, push.job),
+    caller: null,
+    job: push.job,
+    agents: [],
+    subjects: [`job ${push.job}`],
+    why,
+    seen: [],
+  });
+}
+
+/**
+ * Records a push about to be made, not shown while this process makes it: cut short, it is a
+ * question like any other.
+ */
+export function owePush(carnet: Carnet, session: string, push: HeldPush, why: string): number {
+  const id = holdPush(carnet, session, push, why);
+  running.add(`${session}:${id}`);
+  return id;
+}
+
+/** The push is left unmade by this process: it is asked. */
+export function showOwedPush(session: string, id: number): void {
+  running.delete(`${session}:${id}`);
+}
+
+/** The push was made, or has nothing left to ask. */
+export function settleOwedPush(carnet: Carnet, session: string, id: number): void {
+  carnet.events.log(session, { type: 'gesture', payload: { act: 'push', held: id } });
+  carnet.passedUp.drop(session, `gesture:${id}`);
+  running.delete(`${session}:${id}`);
+}
+
+// Not a tool anyone can call: only the user's yes to a held push runs it.
+const pushTool: Pick<ToolDefinition, 'name' | 'run'> = {
+  name: PUSH_TOOL,
+  run: (_carnet, session, args, _currentId, runtime) => {
+    if (!runtime?.push) throw new RucherError('INVALID_STATUS', 'No server runs this job');
+    return { text: '', pending: runtime.push(session, args as unknown as HeldPush) };
+  },
+};
 
 function tellOwner(carnet: Carnet, session: string, held: HeldGesture, text: string): void {
   carnet.mainContext.enqueue(session, {
@@ -625,7 +676,10 @@ export async function runHeld(
   held: HeldGesture,
   runtime: AgentRuntime,
 ): Promise<string> {
-  const tool = TOOLS.find((entry) => entry.name === held.tool)!;
+  const tool =
+    held.tool === PUSH_TOOL
+      ? (pushTool as ToolDefinition)
+      : TOOLS.find((entry) => entry.name === held.tool)!;
   running.add(`${session}:${held.id}`);
   // Named after who asked, not after the user who agreed.
   const caller = held.caller ?? undefined;

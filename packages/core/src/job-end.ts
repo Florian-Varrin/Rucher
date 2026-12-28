@@ -30,7 +30,7 @@ import { reviewTargetDirectory, rm } from '@rucher/system';
 import { createHash } from 'node:crypto';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
-import { heardWords, heldGestures, withdrawHeld } from './gestures.ts';
+import { heardWords, heldGestures, PUSH_TOOL, withdrawHeld } from './gestures.ts';
 import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
 import { permissionFor } from './permissions.ts';
 
@@ -222,7 +222,11 @@ function workMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
 /** One point per thing that keeps the job from being done; none when it can be declared. */
 export function jobMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
   const held = heldGestures(carnet, session)
-    .filter((gesture) => gesture.job === job && gesture.tool !== JOB_DONE_TOOL)
+    // A commit that is not pushed leaves the work done.
+    .filter(
+      (gesture) =>
+        gesture.job === job && gesture.tool !== JOB_DONE_TOOL && gesture.tool !== PUSH_TOOL,
+    )
     .map((gesture) =>
       JOB_MISSING.held(`${ACT_WORDS[gesture.act]} ${gesture.subjects.join(', ')}`.trim()),
     );
