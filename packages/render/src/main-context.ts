@@ -336,7 +336,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'agent.paused': (data: PausedLine) => ({
     line: data.reason.startsWith(OUT_OF_TOKENS)
-      ? `paused, ${data.reason}: it waits until the user resumes it`
+      ? `paused, ${data.reason}: it waits to be resumed`
       : data.resumes
         ? `paused, ${data.reason}: it goes on by itself once the computer has stayed calm`
         : `stopped for the computer, ${data.reason}: what it left running was ended`,

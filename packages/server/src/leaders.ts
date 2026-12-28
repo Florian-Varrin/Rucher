@@ -92,6 +92,11 @@ export class Leaders {
     });
   }
 
+  /** Runs a start of it through the slots. */
+  start(id: number, run: () => Promise<void>): Promise<void> {
+    return this.once(id, run);
+  }
+
   wake(id: number): void {
     if (this.stopping) return;
     this.options.wakes.settle(`${KEY}${id}`);

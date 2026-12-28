@@ -182,7 +182,13 @@ export const STOPPED_JOB_TITLE = 'Job stopped';
 export const stoppedJobText = (left: number) =>
   `${left} step${left === 1 ? '' : 's'} not started, and none starts until the job goes on`;
 
-export const LIMIT_LABELS = { nothing: 'Do nothing' };
+export const LIMIT_LABELS = {
+  nothing: 'Do nothing',
+  wait: 'Wait and resume',
+};
+
+export const LIMIT_GO_ON =
+  'The account was out of tokens and your last turn was cut. The tokens are back: go on.';
 
 export function limitTitle(harness: string, models: readonly string[]): string {
   const on = models.length > 0 ? ` for ${models.join(', ')}` : '';

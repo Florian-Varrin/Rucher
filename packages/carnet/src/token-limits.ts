@@ -17,6 +17,18 @@ export interface TokenLimit {
   sessions: string[];
 }
 
+/** An agent or a session a limit holds, until it goes on. */
+export interface TokenHold {
+  // `agent:<id>` or `session:<id>`.
+  subject: string;
+  session: string;
+  limit: number;
+  // What the user chose for that limit, kept once the limit is gone.
+  choice: string | null;
+  // The user closed its session: it waits for that one to be opened again.
+  closed: boolean;
+}
+
 export interface TokenLimitInput {
   harness: string;
   models: readonly string[];
@@ -47,13 +59,19 @@ export function listTokenLimits(ctx: Ctx): TokenLimit[] {
   );
 }
 
-/** Replaces what was known of the same harness and models. */
+/**
+ * Replaces what was known of the same harness and models. Without `kept` it is another limit: it
+ * takes over those the old one holds, unanswered again, but not those left with Do nothing.
+ */
 export function putTokenLimit(
   ctx: Ctx,
   { harness, models, until }: TokenLimitInput,
   kept: Pick<TokenLimit, 'since' | 'choice' | 'sessions'> | undefined,
 ): TokenLimit {
   const key = [...models].toSorted().join(',');
+  const select = ctx.db.prepare('SELECT * FROM token_limits WHERE harness = ? AND models = ?');
+  const before = select.get(harness, key) as unknown as Row | undefined;
+  if (before && !kept) dropTokenLimit(ctx, before.id);
   ctx.db
     .prepare(
       `INSERT INTO token_limits (harness, models, since, until, choice, sessions)
@@ -70,11 +88,64 @@ export function putTokenLimit(
       kept?.choice ?? null,
       JSON.stringify(kept?.sessions ?? []),
     );
-  return limitOf(
+  const limit = limitOf(select.get(harness, key) as unknown as Row);
+  if (before && !kept) {
+    const moved = ctx.db
+      .prepare(
+        `UPDATE token_holds SET limit_id = ?, choice = NULL
+         WHERE limit_id = ? AND choice IS NOT 'nothing' RETURNING session`,
+      )
+      .all(limit.id, before.id) as unknown as { session: string }[];
+    for (const { session } of moved) addTokenLimitSession(ctx, limit.id, session);
+  } else if (kept) {
     ctx.db
-      .prepare('SELECT * FROM token_limits WHERE harness = ? AND models = ?')
-      .get(harness, key) as unknown as Row,
-  );
+      .prepare('UPDATE token_holds SET choice = ? WHERE limit_id = ?')
+      .run(kept.choice, limit.id);
+  }
+  return limit;
+}
+
+export function listTokenHolds(ctx: Ctx): TokenHold[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT subject, session, limit_id AS "limit", choice, closed FROM token_holds
+       ORDER BY rowid`,
+    )
+    .all() as unknown as (Omit<TokenHold, 'closed'> & { closed: number })[];
+  return rows.map((row) => ({ ...row, closed: row.closed === 1 }));
+}
+
+/** One left with Do nothing stays with its limit: no later one takes it over. */
+export function holdForTokens(
+  ctx: Ctx,
+  { subject, session, limit }: Omit<TokenHold, 'choice' | 'closed'>,
+): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO token_holds (subject, session, limit_id, choice)
+       VALUES (?1, ?2, ?3, (SELECT choice FROM token_limits WHERE id = ?3))
+       ON CONFLICT (subject) DO UPDATE SET limit_id = excluded.limit_id, choice = excluded.choice
+       WHERE choice IS NOT 'nothing' OR limit_id = excluded.limit_id`,
+    )
+    .run(subject, session, limit);
+  addTokenLimitSession(ctx, limit, session);
+}
+
+export function releaseTokenHold(ctx: Ctx, subject: string): void {
+  ctx.db.prepare('DELETE FROM token_holds WHERE subject = ?').run(subject);
+}
+
+// An agent is found through its own row: a merge moves it to another session.
+const OF_SESSION = `session = ?1 OR subject IN (SELECT 'agent:' || id FROM agents WHERE session = ?1)`;
+
+/** The session's own hold goes; what else it holds waits for the session to be opened again. */
+export function closeTokenHolds(ctx: Ctx, session: string): void {
+  releaseTokenHold(ctx, `session:${session}`);
+  ctx.db.prepare(`UPDATE token_holds SET closed = 1 WHERE ${OF_SESSION}`).run(session);
+}
+
+export function reopenTokenHolds(ctx: Ctx, session: string): void {
+  ctx.db.prepare(`UPDATE token_holds SET closed = 0 WHERE ${OF_SESSION}`).run(session);
 }
 
 export function addTokenLimitSession(ctx: Ctx, id: number, session: string): void {
@@ -88,6 +159,7 @@ export function addTokenLimitSession(ctx: Ctx, id: number, session: string): voi
 
 export function chooseTokenLimit(ctx: Ctx, id: number, choice: string): void {
   ctx.db.prepare('UPDATE token_limits SET choice = ? WHERE id = ?').run(choice, id);
+  ctx.db.prepare('UPDATE token_holds SET choice = ? WHERE limit_id = ?').run(choice, id);
 }
 
 export function liftTokenLimit(ctx: Ctx, id: number): void {

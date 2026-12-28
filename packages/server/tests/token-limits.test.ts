@@ -230,6 +230,7 @@ test('agents of two sessions hit it: one question, one notice, nothing new start
   expect((await s.asked(billing))[0]!.id).toBe(question!.id);
   expect(question!.text).toContain('Back soon');
   expect(question!.options.map((one) => [one.id, one.recommended])).toEqual([
+    ['limit:wait', true],
     ['limit:nothing', false],
   ]);
   expect(s.told).toEqual(['Claude Code is out of tokens']);
@@ -551,4 +552,515 @@ test('a fork deferred to the end of the main turn does not start after a restart
   const s = await restart(first);
   await until(() => paused(s.agent('twin').note) === true, 'held');
   expect(s.runners('twin')).toEqual([]);
+});
+
+const HOUR = 3_600_000;
+
+const wait = async (s: Served) => {
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  const [question] = await s.asked();
+  await s.client.request('pending.reply', {
+    session: s.ids[0]!,
+    item: question!.id,
+    option: 'limit:wait',
+  });
+  expect(await s.asked()).toEqual([]);
+};
+
+const started = (s: Served) => s.harness.runners.filter((one) => one.opts.agent);
+
+test('a far or unknown limit recommends what it can offer', async () => {
+  const s = await serve();
+  const cache = await s.launch('cache');
+  cache.outOfTokens({ until: s.time.in(30) });
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  const [far] = await s.asked();
+  expect(far!.options.map((one) => [one.id, one.recommended])).toEqual([
+    ['limit:wait', true],
+    ['limit:nothing', false],
+  ]);
+});
+
+test.each(restarts)(
+  'waited for, one is tried at the time and the others follow%s',
+  async (_, then) => {
+    const first = await serve();
+    const one = await first.launch('one');
+    const two = await first.launch('two');
+    const back = first.time.in(1);
+    one.outOfTokens({ until: back });
+    two.outOfTokens({ until: back });
+    await until(() => paused(first.agent('two').note) === true, 'two paused');
+    await wait(first);
+    const s = await then(first);
+    const before = started(s).length;
+    await settle();
+    expect(started(s)).toHaveLength(before);
+
+    // The one tried stays in its turn: the other one waits for its end.
+    s.harness.holdAgents = true;
+    s.time.later(2 * HOUR);
+    await until(() => started(s).length === before + 1, 'one tried');
+    await until(() => started(s).at(-1)!.sent.length > 0, 'told');
+    await settle();
+    expect(started(s)).toHaveLength(before + 1);
+  },
+);
+
+test.each([
+  ['before', 0],
+  ['after', 2 * HOUR],
+])('everything goes on once a try works, restarted %s the time', async (_, ahead) => {
+  const first = await serve();
+  await first.handedIn('asked');
+  const one = await first.launch('one');
+  one.outOfTokens({ until: first.time.in(1) });
+  await until(() => paused(first.agent('one').note) === true, 'one paused');
+  await first.say('asked', 'and the tests?');
+  await until(() => paused(first.agent('asked').note) === true, 'asked held');
+  await first.create('later');
+  await until(() => paused(first.agent('later').note) === true, 'later held');
+  await wait(first);
+  await first.stop();
+  first.time.later(ahead);
+  const s = await restart(first);
+  s.time.later(2 * HOUR - ahead);
+
+  await until(() => sentTo(s, 'one').length > 0, 'one resumed');
+  await until(() => sentTo(s, 'asked').includes('and the tests?'), 'asked read');
+  await until(() => sentTo(s, 'later').length > 0, 'later briefed');
+  await settle();
+  expect(sentTo(s, 'asked').filter((text) => text === 'and the tests?')).toHaveLength(1);
+  expect(await s.asked()).toEqual([]);
+  expect(inCarnet(s.env, (carnet) => carnet.tokenLimits.list())).toEqual([]);
+});
+
+test('still out at the time, with a new time: all stay paused until it', async () => {
+  const s = await serve();
+  const one = await s.launch('one');
+  const two = await s.launch('two');
+  one.outOfTokens({ until: s.time.in(1) });
+  two.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('two').note) === true, 'two paused');
+  await wait(s);
+  const before = started(s).length;
+  s.harness.holdAgents = true;
+  s.time.later(2 * HOUR);
+  await until(() => started(s).length === before + 1, 'tried');
+  const tried = started(s).at(-1)!;
+  await until(() => tried.sent.length > 0, 'told');
+  const back = s.time.in(3);
+  tried.outOfTokens({ until: back });
+  await until(() => tried.closed, 'paused again');
+  await settle();
+  expect(started(s)).toHaveLength(before + 1);
+  expect(await s.asked()).toEqual([]);
+  expect(s.told).toHaveLength(1);
+  const [limit] = inCarnet(s.env, (carnet) => carnet.tokenLimits.list());
+  expect(limit).toMatchObject({ choice: 'wait', until: back });
+  expect(paused(s.agent('one').note)).toBe(true);
+  expect(paused(s.agent('two').note)).toBe(true);
+
+  s.time.later(4 * HOUR);
+  await until(() => started(s).length === before + 2, 'tried again');
+});
+
+test('still out at the time, with none: asked again', async () => {
+  const s = await serve();
+  const one = await s.launch('one');
+  one.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('one').note) === true, 'paused');
+  await wait(s);
+  s.harness.holdAgents = true;
+  s.time.later(2 * HOUR);
+  await until(() => started(s).length === 2, 'tried');
+  const tried = started(s)[1]!;
+  await until(() => tried.sent.length > 0, 'told');
+  tried.outOfTokens();
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  const [question] = await s.asked();
+  expect(question!.options.map((one) => one.id)).toEqual(['limit:nothing']);
+  expect(s.told).toHaveLength(2);
+  await settle();
+  expect(started(s)).toHaveLength(2);
+  expect(paused(s.agent('one').note)).toBe(true);
+});
+
+test.each(restarts)('the session goes on by itself before its agents%s', async (_, then) => {
+  const first = await serve();
+  const [cart] = first.ids as [string];
+  const say = (text: string) =>
+    first.client.request('chat.send', { session: cart, target: { to: 'main' }, text });
+  const cache = await first.launch('cache');
+  await first.client.request('session.resume', { session: cart });
+  await say('open');
+  const main = first.harness.runners.findLast((one) => !one.opts.agent)!;
+  await say('then this');
+  const back = first.time.in(1);
+  main.outOfTokens({ until: back });
+  cache.outOfTokens({ until: back });
+  await until(() => paused(first.agent('cache').note) === true, 'paused');
+  await wait(first);
+  const s = await then(first);
+  const mains = () => s.harness.runners.filter((one) => !one.opts.agent);
+  const read = () => mains().flatMap((one) => one.sent.map((input) => input.text));
+  const agents = started(s).length;
+
+  s.time.later(2 * HOUR);
+  await until(() => read().some((text) => text.includes('The tokens are back')), 'went on');
+  await until(() => read().some((text) => text.includes('then this')), 'queue sent');
+  await until(() => started(s).length === agents + 1, 'agent resumed');
+  expect(read().filter((text) => text.includes('then this'))).toHaveLength(1);
+  expect(inCarnet(s.env, (carnet) => carnet.queue.list(cart))).toEqual([]);
+});
+
+test('waited for, a thread and a fork deferred to the main turn go on', async () => {
+  const s = await serve();
+  const [cart] = s.ids as [string];
+  const questions = [{ text: 'Which client?', recommendation: 'ioredis' }];
+  await s.handedIn('cache', { questions }, 'plan');
+  const say = (text: string) =>
+    s.client.request('chat.send', {
+      session: cart,
+      target: { to: 'main' },
+      text,
+      messageId: randomUUID(),
+    });
+  await s.client.request('session.resume', { session: cart });
+  await say('hello');
+  await say('open');
+  await s.client.request('agent.create', {
+    session: cart,
+    name: 'twin',
+    task: 'Look',
+    kind: 'research',
+    mode: 'fork',
+    mission: 'Look.',
+  });
+  const other = await s.launch('other', s.ids[1]);
+  other.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('other', s.ids[1]).note) === true, 'other paused');
+  const { thread } = await s.client.request('discussion.open', {
+    session: cart,
+    agent: 'cache',
+    item: 'question',
+    n: 1,
+  });
+  await s.client.request('chat.send', {
+    session: cart,
+    target: { to: 'thread', id: thread.id },
+    text: 'why ioredis?',
+    messageId: randomUUID(),
+  });
+  await until(() => paused(s.agent('cache').note) === true, 'thread held');
+  await expect.poll(async () => (await s.asked(s.ids[1])).length).toBe(1);
+  const [question] = await s.asked(s.ids[1]);
+  await s.client.request('pending.reply', {
+    session: s.ids[1]!,
+    item: question!.id,
+    option: 'limit:wait',
+  });
+  const main = s.harness.runners.find(
+    (one) => !one.opts.agent && one.opts.env?.['RUCHER_SESSION_ID'] === cart,
+  )!;
+  main.report({ type: 'turn-end', reason: 'interrupted' });
+
+  s.time.later(2 * HOUR);
+  await until(() => sentTo(s, 'cache').some((text) => text.includes('why ioredis?')), 'asked');
+  await until(() => sentTo(s, 'twin').length > 0, 'twin briefed');
+  await until(() => s.runners('other', s.ids[1]).length === 2, 'other resumed');
+});
+
+test.each([
+  ['before', 0],
+  ['after', 2 * HOUR],
+])('a pause the server stops in the middle of stays held, back %s the time', async (_, ahead) => {
+  const first = await serve();
+  const cache = await first.launch('cache');
+  cache.holding = true;
+  await first.say('cache', 'and the tests?');
+  await until(() => cache.unread.length === 1, 'unread');
+  // The pause is still taking the message back.
+  cache.withdraw = () => new Promise(() => undefined);
+  cache.outOfTokens({ until: first.time.in(1) });
+  await until(() => first.told.length === 1, 'told');
+  await first.stop();
+  first.time.later(ahead);
+  const s = await restart(first);
+  await settle();
+  expect(s.agent('cache').stopped?.kind).toBe('paused');
+  expect(s.harness.runners.filter((one) => one.opts.agent)).toEqual([]);
+  await wait(s);
+  s.time.later(2 * HOUR);
+  await until(() => sentTo(s, 'cache').includes('and the tests?'), 'read');
+  await settle();
+  expect(sentTo(s, 'cache').filter((text) => text === 'and the tests?')).toHaveLength(1);
+});
+
+const main = (s: Served, session = s.ids[0]!) =>
+  s.harness.runners.findLast(
+    (one) => !one.opts.agent && one.opts.env?.['RUCHER_SESSION_ID'] === session,
+  )!;
+
+const toMain = (s: Served, text: string, session = s.ids[0]!) =>
+  s.client.request('chat.send', {
+    session,
+    target: { to: 'main' },
+    text,
+    messageId: randomUUID(),
+  });
+
+const readByMains = (s: Served) =>
+  s.harness.runners.filter((one) => !one.opts.agent).flatMap((one) => one.sent);
+
+// A session cut in a turn, and an agent paused by the same limit.
+async function cutSession(s: Served, until_ = s.time.in(1)) {
+  const cache = await s.launch('cache');
+  await s.client.request('session.resume', { session: s.ids[0]! });
+  await toMain(s, 'open');
+  const runner = main(s);
+  await until(() => runner.sent.length > 0, 'main read');
+  runner.outOfTokens({ until: until_ });
+  cache.outOfTokens({ until: until_ });
+  await until(() => paused(s.agent('cache').note) === true, 'paused');
+  return runner;
+}
+
+// Its runner may be opened again for its agents: only a try would repeat.
+async function expectNotTriedAgain(s: Served) {
+  await settle();
+  const count = s.harness.runners.length;
+  await settle();
+  expect(s.harness.runners).toHaveLength(count);
+  expect(inCarnet(s.env, (carnet) => carnet.tokenLimits.holds())).toEqual([]);
+}
+
+test('a session that dies in its try is not tried again, the agent goes next', async () => {
+  const s = await serve();
+  const runner = await cutSession(s);
+  await wait(s);
+  runner.holding = true;
+  s.time.later(2 * HOUR);
+  await until(() => runner.unread.length === 1, 'told to go on');
+  runner.die();
+  await until(() => s.runners('cache').length === 2, 'agent tried');
+  await expectNotTriedAgain(s);
+});
+
+test('a session that dies as it starts for its try is not tried again', async () => {
+  const first = await serve();
+  await cutSession(first);
+  await wait(first);
+  await first.stop();
+  const s = await serve(first.time, { root: first.root, env: first.env }, first.sessions);
+  s.harness.bootsSlowly = true;
+  s.time.later(2 * HOUR);
+  await until(() => s.harness.runners.some((one) => !one.opts.agent), 'started');
+  main(s).die();
+  await until(() => s.runners('cache').length === 1, 'agent tried');
+  await expectNotTriedAgain(s);
+});
+
+test('the first sign of work proves the try: the others do not wait for its end', async () => {
+  const s = await serve();
+  const one = await s.launch('one');
+  const two = await s.launch('two');
+  one.outOfTokens({ until: s.time.in(1) });
+  two.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('two').note) === true, 'two paused');
+  await wait(s);
+  s.harness.holdAgents = true;
+  s.time.later(2 * HOUR);
+  await until(() => started(s).length === 3, 'tried');
+  const tried = started(s)[2]!;
+  await until(() => tried.sent.length > 0, 'told');
+  await settle();
+  expect(started(s)).toHaveLength(3);
+  await tried.read('mid-turn');
+  tried.report({
+    type: 'permission',
+    id: randomUUID(),
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run',
+    raw: {},
+    toolCallId: 'call',
+  });
+  await until(() => started(s).length === 4, 'the other one');
+});
+
+test('a try that shows nothing gives its turn to the next after a while', async () => {
+  const s = await serve();
+  const one = await s.launch('one');
+  const two = await s.launch('two');
+  one.outOfTokens({ until: s.time.in(1) });
+  two.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('two').note) === true, 'two paused');
+  await wait(s);
+  s.harness.holdAgents = true;
+  s.time.later(2 * HOUR);
+  await until(() => started(s).length === 3, 'tried');
+  s.time.later(6 * 60_000);
+  await until(() => started(s).length === 4, 'the next one');
+});
+
+test.each([
+  ['one good turn', true],
+  ['a lift with nothing to try', false],
+])('after %s, the next refusal is another limit and asks again', async (_, goodTurn) => {
+  const s = await serve();
+  const cache = await s.launch('cache');
+  cache.outOfTokens({ until: s.time.in(1) });
+  await until(() => paused(s.agent('cache').note) === true, 'paused');
+  await wait(s);
+  if (!goodTurn) {
+    await s.client.request('agent.close', { session: s.ids[0]!, agent: 'cache' });
+  }
+  s.time.later(2 * HOUR);
+  await expect.poll(() => inCarnet(s.env, (carnet) => carnet.tokenLimits.list())).toEqual([]);
+  const next = await s.launch('next');
+  next.outOfTokens({ until: s.time.in(100) });
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  expect(s.told).toHaveLength(2);
+  await settle();
+  const [limit] = inCarnet(s.env, (carnet) => carnet.tokenLimits.list());
+  expect(limit!.choice).toBeNull();
+});
+
+const answer = async (s: Served, title: string, option: string) => {
+  await expect.poll(async () => (await s.asked()).map((item) => item.title)).toContain(title);
+  const item = (await s.asked()).find((one) => one.title === title)!;
+  await s.client.request('pending.reply', { session: s.ids[0]!, item: item.id, option });
+};
+
+const OPUS = 'Claude Code is out of tokens for opus';
+const ACCOUNT = 'Claude Code is out of tokens';
+
+test.each([
+  ['the model first', true],
+  ['the account first', false],
+])('Do nothing on one limit is kept when another is waited for, %s', async (_, opusFirst) => {
+  const s = await serve();
+  const [left, other] = opusFirst ? ['big', 'small'] : ['small', 'big'];
+  const models = { big: 'opus', small: 'sonnet' } as const;
+  const first = await s.launch(left!, s.ids[0], models[left as 'big']);
+  first.outOfTokens({ until: s.time.in(1), ...(opusFirst ? { models: ['opus'] } : {}) });
+  await until(() => paused(s.agent(left!).note) === true, 'first paused');
+  await answer(s, opusFirst ? OPUS : ACCOUNT, 'limit:nothing');
+  s.time.later(2 * HOUR);
+  const second = await s.launch(other!, s.ids[0], models[other as 'big']);
+  second.outOfTokens({ until: s.time.in(1), ...(opusFirst ? {} : { models: ['opus'] }) });
+  await until(() => paused(s.agent(other!).note) === true, 'second paused');
+  await answer(s, opusFirst ? ACCOUNT : OPUS, 'limit:wait');
+  s.time.later(2 * HOUR);
+  await until(() => s.runners(other!).length === 2, 'the waited one resumed');
+  await settle();
+  expect(s.runners(left!)).toHaveLength(1);
+  expect(paused(s.agent(left!).note)).toBe(true);
+});
+
+test('the question stays when only a session was cut and another one works', async () => {
+  const s = await serve();
+  const [cart, billing] = s.ids as [string, string];
+  await s.client.request('session.resume', { session: cart });
+  await toMain(s, 'open');
+  const runner = main(s);
+  await until(() => runner.sent.length > 0, 'main read');
+  runner.outOfTokens();
+  await expect.poll(async () => (await s.asked()).length).toBe(1);
+  await s.client.request('session.resume', { session: billing });
+  await toMain(s, 'hello', billing);
+  await expect.poll(async () => (await s.asked(cart))[0]?.text).toContain('The tokens are back.');
+  await settle();
+  const [question] = await s.asked(cart);
+  expect(question!.options[0]!.id).toBe('limit:wait');
+  await s.client.request('pending.reply', {
+    session: cart,
+    item: question!.id,
+    option: 'limit:wait',
+  });
+  await until(
+    () => readByMains(s).some((input) => input.text.includes('The tokens are back')),
+    'went on',
+  );
+});
+
+test('cut sessions go on a few at a time', async () => {
+  const first = await serve(clock(), home(), ['one', 'two', 'three', 'four']);
+  const until_ = first.time.in(1);
+  for (const session of first.ids) {
+    await first.client.request('session.resume', { session });
+    await toMain(first, 'open', session);
+    const runner = main(first, session);
+    await until(() => runner.sent.length > 0, 'read');
+    runner.outOfTokens({ until: until_ });
+  }
+  await expect
+    .poll(() => inCarnet(first.env, (carnet) => carnet.tokenLimits.holds().length))
+    .toBe(4);
+  await wait(first);
+  await first.stop();
+  const s = await serve(first.time, { root: first.root, env: first.env }, first.sessions);
+  s.harness.bootsSlowly = true;
+  s.time.later(2 * HOUR);
+  const mains = () => s.harness.runners.filter((one) => !one.opts.agent);
+  await until(() => mains().length === 1, 'one tried');
+  await settle();
+  expect(mains()).toHaveLength(1);
+  await mains()[0]!.boot();
+  await until(() => mains().length === 3, 'two more');
+  await settle();
+  expect(mains()).toHaveLength(3);
+  await mains()[1]!.boot();
+  await mains()[2]!.boot();
+  await until(() => mains().length === 4, 'the last one');
+});
+
+// A session cut in a turn.
+async function cutInTurn(s: Served, session: string) {
+  await s.client.request('session.resume', { session });
+  await toMain(s, 'open', session);
+  const runner = main(s, session);
+  await until(() => runner.sent.length > 0, 'main read');
+  runner.outOfTokens({ until: s.time.in(1) });
+  await expect
+    .poll(() => inCarnet(s.env, (carnet) => carnet.tokenLimits.holds().length))
+    .toBeGreaterThan(0);
+}
+
+const holds = (s: Served) => inCarnet(s.env, (carnet) => carnet.tokenLimits.holds());
+
+test.each<[string, (carnet: Carnet, session: string) => unknown]>([
+  ['deleted', (carnet, session) => carnet.sessions.discard(session)],
+  [
+    'merged into another',
+    (carnet, session) => carnet.sessions.merge(session, carnet.sessions.byName('cart')!.id),
+  ],
+  ['archived', (carnet, session) => carnet.sessions.drop(session, { byHand: true })],
+])('a session %s while waited for stops neither the server nor the others', async (_, remove) => {
+  const first = await serve();
+  const [cart, billing] = first.ids as [string, string];
+  const cache = await first.launch('cache');
+  await cutInTurn(first, billing);
+  cache.outOfTokens({ until: first.time.in(1) });
+  await until(() => paused(first.agent('cache').note) === true, 'paused');
+  await wait(first);
+  await first.stop();
+  // The next server has not opened it: no close of its own lets the hold go.
+  const s = await serve(first.time, { root: first.root, env: first.env }, ['cart']);
+  inCarnet(s.env, (carnet) => remove(carnet, billing));
+  s.time.later(2 * HOUR);
+  await until(() => s.runners('cache', cart).length === 1, 'the agent resumed');
+  await expect.poll(() => holds(s)).toEqual([]);
+  await s.client.request('state.snapshot', {});
+});
+
+test('a session the user closes after Wait and resume is not opened again', async () => {
+  const s = await serve();
+  await cutInTurn(s, s.ids[0]!);
+  await wait(s);
+  await s.client.request('session.close', { session: s.ids[0]! });
+  s.time.later(2 * HOUR);
+  await expectNotTriedAgain(s);
+  await expect.poll(() => inCarnet(s.env, (carnet) => carnet.tokenLimits.list())).toEqual([]);
 });

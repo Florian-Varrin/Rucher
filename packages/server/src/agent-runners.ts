@@ -16,6 +16,7 @@ import {
   noteTurnRecovered,
   OUT_OF_TOKENS,
   leadStays,
+  leadState,
   noteAnswer,
   noteRoundRead,
   moveLead,
@@ -70,13 +71,14 @@ import {
   harnessPermissionMode,
   type Permissions,
   setCompacting,
+  isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
-import type { TokenLimits } from './token-limits.ts';
+import type { Started, TokenLimits } from './token-limits.ts';
 
 const STOPPED_BY_SHUTDOWN = 'server stopped';
 const PROCESS_DIED = 'its process died';
@@ -189,8 +191,9 @@ interface AgentLive extends CompactionState, ProgressState {
   carried?: ReadonlySet<string>;
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
-  // When it last read a message.
+  // When it last read a message, and when the one it did something about was read.
   readAt?: string;
+  proved?: string | undefined;
   // Its turn failed for a token limit.
   limited?: boolean;
   // The limit its pause is for.
@@ -327,6 +330,8 @@ export interface AgentRunnersOptions {
   // A turn of an agent failed for a token limit.
   limitHit: (limit: TokenLimit) => void;
   leadLaunch: (id: number) => Promise<void>;
+  // Runs a start of an orchestrator through its slots.
+  leadSlot: (id: number, run: () => Promise<void>) => Promise<void>;
 }
 
 type How = 'fork' | 'cold' | 'resume';
@@ -457,6 +462,8 @@ export class AgentRunners {
   private stopCause = SESSION_CLOSED_CAUSE;
   private stopping = false;
   private readonly queued = new Map<number, Queued>();
+  // Out of the queue, their start under way.
+  private readonly dequeued = new Set<number>();
   // Given room, until their start reads it.
   private readonly admitted = new Set<number>();
 
@@ -723,7 +730,7 @@ export class AgentRunners {
   }
 
   /** Sends what agents have not read and nothing here holds: after a restart, or a detach. */
-  recover(session?: string, agent?: number): void {
+  recover(session?: string, agent?: number, byHand = false): void {
     const agents = new Map<number, Row[]>();
     for (const row of this.options.store.workspace(null).agents.keptMessages()) {
       if (session !== undefined && row.session !== session) continue;
@@ -736,13 +743,13 @@ export class AgentRunners {
       agents.set(row.agentId, rows);
     }
     for (const [id, rows] of agents) {
-      void this.recoverAgent(id, rows).catch((error: unknown) => {
+      void this.recoverAgent(id, rows, byHand).catch((error: unknown) => {
         this.options.log(`agent ${id} unread messages not sent: ${(error as Error).message}`);
       });
     }
   }
 
-  private async recoverAgent(id: number, rows: Row[]): Promise<void> {
+  private async recoverAgent(id: number, rows: Row[], byHand: boolean): Promise<void> {
     const release = () => rows.forEach((row) => this.inHand.delete(`${id}:${row.id}`));
     const { carnet, agent } = this.locate(id);
     const { archivedAt } = carnet.sessions.require(agent.session);
@@ -750,8 +757,13 @@ export class AgentRunners {
     // Kept until the server may run it: a terminal holds it, or it belongs to copied data.
     if (!runsAgents(carnet, agent.session) || copyRefusal(carnet, agent)) return release();
     if (agent.role === 'orchestrator') {
-      // It starts once no token limit holds it back.
-      if (leadStays(agent) || this.options.limits.blocking(agent.model)) return release();
+      // Its messages are shown as queued while a token limit keeps it from reading them.
+      const held = leadState(agent) === 'held';
+      if (leadStays(agent) && !held) return release();
+      if (held || (!byHand && this.options.limits.blocking(agent.model))) {
+        this.showAway(agent, rows);
+        return release();
+      }
     }
     const read = await this.transcriptIds(carnet, agent);
     if (this.stopping) return;
@@ -770,6 +782,18 @@ export class AgentRunners {
     }
     for (const row of unread) this.recovered.add(`${id}:${row.id}`);
     await this.replay(id, this.ordered(carnet, agent, unread));
+  }
+
+  private showAway({ session, name }: Agent, rows: Row[]): void {
+    const conversation = { session, agent: name };
+    for (const { id, kept } of rows) {
+      const { input, thread, silent } = kept;
+      if (silent || this.options.outbox.isAway(conversation, id)) continue;
+      const at = new Date().toISOString();
+      const message = { messageId: id, text: shownText(input), ...imageCount(input), at };
+      this.options.outbox.add({ ...conversation, thread, ...message }, true);
+    }
+    this.options.outbox.setAway(conversation);
   }
 
   // Threads first, as what waited behind their turn still does. A resume puts an unread round or
@@ -920,7 +944,9 @@ export class AgentRunners {
     if (agent.role === 'orchestrator') {
       // As for any resume, its session opens.
       this.options.openMain(carnet.sessions.require(agent.session));
-      moveLead(carnet, id, { to: 'resume' });
+      if (leadState(agent) === 'held') this.wakeHeld(id);
+      else moveLead(carnet, id, { to: 'resume' });
+      this.options.limits.release(`agent:${id}`);
       this.options.changed();
       return {};
     }
@@ -949,6 +975,7 @@ export class AgentRunners {
     if (agent.harnessRef && (atTask || held.messages.length === 0)) held.cut ??= cut();
     held.refusal = this.gone(id, this.closes.get(agent.session));
     if (force) return this.force(id, held.cut ?? '');
+    this.options.limits.release(`agent:${id}`);
     held.limit = undefined;
     held.byHand = true;
     held.told = false;
@@ -1036,6 +1063,7 @@ export class AgentRunners {
   // Out of the queue for room, which it would block, until a person starts it.
   private park(id: number, entry: Queued, limit: TokenLimit | undefined): void {
     this.options.room.drop(String(id));
+    if (limit && this.options.limits.leftAlone(`agent:${id}`, limit)) limit = undefined;
     const known = entry.limit === true;
     entry.limit = true;
     entry.told = true;
@@ -1051,8 +1079,8 @@ export class AgentRunners {
           carnet.agents.waitForRoom(id);
         }
         carnet.agents.moveStatus(id, agent.status, shortNote(`${PAUSED_NOTE}: ${cause}`));
-        if (limit) this.options.limits.joined(limit, agent.session);
       }
+      if (limit) this.options.limits.hold(`agent:${id}`, agent.session, limit);
       this.keep(id);
     } catch (error) {
       this.options.log(`agent ${id} not held: ${(error as Error).message}`);
@@ -1080,15 +1108,112 @@ export class AgentRunners {
       if (live.lead) {
         live.cutting = true;
         limits.joined(limit, live.session);
+        this.holdLead(live.id, limit);
         this.options.leadCut(live.id);
-        // What it has not read stays in Carnet.
+        // What it has not read stays in Carnet, to be sent again.
         for (const id of live.sent.keys()) this.recovered.add(`${live.id}:${id}`);
+        const conversation = { session: live.session, agent: live.name };
+        for (const id of this.options.outbox.setAway(conversation)) {
+          this.inHand.delete(`${live.id}:${id}`);
+        }
         void this.stop(live.id);
       } else void this.pause(live.id, cause, false, limit);
     }
     for (const [id, entry] of this.queued) {
-      if (entry.limit || entry.byHand || !limits.covers(limit, this.modelOf(id))) continue;
+      if (entry.byHand || !limits.covers(limit, this.modelOf(id))) continue;
       this.park(id, entry, limit);
+    }
+  }
+
+  private holdLead(id: number, limit: TokenLimit): void {
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (leadStays(agent) && leadState(agent) !== 'held') return;
+      if (this.options.limits.leftAlone(`agent:${id}`, limit)) return;
+      this.options.limits.hold(`agent:${id}`, agent.session, limit);
+      const cause = this.options.limits.cause(limit);
+      if (agent.stopped) carnet.agents.recause(id, cause);
+      else carnet.agents.markStopped(id, { kind: 'paused', cause });
+      carnet.agents.moveStatus(id, agent.status, shortNote(`${PAUSED_NOTE}: ${cause}`));
+    } catch (error) {
+      this.options.log(`orchestrator ${id} not held: ${(error as Error).message}`);
+    }
+  }
+
+  // Lifts the hold and tells it to go on; what it has not read follows.
+  private wakeHeld(id: number): boolean {
+    const { carnet, agent } = this.locate(id);
+    const { archivedAt } = carnet.sessions.require(agent.session);
+    if (archivedAt || !runsAgents(carnet, agent.session)) return false;
+    this.dequeued.add(id);
+    const run = async () => {
+      // A stop may have come while it waited for its slot.
+      if (leadState(this.locate(id).agent) !== 'held') return;
+      if (this.options.limits.isClosed(`agent:${id}`)) return;
+      this.options.openMain(carnet.sessions.require(agent.session));
+      const text = resumeText(OUT_OF_TOKENS, false, undefined);
+      await this.send(id, { id: randomUUID(), text }, { silent: true, volatile: true });
+    };
+    void this.options
+      .leadSlot(id, run)
+      .catch((error: unknown) => {
+        this.options.log(`orchestrator ${agent.name} not resumed: ${(error as Error).message}`);
+        this.options.limits.release(`agent:${id}`);
+        this.options.leadFailed(agent);
+      })
+      .finally(() => this.dequeued.delete(id));
+    return true;
+  }
+
+  /** Lets one a limit holds go on, unless another limit holds it too. */
+  goOnHeld(id: number, limit: number, trial: boolean): Started {
+    const agent = this.options.store.workspace(null).agents.byId(id);
+    if (!agent) return 'gone';
+    const lead = agent.role === 'orchestrator';
+    const entry = this.queued.get(id);
+    // Already on its way through its slots.
+    if (lead && this.dequeued.has(id)) return 'later';
+    if (lead ? leadState(agent) !== 'held' : !entry?.limit) {
+      // Its pause may still be under way.
+      return this.live.get(id)?.pausing ? 'later' : 'gone';
+    }
+    if (this.options.limits.blocking(agent.model, limit)) return 'later';
+    if (lead) return this.wakeHeld(id) ? 'started' : 'gone';
+    this.letGoOn(id, entry!, trial);
+    return 'started';
+  }
+
+  /** Whether one let go on still waits for room. */
+  waitsToStart(id: number): boolean {
+    const queued = this.queued.get(id);
+    return !!queued && !queued.limit;
+  }
+
+  /** Whether one that was tried is still on its way or at work. */
+  trying(id: number): boolean {
+    const live = this.live.get(id);
+    return (
+      this.dequeued.has(id) ||
+      (!!live && !live.closing && (live.activity !== 'idle' || live.briefing !== undefined))
+    );
+  }
+
+  private letGoOn(id: number, entry: Queued, byHand: boolean): void {
+    this.options.limits.release(`agent:${id}`);
+    try {
+      const { agent } = this.locate(id);
+      const atTask = agent.status === 'running' && !agent.pendingStatus;
+      if (agent.harnessRef && (atTask || entry.messages.length === 0)) {
+        entry.cut ??= resumeText(OUT_OF_TOKENS, false, this.asked.get(id));
+      }
+      entry.refusal = this.gone(id, this.closes.get(agent.session));
+      entry.limit = undefined;
+      entry.byHand = byHand;
+      entry.boot = true;
+      this.ask(id, entry);
+      this.keep(id);
+    } catch (error) {
+      this.options.log(`agent ${id} not resumed: ${(error as Error).message}`);
     }
   }
 
@@ -1160,6 +1285,7 @@ export class AgentRunners {
     if (!queued) return undefined;
     this.queued.delete(id);
     this.options.room.drop(String(id));
+    this.options.limits.release(`agent:${id}`);
     try {
       const { carnet, agent } = this.locate(id);
       carnet.agents.leaveRoom(id);
@@ -1192,6 +1318,7 @@ export class AgentRunners {
       queued.settle = undefined;
     };
     const failure = cut === undefined ? 'did not start' : 'did not resume';
+    this.dequeued.add(id);
     await this.guarded(id, failure, async () => {
       const { carnet, agent } = this.locate(id);
       if (agent.status === 'closed' || this.live.has(id) || this.deferred.has(id)) return;
@@ -1215,6 +1342,7 @@ export class AgentRunners {
         this.admitted.delete(id);
       }
     });
+    this.dequeued.delete(id);
     // One the machine paused and takes up again by itself.
     if (queued.paused !== undefined && !queued.settle) {
       const { carnet, agent } = this.locate(id);
@@ -1337,6 +1465,36 @@ export class AgentRunners {
   shuttingDown(): void {
     this.stopping = true;
     this.stopCause = STOPPED_BY_SHUTDOWN;
+    for (const live of this.live.values()) this.holdNow(live);
+  }
+
+  // A pause for a token limit still under way is written now: nothing is once the server stops.
+  private holdNow(live: AgentLive): void {
+    const { id, limit } = live;
+    if (!limit || !live.pausing || this.queued.has(id)) return;
+    try {
+      const { carnet, agent } = this.locate(id);
+      const running = agent.status === 'running' && !agent.pendingStatus;
+      const why = this.options.limits.cause(limit);
+      if (running) {
+        carnet.agents.markStopped(id, { kind: 'paused', cause: why });
+        carnet.agents.waitForRoom(id);
+      }
+      this.options.limits.hold(`agent:${id}`, agent.session, limit);
+      this.queued.set(
+        id,
+        this.queuedFor(this.locate(id).agent, {
+          // Its messages are kept in Carnet, and join it from there.
+          cut: running ? resumeText(why, false, this.asked.get(id)) : undefined,
+          boot: true,
+          told: true,
+          limit: true,
+        }),
+      );
+      this.keep(id);
+    } catch (error) {
+      this.options.log(`agent ${id} not held: ${(error as Error).message}`);
+    }
   }
 
   launch(id: number): Promise<void> {
@@ -1696,6 +1854,7 @@ export class AgentRunners {
       await (live.pausing ?? live.closing);
     }
     const { carnet, agent } = this.locate(id);
+    const held = agent.role === 'orchestrator' && leadState(agent) === 'held';
     if (agent.role === 'orchestrator') {
       // What the server sends never lifts a stop only a person lifts.
       if (!options.automatic) moveLead(carnet, id, { to: 'resume' });
@@ -1724,12 +1883,17 @@ export class AgentRunners {
     if (input.id === undefined) {
       await this.forward(id, sent);
       read?.();
-      return;
+    } else {
+      await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
+        ...options,
+        onRead: read,
+      });
     }
-    await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
-      ...options,
-      onRead: read,
-    });
+    // What the limit kept from it follows what lifted the hold.
+    if (held) {
+      this.options.limits.release(`agent:${id}`);
+      this.recover(agent.session, id, true);
+    }
   }
 
   private planRead(carnet: Carnet, agent: Agent, version: number): void {
@@ -1754,6 +1918,10 @@ export class AgentRunners {
     const { outbox } = this.options;
     const conversation = { session: agent.session, agent: agent.name };
     if (!outbox.has(conversation, messageId)) return false;
+    if (outbox.isAway(conversation, messageId)) {
+      outbox.remove(conversation, messageId, 'withdrawn');
+      return true;
+    }
     const waiting = this.deferred.get(agent.id) ?? this.queued.get(agent.id);
     if (waiting) {
       const withdrawn = waiting.messages.find((message) => message.id === messageId);
@@ -2145,9 +2313,9 @@ export class AgentRunners {
     try {
       const { carnet, agent } = this.locate(id);
       if (agent.deferred) carnet.agents.setDeferred(id, false);
-      if (!this.live.has(id)) {
-        this.options.outbox.stopped({ session: agent.session, agent: agent.name });
-      }
+      const conversation = { session: agent.session, agent: agent.name };
+      this.options.outbox.bringBack(conversation);
+      if (!this.live.has(id)) this.options.outbox.stopped(conversation);
       this.forgetAll(carnet, id);
     } catch {
       // The row may already be gone.
@@ -2297,6 +2465,7 @@ export class AgentRunners {
       });
       // Written with the mark: a server that dies from here on finds its place.
       this.queued.set(id, entry);
+      if (limit) this.options.limits.hold(`agent:${id}`, session, limit);
       this.keep(id);
       live.carried = new Set(messages.flatMap((message) => message.id ?? []));
     }
@@ -2516,7 +2685,9 @@ export class AgentRunners {
     for (const agent of ended) this.done(agent);
     const keeps = this.keeps(session);
     for (const agent of carnet.agents.list(session)) {
-      if (keeps) this.letGo(agent.id);
+      // What a held orchestrator has not read stays with its hold, which a close leaves.
+      const held = agent.role === 'orchestrator' && leadState(agent) === 'held';
+      if (keeps || held) this.letGo(agent.id);
       else this.forgetAll(carnet, agent.id);
     }
     this.options.changed();
@@ -2862,6 +3033,11 @@ export class AgentRunners {
           this.options.limitHit(this.options.limits.report(live.session, event));
           continue;
         }
+        if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
+          live.proved = live.readAt;
+          const by = `agent:${live.id}`;
+          this.options.limits.answered(this.modelOf(live.id), live.readAt, by);
+        }
         this.noteTools(live, event);
         if (event.type === 'usage') {
           live.usage = addUsage(live.usage, event);
@@ -2934,7 +3110,8 @@ export class AgentRunners {
             }
             live.turns = (live.turns ?? 0) + 1;
             if (event.reason === 'done') {
-              this.options.limits.answered(this.modelOf(live.id), live.readAt);
+              const by = `agent:${live.id}`;
+              this.options.limits.answered(this.modelOf(live.id), live.readAt, by);
             }
             if (event.reason !== 'failed') {
               live.turned = true;

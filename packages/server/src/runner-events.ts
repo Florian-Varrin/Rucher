@@ -355,3 +355,19 @@ export function forwardCompaction(
     kind: 'event',
   });
 }
+
+/** Whether the model itself did something: what a harness writes on its own is no sign. */
+export function isWorkSign(event: RunnerEvent): boolean {
+  switch (event.type) {
+    case 'delta':
+    case 'reasoning':
+    case 'permission':
+      return true;
+    case 'tool':
+      return event.status === 'started';
+    case 'message':
+      return event.role === 'assistant' && !event.synthetic;
+    default:
+      return false;
+  }
+}

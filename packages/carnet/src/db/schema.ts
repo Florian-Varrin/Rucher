@@ -1473,6 +1473,16 @@ CREATE TABLE token_limits (
   UNIQUE (harness, models)
 );
 `,
+  // What a token limit holds, with what the user chose for it: `agent:<id>` or `session:<id>`.
+  `
+CREATE TABLE token_holds (
+  subject TEXT PRIMARY KEY,
+  session TEXT NOT NULL,
+  limit_id INTEGER NOT NULL,
+  choice TEXT,
+  closed INTEGER NOT NULL DEFAULT 0
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

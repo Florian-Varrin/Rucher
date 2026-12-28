@@ -1435,7 +1435,7 @@ test('a commit waits for nobody while its job has steps to finish, then counts f
   expect(await commit()).toBe('human');
 }, 45_000);
 
-test('cut twice by a token limit it has not failed, and it starts nothing until then', async () => {
+test('cut twice by a token limit it has not failed, and it starts nothing by itself', async () => {
   const s = await boot();
   await s.led();
   const name = s.lead().name;
@@ -1449,16 +1449,13 @@ test('cut twice by a token limit it has not failed, and it starts nothing until 
     await expect.poll(() => runner.closed, soon).toBe(true);
     await quiet();
     expect(s.runnersOf(name)).toHaveLength(before + 1);
-    expect(s.lead().stop_cause).toBeNull();
+    expect(s.lead().stop_cause).toContain('out of tokens');
     await quiet();
   }
 });
 
-test.each([
-  ['', false],
-  [', a restart between', true],
-])('a message it had not read when cut is sent once it may start%s', async (_, restarts) => {
-  const s = await boot();
+// Cut in a turn, with a message it has not read.
+async function cutLead(s: Booted, limit: { until?: string; models?: string[] }) {
   await s.led();
   const name = s.lead().name;
   const before = s.runnersOf(name).length;
@@ -1466,22 +1463,139 @@ test.each([
   await expect.poll(() => s.runnersOf(name)[before]?.sent.length ?? 0, soon).toBeGreaterThan(0);
   const runner = s.runnersOf(name)[before]!;
   runner.holding = true;
+  const unsent: string[] = [];
+  s.client().on('chat.withdrawn', ({ reason }) => unsent.push(reason));
   await s.say('keep the ttl short', name);
   await expect.poll(() => runner.unread.length, soon).toBe(1);
-  // A model the limit does not name: a refused turn is enough.
-  runner.outOfTokens({ until: new Date(Date.now() + 3000).toISOString(), models: ['none'] });
+  runner.outOfTokens(limit);
   await expect.poll(() => runner.closed, soon).toBe(true);
-  const got = () => s.sent(name).filter((text) => text.includes('keep the ttl short')).length;
-  expect(got()).toBe(1);
-  if (restarts) await s.restart();
-  await quiet();
-  const sentAgain = () =>
-    s
-      .runnersOf(name)
-      .filter((one) => one !== runner)
+  const later = () => s.runnersOf(name).slice(before + 1);
+  const got = () =>
+    later()
       .flatMap((one) => one.sent)
       .filter((input) => input.text.includes('keep the ttl short')).length;
-  await expect.poll(sentAgain, { timeout: 15_000 }).toBe(1);
+  return { name, later, got, unsent };
+}
+
+const ask = async (s: Booted) => (await s.pending()).find((item) => item.id.startsWith('limit:'));
+
+test.each([
+  ['no answer', false, false],
+  ['no answer, a restart between', false, true],
+  ['Do nothing', true, false],
+  ['Do nothing, a restart between', true, true],
+])('a cut orchestrator never wakes by itself: %s', async (_, answers, restarts) => {
+  const s = await boot();
+  // A model the limit does not name: a refused turn is enough.
+  const until = new Date(Date.now() + 1500).toISOString();
+  const { name, later } = await cutLead(s, { until, models: ['none'] });
+  if (answers) await s.reply((await ask(s))!.id, 'limit:nothing');
+  if (restarts) await s.restart();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
   await quiet();
-  expect(sentAgain()).toBe(1);
+  expect(later()).toEqual([]);
+  expect(s.lead().stop_cause).toContain('out of tokens');
+  expect(s.sent(name).filter((text) => text.includes('keep the ttl short'))).toHaveLength(1);
 });
+
+const ways: [string, (s: Booted, name: string) => Promise<unknown>][] = [
+  ['Wait and resume', async (s) => s.reply((await ask(s))!.id, 'limit:wait')],
+  ['a message', (s, name) => s.say('go on', name)],
+  [
+    'a resume by hand',
+    async (s, name) => {
+      await s.reply((await ask(s))!.id, 'limit:nothing');
+      await s.client().request('agent.resume', { session: s.id, agents: [name] });
+    },
+  ],
+];
+
+test.each(ways.flatMap(([way, back]) => [[way, back, false] as const, [way, back, true] as const]))(
+  'a cut orchestrator goes on with %s, restart: %s',
+  async (_, back, restarts) => {
+    const s = await boot();
+    const until = new Date(Date.now() + 2500).toISOString();
+    const { name, later, got, unsent } = await cutLead(s, { until });
+    if (restarts) await s.restart();
+    await back(s, name);
+    await expect.poll(got, { timeout: 15_000 }).toBe(1);
+    await quiet();
+    expect(got()).toBe(1);
+    expect(later().length).toBeGreaterThan(0);
+    expect(s.lead().stop_cause).toBeNull();
+    expect(unsent).toEqual([]);
+  },
+);
+
+test.each([
+  ['Start now', true],
+  ['Wait and resume, once tokens are seen back', false],
+])('with no time, a cut orchestrator goes on with %s', async (_, byHand) => {
+  const s = await boot();
+  const { name, got } = await cutLead(s, {});
+  if (byHand) {
+    await s.client().request('agent.resume', { session: s.id, agents: [name] });
+  } else {
+    expect((await ask(s))!.options.map((one) => one.id)).toEqual(['limit:nothing']);
+    await s.say('hello');
+    await expect.poll(async () => (await ask(s))?.options[0]?.id, soon).toBe('limit:wait');
+    await quiet();
+    expect(got()).toBe(0);
+    await s.reply((await ask(s))!.id, 'limit:wait');
+  }
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(got()).toBe(1);
+});
+
+test('a close keeps what a held orchestrator has not read, sent once it goes on', async () => {
+  const s = await boot();
+  const { name, got, unsent } = await cutLead(s, {});
+  await s.client().request('session.close', { session: s.id });
+  await s.client().request('session.resume', { session: s.id });
+  expect(s.lead().stop_cause).toContain('out of tokens');
+  expect(got()).toBe(0);
+  await s.client().request('agent.resume', { session: s.id, agents: [name] });
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(got()).toBe(1);
+  expect(unsent).toEqual([]);
+});
+
+test.each([
+  ['the session reopened', (s: Booted) => s.client().request('session.resume', { session: s.id })],
+  [
+    'a resume by hand',
+    (s: Booted, name: string) =>
+      s.client().request('agent.resume', { session: s.id, agents: [name] }),
+  ],
+])(
+  'closed after Wait and resume, no limit opens the session again: %s lets it go on',
+  async (_, back) => {
+    const s = await boot();
+    const until = new Date(Date.now() + 2500).toISOString();
+    const { name, later, got, unsent } = await cutLead(s, { until });
+    await s.reply((await ask(s))!.id, 'limit:wait');
+    await s.client().request('session.close', { session: s.id });
+    // Past the time: nothing runs, after a restart either.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await s.reboot();
+    await quiet();
+    expect(later()).toEqual([]);
+    expect(got()).toBe(0);
+    await back(s, name);
+    await expect.poll(got, { timeout: 15_000 }).toBe(1);
+    await quiet();
+    expect(got()).toBe(1);
+    expect(unsent).toEqual([]);
+  },
+  45_000,
+);
+
+test('a server that stops keeps Wait and resume of a cut orchestrator', async () => {
+  const s = await boot();
+  const { got } = await cutLead(s, { until: new Date(Date.now() + 2500).toISOString() });
+  await s.reply((await ask(s))!.id, 'limit:wait');
+  await s.reboot();
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
+}, 45_000);

@@ -61,6 +61,14 @@ export class FakeRunner implements Runner {
 
   // As the Claude adapter tells a limit that refused the turn under way.
   outOfTokens(limit: { until?: string; models?: string[] } = {}): void {
+    // The refusal comes as a message the harness writes itself.
+    this.output.push({
+      type: 'message',
+      messageId: randomUUID(),
+      role: 'assistant',
+      text: "You've hit your limit",
+      synthetic: true,
+    });
     this.output.push({ type: 'out-of-tokens', ...limit });
     this.output.push({ type: 'error', message: "You've hit your limit" });
     this.output.push({ type: 'turn-end', reason: 'failed' });

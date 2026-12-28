@@ -2451,6 +2451,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // A paused agent goes on from its place in the queue: without one, nothing would.
   for (const agent of store!.workspace(null).agents.atWork()) {
     if (agent.stopped?.kind !== 'paused' || runners!.isQueued(agent.id)) continue;
+    // A token limit holds an orchestrator out of the queue.
+    if (agent.role === 'orchestrator') continue;
     try {
       const carnet = carnetFor(store!, agent.session);
       if (!runsAgents(carnet, agent.session)) continue;
@@ -2473,6 +2475,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.
     room.pump();
+    runners!.limitsDue();
     // For what no write tells, such as a changed setting.
     scheduleAll();
     try {
@@ -2493,6 +2496,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     () => {
       const busy =
         runners.size + runners.waitingForRoom > 0 ||
+        runners.awaitingLimit ||
         [...connections].some((connection) => connection.client);
       if (busy) lastActivity = Date.now();
       else if (idleLimit > 0 && Date.now() - lastActivity >= idleLimit) {

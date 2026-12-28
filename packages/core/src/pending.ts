@@ -87,7 +87,7 @@ import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
-import { leadStays, sessionLeaders } from './orchestrator.ts';
+import { leadState, leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
 import { findingsView } from './kinds.ts';
@@ -104,11 +104,11 @@ import { turnFailure } from './turn-failure.ts';
 import {
   harnessName,
   heldForTokens,
+  stillHeld,
   LIMIT_RECOMMENDED,
   limitCause,
   limitType,
   nearHours,
-  type LimitChoice,
 } from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
 
@@ -936,12 +936,15 @@ function heldEntries(scope: Scope): Entry[] {
 
 export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
 
+// One a token limit holds still leads: its limit has its own question.
+const stayedStopped = (lead: Agent) => leadStays(lead) && leadState(lead) !== 'held';
+
 // A job whose orchestrator stays stopped.
 function leadEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
   return sessionLeaders(carnet, session)
-    .filter((lead) => leadStays(lead))
+    .filter(stayedStopped)
     .map((lead) => ({
       later: false,
       item: {
@@ -965,21 +968,24 @@ function leadEntries(scope: Scope): Entry[] {
     }));
 }
 
-export const LIMIT_OPTION = { nothing: 'limit:nothing' } as const;
+export const LIMIT_OPTION = {
+  nothing: 'limit:nothing',
+  wait: 'limit:wait',
+} as const;
 
 // One question per limit, shown in each session it stopped something in.
 function limitEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
-  // Lifted, it is asked about while an agent is still held for it.
+  // Lifted, it is asked about while something is still held for it.
+  const holds = carnet.tokenLimits.holds();
   const asked = carnet.tokenLimits
     .list()
     .filter(
       (limit) =>
         limit.choice === null &&
         limit.sessions.includes(session) &&
-        (!limit.lifted ||
-          limit.sessions.some((one) => sessionAgents(carnet, one).some(heldForTokens))),
+        (!limit.lifted || holds.some((hold) => hold.limit === limit.id && stillHeld(carnet, hold))),
     );
   if (asked.length === 0) return [];
   const paused = sessionAgents(carnet, session)
@@ -989,7 +995,12 @@ function limitEntries(scope: Scope): Entry[] {
   return asked.map((limit) => {
     const type = limitType(limit.until, now, nearHours(carnet));
     const when = limit.lifted ? 'back' : type;
-    const offered: readonly LimitChoice[] = ['nothing'];
+    // With no time, only tokens seen back can be waited for.
+    const offered: readonly (keyof typeof LIMIT_OPTION)[] =
+      limit.until !== null || limit.lifted ? ['wait', 'nothing'] : ['nothing'];
+    const preferred = limit.lifted ? 'wait' : LIMIT_RECOMMENDED[type];
+    // Without a substitute to offer, waiting stands in for it.
+    const recommended = preferred === 'substitute' ? 'wait' : preferred;
     return {
       later: false,
       item: {
@@ -1004,9 +1015,9 @@ function limitEntries(scope: Scope): Entry[] {
         note: null,
         // Closing, so a session no server runs keeps it.
         options: offered.map((choice) =>
-          option(LIMIT_OPTION.nothing, LIMIT_LABELS.nothing, {
-            role: 'close',
-            recommended: LIMIT_RECOMMENDED[type] === choice,
+          option(LIMIT_OPTION[choice], LIMIT_LABELS[choice], {
+            role: choice === 'nothing' ? 'close' : 'act',
+            recommended: recommended === choice,
           }),
         ),
         freeText: null,
@@ -1053,7 +1064,7 @@ function judgeFacts(carnet: Carnet, session: string) {
     carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
   const down = new Set(
     sessionLeaders(carnet, session)
-      .filter((lead) => leadStays(lead))
+      .filter(stayedStopped)
       .map((lead) => lead.job!),
   );
   return { passed, runs: true, closed, down };

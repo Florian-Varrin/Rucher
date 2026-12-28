@@ -18,6 +18,8 @@ export interface OutboxMessage extends Omit<QueuedMessage, 'state'>, Conversatio
 interface Held extends OutboxMessage {
   // Clients already have it in the conversation: it was sent to an idle runner.
   shown: boolean;
+  // Its runner stopped and it is sent again later: it counts for nothing until then.
+  away?: boolean | undefined;
 }
 
 /** The message as `chat.history` gives it once read. */
@@ -87,6 +89,11 @@ export class Outbox {
     return this.held.filter((item) => item.session === session && item.agent === agent);
   }
 
+  // Those a runner holds.
+  private here(conversation: Conversation): Held[] {
+    return this.of(conversation).filter((item) => !item.away);
+  }
+
   private take(conversation: Conversation, messageId: string): Held | undefined {
     const item = this.of(conversation).find((held) => held.messageId === messageId);
     if (item) this.held = this.held.filter((held) => held !== item);
@@ -119,7 +126,7 @@ export class Outbox {
 
   /** Any message its runner has not said it read, one already shown included. */
   unread(conversation: Conversation): boolean {
-    return this.of(conversation).length > 0;
+    return this.here(conversation).length > 0;
   }
 
   carriesPlan(conversation: Conversation): boolean {
@@ -152,22 +159,42 @@ export class Outbox {
 
   /** The ids of those its runner holds, in the order they were sent. */
   pending(conversation: Conversation): string[] {
-    return this.of(conversation)
+    return this.here(conversation)
       .filter((item) => !item.shown)
       .map((item) => item.messageId);
   }
 
   /** Whether the runner goes on by itself after this turn, with a message it holds. */
   waits(conversation: Conversation): boolean {
-    return this.of(conversation).some((item) => !item.shown);
+    return this.here(conversation).some((item) => !item.shown);
   }
 
   has(conversation: Conversation, messageId: string): boolean {
     return this.of(conversation).some((item) => item.messageId === messageId && !item.shown);
   }
 
+  /** Keeps what clients see of it while no runner holds it; the ids of those kept. */
+  setAway(conversation: Conversation): string[] {
+    const items = this.of(conversation).filter((item) => !item.silent);
+    for (const item of items) item.away = true;
+    return items.map((item) => item.messageId);
+  }
+
+  isAway(conversation: Conversation, messageId: string): boolean {
+    return this.of(conversation).some((item) => item.messageId === messageId && item.away);
+  }
+
+  /** Nothing is sent again: what was away is stopped with the rest. */
+  bringBack(conversation: Conversation): void {
+    for (const item of this.of(conversation)) item.away = false;
+  }
+
   add(message: OutboxMessage, waits: boolean): void {
-    this.held.push({ ...message, shown: !waits });
+    const before = this.take(message, message.messageId);
+    // Clients have it already.
+    const shown = before?.shown === true;
+    this.held.push({ ...message, shown: shown || !waits });
+    if (shown || (before && waits)) return;
     if (!waits) {
       this.show(message);
       return;
@@ -209,7 +236,7 @@ export class Outbox {
 
   /** Its runner stopped: nothing it held will be read, but what `kept` is sent again. */
   stopped(conversation: Conversation, kept?: ReadonlySet<string>): void {
-    const items = new Set(this.of(conversation).filter((item) => !kept?.has(item.messageId)));
+    const items = new Set(this.here(conversation).filter((item) => !kept?.has(item.messageId)));
     this.held = this.held.filter((item) => !items.has(item));
     // An agent has no queue to keep them in: even one already shown is told as not read.
     for (const item of items) {

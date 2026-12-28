@@ -49,7 +49,10 @@ export function blockingLimit(
     (limit) =>
       !limit.lifted &&
       limit.harness === harness &&
-      (limit.until === null || Date.parse(limit.until) > now.getTime()) &&
+      // Waited for, it holds until a turn shows the tokens are back.
+      (limit.choice === 'wait' ||
+        limit.until === null ||
+        Date.parse(limit.until) > now.getTime()) &&
       coversModel(limit, model),
   );
 }
@@ -63,6 +66,21 @@ export function heldForTokens({ status, stopped, note }: Agent): boolean {
     !!stopped?.cause.startsWith(OUT_OF_TOKENS) ||
     !!note?.startsWith(`${PAUSED_NOTE}: ${OUT_OF_TOKENS}`)
   );
+}
+
+/** Whether what it holds was deleted, or its session archived. */
+export function holdGone(carnet: Carnet, { subject }: { subject: string }): boolean {
+  const [kind, id] = subject.split(':') as [string, string];
+  const session = kind === 'session' ? id : carnet.agents.byId(Number(id))?.session;
+  const found = session === undefined ? undefined : carnet.sessions.get(session);
+  return !found || !!found.archivedAt;
+}
+
+/** A hold whose agent went on by other means counts no more. */
+export function stillHeld(carnet: Carnet, hold: { subject: string }): boolean {
+  if (holdGone(carnet, hold)) return false;
+  const [kind, id] = hold.subject.split(':') as [string, string];
+  return kind === 'session' || heldForTokens(carnet.agents.byId(Number(id))!);
 }
 
 export function harnessName(harness: string): string {

@@ -41,6 +41,12 @@ import {
   keepRoomEntry,
   addTokenLimitSession,
   chooseTokenLimit,
+  holdForTokens,
+  closeTokenHolds,
+  listTokenHolds,
+  releaseTokenHold,
+  reopenTokenHolds,
+  type TokenHold,
   dropTokenLimit,
   liftTokenLimit,
   listTokenLimits,
@@ -743,6 +749,12 @@ export class Carnet {
       this.write(() => putTokenLimit(this.ctx, input, kept)),
     addSession: (id: number, session: string) =>
       this.write(() => addTokenLimitSession(this.ctx, id, session)),
+    holds: () => listTokenHolds(this.ctx),
+    hold: (hold: Omit<TokenHold, 'choice' | 'closed'>) =>
+      this.write(() => holdForTokens(this.ctx, hold)),
+    release: (subject: string) => this.write(() => releaseTokenHold(this.ctx, subject)),
+    closeSession: (session: string) => this.write(() => closeTokenHolds(this.ctx, session)),
+    reopenSession: (session: string) => this.write(() => reopenTokenHolds(this.ctx, session)),
     choose: (id: number, choice: string) =>
       this.write(() => chooseTokenLimit(this.ctx, id, choice)),
     lift: (id: number) => this.write(() => liftTokenLimit(this.ctx, id)),

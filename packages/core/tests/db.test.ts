@@ -49,6 +49,7 @@ test('migrates an in-memory database to the latest version', () => {
     'spec_snapshots',
     'sqlite_sequence',
     'table_items',
+    'token_holds',
     'token_limits',
   ]);
   db.close();

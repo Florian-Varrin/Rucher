@@ -551,7 +551,16 @@ export function createTranslator(
           });
         }
         const text = textOf(message.message.content);
-        if (text) events.push({ type: 'message', messageId, role: 'assistant', text });
+        const synthetic = message.error !== undefined || message.message.model === '<synthetic>';
+        if (text) {
+          events.push({
+            type: 'message',
+            messageId,
+            role: 'assistant',
+            text,
+            ...(synthetic ? { synthetic } : {}),
+          });
+        }
         return events;
       }
       case 'user': {

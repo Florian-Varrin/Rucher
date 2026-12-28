@@ -915,3 +915,21 @@ test('neither a warning, paid extra usage nor another failure is out of tokens',
   // A refusal with no limit told is a passing one.
   expect(tokens(undefined)).toBeUndefined();
 });
+
+test('a message Claude Code writes itself, such as a refusal, is marked as such', () => {
+  const said = (extra: object) =>
+    createTranslator()({
+      type: 'assistant',
+      message: {
+        id: 'm',
+        model: 'claude-opus',
+        content: [{ type: 'text', text: "You've hit your limit" }],
+      },
+      parent_tool_use_id: null,
+      uuid: randomUUID(),
+      session_id: 's',
+      ...extra,
+    } as never).find((event) => event.type === 'message');
+  expect(said({ error: 'rate_limit' })).toMatchObject({ synthetic: true });
+  expect(said({})).not.toHaveProperty('synthetic');
+});

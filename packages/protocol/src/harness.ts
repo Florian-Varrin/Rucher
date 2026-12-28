@@ -139,7 +139,14 @@ export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
   // A turn's end ends it too.
   | { type: 'progress'; doing: ChatProgressEvent['doing']; category?: ToolCategory }
-  | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
+  // `synthetic`: written by the harness itself, such as an API error, not by the model.
+  | {
+      type: 'message';
+      messageId: string;
+      role: 'assistant' | 'user';
+      text: string;
+      synthetic?: boolean;
+    }
   // The model reads this message now: the events before it came first, the ones after it next.
   | { type: 'delivered'; id: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }

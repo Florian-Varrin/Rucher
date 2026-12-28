@@ -50,6 +50,8 @@ import {
   agentFence,
   type Agent,
   sessionLeaders,
+  runsAgents,
+  LIMIT_GO_ON,
   DETACH_WAIT_MS,
   detachConfirmation,
   detachFacts,
@@ -112,6 +114,7 @@ import {
   setCompacting,
   setSuggestion,
   type SuggestionState,
+  isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
@@ -120,7 +123,7 @@ import { conversationKey, type NumberedConversation, ImageNumbering } from './im
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import { timingOf } from './send-moment.ts';
-import { TokenLimits } from './token-limits.ts';
+import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -171,8 +174,9 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   hooked: MainContextDelivery[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
-  // When it last read a message.
+  // When it last read a message, and when the one it did something about was read.
   readAt?: string;
+  proved?: string | undefined;
   // Its turn failed for a token limit.
   limited?: boolean;
   context?: ContextGaugeView;
@@ -274,6 +278,9 @@ function ownerExpected(carnet: Carnet, agent: Agent): boolean {
 }
 
 // The sessions this server drives: one runner per session for its main, and one per working agent.
+// How many cut sessions are sent on at once.
+const SESSION_STARTS = 2;
+
 export class Runners {
   private readonly live = new Map<string, Live>();
   // Until the main has stopped too: an agent started meanwhile would outlive its session.
@@ -297,6 +304,8 @@ export class Runners {
   private readonly wakes: SessionWakes;
   private readonly leaders: Leaders;
   private readonly limits: TokenLimits;
+  // Sessions a limit cut, sent on and yet to show they work.
+  private readonly goingOn = new Set<string>();
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -331,19 +340,28 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
-    this.limits = new TokenLimits({
-      store: options.store,
-      harness: options.harness.id,
-      notify: (session, title, body) =>
-        options.emit('attention', { session, reason: 'waiting', title, body }),
-      changed: options.changed,
-      log: options.log,
-    });
+    this.limits = new TokenLimits(
+      {
+        store: options.store,
+        harness: options.harness.id,
+        notify: (session, title, body) =>
+          options.emit('attention', { session, reason: 'waiting', title, body }),
+        changed: options.changed,
+        log: options.log,
+      },
+      {
+        start: (subject, trial) => this.startHeld(subject, trial),
+        queued: (subject) => this.heldQueued(subject),
+        running: (subject) => this.heldRunning(subject),
+        over: (sessions) => this.limitOver(sessions),
+      },
+    );
     this.agents = new AgentRunners({
       ...options,
       limits: this.limits,
       limitHit: (limit) => this.agents.pauseForLimit(limit),
       leadCut: (id) => this.leaders.cut(id),
+      leadSlot: (id, run) => this.leaders.start(id, run),
       ended: (agent, line, held) => this.agentEnded(agent, line, held),
       stopped: (session, agent) => {
         this.wakes.stopped(session, agent);
@@ -587,6 +605,91 @@ export class Runners {
       // An orchestrator rests once resumed: nothing more is expected of it.
       const done = action === 'resume' && agent.role === 'orchestrator';
       if (done || this.agents.worked(agent.id)) carnet.agentLines.started(session, name);
+    }
+  }
+
+  /** Goes on with what a token limit stopped, once the user waits for it. */
+  limitsDue(): void {
+    if (this.stopping) return;
+    // Called from the server's timer, which nothing must break.
+    try {
+      this.limits.due();
+    } catch (error) {
+      this.options.log(`limits not checked: ${(error as Error).message}`);
+    }
+  }
+
+  get awaitingLimit(): boolean {
+    return this.limits.awaited;
+  }
+
+  private startHeld(subject: string, trial: boolean): Started {
+    const [kind, id] = subject.split(':') as [string, string];
+    const limit = this.limitHolding(subject);
+    if (kind === 'agent') return this.agents.goOnHeld(Number(id), limit.id, trial);
+    const session = this.options.store.workspace(null).sessions.get(id);
+    if (!session) return 'gone';
+    if (this.limits.blocking(session.model, limit.id)) return 'later';
+    return this.goOnSession(id, trial);
+  }
+
+  private limitHolding(subject: string): { id: number } {
+    const holds = this.options.store.workspace(null).tokenLimits.holds();
+    return { id: holds.find((hold) => hold.subject === subject)!.limit };
+  }
+
+  private heldQueued(subject: string): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' && this.agents.waitsToStart(Number(id));
+  }
+
+  private heldRunning(subject: string): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    if (kind === 'agent') return this.agents.trying(Number(id));
+    const live = this.live.get(id);
+    return this.goingOn.has(id) || (!!live && live.activity !== 'idle');
+  }
+
+  private limitOver(sessions: readonly string[]): void {
+    for (const session of sessions) void this.wakeForEnds(session);
+  }
+
+  private mayGoOn(session: string): boolean {
+    const carnet = this.options.store.forSession(session);
+    const { archivedAt } = carnet.sessions.require(session);
+    return !archivedAt && runsAgents(carnet, session) && !this.leaving(session);
+  }
+
+  // Sends it on, ahead of what it keeps queued, a few sessions at a time. Its hold stays until it
+  // shows it works, so that a server that stops meanwhile tries it again.
+  private goOnSession(session: string, trial: boolean): Started {
+    const live = this.live.get(session);
+    if (this.goingOn.has(session) || (live && live.activity !== 'idle')) return 'later';
+    if (!trial && this.goingOn.size >= SESSION_STARTS) return 'later';
+    try {
+      if (!this.mayGoOn(session)) return 'gone';
+      if (!live) this.resume(session);
+      const started = this.live.get(session)!;
+      this.goingOn.add(session);
+      void started.reconciled
+        .then(() => {
+          if (this.live.get(session) !== started || started.closing) return;
+          if (started.activity !== 'idle') return;
+          const carnet = this.options.store.forSession(session);
+          const row =
+            carnet.queue.list(session).find((one) => one.text === LIMIT_GO_ON) ??
+            this.queue.add(carnet, session, { id: randomUUID(), text: LIMIT_GO_ON }, 'wake');
+          started.queue.held = false;
+          this.dispatch(carnet, started, row);
+        })
+        .catch((error: unknown) => {
+          this.options.log(`session ${session} not resumed: ${(error as Error).message}`);
+          this.goingOn.delete(session);
+        });
+      return 'started';
+    } catch (error) {
+      this.options.log(`session ${session} not resumed: ${(error as Error).message}`);
+      return 'gone';
     }
   }
 
@@ -979,6 +1082,7 @@ export class Runners {
     const { session } = start;
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
+    this.limits.reopened(session.id);
     try {
       queueRemovedWorkflows(carnet, session.id);
     } catch (error) {
@@ -1120,6 +1224,12 @@ export class Runners {
         if (isModelOutput(event)) {
           for (const delivery of live.hooked.splice(0)) this.tellReceived(session, delivery);
         }
+        if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
+          live.proved = live.readAt;
+          this.goingOn.delete(session);
+          const { model } = carnet.sessions.require(session);
+          this.limits.answered(model, live.readAt, `session:${session}`);
+        }
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -1143,7 +1253,7 @@ export class Runners {
             break;
           case 'out-of-tokens':
             live.limited = true;
-            this.agents.pauseForLimit(this.limits.report(session, event));
+            this.agents.pauseForLimit(this.limits.report(session, event, true));
             break;
           case 'compacting':
           case 'compacted':
@@ -1196,9 +1306,13 @@ export class Runners {
             live.conversed = true;
             endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
+            this.goingOn.delete(session);
             if (event.reason === 'done') {
-              this.limits.answered(carnet.sessions.require(session).model, live.readAt);
+              const { model } = carnet.sessions.require(session);
+              this.limits.answered(model, live.readAt, `session:${session}`);
             }
+            // A turn that ends otherwise than refused leaves nothing to go on with.
+            if (!live.limited) this.limits.release(`session:${session}`);
             this.outbox.turnEnded({ session });
             // As the outbox does: a turn that ends well has read what opened it.
             if (event.reason === 'done') this.readOpeners(carnet, live);
@@ -1369,6 +1483,8 @@ export class Runners {
         }
         // Its lines ride on the next message: sent again, it would only repeat them.
         if (isEndsWake(row.text)) this.queue.remove(carnet, row, 'failed');
+        // Sent on after a limit, it is not tried over and over.
+        if (this.goingOn.delete(live.session)) this.limits.release(`session:${live.session}`);
         if (this.live.get(live.session) !== live) return;
         this.hold(live);
         this.endTurn(carnet, live, true);
@@ -1472,6 +1588,9 @@ export class Runners {
   // alive: its process may still write, so the next start settles what it was handed.
   private release(carnet: Carnet, live: Live, { discard = false, alive = false } = {}): Session {
     this.live.delete(live.session);
+    if (this.goingOn.delete(live.session) && !this.stopping) {
+      this.limits.release(`session:${live.session}`);
+    }
     this.wakes.forget(live.session);
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
@@ -2282,6 +2401,7 @@ export class Runners {
     if (live?.closing) throw closingError(session);
     // Before anything closes: a server killed from here on leaves it to the terminal.
     carnet.sessions.askDetach(session.id);
+    this.closedByUser(session.id);
     if (!live) return this.letGo(carnet, session, live);
     this.outdate(live);
     live.detaching = true;
@@ -2320,6 +2440,7 @@ export class Runners {
 
   private async letGo(carnet: Carnet, session: Session, live: Live | undefined): Promise<void> {
     await this.agents.closeSession(carnet, session.id);
+    this.closedByUser(session.id);
     // A close may have released it meanwhile.
     if (this.live.get(session.id) !== live) return;
     // The process is gone: what the transcript does not hold waits again.
@@ -2335,10 +2456,20 @@ export class Runners {
     const { carnet, session } = this.resolve(reference);
     let closing = this.closings.get(session.id);
     if (!closing) {
-      closing = this.stopSession(carnet, session).finally(() => this.closings.delete(session.id));
+      this.closedByUser(session.id);
+      closing = this.stopSession(carnet, session).finally(() => {
+        this.closings.delete(session.id);
+        // Again, for what the close itself left held.
+        this.closedByUser(session.id);
+      });
       this.closings.set(session.id, closing);
     }
     return closing;
+  }
+
+  // A server that stops closes its sessions too, and keeps what the user chose.
+  private closedByUser(session: string): void {
+    if (!this.stopping) this.limits.closed(session);
   }
 
   private async stopSession(carnet: Carnet, session: Session): Promise<SessionSummary> {
