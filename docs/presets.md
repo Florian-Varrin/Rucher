@@ -27,7 +27,7 @@ How to work from the plan on:
 | `kind`    | an [agent kind](agents.md#kind-definitions); the only key a preset must end up with                                     |
 | `run`     | `harness`, `harness/model`, or `{ harness, model, effort }`; what is left out follows the [usual resolution](config.md) |
 | `mode`    | `fork` or `cold`, else the kind's; `cold` needs a kind with a built-in one in its `extends` chain                       |
-| `level`   | `1` to `4`, the [load](server.md#levels) its agent puts on the machine, else the kind's                                 |
+| `level`   | `1` to `4`, the [load](server/limits.md#levels) its agent puts on the machine, else the kind's                          |
 
 The body is the preset's text. Rucher does not read it.
 
@@ -47,7 +47,7 @@ A definition that fails its checks is ignored and reported, and its name falls b
 
 A preset and a mission start the agent, with no turn of the main: a client calls `agent.create` with `preset` and `mission`, and the server names the agent from the mission. The main reads one line about it with its next turn. The main can also pass `preset` to `agent_create`, or propose it with `launch_propose`. Claude Code outside a server has no presets.
 
-In the app, `/<name> <mission>` in the message field launches the preset in the session shown, and Ctrl+K lists them too, under "Presets". What you type there is kept as your words on the new job: `apply and commit at the end` lets its orchestrator do both without asking ([who decides](server.md#who-decides)). A preset wins over a skill or harness command of the same name. Two kinds are listed with the reason why they cannot be launched: one with a problem, which leaves a harness command of its name usable, and one named like a group of actions (`gui`, `session`, `agent`, `job`, `ref`) or like a word that already runs an action (`vim`, `rename`, `compact`). Only the app knows those names: `presets check` does not report them. Changes to the files show up without a restart.
+In the app, `/<name> <mission>` in the message field launches the preset in the session shown, and Ctrl+K lists them too, under "Presets". What you type there is kept as your words on the new job: `apply and commit at the end` lets its orchestrator do both without asking ([who decides](server/who-decides.md#who-decides)). A preset wins over a skill or harness command of the same name. Two kinds are listed with the reason why they cannot be launched: one with a problem, which leaves a harness command of its name usable, and one named like a group of actions (`gui`, `session`, `agent`, `job`, `ref`) or like a word that already runs an action (`vim`, `rename`, `compact`). Only the app knows those names: `presets check` does not report them. Changes to the files show up without a restart.
 
 The agent's brief holds the mission as written, as its goal, then the preset's text under "Way of working". The agent keeps the preset as it was at launch: editing or removing the file, a resume or a promotion changes nothing.
 

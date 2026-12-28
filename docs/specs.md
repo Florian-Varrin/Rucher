@@ -138,4 +138,4 @@ Without ids, `regen` takes the index's problems and, for an attached folder, the
 
 **For a spec that has no index.** `rucher spec import` attaches nothing and prints a request to paste into your session: one agent, without a worktree, reads the folder and writes the index beside the files. Review it, then run `import` again. Rucher itself writes nothing there, and never regenerates an index on its own: `rucher spec regen` prints a request only when you ask.
 
-A session of the [Rucher server](server.md) refuses an agent's writes outside the workspace and the temporary folder, so the spec folder has to be in one of them.
+A session of the [Rucher server](server/sessions.md#server-sessions) refuses an agent's writes outside the workspace and the temporary folder, so the spec folder has to be in one of them.
