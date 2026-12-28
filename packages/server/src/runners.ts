@@ -487,7 +487,8 @@ export class Runners {
     }
   }
 
-  // An end already read, or whose agent was closed or set back to work, wakes nobody.
+  // An end already read, whose plan was approved since, or whose agent was closed or set back to
+  // work, wakes nobody.
   private endsToTell(
     carnet: Carnet,
     live: Live,
@@ -521,9 +522,12 @@ export class Runners {
         }
         continue;
       }
+      const view = carnet.status.agent(agent);
+      // An end its plan's approval came after leaves nothing to decide.
+      const approvedAt = view.planApproved && carnet.plans.latest(agent.id)?.frozenAt;
+      if (!failed && approvedAt && item.createdAt < approvedAt) continue;
       const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
-      const yours =
-        (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent)) === 'session';
+      const yours = (view.expected ?? carnet.failedExpected(agent)) === 'session';
       ends.set(agent.name, {
         name: agent.name,
         how,

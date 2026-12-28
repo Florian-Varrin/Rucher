@@ -151,7 +151,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           }
           const caller = resolver.boundAgent()?.id;
           const woken = options.runtime?.woken?.(sessionId);
-          const held = gateTool(carnet, sessionId, tool, args, caller, woken);
+          const { runtime } = options;
+          const busy =
+            runtime?.atWork &&
+            ((agent: number) => runtime.atWork!(agent) || !!runtime.goesOn?.(agent));
+          const held = gateTool(carnet, sessionId, tool, args, caller, woken, busy);
           if (held) {
             options.afterTool?.(carnet, sessionId);
             return { content: [{ type: 'text', text: held.waits }] };

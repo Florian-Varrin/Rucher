@@ -1,5 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -7,6 +15,7 @@ import {
   agentFence,
   type Carnet,
   createWorkspace,
+  dataSuffix,
   eventUsage,
   guardServerCall,
   openCarnetStore,
@@ -1758,8 +1767,12 @@ test("a read-only agent's temporary folder is added for Claude Code, and nothing
   const temporary = join(
     env.CLAUDE_CODE_TMPDIR!,
     `claude-${process.getuid?.() ?? 0}`,
-    `look-${agent.id}`,
+    `look-${agent.id}${dataSuffix(env)}`,
   );
+  // The data this one may be a copy of holds an agent of the same name and number.
+  const original = join(dirname(temporary), `look-${agent.id}`);
+  mkdirSync(original, { recursive: true });
+  expect(temporary).not.toBe(original);
   expect(existsSync(temporary)).toBe(true);
   expect(opts.dirs).toContain(temporary);
   expect(opts.roots).toContain(temporary);
@@ -1786,8 +1799,17 @@ test("a read-only agent's temporary folder is added for Claude Code, and nothing
     expect(verdict(path), path).toMatchObject({ decision: 'deny' });
   }
 
+  // Left full, with a link to a repo: the folder goes, what the link points to stays.
+  const readme = join(root, 'repos', 'shop-api', 'README.md');
+  writeFileSync(readme, 'kept');
+  mkdirSync(join(temporary, 'clone'));
+  writeFileSync(join(temporary, 'clone', 'a.ts'), '');
+  symlinkSync(dirname(readme), join(temporary, 'clone', 'repo'));
+
   await client.request('agent.close', { session: session.id, agent: 'look' });
-  await until(() => !existsSync(temporary), 'the empty folder to go');
+  await until(() => !existsSync(temporary), 'the temporary folder to go');
+  expect(readFileSync(readme, 'utf8')).toBe('kept');
+  expect(existsSync(original)).toBe(true);
 });
 
 test('a copy tells what it is, and resumes no agent whose worktree is outside it', async () => {

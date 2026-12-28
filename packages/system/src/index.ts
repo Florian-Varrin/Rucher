@@ -29,6 +29,7 @@ export {
   plainFileOrAbsent,
   realPath,
   realPathStrict,
+  removeFolderIn,
   removeInside,
   strictlyInside,
   tmpdir,

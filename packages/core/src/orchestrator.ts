@@ -184,7 +184,10 @@ export function startLeader(
   handover?: Handover,
 ): Agent {
   const row = carnet.sessions.require(session);
-  const taken = new Set(carnet.agents.list(session).map((agent) => agent.name));
+  // Closed ones keep theirs: two of a same name could not be told apart.
+  const taken = new Set(
+    carnet.agents.list(session, { includeClosed: true }).map((agent) => agent.name),
+  );
   let name = `lead-${job}`;
   for (let n = 2; taken.has(name); n++) name = `lead-${job}-${n}`;
   const agent = carnet.jobs.startOrchestrator(session, {

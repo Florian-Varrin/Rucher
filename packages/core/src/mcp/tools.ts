@@ -348,7 +348,8 @@ const agentCreate = defineTool({
       models: runtime?.models?.(),
       ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
     });
-    return { text: createAgentText(carnet, sessionId, result), effects: result.effects };
+    const asked = `${args.task}\n${args.mission ?? ''}`;
+    return { text: createAgentText(carnet, sessionId, result, asked), effects: result.effects };
   },
 });
 

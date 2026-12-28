@@ -1,6 +1,7 @@
 import {
   type Agent,
   type CarnetEvent,
+  deliverablesOf,
   deliverOf,
   isOpen,
   isVerify,
@@ -33,6 +34,7 @@ import type { Carnet } from './carnet.ts';
 import { heardWords, heldGestures, PUSH_TOOL, withdrawHeld } from './gestures.ts';
 import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
 import { permissionFor } from './permissions.ts';
+import { askedSince, heldForTokens } from './token-limits.ts';
 
 // What the server knows of a job's end, all read from Carnet. Whether the work is worth calling
 // done is for whoever declares it.
@@ -180,6 +182,63 @@ export function endsLoop(carnet: Carnet, agent: Agent): boolean {
       .ofAgent(agent.id)
       .some((one) => one.decision === 'sent' && unchecked(agent, one.deliveredAt))
   );
+}
+
+/**
+ * Handed in, with nothing left to apply, answer or run, and nothing on its way to it: closing it
+ * decides nothing. In doubt, false. Whether a turn of it runs only its server knows.
+ */
+export function nothingLeft(carnet: Carnet, agent: Agent): boolean {
+  return !owesWork(carnet, agent) && !waitedFor(carnet, agent) && !readByAnother(carnet, agent);
+}
+
+// Something it has still to do, or that is to be decided about its own work.
+function owesWork(carnet: Carnet, agent: Agent): boolean {
+  const status = statusOf(agent);
+  if (status !== 'review' && !(status === 'apply' && agent.nothingToApply)) return true;
+  if (agent.role === 'orchestrator' || agent.pendingStatus) return true;
+  // A plan still waits for its approval.
+  if (deliverablesOf(agent).includes('plan')) return true;
+  if (agentMissing(carnet, agent) || verifyFailed(carnet, agent)) return true;
+  if (waitingApply(carnet, agent.id)) return true;
+  return carnet.findings
+    .ofAgent(agent.id)
+    .some((one) => one.decision === 'sent' && unchecked(agent, one.deliveredAt));
+}
+
+// Something on its way to it, or that would set it going again.
+function waitedFor(carnet: Carnet, agent: Agent): boolean {
+  const { id, session, blockedOn } = agent;
+  if (agent.stopped || agent.deferred || agent.waitingForRoomSince) return true;
+  if (heldForTokens(agent) || askedSince(carnet, agent)) return true;
+  if (carnet.agents.roomEntries().some((entry) => entry.id === id)) return true;
+  if (carnet.discussions.openOf(id).length) return true;
+  const blocker = blockedOn ? carnet.agents.get(session, blockedOn) : undefined;
+  if (blocker && blocker.status !== 'closed') return true;
+  return heldGestures(carnet, session).some(
+    (held) => held.act !== 'close' && held.agents.some((one) => one.id === id),
+  );
+}
+
+// Another agent, or a step, still needs it open.
+function readByAnother(carnet: Carnet, agent: Agent): boolean {
+  const reading = carnet.agents
+    .list(agent.session)
+    .some((other) => other.target === agent.name && owesWork(carnet, other));
+  if (reading) return true;
+  const rows = agent.job === null ? [] : carnet.steps.list(agent.job);
+  const own = rows.filter((row) => row.agentId === agent.id).map((row) => row.step.id);
+  const names = (id: string | undefined) => id !== undefined && own.includes(id);
+  return rows.some(({ step, agentId }) => {
+    const follows = [step.target, step.continue, ...(step.deps ?? [])].some(names);
+    if (follows && agentId === null) return true;
+    if (!step.loop) return false;
+    // A loop may still send work back to it, or it may still check that work.
+    if (agentId === agent.id) return !endsLoop(carnet, agent);
+    if (!names(step.loop.back)) return false;
+    const checker = agentId === null ? undefined : carnet.agents.byId(agentId);
+    return !checker || (checker.status !== 'closed' && !endsLoop(carnet, checker));
+  });
 }
 
 function stepMissing(carnet: Carnet, session: string, job: number): JobPoint[] {

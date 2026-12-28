@@ -2365,13 +2365,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
   if (options.harnessStatus?.warning) log.write(`warning: ${options.harnessStatus.warning}`);
 
-  const poll = setInterval(() => {
+  function readChanges(read: 'poll' | 'settleAll'): void {
     try {
-      relay.poll((event, payload) => broadcast(event, payload, false));
+      relay[read]((event, payload) => broadcast(event, payload, false));
     } catch (error) {
       log.write(`relay error: ${(error as Error).message}`);
     }
-  }, options.pollMs ?? 250);
+  }
+
+  const poll = setInterval(() => readChanges('poll'), options.pollMs ?? 250);
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
 
@@ -2526,6 +2528,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     stopping ??= (async () => {
       clearInterval(poll);
+      // The next server takes what it finds as seen: a change not read now is never told.
+      readChanges('settleAll');
       clearInterval(presetPoll);
       settings?.close();
       clearTimeout(settling);

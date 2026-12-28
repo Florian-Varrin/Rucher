@@ -36,6 +36,7 @@ export const GESTURE_REASONS = {
   asked: 'the session acts for the user',
   permitted: 'a permission of the job covers it',
   approved: 'the approval of the job covers it',
+  nothingLeft: 'its work is done, nothing is left to decide',
   setting: (name: string, value: string) => `autonomy.gestures.${name} is ${value}`,
   needsWords: (act: GestureAct) => `to ${ACT_WORDS[act]} needs the user's words`,
   owned: (owner: Owner) => `${ownerName(owner)} judges it`,

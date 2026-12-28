@@ -14,6 +14,7 @@ import {
   type RunDirectoryOwner,
 } from '@rucher/system';
 import { dirname, join } from 'node:path';
+import { dataSuffix } from './data-home.ts';
 import { keptReportPath } from './report.ts';
 
 // Undefined when the path could open more than one file: a name that leaves the folder, or a link
@@ -35,7 +36,11 @@ export function folderName(name: string): string {
 export function writePlaces(
   workspace: RunDirectoryOwner | null | undefined,
   agent: Pick<Agent, 'name' | 'id' | 'sandbox'>,
-  { temporaryRoots, server }: { temporaryRoots: string[]; server: boolean },
+  {
+    temporaryRoots,
+    server,
+    env,
+  }: { temporaryRoots: string[]; server: boolean; env: NodeJS.ProcessEnv },
 ): WritePlaces {
   const [root] = temporaryRoots;
   return {
@@ -43,7 +48,9 @@ export function writePlaces(
     notes: workspace ? agentNotes(workspace, agent) : undefined,
     sandbox: agent.sandbox ?? undefined,
     temporary:
-      agent.sandbox || !root ? undefined : join(root, `${folderName(agent.name)}-${agent.id}`),
+      agent.sandbox || !root
+        ? undefined
+        : join(root, `${folderName(agent.name)}-${agent.id}${dataSuffix(env)}`),
   };
 }
 

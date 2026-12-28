@@ -305,6 +305,7 @@ export {
   type PassOn,
   prepareAgentStart,
   runsAgents,
+  temporaryPlace,
   untoldPromotion,
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
@@ -506,6 +507,7 @@ export {
   dataHome,
   type DataHome,
   dataStatus,
+  dataSuffix,
   outsideCopy,
   refuseOutsideCopy,
 } from './data-home.ts';

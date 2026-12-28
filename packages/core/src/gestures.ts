@@ -25,6 +25,7 @@ import {
   commitDue,
   commitOf,
   endsLoop,
+  nothingLeft,
   jobEndBlocks,
   JOB_DONE_TOOL,
   requireSteps,
@@ -65,6 +66,8 @@ export interface GestureRequest {
   owner: Owner;
   // It closes a loop's reviewer that ended clean.
   loopDone?: boolean | undefined;
+  // It closes agents with nothing left to apply, answer or run.
+  nothingLeft?: boolean | undefined;
 }
 
 export interface GestureDecision {
@@ -112,10 +115,13 @@ export function decideGesture(request: GestureRequest): GestureDecision {
       ? human(GESTURE_REASONS.needsWords(act))
       : run(GESTURE_REASONS.words);
   }
+  const against = setting.value !== 'auto' && setting.chosen;
+  // The session's alone: an orchestrator's close stays with the setting.
+  if (act === 'close' && maker === 'main' && request.nothingLeft) {
+    return against ? human(bySetting) : run(GESTURE_REASONS.nothingLeft);
+  }
   if ((COVERED.has(act) || (act === 'close' && request.loopDone)) && job !== null) {
-    return setting.value !== 'auto' && setting.chosen
-      ? human(bySetting)
-      : run(GESTURE_REASONS.approved);
+    return against ? human(bySetting) : run(GESTURE_REASONS.approved);
   }
   if (asked) return run(GESTURE_REASONS.asked);
   return setting.value === 'auto' ? run(bySetting) : human(bySetting);
@@ -407,6 +413,8 @@ export function gateTool(
   args: Record<string, unknown>,
   caller: number | undefined,
   woken = false,
+  // Whether a turn of an agent runs or a message is on its way; untold, nothing is known at rest.
+  busy?: (agent: number) => boolean,
 ): { waits: string } | undefined {
   const lead = caller === undefined ? undefined : carnet.agents.byId(caller);
   const maker = lead?.role === 'orchestrator' ? 'orchestrator' : 'main';
@@ -453,7 +461,9 @@ export function gateTool(
   const open = known.filter((agent) => agent.status !== 'closed');
   const owner = jobOwner(carnet, session, job);
   const setting = gestureSetting(carnet, act);
-  const loopDone = open.length > 0 && open.every((agent) => endsLoop(carnet, agent));
+  const all = (of: typeof endsLoop) => open.length > 0 && open.every((agent) => of(carnet, agent));
+  const atRest = !!busy && act === 'close' && !open.some((agent) => busy(agent.id));
+  const ended = { loopDone: all(endsLoop), nothingLeft: atRest && all(nothingLeft) };
   // A pull request is not named by a permission to push.
   const covers = (in_: number | null) =>
     args.step === 'pr' ? undefined : permissionFor(carnet, session, in_, act);
@@ -471,13 +481,13 @@ export function gateTool(
     owner,
     setting,
     woken,
-    loopDone,
+    ...ended,
   });
   if (decision.result === 'run') {
     const quoted = permission?.words ?? words;
     record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
     const without = () =>
-      decideGesture({ act, maker, job, words, owner, setting, woken, loopDone }).result;
+      decideGesture({ act, maker, job, words, owner, setting, woken, ...ended }).result;
     if (tool.name === JOB_DONE_TOOL && permitted && (unsaid || without() !== 'run')) {
       args.permitted = true;
     }

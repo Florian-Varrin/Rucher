@@ -30,6 +30,7 @@ import {
   type Session,
   sessionFiles,
   substituteFor,
+  temporaryPlace,
   askedSince,
   runName,
   type ModelRun,
@@ -62,6 +63,7 @@ import {
   type MachineMonitor,
   type ProcessRef,
   removeEmptyFolder,
+  removeFolderIn,
 } from '@rucher/system';
 import {
   type CompactionState,
@@ -2445,6 +2447,18 @@ export class AgentRunners {
       // The row may already be gone.
     }
     await this.stop(id);
+    void this.removeTemporary(id);
+  }
+
+  // What the agent filled it with, such as clones, would pile up.
+  private async removeTemporary(id: number): Promise<void> {
+    try {
+      const { carnet, agent } = this.locate(id);
+      const place = agent.status === 'closed' ? temporaryPlace(carnet, agent) : undefined;
+      if (place) await removeFolderIn(place.root, place.path);
+    } catch (error) {
+      this.options.log(`agent ${id} temporary folder not removed: ${(error as Error).message}`);
+    }
   }
 
   hasProcess(id: number): boolean {

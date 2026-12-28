@@ -58,6 +58,16 @@ describe('who decides a gesture', () => {
     expect(result({ act: 'launch', loopDone: true })).toBe('human');
   });
 
+  test('the session closes what leaves nothing to decide, unless a chosen setting keeps it', () => {
+    const over = { act: 'close', maker: 'main', woken: true, nothingLeft: true } as const;
+    for (const job of [1, null]) {
+      expect(result({ ...over, job })).toBe('run');
+      expect(result({ ...over, job, setting: CHOSEN })).toBe('human');
+    }
+    expect(result({ ...over, maker: 'orchestrator' })).toBe('human');
+    expect(result({ ...over, act: 'launch' })).toBe('human');
+  });
+
   test.each(['apply', 'commit'] as const)('%s needs words or an auto setting', (act) => {
     for (const by of [{ maker: 'orchestrator' }, { maker: 'main', woken: true }] as const) {
       expect(result({ act, ...by })).toBe('human');

@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
@@ -8,6 +15,7 @@ import {
   runningServer,
   rucherPaths,
   serverLockPath,
+  serverLogPath,
   serverSocketPath,
 } from '@rucher/system';
 import { DatabaseSync } from 'node:sqlite';
@@ -573,6 +581,21 @@ test('a command that needs the server replaces an older one with no session open
   expect(older.stops).toEqual([{ force: false }]);
   expect(io.errors.join('')).toContain('older than this CLI: restarted');
 });
+
+test('a server that dies at start says why', async () => {
+  const io = makeIo();
+  const logPath = serverLogPath(io.env);
+  mkdirSync(dirname(logPath), { recursive: true });
+  writeFileSync(logPath, 'error: of an earlier start\n');
+  const spawnNew = () => {
+    appendFileSync(logPath, 'warning: old claude\nerror: config.json: unknown key\n  fix it\n');
+    return Promise.resolve();
+  };
+  await expect(connectServer(io, true, spawnNew)).rejects.toMatchObject({
+    message: 'The Rucher server did not start: config.json: unknown key\n  fix it',
+    hint: `see its log: ${logPath}`,
+  });
+}, 30_000);
 
 test('an older server with sessions open is kept, and the error says how to close them', async () => {
   const io = makeIo();

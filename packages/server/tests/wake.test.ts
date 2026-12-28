@@ -191,6 +191,50 @@ test('an agent closed before the session is woken wakes nobody', async () => {
   expect(wakes()).toEqual([]);
 });
 
+test('a plan approved before the session is woken wakes nobody', async () => {
+  const { harness, client, session, where, wakes } = await boot(TOGETHER);
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'csv',
+    task: 't',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan.',
+  });
+  const runner = () => harness.runners.findLast((item) => item.opts.agent?.id === agent.id)!;
+  await vi.waitFor(() => expect(runner().sent.length).toBeGreaterThan(0));
+  const path = join(where.root, 'csv.md');
+  writeFileSync(
+    path,
+    '## Understanding\n\nu\n\n## Plan\n\n```yaml\nsteps:\n  - { id: s1, kind: research, title: t, brief: { goal: g, why: w, done: d } }\n```\n',
+  );
+  const done = vi.fn();
+  client.on('agent.done', done);
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'csv' },
+    text: `call agent_done ${JSON.stringify({ name: 'csv', report_path: path })}`,
+  });
+  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  const { items } = await client.request('pending.list', { session: session.id });
+  const item = items.find((entry) => entry.agent === 'csv')!;
+  await client.request('pending.reply', {
+    session: session.id,
+    item: item.id,
+    option: 'approve:1',
+  });
+  await settle(TOGETHER * 2);
+  expect(wakes()).toEqual([]);
+
+  // Asked something since, its next end is news.
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'csv' },
+    text: `call agent_done ${JSON.stringify({ name: 'csv', report_path: path })}`,
+  });
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
+}, 30_000);
+
 test('a stopped session waits for the user', async () => {
   const { agent, handIn, wakes, say, client, session, main } = await boot();
   await agent('look');

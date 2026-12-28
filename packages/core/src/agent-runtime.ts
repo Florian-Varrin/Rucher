@@ -234,7 +234,7 @@ export function agentCallContext(
     context: {
       label: `the ${kindWord(agent)} contract`,
       isolatedSpace: agent.isolatedSpace,
-      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
+      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true, env: carnet.env }),
       // Every root but the isolated space and sandbox is a file of the agent's own.
       scratchRoots: [
         ...fence.roots.filter((root) => root !== agent.isolatedSpace && root !== agent.sandbox),
@@ -285,13 +285,24 @@ function agentRules(workspace: Workspace): string {
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
+/** Where the server puts an agent's throwaway folder, and the folder that holds it. */
+export function temporaryPlace(
+  carnet: Carnet,
+  agent: Agent,
+): { root: string; path: string } | undefined {
+  const temporaryRoots = scratchRoots(carnet.env);
+  const { temporary } = writePlaces(carnet.workspace, agent, {
+    temporaryRoots,
+    server: true,
+    env: carnet.env,
+  });
+  return temporary ? { root: temporaryRoots[0]!, path: temporary } : undefined;
+}
+
 // Claude Code skips an added directory that is missing. A link standing there is not followed.
 function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   if (agentAccess(agent) !== 'read-only') return undefined;
-  const { temporary } = writePlaces(carnet.workspace, agent, {
-    temporaryRoots: scratchRoots(carnet.env),
-    server: true,
-  });
+  const temporary = temporaryPlace(carnet, agent)?.path;
   if (!temporary) return undefined;
   try {
     mkdir(temporary, { recursive: true, mode: 0o700 });

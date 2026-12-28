@@ -548,7 +548,8 @@ function approveReply(call: Call, agent: Agent, option: string): Done {
         agent,
         approval.steps,
         carnet.jobs.require(session, agent.job!),
-        approval.leader === undefined ? undefined : carnet.agents.byId(approval.leader)!.name,
+        // An amended plan has no new one: its job's still leads.
+        jobLeader(carnet, session, agent.job!)?.name,
       ),
     ],
     ...(approval.leader ? { effects: [{ type: 'launch', agent: approval.leader }] } : {}),
