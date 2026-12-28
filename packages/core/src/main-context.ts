@@ -45,6 +45,8 @@ import type { Carnet } from './carnet.ts';
 import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
 import { recommendedThenOf } from './plan-choice.ts';
+import { HOOK_CONTEXT_MAX_CHARS } from './hook/limits.ts';
+import { queueSpecNews } from './spec-news.ts';
 
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
 // events are queued: what the main did itself, its tool's answer already told it.
@@ -316,6 +318,12 @@ export function waiterOf(carnet: Carnet): (id: number | null) => Waiter {
   };
 }
 
+// What the lines already waiting leave of a hook's context.
+function hookRoom(carnet: Carnet, session: string): number {
+  const pending = carnet.mainContext.pending(session);
+  return HOOK_CONTEXT_MAX_CHARS - renderMainContext(pending).text.length;
+}
+
 /**
  * The session's pending lines as the block the main reads, marked delivered once built: a line
  * leaves the queue once, whatever the route.
@@ -328,6 +336,10 @@ export function takeMainContext(
   noteJobs(carnet, session);
   dropOutdated(carnet, session);
   dropMerged(carnet, session);
+  // After a compaction the whole map is given anew.
+  if (via !== 'compaction') {
+    queueSpecNews(carnet, session, via === 'tool' ? hookRoom(carnet, session) : undefined);
+  }
   const pending = carnet.mainContext
     .pending(session)
     .filter((item) => ledJob(carnet, session, item) === undefined);

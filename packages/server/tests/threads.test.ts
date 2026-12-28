@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace } from '@rucher/core';
+import { createWorkspace, openCarnetStore } from '@rucher/core';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import type { HistoryPage } from '../src/history.ts';
@@ -104,7 +104,7 @@ async function boot(entries: string[], decider = roomy) {
     writeFileSync(path, '## For the main\n\n- done\n');
     return path;
   };
-  return { harness, client, session, report };
+  return { harness, client, session, report, env, root };
 }
 
 function next<E extends EventName>(
@@ -1027,4 +1027,43 @@ test('a thread message that leaves the queue with no runner frees its agent', as
   await say(second, 'after the failure');
   await until(() => read('after the failure'), 'the message after the failure');
   expect(opened('after the failure')).toBe(true);
+});
+
+test('a spec change goes inside the block a thread message opens with', async () => {
+  const ctx = await boot(['e1']);
+  const { client, session, harness, env, root } = ctx;
+  const id = await agentWith(ctx, 'plan', QUESTIONS);
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  const store = openCarnetStore({ env });
+  try {
+    const carnet = store.workspace('shop');
+    carnet.specs.add(session.id, { path: folder });
+    carnet.specs.piece(session.id, 'cart', { agent: 'look' });
+  } finally {
+    store.close();
+  }
+  cart('New rules.');
+
+  const { thread } = await client.request('discussion.open', {
+    session: session.id,
+    agent: 'look',
+    item: 'question',
+    n: 1,
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'thread', id: thread.id },
+    text: 'why?',
+  });
+  await until(() => lastRunner(harness, id).sent.at(-1)!.text.includes('why?'), 'the message');
+  const { text } = lastRunner(harness, id).sent.at(-1)!;
+  expect(text.match(/<rucher-context>/g)).toHaveLength(1);
+  expect(text).toContain('what your work relies on.\n</rucher-context>\n\nwhy?');
 });

@@ -586,3 +586,4 @@ export {
 } from './removed-workflows.ts';
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
 export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';
+export { type SpecNews, specNews } from './spec-news.ts';

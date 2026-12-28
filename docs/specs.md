@@ -95,7 +95,16 @@ A map holds 8,000 characters at most, and less for a session that has much else 
 
 The orchestrator of a job gets its map in its brief too. An agent that writes a plan is also told, when specs are attached, to read the entries its task needs first and to put the useful ones in each step's `refs`.
 
-A folder attached or detached later shows in the next map. After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
+A folder attached or detached later shows in the next map, and a session of the [Rucher server](server/sessions.md#server-sessions) does not wait for it, as [below](#while-a-session-is-open). After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
+
+## While a session is open
+
+The [Rucher server](server/sessions.md#server-sessions) compares what each reader was last given with the folders as they are, so a folder attached or an index changed by the CLI, the app or by hand counts the same. It reads a file again only when its date or size moved, starts no turn and interrupts no one.
+
+- The session gets the map of a folder attached since its own, and, when an index changes, the lines of the entries added or changed and the ids removed. It gets them with your next message or its next tool result.
+- A session or an agent, orchestrator included, that read a piece or was given it in a brief is told in one line which pieces have changed or are gone since, once per change: with its next tool result, or with the next message it gets when it is at rest. Who read one section is told nothing of the others. A piece told as gone that comes back as it was read is said to be back, and what a message carried is told again when that message is taken back unread.
+
+`spec_read` of a piece counts it as read anew. An interactive session gets none of this before its conversation is compacted or resumed.
 
 ## `spec_read`
 

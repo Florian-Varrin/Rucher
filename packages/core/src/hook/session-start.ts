@@ -6,6 +6,7 @@ import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
 import { takeOldWorkflowsWarning, takeRemovedRunsNotice } from '../removed-workflows.ts';
 import { specMap } from '../spec-map.ts';
+import { HOOK_CONTEXT_MAX_CHARS } from './limits.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import type { HookEnv, HookSessionPayload, Session } from '@rucher/carnet';
@@ -51,9 +52,6 @@ export function invalidConfigNotice(problem: string): string {
 
 const LISTED_REFERENCES = 10;
 
-// Past it Claude Code hands the model a preview and a file path instead of a hook's context.
-const HOOK_CONTEXT_MAX_CHARS = 10_000;
-
 // The documents are a hint; the resume line and notices must still reach the session.
 function listedReferences(carnet: Carnet, session: string): Reference[] {
   try {
@@ -93,6 +91,11 @@ export function sessionContext(
   const used = parts.reduce((sum, part) => sum + part.length + 2, reserved ? reserved + 2 : 0);
   const specs = specMap(carnet, session.id, undefined, HOOK_CONTEXT_MAX_CHARS - used);
   if (specs) parts.push(specs);
+  try {
+    carnet.specs.noteMapGiven(session.id);
+  } catch {
+    // A workspace's folders badly written: the map said so.
+  }
   return parts;
 }
 

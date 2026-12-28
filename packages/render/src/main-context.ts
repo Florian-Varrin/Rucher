@@ -274,6 +274,10 @@ interface Fragment {
   waits?: boolean;
 }
 
+export interface SpecNewsLine {
+  text: string;
+}
+
 export interface StepLine {
   step: string;
   job?: number | undefined;
@@ -313,6 +317,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'workflows.removed': (data: RemovedWorkflowsLine) => ({
     line: 'text' in data ? data.text : leftRuns(data.runs),
   }),
+  'spec.news': (data: SpecNewsLine) => ({ line: data.text }),
   'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
   'gesture.answered': (data: GestureLine) => ({ line: data.text }),
   'lead.answered': (data: AnsweredUpLine) => ({
@@ -424,7 +429,8 @@ export const isNeverDropped = (kind: string): boolean =>
   kind === 'job.step' ||
   kind === 'job.ended' ||
   kind === 'job.done' ||
-  kind === 'workflows.removed';
+  kind === 'workflows.removed' ||
+  kind === 'spec.news';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
 function lineOf(fragments: readonly Fragment[], waits: string): string {
@@ -453,6 +459,9 @@ export interface MainContextText {
   // The line each item is told in, by item id; none for those past the limit.
   items: Map<number, string>;
 }
+
+export const rucherContextBlock = (lines: readonly string[]) =>
+  `<rucher-context>\n${lines.join('\n')}\n</rucher-context>`;
 
 /** One line per agent, its events merged in order; past the limit, a count of the rest. */
 export function renderMainContext(
@@ -488,5 +497,5 @@ export function renderMainContext(
     .flatMap((group) => group.items)
     .filter((item) => !isNeverDropped(item.kind)).length;
   if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
-  return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
+  return { lines, items: told, text: rucherContextBlock(lines) };
 }

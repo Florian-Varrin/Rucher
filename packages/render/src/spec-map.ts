@@ -97,3 +97,62 @@ export function renderSpecMap(
   }
   return render(low);
 }
+
+export interface SpecFolderChange {
+  path: string;
+  indexFile: string;
+  revision: string | null;
+  entries: readonly SpecEntry[];
+  removed: readonly string[];
+}
+
+// The entries as map lines, or by id alone when those do not fit.
+function changeLines(change: SpecFolderChange, brief: boolean): string[] {
+  const { path, indexFile, revision, entries, removed } = change;
+  const at = revision === null ? '' : `, revision ${revision}`;
+  const ids = entries.map((entry) => entry.id).join(', ');
+  return [
+    `Spec index changed: ${path} (${indexFile}${at})`,
+    ...(brief
+      ? ids
+        ? [`changed: ${ids}`]
+        : []
+      : entries.flatMap((entry) => entryLines(entry, true))),
+    ...(removed.length ? [`removed: ${removed.join(', ')}`] : []),
+  ];
+}
+
+/** What a session lacks of its map: the folders new to it, then the entries its indexes changed. */
+export function renderSpecMapNews(
+  added: readonly SpecMapFolder[],
+  changed: readonly SpecFolderChange[],
+  max = SPEC_MAP_MAX_CHARS,
+): string {
+  const listed = changed.flatMap((change) => changeLines(change, true)).join('\n').length;
+  const map = added.length ? [renderSpecMap(added, { max: max - listed })] : [];
+  const render = (brief: boolean) =>
+    [...map, ...changed.flatMap((change) => changeLines(change, brief))].join('\n');
+  const whole = render(false);
+  if (whole.length <= max) return whole;
+  const short = render(true);
+  return short.length <= max ? short : `${short.slice(0, max - 1)}…`;
+}
+
+// Past this, the rest is counted.
+const NAMED_MAX = 10;
+
+export function specReadNewsLine(
+  changes: readonly { ref: string; change: string; revision: string | null }[],
+): string {
+  const back = changes.every(({ change }) => change === 'back');
+  const named = changes.slice(0, NAMED_MAX).map(({ ref, change, revision }) => {
+    if (back) return specMapText(ref);
+    const at = revision === null ? '' : `revision ${revision}`;
+    const now = change === 'removed' ? 'removed' : change === 'back' ? 'back, as you read it' : at;
+    return specMapText(now ? `${ref} (${now})` : ref);
+  });
+  const rest = changes.length - named.length;
+  if (rest > 0) named.push(`+${rest} more`);
+  if (back) return `Back in the spec, as you read it: ${named.join(', ')}.`;
+  return `Changed in the spec since you read it: ${named.join(', ')}. Read again with \`spec_read\` what your work relies on.`;
+}

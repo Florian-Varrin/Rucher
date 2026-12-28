@@ -1492,6 +1492,14 @@ CREATE TABLE spec_indexes (
   PRIMARY KEY (folder, index_file)
 );
 `,
+  // What a reader was last told, so a change is told once.
+  `
+ALTER TABLE spec_reads ADD COLUMN told TEXT;
+CREATE TABLE spec_given (
+  session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  folders TEXT NOT NULL
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

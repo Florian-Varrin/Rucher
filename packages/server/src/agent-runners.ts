@@ -38,6 +38,8 @@ import {
   waitingContext,
   type TranscriptUsage,
   untoldPromotion,
+  specNews,
+  type SpecNews,
   PAUSED_NOTE,
   type TokenLimit,
   WAITING_NOTE,
@@ -57,6 +59,7 @@ import {
   type RunnerInfo,
   type RunnerInput,
   type StartOpts,
+  slashName,
 } from '@rucher/protocol';
 import {
   endProcesses,
@@ -195,6 +198,8 @@ interface AgentLive extends CompactionState, ProgressState {
   cutting?: boolean;
   // Those sent with an id it has not said it read.
   sent: Map<string, RunnerInput>;
+  // The spec changes a sent message carries, until it is read.
+  news: Map<string, SpecNews>;
   // Those of them a pause keeps for the next runner.
   carried?: ReadonlySet<string>;
   // Until the first messages are sent, so none overtakes the brief.
@@ -620,13 +625,36 @@ export class AgentRunners {
     const live = this.live.get(id);
     if (!live || live.closing) return undefined;
     const warning = this.warning(live);
+    const news = this.specNewsOf(live);
+    news?.told();
     const now = Date.now();
     if (!live.gaugeReading && now - (live.gaugeReadAt ?? -Infinity) >= GAUGE_READ_MS) {
       live.gaugeReading = true;
       live.gaugeReadAt = now;
       void this.refresh(id).finally(() => (live.gaugeReading = false));
     }
-    return warning;
+    return [warning, news?.text].filter(Boolean).join('\n\n') || undefined;
+  }
+
+  private specNewsOf(live: AgentLive): SpecNews | undefined {
+    try {
+      const { carnet, agent } = this.locate(live.id);
+      // Its hand-in is done: the turn is ending.
+      if (agent.pendingStatus) return undefined;
+      return specNews(carnet, agent.session, agent.name);
+    } catch (error) {
+      this.options.log(`agent ${live.name} spec changes not told: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  private unsay(live: AgentLive, messageId: string): void {
+    try {
+      live.news.get(messageId)?.untold();
+    } catch (error) {
+      this.options.log(`agent ${live.name} spec changes not untold: ${(error as Error).message}`);
+    }
+    live.news.delete(messageId);
   }
 
   private warning(live: AgentLive): string | undefined {
@@ -1846,6 +1874,7 @@ export class AgentRunners {
       startedAt: Date.now(),
       tools: new Set(),
       sent: new Map(),
+      news: new Map(),
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -2073,6 +2102,7 @@ export class AgentRunners {
     const live = this.live.get(agent.id);
     if (!live?.runner.withdraw || !(await live.runner.withdraw(messageId))) return false;
     outbox.remove(conversation, messageId, 'withdrawn');
+    this.unsay(live, messageId);
     if (live.compaction === 'followed' && !outbox.waits(conversation)) live.compaction = 'running';
     if (live.goesOn && !outbox.waits(conversation)) {
       this.endTurn(this.locate(agent.id).carnet, live);
@@ -2127,7 +2157,19 @@ export class AgentRunners {
     this.endRest(live);
     try {
       if (input.id !== undefined) live.sent.set(input.id, input);
-      await live.runner.send(input);
+      // A start's first message carries the specs as they are.
+      const news =
+        live.unsent || slashName(input.text) !== null ? undefined : this.specNewsOf(live);
+      // Marked before the send: the runner may report the read before it resolves.
+      news?.told();
+      if (news && input.id !== undefined) live.news.set(input.id, news);
+      try {
+        await live.runner.send(news ? { ...input, text: news.ahead(input.text) } : input);
+      } catch (error) {
+        news?.untold();
+        if (input.id !== undefined) live.news.delete(input.id);
+        throw error;
+      }
     } catch (error) {
       if (idle) live.activity = 'idle';
       throw error;
@@ -2677,7 +2719,10 @@ export class AgentRunners {
         }
       });
       if (taken === undefined) break;
-      if (taken) messages.push(input);
+      if (taken) {
+        this.unsay(live, id);
+        messages.push(input);
+      }
     }
     return messages;
   }
@@ -3309,6 +3354,7 @@ export class AgentRunners {
             const input = live.sent.get(event.id);
             if (input) this.noteRoundRead(carnet, live, input.text);
             live.sent.delete(event.id);
+            live.news.delete(event.id);
             this.forget(live.id, event.id);
             this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
             break;
@@ -3318,6 +3364,10 @@ export class AgentRunners {
     } catch (error) {
       live.failure = (error as Error).message;
       log(`agent ${live.name} runner failed: ${live.failure}`);
+    }
+    // What it closed without reading, it was not told.
+    if (live.harness.capabilities.delivery) {
+      for (const id of live.news.keys()) this.unsay(live, id);
     }
     // A pause or a cut for a token limit closes it.
     if (live.closing || live.limited || this.live.get(live.id) !== live) return;

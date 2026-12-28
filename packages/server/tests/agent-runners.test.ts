@@ -2213,3 +2213,101 @@ test('agent_list shows an agent whose turn failed as failed', async () => {
   expect((await reply).text).toContain('look research [failed: No such model]');
   expect(main.closed).toBe(false);
 });
+
+test('a spec that changed is told by the tool hook, the next message and to the main, once', async () => {
+  const booted = await boot();
+  const { env, root, client, channel, session, main, server } = booted;
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  const store = openCarnetStore({ env });
+  try {
+    hooks(store, channel).sessionStart!(session.id, 'startup', undefined);
+  } finally {
+    store.close();
+  }
+  inCarnet(env, (carnet) => carnet.specs.add(session.id, { path: folder }));
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  expect(main.sent.at(-1)?.text).toContain('- cart (feature): Cart');
+
+  const { agent, runner, hook } = await agentAt(booted, NEAR);
+  hook();
+  inCarnet(env, (carnet) => carnet.specs.piece(session.id, 'cart', { agent: 'look' }));
+  expect(hook()).toBeUndefined();
+  cart('New rules.');
+  expect(hook()).toContain('Changed in the spec since you read it: cart.');
+  expect(hook()).toBeUndefined();
+
+  cart('Newer rules.');
+  const sent = runner.sent.length;
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const other = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => other.close());
+  expect(runner.sent).toHaveLength(sent);
+  const message = (text: string) =>
+    other.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  await message('go on');
+  const resumed = runnerOf(again.harness, agent.id)!;
+  await until(() => resumed.sent.length === 1, 'the message');
+  expect(resumed.sent[0]!.text).toContain('since you read it: cart.');
+  expect(resumed.sent[0]!.text).toContain('go on');
+  expect(toolHook(env, again.channel, session.id, agent.id)()).toBeUndefined();
+  await message('and then');
+  await until(() => resumed.sent.length === 2, 'the next message');
+  expect(resumed.sent[1]!.text).toBe('and then');
+});
+
+test('a spec change in a message taken back is told again', async () => {
+  const booted = await boot();
+  const { env, root, client, session } = booted;
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  inCarnet(env, (carnet) => carnet.specs.add(session.id, { path: folder }));
+  const { runner, hook } = await agentAt(booted, NEAR);
+  hook();
+  inCarnet(env, (carnet) => carnet.specs.piece(session.id, 'cart', { agent: 'look' }));
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  // A turn under way, so that the next message waits and can be taken back.
+  await send('ask first');
+  cart('New rules.');
+  runner.holding = true;
+  const sent = runner.sent.length;
+  await send('go on');
+  await until(() => runner.sent.length > sent, 'the message');
+  const message = runner.sent.at(-1)!;
+  expect(message.text).toContain('since you read it: cart.');
+  expect(hook()).toBeUndefined();
+  expect(
+    await client.request('chat.withdraw', {
+      session: session.id,
+      agent: 'look',
+      messageId: message.id!,
+    }),
+  ).toEqual({ withdrawn: true });
+  expect(hook()).toContain('since you read it: cart.');
+});

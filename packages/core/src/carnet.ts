@@ -188,6 +188,10 @@ import {
   type SpecPieceOptions,
   staleSpecDescriptions,
   staleSpecReads,
+  forgetSpecMapGiven,
+  noteSpecMapGiven,
+  specMapNews,
+  specReadNews,
 } from './specs.ts';
 import { specMap } from './spec-map.ts';
 import type { SpecRefs } from './brief.ts';
@@ -1692,6 +1696,11 @@ export class Carnet {
       specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecReads(this.specOwner(session, options.agent)),
+    readNews: (session: string, options: { agent?: string | undefined } = {}) =>
+      specReadNews(this.specOwner(session, options.agent)),
+    mapNews: (session: string) => specMapNews(this.specOwner(session)),
+    noteMapGiven: (session: string) => noteSpecMapGiven(this.specOwner(session)),
+    forgetMapGiven: (session: string) => forgetSpecMapGiven(this.specOwner(session)),
     staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecDescriptions(this.specOwner(session, options.agent)),
     // Read once for all the refs of one launch, brief or plan check.
