@@ -665,7 +665,7 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   ctx.db
     .prepare(
       `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL,
-         chosen_age = NULL, chosen_age_at = NULL
+         chosen_age = NULL, chosen_age_at = NULL, detach_asked_at = NULL
        WHERE id = ?`,
     )
     .run(JSON.stringify(holder), nowIso(ctx), id);
@@ -718,6 +718,18 @@ export function detachSession(
 ): Session {
   const session = requireSession(ctx, id);
   if (!session.attachedTo || !isHolder(session.attachedTo)) return session;
-  ctx.db.prepare('UPDATE sessions SET attached_to = NULL WHERE id = ?').run(id);
+  ctx.db
+    .prepare('UPDATE sessions SET attached_to = NULL, detach_asked_at = NULL WHERE id = ?')
+    .run(id);
   return requireSession(ctx, id);
+}
+
+export function askDetach(ctx: Ctx, id: string): void {
+  ctx.db.prepare('UPDATE sessions SET detach_asked_at = ? WHERE id = ?').run(nowIso(ctx), id);
+}
+
+export function detachAsked(ctx: Ctx, id: string): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM sessions WHERE id = ? AND detach_asked_at IS NOT NULL')
+    .get(id);
 }

@@ -128,11 +128,11 @@ export async function connectServer(
 const ANSWER_WAIT_MS = 5_000;
 
 // Asks the running server, without waiting long for one that is stuck.
-function askServer(io: Io): Promise<Client> {
+export function askServer(io: Io, timeoutMs = ANSWER_WAIT_MS): Promise<Client> {
   return connectOrSpawn({
     socketPath: serverSocketPath(io.env),
     clientInfo: CLIENT,
-    timeoutMs: ANSWER_WAIT_MS,
+    timeoutMs,
   });
 }
 

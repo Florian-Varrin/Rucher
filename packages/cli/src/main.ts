@@ -188,7 +188,7 @@ const statusCommand = defineCommand({
       const carnet = openCliCarnet(io, args.ws);
       const options = { session: args.session, all: args.all, kind: agentKind(carnet, args.kind) };
       if (!args.watch) {
-        statusOnce(carnet, io, options);
+        await statusOnce(carnet, io, options);
         return;
       }
       const controller = new AbortController();

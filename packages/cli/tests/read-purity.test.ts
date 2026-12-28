@@ -41,12 +41,12 @@ function overdue() {
   return made;
 }
 
-test('status, report and log never write', () => {
+test('status, report and log never write', async () => {
   const { carnet } = overdue();
   const before = totalChanges(carnet);
-  statusOnce(carnet, makeIo(), {});
-  statusOnce(carnet, makeIo(), { all: true });
-  statusOnce(carnet, makeIo(), { kind: 'research' });
+  await statusOnce(carnet, makeIo(), {});
+  await statusOnce(carnet, makeIo(), { all: true });
+  await statusOnce(carnet, makeIo(), { kind: 'research' });
   reportOnce(carnet, makeIo(), 'late', {});
   logOnce(carnet, makeIo(), { count: 20 });
   expect(totalChanges(carnet)).toBe(before);

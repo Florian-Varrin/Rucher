@@ -458,6 +458,7 @@ test('a turn that only answered a question deals with no line', async () => {
   const agent = { ...lead, harnessRef: 'r', status: 'running', stopped: undefined };
   let read = 0;
   const carnet = {
+    revision: () => '1',
     agents: { byId: () => agent, list: () => [agent] },
     jobs: { require: () => ({ owner: 'orchestrator' }) },
     mainContext: {

@@ -127,6 +127,10 @@ export function terminalInterface(session: Session): InterfaceId {
   return found.id as InterfaceId;
 }
 
+export function leftInTerminal(session: Session) {
+  return { interface: terminalInterface(session), harness: session.harness };
+}
+
 export interface DetachTerminalOptions {
   probe?: ProcessProbe | undefined;
   kill?: ((pid: number) => void) | undefined;

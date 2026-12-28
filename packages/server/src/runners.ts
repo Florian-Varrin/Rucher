@@ -54,6 +54,7 @@ import {
   detachConfirmation,
   detachFacts,
   detachHolder,
+  leftInTerminal,
   detachStuck,
   detachTerminal,
   localProcesses,
@@ -258,10 +259,6 @@ function closingError(session: Session): ProtocolError {
 
 function refuseClosing(live: Live, session: Session): void {
   if (live.closing || live.detaching) throw closingError(session);
-}
-
-function leftIn(session: Session) {
-  return { interface: terminalInterface(session), harness: session.harness };
 }
 
 function ownerExpected(carnet: Carnet, agent: Agent): boolean {
@@ -1456,7 +1453,7 @@ export class Runners {
     this.permissions.forget(live.runner);
     this.agents.mainIdle(live.session);
     // Whoever frees a session being detached leaves it to the terminal: a close, a server stop.
-    const to = live.detaching ? leftIn(carnet.sessions.require(live.session)) : undefined;
+    const to = live.detaching ? leftInTerminal(carnet.sessions.require(live.session)) : undefined;
     const released = carnet.sessions.detachServer(live.session, to);
     try {
       if (discard) carnet.sessions.discard(live.session);
@@ -2227,7 +2224,7 @@ export class Runners {
       const gone = session.attachedTo!;
       done = Promise.resolve();
       if (gone.kind === 'server') {
-        carnet.sessions.detachServer(session.id, leftIn(session));
+        carnet.sessions.detachServer(session.id, leftInTerminal(session));
       } else carnet.sessions.freeDetached(session.id, gone);
     }
     return { session: await this.detachingUntil(carnet, session.id, done) };
@@ -2251,8 +2248,10 @@ export class Runners {
   // Unlike a close, a runner that does not stop keeps the session.
   private async detachServed(carnet: Carnet, session: Session): Promise<void> {
     const live = this.live.get(session.id);
+    if (live?.closing) throw closingError(session);
+    // Before anything closes: a server killed from here on leaves it to the terminal.
+    carnet.sessions.askDetach(session.id);
     if (!live) return this.letGo(carnet, session, live);
-    if (live.closing) throw closingError(session);
     this.outdate(live);
     live.detaching = true;
     // Nothing more goes out: a Now being made stops here.
@@ -2297,7 +2296,7 @@ export class Runners {
     await this.reconcile(carnet, session);
     if (this.live.get(session.id) !== live) return;
     if (live) this.release(carnet, live);
-    else carnet.sessions.detachServer(session.id, leftIn(session));
+    else carnet.sessions.detachServer(session.id, leftInTerminal(session));
     this.options.log(`session ${session.id} detached`);
   }
 

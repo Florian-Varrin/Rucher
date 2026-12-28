@@ -2519,8 +2519,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await applies?.stop();
       await runners.closeAll();
       noteAlive(true);
+      const closed = [...connections].map(
+        ({ transport }) => new Promise<void>((resolve) => transport.onClose(() => resolve())),
+      );
       for (const connection of connections) connection.transport.close();
       await teardown();
+      // Their end is logged: nothing may be written once the server has stopped.
+      await Promise.all(closed);
       log.write('server stopped');
       resolveStopped();
     })();

@@ -667,6 +667,7 @@ function buildSession(
       main !== null ||
       proposals.length > 0 ||
       jobs.some((job) => job.steps) ||
+      !!overlay.permissionPending ||
       heldGestures(ctx, session.id).length > 0,
   };
 }

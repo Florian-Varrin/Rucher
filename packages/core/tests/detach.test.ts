@@ -1,6 +1,13 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { detachHolder, detachTerminal, type ProcessProbe } from '../src/index.ts';
-import { makeCarnet } from './helpers.ts';
+import {
+  createWorkspace,
+  detachHolder,
+  detachTerminal,
+  openCarnetStore,
+  prepareServerNew,
+  type ProcessProbe,
+} from '../src/index.ts';
+import { makeCarnet, tempDirectory, testHome } from './helpers.ts';
 
 const ID = 'c1a2b3c4-0000-4000-8000-00000000000a';
 const holder = { kind: 'interactive' as const, pid: 4242, pidStart: '100', at: '2026-01-01' };
@@ -101,4 +108,31 @@ test('a harness its wrapper left running keeps the session, and is not signalled
   expect(kill.mock.calls).toEqual([[holder.pid]]);
   expect(carnet.sessions.require(ID).attachedTo).toMatchObject({ pid: holder.pid });
   expect(() => detachHolder(current, running)).toThrow('process 7777 still runs');
+});
+
+test('a detach no terminal can finish leaves a server session, and the server starts', () => {
+  const env = testHome();
+  createWorkspace('shop', { env, repos: [tempDirectory('repo-')] });
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  carnet.sessions.askDetach(session.id);
+  // Another conversation than its own cannot be resumed in a terminal.
+  carnet.sessions.setHarnessRef(session.id, 'another');
+
+  expect(store.releaseServerSessions()).toEqual([session.id]);
+
+  expect(carnet.sessions.require(session.id)).toMatchObject({
+    attachedTo: null,
+    interface: 'rucher',
+    mode: 'server',
+  });
+  expect(carnet.sessions.detachAsked(session.id)).toBe(false);
+  store.close();
 });

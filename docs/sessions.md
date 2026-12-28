@@ -19,11 +19,11 @@ A session has a **kind**, which says whether it is worth keeping, and two comput
 | `temp`   | the default for a new session; it may have a name; tidied sooner than a named one                         |
 | `active` | a session to keep and come back to; always named (by `session_new`, or the first title of an unnamed one) |
 
-| Activity  | Meaning                                                                                                                                 |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `running` | a Claude process or the server holds the session and its main works or an agent runs, or the server is applying an agent's changes      |
-| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on you list (question, review, apply, test, blocked) |
-| `idle`    | nothing works and nothing waits                                                                                                         |
+| Activity  | Meaning                                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs, or the server is applying an agent's changes                    |
+| `waiting` | something waits on you: a permission, the main's turn, or anything on the Waiting on you list (an agent, a blocked step, a gesture held for your yes) |
+| `idle`    | nothing works and nothing waits                                                                                                                       |
 
 The age counts only while the session is idle, in active days of the workspace (days on which any of its sessions had work). A session that works or waits is `recent`.
 
@@ -101,6 +101,8 @@ The next `rucher resume` gives Claude Code the new name as its title.
 | `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                          |
 | `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                           |
 
+With a [Rucher server](server.md) running, `rucher status`, `--watch` included, also lists the permissions and questions its sessions ask during a turn; a server that does not answer within a second leaves them out.
+
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
 ## Find a session by its topic
@@ -138,7 +140,7 @@ rucher detach shop-auth            # --yes to interrupt what runs without being 
 A session is held by one process at a time. `rucher detach`, or **Detach** in the app's session menu, lets it go, and whoever resumes it next holds it: `rucher resume` in a terminal, or a message or **Attach** in the app. Both continue the same conversation.
 
 - **Held by a terminal:** Rucher asks the Claude Code process it recorded (same pid and same start time) to end, with `SIGTERM`, and waits 10 seconds. It is never killed. Claude Code restores the terminal and keeps the conversation; what it was still writing when asked is lost, as with an interrupt. Not available on Windows, where that signal would kill the process: quit Claude Code there.
-- **Held by the Rucher server:** the server closes its runner and waits for the process to be gone. The session then belongs to the `claude-code` interface, so `rucher resume` opens it in the terminal.
+- **Held by the Rucher server:** the server closes its runner and waits for the process to be gone. The session then belongs to the `claude-code` interface, so `rucher resume` opens it in the terminal. A server killed before it is done finishes this when it starts again.
 - **With a turn or agents running**, you are first told what will be interrupted, the agents by name, and nothing happens until you confirm. Those agents are marked down, `its session was detached` or `session closed`, and keep their work.
 - **Messages:** one waiting in the session's queue, or sent to the session and not read yet, stays. A terminal does not send it, so you are told before; it goes out as soon as the app holds the session again. One an agent has not read stays too, and is sent as soon as the server holds the session again: you are told before you confirm.
 - **If the process does not end**, the session stays attached and the reason is shown (`DETACH_REFUSED`). The server frees it later if it does end.

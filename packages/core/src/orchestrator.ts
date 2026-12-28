@@ -1,4 +1,5 @@
 import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
+import { sessionAgents } from './read-cache.ts';
 import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
 import {
   leadBrief,
@@ -138,14 +139,13 @@ export function jobLeader(carnet: Carnet, session: string, job: number): Agent |
 
 /** The orchestrators that have their job in hand. */
 export function sessionLeaders(carnet: Carnet, session: string): Agent[] {
-  return carnet.agents
-    .list(session)
-    .filter(
-      (agent) =>
-        agent.role === 'orchestrator' &&
-        agent.job !== null &&
-        carnet.jobs.require(session, agent.job).owner === 'orchestrator',
-    );
+  return sessionAgents(carnet, session).filter(
+    (agent) =>
+      agent.status !== 'closed' &&
+      agent.role === 'orchestrator' &&
+      agent.job !== null &&
+      carnet.jobs.require(session, agent.job).owner === 'orchestrator',
+  );
 }
 
 /**

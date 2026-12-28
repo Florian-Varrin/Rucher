@@ -95,7 +95,7 @@ import { questionOptions } from './question-options.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
-import { oncePerRead } from './read-cache.ts';
+import { oncePerRead, sessionAgents } from './read-cache.ts';
 import { heldVerifies } from './verify-rounds.ts';
 import { turnFailure } from './turn-failure.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
@@ -610,14 +610,8 @@ export interface WaitingEntry {
 /**
  * Who and what the entries of the pending list are, without making what an agent's row already says.
  */
-export function waitingEntries(
-  carnet: Carnet,
-  view: SessionView,
-  host: PendingHost,
-): WaitingEntry[] {
+export function waitingEntries(carnet: Carnet, view: SessionView, closed: boolean): WaitingEntry[] {
   const session = view.id;
-  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
-  const scope: Scope = { carnet, session, host, jobs };
   // Only an agent to apply may have no item: the others are not read again.
   const applying = view.waiting.some(({ status }) => status === 'apply');
   const byName = new Map(
@@ -632,14 +626,9 @@ export function waitingEntries(
     later: later === 'plain',
   }));
   const shown = new Set<string | null>(rows.map(({ name }) => name));
-  const others = serverEntries(scope).filter(({ item }) => !shown.has(item.agent));
-  if (others.length > 0) {
-    judge(
-      carnet,
-      session,
-      others.map(({ item }) => item),
-    );
-  }
+  const others = besideEntries(carnet, session, closed).filter(
+    ({ item }) => !shown.has(item.agent),
+  );
   const titled = others
     .filter(({ item }) => item.expected?.who !== 'owner')
     .map(({ item, later }) => ({ agent: null, title: item.title, later }));
@@ -791,7 +780,7 @@ function failedEntry(scope: Scope, agent: Agent): Entry | undefined {
 function failedEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
-  return carnet.agents.list(session).flatMap((agent) => failedEntry(scope, agent) ?? []);
+  return sessionAgents(carnet, session).flatMap((agent) => failedEntry(scope, agent) ?? []);
 }
 
 /** The job's owner, when it is to settle an agent's failed turn. */
@@ -956,6 +945,32 @@ function leadEntries(scope: Scope): Entry[] {
         at: lead.stopped!.since,
       },
     }));
+}
+
+function besideEntries(carnet: Carnet, session: string, closed: boolean): Entry[] {
+  return oncePerRead(carnet, `beside:${session}:${closed}:${carnet.serverGone}`, () => {
+    const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+    const host = { forkUnavailable: null, closed };
+    // None of these reads who is to settle an agent.
+    const entries = carnet.unjudged(() => serverEntries({ carnet, session, host, jobs }));
+    if (entries.length > 0) {
+      judge(
+        carnet,
+        session,
+        entries.map(({ item }) => item),
+      );
+    }
+    return entries;
+  });
+}
+
+/** Whether the user is waited on in a session for something no agent row says. */
+export function waitsBeside(carnet: Carnet, session: string): boolean {
+  // Elsewhere only a launch proposal is listed, which is counted with the agents.
+  if (!runsAgents(carnet, session)) return false;
+  const closed =
+    carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
+  return besideEntries(carnet, session, closed).some(({ item }) => item.expected?.who !== 'owner');
 }
 
 // Marks what was passed up and, in a session the server runs, who is to settle each item.

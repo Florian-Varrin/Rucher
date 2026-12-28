@@ -89,6 +89,7 @@ export function sessionActivity(
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
   if (overlay.permissionPending) return 'waiting';
+  if (session.archivedAt === null && ctx.waitsBeside?.(session.id)) return 'waiting';
   if (hasApplyUnderWay(ctx, session.id)) return 'running';
   if (session.status !== 'running' && session.attachedTo === null) {
     return overlay.agentRunner ? 'running' : 'idle';

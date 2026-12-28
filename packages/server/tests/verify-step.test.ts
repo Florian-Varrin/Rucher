@@ -587,6 +587,8 @@ test.each(table)('held when $when: $held', async ({ setup, held, told, next }) =
     const [item] = await items(s);
     expect(item!.text).toContain(told);
     expect(item!.text).not.toContain('review_decide');
+    const { sessions } = await s.client().request('session.list', {});
+    expect(sessions[0]).toMatchObject({ activity: 'waiting', can: { done: false } });
   } else expect(await items(s)).toHaveLength(0);
 });
 

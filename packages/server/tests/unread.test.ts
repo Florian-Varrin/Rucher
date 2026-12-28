@@ -159,6 +159,33 @@ test.each(points)('a thread message survives a kill %s', async (_, point) => {
   opensItsThread(at, 'WHY-THAT');
 });
 
+test('a server killed in the middle of a detach leaves the session to the terminal', async () => {
+  const at = home();
+  const { server, client } = await serve(at, 'close', 'and-the-tests');
+  const { session } = await agentAtRest(client, at, 'Look.');
+  const { agents, sessions } = at.store.forSession(session);
+  const agent = agents.require(session, 'look');
+  agents.keepMessage(agent.id, 'm1', { input: { id: 'm1', text: 'and-the-tests' } });
+
+  await client.request('session.detach', { session, confirmed: true }).catch(() => undefined);
+  await died(server);
+  expect(sessions.detachAsked(session)).toBe(true);
+
+  const again = await serve(at);
+  expect(sessions.require(session)).toMatchObject({
+    attachedTo: null,
+    interface: 'claude-code',
+    mode: 'interactive',
+  });
+  expect(sessions.detachAsked(session)).toBe(false);
+  expect(kept(at)).toHaveLength(1);
+  expect(received(at, 'and-the-tests')).toBe(0);
+
+  await again.client.request('session.resume', { session, takeOver: true });
+  await vi.waitFor(() => expect(kept(at)).toEqual([]), { timeout: 10_000 });
+  expect(received(at, 'and-the-tests')).toBe(1);
+});
+
 test('a thread message survives a server that stops, with its opening', async () => {
   const at = home();
   const { server, client } = await serve(at, 'stop', 'WHY-THAT');

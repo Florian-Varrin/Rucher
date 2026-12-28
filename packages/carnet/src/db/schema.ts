@@ -1440,6 +1440,18 @@ CREATE TABLE agent_messages (
   UNIQUE (agent_id, id)
 );
 `,
+  // detach_asked_at lets a later server finish a detach cut short. An approval now stands for every
+  // step of its plan, those already approved included; dated as the job, to leave ages alone.
+  `
+ALTER TABLE sessions ADD COLUMN detach_asked_at TEXT;
+INSERT INTO events (session, at, type, payload)
+SELECT jobs.session, jobs.created_at, 'steps_confirmed',
+  json_object('job', jobs.id, 'steps', json_group_array(job_steps.id))
+FROM job_steps JOIN jobs ON jobs.id = job_steps.job
+WHERE job_steps.preset_def IS NOT NULL AND job_steps.status = 'pending'
+  AND job_steps.agent_id IS NULL
+GROUP BY jobs.id;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

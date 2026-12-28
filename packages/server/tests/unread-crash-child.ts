@@ -6,6 +6,7 @@ import type { RunnerInput } from '@rucher/protocol';
 import { startServer } from '../src/index.ts';
 import { type FakeRunner, fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import './setup.ts';
 
 flushCompileCache();
 const root = process.env['RUCHER_HOME']!;
@@ -18,6 +19,7 @@ const record = ({ id, text }: RunnerInput) =>
 const harness = fakeHarness();
 const wrap = (runner: FakeRunner) => {
   const send = runner.send.bind(runner);
+  if (killAt === 'close') runner.close = () => Promise.resolve(die()).then(() => {});
   runner.send = async (input) => {
     const marked = marker !== undefined && input.text.includes(marker);
     if (marked && killAt === 'send') die();

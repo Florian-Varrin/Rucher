@@ -302,7 +302,9 @@ import {
   type AskedPermission,
   dropGonePassedUp,
   failedExpected,
+  waitsBeside,
 } from './pending.ts';
+import { sessionAgents } from './read-cache.ts';
 import { checkPlan } from './plan-check.ts';
 import {
   approveSteps,
@@ -386,6 +388,8 @@ import {
   setSessionStatus,
   attachSession,
   detachSession,
+  askDetach,
+  detachAsked,
   setHarnessRef,
   setSessionInterface,
   demoteSession,
@@ -537,6 +541,7 @@ export class Carnet {
       documents: DISK_DOCUMENTS,
       expectedOn: (agent) => this.expectedOn(agent),
       serverGone: () => this.serverGone,
+      waitsBeside: (session) => waitsBeside(this, session),
     };
   }
 
@@ -697,11 +702,7 @@ export class Carnet {
     besidePlan: (job: number, agentId: number) => stepsBesidePlan(this.ctx, job, agentId),
     // `agents`: the session's, closed included, when the caller has read them.
     views: (session: string, job: number, agents?: readonly Agent[]) =>
-      jobStepViews(
-        this.ctx,
-        job,
-        agents ?? listAgents(this.ctx, session, { includeClosed: true }),
-      ) ?? [],
+      jobStepViews(this.ctx, job, agents ?? sessionAgents(this, session)) ?? [],
     setPlan: (session: string, job: number, agentId: number, steps: readonly FrozenStep[]) =>
       this.write(() => setPlanSteps(this.ctx, session, job, agentId, steps)),
     dropPlan: (agentId: number) => this.write(() => dropPlanSteps(this.ctx, agentId)),
@@ -1033,6 +1034,8 @@ export class Carnet {
         endTurn(this.ctx, id);
         return session.status === 'running' ? releaseSession(this.ctx, id) : session;
       }),
+    askDetach: (id: string) => this.write(() => askDetach(this.ctx, id)),
+    detachAsked: (id: string) => detachAsked(this.ctx, id),
     detach: (id: string, pid: number) =>
       this.write(() =>
         detachSession(
