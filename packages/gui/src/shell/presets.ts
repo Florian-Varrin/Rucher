@@ -112,6 +112,7 @@ export async function launchPreset(
   session: string,
   preset: string,
   mission: string,
+  message?: string,
 ): Promise<string | null> {
   try {
     const { agent } = await desk.request('agent.create', {
@@ -119,6 +120,7 @@ export async function launchPreset(
       preset,
       mission,
       typed: mission,
+      ...(message === undefined ? {} : { message }),
     });
     notice.show(`${agent.name} launched`);
     return null;

@@ -221,6 +221,12 @@ test('the mock lists presets, launches one and refuses a broken one', async () =
   );
   expect(said).toEqual(['add-csv-export launched']);
   expect(await launchPreset(desk, notice, session, 'fix', 'x')).toContain('No preset named fix');
+  const typed = '/feature add CSV\nand PDF';
+  await launchPreset(desk, notice, session, 'feature', 'add CSV\nand PDF', typed);
+  expect(request).toHaveBeenLastCalledWith(
+    'agent.create',
+    expect.objectContaining({ message: typed }),
+  );
   desk.stop();
 });
 
@@ -298,14 +304,16 @@ function field(over: { answer?: string | null; read?: boolean } = {}) {
   const ui = { text: '/feature add CSV', images: [] as unknown[] };
   const said: (string | null)[] = [];
   const launched: string[] = [];
+  const messages: (string | undefined)[] = [];
   const dropped: string[] = [];
   let key = 'main';
   const send = createPresetSend({
     presets: () => ({
       list: presets,
       ready: async () => over.read ?? true,
-      launch: async (name, mission) => {
+      launch: async (name, mission, message) => {
         launched.push(`${name} ${mission}`);
+        messages.push(message);
         return over.answer ?? null;
       },
     }),
@@ -315,7 +323,7 @@ function field(over: { answer?: string | null; read?: boolean } = {}) {
     say: (why) => void said.push(why),
   });
   const call = { name: 'feature', mission: 'add CSV' };
-  return { ui, said, launched, dropped, send, call, move: () => (key = 'other') };
+  return { ui, said, launched, messages, dropped, send, call, move: () => (key = 'other') };
 }
 
 test('the field launches once, and drops the text only when launched', async () => {
@@ -323,6 +331,7 @@ test('the field launches once, and drops the text only when launched', async () 
   await Promise.all([done.send.launch(done.call, 'main'), done.send.launch(done.call, 'main')]);
   expect(done.launched).toEqual(['feature add CSV']);
   expect(done.dropped).toEqual(['/feature add CSV']);
+  expect(done.messages).toEqual(['/feature add CSV']);
 
   const refused = field({ answer: 'No fork now' });
   await refused.send.launch(refused.call, 'main');

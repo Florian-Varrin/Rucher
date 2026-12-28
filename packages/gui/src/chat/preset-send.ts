@@ -38,7 +38,7 @@ export function createPresetSend(ui: PresetField) {
       const typed = ui.field.text;
       ui.say(null);
       launching = true;
-      const why = await presets.launch(name, mission).finally(() => (launching = false));
+      const why = await presets.launch(name, mission, typed).finally(() => (launching = false));
       if (!why) ui.launched(key, typed);
       else if (ui.key() === key) ui.say(why);
     },

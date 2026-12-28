@@ -306,6 +306,8 @@ export const AgentCreateParamsSchema = z.object({
   // Text the person typed or edited, never one a model wrote: it becomes the words of a job this
   // launch opens. Not read under a proposal.
   typed: z.string().optional(),
+  // The whole line as typed in a message field: kept in the conversation.
+  message: z.string().optional(),
   // Not taken from the proposal; one also given here wins.
   cleared: z.array(z.enum(CLEARABLE_LAUNCH_FIELDS)).optional(),
   ...launchFields,

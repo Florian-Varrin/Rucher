@@ -925,6 +925,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     agents: readonly string[],
     reason?: string,
     failed?: boolean,
+    typed?: { message: string; messageAt: string },
   ): void {
     // The server starts and stops nothing for a terminal session.
     if (!runsAgents(carnet, session) || (agents.length === 0 && !failed)) return;
@@ -933,6 +934,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       by: 'user' as const,
       agents,
       ...(reason === undefined ? {} : { reason }),
+      ...typed,
       ...(failed ? { failed } : {}),
     };
     noteAction(carnet, (event, payload) => broadcast(event, payload, false), session, note);
@@ -1507,7 +1509,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...carnet.replies
           .list(session.id)
           .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
-      ].sort((left, right) => left.at.localeCompare(right.at));
+      ].sort(
+        // A typed message comes before what it started in the same millisecond.
+        (left, right) =>
+          left.at.localeCompare(right.at) || Number('message' in right) - Number('message' in left),
+      );
       const ref = session.harnessRef ?? session.id;
       const { page, messages } = await mainHistory(
         async (extra) => {
@@ -1574,6 +1580,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.create': (params: ParsedMethodParams<'agent.create'>, connection) =>
       refusalNoted(params.session, 'start', params.name ? [params.name] : [], async () => {
+        const messageAt = new Date().toISOString();
         // Read first: nothing may yield between the checks below and the write.
         const models = await runners.readModels();
         const efforts = (model: string) => harness.capabilities.effort(model);
@@ -1631,7 +1638,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellMain(connection, carnet, session.id, [
           launchedContext(result.agent, result.cold, result.preset?.name),
         ]);
-        noteUser(carnet, session.id, 'start', [result.agent.name]);
+        const { message } = params;
+        const typed = message === undefined ? undefined : { message, messageAt };
+        noteUser(carnet, session.id, 'start', [result.agent.name], undefined, false, typed);
         await carryOut(result.effects);
         return {
           agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),

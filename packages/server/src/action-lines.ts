@@ -29,7 +29,9 @@ const alike = (one: AgentGestureLine, other: AgentGestureLine) =>
   one.lead === other.lead &&
   one.turn === other.turn &&
   one.failed === other.failed &&
-  one.reason === other.reason;
+  one.reason === other.reason &&
+  one.message === undefined &&
+  other.message === undefined;
 
 /** The action lines of a session, oldest first; only an orchestrator's own with `lead`. */
 export function actionLines(carnet: Carnet, session: string, lead?: string): ActionLine[] {
@@ -57,7 +59,8 @@ export function actionLines(carnet: Carnet, session: string, lead?: string): Act
     const names = new Set(group.flatMap((gesture) => gesture.agent || []));
     return {
       id: `act-${first.id}`,
-      at: first.at,
+      at: first.messageAt ?? first.at,
+      ...(first.message === undefined ? {} : { message: first.message }),
       text: textOf(first),
       by: first.by,
       agents: [...names].map((name) => ({ name, known: known.has(name) })),

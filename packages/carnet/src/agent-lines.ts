@@ -35,6 +35,9 @@ export interface AgentGesture {
   turn?: string;
   // The agent took up its work: a later stop says nothing of this gesture.
   up?: boolean;
+  // What the human typed to ask for it, and when: the line then stands there.
+  message?: string;
+  messageAt?: string;
 }
 
 export interface AgentGestureLine extends AgentGesture {

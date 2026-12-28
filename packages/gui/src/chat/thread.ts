@@ -595,7 +595,11 @@ export function applyActions(thread: Thread, lines: readonly ActionLine[]): void
   for (const line of lines) {
     if (shown.has(line.id)) continue;
     if (thread.oldestAt && line.at < thread.oldestAt && thread.start !== 0) continue;
-    const later = thread.items.findIndex((item) => 'at' in item && (item.at ?? '') > line.at);
+    const later = thread.items.findIndex((item) => {
+      if (!('at' in item)) return false;
+      const at = item.at ?? '';
+      return at > line.at || (line.message !== undefined && at === line.at);
+    });
     const at = later < 0 ? thread.items.length : later;
     thread.items.splice(at, 0, { kind: 'action', id: line.id, at: line.at, line });
   }

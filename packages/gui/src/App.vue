@@ -221,8 +221,8 @@ const registry = {
       return offeredPresets.value;
     },
     ready: () => presets.ready(),
-    launch: (name: string, mission: string) =>
-      launchPreset(desk, notice, served.value!.session, name, mission),
+    launch: (name: string, mission: string, message?: string) =>
+      launchPreset(desk, notice, served.value!.session, name, mission, message),
   },
 };
 

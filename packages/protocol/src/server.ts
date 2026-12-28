@@ -408,6 +408,8 @@ export const ActionLineSchema = z.object({
   at: z.string(),
   // Who did what, such as `Session started` or `You could not resume`.
   text: z.string(),
+  // What the human typed to ask for it, shown as their message above the line.
+  message: z.string().optional(),
   // `known`: an agent of that name exists, closed or not, so it can be opened.
   agents: z.array(z.object({ name: z.string().min(1), known: z.boolean() })),
   by: z.enum(['session', 'orchestrator', 'user', 'rucher']).optional(),
