@@ -1,5 +1,14 @@
 # @rucher/gui
 
+## 0.2.0-beta.3
+
+### Minor Changes
+
+- ced6be0: Drag the empty area of a plan's graph to move through it, and pick Named or Temporary when creating a session; the status line no longer shows the computer's state. Restarting the app after an update no longer loses text you have not sent.
+- ced6be0: Links open in your default browser from the desktop app, and bare addresses, email links and links with parentheses can be clicked.
+- ced6be0: Write "commit and push until the feature is done" and Rucher keeps it for that job, commits and pushes without asking again, and shows it in the app with Cancel. A push only goes to the branch yours follows, never forced; anything unusual is asked first.
+- ced6be0: Pin a session to keep it at the top and among the recent ones: from its menu in the app, with `/session:pin`, or with `rucher sessions pin`.
+
 ## 0.2.0-beta.2
 
 ### Minor Changes

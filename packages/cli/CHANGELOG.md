@@ -1,5 +1,18 @@
 # @rucher/cli
 
+## 0.8.0-beta.3
+
+### Minor Changes
+
+- ced6be0: When Claude runs out of tokens, its agents pause and one question covers all your sessions: wait and resume by itself, do nothing, or let another model take over in the same worktree. Choose that model in `tokens.equivalents`.
+- ced6be0: Write "commit and push until the feature is done" and Rucher keeps it for that job, commits and pushes without asking again, and shows it in the app with Cancel. A push only goes to the branch yours follows, never forced; anything unusual is asked first.
+- ced6be0: Pin a session to keep it at the top and among the recent ones: from its menu in the app, with `/session:pin`, or with `rucher sessions pin`.
+- ced6be0: The server no longer keeps a processor busy over an overdue item, says why it could not start, removes the temporary folders of closed agents, and drops a question about a launch already made. An agent with nothing left to decide is closed without asking you.
+- ced6be0: A message an agent had not read when Rucher stopped, or when you detached the session, is no longer lost: it is sent once Rucher runs the session again.
+- ced6be0: A session where anything waits on you says so in every list and is never put away for its age. `rucher status` also shows the permissions and questions asked during a turn.
+- ced6be0: Approving a plan now starts all its steps. With `waves.launch` set to `confirm`, only the steps no approval covers ask first.
+- ced6be0: The worktree of an agent whose work is not in your branch yet is never deleted, and neither is a branch that holds the only copy of a commit.
+
 ## 0.8.0-beta.2
 
 ### Minor Changes
