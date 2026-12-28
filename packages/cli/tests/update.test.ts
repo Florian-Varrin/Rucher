@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   existsSync,
@@ -437,6 +438,21 @@ test('the copy made as root is closed to others until it is checked', async () =
     await writer.close();
   }
   expect((await done).status).toBe(31);
+});
+
+test('apt-get reads nothing from the terminal', async () => {
+  const folder = tempDirectory('apt-');
+  const apt = join(folder, 'apt-get');
+  const input = '[ /dev/stdin -ef /dev/null ] && echo null || echo other';
+  writeFileSync(apt, `#!/bin/sh\n(${input}) > '${folder}/stdin'\n`, { mode: 0o755 });
+  const deb = join(folder, 'app.deb');
+  writeFileSync(deb, 'a package');
+  const sum = createHash('sha256').update('a package').digest('hex');
+  const args = ['/nowhere', '', '', '', apt, deb, sum, ''];
+  // Its own stdin is a pipe.
+  const { status } = await runAsync('/bin/sh', ['-c', INSTALL_SCRIPT, 'rucher-update', ...args]);
+  expect(status).toBe(0);
+  expect(readFileSync(join(folder, 'stdin'), 'utf8')).toBe('null\n');
 });
 
 test('apt-get on the PATH is never the one run as root', async () => {

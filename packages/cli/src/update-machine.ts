@@ -229,6 +229,7 @@ export interface PrivilegedInstall {
 // Constant: every value reaches it as an argument. The .deb is copied where only root writes and
 // checked there, so the file installed is the file checked. Root looks nothing up in a folder the
 // user may write, and the copy opens to others only once checked.
+// apt-get gets no terminal: under sudo-rs, restoring its settings stops it for good, apt's lock held.
 export const INSTALL_SCRIPT = `set -u
 node_dir=$1 npm=$2 prefix=$3 spec=$4 apt=$5 deb=$6 sum=$7 downgrade=$8
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -253,7 +254,7 @@ if [ -n "$spec" ]; then
 fi
 if [ -n "$copy" ]; then
   echo rucher-step:app
-  DEBIAN_FRONTEND=noninteractive "$apt" -o DPkg::Lock::Timeout=120 install -y --no-remove \${downgrade:+--allow-downgrades} "$copy" || exit 33
+  DEBIAN_FRONTEND=noninteractive "$apt" -o DPkg::Lock::Timeout=120 install -y --no-remove \${downgrade:+--allow-downgrades} "$copy" </dev/null || exit 33
   echo rucher-step:app-done
 fi
 `;
