@@ -1335,8 +1335,8 @@ export class ApplyEngine {
   ): Promise<CommitResult> {
     const carnet = this.carnetOf(ids[0]!);
     // Before anything that releases the repos: cut after it, the push is still asked.
-    const owed = await this.owedPushes(carnet, ids, plans, added);
     const kept: string[] = [];
+    const owed = await this.owedPushes(carnet, ids, plans, added, kept);
     const effects: AgentEffect[] = [];
     let synced = true;
     for (const [repo, plan] of plans) {
@@ -1385,6 +1385,8 @@ export class ApplyEngine {
     ids: readonly number[],
     plans: ReadonlyMap<string, ProviderData>,
     added: readonly MadeCommit[] | undefined,
+    // Told to the user with the commit.
+    kept: string[],
   ): Promise<Owed[]> {
     const entries = ids.map((id) => carnet.applies.get(id)!);
     // Settled before: its push was owed then.
@@ -1399,7 +1401,9 @@ export class ApplyEngine {
         added !== undefined,
       );
     } catch (error) {
-      this.options.log?.(`push not recorded: ${(error as Error).message}`);
+      const said = `not pushed: ${(error as Error).message}`;
+      this.options.log?.(said);
+      kept.push(said);
       return [];
     }
   }

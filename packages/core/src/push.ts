@@ -74,7 +74,8 @@ export async function owePushes(
       ref,
       commit,
       job: last.jobs[0]!,
-      own: covered.flatMap((one) => one.hashes),
+      // In one order, so that a question asked again after a crash is known as the same.
+      own: covered.flatMap((one) => one.hashes).toSorted(),
       attempt: 0,
     };
     const jobs = covered.flatMap((one) => one.jobs);

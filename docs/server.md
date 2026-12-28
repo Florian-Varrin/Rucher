@@ -385,15 +385,22 @@ A lasting ask (`commit until the feature is done`) is recorded by the session's 
 
 A permission wins over a `gestures` setting that would ask. An `agent_step` of `pushed` is a `push`; `pr` asks for the same, and no permission covers it. A `job_done` that leaves `commit` unsaid commits under a permission to commit. Without `job`, it goes to the only open job, else waits on the session for the next job opened there (`permissions` on the session or the job in the snapshot); with several open jobs, `job` must be given. A job that is closed or declared done takes none, named or not.
 
-###### Pushing
-
-Under a permission that names `push`, the server pushes after each commit it makes, by `job_done` or `apply.commit`, before the job ends. The permission is read again just before. It runs `git push` itself, with the user's configuration and hooks, to the remote branch the current one already follows (`branch.<name>.remote` and `.merge`), never forced, no tags, no submodules; a push over 10 minutes is stopped. A branch that follows none, or whose remote branch is gone, is not pushed and none is created: the commit's answer and the job's summary say so.
-
-Two cases ask the user, with a held `push job <n>` item (`gesture:<n>`) whose text says why: the push failed (a refusing hook, a remote that moved on), or the branch holds commits the remote lacks that are not of this commit (the user's, or of a job no permission covers, or an earlier one left unpushed). `gesture:run` pushes that commit and what is under it, and asks again if it fails; `gesture:refuse` leaves it. Either way the commit stays and the job can end. A server stopped between a commit and its push does not push it later, and asks nothing.
-
 It ends when its job is declared done, when the session is archived, when the user cancels it, or, for a job without steps, when the job closes; a reopened job never gets it back. The words of an ended permission no longer count when quoted to a gesture, and record no new one, unless the user types them again, after that end. A sentence typed before an earlier job of the session ended is not kept for a later one.
 
 A commit that rests on a permission is checked again after `apply.check`, just before the first commit is written: cancelled meanwhile, nothing is committed and the commit is held for the user.
+
+###### Pushing
+
+Under a permission that names `push`, the server pushes after each commit it makes, by `job_done` or `apply.commit`, before the job ends. The permission is read again just before, and watched while it runs: cancelled then, the push is stopped and the answer says to check what the remote received. It runs `git push` itself, with the user's configuration and hooks, to the remote branch the current one already follows (`branch.<name>.remote` and `.merge`), never forced, no tags, no submodules; a push over 10 minutes is stopped. A branch that follows none, or whose remote branch is gone, is not pushed and none is created: the commit's answer and the job's summary say so.
+
+Four cases ask the user, with a held `push job <n>` item (`gesture:<n>`) whose text says why and where it would go:
+
+- the push failed (a refusing hook, a remote that moved on);
+- the branch holds commits the remote lacks that are not of this commit (the user's, of a job no permission covers, or an earlier one left unpushed);
+- a plain `git push` would not go there by default: a followed branch of another name, `pushRemote`, `remote.pushDefault`, `push.default` set to `nothing`, or a remote with its own `push` or `mirror`;
+- the server stopped before the push ended: once back it asks, and never pushes by itself.
+
+`gesture:run` pushes that commit and what is under it, and asks again if it fails; `gesture:refuse` leaves it. Either way the commit stays and the job can end.
 
 **What the user typed to launch an agent** is kept as the words of the job that launch opens, never of a job that was there already. A client says which text that is in `agent.create`'s `typed`: the mission after `/<preset>`, or the instruction written in the launch form, and the mission as launched when they edited it there. A launch proposal gives no words, edited or not: its text was written for the user. `agent_create` and a preset's own text give none. Only a job an orchestrator leads is judged on these words: one the session leads, which never heard them, leaves its applies and commits to the user, and is never told them. They go with the work they were typed for: the job loses them once it is declared done, closes or is reopened.
 
