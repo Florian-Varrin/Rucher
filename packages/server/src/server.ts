@@ -16,7 +16,21 @@ import {
   withdrawPermission,
   answerResultData,
   applyChoices,
+  type Agent,
   applyContext,
+  commitBehind,
+  commitFailedText,
+  commitMadeText,
+  commitsAfter,
+  commitsOnceChecked,
+  commitWaitsText,
+  handedCommit,
+  handedCommitText,
+  handToSession,
+  pendingItems,
+  permissionFor,
+  requireApplied,
+  takeHandovers,
   baselineJobMoves,
   recordJobMoves,
   type PendingAnswer,
@@ -570,7 +584,106 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   async function runApplies(): Promise<void> {
+    tellApplies();
     await carryOutApplies(await applies!.advance());
+    // Not awaited: a commit runs hooks, which must not hold up the queue.
+    void retryCommits().catch((error: Error) => log.write(`commits not retried: ${error.message}`));
+  }
+
+  function tellCommitted(carnet: Carnet, entries: readonly ApplyEntry[]): void {
+    const made = new Map(entries.map((one) => [carnet.applies.agentId(one.id)!, one.agent]));
+    for (const [agent, name] of made) {
+      carnet.mainContext.enqueue(
+        entries[0]!.session,
+        applyContext(agent, { name, state: 'committed' }),
+      );
+    }
+  }
+
+  // Whoever leads the job is told, which wakes it.
+  function tellLead(carnet: Carnet, agent: Agent, text: string): void {
+    const { id: agentId, session, job } = agent;
+    // The line names it, so a turn that leaves its commit passes it on.
+    const data = { job, text };
+    carnet.mainContext.enqueue(session, { kind: 'gesture.answered', agentId, data });
+    runners.lead(session);
+  }
+
+  async function retryCommits(): Promise<void> {
+    for (const { session, ids, result, refused } of await applies!.retryAsked()) {
+      const carnet = store!.forSession(session);
+      const owners = ids.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!);
+      const names = [...new Set(owners.map(({ name }) => name))];
+      const [first] = owners;
+      const { job } = first!;
+      const led = job !== null && carnet.jobs.require(session, job).owner === 'orchestrator';
+      if (result) {
+        tellCommitted(carnet, result.entries);
+        if (led) tellLead(carnet, first!, commitMadeText(names));
+        await carryOut(result.effects);
+        advanceApplies();
+      } else {
+        log.write(commitFailedText(names, refused!));
+        if (led) tellLead(carnet, first!, commitFailedText(names, refused!));
+        else handToSession(carnet, first!.id, { from: 'rucher', why: refused! });
+      }
+    }
+    for (const session of new Set(
+      appliesNow().flatMap(({ stack }) => stack.map((one) => one.session)),
+    )) {
+      if (!runners.isOpen(session)) continue;
+      for (const handed of takeHandovers(store!.forSession(session), session)) {
+        const { agent, from, why, words } = handed;
+        await runners.handOver(session, agent, handedCommitText(from, agent, why, words));
+      }
+    }
+  }
+
+  const appliesNow = () =>
+    listWorkspaces(env).flatMap(({ name }) => store!.workspace(name).applies.status());
+
+  // Every apply moved since it was last told, whatever moved it.
+  const toldApplies = new Map<string, { session: string; view: string }>();
+
+  function tellApplies(): void {
+    if (!applies) return;
+    const repos = new Map(appliesNow().map((repo) => [repo.repo, repo]));
+    for (const name of new Set([...toldApplies.keys(), ...repos.keys()])) {
+      const repo = repos.get(name) ?? { repo: name, lock: null, queue: [], stack: [] };
+      const session = [...repo.stack, ...repo.queue][0]?.session ?? toldApplies.get(name)?.session;
+      if (session) sendApplies(session, repo);
+    }
+  }
+
+  function sendApplies(session: string, repo: ApplyRepo): void {
+    const payload = { session, repo: offered(store!.forSession(session), repo) };
+    const view = JSON.stringify(payload.repo);
+    const before = toldApplies.get(repo.repo);
+    if (before?.view === view) return;
+    if (repo.lock || repo.queue.length || repo.stack.length) {
+      toldApplies.set(repo.repo, { session, view });
+    } else toldApplies.delete(repo.repo);
+    broadcast('apply.changed', payload, true);
+  }
+
+  async function commitAgent(
+    session: string,
+    name: string,
+    waits: NonNullable<CommitInput['waits']>,
+  ): Promise<PendingAnswer> {
+    const { carnet, session: id, engine } = applying(session, 'agent_commit');
+    const ids = requireApplied(carnet, id, name);
+    const result = await engine.commit(id, { ids, waits });
+    if (!result.done) {
+      if (result.behind) {
+        return { text: commitWaitsText([name], result.behind, blockedText(result.blocked)) };
+      }
+      throw notDone(result);
+    }
+    tellCommitted(carnet, result.entries);
+    await carryOut(result.effects);
+    advanceApplies();
+    return { text: [`${name}: committed.`, ...result.kept].join('\n') };
   }
 
   async function carryOutApplies(effects: readonly AgentEffect[]): Promise<void> {
@@ -608,6 +721,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         .filter((entry) => entry.flags?.includes('conflicts') && !closed(entry))
         .map((entry) => entry.session),
     );
+    const items = new Map<string, PendingItem[]>();
+    // Waiting on the user, it is not said to need nothing of them.
+    const asked = (id: number) => {
+      const { session } = carnet.agents.byId(id)!;
+      const own = items.get(session) ?? pendingItems(carnet, session, []);
+      items.set(session, own);
+      return own.some((item) => item.id === `agent:${id}` && item.expected?.who === 'human');
+    };
     const stack = repo.stack.map((entry) => {
       const waiting = applies?.waitingOn(entry.id);
       return {
@@ -615,9 +736,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(entry.flags?.includes('conflicts') ? { byHand: true } : {}),
         commitsAll: !closed(entry) && !refused.has(entry.session),
         ...(waiting ? { note: commitWaitNote(waiting.reason, CHECK_LEVEL) } : {}),
+        ...(asked(carnet.applies.agentId(entry.id)!) ? {} : onItsOwn(carnet, entry)),
+        owner: carnet.applies.agentId(entry.id)!,
       };
     });
     return { ...repo, queue, stack };
+  }
+
+  function onItsOwn(carnet: Carnet, entry: ApplyEntry): { onItsOwn?: string } {
+    const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+    const behind = commitBehind(carnet, agent.id);
+    if (behind.length) return { onItsOwn: commitsAfter(behind) };
+    const { session, job, status } = agent;
+    if (status !== 'test' || entry.flags?.includes('conflicts')) return {};
+    if (!permissionFor(carnet, session, job, 'commit')) return {};
+    const lead = handedCommit(carnet, agent.id) ? undefined : jobLeader(carnet, session, job!);
+    return { onItsOwn: commitsOnceChecked(lead?.name ?? 'the session') };
   }
 
   // A session whose agents the server runs, and the engine that applies them.
@@ -706,6 +840,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const toolRuntime = (): AgentRuntime => ({
     ...runners.runtime,
     apply: applyList,
+    commit: commitAgent,
     endJob,
     push: async (session, held) => ({
       text: await applying(session, 'push').engine.pushAsked(session, held),
@@ -714,16 +849,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const notDone = (result: {
     busy?: true;
+    behind?: string[] | undefined;
     waiting?: { reason?: string | undefined };
     blocked?: readonly ApplyBlock[] | undefined;
   }) =>
     new RucherError(
       'APPLY_STATE',
-      result.waiting
-        ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
-        : result.busy
-          ? 'Another write holds the repo: try again once it ends'
-          : blockedText(result.blocked),
+      result.behind
+        ? commitWaitsText(['the job'], result.behind, blockedText(result.blocked))
+        : result.waiting
+          ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
+          : result.busy
+            ? 'Another write holds the repo: try again once it ends'
+            : blockedText(result.blocked),
     );
 
   async function unapply(connection: Connection, reference: string, agent: string, entry?: number) {
@@ -2315,11 +2453,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       env,
       log: (line) => log.write(line),
       changed: (session, repo) => {
-        broadcast(
-          'apply.changed',
-          { session, repo: offered(store!.forSession(session), repo) },
-          true,
-        );
+        sendApplies(session, repo);
         // A repo set free may let a step start.
         setImmediate(scheduleAll);
       },
@@ -2456,7 +2590,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   function readChanges(read: 'poll' | 'settleAll'): void {
     try {
+      const before = relay.position;
       relay[read]((event, payload) => broadcast(event, payload, false));
+      if (relay.position !== before) tellApplies();
     } catch (error) {
       log.write(`relay error: ${(error as Error).message}`);
     }

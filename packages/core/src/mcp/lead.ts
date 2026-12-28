@@ -231,6 +231,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   agent_compact: onAgent({ focus: free }),
   plan_save: onAgent({ content: free, base: free }),
   agent_apply: { params: { agents, words: free } },
+  agent_commit: onAgent({ words: free }),
   agent_interrupt: {
     params: { name: agent, job },
     call: (args, bound) => {

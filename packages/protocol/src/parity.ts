@@ -151,7 +151,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     reason: 'agent_apply answers with where each apply stands',
   },
   'apply.unapply': { action: null, tool: null, reason: HUMAN },
-  'apply.commit': { action: null, tool: null, reason: HUMAN },
+  'apply.commit': { action: null, tool: 'agent_commit' },
   'apply.resolve': {
     action: null,
     tool: null,

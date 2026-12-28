@@ -587,3 +587,13 @@ export {
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
 export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';
 export { type SpecNews, specNews } from './spec-news.ts';
+export {
+  askedCommit,
+  commitBehind,
+  handedCommit,
+  type HandedCommit,
+  takeHandovers,
+} from './applied-commit.ts';
+export { requireApplied } from './gestures.ts';
+export { handToSession } from './applied-commit.ts';
+export type { Retried } from './apply-engine.ts';

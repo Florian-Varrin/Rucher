@@ -13,7 +13,8 @@ import { reportPath } from '@rucher/system';
 import { specMap } from './spec-map.ts';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
-import { passUpUndecided } from './gestures.ts';
+import { commitBehind, handToSession } from './applied-commit.ts';
+import { passUpUndecided, sessionMayCommit } from './gestures.ts';
 import { pendingItems } from './pending.ts';
 import { workspaceRules } from './prompt/prompt.ts';
 
@@ -157,16 +158,27 @@ export function sessionLeaders(carnet: Carnet, session: string): Agent[] {
  * Marks what waits on the human as passed up: an agent's items, or under the orchestrator's own
  * name what the job's steps wait for.
  */
-export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: string): number {
+export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: string) {
   const { session } = lead;
   const own = sanitizeNote(name) === lead.name;
   const items = pendingItems(carnet, session, []).filter((item) =>
     own ? item.agent === null && item.job?.id === lead.job : item.agent === sanitizeNote(name),
   );
+  let passed = 0;
+  let toSession = 0;
   for (const item of items) {
-    carnet.passedUp.mark(session, item.id, { by: 'orchestrator', why });
+    const work = Number(item.id.split(':')[1]);
+    // Waiting for another's, it needs nobody.
+    if (item.type === 'commit' && commitBehind(carnet, work).length) continue;
+    if (sessionMayCommit(carnet, session, item)) {
+      handToSession(carnet, work, { from: lead.name, why });
+      toSession++;
+    } else {
+      carnet.passedUp.mark(session, item.id, { by: 'orchestrator', why });
+      passed++;
+    }
   }
-  return items.length;
+  return { passed, toSession };
 }
 
 /** The orchestrator that says which of its job's agents the machine takes first. */

@@ -70,6 +70,10 @@ export const ApplyEntrySchema = z.object({
   note: z.string().optional(),
   // On the stack: the server cannot commit it, so it takes `apply.commit` with `byHand`.
   byHand: z.boolean().optional(),
+  // On the stack: the server commits it with nothing asked of the user; says after what.
+  onItsOwn: z.string().optional(),
+  // On the stack: whose work it is, as a name is used again.
+  owner: id.optional(),
 });
 export type ApplyEntry = z.infer<typeof ApplyEntrySchema>;
 

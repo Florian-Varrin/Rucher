@@ -126,6 +126,14 @@ export function jobEnds(options: JobEndsOptions) {
           .commit(session, {
             ids,
             checkOnly: !commit,
+            ...(commit
+              ? {
+                  waits: {
+                    permitted: !!request.permitted,
+                    words: request.permitted ? undefined : request.words,
+                  },
+                }
+              : {}),
             ...(request.permitted ? { beforeCommit } : {}),
           })
           .catch((error: unknown) => {

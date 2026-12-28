@@ -4,6 +4,9 @@ import type { ResolvedConfig } from '@rucher/config';
 import { type PendingItem, RucherError } from '@rucher/protocol';
 import {
   GESTURE_REASONS,
+  commitBehindReason,
+  commitOrTakeBackReason,
+  notCommitableText,
   type GestureAct,
   applyRefusedText,
   gestureNote,
@@ -16,6 +19,14 @@ import {
   type Owner,
 } from '@rucher/render';
 import { type AgentStep, requireStep, type StepAgentInput } from './actions/agents.ts';
+import {
+  askedOf,
+  behindOnlyClosed,
+  commitable,
+  commitBehind,
+  handedCommit,
+  handToSession,
+} from './applied-commit.ts';
 import { waitingApply } from './apply-choices.ts';
 import { allSentBack } from './verify-rounds.ts';
 import { resolvedConfig } from './config.ts';
@@ -174,6 +185,8 @@ function judgedByOwner(
   session: string,
   job: number,
   act: GestureAct,
+  // The user's words already let it through once.
+  worded = false,
 ): GestureDecision {
   const owner = jobOwner(carnet, session, job);
   return decideGesture({
@@ -182,7 +195,7 @@ function judgedByOwner(
     job,
     owner,
     setting: oncePerRead(carnet, `setting:${act}`, () => gestureSetting(carnet, act)),
-    handover: heardWords(carnet.jobs.require(session, job)) !== undefined,
+    handover: worded || heardWords(carnet.jobs.require(session, job)) !== undefined,
     permitted: permissionFor(carnet, session, job, act) !== undefined,
     judging: true,
   });
@@ -201,6 +214,13 @@ function leavesNothing(carnet: Carnet, session: string, item: PendingItem): bool
   return item.type === 'report' && !!item.agent && allSentBack(carnet, session, item.agent);
 }
 
+// Asked of this work and let through without a permission, which a woken session can do again.
+function allowedUnpermitted(carnet: Carnet, agentId: number): boolean {
+  const asked = askedOf(carnet, agentId);
+  if (!asked || asked.permitted) return false;
+  return asked.words !== undefined || gestureSetting(carnet, 'commit').value === 'auto';
+}
+
 /** Who is to settle an item that waits. */
 export function expectedOf(
   carnet: Carnet,
@@ -208,7 +228,24 @@ export function expectedOf(
   item: PendingItem,
   state: { closed?: boolean | undefined; down: ReadonlySet<number> },
 ): { who: 'owner' | 'human'; why: string } {
+  const work = item.type === 'commit' ? Number(item.id.split(':')[1]) : undefined;
+  const behind = work === undefined ? [] : commitBehind(carnet, work);
+  if (behind.length) {
+    // The server makes it, whoever passed it up; only the user settles a closed agent's work.
+    return behindOnlyClosed(carnet, work!)
+      ? { who: 'human', why: commitOrTakeBackReason(behind) }
+      : { who: 'owner', why: commitBehindReason(behind) };
+  }
   if (item.passedUp) return { who: 'human', why: item.passedUp.why };
+  const handed = work === undefined ? undefined : handedCommit(carnet, work);
+  if (handed) {
+    // Never told, as when no turn of the session runs, counts from when it was left.
+    const since = Date.parse(handed.told ?? handed.at);
+    const late = carnet.now().getTime() - since >= OWNER_DEADLINE_MS;
+    return late || state.closed
+      ? { who: 'human', why: GESTURE_REASONS.undecided('session') }
+      : { who: 'owner', why: GESTURE_REASONS.owned('session') };
+  }
   const act = ACT_OF_ITEM[item.type];
   const job = item.job?.id ?? null;
   // A blocked or queued apply is the user's, or already under way.
@@ -217,7 +254,8 @@ export function expectedOf(
     return { who: 'human', why: GESTURE_REASONS.humanOnly };
   }
   const owner = jobOwner(carnet, session, job);
-  const decision = judgedByOwner(carnet, session, job, act);
+  const worded = work !== undefined && allowedUnpermitted(carnet, work);
+  const decision = judgedByOwner(carnet, session, job, act, worded);
   if (decision.result !== 'owner') return { who: 'human', why: decision.reason };
   const late =
     carnet.now().getTime() - waitingSince(carnet, item, job) >= OWNER_DEADLINE_MS &&
@@ -350,6 +388,7 @@ function stepAct(step: AgentStep, next: unknown): GestureAct | undefined {
 
 const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | undefined> = {
   agent_apply: (args) => ({ act: 'apply', agents: (args.agents as string[]).map(sanitizeNote) }),
+  agent_commit: (args) => ({ act: 'commit', agents: named(args.name) }),
   agent_step: (args) => {
     const act = stepAct(args.step as AgentStep, args.next);
     const detail = act && NEEDS_WORDS.has(act) ? (args.step as string) : undefined;
@@ -429,8 +468,6 @@ export function gateTool(
   const maker = lead?.role === 'orchestrator' ? 'orchestrator' : 'main';
   let words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
-  // Said by no caller: what follows tells whether the commit rests on a permission.
-  const unsaid = args.commit === undefined;
   delete args.permitted;
   if (tool.name === JOB_DONE_TOOL && args.job !== undefined) {
     // What a held one is compared by.
@@ -495,9 +532,8 @@ export function gateTool(
   if (decision.result === 'run') {
     const quoted = permission?.words ?? words;
     record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
-    const without = () =>
-      decideGesture({ act, maker, job, words, owner, setting, woken, ...ended }).result;
-    if (tool.name === JOB_DONE_TOOL && permitted && (unsaid || without() !== 'run')) {
+    // Whatever words go with it, the user's cancel holds until the commit is written.
+    if (permitted && (tool.name === COMMIT_TOOL || tool.name === JOB_DONE_TOOL)) {
       args.permitted = true;
     }
     return;
@@ -552,11 +588,28 @@ function requirePossible(
 ): void {
   if (tool === JOB_DONE_TOOL) requireEndable(carnet, session, args.job as number, true);
   if (tool === 'agent_step') requireStep(carnet, session, args as unknown as StepAgentInput);
+  if (tool === COMMIT_TOOL) requireApplied(carnet, session, args.name as string);
   if (tool === 'agent_apply') {
     const agents = [...new Set(args.agents as string[])];
     const refused = applyRefusals(carnet, session, agents);
     if (refused.size) throw new RucherError('APPLY_STATE', applyRefusedText(agents, refused));
   }
+}
+
+const COMMIT_TOOL = 'agent_commit';
+
+/** The applies of an agent that a commit of it would take. */
+export function requireApplied(carnet: Carnet, session: string, name: string): number[] {
+  const agent = carnet.agents.require(session, name);
+  const ids = carnet.applies
+    .ofAgent(agent.id)
+    .filter(({ state }) => state === 'applied')
+    .map(({ id }) => id);
+  if (!ids.length) {
+    throw new RucherError('APPLY_STATE', `${agent.name} has no applied changes to commit`);
+  }
+  if (!commitable(agent)) throw new RucherError('APPLY_STATE', notCommitableText(agent.name));
+  return ids;
 }
 
 function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): number {
@@ -815,6 +868,18 @@ export function userGesture(
   record(carnet, session, agents, { act, by: 'human', why: reason });
 }
 
+/** Whether what an orchestrator leaves of this commit is the session's to make. */
+export const sessionMayCommit = (carnet: Carnet, session: string, item: PendingItem) =>
+  item.type === 'commit' &&
+  (permissionFor(carnet, session, item.job?.id ?? null, 'commit') !== undefined ||
+    allowedUnpermitted(carnet, Number(item.id.split(':')[1])));
+
+const leaderName = (carnet: Carnet, session: string, item: PendingItem) =>
+  carnet.agents
+    .list(session)
+    .find((agent) => agent.role === 'orchestrator' && agent.job === item.job?.id)?.name ??
+  'orchestrator';
+
 /**
  * Passes up what the owner was given in a turn that ended and left waiting. `given` holds, by agent,
  * when the end it read was written: an agent that handed in later has not been read.
@@ -831,6 +896,10 @@ export function passUpUndecided(
   const handedIn = new Map(carnet.agents.list(session).map(({ name, doneAt }) => [name, doneAt]));
   for (const item of items) {
     if (item.expected?.who !== 'owner' || !item.agent) continue;
+    const work = item.type === 'commit' ? Number(item.id.split(':')[1]) : undefined;
+    const handed = work !== undefined && !!handedCommit(carnet, work);
+    if (work !== undefined && commitBehind(carnet, work).length) continue;
+    if (handed && by === 'orchestrator') continue;
     const read = given.get(item.agent);
     if (failed) {
       if (jobOwner(carnet, session, item.job?.id ?? null) !== by) continue;
@@ -840,9 +909,19 @@ export function passUpUndecided(
     } else if (item.type === 'failed' && item.at > read) {
       // It failed again after what was read.
       continue;
-    } else if (item.type === 'commit' && item.job && stepsUnderWay(carnet, item.job.id)) {
+    } else if (
+      item.type === 'commit' &&
+      !handed &&
+      item.job &&
+      stepsUnderWay(carnet, item.job.id)
+    ) {
       continue;
     } else if (leavesNothing(carnet, session, item)) {
+      continue;
+    }
+    if (by === 'orchestrator' && work !== undefined && sessionMayCommit(carnet, session, item)) {
+      const why = GESTURE_REASONS.undecided(by);
+      handToSession(carnet, work, { from: leaderName(carnet, session, item), why });
       continue;
     }
     carnet.passedUp.mark(session, item.id, {

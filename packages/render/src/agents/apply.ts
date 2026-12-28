@@ -43,6 +43,30 @@ export const commitRefusedLines = (lines: readonly string[]) => [
 
 export const waitsText = (holder: string) => `Waits for the apply of ${holder}`;
 
+const listed = (names: readonly string[]) => names.join(', ');
+export const commitBehindReason = (behind: readonly string[]) =>
+  `the server commits it after ${listed(behind)}`;
+export const commitWaitsText = (
+  agents: readonly string[],
+  behind: readonly string[],
+  refused: string,
+) =>
+  `the commit of ${listed(agents)} waits for ${listed(behind)}: the server makes it by itself once that work is committed or taken back. It was refused with:\n${refused}`;
+export const commitOrTakeBackReason = (behind: readonly string[]) =>
+  `commit or take back the work of ${listed(behind)} first`;
+export const notCommitableText = (agent: string) =>
+  `${agent} is not waiting for a commit: its work is committed once handed in and applied`;
+export const commitMadeText = (agents: readonly string[]) =>
+  `The server committed ${listed(agents)}, which was waiting`;
+export const commitFailedText = (agents: readonly string[], why: string) =>
+  `The waiting commit of ${listed(agents)} was refused, and nothing else is in its way:\n${why}`;
+export const handedCommitText = (from: string, agent: string, why: string, words?: string) => {
+  const quoted = words === undefined ? '' : ` with \`words\` ${JSON.stringify(words)}`;
+  return `<rucher-wake from="${from}">\n${from} leaves the commit of ${agent} to you: ${why}\nMake it with agent_commit${quoted}, after fixing what stops it; leave it only if you cannot.\n</rucher-wake>`;
+};
+export const commitsAfter = (behind: readonly string[]) => `after ${listed(behind)}`;
+export const commitsOnceChecked = (by: string) => `once ${by} has checked it`;
+
 export const applyFeedbackHint = (who: string) => `Send it back to ${who} with this instruction`;
 
 /** What the line of a choice says once it is carried out. */

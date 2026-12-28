@@ -14,12 +14,23 @@ import { processMatches, runAsync } from '@rucher/system';
 import {
   commitRefusedLines,
   NOT_TAKEN_UP,
+  notCommitableText,
+  permissionWithdrawn,
   resolveMission,
   resolvingNote,
   sentBackMessage,
 } from '@rucher/render';
 import { modify } from './actions/agents.ts';
 import { create } from './actions/launch.ts';
+import {
+  askedCommit,
+  commitable,
+  commitBlockers,
+  dueCommits,
+  setAskedCommit,
+} from './applied-commit.ts';
+import { permissionFor } from './permissions.ts';
+import { listWorkspaces } from './workspace/workspace.ts';
 import {
   applyChoices,
   applyHeld,
@@ -114,7 +125,8 @@ export type CommitResult =
       // Read by the push that follows, and not answered.
       owed?: Owed[] | undefined;
     }
-  | Refused;
+  // `retry`: applied work of others may be why. `behind`: it is, and the commit waits for theirs.
+  | (Refused & { retry?: true | undefined; behind?: string[] | undefined });
 
 export interface CommitInput {
   // Their entries of the stack; every entry of the session without it.
@@ -131,6 +143,16 @@ export interface CommitInput {
   checkOnly?: boolean | undefined;
   // Called once nothing but the commits is left to do; it throws to have none made.
   beforeCommit?: (() => void) | undefined;
+  // With `ids`: refused over others' applied work, it waits for theirs and is made then.
+  waits?: { permitted: boolean; words?: string | undefined } | undefined;
+}
+
+// A waiting commit the server made, or could not and will not try again by itself.
+export interface Retried {
+  session: string;
+  ids: number[];
+  result?: Extract<CommitResult, { done: true }> | undefined;
+  refused?: string | undefined;
 }
 
 // A commit whose check has yet to pass, and what it was asked to commit.
@@ -161,6 +183,28 @@ const POLL_MS = 500;
 
 const ATTEMPTS = 3;
 const CHECK_LINES = 40;
+
+// Applies of one agent that follow each other make one commit.
+function perAgent<T extends { id: number }>(stacked: T[], agentOf: (id: number) => number): T[][] {
+  const groups: T[][] = [];
+  for (const entry of stacked) {
+    const last = groups.at(-1);
+    if (last && agentOf(last[0]!.id) === agentOf(entry.id)) last.push(entry);
+    else groups.push([entry]);
+  }
+  return groups;
+}
+
+// The check before a commit takes minutes, in which what was asked may no longer hold.
+function requireStillAsked(carnet: Carnet, ids: readonly number[], permitted: boolean): void {
+  for (const id of ids) {
+    const agent = carnet.agents.byId(carnet.applies.agentId(id)!)!;
+    if (!commitable(agent)) throw new RucherError('APPLY_STATE', notCommitableText(agent.name));
+    if (permitted && !permissionFor(carnet, agent.session, agent.job, 'commit')) {
+      throw new RucherError('APPLY_STATE', permissionWithdrawn);
+    }
+  }
+}
 
 interface Part extends PreparedRepo {
   repo: string;
@@ -256,6 +300,7 @@ export class ApplyEngine {
   private readonly running = new Set<Promise<unknown>>();
   private readonly reverting = new Set<number>();
   private committing: Promise<unknown> | undefined;
+  private retrying = false;
   private pushing: Promise<unknown> = Promise.resolve();
   private readonly waits = new Set<CommitWait>();
   // Applies whose choice is being carried out.
@@ -767,8 +812,66 @@ export class ApplyEngine {
       const result = await this.alone(() => this.commitStack(session, input));
       const settled =
         'command' in result ? await this.commitOnceRoom(session, input, result) : result;
-      return this.pushed(session, settled);
+      return this.pushed(session, this.waited(session, input, settled));
     });
+  }
+
+  // Keeps, or forgets, what a refused commit waits for.
+  private waited(session: string, input: CommitInput, result: CommitResult): CommitResult {
+    const { ids, waits } = input;
+    if (result.done || !ids || !waits || result.busy || result.waiting) return result;
+    if (this.stopping.signal.aborted) return result;
+    const carnet = this.store.forSession(session);
+    const blockers = result.retry ? commitBlockers(carnet, ids) : [];
+    const behind = blockers.length ? blockers : undefined;
+    for (const id of ids) {
+      // Waiting again, a later refusal is handed over anew.
+      const handed = behind ? undefined : askedCommit(carnet, id)?.handed;
+      setAskedCommit(carnet, id, { ...waits, behind, handed });
+      this.tell(carnet, carnet.applies.get(id)!);
+    }
+    if (!behind) return result;
+    for (const id of ids) carnet.passedUp.drop(session, `agent:${carnet.applies.agentId(id)}`);
+    const names = behind.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!.name);
+    return { ...result, behind: [...new Set(names)] };
+  }
+
+  /** Makes the waiting commits whose wait is over, one at a time. */
+  async retryAsked(): Promise<Retried[]> {
+    if (this.retrying) return [];
+    this.retrying = true;
+    const made: Retried[] = [];
+    const tried = new Set<string>();
+    try {
+      for (;;) {
+        const due = listWorkspaces(this.options.env)
+          .flatMap(({ name }) => dueCommits(this.store.workspace(name)))
+          .find(({ ids }) => !tried.has(ids.join()));
+        if (!due || this.stopping.signal.aborted) return made;
+        const { session, ids, permitted, words } = due;
+        tried.add(ids.join());
+        try {
+          const result = await this.commit(session, { ids, waits: { permitted, words } });
+          if (result.done) made.push({ session, ids, result });
+          else if (!result.busy && !result.waiting && !result.behind) {
+            const refused = (result.blocked ?? []).flatMap(({ lines }) => lines).join('\n');
+            if (!this.stopping.signal.aborted) made.push({ session, ids, refused });
+          }
+        } catch (error) {
+          const carnet = this.store.forSession(session);
+          // Taken up again or given up since it was found due: nothing to tell.
+          const agents = ids.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!);
+          if (!agents.every(commitable)) continue;
+          for (const id of ids) {
+            const asked = askedCommit(carnet, id);
+            if (asked) setAskedCommit(carnet, id, { ...asked, behind: undefined });
+          }
+          made.push({ session, ids, refused: (error as Error).message });
+        }
+      }
+    } finally {
+      this.retrying = false;
+    }
   }
 
   /** The push the user was asked about, once they said yes. */
@@ -1210,10 +1313,10 @@ export class ApplyEngine {
         }));
         const commits =
           input.message === undefined
-            ? stacked.map(({ id, data }) => ({
-                ids: [id],
-                step: [data],
-                message: messages.get(id)!,
+            ? perAgent(stacked, (id) => carnet.applies.agentId(id)!).map((own) => ({
+                ids: own.map(({ id }) => id),
+                step: own.map(({ data }) => data),
+                message: messages.get(own.at(-1)!.id)!,
               }))
             : [
                 {
@@ -1246,13 +1349,17 @@ export class ApplyEngine {
           blocked.push(refusal(repo, error));
         }
       }
-      if (blocked.length) return { done: false, blocked };
+      if (blocked.length) {
+        const retry = blocked.every(({ cause }) => cause === 'conflict');
+        return { done: false, blocked, ...(retry ? { retry } : {}) };
+      }
       if (check) {
         const due = stacks.filter(({ repo }) => left.has(repo));
         if (!(await this.passed(carnet, check, due))) return { command: check, stacks, ids };
       }
 
       input.beforeCommit?.();
+      if (input.waits) requireStillAsked(carnet, ids, input.waits.permitted);
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
       const made = new Map<number, string>();
@@ -1285,7 +1392,8 @@ export class ApplyEngine {
           if (undone) marked = false;
           const failed = refusal(repo, error);
           failed.lines = [...failed.lines, ...left];
-          return { done: false, blocked: [failed] };
+          const retry = !this.stopping.signal.aborted;
+          return { done: false, blocked: [failed], ...(retry ? { retry } : {}) };
         }
       }
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids, 'made');

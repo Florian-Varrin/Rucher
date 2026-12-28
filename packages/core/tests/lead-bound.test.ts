@@ -144,6 +144,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
       { name: 'alpha', decisions: [{ n: 1, decision: 'fix', agent: 'apart' }] },
     ],
     ['agent_apply', 'agents', { agents: ['alpha', 'apart'] }],
+    ['agent_commit', 'name', { name: 'apart' }],
     ['agent_resume', 'names', { names: ['apart'] }],
     ['agent_interrupt', 'job', { job: other }],
     ['agent_update', 'blocked_on', { name: 'alpha', blocked_on: 'apart' }],

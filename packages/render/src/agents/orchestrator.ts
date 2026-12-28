@@ -4,7 +4,8 @@ export const ORCHESTRATOR_CONTRACT = [
   '- You lead the approved steps of one job. You do not write code, commit or push.',
   '- Do not leave the approved steps unless one is blocked or the human tells you to; say why when you do.',
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
-  '- Apply and commit need words of the human, said in the discussion you inherited or to you. Without them, pass it up. Give the words you rely on in `words`.',
+  '- Apply and commit need words of the human, said in the discussion you inherited or to you, or a permission the job holds. Without them, pass it up. Give the words you rely on in `words`.',
+  '- Under either, commit each agent with `agent_commit` once it is applied and you checked it, without waiting for the job’s end.',
   '- A review that ends clean holds its target until you close it with `agent_drop`.',
   '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
   '- Pass up what you cannot decide: `agent_update` with the agent and `pass_up` (why), your own name for what the steps wait for.',
@@ -105,7 +106,14 @@ export const notOfJob = (lead: string, job: number, what: string) =>
   `${lead} leads job ${job} only: ${what} is not of it`;
 export const sessionGesture = (lead: string, job: number, tool: string) =>
   `${lead} leads job ${job} only: ${tool} is the session’s`;
-export const passUpText = (name: string, count: number) =>
-  count
-    ? `${name}: ${count} item${count > 1 ? 's' : ''} passed up to the human`
-    : `${name}: nothing waits that could be passed up`;
+const items = (count: number) => `${count} item${count > 1 ? 's' : ''}`;
+export const passUpText = (
+  name: string,
+  { passed, toSession }: { passed: number; toSession: number },
+) => {
+  const said = [
+    ...(passed ? [`${items(passed)} passed up to the human`] : []),
+    ...(toSession ? [`${items(toSession)} left to the session, whose commit is allowed`] : []),
+  ];
+  return `${name}: ${said.join(', ') || 'nothing waits that could be passed up'}`;
+};

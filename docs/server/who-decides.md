@@ -20,7 +20,15 @@ A permission wins over a `gestures` setting that would ask. An `agent_step` of `
 
 It ends when its job is declared done, when the session is archived, when the user cancels it, or, for a job without steps, when the job closes; a reopened job never gets it back. The words of an ended permission no longer count when quoted to a gesture, and record no new one, unless the user types them again, after that end. A sentence typed before an earlier job of the session ended is not kept for a later one.
 
-A commit that rests on a permission is checked again after `apply.check`, just before the first commit is written: cancelled meanwhile, nothing is committed and the commit is held for the user.
+A commit that rests on a permission is checked again after `apply.check`, just before the first commit is written: cancelled meanwhile, nothing is committed, and a `job_done` commit is held for the user while an `agent_commit` leaves it in their waiting list.
+
+### Committing applied work
+
+Under a permission to commit, or with the user's `words`, applied work does not wait for the job's end: whoever leads the job checks it and asks for its commit with `agent_commit {name, words?}`, which the server makes as `apply.commit` does, one commit per agent with its report's message, hooks included. It is a `commit` like any other: with neither, it is held for the user. It takes work that is handed in and applied, and the server forgets it, waiting or not, once the agent is closed or set to work again: nothing is written for it then. Where a permission covers it, the commit rests on the permission whatever `words` come with it. `job_done` with a commit does the same for the whole job.
+
+A commit refused by a hook or a conflict while the same repo holds other applied work, of this job or another, waits for that work: the server makes it by itself once all of it is committed or taken back, over restarts too. The refusal is told with what refused it, so that a real error can be seen at once. It is nobody's meanwhile (no item waits for the user, even if the orchestrator passes it up), except that a permission it rests on, once cancelled, gives it back to the user at once, as does waiting only for work of closed agents, which only the user commits or takes back: the item names it. Two commits never wait on each other: the second refusal stands.
+
+A refusal with nothing else in its way is for the orchestrator to settle. What it passes up, or leaves at the end of its turn, goes to the session when the job holds a permission to commit, or the commit was already asked and let through on the user's `words` (or `gestures.commit` is `auto`): the session is woken with it, and with those words to give as `words`, and it becomes the user's only if the session ends that turn without making it, is closed, or says nothing for 10 minutes. A waiting commit the server then finds refused follows the same path.
 
 ### Pushing
 

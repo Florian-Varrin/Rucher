@@ -10,7 +10,7 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { applyFiles, gestureKey, hasApplies, repoName } from './applies.ts';
+import { type ApplyRow, gestureKey, hasApplies, repoName, stackRows } from './applies.ts';
 import type { Hold } from './hold.ts';
 import type { Desk } from './store.ts';
 
@@ -75,11 +75,22 @@ function commit(event: MouseEvent, entry?: ApplyEntry): void {
   void props.desk.applies.commit(props.session, entry, entry?.byHand);
 }
 
-function unapply(event: MouseEvent, entry: ApplyEntry): void {
+function unapply(event: MouseEvent, { entry, entries }: ApplyRow): void {
   if (!accept(event) || !has('stack', entry.id)) return;
   // The pointer keeps the question in place until it moves.
   if (!props.hold.held.value) asking.value = null;
-  void props.desk.applies.unapply(props.session, entry);
+  const namesake = live.value.some(({ stack }) =>
+    stack.some(
+      (other) =>
+        other.session === entry.session &&
+        other.agent === entry.agent &&
+        other.owner !== entry.owner,
+    ),
+  );
+  // By id, one that a later apply passed meanwhile is refused rather than widened.
+  const byId = namesake || entries.length === 1;
+  const ids = byId ? entries.map((one) => one.id).toReversed() : undefined;
+  void props.desk.applies.unapply(props.session, entry, ids);
 }
 
 function resolve(event: MouseEvent, entry: ApplyEntry, choice: ApplyChoice): void {
@@ -112,8 +123,6 @@ function who(entry: ApplyEntry): string {
   const session = props.desk.state.sessions.find((item) => item.id === entry.session);
   return `${entry.agent} (${session?.name ?? entry.session})`;
 }
-
-const unwritten = (entry: ApplyEntry) => entry.repos.flatMap((repo) => repo.unwritten ?? []);
 
 // Never on another button: a second Enter would act on something else.
 let held: string | null = null;
@@ -220,22 +229,25 @@ onUpdated(() => {
           <h4>Applied, not committed</h4>
           <ol>
             <li
-              v-for="entry in repo.stack"
+              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack)"
               :key="entry.id"
               :class="{ gone: !has('stack', entry.id) }"
               :data-testid="`stacked-${entry.id}`"
               :data-entry="entry.id"
               tabindex="-1"
             >
-              <p :title="applyFiles(entry).join('\n')">
+              <p :title="files.join('\n')">
                 <span class="name">{{ who(entry) }}</span>
                 <span v-for="flag in entry.flags" :key="flag" class="flag">{{ FLAGS[flag] }}</span>
                 <span v-if="entry.session === session && entry.commitsAll === false" class="state"
                   >not in Commit all</span
                 >
               </p>
-              <p v-if="unwritten(entry).length > 0" class="blocked">
-                Left out: {{ unwritten(entry).join(', ') }}
+              <p v-if="unwritten.length > 0" class="blocked">
+                Left out: {{ unwritten.join(', ') }}
+              </p>
+              <p v-if="entry.onItsOwn" class="state" data-testid="on-its-own">
+                Commits by itself {{ entry.onItsOwn }}
               </p>
               <p v-if="entry.note" class="state" role="status">{{ entry.note }}</p>
               <template v-if="asking === `${repo.repo} ${entry.id}`">
@@ -243,17 +255,17 @@ onUpdated(() => {
                   Take back what {{ entry.agent }} changed in these files?
                 </p>
                 <ul class="files" aria-label="Files">
-                  <li v-for="file in applyFiles(entry)" :key="file">{{ file }}</li>
+                  <li v-for="file in files" :key="file">{{ file }}</li>
                 </ul>
                 <p class="actions">
                   <button
                     type="button"
                     :data-testid="`unapply-confirm-${entry.id}`"
-                    :aria-label="`Unapply ${entry.agent}: ${applyFiles(entry).join(', ')}`"
+                    :aria-label="`Unapply ${entry.agent}: ${files.join(', ')}`"
                     :aria-disabled="
                       !has('stack', entry.id) || running(gestureKey('unapply', entry))
                     "
-                    @click="unapply($event, entry)"
+                    @click="unapply($event, { entry, entries, files, unwritten })"
                   >
                     Unapply
                   </button>

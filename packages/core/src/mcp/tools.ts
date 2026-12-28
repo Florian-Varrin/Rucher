@@ -1132,6 +1132,25 @@ const agentApply = defineTool({
   },
 });
 
+const agentCommit = defineTool({
+  name: 'agent_commit',
+  act: said('committed an agent', 'committing an agent', 'committed {n} agents'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  domain: 'code',
+  description:
+    'Main only. Commit what an agent has applied and you checked, with its report’s message. Refused over other uncommitted work, the server makes it once that is committed.',
+  schema: z.object({ name: agentName, words }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    if (!runtime?.commit) throw new RucherError('APPLY_STATE', 'Nothing here commits agents');
+    const permitted = !!(args as { permitted?: boolean }).permitted;
+    // Kept beside a permission, they would outlive the user's cancel of it.
+    const waits = { permitted, words: permitted ? undefined : args.words };
+    return { text: '', pending: runtime.commit(sessionId, args.name, waits) };
+  },
+});
+
 const tableClear = defineTool({
   name: 'table_clear',
   act: said('cleared the Main line', 'clearing the Main line'),
@@ -1410,6 +1429,7 @@ const jobDone = defineTool({
         job: findJob(carnet, sessionId, args.job),
         summary: args.summary,
         commit: args.commit,
+        words: args.words,
         ...((args as { permitted?: boolean }).permitted ? { permitted: true } : {}),
         ...(caller === undefined ? {} : { caller }),
       }),
@@ -1632,6 +1652,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentDrop,
   agentStep,
   agentApply,
+  agentCommit,
   agentList,
   agentQuestions,
   agentAnswer,

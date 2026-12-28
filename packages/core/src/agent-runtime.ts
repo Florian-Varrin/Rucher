@@ -1,3 +1,4 @@
+import type { CommitInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
 import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
 import {
@@ -51,6 +52,8 @@ export interface JobDoneRequest {
   stamp?: string | undefined;
   // The commit rests on a permission of the job, which must still hold when it is made.
   permitted?: boolean | undefined;
+  // The user's, when an agent quotes them.
+  words?: string | undefined;
   // Who asked, when an agent did.
   caller?: number | undefined;
 }
@@ -89,6 +92,14 @@ export type AgentEffect =
 export interface AgentRuntime {
   // Whether the session's turn under way is one that no message of the user opened.
   woken?: ((session: string) => boolean) | undefined;
+  // What `agent_commit` answers.
+  commit?:
+    | ((
+        session: string,
+        agent: string,
+        waits: NonNullable<CommitInput['waits']>,
+      ) => Promise<PendingAnswer>)
+    | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
   held(agent: number, line: number): Promise<void>;

@@ -436,3 +436,31 @@ test('the arrows of the panel reach the applies', async () => {
   expect(document.activeElement!.matches('button.row')).toBe(true);
   expect(element.querySelector('[aria-label="Applies in shop-api"]')).not.toBeNull();
 });
+
+test('an agent applied twice shows once, with the files of both and one Commit', async () => {
+  const { element, find, press, server } = await mount([
+    repo({
+      stack: [
+        entry(20, 'redis', { owner: 7, repos: [{ repo: API, files: ['a.ts'] }] }),
+        entry(21, 'redis', {
+          owner: 7,
+          repos: [{ repo: API, files: ['b.ts'] }],
+          onItsOwn: 'after ttl',
+        }),
+      ],
+    }),
+  ]);
+  expect(element.querySelectorAll('ol > li')).toHaveLength(1);
+  expect(find('stacked-21')!.textContent).toContain('Commits by itself after ttl');
+
+  await press('commit-21');
+  await press('unapply-21');
+  expect(find('unapply-question-21')).not.toBeNull();
+  expect(find('stacked-21')!.textContent).toContain('a.ts');
+  expect(find('stacked-21')!.textContent).toContain('b.ts');
+  await press('unapply-confirm-21');
+  expect(server.calls).toEqual([
+    { method: 'apply.commit', params: { session: 'cache', id: 21 } },
+    { method: 'apply.unapply', params: { session: 'cache', agent: 'redis' } },
+  ]);
+});

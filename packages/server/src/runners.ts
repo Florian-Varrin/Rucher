@@ -305,6 +305,8 @@ export class Runners {
   // Outlives the runner; `tokens` is null when the transcript had none.
   private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
   private readonly wakes: SessionWakes;
+  // The agent whose commit a queued wake hands over, by row.
+  private readonly handovers = new Map<string, string>();
   private readonly leaders: Leaders;
   private readonly limits: TokenLimits;
   // Sessions a limit cut, sent on and yet to show they work.
@@ -1489,6 +1491,11 @@ export class Runners {
     if (!row) return false;
     live.goesOn = false;
     live.sending = row.id;
+    const handed = this.handovers.get(row.id);
+    if (handed !== undefined) {
+      this.handovers.delete(row.id);
+      live.given.set(handed, new Date().toISOString());
+    }
     live.origin = originOf(row);
     this.working(carnet, live);
     const context = this.contextFor(live.session, row.text);
@@ -1777,6 +1784,17 @@ export class Runners {
     await this.sendMain(reference, { id: randomUUID(), text }, { server: { label } });
   }
 
+  /** Wakes the session for the commit its job's orchestrator left to it. */
+  async handOver(reference: string, agent: string, text: string): Promise<void> {
+    const { carnet, session } = this.resolve(reference);
+    const row = this.queue.add(carnet, session.id, { id: randomUUID(), text }, 'wake');
+    const running = this.live.get(session.id);
+    if (running) this.outdate(running);
+    // Left waiting at the end of the turn that reads it, it is the user's.
+    this.handovers.set(row.id, agent);
+    await this.wakeWith(carnet, session.id, row.id);
+  }
+
   /**
    * What an agent hands its session: it goes out after the supervisor's messages, never into a
    * turn, and waits with them while the queue is held.
@@ -1800,6 +1818,11 @@ export class Runners {
     if (marked) {
       this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
     }
+    await this.wakeWith(carnet, session.id, row.id);
+  }
+
+  private async wakeWith(carnet: Carnet, id: string, row: string): Promise<void> {
+    const { session } = this.resolve(id);
     try {
       if (!this.live.has(session.id) && !this.leaving(session.id)) this.resume(session.id);
       const live = this.live.get(session.id);
@@ -1815,13 +1838,13 @@ export class Runners {
       const first = free ? this.queue.head(carnet, session.id) : undefined;
       if (live && first) {
         this.dispatch(carnet, live, first);
-        if (first.id === row.id) return;
+        if (first.id === row) return;
       }
     } catch (error) {
       this.options.log(`session ${session.id} not woken: ${(error as Error).message}`);
     }
     // Another pass-on may have sent it meanwhile.
-    if (this.queue.waiting(carnet, session.id, row.id)) this.queue.announce(carnet, row.id);
+    if (this.queue.waiting(carnet, session.id, row)) this.queue.announce(carnet, row);
   }
 
   /** The harness's commands a message to the main or an agent may call; it starts no runner. */

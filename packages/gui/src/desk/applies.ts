@@ -8,6 +8,13 @@ import type {
   RequestOptions,
 } from '@rucher/protocol';
 
+export interface ApplyRow {
+  entry: ApplyEntry;
+  entries: ApplyEntry[];
+  files: string[];
+  unwritten: string[];
+}
+
 export interface ApplyReport {
   // The gesture it answers, replaced by the next answer to the same one.
   key: string;
@@ -35,7 +42,8 @@ export interface Applies {
   read(session: string | null): Promise<void>;
   // `session` is the one in view, which keeps what came of it. Without an entry, all it has applied.
   commit(session: string, entry?: ApplyEntry, byHand?: boolean): Promise<void>;
-  unapply(session: string, entry: ApplyEntry): Promise<void>;
+  // All the agent has applied; `ids`, newest first, when its name alone would reach another's.
+  unapply(session: string, entry: ApplyEntry, ids?: readonly number[]): Promise<void>;
   resolve(session: string, entry: ApplyEntry, choice: ApplyChoice): Promise<void>;
   dismiss(session: string, key: string): void;
 }
@@ -95,10 +103,13 @@ export function createApplies(
         return (await request('apply.commit', params, GESTURE)).kept;
       });
     },
-    unapply(session, entry) {
+    unapply(session, entry, ids) {
       return run(session, gestureKey('unapply', entry), `Unapply ${entry.agent}`, async () => {
-        const { session: owner, agent, id } = entry;
-        await request('apply.unapply', { session: owner, agent, id }, GESTURE);
+        const { session: owner, agent } = entry;
+        for (const id of ids ?? [undefined]) {
+          const params = { session: owner, agent, ...(id === undefined ? {} : { id }) };
+          await request('apply.unapply', params, GESTURE);
+        }
       });
     },
     resolve(session, entry, choice) {
@@ -140,4 +151,26 @@ export function applyFiles(entry: ApplyEntry): string[] {
   return entry.repos.flatMap(({ repo, files }) =>
     files.map((file) => (many ? `${repoName(repo)}: ${file}` : file)),
   );
+}
+
+/** One per agent of a stack, as its latest apply shows it, with what all of them hold. */
+export function stackRows(stack: readonly ApplyEntry[]): ApplyRow[] {
+  const byAgent = new Map<string, ApplyEntry[]>();
+  for (const entry of stack) {
+    const key = `${entry.session} ${entry.owner ?? entry.agent}`;
+    byAgent.set(key, [...(byAgent.get(key) ?? []), entry]);
+  }
+  return [...byAgent.values()].map((entries) => {
+    const last = entries.at(-1)!;
+    const flags = [...new Set(entries.flatMap((entry) => entry.flags ?? []))];
+    const byHand = entries.some((entry) => entry.byHand);
+    return {
+      entry: { ...last, ...(flags.length ? { flags } : {}), ...(byHand ? { byHand } : {}) },
+      entries,
+      files: [...new Set(entries.flatMap(applyFiles))],
+      unwritten: [
+        ...new Set(entries.flatMap((entry) => entry.repos.flatMap((one) => one.unwritten ?? []))),
+      ],
+    };
+  });
 }
