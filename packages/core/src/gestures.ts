@@ -31,6 +31,7 @@ import {
   stepsUnderWay,
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
+import { lapsedWords, permissionFor } from './permissions.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
@@ -51,6 +52,8 @@ export interface GestureRequest {
   // The job it is made in; none: nothing was approved for it.
   job: number | null;
   words?: string | undefined;
+  // A permission of the job covers it.
+  permitted?: boolean | undefined;
   setting: GestureSetting;
   // The session's turn is one the server woke it for, not one of the user's.
   woken?: boolean | undefined;
@@ -76,13 +79,14 @@ const SETTING_OF: Record<GestureAct, string> = {
   promote: 'launch',
   apply: 'apply',
   commit: 'commit',
+  push: 'push',
   close: 'launch',
   amend: 'plan',
 };
 
 // What the approval of a job covers, inside its loops.
 const COVERED: ReadonlySet<GestureAct> = new Set(['answer', 'triage', 'send_back']);
-const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit']);
+const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit', 'push']);
 
 /** Who made a decision, as far as what it leads to still asks whether it may run. */
 export type Decider = Pick<GestureRequest, 'maker' | 'woken'>;
@@ -94,6 +98,7 @@ export function decideGesture(request: GestureRequest): GestureDecision {
     judging ? { result: 'owner', reason: GESTURE_REASONS.owned(owner) } : { result: 'run', reason };
   const human = (reason: string): GestureDecision => ({ result: 'human', reason });
   if (maker === 'human') return run(GESTURE_REASONS.user);
+  if (request.permitted) return run(GESTURE_REASONS.permitted);
   // In the user's own turn, what the session does is what they asked.
   const asked = maker === 'main' && !woken && !judging;
   const name = SETTING_OF[act];
@@ -171,6 +176,7 @@ function judgedByOwner(
     owner,
     setting: oncePerRead(carnet, `setting:${act}`, () => gestureSetting(carnet, act)),
     handover: heardWords(carnet.jobs.require(session, job)) !== undefined,
+    permitted: permissionFor(carnet, session, job, act) !== undefined,
     judging: true,
   });
 }
@@ -310,8 +316,8 @@ export const STEP_ACTS: Partial<Record<AgentStep, GestureAct>> = {
   applying: 'apply',
   applied: 'apply',
   committed: 'commit',
-  pushed: 'commit',
-  pr: 'commit',
+  pushed: 'push',
+  pr: 'push',
   dropped: 'close',
   sent_back: 'send_back',
 };
@@ -322,7 +328,7 @@ export const STEPS_WITHOUT_GESTURE: readonly AgentStep[] = ['tested', 'later', '
 function stepAct(step: AgentStep, next: unknown): GestureAct | undefined {
   const act = STEP_ACTS[step];
   // What needs more than a send back keeps its own rule.
-  const stricter = act === 'apply' || act === 'commit' || act === 'close';
+  const stricter = act === 'apply' || act === 'commit' || act === 'push' || act === 'close';
   return next === 'running' && !stricter ? 'send_back' : act;
 }
 
@@ -330,7 +336,7 @@ const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | un
   agent_apply: (args) => ({ act: 'apply', agents: (args.agents as string[]).map(sanitizeNote) }),
   agent_step: (args) => {
     const act = stepAct(args.step as AgentStep, args.next);
-    const detail = act === 'apply' || act === 'commit' ? (args.step as string) : undefined;
+    const detail = act && NEEDS_WORDS.has(act) ? (args.step as string) : undefined;
     return act && { act, agents: named(args.name), detail };
   },
   agent_answer: (args) => ({
@@ -403,8 +409,11 @@ export function gateTool(
 ): { waits: string } | undefined {
   const lead = caller === undefined ? undefined : carnet.agents.byId(caller);
   const maker = lead?.role === 'orchestrator' ? 'orchestrator' : 'main';
-  const words = args.words as string | undefined;
+  let words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
+  // Said by no caller: what follows tells whether the commit rests on a permission.
+  const unsaid = args.commit === undefined;
+  delete args.permitted;
   if (tool.name === JOB_DONE_TOOL && args.job !== undefined) {
     // What a held one is compared by.
     args.job = findJob(carnet, session, args.job as number | string);
@@ -427,7 +436,8 @@ export function gateTool(
     : undefined;
   if (!call) {
     // A job_done that does not commit is refused or records an end: its words are not an error.
-    if (words !== undefined && tool.name !== 'job_done') {
+    // job_allow checks its own.
+    if (words !== undefined && tool.name !== 'job_done' && tool.name !== 'job_allow') {
       throw new RucherError('INVALID_INPUT', 'words is for a gesture');
     }
     return;
@@ -443,9 +453,33 @@ export function gateTool(
   const owner = jobOwner(carnet, session, job);
   const setting = gestureSetting(carnet, act);
   const loopDone = open.length > 0 && open.every((agent) => endsLoop(carnet, agent));
-  const decision = decideGesture({ act, maker, job, words, owner, setting, woken, loopDone });
+  // A pull request is not named by a permission to push.
+  const covers = (in_: number | null) =>
+    args.step === 'pr' ? undefined : permissionFor(carnet, session, in_, act);
+  // Every job it reaches into, when its agents are of several.
+  const jobs = lead || !known.length ? [job] : known.map((agent) => agent.job);
+  const permission = jobs.every((in_) => covers(in_)) ? covers(job) : undefined;
+  if (words !== undefined && lapsedWords(carnet, session, words)) words = undefined;
+  const permitted = permission !== undefined;
+  const decision = decideGesture({
+    act,
+    maker,
+    job,
+    words,
+    permitted,
+    owner,
+    setting,
+    woken,
+    loopDone,
+  });
   if (decision.result === 'run') {
-    record(carnet, session, agents, { act, by: maker, words, why: decision.reason });
+    const quoted = permission?.words ?? words;
+    record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
+    const without = () =>
+      decideGesture({ act, maker, job, words, owner, setting, woken, loopDone }).result;
+    if (tool.name === JOB_DONE_TOOL && permitted && (unsaid || without() !== 'run')) {
+      args.permitted = true;
+    }
     return;
   }
   requirePossible(carnet, session, tool.name, act, args);
@@ -467,6 +501,17 @@ export function gateTool(
     seen: written(carnet, session, tool.name, args),
   });
   return { waits: heldAnswer(act, subjects, decision.reason) };
+}
+
+/** Holds the commit of a job's end for the user, and says what its caller reads if it waits. */
+export function holdJobDone(
+  carnet: Carnet,
+  session: string,
+  end: { job: number; summary: string },
+  caller: number | undefined,
+): string | undefined {
+  const tool = TOOLS.find((entry) => entry.name === JOB_DONE_TOOL)!;
+  return gateTool(carnet, session, tool, { ...end, commit: true }, caller, true)?.waits;
 }
 
 function requireEndable(carnet: Carnet, session: string, job: number, commit: boolean): void {

@@ -1,0 +1,17 @@
+{
+  "method": "permission.cancel",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "method": "permission.cancel",
+    "params": {
+      "session": "cache",
+      "id": 2
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "result": {}
+  }
+}

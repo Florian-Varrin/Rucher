@@ -6,6 +6,7 @@ export const GESTURE_ACTS = [
   'promote',
   'apply',
   'commit',
+  'push',
   'close',
   'amend',
 ] as const;
@@ -19,6 +20,7 @@ export const ACT_WORDS: Record<GestureAct, string> = {
   promote: 'promote',
   apply: 'apply',
   commit: 'commit',
+  push: 'push',
   close: 'close',
   amend: 'edit the plan of',
 };
@@ -32,6 +34,7 @@ export const GESTURE_REASONS = {
   user: "the user's own gesture",
   words: "on the user's words",
   asked: 'the session acts for the user',
+  permitted: 'a permission of the job covers it',
   approved: 'the approval of the job covers it',
   setting: (name: string, value: string) => `autonomy.gestures.${name} is ${value}`,
   needsWords: (act: GestureAct) => `to ${ACT_WORDS[act]} needs the user's words`,
@@ -113,3 +116,28 @@ export function gestureNote(
   const said = words === undefined ? '' : ` · words: ${JSON.stringify(words)}`;
   return `${ACT_WORDS[act]} by ${by} · ${why}${said}`;
 }
+
+interface Granted {
+  job: number | null;
+  acts: readonly string[];
+  words: string;
+}
+
+const granted = ({ job, acts, words }: Granted) =>
+  `${acts.join(', ')} ${job === null ? 'in the next job' : `in job ${job}`} until it ends · words: ${JSON.stringify(words)}`;
+
+export const permissionGiven = (one: Granted) => `Permission given: ${granted(one)}`;
+
+export const permissionCancelled = (one: Granted) =>
+  `The user cancelled the permission to ${granted(one)}. Ask again before any of these.`;
+
+export const permissionNotTyped =
+  'Not recorded: quote, as written, a whole sentence the user typed to this session in the chat.';
+
+export const permissionWhichJob = 'Several jobs are open: name the one the user means.';
+
+export const permissionJobOver = (job: number) =>
+  `Job ${job} is over: it takes no permission. Omit the job to keep it for the next one.`;
+
+export const permissionWithdrawn =
+  'The permission to commit was cancelled meanwhile: nothing was committed.';

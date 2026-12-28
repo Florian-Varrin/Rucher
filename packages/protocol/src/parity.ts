@@ -42,6 +42,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'job.done': { action: 'jobs.end', tool: 'job_done' },
   'job.step': { action: 'steps.skip', tool: null, reason: HUMAN },
   'job.resume': { action: 'steps.hold', tool: null, reason: HUMAN },
+  'permission.cancel': { action: 'permissions.cancel', tool: null, reason: HUMAN },
   find: { action: 'search.find', tool: 'session_find' },
   'launch.suggest': {
     action: 'suggestLaunch',
@@ -176,6 +177,7 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_set: "The Main line is the main's own; clients read it from the changes feed",
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
   job_start: "The main writes the steps; a client's job comes from a plan it approves",
+  job_allow: 'The main quotes what the user typed; a client only cancels it',
   launch_propose:
     "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",

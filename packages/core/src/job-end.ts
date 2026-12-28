@@ -32,6 +32,7 @@ import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
 import { heardWords, heldGestures, withdrawHeld } from './gestures.ts';
 import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
+import { permissionFor } from './permissions.ts';
 
 // What the server knows of a job's end, all read from Carnet. Whether the work is worth calling
 // done is for whoever declares it.
@@ -273,6 +274,9 @@ export function commitOf(
 ): boolean | undefined {
   if (asked !== undefined || jobEnded(carnet, session, job)) return asked;
   const { commits, applies } = uncommitted(carnet, session, job);
+  if (permissionFor(carnet, session, job, 'commit')) {
+    return commits.length || applies.length ? true : undefined;
+  }
   return commits.length && !applies.length ? true : undefined;
 }
 
@@ -304,6 +308,8 @@ export function jobDoneStamp(carnet: Carnet, session: string, job: number): stri
     ),
     namesOf(uncommittedWork(carnet, session, job)),
     commitContents(carnet, session, job),
+    // A permission given since changes what an end would commit.
+    commitOf(carnet, session, job, undefined) ?? null,
   ];
   return createHash('sha256').update(JSON.stringify(holds)).digest('hex').slice(0, 16);
 }
@@ -320,7 +326,9 @@ export function jobDoneOffer(
 ): JobDoneOffer | undefined {
   if (carnet.steps.frozen(job).length === 0 || jobEnded(carnet, session, job)) return undefined;
   const planned = !underWay && commitOf(carnet, session, job, undefined) === true;
-  const names = planned ? uncommitted(carnet, session, job).commits : [];
+  const work = planned ? uncommitted(carnet, session, job) : undefined;
+  // Applies are among them only when a permission to commit made them part of it.
+  const names = work ? [...work.commits, ...work.applies] : [];
   return {
     ...jobDoneOfferText(names, underWay?.commits),
     stamp: jobDoneStamp(carnet, session, job),

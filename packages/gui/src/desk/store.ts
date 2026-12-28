@@ -113,6 +113,7 @@ export interface Desk {
   closeAgent(session: string, agent: string): Promise<void>;
   // Lets a stopped job go on, its orchestrator with it.
   resumeJob(session: string, job: number): Promise<void>;
+  cancelPermission(session: string, id: number): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
@@ -235,9 +236,31 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   );
   const readApplies = () => applies.read(state.selected?.session ?? null);
 
+  // Those already there when the app opens are not announced.
+  let announced: Set<string> | undefined;
+  function announcePermissions(snapshot: Snapshot): void {
+    const first = announced === undefined;
+    announced ??= new Set();
+    for (const session of snapshot.workspaces.flatMap((item) => item.sessions)) {
+      const all = [session, ...session.jobs].flatMap((holder) => holder.permissions ?? []);
+      for (const { id, acts, words } of all) {
+        const key = `${session.id}/${id}`;
+        if (announced.has(key)) continue;
+        announced.add(key);
+        if (first) continue;
+        platform.notify({
+          title: `Permission given: ${acts.join(' and ')}`,
+          body: words,
+          target: { session: session.id, agent: null },
+        });
+      }
+    }
+  }
+
   const refresh = coalesced(async () => {
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
+    announcePermissions(snapshot);
     await Promise.all([stops.read(), readApplies()]);
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
@@ -694,6 +717,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async resumeJob(session, job) {
       await connected().request('job.resume', { session, job });
+      await refresh();
+    },
+    async cancelPermission(session, id) {
+      await connected().request('permission.cancel', { session, id });
       await refresh();
     },
     async agentContext(session, agent) {

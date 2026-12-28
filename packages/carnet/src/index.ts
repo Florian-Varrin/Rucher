@@ -44,3 +44,4 @@ export * from './verify.ts';
 export * from './workspace-rows.ts';
 export * from './workspace/model.ts';
 export * from './passed-up.ts';
+export * from './permissions.ts';

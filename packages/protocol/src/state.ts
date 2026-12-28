@@ -11,7 +11,7 @@ import {
   PermissionQuestionSchema,
 } from './pending.ts';
 import { LevelSchema } from './level.ts';
-import { AgentRoleSchema } from './orchestrator.ts';
+import { AgentRoleSchema, PermissionViewSchema } from './orchestrator.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -262,6 +262,8 @@ export const SessionViewSchema = z.object({
   // Absent on an older server.
   entries: z.array(PendingEntrySchema).optional(),
   jobs: z.array(JobViewSchema),
+  // Given before a job existed, waiting for the next one.
+  permissions: z.array(PermissionViewSchema).optional(),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),

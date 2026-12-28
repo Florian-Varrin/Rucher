@@ -12,6 +12,7 @@ import {
   type LaunchProposalFields,
   type Mode,
   RucherError,
+  PermissionActSchema,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
@@ -42,11 +43,13 @@ import {
   resumedText,
   sandboxRemovedSuffix,
   stillAppliedSuffix,
+  permissionGiven,
 } from '@rucher/render';
 import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
 import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
+import { givePermission } from '../permissions.ts';
 import { leadState, leadBriefText, passUpItems } from '../orchestrator.ts';
 import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
@@ -1341,6 +1344,24 @@ const jobStart = defineTool({
   },
 });
 
+const jobAllow = defineTool({
+  name: 'job_allow',
+  act: said('noted a permission', 'noting a permission', 'noted {n} permissions'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: 'Main only. Keeps a lasting ask.',
+  schema: z.object({
+    job: z.union([z.number().int(), z.string()]).optional(),
+    acts: z.array(PermissionActSchema).min(1).describe('Only those named'),
+    words: z.string().min(1).describe('Their exact sentence'),
+  }),
+  run: (carnet, sessionId, args) => {
+    const job = args.job === undefined ? undefined : findJob(carnet, sessionId, args.job);
+    return { text: permissionGiven(givePermission(carnet, sessionId, { ...args, job })) };
+  },
+});
+
 const jobRename = defineTool({
   name: 'job_rename',
   act: said('renamed a job', 'renaming a job', 'renamed {n} jobs'),
@@ -1371,7 +1392,7 @@ const jobDone = defineTool({
     commit: z.boolean().optional().describe('Commit its work first'),
     words,
   }),
-  run: (carnet, sessionId, args, _currentId, runtime) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     if (!runtime?.endJob) throw new RucherError('INVALID_STATUS', 'No server runs this job');
     if (args.job === undefined) throw new RucherError('INVALID_INPUT', 'Name the job');
     return {
@@ -1380,6 +1401,8 @@ const jobDone = defineTool({
         job: findJob(carnet, sessionId, args.job),
         summary: args.summary,
         commit: args.commit,
+        ...((args as { permitted?: boolean }).permitted ? { permitted: true } : {}),
+        ...(caller === undefined ? {} : { caller }),
       }),
     };
   },
@@ -1617,6 +1640,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   sessionResumeInfo,
   passToSession,
   jobStart,
+  jobAllow,
   jobRename,
   jobDone,
   agentInterrupt,

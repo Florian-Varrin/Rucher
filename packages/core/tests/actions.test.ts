@@ -346,6 +346,7 @@ const LOW_LEVEL = new Set([
   'move.ts',
   'notes.ts',
   'passed-up.ts',
+  'permissions.ts',
   'plan-versions.ts',
   'purge.ts',
   'questions.ts',

@@ -71,6 +71,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       'message_queue',
       'reply_lines',
       'passed_up',
+      'permissions',
     ]) {
       ctx.db.prepare(`UPDATE ${table} SET session = ? WHERE session = ?`).run(intoId, fromId);
     }

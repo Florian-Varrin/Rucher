@@ -534,6 +534,7 @@ export {
   decideGesture,
   expectedOf,
   gateTool,
+  holdJobDone,
   gestureSetting,
   heldGestures,
   OWNER_DEADLINE_MS,
@@ -575,3 +576,4 @@ export {
   takeOldWorkflowsWarning,
 } from './removed-workflows.ts';
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
+export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';

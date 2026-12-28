@@ -13,6 +13,7 @@ import {
   OWNER_DEADLINE_MS,
   passUpLapsed,
   userGesture,
+  withdrawPermission,
   answerResultData,
   applyChoices,
   applyContext,
@@ -1320,6 +1321,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       carnet.jobs.require(session.id, params.job);
       const act = params.action === 'skip' ? carnet.steps.skip : carnet.steps.restart;
       act(session.id, params.job, params.step);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return {};
+    },
+    'permission.cancel': (params: MethodParams<'permission.cancel'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      withdrawPermission(carnet, session.id, params.id);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return {};
     },

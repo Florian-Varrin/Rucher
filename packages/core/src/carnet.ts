@@ -267,6 +267,11 @@ import {
   type QueuedImages,
   type QueuedMessageState,
   queuedMessages,
+  typedMessages,
+  listPermissions,
+  lastEndBefore,
+  addPermission,
+  cancelPermission,
   requeueFirst,
   requireJob,
   reopenJob,
@@ -779,6 +784,7 @@ export class Carnet {
   readonly queue = {
     get: (id: string) => getQueuedMessage(this.ctx, id),
     list: (session: string) => queuedMessages(this.ctx, session),
+    typed: (session: string) => typedMessages(this.ctx, session),
     enqueue: (session: string, input: EnqueueMessageInput) =>
       this.write(() => enqueueMessage(this.ctx, session, input)),
     edit: (id: string, text: string, images?: QueuedImages) =>
@@ -786,6 +792,16 @@ export class Carnet {
     move: (id: string, state: QueuedMessageState) =>
       this.write(() => moveMessage(this.ctx, id, state)),
     requeueFirst: (id: string) => this.write(() => requeueFirst(this.ctx, id)),
+  };
+
+  // What the user let a session or a job do without asking.
+  readonly permissions = {
+    list: (session: string) => listPermissions(this.ctx, session),
+    lastEndBefore: (session: string, job: number | null) => lastEndBefore(this.ctx, session, job),
+    add: (session: string, input: Parameters<typeof addPermission>[2]) =>
+      this.write(() => addPermission(this.ctx, session, input)),
+    cancel: (session: string, id: number) =>
+      this.write(() => cancelPermission(this.ctx, session, id)),
   };
 
   // The supervisor's replies.

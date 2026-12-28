@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { PermissionCancelParamsSchema } from './orchestrator.ts';
 import { ClientInfoSchema } from './actor.ts';
 import {
   AgentCloseParamsSchema,
@@ -250,6 +251,7 @@ export const METHODS = {
   'job.done': finalMethod(JobDoneParamsSchema, JobDoneResultSchema),
   'job.step': finalMethod(JobStepParamsSchema, JobStepResultSchema),
   'job.resume': finalMethod(JobResumeParamsSchema, JobResumeResultSchema),
+  'permission.cancel': finalMethod(PermissionCancelParamsSchema, JobResumeResultSchema),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),

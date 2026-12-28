@@ -286,6 +286,77 @@ test('without words the commit waits for the user', async () => {
   expect(s.commits()).toEqual(['Add alpha']);
 });
 
+test.each(['held', 'cancelled', 'ended'] as const)(
+  'a permission to commit lets job_done commit on its own, while it is %s',
+  async (state) => {
+    const s = await boot();
+    await s.shortJob();
+    const cancel = await permit(s);
+    if (state === 'cancelled') await cancel();
+    if (state === 'ended') await s.call('job_done', { summary: 'x', commit: false });
+
+    const by = state === 'ended' ? 'main' : 'lead';
+    const answer = await s.call('job_done', { job: 1, summary: 'Carts expire' }, by);
+
+    expect(s.commits()).toEqual(state === 'held' ? ['Add alpha'] : []);
+    expect(s.ends()).toBe(state === 'cancelled' ? 0 : 1);
+    if (state === 'cancelled') {
+      expect(answer).toContain('call job_done with commit');
+      const asked = await s.call('job_done', { summary: 'Carts expire', commit: true });
+      expect(asked).toContain('Waiting on the user');
+    }
+    expect(s.commits()).toEqual(state === 'held' ? ['Add alpha'] : []);
+  },
+);
+
+const permit = async (s: Awaited<ReturnType<typeof boot>>) => {
+  const ask = 'Commit until this job is finished';
+  await s.say(`${ask}.`);
+  const given = await s.call('job_allow', { job: 1, acts: ['commit'], words: ask }, 'main');
+  expect(given).toContain('Permission given: commit in job 1');
+  const [row] = s.rows<{ id: number }>('SELECT id FROM permissions');
+  return () => s.client().request('permission.cancel', { session: s.id, id: row!.id });
+};
+
+test('a permission cancelled while the check runs commits nothing and holds the commit', async () => {
+  // It runs in the repo, and waits there to be let go.
+  const check = 'touch ../started; while [ ! -f ../go ]; do sleep 0.1; done';
+  const s = await boot({ apply: { check } });
+  const [started, go] = [join(s.repo, '..', 'started'), join(s.repo, '..', 'go')];
+  writeFileSync(go, '');
+  await s.shortJob();
+  const cancel = await permit(s);
+  rmSync(go);
+  rmSync(started, { force: true });
+  // An edit since the apply: the check has to run again.
+  writeFileSync(join(s.repo, 'README.md'), 'edited\n');
+
+  const answer = s.call('job_done', { summary: 'Carts expire' });
+  await expect.poll(() => existsSync(started), soon).toBe(true);
+  await cancel();
+  writeFileSync(go, '');
+
+  expect(await answer).toContain('cancelled meanwhile');
+  expect(s.commits()).toEqual([]);
+  expect(s.ends()).toBe(0);
+  expect((await s.pending()).map((item) => item.id)).toContainEqual(
+    expect.stringMatching(/^gesture:/),
+  );
+});
+
+test('an offer read before a permission to commit does not commit with its stamp', async () => {
+  const s = await boot();
+  await s.shortJob();
+  const { stamp } = (await offerOf(s))!;
+  await permit(s);
+
+  await expect(
+    s.client().request('job.done', { session: s.id, job: 1, stamp }),
+  ).rejects.toMatchObject({ data: { ask: {} } });
+
+  expect(s.commits()).toEqual([]);
+});
+
 test('no commit is asked of the user when nothing is left to commit', async () => {
   const s = await boot();
   await s.shortJob();

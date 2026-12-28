@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 import { ResolvedDeliverSchema } from './kinds.ts';
-import { JobLeadSchema, PassedUpSchema } from './orchestrator.ts';
+import { JobLeadSchema, PassedUpSchema, PermissionViewSchema } from './orchestrator.ts';
 import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
@@ -171,6 +171,8 @@ export const JobViewSchema = z.object({
   can: z
     .object({ rename: z.boolean(), stop: z.boolean(), done: JobDoneOfferSchema.optional() })
     .optional(),
+  // What the user let it do until it ends.
+  permissions: z.array(PermissionViewSchema).optional(),
   // What it gave back once finished.
   summary: z.string().optional(),
   // How far its changes go, and where they land.

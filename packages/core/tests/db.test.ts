@@ -30,6 +30,7 @@ test('migrates an in-memory database to the latest version', () => {
     'main_context',
     'message_queue',
     'passed_up',
+    'permissions',
     'plan_versions',
     'reference_docs',
     'reply_lines',

@@ -117,6 +117,8 @@ export interface CommitInput {
   byHand?: boolean | undefined;
   // Only passes `apply.check` on the stack: nothing is committed.
   checkOnly?: boolean | undefined;
+  // Called once nothing but the commits is left to do; it throws to have none made.
+  beforeCommit?: (() => void) | undefined;
 }
 
 // A commit whose check has yet to pass, and what it was asked to commit.
@@ -1200,6 +1202,7 @@ export class ApplyEngine {
         if (!(await this.passed(carnet, check, due))) return { command: check, stacks, ids };
       }
 
+      input.beforeCommit?.();
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
       const made = new Map<number, string>();

@@ -47,6 +47,10 @@ export interface JobDoneRequest {
   summary: string;
   commit?: boolean | undefined;
   stamp?: string | undefined;
+  // The commit rests on a permission of the job, which must still hold when it is made.
+  permitted?: boolean | undefined;
+  // Who asked, when an agent did.
+  caller?: number | undefined;
 }
 
 export interface PassOn {
