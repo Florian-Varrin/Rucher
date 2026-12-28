@@ -320,7 +320,7 @@ function toggleDrafts(): void {
   pickedId.value = undefined;
 }
 
-// A take back and a draft coming back both fill an empty field: one waits for no other.
+// A take back and a draft coming back both fill an empty field: neither starts during the other.
 let taking = false;
 let reopening = 0;
 async function reopens<T>(work: () => Promise<T>): Promise<T> {
@@ -564,6 +564,8 @@ const ASIDE = {
   },
 };
 
+const NOT_TAKEN = 'The message could not be taken back: it may already be read.';
+
 async function takeBack(row: QueuedMessage): Promise<void> {
   const shown = target.value;
   if (!shown || taking || reopening > 0 || !takeable(row) || offline()) return;
@@ -573,8 +575,11 @@ async function takeBack(row: QueuedMessage): Promise<void> {
   const content = contentOf(row);
   taking = true;
   const outcome = await props.chat.withdraw(shown, row.id).finally(() => (taking = false));
-  if (outcome === 'kept') return;
   const shows = () => !unmounted && target.value !== null && threadKey(target.value) === key;
+  if (outcome === 'kept') {
+    if (shows()) imageNotice.value = NOT_TAKEN;
+    return;
+  }
   if (outcome === 'taken' && shows() && empty.value) {
     editing.value = null;
     fill(content);

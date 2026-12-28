@@ -295,8 +295,8 @@ test('a message taken back over a text written meanwhile goes to the drafts', as
   expect(thread.queued).toHaveLength(1);
 });
 
-test('a message that already left the queue is not written in the field', async () => {
-  const { chat, field } = await busy();
+test('a message already read is not written in the field, and it says so', async () => {
+  const { chat, field, host } = await busy();
   const withdraw = vi.spyOn(chat, 'withdraw').mockResolvedValue('kept');
   const press = keys(field);
   await press('ArrowUp');
@@ -304,6 +304,7 @@ test('a message that already left the queue is not written in the field', async 
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(withdraw).toHaveBeenCalledTimes(1);
   expect(chat.field.text).toBe('');
+  expect(host.textContent).toContain('could not be taken back');
 });
 
 test('a withdraw left unanswered keeps the message in the drafts, images included', async () => {
