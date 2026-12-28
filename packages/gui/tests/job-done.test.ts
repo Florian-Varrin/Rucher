@@ -35,7 +35,7 @@ describe('declaring a job done', () => {
     jobDone.start(ref);
     state.drafts[key] = '  ';
 
-    expect(await jobDone.declare(ref, { busy: 'Declaring done…' })).toBe('done');
+    expect(await jobDone.declare(ref, { busy: 'Marking as done…' })).toBe('done');
 
     expect(sent).toEqual([ref]);
     expect(state.open).toBeNull();
@@ -53,7 +53,7 @@ describe('declaring a job done', () => {
     jobDone.start(ref);
     state.drafts[key] = 'Half';
 
-    expect(await jobDone.declare(ref, { busy: 'Declaring done…' })).toBe('refused');
+    expect(await jobDone.declare(ref, { busy: 'Marking as done…' })).toBe('refused');
 
     expect(state.missing[key]).toEqual({ points: missing, stamp: 'now' });
     expect(state.drafts[key]).toBe('Half');
@@ -71,11 +71,11 @@ describe('declaring a job done', () => {
     ]);
     jobDone.start(ref);
 
-    expect(await jobDone.declare(ref, { busy: 'Declaring done…' })).toBe('asked');
+    expect(await jobDone.declare(ref, { busy: 'Marking as done…' })).toBe('asked');
     expect(state.asks[key]).toEqual({ ...ask, stamp: 'now' });
     expect(state.open).toEqual(ref);
 
-    expect(await jobDone.declare(ref, { busy: 'Declaring done…', commit: false })).toBe('done');
+    expect(await jobDone.declare(ref, { busy: 'Marking as done…', commit: false })).toBe('done');
     expect(sent.at(-1)).toEqual({ ...ref, commit: false });
   });
 
@@ -146,23 +146,30 @@ function render(view: JobView, state = emptyJobDone()) {
   return renderToString(createSSRApp(JobDone, { desk, session: 's', job: view }));
 }
 
-const offer = { hint: 'h', busy: 'Declaring done…' };
+const offer = { hint: 'h', busy: 'Marking as done…' };
 
 describe('the Done control of a job', () => {
   test('is there only when the server offers it', async () => {
     expect(await render(job())).not.toContain('job-done');
-    expect(await render(job(offer))).toContain('Declare Cache done');
+    expect(await render(job(offer))).toContain('aria-label="Mark job as done: Cache"');
+  });
+
+  test('is quieter while steps remain', async () => {
+    const at = (state: string) =>
+      render({ ...job(offer), steps: [{ state }] } as unknown as JobView);
+    expect(await at('running')).toContain('early declare');
+    expect(await at('done')).not.toContain('early');
   });
 
   test('stays busy while the server says an end is under way', async () => {
     const html = await render(job({ ...offer, busy: 'Committing…', underWay: true }));
-    expect(html).toContain('Committing…');
+    expect(html).toContain('aria-label="Committing…: Cache"');
     expect(html).toContain('aria-disabled="true"');
   });
 
   test('says what is under way, disabled', async () => {
     const html = await render(job(offer), { ...emptyJobDone(), busy: { [key]: 'Committing…' } });
-    expect(html).toContain('Committing…');
+    expect(html).toContain('aria-label="Committing…: Cache"');
     expect(html).toContain('aria-disabled="true"');
   });
 
@@ -203,7 +210,7 @@ test('the desk keeps a list with the stamp the server refused under', async () =
       .map((one) => ({ session: session.id, job: one.id })),
   );
 
-  expect(await desk.jobDone.declare(found!, { busy: 'Declaring done…' })).toBe('refused');
+  expect(await desk.jobDone.declare(found!, { busy: 'Marking as done…' })).toBe('refused');
 
   expect(desk.state.jobDone.missing[jobKey(found!)]!.stamp).toBe('mock');
   desk.stop();

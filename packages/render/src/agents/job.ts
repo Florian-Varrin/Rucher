@@ -205,7 +205,7 @@ export function jobCommitUnsaid(
 
 export const JOB_DONE_UNSAID = 'Closed by the user';
 export const JOB_DONE_HINT = `Left empty, the summary reads "${JOB_DONE_UNSAID}".`;
-const JOB_DONE_BUSY = { commit: 'Committing…', leave: 'Declaring done…' };
+const JOB_DONE_BUSY = { commit: 'Committing…', leave: 'Marking as done…' };
 
 export const jobDoneOfferText = (commits: readonly string[], committing = commits.length > 0) => ({
   hint: JOB_DONE_HINT,

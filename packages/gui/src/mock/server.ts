@@ -1359,7 +1359,7 @@ export function serveMock(
 
 const MOCK_DONE = {
   hint: 'Left empty, the summary reads "Closed by the user".',
-  busy: 'Declaring done…',
+  busy: 'Marking as done…',
   stamp: 'mock',
 };
 
@@ -1367,7 +1367,7 @@ const MOCK_ASK = {
   text: 'Applied work of schema, api is not committed.',
   choices: [
     { commit: true, label: 'Commit it', busy: 'Committing…' },
-    { commit: false, label: 'Leave it applied', busy: 'Declaring done…' },
+    { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
   ],
 };
 

@@ -426,7 +426,7 @@ function move(event: KeyboardEvent): void {
           >
             {{ job.leader.state }}
           </p>
-          <ul>
+          <ul class="agents">
             <AgentRow
               v-for="agent in job.agents"
               :key="agent.id"
@@ -589,7 +589,8 @@ button.progress:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.job ul {
+/* Rows reach past the job's edges, so that their text sits on them. */
+.job .agents {
   display: flex;
   flex-direction: column;
   gap: 2px;

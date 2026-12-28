@@ -105,14 +105,14 @@ const outside = clickOutside(() => props.desk.jobDone.cancel());
     v-if="open && offer"
     ref="dialog"
     class="job-done"
-    :aria-label="`Declare ${job!.title} done`"
+    :aria-label="`Mark ${job!.title} as done`"
     data-testid="job-done-dialog"
     @keydown="keydown"
     @cancel.prevent
     @mousedown="outside.press"
     @mouseup="outside.release"
   >
-    <h2>Declare “{{ job!.title }}” done</h2>
+    <h2>Mark “{{ job!.title }}” as done</h2>
     <p v-if="offer.commits && !ask" data-testid="job-done-commits">{{ offer.commits }}</p>
     <label>
       Summary
@@ -148,7 +148,7 @@ const outside = clickOutside(() => props.desk.jobDone.cancel());
         :aria-disabled="busy !== undefined"
         @click="declare()"
       >
-        Declare done
+        Mark as done
       </button>
     </footer>
   </dialog>

@@ -844,7 +844,7 @@ test('a client is told what it offers, what is missing by agent, and what to ask
   const before = await offered();
   expect(before).toEqual({
     hint: 'Left empty, the summary reads "Closed by the user".',
-    busy: 'Declaring done…',
+    busy: 'Marking as done…',
     stamp: expect.any(String),
   });
   await expect(end()).rejects.toMatchObject({
@@ -868,7 +868,7 @@ test('a client is told what it offers, what is missing by agent, and what to ask
         text: 'Applied work of alpha is not committed.',
         choices: [
           { commit: true, label: 'Commit it', busy: 'Committing…' },
-          { commit: false, label: 'Leave it applied', busy: 'Declaring done…' },
+          { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
         ],
       },
     },
