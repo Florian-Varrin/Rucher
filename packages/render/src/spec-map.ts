@@ -6,8 +6,8 @@ export const SPEC_MAP_MAX_CHARS = 8000;
 const TEXT_MAX_CHARS = 300;
 
 export type SpecMapFolder = { path: string; indexFile: string } & (
-  | { index: SpecIndex; problem?: undefined }
-  | { index?: undefined; problem: string }
+  | { index: SpecIndex; stale?: string | undefined; problem?: undefined }
+  | { index?: undefined; stale?: undefined; problem: string }
 );
 
 interface Shown {
@@ -37,7 +37,7 @@ function entryLines(entry: SpecEntry, sections: boolean): string[] {
 }
 
 function folderLines({ folder, sections, entries }: Shown): string[] {
-  const { path, indexFile, index, problem } = folder;
+  const { path, indexFile, index, stale, problem } = folder;
   if (!index) {
     return ['', `${path}: cannot be read: ${specMapText(problem)}`];
   }
@@ -48,6 +48,7 @@ function folderLines({ folder, sections, entries }: Shown): string[] {
   return [
     '',
     `${path} (${indexFile}${revision})`,
+    ...(stale ? [`(${specMapText(stale)})`] : []),
     ...index.entries.slice(0, entries).flatMap((entry) => entryLines(entry, sections)),
     ...(index.entries.length ? [] : ['(no entry)']),
     ...(cut ? [`(left out to keep this map short: ${cut}; read ${indexFile} there)`] : []),

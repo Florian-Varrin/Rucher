@@ -7,6 +7,7 @@ import {
   SPEC_SKILL,
   type SpecCheck,
   type SpecFolderChanges,
+  type SpecIndexUpdate,
   specIndexRequestText,
 } from '@rucher/core';
 import { RucherError } from '@rucher/protocol';
@@ -34,7 +35,7 @@ function check(io: Io, folder: string, index: string | undefined): SpecCheck {
 function printRequest(
   io: Io,
   { folder, indexFile }: { folder: string; indexFile: string },
-  update?: { ids: readonly string[]; problems: readonly string[] },
+  update?: SpecIndexUpdate,
 ): void {
   io.stderr('An agent can do it, once: paste this into your session, then review the index.\n');
   io.stdout(specIndexRequestText({ folder, indexFile, defaultIndexFile: SPEC_INDEX_FILE, update }));
@@ -138,7 +139,8 @@ function printChanges(io: Io, folder: SpecFolderChanges): void {
     io.stdout(`${name}: ${colors.yellow(folder.problem)}\n`);
     return;
   }
-  const { since, revision, entries } = folder;
+  const { since, revision, entries, stale } = folder;
+  if (stale) io.stdout(`${name}: ${colors.yellow(stale)}\n`);
   const from = since.revision === null ? since.at : `revision ${since.revision}`;
   const to = revision !== null && revision !== since.revision ? ` → ${revision}` : '';
   if (!entries.length) {
@@ -256,7 +258,8 @@ export function specRegen(
     io.stdout('nothing to redo: name the entries to regenerate them anyway\n');
     return 0;
   }
-  printRequest(io, checked, { ids: chosen, problems });
+  const leftOut = !ids.length && checked.problems.some((problem) => problem.unlisted !== undefined);
+  printRequest(io, checked, { ids: chosen, problems, leftOut });
   return 0;
 }
 

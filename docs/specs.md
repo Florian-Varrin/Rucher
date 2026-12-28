@@ -8,6 +8,7 @@ Folders are attached, checked and compared with [`rucher spec`](#commands). Agen
 # specs/rucher-index.yaml
 version: 1
 revision: 45
+ignore: [assets, drafts/old.md, '**/*.png']
 entries:
   - path: overview.md
     id: overview
@@ -26,7 +27,10 @@ entries:
 | ---------- | -------- | ------------------------------------------------------------------------------------- |
 | `version`  | yes      | `1`, without quotes                                                                   |
 | `revision` | no       | the author's revision of the whole spec, kept as written (`45`, `2026-12-20`, `1.10`) |
+| `ignore`   | no       | files and folders left out of the index on purpose, relative to the spec folder       |
 | `entries`  | yes      | the list of files, in the order they are to be shown                                  |
+
+Every file of the folder that no entry lists is reported, whatever its type, except the index, dotfiles, `node_modules` and what `ignore` names. An item is a path, in which `*` stands within one name and `**` across folders: `*.png` is the PNG files at the root, `**/*.png` those at any depth, `images/**` all that `images` holds. A folder that is named, or whose whole content is, covers all it holds. There is no `!` and there are no braces. Quote a pattern that starts with `*`, which YAML would read as an alias. `ignore` changes nothing in what can be read.
 
 Each entry:
 
@@ -53,10 +57,12 @@ An index is taken whole or not at all, and each problem is reported with its lin
 - an unquoted section title, id or path followed by a `#` on its line (`'9.2' # note` is fine);
 - a number, `true`, `false`, `null` or nothing where text is expected (the revision may be a number);
 - an empty text, one that spans lines, or one that starts or ends with a space;
-- a path, an id, a section title of one entry, or a dependency listed twice;
+- a path, an id, a section title of one entry, a dependency or an ignored path listed twice;
 - a dependency no entry has, or a cycle.
 
 Whether the files and headings exist is not part of this check: [`rucher spec index`](#commands) also checks them.
+
+When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs window say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
 
 ## Spec folders
 
@@ -87,11 +93,15 @@ Instead of the files, a reader is given one line per entry (id, type, status, de
 
 A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out, then entries, from the first folders on; each folder says what it lost and which index to read. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
 
+The orchestrator of a job gets its map in its brief too. An agent that writes a plan is also told, when specs are attached, to read the entries its task needs first and to put the useful ones in each step's `refs`.
+
 A folder attached or detached later shows in the next map. After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
 
 ## `spec_read`
 
-The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id). The answer is headed by the revision, the status, the file and, for a section, its lines.
+The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id), `part`. The answer is headed by the revision, the status, the file and, for a section, its lines.
+
+A file or section over 20 kB comes in numbered parts: the first answer says how many there are, and `part` asks for the next ones. A part ends after a line, a tag or a space where it can, and the parts joined give the whole text back. The first part is what counts as the read: a later one says when the file changed since it, and the parts then have to be read again.
 
 ## In a brief
 
@@ -105,7 +115,7 @@ A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece 
 
 ## In the app
 
-The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the markdown files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read.
+The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read.
 
 `Regenerate these entries` sends the selected session the request `rucher spec regen` prints. It is never automatic, and Rucher writes nothing in a spec folder.
 
@@ -130,7 +140,7 @@ Each time it reads an index, Rucher keeps a hash of every entry and listed secti
 
 Without ids, `regen` takes the index's problems and, for an attached folder, the entries whose file changed since their description was written.
 
-`--index <name>` names an index other than `rucher-index.yaml`. `index` reports as errors a listed file that is missing and a title no heading starts with, and as warnings the markdown files the index leaves out. With a folder, it needs no workspace.
+`--index <name>` names an index other than `rucher-index.yaml`. `index` reports as errors a listed file that is missing and a title no heading starts with, and as warnings the files the index leaves out. With a folder, it needs no workspace.
 
 ## Writing an index
 

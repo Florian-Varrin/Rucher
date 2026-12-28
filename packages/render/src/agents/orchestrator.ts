@@ -31,6 +31,8 @@ export interface LeadBriefInput {
   reports: readonly string[];
   // Extra rules of the workspace.
   rules?: string | undefined;
+  // The map of the specs attached for it.
+  specs?: string | undefined;
 }
 
 export function leadBrief(input: LeadBriefInput): string {
@@ -54,6 +56,7 @@ export function leadBrief(input: LeadBriefInput): string {
     'Approved steps:',
     ...steps,
     ...(input.reports.length ? ['', `Plan: ${input.reports.join(', ')}`] : []),
+    ...(input.specs ? ['', input.specs] : []),
   ].join('\n');
 }
 

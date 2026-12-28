@@ -153,15 +153,19 @@ function unquotedDescriptions(document: Document): Problem[] {
 
 /** A text may hold ` #`, which YAML cuts off as a comment. */
 function cutTexts(document: Document, text: string): Problem[] {
-  const check = (map: unknown, keys: string[], path: Path) =>
+  const check = (map: unknown, keys: (string | number)[], path: Path) =>
     keys.flatMap((key): Problem[] => {
-      const node = isMap(map) ? map.get(key, true) : undefined;
+      const node = isMap(map) || isSeq(map) ? map.get(key, true) : undefined;
       if (!isScalar(node) || node.type !== 'PLAIN' || !node.range) return [];
       if (!/^[ \t]*#/.test(text.slice(node.range[1]).split('\n', 1)[0]!)) return [];
       const message = 'is followed by a #, which YAML reads as a comment: quote it';
       return [{ offset: node.range[0], path: [...path, key], message }];
     });
-  return entryNodes(document).flatMap((entry, index) => {
+  const ignore = isMap(document.contents) ? document.contents.get('ignore', true) : undefined;
+  const ignored = (isSeq(ignore) ? ignore.items : []).flatMap((_, at) =>
+    check(ignore, [at], ['ignore']),
+  );
+  const listed = entryNodes(document).flatMap((entry, index) => {
     const sections = isMap(entry) ? entry.get('sections', true) : undefined;
     return [
       ...check(entry, ['id', 'path'], ['entries', index]),
@@ -170,6 +174,7 @@ function cutTexts(document: Document, text: string): Problem[] {
       ),
     ];
   });
+  return [...ignored, ...listed];
 }
 
 function schemaProblems(
@@ -241,6 +246,12 @@ function resolveEntries(file: SpecIndexFile): {
       titles.add(title);
     });
     return { ...entry, id, depends: entry.depends ?? [], sections: entry.sections ?? [] };
+  });
+
+  file.ignore?.forEach((path, at) => {
+    if (file.ignore!.indexOf(path) !== at) {
+      problems.push({ path: ['ignore', at], message: `${path} is listed twice` });
+    }
   });
 
   const byId = new Map(entries.map((entry) => [entry.id, entry]));

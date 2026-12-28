@@ -159,7 +159,7 @@ const FREE = new Set(
   `task kind from then base_commit cold fork model harness effort level mission why done budget
   deliver repo preset mode text content base status note pass_up reason step commit link next words
   session section full echo answers all override ref folder index type limit path title focus pick
-  summary commit`.split(/\s+/),
+  summary commit part`.split(/\s+/),
 );
 // Acts on a report file: its own test below.
 const APART = new Set(['report_path']);

@@ -10,6 +10,7 @@ import {
   OUT_OF_TOKENS,
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
+import { specMap } from './spec-map.ts';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { passUpUndecided } from './gestures.ts';
@@ -271,6 +272,7 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     reports,
     words: job.handover?.words,
     rules: workspaceRules(carnet.workspace) || undefined,
+    specs: specMap(carnet, session, agent.name),
   });
 }
 

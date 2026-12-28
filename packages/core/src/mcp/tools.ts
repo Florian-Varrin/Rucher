@@ -54,6 +54,7 @@ import { heldForTokens } from '../token-limits.ts';
 import { leadState, leadBriefText, passUpItems } from '../orchestrator.ts';
 import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
+import { SPEC_PART_BYTES } from '../spec-parts.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
 import {
@@ -1035,17 +1036,23 @@ const specRead = defineTool({
     agent: agentName.optional().describe('Your agent name'),
     folder: z.string().optional().describe('When several hold the id'),
     index: z.string().optional(),
+    // The head of a long answer says how to ask for the next one.
+    part: z.number().optional(),
   }),
   run: (carnet, sessionId, args) => {
-    const piece = carnet.specs.piece(sessionId, args.ref, args);
-    const { entry, section, revision, lines, file, text } = piece;
+    const piece = carnet.specs.part(sessionId, args.ref, { ...args, max: SPEC_PART_BYTES });
+    const { entry, section, revision, lines, file, stale, text, part, parts } = piece;
+    const next = part < parts ? `, then call again with \`part: ${part + 1}\`` : '';
     const head = [
       args.ref,
       revision !== null && `revision ${revision}`,
       entry.status,
       section === null ? file : `${file} lines ${lines!.from}-${lines!.to}`,
+      parts > 1 && `part ${part} of ${parts}${next}`,
+      piece.changed && 'changed since part 1: read it again from part 1',
     ];
-    return { text: `${head.filter(Boolean).join(' · ')}\n\n${text}` };
+    const note = stale ? `\n(${stale})` : '';
+    return { text: `${head.filter(Boolean).join(' · ')}${note}\n\n${text}` };
   },
 });
 

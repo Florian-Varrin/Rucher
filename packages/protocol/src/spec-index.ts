@@ -40,10 +40,18 @@ export const SpecEntryFileSchema = z.strictObject({
   sections: z.array(SpecSectionSchema).optional(),
 });
 
+// A folder may be written with its closing `/`.
+const ignoredPath = z
+  .string()
+  .transform((path) => path.replace(/\/$/, ''))
+  .pipe(specPath);
+
 /** A spec index as its author writes it. */
 export const SpecIndexFileSchema = z.strictObject({
   version: z.literal(SPEC_INDEX_VERSION),
   revision: oneLine.optional(),
+  // Files and folders left out of the index on purpose.
+  ignore: z.array(ignoredPath).optional(),
   entries: z.array(SpecEntryFileSchema),
 });
 export type SpecIndexFile = z.infer<typeof SpecIndexFileSchema>;

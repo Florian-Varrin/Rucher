@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   createWorkspace,
@@ -174,6 +174,21 @@ test('a rename keeps what was read of a spec when the data directory is a symlin
 
   expect(carnet.specs.stale(SESSION)).toEqual([]);
   expect(carnet.specs.changes(SESSION, { revision: '1' })[0]!.entries).toEqual([]);
+});
+
+test('a rename replaces the spec index a dropped workspace left in the way', () => {
+  const { env, workspace, carnet } = shop();
+  const target = join(dirname(workspace.runDirectory), 'store');
+  const insert = carnet.db.prepare("INSERT INTO spec_indexes VALUES (?, 'i.yaml', ?)");
+  insert.run(join(workspace.runDirectory, 'specs'), 'moved');
+  insert.run(join(target, 'specs'), 'left');
+
+  renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+
+  const rows = openWorkspaceCarnet(loadWorkspace('store', env), { env })
+    .db.prepare('SELECT folder, content FROM spec_indexes')
+    .all();
+  expect(rows).toEqual([{ folder: join(target, 'specs'), content: 'moved' }]);
 });
 
 test('a dry run writes nothing and still runs while a session runs', () => {

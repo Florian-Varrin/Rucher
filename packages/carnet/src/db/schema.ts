@@ -1483,6 +1483,15 @@ CREATE TABLE token_holds (
   closed INTEGER NOT NULL DEFAULT 0
 );
 `,
+  // What readers are left on while an index is invalid.
+  `
+CREATE TABLE spec_indexes (
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (folder, index_file)
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

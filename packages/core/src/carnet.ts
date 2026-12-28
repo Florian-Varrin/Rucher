@@ -177,6 +177,7 @@ import {
   type OpenSpecs,
   showSpecEntry,
   specPanel,
+  readSpecPart,
   readSpecPiece,
   readSpecs,
   specChanges,
@@ -1682,6 +1683,11 @@ export class Carnet {
       ref: string,
       options: SpecPieceOptions & { agent?: string | undefined } = {},
     ) => readSpecPiece(this.specOwner(session, options.agent), ref, options),
+    part: (
+      session: string,
+      ref: string,
+      options: Parameters<typeof readSpecPart>[2] & { agent?: string | undefined },
+    ) => readSpecPart(this.specOwner(session, options.agent), ref, options),
     changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
       specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>

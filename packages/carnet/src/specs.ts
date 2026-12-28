@@ -145,6 +145,24 @@ export function removeSpecFolder(ctx: Ctx, id: number): void {
   ctx.db.prepare('DELETE FROM spec_folders WHERE id = ?').run(id);
 }
 
+/** Keeps the text of the last index of a folder that read as valid. */
+export function recordSpecIndex(ctx: Ctx, folder: string, indexFile: string, text: string): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO spec_indexes (folder, index_file, content) VALUES (?, ?, ?)
+       ON CONFLICT (folder, index_file) DO UPDATE SET content = excluded.content
+         WHERE content IS NOT excluded.content`,
+    )
+    .run(folder, indexFile, text);
+}
+
+export function findSpecIndex(ctx: Ctx, folder: string, indexFile: string): string | undefined {
+  const row = ctx.db
+    .prepare('SELECT content FROM spec_indexes WHERE folder = ? AND index_file = ?')
+    .get(folder, indexFile) as { content: string } | undefined;
+  return row?.content;
+}
+
 /** Keeps a new state of a folder only when it differs from the last one kept. */
 export function recordSpecSnapshot(
   ctx: Ctx,

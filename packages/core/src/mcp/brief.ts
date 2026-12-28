@@ -4,6 +4,7 @@ import {
   formatBytes,
   loopRule,
   notesRule,
+  PLAN_SPEC_RULE,
   reportLines,
   RESOURCES_RULE,
   writeRule,
@@ -98,6 +99,7 @@ export function renderBrief(brief: Brief, resources?: string): string {
   if (brief.briefWriting) lines.push('## Writing a brief', '', brief.briefWriting, '');
   if (brief.levels) lines.push('## Levels', '', brief.levels, '');
   if (brief.specs) lines.push('## Specs', '', brief.specs, '');
+  if (brief.specs && brief.briefWriting) lines.push(PLAN_SPEC_RULE, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
     lines.push(

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addJobSteps, listSpecReads, updateJobStep } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
@@ -259,13 +259,13 @@ test('a later current read of the entry or the section takes over an older one',
 });
 
 test('a brief says that a broken index, not a removal, keeps a piece from it', () => {
-  const { carnet, folder, write, launch } = setup();
+  const { carnet, folder, launch } = setup();
   launch('cart', 'cart#1');
-  write('rucher-index.yaml', 'version: 2\n');
+  unlinkSync(join(folder, 'rucher-index.yaml'));
   const text = renderBrief(carnet.brief(SESSION, 'cart'));
   const line = text.split('\n').find((one) => one.startsWith('- Spec cart#1'))!;
   expect(line).toContain(`${folder} cannot be read (`);
-  expect(line).toContain('version');
+  expect(line).toContain('No index');
 });
 
 test('an id two folders hold is refused to a ref, and a written brief points to spec_read', () => {
@@ -302,7 +302,7 @@ test('the context says why a piece given earlier cannot be read now, and not tha
   const part = () => carnet.loaded(SESSION, 'cart').parts.find((one) => one.specRef === 'cart#1');
   const title = 'Spec cart#1 · revision 3';
 
-  write('rucher-index.yaml', 'version: [');
+  unlinkSync(join(folder, 'rucher-index.yaml'));
   expect(part()).toMatchObject({ title, missing: true });
   expect(part()?.problem).toContain(`${folder} cannot be read`);
 
