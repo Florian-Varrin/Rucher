@@ -86,7 +86,7 @@ export type EnrichedSessionView = Omit<
 export type EnrichedStatusView = Omit<StatusView, 'sessions'> & { sessions: EnrichedSessionView[] };
 
 type CanInput = Pick<Session, 'mode' | 'attachedTo' | 'status'> &
-  Pick<SessionState, 'activity' | 'age'>;
+  Pick<SessionState, 'activity' | 'age'> & { pinned?: boolean | undefined };
 
 export function sessionHolder(session: Pick<Session, 'attachedTo'>): SessionHolder {
   if (session.attachedTo === null) return 'none';
@@ -133,6 +133,8 @@ export function sessionCan(
     done: session.activity === 'idle' && session.age === 'recent',
     ...(session.activity !== 'idle' &&
       live && { doneBlocked: doneBlockedText(session.activity, blockers) }),
+    pin: live && !session.pinned,
+    unpin: live && session.pinned === true,
     // Only an idle session is ever past.
     hide: session.age === 'past',
     message: served && live,
@@ -158,7 +160,11 @@ export function sessionExtras(
     title: sessionTitle(session),
     runTag: runTag(session),
     runLabel: runLongTag(session),
-    can: sessionCan({ ...session, ...state }, capabilities, blockers),
+    can: sessionCan(
+      { ...session, ...state, pinned: session.pinnedAt !== null },
+      capabilities,
+      blockers,
+    ),
     holder: sessionHolder(session),
   };
 }

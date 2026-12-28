@@ -274,6 +274,10 @@ function menuItem(session: TreeSession, action: SessionAction): MenuItem {
     }
     case 'hide':
       return { id: action, label: 'Hide', run: () => act(() => props.desk.hideSession(id)) };
+    case 'pin':
+      return { id: action, label: 'Pin', run: () => act(() => props.desk.pinSession(id)) };
+    case 'unpin':
+      return { id: action, label: 'Unpin', run: () => act(() => props.desk.unpinSession(id)) };
     case 'rename':
       return { id: action, label: 'Rename', run: () => startRename(session) };
     case 'detach':
@@ -583,7 +587,21 @@ function key(
                   @keydown.esc.stop.prevent="endRename(true)"
                   @blur="renameBlur"
                 />
-                <span v-else class="name" :title="session.title">{{ session.name }}</span>
+                <span
+                  v-if="session.pinned"
+                  class="pin"
+                  role="img"
+                  title="Pinned"
+                  aria-label="Pinned"
+                  data-testid="tree-pinned"
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5 2h6l-1 1v4l2 3H4l2-3V3zM8 10v4" />
+                  </svg>
+                </span>
+                <span v-if="renaming?.session !== session.id" class="name" :title="session.title">{{
+                  session.name
+                }}</span>
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
@@ -902,6 +920,19 @@ ul {
   flex: none;
   border-radius: 50%;
   background: var(--unread);
+}
+.pin {
+  display: flex;
+  flex: none;
+  color: var(--muted);
+}
+.pin svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
 }
 .holder,
 .tmp {

@@ -1452,6 +1452,11 @@ WHERE job_steps.preset_def IS NOT NULL AND job_steps.status = 'pending'
   AND job_steps.agent_id IS NULL
 GROUP BY jobs.id;
 `,
+  `
+ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
+-- Ageing counts from here once the pin is gone.
+ALTER TABLE sessions ADD COLUMN unpinned_at TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

@@ -1271,6 +1271,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'session.done': (params: { session: string }) => ({ session: runners.done(params.session) }),
     'session.hide': (params: { session: string }) => ({ session: runners.hide(params.session) }),
+    'session.pin': (params: { session: string }) => ({ session: runners.pin(params.session) }),
+    'session.unpin': (params: { session: string }) => ({ session: runners.unpin(params.session) }),
     'job.rename': (params: MethodParams<'job.rename'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseRename(carnet, session);

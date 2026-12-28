@@ -397,6 +397,8 @@ import {
   renameSession,
   doneSession,
   hideSession,
+  pinSession,
+  unpinSession,
   clearChosenAge,
   resetDeadSessions,
   agedSessions,
@@ -1065,6 +1067,8 @@ export class Carnet {
       this.write(() => doneSession(this.ctx, id, this.ageThresholds(), overlay)),
     hide: (id: string, overlay?: ActivityOverlay) =>
       this.write(() => hideSession(this.ctx, id, this.ageThresholds(), overlay)),
+    pin: (id: string) => this.write(() => pinSession(this.ctx, id)),
+    unpin: (id: string) => this.write(() => unpinSession(this.ctx, id)),
     // A resume gives the session its own age back.
     clearChosenAge: (id: string) => this.write(() => clearChosenAge(this.ctx, id)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),

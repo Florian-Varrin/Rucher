@@ -19,10 +19,24 @@ test('a server session no process holds can resume, and a message reopens it', (
     detach: false,
     archive: true,
     done: true,
+    pin: true,
+    unpin: false,
     hide: false,
     message: true,
     compact: false,
     rename: true,
+  });
+});
+
+test('a pinned session offers Unpin, an archived one neither', () => {
+  expect(sessionCan({ ...base, pinned: true }, { compact: false })).toMatchObject({
+    pin: false,
+    unpin: true,
+    done: true,
+  });
+  expect(sessionCan({ ...base, age: 'archived' }, { compact: false })).toMatchObject({
+    pin: false,
+    unpin: false,
   });
 });
 

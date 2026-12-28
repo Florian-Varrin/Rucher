@@ -208,6 +208,8 @@ export const completionConfig = {
         rename: { args: { session: sessions }, options: workspace },
         promote: { args: { session: sessions }, options: workspace },
         demote: { args: { session: sessions }, options: workspace },
+        pin: { args: { session: sessions }, options: workspace },
+        unpin: { args: { session: sessions }, options: workspace },
         archive: { args: { session: sessions }, options: workspace },
         clean: { options: workspace },
       },

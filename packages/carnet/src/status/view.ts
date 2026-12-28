@@ -134,6 +134,7 @@ export interface SessionView {
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
+  pinned: boolean;
   interface: string;
   // The server or terminal process that runs it.
   status: SessionStatus;
@@ -637,6 +638,7 @@ function buildSession(
       activity: state.activity,
       age: state.age,
       archivedAt: session.archivedAt,
+      pinned: session.pinnedAt !== null,
       interface: session.interface,
       status: session.status,
       mode: session.mode,

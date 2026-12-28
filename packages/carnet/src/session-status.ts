@@ -115,7 +115,7 @@ export function sessionAge(
   days: readonly string[] = activeDays(ctx),
 ): SessionAge {
   if (session.archivedAt !== null) return 'archived';
-  if (activity !== 'idle') return 'recent';
+  if (activity !== 'idle' || session.pinnedAt !== null) return 'recent';
   const reached = reachedAge(ctx, session, thresholds, days);
   const chosen = session.chosenAge;
   return chosen && AGES.indexOf(chosen) > AGES.indexOf(reached) ? chosen : reached;
@@ -127,7 +127,9 @@ function reachedAge(
   thresholds: AgeThresholds,
   days: readonly string[],
 ): SessionAge {
-  const since = new Date(idleSince(ctx, session));
+  const idle = idleSince(ctx, session);
+  const unpinned = session.unpinnedAt ?? '';
+  const since = new Date(unpinned > idle ? unpinned : idle);
   const count = days.filter((day) => day > localDay(since)).length;
   const limits = thresholdsOf(session.kind, thresholds);
   if (count >= limits.archived) return 'archived';

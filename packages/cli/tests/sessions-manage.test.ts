@@ -7,6 +7,9 @@ import { logOnce } from '../src/commands/log.ts';
 import {
   sessionsClean,
   sessionsDemote,
+  sessionsOnce,
+  sessionsPin,
+  sessionsUnpin,
   sessionsArchive,
   sessionsPromote,
   sessionsRename,
@@ -69,6 +72,45 @@ test('promote needs a name and an unpromoted session; demote keeps the name', ()
   sessionsDemote(carnet, 'shop-try', makeIo());
   expect(carnet.sessions.require('t1')).toMatchObject({ kind: 'temp', name: 'shop-try' });
   expect(codeOf(() => sessionsDemote(carnet, 'shop-try', makeIo()))).toBe('SESSION_KIND_INVALID');
+});
+
+test('a pinned session is listed first, even past the archive age, until unpinned', () => {
+  const { carnet, clock, session } = shop();
+  session('a1', 'active', 'shop-auth');
+  carnet.sessions.end('a1');
+  clock.time += DAY;
+  session('b1', 'active', 'shop-cart');
+  const io = makeIo();
+  sessionsPin(carnet, 'shop-auth', io);
+  sessionsOnce(carnet, io);
+  const [said, list = ''] = io.output;
+  expect(said).toContain('pinned shop-auth');
+  expect(list.split('\n')[0]).toContain('active, pinned');
+  expect(list.split('\n')[0]).toContain('shop-auth');
+  sessionsUnpin(carnet, 'shop-auth', io);
+  expect(carnet.sessions.require('a1').pinnedAt).toBeNull();
+});
+
+test('clean leaves a session pinned after the aged ones were read', () => {
+  const { carnet, clock, session } = shop();
+  session('a1', 'temp', 'shop-try');
+  carnet.sessions.end('a1');
+  for (let day = 0; day < 20; day++) {
+    clock.time += DAY;
+    session(`d${day}`, 'active', `day-${day}`);
+    carnet.turn.start(`d${day}`);
+    carnet.turn.end(`d${day}`);
+    carnet.sessions.end(`d${day}`);
+  }
+  const agedLive = carnet.sessions.agedLive;
+  carnet.sessions.agedLive = () => {
+    carnet.sessions.pin('a1');
+    return agedLive();
+  };
+  const io = makeIo();
+  sessionsClean(carnet, io);
+  expect(io.output.join('')).toContain('skipped shop-try: pinned');
+  expect(carnet.sessions.require('a1').archivedAt).toBeNull();
 });
 
 test('archive archives, and only --purge deletes the transcript', () => {

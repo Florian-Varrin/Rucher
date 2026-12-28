@@ -273,6 +273,12 @@ export function createHost(context: HostContext) {
     get canHide() {
       return context.session()?.can.hide === true && connected();
     },
+    get canPin() {
+      return context.session()?.can.pin === true && connected();
+    },
+    get canUnpin() {
+      return context.session()?.can.unpin === true && connected();
+    },
     get canCloseSession() {
       return context.session()?.can.close === true;
     },
@@ -483,6 +489,12 @@ export function createHost(context: HostContext) {
     },
     hide() {
       if (state.selected) desk.hideSession(state.selected.session).catch(fail);
+    },
+    pin() {
+      if (state.selected) desk.pinSession(state.selected.session).catch(fail);
+    },
+    unpin() {
+      if (state.selected) desk.unpinSession(state.selected.session).catch(fail);
     },
     async createSession(name) {
       const workspace = context.workspace();

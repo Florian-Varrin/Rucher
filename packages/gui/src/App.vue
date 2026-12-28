@@ -705,7 +705,8 @@ dialog::backdrop {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-width: 320px;
+  /* With both panels at their narrowest, a window 640px wide still fits. */
+  min-width: 280px;
 }
 .stage {
   flex: 1;

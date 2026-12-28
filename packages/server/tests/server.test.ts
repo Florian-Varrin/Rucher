@@ -1449,6 +1449,26 @@ test('/clear is refused for every target, unless it names a command of the user'
   expect(main.sent.map((input) => input.text)).toEqual(['/new cart', '/clearance']);
 });
 
+test('pin and unpin say which a session is and what can be done with it', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'cache', kind: 'active' });
+  await client.request('session.done', { session: 'cache' });
+
+  const pinned = await client.request('session.pin', { session: 'cache' });
+  expect(pinned.session).toMatchObject({
+    age: 'recent',
+    pinned: true,
+    can: { pin: false, unpin: true, done: true },
+  });
+  const unpinned = await client.request('session.unpin', { session: 'cache' });
+  expect(unpinned.session).toMatchObject({
+    age: 'recent',
+    pinned: false,
+    can: { pin: true, unpin: false },
+  });
+});
+
 test('done and hide age a session by hand, kept over a restart until a resume or a message', async () => {
   const { server, env, harness } = await boot();
   const client = await connect(server);

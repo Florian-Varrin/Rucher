@@ -107,6 +107,8 @@ export interface Desk {
   doneSession(session: string): Promise<void>;
   // Makes a past session dormant; the one shown gives way to its neighbour.
   hideSession(session: string): Promise<void>;
+  pinSession(session: string): Promise<void>;
+  unpinSession(session: string): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   // Lets a stopped job go on, its orchestrator with it.
@@ -523,7 +525,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   function beside(session: string): SessionSummary | undefined {
     const workspace = state.sessions.find((item) => item.id === session)?.workspace;
     const rows = (['recent', 'past'] as const).flatMap((age) =>
-      state.sessions.filter((item) => item.workspace === workspace && item.age === age),
+      state.sessions
+        .filter((item) => item.workspace === workspace && item.age === age)
+        .toSorted((a, b) => Number(b.pinned === true) - Number(a.pinned === true)),
     );
     const at = rows.findIndex((item) => item.id === session);
     return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
@@ -661,6 +665,16 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     async doneSession(session) {
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('session.done', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async pinSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.pin', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async unpinSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.unpin', { session });
       await Promise.all([refresh(), refreshSessions()]);
     },
     async hideSession(session) {

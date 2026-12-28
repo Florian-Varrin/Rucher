@@ -126,6 +126,8 @@ function withCan(session: Session): Session {
         doneBlocked: `the session is ${session.activity === 'running' ? 'working' : 'waiting on you'}`,
       }),
     hide: session.activity === 'idle' && session.age === 'past',
+    pin: live && !session.pinned,
+    unpin: live && session.pinned === true,
     message: served && live,
     compact: false,
     rename: live && (served || !held),
@@ -953,6 +955,7 @@ export function serveMock(
         if (session.activity !== 'idle') throw new Error(`Session ${session.name} is not idle`);
         session.age = 'archived';
         session.archivedAt = new Date().toISOString();
+        session.pinned = false;
         session.attachedTo = null;
         withCan(session);
         queueMicrotask(() => changed(session.id));
@@ -967,6 +970,17 @@ export function serveMock(
           throw new Error(`Session ${session.name} is not ${done ? 'recent' : 'past'} and idle`);
         }
         session.age = done ? 'past' : 'dormant';
+        session.pinned = false;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.pin':
+      case 'session.unpin': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.pinned = method === 'session.pin';
+        session.age = 'recent';
         withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };

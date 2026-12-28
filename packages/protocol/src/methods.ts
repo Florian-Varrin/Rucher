@@ -243,6 +243,8 @@ export const METHODS = {
   'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
   'session.done': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.hide': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.pin': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.unpin': finalMethod(SessionRefParamsSchema, sessionResult),
   'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
   'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
   'job.done': finalMethod(JobDoneParamsSchema, JobDoneResultSchema),

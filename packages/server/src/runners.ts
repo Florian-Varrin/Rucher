@@ -217,6 +217,7 @@ export function sessionSummary(
     activity: state.activity,
     age: state.age,
     archivedAt: session.archivedAt,
+    pinned: session.pinnedAt !== null,
     interface: session.interface as InterfaceId,
     mode: session.mode,
     harness:
@@ -2423,6 +2424,20 @@ export class Runners {
     const hidden = carnet.sessions.hide(session.id, this.overlayOf(session.id));
     this.options.changed();
     return this.summarize(carnet, hidden);
+  }
+
+  pin(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const pinned = carnet.sessions.pin(session.id);
+    this.options.changed();
+    return this.summarize(carnet, pinned);
+  }
+
+  unpin(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const unpinned = carnet.sessions.unpin(session.id);
+    this.options.changed();
+    return this.summarize(carnet, unpinned);
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */

@@ -121,7 +121,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     const keepName = into.name === null && from.name !== null;
     ctx.db
       .prepare(
-        "UPDATE sessions SET status = 'idle', archived_at = ?, kind = 'temp', name = NULL, turn = NULL, turn_started_at = NULL, last_active_at = ? WHERE id = ?",
+        "UPDATE sessions SET status = 'idle', archived_at = ?, kind = 'temp', name = NULL, turn = NULL, turn_started_at = NULL, pinned_at = NULL, last_active_at = ? WHERE id = ?",
       )
       .run(at, at, fromId);
     ctx.db
@@ -129,10 +129,19 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
         `UPDATE sessions
          SET name = COALESCE(?, name), purpose = COALESCE(purpose, ?), last_active_at = ?,
              chosen_age = NULL, chosen_age_at = NULL,
+             pinned_at = CASE WHEN archived_at IS NULL THEN COALESCE(pinned_at, ?) END,
              kind = CASE WHEN ? THEN ? ELSE kind END
          WHERE id = ?`,
       )
-      .run(keepName ? from.name : null, from.purpose, at, keepName ? 1 : 0, from.kind, intoId);
+      .run(
+        keepName ? from.name : null,
+        from.purpose,
+        at,
+        from.pinnedAt,
+        keepName ? 1 : 0,
+        from.kind,
+        intoId,
+      );
     return {
       session: requireSession(ctx, intoId),
       movedAgents: plan.moved,

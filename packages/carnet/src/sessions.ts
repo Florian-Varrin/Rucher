@@ -50,6 +50,8 @@ export interface Session {
   archivedAt: string | null;
   chosenAge: ChosenAge | null;
   chosenAgeAt: string | null;
+  pinnedAt: string | null;
+  unpinnedAt: string | null;
   // The main agent's harness, model and effort; harnessRef is its id there when it differs from id.
   harness: string | null;
   model: string | null;
@@ -83,6 +85,8 @@ interface SessionRow {
   archived_at: string | null;
   chosen_age: ChosenAge | null;
   chosen_age_at: string | null;
+  pinned_at: string | null;
+  unpinned_at: string | null;
   harness: string | null;
   model: string | null;
   effort: string | null;
@@ -137,7 +141,8 @@ export interface ListSessionsOptions {
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
   hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, archived_at, harness, model,
-  effort, harness_ref, profile, profile_def, chosen_age, chosen_age_at`;
+  effort, harness_ref, profile, profile_def, chosen_age, chosen_age_at,
+  pinned_at, unpinned_at`;
 
 // The claude-code interface is its own harness; the others set their harness themselves.
 function interfaceHarness(id: string): string | null {
@@ -168,6 +173,8 @@ function toSession(row: SessionRow): Session {
     archivedAt: row.archived_at,
     chosenAge: row.chosen_age,
     chosenAgeAt: row.chosen_age_at,
+    pinnedAt: row.pinned_at,
+    unpinnedAt: row.unpinned_at,
     harness: row.harness,
     model: row.model,
     effort: row.effort,
@@ -438,9 +445,45 @@ function chooseAge(
       `Session ${label} is ${state.age}: only a ${from} session can be ${done}`,
     );
   }
+  const at = nowIso(ctx);
   ctx.db
     .prepare('UPDATE sessions SET chosen_age = ?, chosen_age_at = ? WHERE id = ?')
-    .run(age, nowIso(ctx), id);
+    .run(age, at, id);
+  dropPin(ctx, id, at);
+  return requireSession(ctx, id);
+}
+
+function dropPin(ctx: Ctx, id: string, at: string): void {
+  ctx.db
+    .prepare(
+      `UPDATE sessions SET pinned_at = NULL, unpinned_at = ?
+       WHERE id = ? AND pinned_at IS NOT NULL`,
+    )
+    .run(at, id);
+}
+
+// Pinning is no work of the session: no activity and no event.
+export function pinSession(ctx: Ctx, id: string): Session {
+  const session = requireSession(ctx, id);
+  if (session.archivedAt !== null) {
+    throw new RucherError(
+      'SESSION_ARCHIVED',
+      `Session ${session.name ?? shortId(session.id)} is archived`,
+    );
+  }
+  ctx.db
+    .prepare(
+      `UPDATE sessions
+       SET pinned_at = COALESCE(pinned_at, ?), chosen_age = NULL, chosen_age_at = NULL
+       WHERE id = ?`,
+    )
+    .run(nowIso(ctx), id);
+  return requireSession(ctx, id);
+}
+
+export function unpinSession(ctx: Ctx, id: string): Session {
+  requireSession(ctx, id);
+  dropPin(ctx, id, nowIso(ctx));
   return requireSession(ctx, id);
 }
 
@@ -478,7 +521,9 @@ export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)
   skipStepsWhere(ctx.db, 'session = ?', [id], at);
   dismissOpenLaunchProposals(ctx, id);
   ctx.db
-    .prepare('UPDATE sessions SET archived_at = ?, last_active_at = ? WHERE id = ?')
+    .prepare(
+      'UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL WHERE id = ?',
+    )
     .run(at, at, id);
   return requireSession(ctx, id);
 }

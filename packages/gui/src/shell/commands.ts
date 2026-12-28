@@ -216,6 +216,8 @@ export interface CommandHost {
   readonly canArchive: boolean;
   readonly canDone: boolean;
   readonly canHide: boolean;
+  readonly canPin: boolean;
+  readonly canUnpin: boolean;
   readonly canCreateSession: boolean;
   // The sessions panel is on screen, or can be shown.
   readonly canSearch: boolean;
@@ -276,6 +278,8 @@ export interface CommandHost {
   archive(): void;
   done(): void;
   hide(): void;
+  pin(): void;
+  unpin(): void;
   // Without a name, opens the field to write it.
   createSession(name: string): Ran;
   createTempSession(name: string): Ran;
@@ -530,6 +534,22 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     explain: 'take the past session out of the list',
     when: (host) => host.canHide,
     run: (host) => host.hide(),
+  },
+  {
+    id: 'session-pin',
+    namespace: 'session',
+    name: 'pin',
+    explain: 'keep the session with the current ones',
+    when: (host) => host.canPin,
+    run: (host) => host.pin(),
+  },
+  {
+    id: 'session-unpin',
+    namespace: 'session',
+    name: 'unpin',
+    explain: 'let the session age again',
+    when: (host) => host.canUnpin,
+    run: (host) => host.unpin(),
   },
   {
     id: 'session-archive',

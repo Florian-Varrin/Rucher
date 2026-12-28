@@ -75,6 +75,7 @@ function row(
     age,
     archivedAt: null,
     temp: false,
+    pinned: false,
     lastActiveAt: null,
     waiting: 0,
     pending: [],
@@ -101,7 +102,13 @@ test('sessions split by age, filtered by name substring, dormant ones counted ap
   expect(some.dormant.map((item) => item.name)).toEqual(['old']);
 });
 
-test('a pinned dormant session joins the main list instead of the dormant count', () => {
+test('pinned sessions come first, the others keep their order', () => {
+  const rows = [row('a', 'recent'), row('b', 'recent'), row('c', 'recent')];
+  rows[2]!.pinned = true;
+  expect(groupSessions(rows, '').recent.map((item) => item.name)).toEqual(['c', 'a', 'b']);
+});
+
+test('a selected dormant session joins the main list instead of the dormant count', () => {
   const grouped = groupSessions([row('a', 'recent'), row('old', 'dormant')], '', 'old');
   expect(grouped.recent.map((item) => item.name)).toEqual(['a', 'old']);
   expect(grouped.dormant).toEqual([]);

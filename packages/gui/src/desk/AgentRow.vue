@@ -227,11 +227,6 @@ const tag = computed(() => {
     transform: rotate(1turn);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .spins::after {
-    animation: none;
-  }
-}
 .kind {
   flex: none;
   font-family: var(--mono);

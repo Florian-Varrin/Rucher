@@ -220,6 +220,9 @@ export const SessionCanSchema = z.object({
   doneBlocked: z.string().optional(),
   // A past session becomes dormant. Absent on an older server.
   hide: z.boolean().optional(),
+  // A pinned session never ages. Both absent on an older server.
+  pin: z.boolean().optional(),
+  unpin: z.boolean().optional(),
   // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
@@ -235,6 +238,8 @@ export const SessionViewSchema = z.object({
   activity: SessionActivitySchema,
   age: SessionAgeSchema,
   archivedAt: z.string().nullable(),
+  // Absent on an older server.
+  pinned: z.boolean().optional(),
   interface: z.string(),
   // Whether its process runs.
   status: z.enum(['running', 'idle']),
@@ -289,6 +294,8 @@ export const SessionSummarySchema = z.object({
   activity: SessionActivitySchema,
   age: SessionAgeSchema,
   archivedAt: z.string().nullable(),
+  // Absent on an older server.
+  pinned: z.boolean().optional(),
   interface: InterfaceSchema,
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),
