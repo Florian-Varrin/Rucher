@@ -39,6 +39,14 @@ import {
   clearAgentWaitingForRoom,
   markAgentWaitingForRoom,
   keepRoomEntry,
+  addTokenLimitSession,
+  chooseTokenLimit,
+  dropTokenLimit,
+  liftTokenLimit,
+  listTokenLimits,
+  putTokenLimit,
+  type TokenLimit,
+  type TokenLimitInput,
   listRoomEntries,
   keepAgentMessage,
   dropAgentMessage,
@@ -728,6 +736,18 @@ export class Carnet {
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
+
+  readonly tokenLimits = {
+    list: () => listTokenLimits(this.ctx),
+    put: (input: TokenLimitInput, kept?: Pick<TokenLimit, 'since' | 'choice' | 'sessions'>) =>
+      this.write(() => putTokenLimit(this.ctx, input, kept)),
+    addSession: (id: number, session: string) =>
+      this.write(() => addTokenLimitSession(this.ctx, id, session)),
+    choose: (id: number, choice: string) =>
+      this.write(() => chooseTokenLimit(this.ctx, id, choice)),
+    lift: (id: number) => this.write(() => liftTokenLimit(this.ctx, id)),
+    drop: (id: number) => this.write(() => dropTokenLimit(this.ctx, id)),
+  };
 
   readonly passedUp = {
     mark: (session: string, item: string, mark: Parameters<typeof passUp>[3]) =>

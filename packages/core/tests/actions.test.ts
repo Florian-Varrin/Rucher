@@ -361,6 +361,7 @@ const LOW_LEVEL = new Set([
   'subagents.ts',
   'left-runs.ts',
   'table.ts',
+  'token-limits.ts',
   'turn.ts',
   'workspace-rows.ts',
 ]);

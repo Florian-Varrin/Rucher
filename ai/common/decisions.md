@@ -357,3 +357,11 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 - A row's time is drawn in the gap above it, out of the flow: showing times never moves a row or covers text, at any width. A side column was ruled out: a narrow window has no room for one.
 - Times come from what the client already has (the transcript's time, a line's own, else when the live event arrived), except `sentAt`, optional, which `chat.history` fills from the session's queue: a message says when it was sent, not read. The times only shown (`time` in `gui/src/chat/thread.ts`) stay apart from `at`, which orders lines and places the unread separator.
+
+## Token limits
+
+- **The server handles a limit, by rule**: an adapter only reports `out-of-tokens` (a time and model words, both optional); no model is asked, since the orchestrator may be out too. Stored per harness and models, not per session: the account is shared.
+- **A paused agent stays out of the room queue**: a paused entry there goes first and blocks every new start (`core/src/room.ts`). It keeps its place in `AgentRunners`, persisted like a room entry.
+- **A limit is lifted by proof or time**: its time, or a turn that read a message after it and ended well, stops holding new starts back. Neither restarts a paused agent: nothing moves without the user. The row and its question stay until answered or until no agent is held for it.
+- **Whatever a limit touches can be taken on**: an agent held for it is resumed by name whatever its status (handed in, in a thread); its end is published if its closing turn was the refused one.
+- **An orchestrator is only cut**: a wake it had not dealt with is still in Carnet, so it is told again; only its automatic starts wait, never a message of the user.

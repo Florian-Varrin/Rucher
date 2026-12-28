@@ -188,6 +188,9 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
+  // The account is out of tokens and the turn under way failed for it, sent before its end.
+  // `until`: when they are back, if known. `models`: a word of the ids it covers; absent for all.
+  | { type: 'out-of-tokens'; until?: string; models?: string[] }
   // A compaction starts or ends, in a turn or between two; `error` when it failed.
   | { type: 'compacting'; active: boolean; error?: string }
   // The conversation was compacted; `id` is its entry's in the harness's transcript.

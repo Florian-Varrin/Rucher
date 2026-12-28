@@ -209,6 +209,8 @@ export const configSchema = z.strictObject({
     })
     .optional(),
   machine: machineSchema.optional(),
+  // A token limit that ends within this long is near.
+  tokens: z.strictObject({ nearHours: z.number().positive().optional() }).optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),

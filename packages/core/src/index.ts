@@ -447,6 +447,7 @@ export * from './attach.ts';
 export * from './detach.ts';
 export * from './resume-all.ts';
 export * from './room.ts';
+export * from './token-limits.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';

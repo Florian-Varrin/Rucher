@@ -120,6 +120,7 @@ import { conversationKey, type NumberedConversation, ImageNumbering } from './im
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import { timingOf } from './send-moment.ts';
+import { TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -170,6 +171,10 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   hooked: MainContextDelivery[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
+  // When it last read a message.
+  readAt?: string;
+  // Its turn failed for a token limit.
+  limited?: boolean;
   context?: ContextGaugeView;
 }
 
@@ -291,6 +296,7 @@ export class Runners {
   private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
   private readonly wakes: SessionWakes;
   private readonly leaders: Leaders;
+  private readonly limits: TokenLimits;
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -325,8 +331,19 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
+    this.limits = new TokenLimits({
+      store: options.store,
+      harness: options.harness.id,
+      notify: (session, title, body) =>
+        options.emit('attention', { session, reason: 'waiting', title, body }),
+      changed: options.changed,
+      log: options.log,
+    });
     this.agents = new AgentRunners({
       ...options,
+      limits: this.limits,
+      limitHit: (limit) => this.agents.pauseForLimit(limit),
+      leadCut: (id) => this.leaders.cut(id),
       ended: (agent, line, held) => this.agentEnded(agent, line, held),
       stopped: (session, agent) => {
         this.wakes.stopped(session, agent);
@@ -360,6 +377,7 @@ export class Runners {
       agents: this.agents,
       wakes: this.wakes,
       isOpen: (session) => this.isOpen(session),
+      blocked: (model) => !!this.limits.blocking(model),
       changed: options.changed,
       log: options.log,
     });
@@ -422,6 +440,7 @@ export class Runners {
         this.leaving(session) ||
         live.activity !== 'idle' ||
         live.queue.held ||
+        !!this.limits.blocking(carnet.sessions.require(session).model) ||
         live.sending !== undefined ||
         live.compacting === true ||
         live.goesOn ||
@@ -1122,6 +1141,10 @@ export class Runners {
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
+          case 'out-of-tokens':
+            live.limited = true;
+            this.agents.pauseForLimit(this.limits.report(session, event));
+            break;
           case 'compacting':
           case 'compacted':
             this.outdate(live);
@@ -1173,12 +1196,16 @@ export class Runners {
             live.conversed = true;
             endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
+            if (event.reason === 'done') {
+              this.limits.answered(carnet.sessions.require(session).model, live.readAt);
+            }
             this.outbox.turnEnded({ session });
             // As the outbox does: a turn that ends well has read what opened it.
             if (event.reason === 'done') this.readOpeners(carnet, live);
             if (!live.closing) await this.afterTurn(carnet, live, event.reason);
             break;
           case 'delivered':
+            live.readAt = this.limits.now();
             live.goesOn = false;
             this.received(live, event.id);
             if (live.sending === event.id) delete live.sending;
@@ -1252,11 +1279,14 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
-    this.closeTurn(carnet, live, reason === 'failed');
+    // Out of tokens is no failure of the session: it keeps its queue until the user writes.
+    const failed = reason === 'failed' && !live.limited;
+    this.closeTurn(carnet, live, failed);
     if (reason === 'failed') {
+      live.limited = false;
       this.hold(live);
       await this.unforce(carnet, live);
-      this.goOn(carnet, live, true);
+      this.goOn(carnet, live, failed);
       return;
     }
     // The harness still holds it and opens the next turn with it: sending it again would double it.

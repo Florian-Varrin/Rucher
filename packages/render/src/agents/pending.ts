@@ -181,3 +181,27 @@ export const heldVerifyTitle = (agent: string) => `Verify of ${agent} is held`;
 export const STOPPED_JOB_TITLE = 'Job stopped';
 export const stoppedJobText = (left: number) =>
   `${left} step${left === 1 ? '' : 's'} not started, and none starts until the job goes on`;
+
+export const LIMIT_LABELS = { nothing: 'Do nothing' };
+
+export function limitTitle(harness: string, models: readonly string[]): string {
+  const on = models.length > 0 ? ` for ${models.join(', ')}` : '';
+  return `${harness} is out of tokens${on}`;
+}
+
+const LIMIT_WHEN = {
+  near: (cause: string) => `Back soon: ${cause}.`,
+  far: (cause: string) => `Back later: ${cause}.`,
+  unknown: () => 'It does not say when they are back.',
+  back: () => 'The tokens are back.',
+};
+
+export function limitText(
+  when: keyof typeof LIMIT_WHEN,
+  cause: string,
+  paused: readonly string[],
+): string {
+  const who = paused.length > 0 ? ` Paused: ${paused.join(', ')}.` : '';
+  const held = when === 'back' ? '' : ' Nothing new starts on it until the tokens are back.';
+  return `${LIMIT_WHEN[when](cause)}${who}${held}`;
+}

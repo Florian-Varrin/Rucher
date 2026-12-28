@@ -8,6 +8,19 @@ export type PassedLimit =
 export const WAITING_NOTE = 'waiting for room';
 export const PAUSED_NOTE = 'paused';
 
+export const OUT_OF_TOKENS = 'out of tokens';
+
+/** Why an agent stopped by a token limit is paused. */
+export function tokensCause(until: string | null, now: Date): string {
+  return until ? `${OUT_OF_TOKENS}, back ${backAt(new Date(until), now)}` : OUT_OF_TOKENS;
+}
+
+function backAt(date: Date, now: Date): string {
+  const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === now.toDateString()) return `at ${time}`;
+  return `on ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${time}`;
+}
+
 const degrees = (value: number) => `${Math.round(value)} °C`;
 
 /** Why an agent was paused, with what was measured then. */
@@ -94,6 +107,9 @@ export function sensorLinesText({
 }
 
 export function forceResumeQuestion(name: string, cause: string): string {
+  if (cause.startsWith(OUT_OF_TOKENS)) {
+    return `Resume ${name} now? It was paused: ${cause}. It is paused again if the tokens are still out.`;
+  }
   return `Start ${name} now? It was paused to protect this computer: ${cause}. Starting it by hand can overload this computer.`;
 }
 

@@ -1434,3 +1434,54 @@ test('a commit waits for nobody while its job has steps to finish, then counts f
   settled(past);
   expect(await commit()).toBe('human');
 }, 45_000);
+
+test('cut twice by a token limit it has not failed, and it starts nothing until then', async () => {
+  const s = await boot();
+  await s.led();
+  const name = s.lead().name;
+  for (let cut = 0; cut < 2; cut++) {
+    const before = s.runnersOf(name).length;
+    await s.say('open', name);
+    await expect.poll(() => s.runnersOf(name).length, soon).toBeGreaterThan(before);
+    const runner = s.runnersOf(name).at(-1)!;
+    await expect.poll(() => runner.sent.length, soon).toBeGreaterThan(0);
+    runner.outOfTokens({ until: new Date(Date.now() + 1500).toISOString() });
+    await expect.poll(() => runner.closed, soon).toBe(true);
+    await quiet();
+    expect(s.runnersOf(name)).toHaveLength(before + 1);
+    expect(s.lead().stop_cause).toBeNull();
+    await quiet();
+  }
+});
+
+test.each([
+  ['', false],
+  [', a restart between', true],
+])('a message it had not read when cut is sent once it may start%s', async (_, restarts) => {
+  const s = await boot();
+  await s.led();
+  const name = s.lead().name;
+  const before = s.runnersOf(name).length;
+  await s.say('open', name);
+  await expect.poll(() => s.runnersOf(name)[before]?.sent.length ?? 0, soon).toBeGreaterThan(0);
+  const runner = s.runnersOf(name)[before]!;
+  runner.holding = true;
+  await s.say('keep the ttl short', name);
+  await expect.poll(() => runner.unread.length, soon).toBe(1);
+  // A model the limit does not name: a refused turn is enough.
+  runner.outOfTokens({ until: new Date(Date.now() + 3000).toISOString(), models: ['none'] });
+  await expect.poll(() => runner.closed, soon).toBe(true);
+  const got = () => s.sent(name).filter((text) => text.includes('keep the ttl short')).length;
+  expect(got()).toBe(1);
+  if (restarts) await s.restart();
+  await quiet();
+  const sentAgain = () =>
+    s
+      .runnersOf(name)
+      .filter((one) => one !== runner)
+      .flatMap((one) => one.sent)
+      .filter((input) => input.text.includes('keep the ttl short')).length;
+  await expect.poll(sentAgain, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(sentAgain()).toBe(1);
+});

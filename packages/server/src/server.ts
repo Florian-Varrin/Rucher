@@ -202,6 +202,8 @@ export interface ServerOptions {
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
+  // The time Carnet dates and compares with.
+  clock?: () => Date;
 }
 
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
@@ -2194,7 +2196,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   try {
-    store = openCarnetStore({ env });
+    store = openCarnetStore({ env, ...(options.clock ? { now: options.clock } : {}) });
     catchUpJobs();
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);

@@ -7,6 +7,7 @@ export * from './context.ts';
 export * from './db/changes-schema.ts';
 export * from './db/open.ts';
 export * from './db/schema.ts';
+export * from './token-limits.ts';
 export * from './db/search-schema.ts';
 export * from './db/transaction.ts';
 export * from './db/v20-kind-defs.ts';

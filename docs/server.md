@@ -126,6 +126,15 @@ The question is a message to the orchestrator, with the state and the choices, a
 
 Several jobs share the computer: the plain rule says whose turn it is, and that job's orchestrator chooses among its own agents only. A pick never moves an agent of another job. The emergency brake asks nobody: it freezes at once and drops a question about pauses.
 
+## Out of tokens
+
+When the account's usage limit refuses a turn, the server pauses what it stopped, by rule and without a model: the orchestrator may be out of tokens too. A warning pauses nothing, nor does a request that paid extra usage serves. A limit on one model (a weekly Opus limit, say) touches only the agents on that model. An agent whose model is not known is only paused when its own turn is refused.
+
+- **Paused**: the agents at work, or waiting for [room](#room), are `paused: out of tokens, back at 16:50`, and keep their messages. They stay out of the room queue, so agents on other models go on. One that waits for you is left as it is. One refused after its `agent_done` ends as it would have. An orchestrator is only cut: it has not failed, and is woken again with what it had to read, your messages included, once the tokens are back. The session's own turn is not a failure either, and its queued messages stay.
+- **No new start**: until the time the harness gave, or until a turn that read a message ends well, no agent or orchestrator starts on what is limited. A launch waits, paused.
+- **One question** for all sessions, shown in each one the limit stopped something in, with one notification. It says whether the tokens are back soon (within [`tokens.nearHours`](config.md#detailed-keys), 5 by default), later, or at a time the harness does not give. **Do nothing** closes it. Once a turn shows the tokens are back, it says so, and stays while an agent is still paused.
+- **Going on**: with no answer, or after Do nothing, nothing moves, even past the expected time and across a server restart. Resume an agent with `agent.resume` (its **Start now…** button included), whatever its status: a message you send to a paused agent, a thread's included, waits for that, one that has handed in too. It then waits only for room, and is paused again if the tokens are still out.
+
 ## Pause and emergency brake
 
 The server keeps its agents from taking the computer to the point where it shuts down, by rule: the brake never asks a model, and near a limit an [orchestrator](#the-orchestrator-chooses) only orders its own agents. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.

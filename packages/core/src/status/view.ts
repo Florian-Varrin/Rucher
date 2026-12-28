@@ -20,6 +20,7 @@ import {
   agentDoing,
   forceResumeQuestion,
   forceStartQuestion,
+  OUT_OF_TOKENS,
   compactionsText,
   contextHint,
   doneBlockedText,
@@ -235,13 +236,18 @@ function withForceStart(
   agent: EnrichedAgentView,
   waitReason: ((agent: number) => string | undefined) | undefined,
 ): EnrichedAgentView {
-  if (!waitReason || agent.status !== 'running') return agent;
+  if (!waitReason || agent.status === 'closed') return agent;
+  const reason = waitReason(agent.id);
+  // Held for a token limit, it may have handed in.
+  if (reason?.startsWith(OUT_OF_TOKENS)) {
+    return { ...agent, forceStart: { question: forceResumeQuestion(agent.name, reason) } };
+  }
+  if (agent.status !== 'running') return agent;
   if (agent.state === 'paused') {
     const question = forceResumeQuestion(agent.name, agent.stopped!.cause);
     return { ...agent, forceStart: { question } };
   }
   if (!agent.waitingForRoom || agent.stopped) return agent;
-  const reason = waitReason(agent.id);
   if (reason === undefined) return agent;
   const question = forceStartQuestion(agent.name, agent.level!, reason);
   return { ...agent, forceStart: { question } };

@@ -1459,6 +1459,20 @@ ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
 ALTER TABLE sessions ADD COLUMN unpinned_at TEXT;
 `,
   V63_PERMISSIONS,
+  // A harness out of tokens: models is empty for the whole account, sessions a JSON array.
+  `
+CREATE TABLE token_limits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  harness TEXT NOT NULL,
+  models TEXT NOT NULL,
+  since TEXT NOT NULL,
+  until TEXT,
+  choice TEXT,
+  lifted INTEGER NOT NULL DEFAULT 0,
+  sessions TEXT NOT NULL DEFAULT '[]',
+  UNIQUE (harness, models)
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

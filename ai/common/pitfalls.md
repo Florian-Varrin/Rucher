@@ -44,6 +44,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Claude Code behaviour
 
+- **A usage limit is read from two messages** (types of SDK 0.3.345, never seen live): `rate_limit_event` carries the `rejected` status, and the failed turn says it was for that (`error: 'rate_limit'`, `api_error_status` 429 or `terminal_reason: 'blocking_limit'`); only both together are a block. Unverified until a real limit: the unit of `resetsAt` (seconds and milliseconds are read, a time out of range is unknown) and that the event always comes before the failed result. `autoContinueAtUsageLimit` is off in Rucher's sessions, so Claude Code does not resume by itself.
 - **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (it is ignored and recorded), and one unreadable `workspace.json` is skipped, never fatal to the list. A workspace named by `RUCHER_WS` or `--ws` that cannot be opened still denies a fork with no row; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
 - **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).

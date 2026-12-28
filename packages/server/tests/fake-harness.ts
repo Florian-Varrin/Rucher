@@ -59,6 +59,13 @@ export class FakeRunner implements Runner {
     this.effort = opts.effort;
   }
 
+  // As the Claude adapter tells a limit that refused the turn under way.
+  outOfTokens(limit: { until?: string; models?: string[] } = {}): void {
+    this.output.push({ type: 'out-of-tokens', ...limit });
+    this.output.push({ type: 'error', message: "You've hit your limit" });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+  }
+
   // An event the harness sends on its own, outside any turn.
   report(event: RunnerEvent): void {
     this.output.push(event);
@@ -177,7 +184,9 @@ export class FakeRunner implements Runner {
     const script = text.startsWith('<rucher-wake') ? '' : text;
     const calls = script.split('\n').filter((line) => line.startsWith('call '));
     if (calls.length > 0) {
-      this.script = this.script.then(() => this.run(calls));
+      // A line `stay` leaves the turn under way after its calls.
+      const stay = script.split('\n').includes('stay');
+      this.script = this.script.then(() => this.run(calls, stay));
       return this.script;
     }
     if (text.startsWith('fail ')) {
@@ -201,7 +210,7 @@ export class FakeRunner implements Runner {
     return this.mcp;
   }
 
-  private async run(calls: string[]): Promise<void> {
+  private async run(calls: string[], stay = false): Promise<void> {
     const results: string[] = [];
     for (const line of calls) {
       const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
@@ -250,7 +259,7 @@ export class FakeRunner implements Runner {
         results.push(`${name} failed: ${message}`);
       }
     }
-    this.reply(results.join('\n'));
+    if (!stay) this.reply(results.join('\n'));
   }
 
   private reply(text: string): void {

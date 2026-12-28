@@ -77,6 +77,9 @@ import {
   LEAD_ITEM_TITLE,
   LEAD_LABELS,
   leadItemText,
+  LIMIT_LABELS,
+  limitText,
+  limitTitle,
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
@@ -98,6 +101,15 @@ import { jobNumber } from './jobs.ts';
 import { oncePerRead, sessionAgents } from './read-cache.ts';
 import { heldVerifies } from './verify-rounds.ts';
 import { turnFailure } from './turn-failure.ts';
+import {
+  harnessName,
+  heldForTokens,
+  LIMIT_RECOMMENDED,
+  limitCause,
+  limitType,
+  nearHours,
+  type LimitChoice,
+} from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
 
 const EXCERPT_LINES = 8;
@@ -597,6 +609,7 @@ function serverEntries(scope: Scope): Entry[] {
     ...stepEntries(scope),
     ...failedEntries(scope),
     ...leadEntries(scope),
+    ...limitEntries(scope),
   ];
 }
 
@@ -945,6 +958,58 @@ function leadEntries(scope: Scope): Entry[] {
         at: lead.stopped!.since,
       },
     }));
+}
+
+export const LIMIT_OPTION = { nothing: 'limit:nothing' } as const;
+
+// One question per limit, shown in each session it stopped something in.
+function limitEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  // Lifted, it is asked about while an agent is still held for it.
+  const asked = carnet.tokenLimits
+    .list()
+    .filter(
+      (limit) =>
+        limit.choice === null &&
+        limit.sessions.includes(session) &&
+        (!limit.lifted ||
+          limit.sessions.some((one) => sessionAgents(carnet, one).some(heldForTokens))),
+    );
+  if (asked.length === 0) return [];
+  const paused = sessionAgents(carnet, session)
+    .filter(heldForTokens)
+    .map(({ name }) => name);
+  const now = carnet.now();
+  return asked.map((limit) => {
+    const type = limitType(limit.until, now, nearHours(carnet));
+    const when = limit.lifted ? 'back' : type;
+    const offered: readonly LimitChoice[] = ['nothing'];
+    return {
+      later: false,
+      item: {
+        id: `limit:${limit.id}`,
+        type: 'blocked' as const,
+        what: 'tokens',
+        author: 'server' as const,
+        agent: null,
+        job: null,
+        title: limitTitle(harnessName(limit.harness), limit.models),
+        text: limitText(when, limitCause(limit, now), paused),
+        note: null,
+        // Closing, so a session no server runs keeps it.
+        options: offered.map((choice) =>
+          option(LIMIT_OPTION.nothing, LIMIT_LABELS.nothing, {
+            role: 'close',
+            recommended: LIMIT_RECOMMENDED[type] === choice,
+          }),
+        ),
+        freeText: null,
+        detail: null,
+        at: limit.since,
+      },
+    };
+  });
 }
 
 function besideEntries(carnet: Carnet, session: string, closed: boolean): Entry[] {

@@ -15,6 +15,7 @@ import {
   type Query,
   type SDKControlGetContextUsageResponse,
   type SDKMessage,
+  type SDKRateLimitInfo,
   type SDKUserMessage,
   type SlashCommand,
   type ModelInfo as SdkModel,
@@ -370,6 +371,8 @@ export function sessionOptions(
       enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
       // The 5.5 models send their thinking omitted unless asked for a summary.
       showThinkingSummaries: true,
+      // The server resumes after a usage limit, never the two of them.
+      autoContinueAtUsageLimit: false,
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
       permissions: {
         allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
@@ -408,6 +411,37 @@ export function sessionOptions(
   };
 }
 
+type OutOfTokens = Extract<RunnerEvent, { type: 'out-of-tokens' }>;
+
+// A limit that blocks: neither a warning, nor a request that paid extra usage serves.
+function blocks(info: SDKRateLimitInfo): boolean {
+  if (info.status !== 'rejected') return false;
+  return !(info.isUsingOverage || (info.overageStatus && info.overageStatus !== 'rejected'));
+}
+
+const LIMIT_MODELS: Partial<Record<NonNullable<SDKRateLimitInfo['rateLimitType']>, string>> = {
+  seven_day_opus: 'opus',
+  seven_day_sonnet: 'sonnet',
+};
+
+// The unit is not typed: one that makes no sense is unknown.
+function resetTime(resetsAt: number | undefined, now: number): string | undefined {
+  if (resetsAt === undefined) return undefined;
+  const at = resetsAt < 1e11 ? resetsAt * 1000 : resetsAt;
+  const sensible = at > now && at - now <= 32 * 24 * 3_600_000;
+  return sensible ? new Date(at).toISOString() : undefined;
+}
+
+function outOfTokens(info: SDKRateLimitInfo, now: number): OutOfTokens {
+  const until = resetTime(info.resetsAt, now);
+  const model = info.rateLimitType && LIMIT_MODELS[info.rateLimitType];
+  return {
+    type: 'out-of-tokens',
+    ...(until ? { until } : {}),
+    ...(model ? { models: [model] } : {}),
+  };
+}
+
 type Progress = Extract<RunnerEvent, { type: 'progress' }>;
 type StreamedBlock = Extract<
   Extract<SDKMessage, { type: 'stream_event' }>['event'],
@@ -440,6 +474,9 @@ export function createTranslator(
   let streaming: string | undefined;
   let writing = false;
   let context: { first: number; last: number } | undefined;
+  // The last limit that blocks, and whether this turn was refused for one.
+  let limit: SDKRateLimitInfo | undefined;
+  let refused = false;
   const written = (): RunnerEvent[] => {
     if (!writing) return [];
     writing = false;
@@ -474,8 +511,12 @@ export function createTranslator(
         }
         return [];
       }
+      case 'rate_limit_event':
+        limit = blocks(message.rate_limit_info) ? message.rate_limit_info : undefined;
+        return [];
       case 'assistant': {
         if (message.parent_tool_use_id) return [];
+        if (message.error === 'rate_limit') refused = true;
         const messageId = message.message.id ?? message.uuid;
         const { usage } = message.message;
         const read =
@@ -582,6 +623,12 @@ export function createTranslator(
         const failed = message.subtype !== 'success' || message.is_error;
         // An API error comes as the text of the turn.
         const cause = message.subtype === 'success' ? message.result : message.errors?.join('; ');
+        const limited =
+          failed &&
+          (refused ||
+            message.terminal_reason === 'blocking_limit' ||
+            (message.subtype === 'success' && message.api_error_status === 429));
+        refused = false;
         return [
           {
             type: 'usage',
@@ -591,6 +638,7 @@ export function createTranslator(
             ...(turn ? { firstContextTokens: turn.first, lastContextTokens: turn.last } : {}),
             costUsd: message.total_cost_usd,
           },
+          ...(limited && limit ? [outOfTokens(limit, now())] : []),
           ...(failed && cause ? [{ type: 'error' as const, message: cause }] : []),
           { type: 'turn-end', reason: failed ? 'failed' : 'done' },
         ];
