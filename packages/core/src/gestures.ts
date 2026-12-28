@@ -287,12 +287,20 @@ function written(
   return [];
 }
 
+// The agent a held launch asks for was started another way since.
+function launched(carnet: Carnet, session: string, held: HeldGesture): boolean {
+  const [name] = held.tool === 'agent_create' ? named(held.args.name) : [];
+  const agent = name === undefined ? undefined : carnet.agents.get(session, name);
+  return !!agent && agent.startedAt >= held.at;
+}
+
 /**
  * Its agent was closed or reworked since it was asked, or what it would write was written meanwhile.
  * A call that began is never one: only the user can say whether it was done.
  */
 export function outdated(carnet: Carnet, session: string, held: HeldGesture): boolean {
   if (held.started) return false;
+  if (launched(carnet, session, held)) return true;
   if (!isDeepStrictEqual(written(carnet, session, held.tool, held.args), held.seen)) return true;
   return held.agents.some(({ id, doneAt, running }) => {
     const agent = carnet.agents.byId(id);

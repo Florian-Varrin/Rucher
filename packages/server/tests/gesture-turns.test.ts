@@ -247,6 +247,19 @@ test('a held launch that reuses the name of a closed agent still waits', async (
   expect(await s.gesture()).toMatchObject({ title: 'Waiting to launch look' });
 }, 45_000);
 
+test('a held launch is withdrawn once its agent was launched another way', async () => {
+  const s = await boot();
+  await s.woken('look');
+  const launch = { name: 'next', task: 't', kind: 'research', mode: 'cold', mission: 'Look.' };
+  expect(await s.call(s.main(), 'agent_create', launch)).toContain(WAITS);
+  const { id } = (await s.gesture())!;
+  await s.agent('next');
+  await expect.poll(() => s.gesture(), soon).toBeUndefined();
+  await expect(
+    s.request().request('pending.reply', { session: s.id, item: id, option: 'gesture:run' }),
+  ).rejects.toThrow('no longer waits');
+}, 45_000);
+
 test('a held launch has no line until it runs, then one that names who asked', async () => {
   const s = await boot();
   await s.woken('look');

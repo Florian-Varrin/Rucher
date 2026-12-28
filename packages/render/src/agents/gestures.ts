@@ -93,6 +93,7 @@ export function heldAnswer(act: GestureAct, agents: readonly string[], why: stri
 
 export function heldWithdrawn(act: GestureAct, agents: readonly string[]): string {
   const what = heldWhat(act, agents);
+  if (act === 'launch') return `The request to ${what} was withdrawn: it was launched meanwhile.`;
   return `The request to ${what} was withdrawn: ${subject(agents) || 'its subject'} was reworked or closed meanwhile.`;
 }
 
