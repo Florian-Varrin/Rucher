@@ -148,6 +148,99 @@ test('code shows inside bold, and inside a link', () => {
   ]);
 });
 
+test('only web and mail addresses become links, any other stays as written', () => {
+  const hrefs = ['http://a.b', 'HTTPS://a.b', 'mailto:a@b.c'];
+  for (const href of hrefs) {
+    expect(markdownSpans(`[l](${href})`)).toEqual([
+      { type: 'link', href, children: [{ type: 'text', text: 'l' }] },
+    ]);
+  }
+  for (const href of [
+    'javascript:alert(1',
+    'JavaScript:x',
+    'file:///etc/passwd',
+    'data:,x',
+    '/a',
+  ]) {
+    const source = `[l](${href})`;
+    expect(markdownSpans(source)).toEqual([{ type: 'text', text: source }]);
+  }
+});
+
+const plain = (value: string) => ({ type: 'text', text: value });
+const linked = (href: string, label = href) => ({
+  type: 'link',
+  href,
+  children: [plain(label)],
+});
+
+test('an address keeps the parentheses that match', () => {
+  const href = 'https://en.wikipedia.org/wiki/Set_(abstract_data_type)';
+  expect(markdownSpans(`[set](${href}).`)).toEqual([linked(href, 'set'), plain('.')]);
+  expect(markdownSpans(`(see [set](${href}))`)).toEqual([
+    plain('(see '),
+    linked(href, 'set'),
+    plain(')'),
+  ]);
+  expect(markdownSpans(`see ${href}.`)).toEqual([plain('see '), linked(href), plain('.')]);
+});
+
+test('a bare address is a link, without the punctuation after it', () => {
+  for (const after of ['.', ',', ';', ':', '!', '?', '...', ')', ']', '"', '>', "'."]) {
+    expect(markdownSpans(`at https://a.b/c?d=1${after}`)).toEqual([
+      plain('at '),
+      linked('https://a.b/c?d=1'),
+      plain(after),
+    ]);
+  }
+  expect(markdownSpans('<HTTPS://a.b/x_y*z> mailto:a@b.c')).toEqual([
+    plain('<'),
+    linked('HTTPS://a.b/x_y*z'),
+    plain('> '),
+    linked('mailto:a@b.c'),
+  ]);
+  expect(markdownSpans('**https://a.b**')).toEqual([
+    { type: 'strong', children: [linked('https://a.b')] },
+  ]);
+  expect(markdownSpans('[https://a.b](https://c.d)')).toEqual([
+    linked('https://c.d', 'https://a.b'),
+  ]);
+});
+
+test('a bare address ends where stars close an emphasis', () => {
+  expect(markdownSpans('**see https://a.b**—then')).toEqual([
+    { type: 'strong', children: [plain('see '), linked('https://a.b')] },
+    plain('—then'),
+  ]);
+  expect(markdownSpans('*https://a.b/c*(x)')).toEqual([
+    { type: 'em', children: [linked('https://a.b/c')] },
+    plain('(x)'),
+  ]);
+  expect(markdownSpans('https://a.b/c*d')).toEqual([linked('https://a.b/c*d')]);
+});
+
+test('what is no address stays as written', () => {
+  for (const source of ['https://', 'mailto: links', 'xhttps://a.b', '`https://a.b`']) {
+    expect(markdownSpans(source).some((span) => span.type === 'link')).toBe(false);
+  }
+});
+
+test('a very long line of addresses and parentheses is read in linear time', () => {
+  const size = 200_000;
+  const sources = [
+    '[a](https://x('.repeat(size / 10),
+    `https://a.b/${'('.repeat(size)}`,
+    `https://a.b/${'.'.repeat(size)}x`,
+    `https://a.b/${')'.repeat(size)}`,
+    'https://a.b) '.repeat(size / 10),
+    `**https://a.b/${'*'.repeat(size)}`,
+    `*https://a.b/${'**x'.repeat(size / 10)}`,
+  ];
+  const start = performance.now();
+  for (const source of sources) markdownSpans(source);
+  expect(performance.now() - start).toBeLessThan(2000);
+});
+
 test('lists nest by indentation and keep their wrapped lines', () => {
   const item = (...parts: unknown[]) => parts;
   const list = (ordered: boolean, ...items: unknown[]) => ({ ordered, items });

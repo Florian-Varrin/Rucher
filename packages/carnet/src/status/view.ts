@@ -1,9 +1,11 @@
+import { listPermissions, type Permission } from '../permissions.ts';
 import { verifyHolds } from '../step-journal.ts';
 import {
   type AgentRole,
   type AgentRunStep,
   type AgentState,
   type JobView,
+  type PermissionView,
   kindDefOf,
   ORCHESTRATOR_ABBR,
   type Level,
@@ -134,6 +136,7 @@ export interface SessionView {
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
+  pinned: boolean;
   interface: string;
   // The server or terminal process that runs it.
   status: SessionStatus;
@@ -149,6 +152,7 @@ export interface SessionView {
   main: TableItem | null;
   // The open jobs, oldest first.
   jobs: JobView[];
+  permissions?: PermissionView[] | undefined;
   agents: AgentView[];
   waiting: AgentView[];
   blocked: AgentView[];
@@ -563,7 +567,19 @@ function progressOf(
   return { text: `${done} of ${total} steps`, ...(plan ? { plan } : {}) };
 }
 
-function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
+function permissionViews(held: readonly Permission[], job: number | null) {
+  const views = held
+    .filter((one) => !one.ended && one.job === job)
+    .map(({ id, acts, words, createdAt }) => ({ id, acts, words, at: createdAt }));
+  return views.length ? { permissions: views } : {};
+}
+
+function jobViews(
+  ctx: Ctx,
+  session: string,
+  kind: string | undefined,
+  held: readonly Permission[],
+): JobView[] {
   const jobs = listJobs(ctx, session, 'open');
   if (jobs.length === 0) return [];
   const all = listAgents(ctx, session, { includeClosed: true });
@@ -578,6 +594,7 @@ function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[
       owner: 'session' as const,
       ...(owner === 'session' ? {} : { lead: owner }),
       state,
+      ...permissionViews(held, id),
       ...(summary === null ? {} : { summary }),
       ...(deliver === null ? {} : { deliver }),
       ...(steps ? { steps } : {}),
@@ -627,7 +644,9 @@ function buildSession(
     days,
   );
   const agents = entries.map(({ view }) => view);
-  const jobs = jobViews(ctx, session.id, kind);
+  const held = listPermissions(ctx, session.id);
+  const jobs = jobViews(ctx, session.id, kind, held);
+  const unclaimed = permissionViews(held, null);
   const waitingIds = new Set(waiting.map((view) => view.id));
   return {
     view: {
@@ -637,6 +656,7 @@ function buildSession(
       activity: state.activity,
       age: state.age,
       archivedAt: session.archivedAt,
+      pinned: session.pinnedAt !== null,
       interface: session.interface,
       status: session.status,
       mode: session.mode,
@@ -648,6 +668,7 @@ function buildSession(
       turn: getTurn(ctx, session.id),
       main,
       jobs,
+      ...unclaimed,
       agents,
       waiting,
       // Whatever its status, even one registered as running before its launch.
@@ -667,6 +688,8 @@ function buildSession(
       main !== null ||
       proposals.length > 0 ||
       jobs.some((job) => job.steps) ||
+      !!unclaimed.permissions ||
+      !!overlay.permissionPending ||
       heldGestures(ctx, session.id).length > 0,
   };
 }

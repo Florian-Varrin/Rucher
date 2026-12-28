@@ -73,11 +73,11 @@ Update statuses before and after each piece of work, not at the end of the turn,
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
 - Offer first, over `agent_report`'s recommendation, the next step the human or plan set: review, send back, review anew (3 send-backs unless said), then promote that reviewer to implement; apply.
-- Only an isolated kind gets a worktree, when the human allows worktrees; `ISOLATION_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
+- Only an isolated kind gets a worktree, when the human allows worktrees; `ISOLATION_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own (in a server session, only [once the work is known to be in](server/applying.md#what-an-apply-writes)); an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 
-An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept). As a fork it is the same agent, keeping its name, its context and its history, its previous report beside the new one. In a [server session](server.md) a cold agent is too, unless cold is asked. Otherwise a new agent starts and the old one closes: the new one has its own name (the old one numbered, `sso` then `sso-2`, or `new_name`), its own run and its own journal, and starts from the old one's report, plan or kept findings, attached as the main would; the old one's report stays readable. In an interactive session, a cold agent is always replaced by a new one.
+An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept). As a fork it is the same agent, keeping its name, its context and its history, its previous report beside the new one. In a [server session](server/agents.md) a cold agent is too, unless cold is asked. Otherwise a new agent starts and the old one closes: the new one has its own name (the old one numbered, `sso` then `sso-2`, or `new_name`), its own run and its own journal, and starts from the old one's report, plan or kept findings, attached as the main would; the old one's report stays readable. In an interactive session, a cold agent is always replaced by a new one.
 
 1. For implement, `ISOLATION_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `isolated: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
 2. `agent_promote(name, kind, isolated, base_commit)`, plus `cold: true`, a `mission` and optionally `new_name` to start a new cold agent. Its result says how to continue.
@@ -183,7 +183,7 @@ Each rule section is a generic block, then a code block with what only the code 
 
 ### Server rules
 
-A session of the [Rucher server](server.md) (interface `rucher`) gets these rules instead of the core rules: the server runs its agents and shows their state, so its main needs no launch procedure. `~/.config/rucher/prompt.md` replaces only the core rules; a workspace's `prompt.md` applies to both.
+A session of the [Rucher server](server/sessions.md#server-sessions) (interface `rucher`) gets these rules instead of the core rules: the server runs its agents and shows their state, so its main needs no launch procedure. `~/.config/rucher/prompt.md` replaces only the core rules; a workspace's `prompt.md` applies to both.
 
 <!-- prompt:server start -->
 

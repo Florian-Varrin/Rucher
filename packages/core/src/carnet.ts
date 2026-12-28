@@ -32,6 +32,9 @@ import {
   presetOf,
   launchBriefOf,
   successorName,
+  replaceAgent,
+  takeoverOf,
+  type ReplaceAgentInput,
   type PromoteAgentInput,
   reorderQueue,
   setAgentLater,
@@ -39,7 +42,26 @@ import {
   clearAgentWaitingForRoom,
   markAgentWaitingForRoom,
   keepRoomEntry,
+  addTokenLimitSession,
+  chooseTokenLimit,
+  holdForTokens,
+  closeTokenHolds,
+  leaveTokenHold,
+  listTokenHolds,
+  releaseTokenHold,
+  reopenTokenHolds,
+  type TokenHold,
+  dropTokenLimit,
+  liftTokenLimit,
+  listTokenLimits,
+  putTokenLimit,
+  type TokenLimit,
+  type TokenLimitInput,
   listRoomEntries,
+  keepAgentMessage,
+  dropAgentMessage,
+  dropAgentMessages,
+  listAgentMessages,
   type RoomEntry,
   markAgentStopped,
   moveAgentStatus,
@@ -263,6 +285,11 @@ import {
   type QueuedImages,
   type QueuedMessageState,
   queuedMessages,
+  typedMessages,
+  listPermissions,
+  lastEndBefore,
+  addPermission,
+  cancelPermission,
   requeueFirst,
   requireJob,
   reopenJob,
@@ -298,7 +325,9 @@ import {
   type AskedPermission,
   dropGonePassedUp,
   failedExpected,
+  waitsBeside,
 } from './pending.ts';
+import { sessionAgents } from './read-cache.ts';
 import { checkPlan } from './plan-check.ts';
 import {
   approveSteps,
@@ -382,6 +411,8 @@ import {
   setSessionStatus,
   attachSession,
   detachSession,
+  askDetach,
+  detachAsked,
   setHarnessRef,
   setSessionInterface,
   demoteSession,
@@ -389,6 +420,8 @@ import {
   renameSession,
   doneSession,
   hideSession,
+  pinSession,
+  unpinSession,
   clearChosenAge,
   resetDeadSessions,
   agedSessions,
@@ -533,6 +566,7 @@ export class Carnet {
       documents: DISK_DOCUMENTS,
       expectedOn: (agent) => this.expectedOn(agent),
       serverGone: () => this.serverGone,
+      waitsBeside: (session) => waitsBeside(this, session),
     };
   }
 
@@ -693,11 +727,7 @@ export class Carnet {
     besidePlan: (job: number, agentId: number) => stepsBesidePlan(this.ctx, job, agentId),
     // `agents`: the session's, closed included, when the caller has read them.
     views: (session: string, job: number, agents?: readonly Agent[]) =>
-      jobStepViews(
-        this.ctx,
-        job,
-        agents ?? listAgents(this.ctx, session, { includeClosed: true }),
-      ) ?? [],
+      jobStepViews(this.ctx, job, agents ?? sessionAgents(this, session)) ?? [],
     setPlan: (session: string, job: number, agentId: number, steps: readonly FrozenStep[]) =>
       this.write(() => setPlanSteps(this.ctx, session, job, agentId, steps)),
     dropPlan: (agentId: number) => this.write(() => dropPlanSteps(this.ctx, agentId)),
@@ -716,6 +746,25 @@ export class Carnet {
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
+
+  readonly tokenLimits = {
+    list: () => listTokenLimits(this.ctx),
+    put: (input: TokenLimitInput, kept?: Pick<TokenLimit, 'since' | 'choice' | 'sessions'>) =>
+      this.write(() => putTokenLimit(this.ctx, input, kept)),
+    addSession: (id: number, session: string) =>
+      this.write(() => addTokenLimitSession(this.ctx, id, session)),
+    holds: () => listTokenHolds(this.ctx),
+    hold: (hold: Omit<TokenHold, 'choice' | 'closed'>) =>
+      this.write(() => holdForTokens(this.ctx, hold)),
+    release: (subject: string) => this.write(() => releaseTokenHold(this.ctx, subject)),
+    leave: (subject: string) => this.write(() => leaveTokenHold(this.ctx, subject)),
+    closeSession: (session: string) => this.write(() => closeTokenHolds(this.ctx, session)),
+    reopenSession: (session: string) => this.write(() => reopenTokenHolds(this.ctx, session)),
+    choose: (id: number, choice: string) =>
+      this.write(() => chooseTokenLimit(this.ctx, id, choice)),
+    lift: (id: number) => this.write(() => liftTokenLimit(this.ctx, id)),
+    drop: (id: number) => this.write(() => dropTokenLimit(this.ctx, id)),
+  };
 
   readonly passedUp = {
     mark: (session: string, item: string, mark: Parameters<typeof passUp>[3]) =>
@@ -772,6 +821,7 @@ export class Carnet {
   readonly queue = {
     get: (id: string) => getQueuedMessage(this.ctx, id),
     list: (session: string) => queuedMessages(this.ctx, session),
+    typed: (session: string) => typedMessages(this.ctx, session),
     enqueue: (session: string, input: EnqueueMessageInput) =>
       this.write(() => enqueueMessage(this.ctx, session, input)),
     edit: (id: string, text: string, images?: QueuedImages) =>
@@ -779,6 +829,16 @@ export class Carnet {
     move: (id: string, state: QueuedMessageState) =>
       this.write(() => moveMessage(this.ctx, id, state)),
     requeueFirst: (id: string) => this.write(() => requeueFirst(this.ctx, id)),
+  };
+
+  // What the user let a session or a job do without asking.
+  readonly permissions = {
+    list: (session: string) => listPermissions(this.ctx, session),
+    lastEndBefore: (session: string, job: number | null) => lastEndBefore(this.ctx, session, job),
+    add: (session: string, input: Parameters<typeof addPermission>[2]) =>
+      this.write(() => addPermission(this.ctx, session, input)),
+    cancel: (session: string, id: number) =>
+      this.write(() => cancelPermission(this.ctx, session, id)),
   };
 
   // The supervisor's replies.
@@ -1029,6 +1089,8 @@ export class Carnet {
         endTurn(this.ctx, id);
         return session.status === 'running' ? releaseSession(this.ctx, id) : session;
       }),
+    askDetach: (id: string) => this.write(() => askDetach(this.ctx, id)),
+    detachAsked: (id: string) => detachAsked(this.ctx, id),
     detach: (id: string, pid: number) =>
       this.write(() =>
         detachSession(
@@ -1058,6 +1120,8 @@ export class Carnet {
       this.write(() => doneSession(this.ctx, id, this.ageThresholds(), overlay)),
     hide: (id: string, overlay?: ActivityOverlay) =>
       this.write(() => hideSession(this.ctx, id, this.ageThresholds(), overlay)),
+    pin: (id: string) => this.write(() => pinSession(this.ctx, id)),
+    unpin: (id: string) => this.write(() => unpinSession(this.ctx, id)),
     // A resume gives the session its own age back.
     clearChosenAge: (id: string) => this.write(() => clearChosenAge(this.ctx, id)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),
@@ -1297,6 +1361,11 @@ export class Carnet {
     leaveRoom: (id: number) => this.write(() => clearAgentWaitingForRoom(this.ctx, id)),
     keepRoomEntry: (id: number, entry: RoomEntry | null) =>
       this.write(() => keepRoomEntry(this.ctx, id, entry)),
+    keepMessage: (agent: number, id: string, entry: unknown, replaces?: readonly string[]) =>
+      this.write(() => keepAgentMessage(this.ctx, agent, id, entry, replaces)),
+    dropMessage: (agent: number, id: string) =>
+      this.write(() => dropAgentMessage(this.ctx, agent, id)),
+    dropMessages: (agent: number) => this.write(() => dropAgentMessages(this.ctx, agent)),
     moveStatus: (id: number, status: AgentStatus, note: string | null) =>
       this.write(() => moveAgentStatus(this.ctx, id, status, note)),
     finish: (session: string, name: string, input: FinishAgentInput) =>
@@ -1331,6 +1400,9 @@ export class Carnet {
     preset: (id: number) => PresetSnapshotSchema.safeParse(presetOf(this.ctx, id)).data,
     launchBrief: (id: number) => launchBriefOf(this.ctx, id),
     taskBrief: (agent: Agent) => taskBriefOf(this.ctx, agent),
+    replace: (session: string, name: string, input: ReplaceAgentInput) =>
+      this.write(() => replaceAgent(this.ctx, session, name, input)),
+    takeover: (id: number) => takeoverOf(this.ctx, id),
     successorName: (session: string, name: string) =>
       successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
@@ -1365,6 +1437,7 @@ export class Carnet {
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     atWork: () => listAgentsAtWork(this.ctx),
     roomEntries: () => listRoomEntries(this.ctx),
+    keptMessages: () => listAgentMessages(this.ctx),
     isolated: () => isolatedAgents(this.ctx),
     recordedUnder: (folder: string) => agentRecordedUnder(this.ctx, folder),
     sweepOverdue: (session?: string) =>

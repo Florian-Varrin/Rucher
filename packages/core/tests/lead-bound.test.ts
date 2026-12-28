@@ -65,6 +65,7 @@ function setup() {
 // The tools that are the session's, or an agent's, to call.
 const REFUSED = [
   'job_start',
+  'job_allow',
   'launch_prepare',
   'agent_done',
   'discussion_propose',

@@ -25,6 +25,7 @@ export interface TreeSession {
   age: SessionAge;
   archivedAt: string | null;
   temp: boolean;
+  pinned: boolean;
   lastActiveAt: string | null;
   // How many items wait on the supervisor, as the server counts them.
   waiting: number;
@@ -91,6 +92,7 @@ function buildTree(state: Listed): TreeWorkspace[] {
       age: summary.age,
       archivedAt: summary.archivedAt,
       temp: summary.kind === 'temp',
+      pinned: summary.pinned === true,
       lastActiveAt: summary.lastActiveAt ?? null,
       waiting: views.get(summary.id)?.view.waitingCount ?? summary.waitingCount,
       ...waitingList(
@@ -117,6 +119,7 @@ function buildTree(state: Listed): TreeWorkspace[] {
       age: view.age,
       archivedAt: view.archivedAt,
       temp: view.kind === 'temp',
+      pinned: view.pinned === true,
       lastActiveAt: null,
       waiting: view.waitingCount,
       ...waitingList(view),
@@ -150,12 +153,12 @@ export function sessionUnread(
   return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
 }
 
-export type SessionAction = 'done' | 'hide' | 'rename' | 'detach' | 'archive';
+export type SessionAction = 'done' | 'hide' | 'pin' | 'unpin' | 'rename' | 'detach' | 'archive';
 
 // What the server offers on a session, in menu order, Done also when it says why not; an older one
 // says nothing of Done and Hide.
 export function sessionActions(can: SessionCan): SessionAction[] {
-  return (['done', 'hide', 'rename', 'detach', 'archive'] as const).filter(
+  return (['done', 'hide', 'pin', 'unpin', 'rename', 'detach', 'archive'] as const).filter(
     (action) => can[action] === true || (action === 'done' && can.doneBlocked !== undefined),
   );
 }
@@ -203,7 +206,7 @@ export interface SessionGroups {
 export function groupSessions(
   sessions: TreeSession[],
   filter: string,
-  pinned: string | null = null,
+  selected: string | null = null,
   show: SessionFilter = 'all',
 ): SessionGroups {
   const needle = filter.trim().toLowerCase();
@@ -213,15 +216,16 @@ export function groupSessions(
       rowState(session).tone === show ||
       (show === 'running' && runningAgents(session).length > 0));
   const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
+  const recent = sessions.filter(
+    (session) =>
+      matches(session) && (session.age === 'recent' || (out(session) && session.id === selected)),
+  );
   return {
-    recent: sessions.filter(
-      (session) =>
-        matches(session) && (session.age === 'recent' || (out(session) && session.id === pinned)),
-    ),
+    recent: recent.toSorted((a, b) => Number(b.pinned) - Number(a.pinned)),
     past: sessions.filter((session) => matches(session) && session.age === 'past'),
     dormant:
       show === 'all'
-        ? sessions.filter((session) => session.age === 'dormant' && session.id !== pinned)
+        ? sessions.filter((session) => session.age === 'dormant' && session.id !== selected)
         : [],
   };
 }

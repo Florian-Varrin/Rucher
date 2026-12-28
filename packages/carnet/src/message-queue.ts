@@ -144,6 +144,20 @@ export function requeueFirst(ctx: Ctx, id: string): boolean {
   return Number(result.changes) > 0;
 }
 
+// What the user themself wrote to the session, newest first.
+export function typedMessages(
+  ctx: Ctx,
+  session: string,
+): { id: string; text: string; at: string }[] {
+  return ctx.db
+    .prepare(
+      `SELECT id, text, created_at AS at FROM message_queue
+       WHERE session = ? AND kind = 'message' AND state IN ('queued', 'forced', 'read')
+       ORDER BY rowid DESC`,
+    )
+    .all(session) as unknown as { id: string; text: string; at: string }[];
+}
+
 // The messages still waiting, queued or forced, in the order they go out.
 export function queuedMessages(ctx: Ctx, session: string): QueuedMessage[] {
   const rows = ctx.db

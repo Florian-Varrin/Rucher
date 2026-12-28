@@ -21,7 +21,7 @@
 
 - Any breaking protocol change (a removed or renamed field, a field made required, a changed shape or meaning) bumps `PROTOCOL_VERSION` (`packages/protocol/src/version.ts`). The handshake is the only guard: an unbumped change reaches clients as schema errors.
 - Server-side code (protocol, server, core, carnet, render, config, mcp, harness) never names a client (no "GUI", "app", "Desk", "on screen"): a client is a client. What the main prepares for a launch is a launch proposal, never a "card" (`protocol/tests/vocabulary.test.ts` greps for both).
-- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server.md`).
+- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server/protocol.md`).
 
 ## GUI
 
@@ -39,7 +39,7 @@
 ## Checks and tests
 
 - `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
-- Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/carnet/tests/helpers.ts`.
+- Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/core/tests/helpers.ts`, `packages/carnet/tests/jobs-helpers.ts`.
 - Tests clean up their temporary folders: they create them under `tmpdir()`, never at a fixed path, and the shared `globalSetup` removes them (pitfall in `pitfalls.md`, "CLI and tests"). A new package's `vite.config.ts` lists `../system/tests/temp-root.ts` in `test.globalSetup`.
 
 ## Local data

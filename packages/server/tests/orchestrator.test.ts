@@ -1,8 +1,9 @@
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { plainDecider } from '@rucher/core';
 import { databasePath, type MachineMonitor } from '@rucher/system';
@@ -50,10 +51,20 @@ interface Row {
   stop_cause: string | null;
 }
 
-async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points = 0 } = {}) {
+async function boot({
+  talk = true,
+  fork = true,
+  closeTimeoutMs = 1_000,
+  points = 0,
+  equivalents = {} as Record<string, string>,
+} = {}) {
   // With points, the plain rule decides who starts, on a quiet made-up computer.
   const host = await bootHost(
-    { waves: { launch: 'auto' }, ...(points ? { machine: { points } } : {}) },
+    {
+      waves: { launch: 'auto' },
+      tokens: { equivalents },
+      ...(points ? { machine: { points } } : {}),
+    },
     {
       wakeDelayMs: 250,
       closeTimeoutMs,
@@ -62,6 +73,9 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
   );
   cleanups.push(() => host.stop());
   host.harness.capabilities.fork = fork;
+  if (equivalents['claude-code/none']) {
+    host.harness.models = () => Promise.resolve([{ id: 'haiku', resolved: 'claude-haiku-4-5' }]);
+  }
   let client: Awaited<ReturnType<typeof connectOrSpawn>>;
   const connect = async () => {
     client = await connectOrSpawn({
@@ -174,6 +188,7 @@ async function boot({ talk = true, fork = true, closeTimeoutMs = 1_000, points =
     host,
     id,
     db,
+    rows,
     leads,
     lead,
     agent,
@@ -975,6 +990,7 @@ async function handInChange(s: Booted, name: string) {
   );
   writeFileSync(join(isolated_space, `${name}.txt`), 'x\n');
   await s.handIn(name);
+  return isolated_space;
 }
 
 const applyItem = async (s: Booted, name: string) =>
@@ -1127,8 +1143,16 @@ test('a follow-up a model launches reopens a job without its typed words', async
 test('gestures on one agent are told apart, and one that cannot run is not asked', async () => {
   const s = await boot();
   await s.led(BUILD);
-  await handInChange(s, 'alpha');
-  await s.call('agent_step', { name: 'alpha', step: 'committed', commit: 'abc1234' });
+  const space = await handInChange(s, 'alpha');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: space,
+      encoding: 'utf8',
+    }).trim();
+  git('add', '-A');
+  git('commit', '-q', '-m', 'alpha');
+  const commit = git('rev-parse', 'HEAD');
+  await s.call('agent_step', { name: 'alpha', step: 'committed', commit });
   await s.call('agent_step', { name: 'alpha', step: 'applied' });
   const rows = async () =>
     (await s.pending())
@@ -1141,6 +1165,7 @@ test('gestures on one agent are told apart, and one that cannot run is not asked
   for (const [args, refusal] of [
     [{ name: 'ghost', step: 'applied' }, 'No agent'],
     [{ name: 'alpha', step: 'committed' }, 'needs the commit'],
+    [{ name: 'alpha', step: 'committed', commit: 'abc1234' }, 'not known to be in'],
     [{ name: 'alpha', step: 'pushed' }, ''],
   ] as const) {
     expect(await s.call('agent_step', args)).toContain(refusal);
@@ -1414,6 +1439,12 @@ test('a commit waits for nobody while its job has steps to finish, then counts f
   });
   const commit = async () => (await applyItem(s, 'alpha'))?.who;
   expect(await commit()).toBe('owner');
+  // Past its ten minutes and still the owner's: the server does not read the list in a loop.
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const atOnce = timers.mock.calls.filter(([, delay]) => delay === 0).length;
+  timers.mockRestore();
+  expect(atOnce).toBeLessThan(5);
   const settled = (at: string) =>
     s.db((open) =>
       open.prepare("UPDATE job_steps SET status = 'done', updated_at = ? WHERE id = 's2'").run(at),
@@ -1422,4 +1453,194 @@ test('a commit waits for nobody while its job has steps to finish, then counts f
   expect(await commit()).toBe('owner');
   settled(past);
   expect(await commit()).toBe('human');
+}, 45_000);
+
+test('cut twice by a token limit it has not failed, and it starts nothing by itself', async () => {
+  const s = await boot();
+  await s.led();
+  const name = s.lead().name;
+  for (let cut = 0; cut < 2; cut++) {
+    const before = s.runnersOf(name).length;
+    await s.say('open', name);
+    await expect.poll(() => s.runnersOf(name).length, soon).toBeGreaterThan(before);
+    const runner = s.runnersOf(name).at(-1)!;
+    await expect.poll(() => runner.sent.length, soon).toBeGreaterThan(0);
+    runner.outOfTokens({ until: new Date(Date.now() + 1500).toISOString() });
+    await expect.poll(() => runner.closed, soon).toBe(true);
+    await quiet();
+    expect(s.runnersOf(name)).toHaveLength(before + 1);
+    expect(s.lead().stop_cause).toContain('out of tokens');
+    await quiet();
+  }
+});
+
+// Cut in a turn, with a message it has not read.
+async function cutLead(s: Booted, limit: { until?: string; models?: string[] }) {
+  await s.led();
+  const name = s.lead().name;
+  const before = s.runnersOf(name).length;
+  await s.say('open', name);
+  await expect.poll(() => s.runnersOf(name)[before]?.sent.length ?? 0, soon).toBeGreaterThan(0);
+  const runner = s.runnersOf(name)[before]!;
+  runner.holding = true;
+  const unsent: string[] = [];
+  s.client().on('chat.withdrawn', ({ reason }) => unsent.push(reason));
+  await s.say('keep the ttl short', name);
+  await expect.poll(() => runner.unread.length, soon).toBe(1);
+  runner.outOfTokens(limit);
+  await expect.poll(() => runner.closed, soon).toBe(true);
+  const later = () => s.runnersOf(name).slice(before + 1);
+  const got = () =>
+    later()
+      .flatMap((one) => one.sent)
+      .filter((input) => input.text.includes('keep the ttl short')).length;
+  return { name, later, got, unsent };
+}
+
+const ask = async (s: Booted) => (await s.pending()).find((item) => item.id.startsWith('limit:'));
+
+test.each([
+  ['no answer', false, false],
+  ['no answer, a restart between', false, true],
+  ['Do nothing', true, false],
+  ['Do nothing, a restart between', true, true],
+])('a cut orchestrator never wakes by itself: %s', async (_, answers, restarts) => {
+  const s = await boot();
+  // A model the limit does not name: a refused turn is enough.
+  const until = new Date(Date.now() + 1500).toISOString();
+  const { name, later } = await cutLead(s, { until, models: ['none'] });
+  if (answers) await s.reply((await ask(s))!.id, 'limit:nothing');
+  if (restarts) await s.restart();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  await quiet();
+  expect(later()).toEqual([]);
+  expect(s.lead().stop_cause).toContain('out of tokens');
+  expect(s.sent(name).filter((text) => text.includes('keep the ttl short'))).toHaveLength(1);
+});
+
+const ways: [string, (s: Booted, name: string) => Promise<unknown>][] = [
+  ['Wait and resume', async (s) => s.reply((await ask(s))!.id, 'limit:wait')],
+  ['a message', (s, name) => s.say('go on', name)],
+  [
+    'a resume by hand',
+    async (s, name) => {
+      await s.reply((await ask(s))!.id, 'limit:nothing');
+      await s.client().request('agent.resume', { session: s.id, agents: [name] });
+    },
+  ],
+];
+
+test.each(ways.flatMap(([way, back]) => [[way, back, false] as const, [way, back, true] as const]))(
+  'a cut orchestrator goes on with %s, restart: %s',
+  async (_, back, restarts) => {
+    const s = await boot();
+    const until = new Date(Date.now() + 2500).toISOString();
+    const { name, later, got, unsent } = await cutLead(s, { until });
+    if (restarts) await s.restart();
+    await back(s, name);
+    await expect.poll(got, { timeout: 15_000 }).toBe(1);
+    await quiet();
+    expect(got()).toBe(1);
+    expect(later().length).toBeGreaterThan(0);
+    expect(s.lead().stop_cause).toBeNull();
+    expect(unsent).toEqual([]);
+  },
+);
+
+test.each([
+  ['Start now', true],
+  ['Wait and resume, once tokens are seen back', false],
+])('with no time, a cut orchestrator goes on with %s', async (_, byHand) => {
+  const s = await boot();
+  const { name, got } = await cutLead(s, {});
+  if (byHand) {
+    await s.client().request('agent.resume', { session: s.id, agents: [name] });
+  } else {
+    expect((await ask(s))!.options.map((one) => one.id)).toEqual([
+      'limit:nothing',
+      'limit:substitute',
+    ]);
+    await s.say('hello');
+    await expect.poll(async () => (await ask(s))?.options[0]?.id, soon).toBe('limit:wait');
+    await quiet();
+    expect(got()).toBe(0);
+    await s.reply((await ask(s))!.id, 'limit:wait');
+  }
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(got()).toBe(1);
+});
+
+test('substitute puts a new orchestrator in place of a cut one', async () => {
+  const s = await boot({ equivalents: { 'claude-code/none': 'claude-code/haiku' } });
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  const { name } = await cutLead(s, { until, models: ['none'] });
+  const { id } = s.lead();
+
+  await s.reply((await ask(s))!.id, 'limit:substitute');
+
+  const open = () => s.rows("role = 'orchestrator' AND status != 'closed'");
+  await expect.poll(() => open()[0]!.name, soon).not.toBe(name);
+  const next = () => s.runnersOf(open()[0]!.name).filter((runner) => runner.opts.model === 'haiku');
+  const read = () =>
+    next()
+      .flatMap((runner) => runner.sent)
+      .filter((input) => input.text.includes('keep the ttl short')).length;
+  await expect.poll(read, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(read()).toBe(1);
+  expect(open().map((one) => one.id)).toEqual([id]);
+  expect(next()[0]!.sent[0]!.text).toContain('You take over');
+});
+
+test('a close keeps what a held orchestrator has not read, sent once it goes on', async () => {
+  const s = await boot();
+  const { name, got, unsent } = await cutLead(s, {});
+  await s.client().request('session.close', { session: s.id });
+  await s.client().request('session.resume', { session: s.id });
+  expect(s.lead().stop_cause).toContain('out of tokens');
+  expect(got()).toBe(0);
+  await s.client().request('agent.resume', { session: s.id, agents: [name] });
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
+  await quiet();
+  expect(got()).toBe(1);
+  expect(unsent).toEqual([]);
+});
+
+test.each([
+  ['the session reopened', (s: Booted) => s.client().request('session.resume', { session: s.id })],
+  [
+    'a resume by hand',
+    (s: Booted, name: string) =>
+      s.client().request('agent.resume', { session: s.id, agents: [name] }),
+  ],
+])(
+  'closed after Wait and resume, no limit opens the session again: %s lets it go on',
+  async (_, back) => {
+    const s = await boot();
+    const until = new Date(Date.now() + 2500).toISOString();
+    const { name, later, got, unsent } = await cutLead(s, { until });
+    await s.reply((await ask(s))!.id, 'limit:wait');
+    await s.client().request('session.close', { session: s.id });
+    // Past the time: nothing runs, after a restart either.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await s.reboot();
+    await quiet();
+    expect(later()).toEqual([]);
+    expect(got()).toBe(0);
+    await back(s, name);
+    await expect.poll(got, { timeout: 15_000 }).toBe(1);
+    await quiet();
+    expect(got()).toBe(1);
+    expect(unsent).toEqual([]);
+  },
+  45_000,
+);
+
+test('a server that stops keeps Wait and resume of a cut orchestrator', async () => {
+  const s = await boot();
+  const { got } = await cutLead(s, { until: new Date(Date.now() + 2500).toISOString() });
+  await s.reply((await ask(s))!.id, 'limit:wait');
+  await s.reboot();
+  await expect.poll(got, { timeout: 15_000 }).toBe(1);
 }, 45_000);

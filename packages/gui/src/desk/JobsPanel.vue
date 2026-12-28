@@ -21,6 +21,7 @@ import ApplyReports from './ApplyReports.vue';
 import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
+import Permissions from './Permissions.vue';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -80,6 +81,7 @@ async function resume(one?: StoppedAgent): Promise<void> {
   }
 }
 const jobs = computed(() => jobGroups(view.value));
+const unclaimed = computed(() => view.value?.permissions ?? []);
 const requested = computed(() => requestedProposals(view.value));
 const root = ref<HTMLElement | null>(null);
 
@@ -194,7 +196,7 @@ function buttons(selector: string): HTMLElement[] {
 
 function rows(): HTMLElement[] {
   return buttons(
-    '.choices button, button.row, button.progress, .job-done button, .lead button, .applies button:not(:disabled), .reports button',
+    '.choices button, button.row, button.progress, .permissions button, .job-done button, .lead button, .applies button:not(:disabled), .reports button',
   );
 }
 
@@ -372,8 +374,16 @@ function move(event: KeyboardEvent): void {
         :hold="hold"
         @lost="root?.focus({ preventScroll: true })"
       />
-      <section v-if="jobs.length > 0" aria-labelledby="jobs-title">
+      <section v-if="jobs.length > 0 || unclaimed.length > 0" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>
+        <Permissions
+          v-if="unclaimed.length > 0"
+          :desk="desk"
+          :session="session!.id"
+          :permissions="unclaimed"
+          waiting
+          @failed="notice?.show($event)"
+        />
         <div
           v-for="job in jobs"
           :key="job.key"
@@ -395,6 +405,13 @@ function move(event: KeyboardEvent): void {
           <p v-else-if="job.progress" class="progress" data-testid="job-progress">
             {{ job.progress.text }}
           </p>
+          <Permissions
+            v-if="job.view?.permissions"
+            :desk="desk"
+            :session="session!.id"
+            :permissions="job.view.permissions"
+            @failed="notice?.show($event)"
+          />
           <JobDone
             v-if="job.view"
             :desk="desk"

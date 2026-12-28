@@ -281,6 +281,31 @@ const rounds = (open: DatabaseSync) =>
     ).map((row) => [row.id, Number(row.round)]),
   );
 
+test('an approved plan of three waves asks nothing', async () => {
+  const s = await boot();
+  await s.approve(
+    plan(
+      research('s1', 'alpha'),
+      research('s2', 'bravo', ', deps: [s1]'),
+      research('s3', 'charlie', ', deps: [s2]'),
+    ),
+  );
+  for (const [name, next] of [
+    ['alpha', 'bravo'],
+    ['bravo', 'charlie'],
+  ] as const) {
+    await s.started(name);
+    await s.handIn(name);
+    await s.client().request('agent.close', { session: s.id, agent: name });
+    await s.started(next);
+    expect((await s.pending()).filter((item) => item.id.startsWith('wave:'))).toEqual([]);
+  }
+}, 30_000);
+
+// As an approval left a plan when it was the yes of its first wave only.
+const unconfirm = (s: Awaited<ReturnType<typeof boot>>) =>
+  s.db((open) => open.exec("DELETE FROM events WHERE type = 'steps_confirmed'"));
+
 test('a wave asks once, and a step that cannot run holds only those after it', async () => {
   const s = await boot();
   await s.approve(
@@ -291,8 +316,8 @@ test('a wave asks once, and a step that cannot run holds only those after it', a
       research('s4', 'delta', ', deps: [s2]'),
     ),
   );
-  // The approval is the first wave's yes.
   await s.started('alpha');
+  unconfirm(s);
   await s.handIn('alpha');
   await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
   const asked = async () => (await s.pending()).filter((item) => item.id.startsWith('wave:'));
@@ -495,6 +520,7 @@ test('a broken waves.launch asks, and leaves what waits readable', async () => {
   const s = await boot(AUTO);
   await s.approve(plan(research('s1', 'alpha'), research('s2', 'bravo', ', deps: [s1]')));
   await s.started('alpha');
+  unconfirm(s);
   configure(s, { waves: { launch: 'never' } });
   await s.handIn('alpha');
   await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
@@ -764,6 +790,7 @@ test('the approved plan says where each step stands, and its choices act', async
       research('s3', 'charlie', ', deps: [s2]'),
     ),
   );
+  unconfirm(s);
   await s.started('alpha');
   let now = await shown(s);
   expect(now.live('s1')).toEqual({ text: 'at work', tone: 'working' });

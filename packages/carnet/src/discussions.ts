@@ -126,6 +126,20 @@ export function endDiscussionTurn(ctx: Ctx, id: number): void {
     .run(ctx.now().toISOString(), id);
 }
 
+/** The agent's conversation is new: only the turn under way is in it, from its start. */
+export function restartDiscussionTurns(ctx: Ctx, agentId: number): void {
+  const own = '(SELECT id FROM discussions WHERE agent_id = ?1)';
+  ctx.db
+    .prepare(
+      `DELETE FROM discussion_turns WHERE discussion_id IN ${own} AND (ended_at IS NOT NULL
+         OR id < (SELECT max(id) FROM discussion_turns WHERE discussion_id IN ${own}))`,
+    )
+    .run(agentId);
+  ctx.db
+    .prepare(`UPDATE discussion_turns SET start_ref = '' WHERE discussion_id IN ${own}`)
+    .run(agentId);
+}
+
 // Takes back the turn `startDiscussionTurn` recorded when its message never reached the agent.
 export function undoDiscussionTurn(ctx: Ctx, id: number, ref: string): void {
   ctx.db

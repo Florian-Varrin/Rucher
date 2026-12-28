@@ -13,6 +13,7 @@ test('migrates an in-memory database to the latest version', () => {
     .all() as unknown as { name: string }[];
   expect(tables.map((table) => table.name)).toEqual([
     'agent_lines',
+    'agent_messages',
     'agent_questions',
     'agents',
     'applies',
@@ -29,6 +30,7 @@ test('migrates an in-memory database to the latest version', () => {
     'main_context',
     'message_queue',
     'passed_up',
+    'permissions',
     'plan_versions',
     'reference_docs',
     'reply_lines',
@@ -47,6 +49,8 @@ test('migrates an in-memory database to the latest version', () => {
     'spec_snapshots',
     'sqlite_sequence',
     'table_items',
+    'token_holds',
+    'token_limits',
   ]);
   db.close();
 });

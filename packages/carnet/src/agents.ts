@@ -48,6 +48,7 @@ import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { moveSteps, recordSteps } from './step-records.ts';
 import { markAgentStarted } from './agent-lines.ts';
+import { restartDiscussionTurns } from './discussions.ts';
 import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -464,6 +465,55 @@ export function listRoomEntries(ctx: Ctx): { id: number; session: string; entry:
     id,
     session,
     entry: JSON.parse(entry) as RoomEntry,
+  }));
+}
+
+/** A message an agent has not read; its owner says what it holds. */
+export interface KeptMessage {
+  agentId: number;
+  session: string;
+  id: string;
+  entry: unknown;
+}
+
+/** Writes it, in the place of `replaces`; one written again keeps its turn. */
+export function keepAgentMessage(
+  ctx: Ctx,
+  agentId: number,
+  id: string,
+  entry: unknown,
+  replaces: readonly string[] = [],
+): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO agent_messages (agent_id, id, entry) VALUES (?, ?, ?)
+       ON CONFLICT (agent_id, id) DO UPDATE SET entry = excluded.entry`,
+    )
+    .run(agentId, id, JSON.stringify(entry));
+  for (const replaced of replaces) dropAgentMessage(ctx, agentId, replaced);
+}
+
+export function dropAgentMessage(ctx: Ctx, agentId: number, id: string): void {
+  ctx.db.prepare('DELETE FROM agent_messages WHERE agent_id = ? AND id = ?').run(agentId, id);
+}
+
+export function dropAgentMessages(ctx: Ctx, agentId: number): void {
+  ctx.db.prepare('DELETE FROM agent_messages WHERE agent_id = ?').run(agentId);
+}
+
+/** In every workspace, in the order they were sent. */
+export function listAgentMessages(ctx: Ctx): KeptMessage[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT m.agent_id, agents.session, m.id, m.entry FROM agent_messages m
+       JOIN agents ON agents.id = m.agent_id ORDER BY m.seq`,
+    )
+    .all() as unknown as { agent_id: number; session: string; id: string; entry: string }[];
+  return rows.map(({ agent_id, session, id, entry }) => ({
+    agentId: Number(agent_id),
+    session,
+    id,
+    entry: JSON.parse(entry) as unknown,
   }));
 }
 
@@ -1181,6 +1231,131 @@ export function closeAgent(
 
 export function dropAgent(ctx: Ctx, session: string, name: string, reason?: string): Agent {
   return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
+}
+
+/** What an agent put in place of another keeps of it. */
+export interface Takeover {
+  from: string;
+  // The limit it was put in place for.
+  limit: number;
+  // The saved conversation of the one it replaces.
+  transcript?: string | undefined;
+  // Its work was handed in: only what was asked since is left to do.
+  handedIn?: boolean | undefined;
+  // It was cut on something it had already read, which only its conversation holds.
+  cut?: boolean | undefined;
+}
+
+export interface ReplaceAgentInput {
+  name: string;
+  harness: string;
+  model: string | null;
+  takeover: Omit<Takeover, 'from'>;
+}
+
+// Every place that means an open agent by its name: a new one is added here. What tells the past
+// (events, reply lines, closed agents) keeps the name it had.
+const NAME_COLUMNS = ['target', 'blocked_on', 'later_after'] as const;
+
+function renameReferences(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  next: string,
+  since: string,
+): void {
+  for (const column of NAME_COLUMNS) {
+    ctx.db
+      .prepare(
+        `UPDATE agents SET ${column} = ?
+         WHERE session = ? AND ${column} = ? AND status != 'closed'`,
+      )
+      .run(next, session, name);
+  }
+  // Its thread lines: an earlier agent of that name keeps its own.
+  ctx.db
+    .prepare('UPDATE agent_lines SET agent = ? WHERE session = ? AND agent = ? AND at >= ?')
+    .run(next, session, name, since);
+  renameInProposals(ctx, session, name, next);
+}
+
+// The launches still waiting name it as their target or in what they attach.
+function renameInProposals(ctx: Ctx, session: string, name: string, next: string): void {
+  const rows = ctx.db
+    .prepare(
+      `SELECT id, request, fields FROM launch_proposals
+       WHERE session = ? AND status IN ('requested', 'ready')`,
+    )
+    .all(session) as unknown as { id: number; request: string; fields: string | null }[];
+  const renamed = (column: string | null) =>
+    column &&
+    JSON.stringify(JSON.parse(column), (key, value: unknown) =>
+      ['target', 'agent', 'review'].includes(key) && value === name ? next : value,
+    );
+  for (const { id, request, fields } of rows) {
+    ctx.db
+      .prepare('UPDATE launch_proposals SET request = ?, fields = ? WHERE id = ?')
+      .run(renamed(request), renamed(fields), id);
+  }
+}
+
+/**
+ * Goes on as another agent on the same row, so that all it holds stays its own. What it was is kept
+ * beside as a closed agent under its former name.
+ */
+export function replaceAgent(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  { name: next, harness, model, takeover }: ReplaceAgentInput,
+): { agent: Agent; former: Agent } {
+  const { id, startedAt } = requireAgent(ctx, session, name);
+  const at = nowIso(ctx);
+  ctx.db.prepare('UPDATE agents SET name = ? WHERE id = ?').run(next, id);
+  renameReferences(ctx, session, name, next, startedAt);
+  const formerId = Number(
+    ctx.db
+      .prepare(
+        `INSERT INTO agents (session, name, role, task, status, kind, kind_def, job, level, mission,
+           harness, model, effort, context, harness_ref, report_path, started_at, updated_at,
+           status_since, done_at)
+         SELECT session, ?, role, task, 'closed', kind, kind_def, job, level, mission, harness,
+           model, effort, context, harness_ref, report_path, started_at, ?, ?, ?
+         FROM agents WHERE id = ?`,
+      )
+      .run(name, at, at, at, id).lastInsertRowid,
+  );
+  ctx.db
+    .prepare(
+      `UPDATE agents SET harness = ?, model = ?, context = 'cold', harness_ref = NULL,
+         harness_agent_id = NULL, updated_at = ? WHERE id = ?`,
+    )
+    .run(harness, model, at, id);
+  // Its own conversation starts from nothing: it was never launched and has read no spec.
+  ctx.db
+    .prepare("UPDATE events SET agent_id = ? WHERE agent_id = ? AND type = 'launched'")
+    .run(formerId, id);
+  ctx.db.prepare('UPDATE spec_reads SET agent_id = ? WHERE agent_id = ?').run(formerId, id);
+  restartDiscussionTurns(ctx, id);
+  logEvent(ctx, session, {
+    type: 'dropped',
+    agent: name,
+    agentId: formerId,
+    note: `replaced by ${next} on ${model ?? harness}`,
+    payload: { successor: id, takeover: { ...takeover, from: name } },
+  });
+  return { agent: agentById(ctx, id), former: agentById(ctx, formerId) };
+}
+
+export function takeoverOf(ctx: Ctx, agentId: number): Takeover | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT json_extract(payload, '$.takeover') AS takeover FROM events
+       WHERE type = 'dropped' AND json_extract(payload, '$.successor') = ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { takeover: string } | undefined;
+  return row && (JSON.parse(row.takeover) as Takeover);
 }
 
 export const PROMOTE_KIND_REQUIRED = 'kind is required: a kind its then lists as promote <kind>';

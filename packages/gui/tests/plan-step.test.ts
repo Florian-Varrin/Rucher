@@ -1,6 +1,6 @@
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { createPlanView, type StepFields } from '../src/modal/plan.ts';
 import { createModal } from '../src/modal/store.ts';
 import StepRun from '../src/modal/StepRun.vue';
@@ -131,4 +131,17 @@ test('busy choices say so', async () => {
   const props = { title: 'Cache', fields: FIELDS, busy: true };
   const html = await renderToString(createSSRApp(StepRun, props));
   expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
+});
+
+test('a choice of the graph is given the time a commit takes', async () => {
+  const request = vi.fn((_method: string, _params: object, _options?: object) =>
+    Promise.reject(new Error('gone')),
+  );
+  const view = createPlanView({ request: request as never }, createModal(storage), 's1', 'cart');
+  await view.answer('step:1:s1', 'start');
+  expect(request).toHaveBeenCalledWith(
+    'pending.reply',
+    { session: 's1', item: 'step:1:s1', option: 'start' },
+    { timeoutMs: 10 * 60_000 },
+  );
 });

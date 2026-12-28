@@ -520,6 +520,14 @@ export function requireStep(carnet: Carnet, session: string, input: StepAgentInp
   if (input.step === 'committed' && !commit) {
     throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
   }
+  const unapplied =
+    input.step === 'committed' && WORKSPACE_PROVIDER.unapplied(carnet, agent, commit);
+  if (unapplied) {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${name}'s work is not known to be in, so it stays open: ${unapplied}. Apply it with agent_apply, or name the commit that holds it unchanged; dropped gives it up`,
+    );
+  }
   if (input.step === 'pushed' || input.step === 'pr') {
     requirePullRequest(carnet, agent, input.step);
   }
@@ -592,7 +600,10 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       }
       const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return result(closed, { commit, released: WORKSPACE_PROVIDER.release(carnet, closed) });
+      return result(closed, {
+        commit,
+        released: WORKSPACE_PROVIDER.release(carnet, closed, commit),
+      });
     }
     case 'pushed': {
       carnet.events.log(session, { type: 'pushed', agent: name, note });

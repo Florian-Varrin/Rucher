@@ -1,4 +1,5 @@
 import { WORKFLOWS_REMOVED } from '@rucher/protocol';
+import { OUT_OF_TOKENS } from './agents/machine.ts';
 import type { MainContextItem } from '@rucher/carnet';
 import {
   type JobDoneLine,
@@ -92,6 +93,12 @@ export interface PausedLine {
   name: string;
   reason: string;
   resumes: boolean;
+}
+
+export interface ReplacedLine {
+  name: string;
+  by: string;
+  model: string;
 }
 
 export interface SensorLine {
@@ -334,9 +341,14 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `waits for room on this computer and starts by itself: ${data.reason}`,
   }),
   'agent.paused': (data: PausedLine) => ({
-    line: data.resumes
-      ? `paused, ${data.reason}: it goes on by itself once the computer has stayed calm`
-      : `stopped for the computer, ${data.reason}: what it left running was ended`,
+    line: data.reason.startsWith(OUT_OF_TOKENS)
+      ? `paused, ${data.reason}: it waits to be resumed`
+      : data.resumes
+        ? `paused, ${data.reason}: it goes on by itself once the computer has stayed calm`
+        : `stopped for the computer, ${data.reason}: what it left running was ended`,
+  }),
+  'agent.replaced': (data: ReplacedLine) => ({
+    line: `closed, out of tokens: ${data.by} goes on in its place, on ${data.model}`,
   }),
   'machine.sensor': (data: SensorLine) => ({
     line: data.advice ?? stuckSensorText(data.sensor, data.config),

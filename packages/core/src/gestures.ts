@@ -25,12 +25,15 @@ import {
   commitDue,
   commitOf,
   endsLoop,
+  nothingLeft,
   jobEndBlocks,
   JOB_DONE_TOOL,
   requireSteps,
   stepsUnderWay,
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
+import { lapsedWords, permissionFor } from './permissions.ts';
+import type { HeldPush } from './push.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
@@ -51,6 +54,8 @@ export interface GestureRequest {
   // The job it is made in; none: nothing was approved for it.
   job: number | null;
   words?: string | undefined;
+  // A permission of the job covers it.
+  permitted?: boolean | undefined;
   setting: GestureSetting;
   // The session's turn is one the server woke it for, not one of the user's.
   woken?: boolean | undefined;
@@ -61,6 +66,8 @@ export interface GestureRequest {
   owner: Owner;
   // It closes a loop's reviewer that ended clean.
   loopDone?: boolean | undefined;
+  // It closes agents with nothing left to apply, answer or run.
+  nothingLeft?: boolean | undefined;
 }
 
 export interface GestureDecision {
@@ -76,13 +83,14 @@ const SETTING_OF: Record<GestureAct, string> = {
   promote: 'launch',
   apply: 'apply',
   commit: 'commit',
+  push: 'push',
   close: 'launch',
   amend: 'plan',
 };
 
 // What the approval of a job covers, inside its loops.
 const COVERED: ReadonlySet<GestureAct> = new Set(['answer', 'triage', 'send_back']);
-const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit']);
+const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit', 'push']);
 
 /** Who made a decision, as far as what it leads to still asks whether it may run. */
 export type Decider = Pick<GestureRequest, 'maker' | 'woken'>;
@@ -94,6 +102,7 @@ export function decideGesture(request: GestureRequest): GestureDecision {
     judging ? { result: 'owner', reason: GESTURE_REASONS.owned(owner) } : { result: 'run', reason };
   const human = (reason: string): GestureDecision => ({ result: 'human', reason });
   if (maker === 'human') return run(GESTURE_REASONS.user);
+  if (request.permitted) return run(GESTURE_REASONS.permitted);
   // In the user's own turn, what the session does is what they asked.
   const asked = maker === 'main' && !woken && !judging;
   const name = SETTING_OF[act];
@@ -106,10 +115,13 @@ export function decideGesture(request: GestureRequest): GestureDecision {
       ? human(GESTURE_REASONS.needsWords(act))
       : run(GESTURE_REASONS.words);
   }
+  const against = setting.value !== 'auto' && setting.chosen;
+  // The session's alone: an orchestrator's close stays with the setting.
+  if (act === 'close' && maker === 'main' && request.nothingLeft) {
+    return against ? human(bySetting) : run(GESTURE_REASONS.nothingLeft);
+  }
   if ((COVERED.has(act) || (act === 'close' && request.loopDone)) && job !== null) {
-    return setting.value !== 'auto' && setting.chosen
-      ? human(bySetting)
-      : run(GESTURE_REASONS.approved);
+    return against ? human(bySetting) : run(GESTURE_REASONS.approved);
   }
   if (asked) return run(GESTURE_REASONS.asked);
   return setting.value === 'auto' ? run(bySetting) : human(bySetting);
@@ -171,6 +183,7 @@ function judgedByOwner(
     owner,
     setting: oncePerRead(carnet, `setting:${act}`, () => gestureSetting(carnet, act)),
     handover: heardWords(carnet.jobs.require(session, job)) !== undefined,
+    permitted: permissionFor(carnet, session, job, act) !== undefined,
     judging: true,
   });
 }
@@ -274,16 +287,25 @@ function written(
   return [];
 }
 
+// The agent a held launch asks for was started another way since.
+function launched(carnet: Carnet, session: string, held: HeldGesture): boolean {
+  const [name] = held.tool === 'agent_create' ? named(held.args.name) : [];
+  const agent = name === undefined ? undefined : carnet.agents.get(session, name);
+  return !!agent && agent.startedAt >= held.at;
+}
+
 /**
- * Its agent was closed or reworked since it was asked, or what it would write was written meanwhile.
+ * Its agent was closed, replaced or reworked since it was asked, or what it would write was written meanwhile.
  * A call that began is never one: only the user can say whether it was done.
  */
 export function outdated(carnet: Carnet, session: string, held: HeldGesture): boolean {
   if (held.started) return false;
+  if (launched(carnet, session, held)) return true;
   if (!isDeepStrictEqual(written(carnet, session, held.tool, held.args), held.seen)) return true;
-  return held.agents.some(({ id, doneAt, running }) => {
+  return held.agents.some(({ id, name, doneAt, running }) => {
     const agent = carnet.agents.byId(id);
-    if (!agent || agent.status === 'closed') return true;
+    // The call names it: a substitute has another name.
+    if (!agent || agent.status === 'closed' || agent.name !== name) return true;
     return agent.doneAt !== doneAt || (!running && agent.status === 'running');
   });
 }
@@ -310,8 +332,8 @@ export const STEP_ACTS: Partial<Record<AgentStep, GestureAct>> = {
   applying: 'apply',
   applied: 'apply',
   committed: 'commit',
-  pushed: 'commit',
-  pr: 'commit',
+  pushed: 'push',
+  pr: 'push',
   dropped: 'close',
   sent_back: 'send_back',
 };
@@ -322,7 +344,7 @@ export const STEPS_WITHOUT_GESTURE: readonly AgentStep[] = ['tested', 'later', '
 function stepAct(step: AgentStep, next: unknown): GestureAct | undefined {
   const act = STEP_ACTS[step];
   // What needs more than a send back keeps its own rule.
-  const stricter = act === 'apply' || act === 'commit' || act === 'close';
+  const stricter = act === 'apply' || act === 'commit' || act === 'push' || act === 'close';
   return next === 'running' && !stricter ? 'send_back' : act;
 }
 
@@ -330,7 +352,7 @@ const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | un
   agent_apply: (args) => ({ act: 'apply', agents: (args.agents as string[]).map(sanitizeNote) }),
   agent_step: (args) => {
     const act = stepAct(args.step as AgentStep, args.next);
-    const detail = act === 'apply' || act === 'commit' ? (args.step as string) : undefined;
+    const detail = act && NEEDS_WORDS.has(act) ? (args.step as string) : undefined;
     return act && { act, agents: named(args.name), detail };
   },
   agent_answer: (args) => ({
@@ -400,11 +422,16 @@ export function gateTool(
   args: Record<string, unknown>,
   caller: number | undefined,
   woken = false,
+  // Whether a turn of an agent runs or a message is on its way; untold, nothing is known at rest.
+  busy?: (agent: number) => boolean,
 ): { waits: string } | undefined {
   const lead = caller === undefined ? undefined : carnet.agents.byId(caller);
   const maker = lead?.role === 'orchestrator' ? 'orchestrator' : 'main';
-  const words = args.words as string | undefined;
+  let words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
+  // Said by no caller: what follows tells whether the commit rests on a permission.
+  const unsaid = args.commit === undefined;
+  delete args.permitted;
   if (tool.name === JOB_DONE_TOOL && args.job !== undefined) {
     // What a held one is compared by.
     args.job = findJob(carnet, session, args.job as number | string);
@@ -427,7 +454,8 @@ export function gateTool(
     : undefined;
   if (!call) {
     // A job_done that does not commit is refused or records an end: its words are not an error.
-    if (words !== undefined && tool.name !== 'job_done') {
+    // job_allow checks its own.
+    if (words !== undefined && tool.name !== 'job_done' && tool.name !== 'job_allow') {
       throw new RucherError('INVALID_INPUT', 'words is for a gesture');
     }
     return;
@@ -442,10 +470,36 @@ export function gateTool(
   const open = known.filter((agent) => agent.status !== 'closed');
   const owner = jobOwner(carnet, session, job);
   const setting = gestureSetting(carnet, act);
-  const loopDone = open.length > 0 && open.every((agent) => endsLoop(carnet, agent));
-  const decision = decideGesture({ act, maker, job, words, owner, setting, woken, loopDone });
+  const all = (of: typeof endsLoop) => open.length > 0 && open.every((agent) => of(carnet, agent));
+  const atRest = !!busy && act === 'close' && !open.some((agent) => busy(agent.id));
+  const ended = { loopDone: all(endsLoop), nothingLeft: atRest && all(nothingLeft) };
+  // A pull request is not named by a permission to push.
+  const covers = (in_: number | null) =>
+    args.step === 'pr' ? undefined : permissionFor(carnet, session, in_, act);
+  // Every job it reaches into, when its agents are of several.
+  const jobs = lead || !known.length ? [job] : known.map((agent) => agent.job);
+  const permission = jobs.every((in_) => covers(in_)) ? covers(job) : undefined;
+  if (words !== undefined && lapsedWords(carnet, session, words)) words = undefined;
+  const permitted = permission !== undefined;
+  const decision = decideGesture({
+    act,
+    maker,
+    job,
+    words,
+    permitted,
+    owner,
+    setting,
+    woken,
+    ...ended,
+  });
   if (decision.result === 'run') {
-    record(carnet, session, agents, { act, by: maker, words, why: decision.reason });
+    const quoted = permission?.words ?? words;
+    record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
+    const without = () =>
+      decideGesture({ act, maker, job, words, owner, setting, woken, ...ended }).result;
+    if (tool.name === JOB_DONE_TOOL && permitted && (unsaid || without() !== 'run')) {
+      args.permitted = true;
+    }
     return;
   }
   requirePossible(carnet, session, tool.name, act, args);
@@ -467,6 +521,17 @@ export function gateTool(
     seen: written(carnet, session, tool.name, args),
   });
   return { waits: heldAnswer(act, subjects, decision.reason) };
+}
+
+/** Holds the commit of a job's end for the user, and says what its caller reads if it waits. */
+export function holdJobDone(
+  carnet: Carnet,
+  session: string,
+  end: { job: number; summary: string },
+  caller: number | undefined,
+): string | undefined {
+  const tool = TOOLS.find((entry) => entry.name === JOB_DONE_TOOL)!;
+  return gateTool(carnet, session, tool, { ...end, commit: true }, caller, true)?.waits;
 }
 
 function requireEndable(carnet: Carnet, session: string, job: number, commit: boolean): void {
@@ -494,14 +559,14 @@ function requirePossible(
   }
 }
 
-function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): void {
+function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' | 'at'>): number {
   const same = heldGestures(carnet, session).find(
     (held) =>
       held.tool === gesture.tool &&
       JSON.stringify(held.args) === JSON.stringify(gesture.args) &&
       !outdated(carnet, session, held),
   );
-  if (same) return;
+  if (same) return same.id;
   const { id } = carnet.events.log(session, {
     type: 'gesture_held',
     agent: gesture.agents[0]?.name,
@@ -511,7 +576,57 @@ function hold(carnet: Carnet, session: string, gesture: Omit<HeldGesture, 'id' |
     by: gesture.by === 'orchestrator' ? 'orchestrator' : 'main',
     why: gesture.why,
   });
+  return id;
 }
+
+export const PUSH_TOOL = 'push';
+
+/** Asks the user for a push the server could not make, or may not make unasked. */
+export function holdPush(carnet: Carnet, session: string, push: HeldPush, why: string): number {
+  return hold(carnet, session, {
+    act: 'push',
+    tool: PUSH_TOOL,
+    args: { ...push },
+    by: jobOwner(carnet, session, push.job),
+    caller: null,
+    job: push.job,
+    agents: [],
+    subjects: [`job ${push.job}`],
+    why,
+    seen: [],
+  });
+}
+
+/**
+ * Records a push about to be made, not shown while this process makes it: cut short, it is a
+ * question like any other.
+ */
+export function owePush(carnet: Carnet, session: string, push: HeldPush, why: string): number {
+  const id = holdPush(carnet, session, push, why);
+  running.add(`${session}:${id}`);
+  return id;
+}
+
+/** The push is left unmade by this process: it is asked. */
+export function showOwedPush(session: string, id: number): void {
+  running.delete(`${session}:${id}`);
+}
+
+/** The push was made, or has nothing left to ask. */
+export function settleOwedPush(carnet: Carnet, session: string, id: number): void {
+  carnet.events.log(session, { type: 'gesture', payload: { act: 'push', held: id } });
+  carnet.passedUp.drop(session, `gesture:${id}`);
+  running.delete(`${session}:${id}`);
+}
+
+// Not a tool anyone can call: only the user's yes to a held push runs it.
+const pushTool: Pick<ToolDefinition, 'name' | 'run'> = {
+  name: PUSH_TOOL,
+  run: (_carnet, session, args, _currentId, runtime) => {
+    if (!runtime?.push) throw new RucherError('INVALID_STATUS', 'No server runs this job');
+    return { text: '', pending: runtime.push(session, args as unknown as HeldPush) };
+  },
+};
 
 function tellOwner(carnet: Carnet, session: string, held: HeldGesture, text: string): void {
   carnet.mainContext.enqueue(session, {
@@ -580,7 +695,10 @@ export async function runHeld(
   held: HeldGesture,
   runtime: AgentRuntime,
 ): Promise<string> {
-  const tool = TOOLS.find((entry) => entry.name === held.tool)!;
+  const tool =
+    held.tool === PUSH_TOOL
+      ? (pushTool as ToolDefinition)
+      : TOOLS.find((entry) => entry.name === held.tool)!;
   running.add(`${session}:${held.id}`);
   // Named after who asked, not after the user who agreed.
   const caller = held.caller ?? undefined;

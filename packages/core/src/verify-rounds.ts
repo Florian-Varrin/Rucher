@@ -1,4 +1,5 @@
 import { WORKSPACE_PROVIDER } from './domains.ts';
+import { sessionAgents } from './read-cache.ts';
 import {
   type Agent,
   deliverablesOf,
@@ -428,9 +429,10 @@ export function heldVerify(carnet: Carnet, agent: Agent): HeldVerify | undefined
 }
 
 export function heldVerifies(carnet: Carnet, session: string, job: number): HeldVerify[] {
+  const agents = sessionAgents(carnet, session);
   return carnet.steps.list(job).flatMap(({ agentId }) => {
-    const agent = agentId === null ? undefined : carnet.agents.byId(agentId);
-    return agent?.session === session ? (heldVerify(carnet, agent) ?? []) : [];
+    const agent = agents.find((one) => one.id === agentId);
+    return agent ? (heldVerify(carnet, agent) ?? []) : [];
   });
 }
 

@@ -195,9 +195,28 @@ test('a message of the user queued during a woken turn opens theirs, and what wa
   expect(s.status('look')).toBe('closed');
 }, 45_000);
 
-test('a forced message that opens the next turn makes it the user’s', async () => {
+test('a woken turn closes an agent whose work leaves nothing to decide', async () => {
   const s = await boot();
   await s.woken('look');
+  expect(await drop(s)).not.toContain(WAITS);
+  expect(s.status('look')).toBe('closed');
+}, 45_000);
+
+test('a woken turn does not close an agent at work on a later message', async () => {
+  const s = await boot();
+  await s.woken('look');
+  await s.request().request('chat.send', {
+    session: s.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'ask busy',
+  });
+  expect(s.status('look')).toBe('review');
+  expect(await drop(s)).toContain(WAITS);
+}, 45_000);
+
+test('a forced message that opens the next turn makes it the user’s', async () => {
+  const s = await boot();
+  await s.woken('look', { questions: [QUESTION] }, 'free');
   expect(await s.say('close look', 'steer')).toMatchObject({ state: 'forced' });
   expect(await drop(s)).toContain(WAITS);
   s.endTurn();
@@ -226,6 +245,19 @@ test('a held launch that reuses the name of a closed agent still waits', async (
   });
   expect(said).toContain(WAITS);
   expect(await s.gesture()).toMatchObject({ title: 'Waiting to launch look' });
+}, 45_000);
+
+test('a held launch is withdrawn once its agent was launched another way', async () => {
+  const s = await boot();
+  await s.woken('look');
+  const launch = { name: 'next', task: 't', kind: 'research', mode: 'cold', mission: 'Look.' };
+  expect(await s.call(s.main(), 'agent_create', launch)).toContain(WAITS);
+  const { id } = (await s.gesture())!;
+  await s.agent('next');
+  await expect.poll(() => s.gesture(), soon).toBeUndefined();
+  await expect(
+    s.request().request('pending.reply', { session: s.id, item: id, option: 'gesture:run' }),
+  ).rejects.toThrow('no longer waits');
 }, 45_000);
 
 test('a held launch has no line until it runs, then one that names who asked', async () => {
@@ -458,3 +490,16 @@ test('a session whose process ends on its own calls the user to each report it h
   await expect.poll(async () => (await session(s)).waitingCount, soon).toBe(3);
   await expect.poll(() => [...called].sort(), soon).toEqual(NAMES);
 }, 60_000);
+
+test('a read-only agent asked to write a file is said at the launch to be refused', async () => {
+  const s = await boot();
+  await s.say('ask go');
+  const created = await s.call(s.main(), 'agent_create', {
+    name: 'note',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Put the state in /tmp/current/status.md.',
+  });
+  expect(created).toContain('refused a write to /tmp/current/status.md');
+}, 45_000);

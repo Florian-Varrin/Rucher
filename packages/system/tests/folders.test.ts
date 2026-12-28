@@ -7,6 +7,7 @@ import {
   homedir,
   realPath,
   realPathStrict,
+  removeFolderIn,
   removeInside,
   rucherPaths,
   strictlyInside,
@@ -23,6 +24,26 @@ test('only a folder strictly inside the root is removed', () => {
   expect(removeInside(root, inside)).toBe(true);
   expect(existsSync(inside)).toBe(false);
   expect(existsSync(root)).toBe(true);
+});
+
+test('a folder of the root is removed, never through a link nor from elsewhere', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-system-'));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'rucher-system-'));
+  mkdirSync(join(elsewhere, 'kept'));
+  symlinkSync(elsewhere, join(root, 'link'));
+  const linkedRoot = join(mkdtempSync(join(tmpdir(), 'rucher-system-')), 'root');
+  symlinkSync(elsewhere, linkedRoot);
+
+  await removeFolderIn(root, root);
+  await removeFolderIn(root, join(root, 'link'));
+  await removeFolderIn(root, join(elsewhere, 'kept'));
+  await removeFolderIn(linkedRoot, join(linkedRoot, 'kept'));
+  expect(existsSync(join(elsewhere, 'kept'))).toBe(true);
+  expect(existsSync(join(root, 'link'))).toBe(true);
+
+  mkdirSync(join(root, 'own', 'sub'), { recursive: true });
+  await removeFolderIn(root, join(root, 'own'));
+  expect(existsSync(join(root, 'own'))).toBe(false);
 });
 
 test('a leading ~ is the home folder of the given env', () => {

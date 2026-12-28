@@ -14,22 +14,32 @@ import {
   failedContext,
   noteTurnFailed,
   noteTurnRecovered,
+  OUT_OF_TOKENS,
   leadStays,
+  leadState,
   noteAnswer,
   noteRoundRead,
   moveLead,
   pausedContext,
   prepareAgentStart,
   refuseOutsideCopy,
+  replacedContext,
+  runsAgents,
   SESSION_CLOSED_CAUSE,
   SESSION_CLOSED_REASON,
   type RoomEntry,
   type Session,
   sessionFiles,
+  substituteFor,
+  temporaryPlace,
+  askedSince,
+  runName,
+  type ModelRun,
   waitingContext,
   type TranscriptUsage,
   untoldPromotion,
   PAUSED_NOTE,
+  type TokenLimit,
   WAITING_NOTE,
 } from '@rucher/core';
 import {
@@ -54,6 +64,7 @@ import {
   type MachineMonitor,
   type ProcessRef,
   removeEmptyFolder,
+  removeFolderIn,
 } from '@rucher/system';
 import {
   type CompactionState,
@@ -67,12 +78,14 @@ import {
   harnessPermissionMode,
   type Permissions,
   setCompacting,
+  isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
-import type { HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
+import type { Started, TokenLimits } from './token-limits.ts';
 
 const STOPPED_BY_SHUTDOWN = 'server stopped';
 const PROCESS_DIED = 'its process died';
@@ -122,6 +135,7 @@ interface AgentLive extends CompactionState, ProgressState {
   id: number;
   name: string;
   runner: Runner;
+  harness: Harness;
   // The effort asked of it, at its start or since.
   effort?: Effort | undefined;
   effortChange?: Promise<void> | undefined;
@@ -185,6 +199,13 @@ interface AgentLive extends CompactionState, ProgressState {
   carried?: ReadonlySet<string>;
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
+  // When it last read a message, and when the one it did something about was read.
+  readAt?: string;
+  proved?: string | undefined;
+  // Its turn failed for a token limit.
+  limited?: boolean;
+  // The limit its pause is for.
+  limit?: TokenLimit;
 }
 
 /** The main as the server sees it: mid-turn, and whether it has a conversation to fork. */
@@ -214,6 +235,9 @@ interface Queued {
   reason?: string | undefined;
   // Why it was paused; it then starts only once the machine is calm.
   paused?: string | undefined;
+  // Out of tokens: kept out of the queue for room until a person starts it.
+  limit?: boolean | undefined;
+  byHand?: boolean | undefined;
   settle?: ((result: Resumed) => void) | undefined;
   // Its own note, under the one that says why it waits.
   note: string | null;
@@ -230,6 +254,7 @@ interface KeptEntry extends RoomEntry {
   cut?: string | undefined;
   note: string | null;
   paused?: string | undefined;
+  limit?: boolean | undefined;
   // The thread it answers, where its turn began, and the wakes held behind that answer.
   thread?: number | undefined;
   turn?: string | undefined;
@@ -245,11 +270,38 @@ interface SendOptions {
   onRead?: (() => void) | undefined;
   // Sent by the server by itself, no person behind it.
   automatic?: boolean;
+  // Made again by what restarts the agent: not kept for a later server.
+  volatile?: boolean;
+}
+
+// An unread message as Carnet keeps it.
+interface Kept {
+  input: RunnerInput;
+  thread?: number | undefined;
+  silent?: boolean | undefined;
+  // A wake waiting for the turn of a thread.
+  held?: boolean | undefined;
+  // The plan version it carries.
+  plan?: number | undefined;
+  // Where the thread turn it opened began.
+  opens?: string | undefined;
+}
+
+interface Row {
+  id: string;
+  kept: Kept;
+}
+
+interface Wake {
+  id: string;
+  text: string;
 }
 
 export interface AgentRunnersOptions {
   store: CarnetStore;
   harness: Harness;
+  // Those an agent can also run on, its session keeping `harness`.
+  others?: readonly Harness[] | undefined;
   tokens: Tokens;
   mcpUrl: () => string;
   emit: Emit;
@@ -273,6 +325,8 @@ export interface AgentRunnersOptions {
   // Why an emergency is on; nothing is then started by hand.
   emergency: () => string | undefined;
   pauseToolWaitMs?: number | undefined;
+  // The session goes to a terminal: its agents' unread messages wait for its return.
+  detaching: (session: string) => boolean;
   // An agent of the session stopped, its main context line queued.
   ended: (agent: Agent, line: number, held?: boolean) => void;
   // Its runner is gone.
@@ -280,7 +334,14 @@ export interface AgentRunnersOptions {
   // An orchestrator's turn ended well, or failed.
   leadTurnEnded: (carnet: Carnet, agent: Agent) => void;
   leadFailed: (agent: Agent) => void;
+  // Its turn was cut by a token limit, which is no failure of it.
+  leadCut: (id: number) => void;
+  limits: TokenLimits;
+  // A turn of an agent failed for a token limit.
+  limitHit: (limit: TokenLimit) => void;
   leadLaunch: (id: number) => Promise<void>;
+  // Runs a start of an orchestrator through its slots.
+  leadSlot: (id: number, run: () => Promise<void>) => Promise<void>;
 }
 
 type How = 'fork' | 'cold' | 'resume';
@@ -359,7 +420,7 @@ export function stopRunningAgents(
   return ended;
 }
 
-const PAUSED_OPENING = 'You were paused because the computer';
+const PAUSED_OPENING = 'You were paused because';
 const ENDED_TEXT =
   'What you had left running was ended for the computer, such as a dev server: start again what you need.';
 
@@ -372,14 +433,17 @@ function resumeText(cause: string, cut: boolean, asked: string | undefined): str
     asked === undefined
       ? ''
       : `\n\nYou were answering this message of a thread, answer it now:\n\n${asked}`;
-  return `${PAUSED_OPENING} was reaching its limits (${cause}), and can now go on with your task. What you had left running, such as a dev server, was ended: start again what you need.${half}${then}`;
+  const why = cause.startsWith(OUT_OF_TOKENS)
+    ? `the account was ${cause}`
+    : `the computer was reaching its limits (${cause})`;
+  return `${PAUSED_OPENING} ${why}, and can now go on with your task. What you had left running, such as a dev server, was ended: start again what you need.${half}${then}`;
 }
 
 // The agents of the sessions this server drives: one runner per agent while it works.
 export class AgentRunners {
   private readonly live = new Map<number, AgentLive>();
   // Forks launched while their main was in a turn: they start from the whole turn once it ends.
-  // The deferred flag is on the agent row; the waiting messages stay in memory.
+  // The deferred flag is on the agent row.
   private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
   // The thread an agent's turn answers, until that turn ends.
   private readonly threads = new Map<number, number>();
@@ -389,8 +453,14 @@ export class AgentRunners {
   private readonly turns = new Map<number, string>();
   // The last message of that thread, as sent to the agent.
   private readonly asked = new Map<number, string>();
-  // Wakes held while that turn runs, so they do not join it. In memory only.
-  private readonly held = new Map<number, { session: string; messages: string[] }>();
+  // Wakes held while that turn runs, so they do not join it.
+  private readonly held = new Map<number, { session: string; messages: Wake[] }>();
+  // Kept messages this server already has in hand, as `agent:id`.
+  private readonly inHand = new Set<string>();
+  // Left by an earlier run: a send that fails keeps them.
+  private readonly recovered = new Set<string>();
+  // Those that wait for the end of the turn under way.
+  private readonly later = new Map<number, Row[]>();
   private readonly delivering = new Set<number>();
   private readonly starting = new Map<number, Promise<void>>();
   private readonly closingSessions = new Map<string, Promise<void>>();
@@ -402,8 +472,24 @@ export class AgentRunners {
   private stopCause = SESSION_CLOSED_CAUSE;
   private stopping = false;
   private readonly queued = new Map<number, Queued>();
+  // Out of the queue, their start under way.
+  private readonly dequeued = new Set<number>();
   // Given room, until their start reads it.
   private readonly admitted = new Set<number>();
+
+  // Being put in place of one a limit holds.
+  private readonly replacing = new Set<number>();
+  // Waited for like the others, until the next server tries again.
+  private readonly unreplaced = new Set<number>();
+
+  private harnessOf(id: string | null | undefined): Harness {
+    return this.options.others?.find((harness) => harness.id === id) ?? this.options.harness;
+  }
+
+  // The limit that keeps this one from starting now.
+  private limitOn({ model, harness }: Agent, besides?: number): TokenLimit | undefined {
+    return this.options.limits.blocking(model, besides, harness ?? this.options.harness.id);
+  }
 
   constructor(private readonly options: AgentRunnersOptions) {
     // An orchestrator takes no room: asking it must not change what there is to share.
@@ -448,13 +534,12 @@ export class AgentRunners {
     return [...this.live.values()].map((live) => ({
       session: live.session,
       agent: live.name,
-      harness: this.options.harness.id,
+      harness: live.harness.id,
       activity: live.activity,
       permissions: this.options.permissions.of(live.session, live.name),
       ...(live.context ? { context: live.context } : {}),
-      compact:
-        this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
-      images: this.options.harness.capabilities.images,
+      compact: live.harness.capabilities.compact && typeof live.runner.compact === 'function',
+      images: live.harness.capabilities.images,
       ...(live.compacting ? { compacting: true } : {}),
     }));
   }
@@ -613,6 +698,208 @@ export class AgentRunners {
     }
   }
 
+  private persist(id: number, messageId: string, kept: Kept, replaces: string[] = []): void {
+    this.inHand.add(`${id}:${messageId}`);
+    try {
+      this.locate(id).carnet.agents.keepMessage(id, messageId, kept, replaces);
+    } catch (error) {
+      this.options.log(`agent ${id} message not kept: ${(error as Error).message}`);
+    }
+  }
+
+  private forget(id: number, messageId: string): void {
+    this.inHand.delete(`${id}:${messageId}`);
+    this.recovered.delete(`${id}:${messageId}`);
+    try {
+      this.locate(id).carnet.agents.dropMessage(id, messageId);
+    } catch (error) {
+      this.options.log(`agent ${id} message not forgotten: ${(error as Error).message}`);
+    }
+  }
+
+  /** Whether what its agents have not read waits for a later server, or for the session. */
+  keeps(session: string): boolean {
+    return this.stopping || this.options.detaching(session);
+  }
+
+  settled(session: string, name: string, messageId: string, unread: boolean): void {
+    const agent = this.options.store.forSession(session).agents.get(session, name);
+    if (!agent) return;
+    if (unread) this.giveUp(agent.id, messageId);
+    else this.forget(agent.id, messageId);
+  }
+
+  // It did not reach the agent. One left by an earlier run waits for the next chance.
+  private giveUp(id: number, messageId: string): void {
+    if (this.recovered.has(`${id}:${messageId}`)) this.inHand.delete(`${id}:${messageId}`);
+    else this.forget(id, messageId);
+  }
+
+  // Nothing here holds its kept messages any more.
+  private letGo(id: number): void {
+    for (const keys of [this.inHand, this.recovered]) {
+      for (const key of keys) if (key.startsWith(`${id}:`)) keys.delete(key);
+    }
+    this.later.delete(id);
+  }
+
+  private forgetAll(carnet: Carnet, id: number): void {
+    this.letGo(id);
+    try {
+      carnet.agents.dropMessages(id);
+    } catch (error) {
+      this.options.log(`agent ${id} messages not forgotten: ${(error as Error).message}`);
+    }
+  }
+
+  /** Sends what agents have not read and nothing here holds: after a restart, or a detach. */
+  recover(session?: string, agent?: number, byHand = false): void {
+    const agents = new Map<number, Row[]>();
+    for (const row of this.options.store.workspace(null).agents.keptMessages()) {
+      if (session !== undefined && row.session !== session) continue;
+      if (agent !== undefined && row.agentId !== agent) continue;
+      const key = `${row.agentId}:${row.id}`;
+      if (this.inHand.has(key)) continue;
+      this.inHand.add(key);
+      const rows = agents.get(row.agentId) ?? [];
+      rows.push({ id: row.id, kept: row.entry as Kept });
+      agents.set(row.agentId, rows);
+    }
+    for (const [id, rows] of agents) {
+      void this.recoverAgent(id, rows, byHand).catch((error: unknown) => {
+        this.options.log(`agent ${id} unread messages not sent: ${(error as Error).message}`);
+      });
+    }
+  }
+
+  private async recoverAgent(id: number, rows: Row[], byHand: boolean): Promise<void> {
+    const release = () => rows.forEach((row) => this.inHand.delete(`${id}:${row.id}`));
+    const { carnet, agent } = this.locate(id);
+    const { archivedAt } = carnet.sessions.require(agent.session);
+    if (agent.status === 'closed' || archivedAt) return this.forgetAll(carnet, id);
+    // Kept until the server may run it: a terminal holds it, or it belongs to copied data.
+    if (!runsAgents(carnet, agent.session) || copyRefusal(carnet, agent)) return release();
+    if (agent.role === 'orchestrator') {
+      // Its messages are shown as queued while a token limit keeps it from reading them.
+      const held = leadState(agent) === 'held';
+      if (leadStays(agent) && !held) return release();
+      if (held || (!byHand && this.limitOn(agent))) {
+        this.showAway(agent, rows);
+        return release();
+      }
+    }
+    const read = await this.transcriptIds(carnet, agent);
+    if (this.stopping) return;
+    const unread = rows.filter((row) => {
+      if (!read.has(row.id)) return true;
+      const { input, plan } = row.kept;
+      noteRoundRead(carnet, id, input.text);
+      if (plan !== undefined) this.planRead(carnet, agent, plan);
+      this.forget(id, row.id);
+      return false;
+    });
+    if (unread.length === 0) return;
+    // A start cut before the agent got to work left no conversation: it is briefed again.
+    if (read.size === 0 && agent.harnessRef && !carnet.events.hasAgentEvent(id, 'launched')) {
+      carnet.agents.setHarnessRef(id, null);
+    }
+    for (const row of unread) this.recovered.add(`${id}:${row.id}`);
+    await this.replay(id, this.ordered(carnet, agent, unread));
+  }
+
+  private showAway({ session, name }: Agent, rows: Row[]): void {
+    const conversation = { session, agent: name };
+    for (const { id, kept } of rows) {
+      const { input, thread, silent } = kept;
+      if (silent || this.options.outbox.isAway(conversation, id)) continue;
+      const at = new Date().toISOString();
+      const message = { messageId: id, text: shownText(input), ...imageCount(input), at };
+      this.options.outbox.add({ ...conversation, thread, ...message }, true);
+    }
+    this.options.outbox.setAway(conversation);
+  }
+
+  // Threads first, as what waited behind their turn still does. A resume puts an unread round or
+  // promotion ahead of what it sends: the parts kept of it go first, as that one message.
+  private ordered(carnet: Carnet, agent: Agent, rows: Row[]): Row[] {
+    const untold = untoldPromotion(carnet, agent);
+    const parts = rows.filter(
+      ({ kept }) => kept.silent && kept.thread === undefined && untold?.includes(kept.input.text),
+    );
+    const others = rows.filter((row) => !parts.includes(row));
+    const sorted = [
+      ...others.filter((row) => row.kept.thread !== undefined),
+      ...others.filter((row) => row.kept.thread === undefined),
+    ];
+    const [first, ...rest] = parts;
+    if (!first || !untold) return sorted;
+    // The text that resumes a paused agent carries it.
+    if (this.queued.get(agent.id)?.cut !== undefined) {
+      for (const part of parts) this.forget(agent.id, part.id);
+      return sorted;
+    }
+    const kept = { input: { ...first.kept.input, text: untold }, silent: true };
+    this.persist(
+      agent.id,
+      first.id,
+      kept,
+      rest.map((row) => row.id),
+    );
+    return [{ id: first.id, kept }, ...sorted];
+  }
+
+  private async replay(id: number, rows: Row[]): Promise<void> {
+    const postpone = (row: Row) => this.later.set(id, [...(this.later.get(id) ?? []), row]);
+    for (const row of rows) {
+      if (this.stopping) return;
+      const { input, thread, silent, opens } = row.kept;
+      const answering = this.threads.get(id);
+      if (answering !== undefined && answering !== thread) {
+        postpone(row);
+        continue;
+      }
+      await this.guarded(id, 'did not resume', async () => {
+        const { carnet, agent } = this.locate(id);
+        const open = thread === undefined ? undefined : carnet.discussions.byId(thread);
+        try {
+          if (open && open.settledAt === null) {
+            // Its turn never had it: the thread opens again, with all its opening says.
+            if (opens !== undefined && answering === undefined) {
+              carnet.discussions.undoTurn(open.id, opens);
+            }
+            await this.sendThread(carnet, agent, carnet.discussions.byId(open.id)!, input);
+          } else await this.send(id, input, { silent: silent === true });
+        } catch (error) {
+          if ((error as RucherError).code === 'THREAD_BUSY') return void postpone(row);
+          this.giveUp(id, row.id);
+          throw error;
+        }
+      });
+    }
+  }
+
+  private sendLater(id: number): boolean {
+    const rows = this.later.get(id);
+    if (!rows) return false;
+    this.later.delete(id);
+    void this.replay(id, rows).catch((error: unknown) => {
+      this.options.log(`agent ${id} unread messages not sent: ${(error as Error).message}`);
+    });
+    return true;
+  }
+
+  private async transcriptIds(carnet: Carnet, agent: Agent): Promise<Set<string>> {
+    if (!agent.harnessRef) return new Set();
+    try {
+      const { cwd } = agentFence(carnet, agent);
+      const page = await this.options.history(agent.harnessRef, cwd, { limit: HISTORY_MAX });
+      return new Set(page.messages.map((message) => message.id));
+    } catch (error) {
+      this.options.log(`agent ${agent.name} transcript not read: ${(error as Error).message}`);
+      return new Set();
+    }
+  }
+
   // For a start that broke: one somebody stopped corrects no line.
   private failStarts(carnet: Carnet, id: number, cause: string): void {
     const agent = carnet.agents.byId(id);
@@ -656,6 +943,9 @@ export class AgentRunners {
     for (let live = this.live.get(id); live?.closing || live?.pausing; live = this.live.get(id)) {
       await (live.pausing ?? live.closing);
     }
+    // Held for a token limit, it may have handed in or be in a thread.
+    const parked = this.queued.get(id);
+    if (parked?.limit) return this.unpark(id, parked, cut, force);
     const check = () => {
       if (this.stopping) return STOPPING_REASON;
       if (this.closes.get(session) !== closes) return SESSION_CLOSED_REASON;
@@ -677,7 +967,9 @@ export class AgentRunners {
     if (agent.role === 'orchestrator') {
       // As for any resume, its session opens.
       this.options.openMain(carnet.sessions.require(agent.session));
-      moveLead(carnet, id, { to: 'resume' });
+      if (leadState(agent) === 'held') this.wakeHeld(id);
+      else moveLead(carnet, id, { to: 'resume' });
+      this.options.limits.release(`agent:${id}`);
       this.options.changed();
       return {};
     }
@@ -693,8 +985,26 @@ export class AgentRunners {
     }
     return new Promise<Resumed>((resolve) => {
       // Told now: the cause of its stop is cleared once it waits.
-      const queued = { cut: cut(), boot: true, refusal: check, settle: resolve };
+      const queued = { cut: cut(), boot: true, byHand: true, refusal: check, settle: resolve };
       this.hold(this.locate(id).agent, queued);
+    });
+  }
+
+  // A person starts one kept for a token limit: it now only waits for room.
+  private unpark(id: number, held: Queued, cut: () => string, force: boolean): Promise<Resumed> {
+    const { agent } = this.locate(id);
+    // One never started has no conversation to go on with, one that handed in no task.
+    const atTask = agent.status === 'running' && !agent.pendingStatus;
+    if (agent.harnessRef && (atTask || held.messages.length === 0)) held.cut ??= cut();
+    held.refusal = this.gone(id, this.closes.get(agent.session));
+    if (force) return this.force(id, held.cut ?? '');
+    this.options.limits.release(`agent:${id}`);
+    held.limit = undefined;
+    held.byHand = true;
+    held.told = false;
+    return new Promise<Resumed>((resolve) => {
+      held.settle = resolve;
+      this.ask(id, held);
     });
   }
 
@@ -705,12 +1015,16 @@ export class AgentRunners {
     const held = this.queued.get(id);
     // One not yet told it waits only waits for a boot slot.
     const hasRoom =
-      held && held.paused === undefined ? !held.told : this.options.room.fits(agent.level);
+      held && held.paused === undefined && !held.limit
+        ? !held.told
+        : this.options.room.fits(agent.level);
     this.options.spare(id);
     held?.settle?.({});
     let result: Resumed = {};
     const queued = held ?? this.queuedFor(agent, { cut });
     queued.settle = (settled) => (result = settled);
+    queued.limit = undefined;
+    queued.byHand = true;
     this.queued.set(id, queued);
     this.options.room.drop(String(id));
     await this.startQueued(id);
@@ -747,6 +1061,11 @@ export class AgentRunners {
   }
 
   private ask(id: number, entry: Queued, { later = false } = {}): void {
+    if (!entry.byHand) {
+      const agent = this.agentOf(id);
+      const limit = agent && this.limitOn(agent);
+      if (limit || entry.limit) return this.park(id, entry, limit);
+    }
     this.options.room.request(
       {
         key: String(id),
@@ -759,6 +1078,277 @@ export class AgentRunners {
       },
       { later },
     );
+  }
+
+  private agentOf(id: number): Agent | undefined {
+    return this.options.store.workspace(null).agents.byId(id);
+  }
+
+  private modelOf(id: number): string | null | undefined {
+    return this.agentOf(id)?.model;
+  }
+
+  // Out of the queue for room, which it would block, until a person starts it.
+  private park(id: number, entry: Queued, limit: TokenLimit | undefined): void {
+    this.options.room.drop(String(id));
+    if (limit && this.options.limits.leftAlone(`agent:${id}`, limit)) limit = undefined;
+    const known = entry.limit === true;
+    entry.limit = true;
+    entry.told = true;
+    entry.paused = undefined;
+    entry.reason = limit ? this.options.limits.cause(limit) : OUT_OF_TOKENS;
+    try {
+      const { carnet, agent } = this.locate(id);
+      // Put back by a restart, it has its mark and note.
+      if (!known || limit || !agent.note?.startsWith(PAUSED_NOTE)) {
+        const cause = limit ? this.options.limits.cause(limit) : OUT_OF_TOKENS;
+        if (agent.status === 'running') {
+          carnet.agents.markStopped(id, { kind: 'paused', cause });
+          carnet.agents.waitForRoom(id);
+        }
+        carnet.agents.moveStatus(id, agent.status, shortNote(`${PAUSED_NOTE}: ${cause}`));
+      }
+      if (limit) this.options.limits.hold(`agent:${id}`, agent.session, limit);
+      this.keep(id);
+    } catch (error) {
+      this.options.log(`agent ${id} not held: ${(error as Error).message}`);
+    }
+    entry.settle?.({ reason: `${PAUSED_NOTE}: ${OUT_OF_TOKENS}`, waiting: true });
+    entry.settle = undefined;
+    this.options.changed();
+  }
+
+  /** Pauses what runs or waits on the models a limit covers. */
+  pauseForLimit(limit: TokenLimit): void {
+    const { limits } = this.options;
+    const cause = limits.cause(limit);
+    for (const live of this.live.values()) {
+      // A refused one is paused whatever its recorded model says.
+      if (live.closing) continue;
+      if (live.harness.id !== limit.harness) continue;
+      if (!live.limited && !limits.covers(limit, this.modelOf(live.id))) continue;
+      const atWork =
+        live.limited ||
+        live.activity !== 'idle' ||
+        live.briefing !== undefined ||
+        this.options.outbox.unread({ session: live.session, agent: live.name });
+      if (!atWork) continue;
+      // An orchestrator is only cut: what woke it waits in Carnet.
+      if (live.lead) {
+        live.cutting = true;
+        limits.joined(limit, live.session);
+        this.holdLead(live.id, limit);
+        this.options.leadCut(live.id);
+        // What it has not read stays in Carnet, to be sent again.
+        for (const id of live.sent.keys()) this.recovered.add(`${live.id}:${id}`);
+        const conversation = { session: live.session, agent: live.name };
+        for (const id of this.options.outbox.setAway(conversation)) {
+          this.inHand.delete(`${live.id}:${id}`);
+        }
+        void this.stop(live.id);
+      } else void this.pause(live.id, cause, false, limit);
+    }
+    for (const [id, entry] of this.queued) {
+      const agent = this.agentOf(id);
+      const harness = agent?.harness ?? this.options.harness.id;
+      if (entry.byHand || harness !== limit.harness) continue;
+      if (!limits.covers(limit, agent?.model)) continue;
+      this.park(id, entry, limit);
+    }
+  }
+
+  private holdLead(id: number, limit: TokenLimit): void {
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (leadStays(agent) && leadState(agent) !== 'held') return;
+      if (this.options.limits.leftAlone(`agent:${id}`, limit)) return;
+      this.options.limits.hold(`agent:${id}`, agent.session, limit);
+      const cause = this.options.limits.cause(limit);
+      if (agent.stopped) carnet.agents.recause(id, cause);
+      else carnet.agents.markStopped(id, { kind: 'paused', cause });
+      carnet.agents.moveStatus(id, agent.status, shortNote(`${PAUSED_NOTE}: ${cause}`));
+    } catch (error) {
+      this.options.log(`orchestrator ${id} not held: ${(error as Error).message}`);
+    }
+  }
+
+  // Lifts the hold and tells it to go on; what it has not read follows.
+  private wakeHeld(id: number): boolean {
+    const { carnet, agent } = this.locate(id);
+    const { archivedAt } = carnet.sessions.require(agent.session);
+    if (archivedAt || !runsAgents(carnet, agent.session)) return false;
+    this.dequeued.add(id);
+    const run = async () => {
+      // A stop may have come while it waited for its slot.
+      if (leadState(this.locate(id).agent) !== 'held') return;
+      if (this.options.limits.isClosed(`agent:${id}`)) return;
+      this.options.openMain(carnet.sessions.require(agent.session));
+      const text = resumeText(OUT_OF_TOKENS, false, undefined);
+      await this.send(id, { id: randomUUID(), text }, { silent: true, volatile: true });
+    };
+    void this.options
+      .leadSlot(id, run)
+      .catch((error: unknown) => {
+        this.options.log(`orchestrator ${agent.name} not resumed: ${(error as Error).message}`);
+        this.options.limits.release(`agent:${id}`);
+        this.options.leadFailed(agent);
+      })
+      .finally(() => this.dequeued.delete(id));
+    return true;
+  }
+
+  /** Lets one a limit holds go on, unless another limit holds it too. */
+  goOnHeld(id: number, limit: number, trial: boolean): Started {
+    const agent = this.options.store.workspace(null).agents.byId(id);
+    if (!agent) return 'gone';
+    const lead = agent.role === 'orchestrator';
+    const entry = this.queued.get(id);
+    // Already on its way through its slots.
+    if (lead && this.dequeued.has(id)) return 'later';
+    if (lead ? leadState(agent) !== 'held' : !entry?.limit) {
+      // Its pause may still be under way.
+      return this.live.get(id)?.pausing ? 'later' : 'gone';
+    }
+    if (this.limitOn(agent, limit)) return 'later';
+    if (lead) return this.wakeHeld(id) ? 'started' : 'gone';
+    this.letGoOn(id, entry!, trial);
+    return 'started';
+  }
+
+  /** Whether a new agent is to take its place under this limit, or is doing so. */
+  replaceable(id: number, limit: TokenLimit): boolean {
+    if (this.replacing.has(id)) return true;
+    const agent = this.agentOf(id);
+    if (!agent || agent.status === 'closed' || this.unreplaced.has(id)) return false;
+    const { carnet } = this.locate(id);
+    // One put there for this limit goes on by itself until it has started once.
+    if (carnet.agents.takeover(id)?.limit === limit.id) return agent.harnessRef === null;
+    // Handed in and asked nothing since, it only waits.
+    return askedSince(carnet, agent) && 'run' in substituteFor(carnet, limit, agent);
+  }
+
+  /** Puts a new agent in its place, then lets that one go on. */
+  substitute(id: number, limit: TokenLimit): 'replacing' | 'no' {
+    if (this.replacing.has(id)) return 'replacing';
+    if (!this.replaceable(id, limit)) return 'no';
+    const { carnet, agent } = this.locate(id);
+    // Already in its place, started as soon as nothing else holds it.
+    if (carnet.agents.takeover(id)?.limit === limit.id) {
+      if (this.goOnHeld(id, limit.id, false) === 'gone') this.options.limits.release(`agent:${id}`);
+      return 'replacing';
+    }
+    // Its pause may still be under way.
+    const lead = agent.role === 'orchestrator';
+    const paused = lead ? leadState(agent) === 'held' : !!this.queued.get(id)?.limit;
+    if (!paused || this.live.get(id)?.pausing) return 'replacing';
+    const found = substituteFor(carnet, limit, agent);
+    if (!('run' in found)) return 'no';
+    this.replacing.add(id);
+    void this.replace(id, limit, found.run)
+      .catch((error: unknown) => {
+        this.unreplaced.add(id);
+        this.options.log(`agent ${agent.name} not replaced: ${(error as Error).message}`);
+      })
+      .finally(() => this.replacing.delete(id));
+    return 'replacing';
+  }
+
+  // Two never write in one place: the old one and all it started end before the new one is made.
+  private async replace(id: number, limit: TokenLimit, run: ModelRun): Promise<void> {
+    await this.stop(id);
+    await endProcesses(await this.processesOf(id));
+    // Tried again at the next tick while anything of it runs.
+    const left = await this.processesOf(id);
+    if (left.length > 0) return;
+    // A person may have started it meanwhile.
+    if (this.stopping || this.live.has(id) || !this.options.limits.isHeld(`agent:${id}`)) return;
+    const { carnet, agent } = this.locate(id);
+    const { archivedAt } = carnet.sessions.require(agent.session);
+    if (agent.status === 'closed' || archivedAt || !runsAgents(carnet, agent.session)) return;
+    if (this.options.limits.isClosed(`agent:${id}`) || this.closingSessions.has(agent.session)) {
+      return;
+    }
+    const next = carnet.agents.successorName(agent.session, agent.name);
+    carnet.agents.replace(agent.session, agent.name, {
+      name: next,
+      harness: run.harness,
+      model: run.model ?? null,
+      takeover: {
+        limit: limit.id,
+        transcript: this.transcriptOf(carnet, agent),
+        handedIn: agent.doneAt !== null,
+        cut: this.queued.get(id)?.cut !== undefined,
+      },
+    });
+    this.options.outbox.rename({ session: agent.session, agent: agent.name }, next);
+    this.startThreadsAnew(carnet, id);
+    this.lastEffort.delete(id);
+    this.asked.delete(id);
+    const entry = this.queued.get(id);
+    if (entry) {
+      // It cut a conversation the new one never had.
+      entry.cut = undefined;
+      this.keep(id);
+    }
+    this.options.log(
+      `agent ${agent.name} of ${agent.session} replaced by ${next} on ${runName(run)}`,
+    );
+    carnet.mainContext.enqueue(agent.session, replacedContext(agent, next, runName(run)));
+    this.options.changed();
+    if (this.goOnHeld(id, limit.id, false) === 'gone') this.options.limits.release(`agent:${id}`);
+  }
+
+  // Its conversation is new: the turn it answers begins where that one does.
+  private startThreadsAnew(carnet: Carnet, id: number): void {
+    if (this.turns.has(id)) this.turns.set(id, '');
+    for (const { agentId, id: messageId, entry } of carnet.agents.keptMessages()) {
+      const kept = entry as Kept;
+      if (agentId !== id || kept.opens === undefined) continue;
+      carnet.agents.keepMessage(id, messageId, { ...kept, opens: '' });
+    }
+  }
+
+  private transcriptOf(carnet: Carnet, agent: Agent): string | undefined {
+    const main = carnet.sessions.require(agent.session);
+    const ref = agent.harnessRef;
+    if (!ref || this.harnessOf(agent.harness) !== this.options.harness) return undefined;
+    return sessionFiles(main)
+      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
+      .find((path) => path.endsWith('.jsonl'));
+  }
+
+  /** Whether one let go on still waits for room. */
+  waitsToStart(id: number): boolean {
+    const queued = this.queued.get(id);
+    return !!queued && !queued.limit;
+  }
+
+  /** Whether one that was tried is still on its way or at work. */
+  trying(id: number): boolean {
+    const live = this.live.get(id);
+    return (
+      this.dequeued.has(id) ||
+      (!!live && !live.closing && (live.activity !== 'idle' || live.briefing !== undefined))
+    );
+  }
+
+  private letGoOn(id: number, entry: Queued, byHand: boolean): void {
+    this.options.limits.release(`agent:${id}`);
+    try {
+      const { agent } = this.locate(id);
+      const atTask = agent.status === 'running' && !agent.pendingStatus;
+      if (agent.harnessRef && (atTask || entry.messages.length === 0)) {
+        entry.cut ??= resumeText(OUT_OF_TOKENS, false, this.asked.get(id));
+      }
+      entry.refusal = this.gone(id, this.closes.get(agent.session));
+      entry.limit = undefined;
+      entry.byHand = byHand;
+      entry.boot = true;
+      this.ask(id, entry);
+      this.keep(id);
+    } catch (error) {
+      this.options.log(`agent ${id} not resumed: ${(error as Error).message}`);
+    }
   }
 
   // Written once it waits for room, or holds what was sent to it.
@@ -777,9 +1367,9 @@ export class AgentRunners {
         shown: this.options.outbox.queued(conversation, thread),
         ...(queued.cut === undefined ? {} : { cut: queued.cut }),
         ...(queued.paused === undefined ? {} : { paused: queued.paused }),
+        ...(queued.limit ? { limit: true } : {}),
         note: queued.note,
         ...(thread === undefined ? {} : { thread, turn: this.turns.get(id) }),
-        held: this.held.get(id)?.messages,
       };
       carnet.agents.keepRoomEntry(id, entry);
     } catch (error) {
@@ -829,6 +1419,7 @@ export class AgentRunners {
     if (!queued) return undefined;
     this.queued.delete(id);
     this.options.room.drop(String(id));
+    this.options.limits.release(`agent:${id}`);
     try {
       const { carnet, agent } = this.locate(id);
       carnet.agents.leaveRoom(id);
@@ -861,6 +1452,7 @@ export class AgentRunners {
       queued.settle = undefined;
     };
     const failure = cut === undefined ? 'did not start' : 'did not resume';
+    this.dequeued.add(id);
     await this.guarded(id, failure, async () => {
       const { carnet, agent } = this.locate(id);
       if (agent.status === 'closed' || this.live.has(id) || this.deferred.has(id)) return;
@@ -884,6 +1476,7 @@ export class AgentRunners {
         this.admitted.delete(id);
       }
     });
+    this.dequeued.delete(id);
     // One the machine paused and takes up again by itself.
     if (queued.paused !== undefined && !queued.settle) {
       const { carnet, agent } = this.locate(id);
@@ -951,18 +1544,28 @@ export class AgentRunners {
   restore(agent: Agent, kept: RoomEntry): void {
     const { id, session, name } = agent;
     const entry = kept as KeptEntry;
-    const { since, boot, messages, shown, cut, note, paused, thread, turn, held } = entry;
+    const { since, boot, messages, shown, cut, note, paused, thread, turn, held, limit } = entry;
     const { waitsSince } = entry;
     if (thread !== undefined) this.threads.set(id, thread);
     if (turn !== undefined) this.turns.set(id, turn);
-    if (held) this.held.set(id, { session, messages: held });
+    // An entry of an older server holds the wakes themselves.
+    if (held) {
+      const wakes = held.map((text) => ({ id: randomUUID(), text }));
+      for (const wake of wakes) {
+        this.persist(id, wake.id, { input: wake, silent: true, held: true });
+      }
+      this.held.set(id, { session, messages: wakes });
+    }
+    for (const { id: messageId } of messages) {
+      if (messageId !== undefined) this.inHand.add(`${id}:${messageId}`);
+    }
     for (const { state: _state, ...message } of shown) {
       this.options.outbox.add({ session, agent: name, thread, ...message }, true);
     }
     const told = waitsSince !== undefined;
     // The calm it waits for is counted from now.
     if (paused !== undefined) this.options.room.troubled();
-    this.hold(agent, { since, boot, messages, cut, note, told, paused }, { later: true });
+    this.hold(agent, { since, boot, messages, cut, note, told, paused, limit }, { later: true });
   }
 
   private async continue(carnet: Carnet, agent: Agent, cut: string): Promise<string | undefined> {
@@ -971,7 +1574,8 @@ export class AgentRunners {
       const { cwd } = agentFence(carnet, agent);
       if (!exists(cwd)) throw new Error(`its folder is gone: ${cwd}`);
       // Nothing is awaited before the runner is listed: a second call finds it running.
-      const sent = this.send(id, { id: randomUUID(), text: cut }, { silent: true });
+      const resume = { id: randomUUID(), text: cut };
+      const sent = this.send(id, resume, { silent: true, volatile: true });
       const live = this.live.get(id);
       await sent;
       if (this.deferred.has(id)) return DEFERRED_REASON;
@@ -995,6 +1599,36 @@ export class AgentRunners {
   shuttingDown(): void {
     this.stopping = true;
     this.stopCause = STOPPED_BY_SHUTDOWN;
+    for (const live of this.live.values()) this.holdNow(live);
+  }
+
+  // A pause for a token limit still under way is written now: nothing is once the server stops.
+  private holdNow(live: AgentLive): void {
+    const { id, limit } = live;
+    if (!limit || !live.pausing || this.queued.has(id)) return;
+    try {
+      const { carnet, agent } = this.locate(id);
+      const running = agent.status === 'running' && !agent.pendingStatus;
+      const why = this.options.limits.cause(limit);
+      if (running) {
+        carnet.agents.markStopped(id, { kind: 'paused', cause: why });
+        carnet.agents.waitForRoom(id);
+      }
+      this.options.limits.hold(`agent:${id}`, agent.session, limit);
+      this.queued.set(
+        id,
+        this.queuedFor(this.locate(id).agent, {
+          // Its messages are kept in Carnet, and join it from there.
+          cut: running ? resumeText(why, false, this.asked.get(id)) : undefined,
+          boot: true,
+          told: true,
+          limit: true,
+        }),
+      );
+      this.keep(id);
+    } catch (error) {
+      this.options.log(`agent ${id} not held: ${(error as Error).message}`);
+    }
   }
 
   launch(id: number): Promise<void> {
@@ -1027,7 +1661,10 @@ export class AgentRunners {
     this.refuseClosing(carnet, agent);
     refuseOutsideCopy(copyRefusal(carnet, agent));
     const main = carnet.sessions.require(agent.session);
-    const fork = agent.context !== 'cold' && this.canFork(main);
+    const fork =
+      agent.context !== 'cold' &&
+      this.harnessOf(agent.harness) === this.options.harness &&
+      this.canFork(main);
     if (fork && this.options.main(main).working) {
       this.deferred.set(agent.id, { session: agent.session, messages });
       carnet.agents.setDeferred(agent.id, true);
@@ -1041,8 +1678,11 @@ export class AgentRunners {
 
   // May this start? Asked right before its process is made.
   private admits(agent: Agent): boolean {
+    if (this.admitted.delete(agent.id)) return true;
+    // An orchestrator starts by itself only when its leader says so, which a limit holds back.
     if (agent.role === 'orchestrator') return true;
-    return this.admitted.delete(agent.id) || this.options.room.fits(agent.level);
+    if (this.limitOn(agent)) return false;
+    return this.options.room.fits(agent.level);
   }
 
   /** After a restart, a deferred fork starts when its session is opened: the main is idle. */
@@ -1075,7 +1715,12 @@ export class AgentRunners {
       since: Date.now(),
       boot: true,
       start: async () => {
-        if (!waits()) return;
+        const row = waits();
+        if (!row) return;
+        if (this.limitOn(row)) {
+          carnet.agents.setDeferred(id, false);
+          return this.hold(row, {});
+        }
         this.admitted.add(id);
         await this.launch(id);
         this.admitted.delete(id);
@@ -1117,7 +1762,7 @@ export class AgentRunners {
   private takenEffort(agent: Agent): Effort | undefined {
     const { effort, model } = agent;
     if (!isEffort(effort)) return undefined;
-    const takes = model ? this.options.harness.capabilities.effort(model) : undefined;
+    const takes = model ? this.harnessOf(agent.harness).capabilities.effort(model) : undefined;
     return !takes || takes.includes(effort) ? effort : undefined;
   }
 
@@ -1128,11 +1773,12 @@ export class AgentRunners {
     how: How,
     messages: readonly RunnerInput[],
   ): Promise<void> {
-    const { harness, tokens } = this.options;
+    const { tokens } = this.options;
+    const harness = this.harnessOf(agent.harness);
     if (agent.harness && agent.harness !== harness.id) {
       throw new RucherError(
         'HARNESS_UNAVAILABLE',
-        `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
+        `${agent.name} runs on ${agent.harness}, this server on ${this.options.harness.id}`,
       );
     }
     if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
@@ -1184,6 +1830,7 @@ export class AgentRunners {
       id: agent.id,
       name: agent.name,
       runner,
+      harness,
       effort,
       token,
       temporary: prepared.temporary,
@@ -1274,7 +1921,7 @@ export class AgentRunners {
 
   // Whether a message sent now is read after something else: its turn, its brief or a message.
   private mustWait(agent: Agent): boolean {
-    if (!this.options.harness.capabilities.delivery) return false;
+    if (!this.harnessOf(agent.harness).capabilities.delivery) return false;
     if (this.deferred.has(agent.id) || this.queued.has(agent.id)) return true;
     if (this.options.outbox.unread({ session: agent.session, agent: agent.name })) return true;
     const live = this.live.get(agent.id);
@@ -1319,11 +1966,34 @@ export class AgentRunners {
   /** A message to the agent: sent to its runner, or resuming its conversation. */
   async send(id: number, message: string | RunnerInput, options: SendOptions = {}): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
+    const messageId = input.id ?? randomUUID();
+    // Written before anything is awaited. What the server sends by itself it works out again.
+    const kept: Kept | undefined =
+      options.automatic || options.volatile
+        ? undefined
+        : { input: { ...input, id: messageId }, silent: options.silent };
+    if (kept) this.persist(id, messageId, kept);
+    try {
+      await this.dispatch(id, input, messageId, kept, options);
+    } catch (error) {
+      if (kept && !this.keeps(this.locate(id).agent.session)) this.giveUp(id, messageId);
+      throw error;
+    }
+  }
+
+  private async dispatch(
+    id: number,
+    input: RunnerInput,
+    messageId: string,
+    kept: Kept | undefined,
+    options: SendOptions,
+  ): Promise<void> {
     // Followed only once a closing runner is gone: its release forgets what it was given.
     for (let live = this.live.get(id); live?.closing || live?.pausing; live = this.live.get(id)) {
       await (live.pausing ?? live.closing);
     }
     const { carnet, agent } = this.locate(id);
+    const held = agent.role === 'orchestrator' && leadState(agent) === 'held';
     if (agent.role === 'orchestrator') {
       // What the server sends never lifts a stop only a person lifts.
       if (!options.automatic) moveLead(carnet, id, { to: 'resume' });
@@ -1336,7 +2006,12 @@ export class AgentRunners {
       input.text.startsWith('/') || this.options.outbox.carriesPlan(conversation)
         ? undefined
         : carnet.plans.update(agent);
-    const sent = update ? { ...input, text: `${update.text}\n\n${input.text}` } : input;
+    if (kept && update) this.persist(id, messageId, { ...kept, plan: update.version });
+    const sent = {
+      ...input,
+      id: messageId,
+      ...(update ? { text: `${update.text}\n\n${input.text}` } : {}),
+    };
     const read =
       update || options.onRead
         ? () => {
@@ -1347,12 +2022,17 @@ export class AgentRunners {
     if (input.id === undefined) {
       await this.forward(id, sent);
       read?.();
-      return;
+    } else {
+      await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
+        ...options,
+        onRead: read,
+      });
     }
-    await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
-      ...options,
-      onRead: read,
-    });
+    // What the limit kept from it follows what lifted the hold.
+    if (held) {
+      this.options.limits.release(`agent:${id}`);
+      this.recover(agent.session, id, true);
+    }
   }
 
   private planRead(carnet: Carnet, agent: Agent, version: number): void {
@@ -1377,6 +2057,10 @@ export class AgentRunners {
     const { outbox } = this.options;
     const conversation = { session: agent.session, agent: agent.name };
     if (!outbox.has(conversation, messageId)) return false;
+    if (outbox.isAway(conversation, messageId)) {
+      outbox.remove(conversation, messageId, 'withdrawn');
+      return true;
+    }
     const waiting = this.deferred.get(agent.id) ?? this.queued.get(agent.id);
     if (waiting) {
       const withdrawn = waiting.messages.find((message) => message.id === messageId);
@@ -1530,9 +2214,19 @@ export class AgentRunners {
     // Taken before any await, so two first messages to different threads cannot both pass.
     this.threads.set(agent.id, discussion.id);
     const fresh = answering === undefined;
-    await this.tracked(agent, input, discussion.id, () =>
-      this.answerIn(carnet, agent, discussion, input, fresh),
-    );
+    const messageId = input.id ?? randomUUID();
+    this.persist(agent.id, messageId, {
+      input: { ...input, id: messageId },
+      thread: discussion.id,
+    });
+    try {
+      await this.tracked(agent, input, discussion.id, () =>
+        this.answerIn(carnet, agent, discussion, { ...input, id: messageId }, fresh),
+      );
+    } catch (error) {
+      if (!this.keeps(agent.session)) this.giveUp(agent.id, messageId);
+      throw error;
+    }
   }
 
   private async answerIn(
@@ -1550,6 +2244,7 @@ export class AgentRunners {
           ref = await this.transcriptEnd(carnet, agent);
           carnet.discussions.startTurn(discussion.id, ref);
           this.turns.set(agent.id, ref);
+          this.persist(agent.id, input.id!, { input, thread: discussion.id, opens: ref });
         })();
         this.starting.set(agent.id, start);
         await start;
@@ -1586,36 +2281,47 @@ export class AgentRunners {
     }
   }
 
-  private takeHeld(id: number): string[] {
+  private takeHeld(id: number): Wake[] {
     const messages = this.held.get(id)?.messages ?? [];
     this.held.delete(id);
     return messages;
   }
 
   private discardHeld(id: number): void {
-    const count = this.takeHeld(id).length;
-    if (count > 0) this.options.log(`agent ${id}: ${count} held message(s) discarded`);
+    const session = this.held.get(id)?.session;
+    const wakes = this.takeHeld(id);
+    if (session === undefined || this.keeps(session)) return;
+    for (const wake of wakes) this.forget(id, wake.id);
+    if (wakes.length > 0) {
+      this.options.log(`agent ${id}: ${wakes.length} held message(s) discarded`);
+    }
   }
 
   // One message, so no thread message can come between two of them; none passes while it is on
   // its way, a runner still closing included.
-  private deliver(id: number, messages: string[], before?: () => Promise<void>): Promise<void> {
-    if (messages.length === 0) return Promise.resolve();
+  private deliver(id: number, wakes: Wake[], before?: () => Promise<void>): Promise<void> {
+    if (wakes.length === 0) return Promise.resolve();
     this.delivering.add(id);
+    const input = { id: randomUUID(), text: wakes.map((wake) => wake.text).join('\n\n') };
+    this.persist(
+      id,
+      input.id,
+      { input, silent: true },
+      wakes.map((wake) => wake.id),
+    );
     // Read before the runner is marked working: a text it takes while idle opens its next turn.
     const waits = before ? undefined : this.waitsBehind(id);
     // Taken before any await, so a thread message cannot pass before the runner reports it.
     const live = this.live.get(id);
     if (live && !live.closing) live.activity = 'working';
     return this.guarded(id, before ? 'did not restart' : 'did not resume', async () => {
-      await before?.();
-      if (this.locate(id).agent.status === 'closed') return this.stop(id);
       try {
-        await this.send(
-          id,
-          { id: randomUUID(), text: messages.join('\n\n') },
-          { silent: true, waits },
-        );
+        await before?.();
+        if (this.locate(id).agent.status === 'closed') {
+          this.forget(id, input.id);
+          return this.stop(id);
+        }
+        await this.send(id, input, { silent: true, waits });
       } catch (error) {
         const failed = this.live.get(id);
         if (failed) failed.activity = 'idle';
@@ -1662,11 +2368,13 @@ export class AgentRunners {
   }
 
   wake(id: number, message: string): Promise<void> {
-    if (!this.threads.has(id)) return this.deliver(id, [message]);
+    const wake = { id: randomUUID(), text: message };
+    if (!this.threads.has(id)) return this.deliver(id, [wake]);
     return this.guarded(id, 'did not resume', async () => {
       const held = this.held.get(id) ?? { session: this.locate(id).agent.session, messages: [] };
-      held.messages.push(message);
+      held.messages.push(wake);
       this.held.set(id, held);
+      this.persist(id, wake.id, { input: wake, silent: true, held: true });
       this.keep(id);
       this.options.log(`agent ${id}: message held until its thread turn ends`);
     });
@@ -1674,7 +2382,8 @@ export class AgentRunners {
 
   // Where it runs changed: its runner stops, and its conversation resumes there.
   restart(id: number, message: string): Promise<void> {
-    return this.deliver(id, [...this.takeHeld(id), message], () => this.stop(id));
+    const wake = { id: randomUUID(), text: message };
+    return this.deliver(id, [...this.takeHeld(id), wake], () => this.stop(id));
   }
 
   async compact(id: number, focus?: string): Promise<boolean> {
@@ -1690,7 +2399,7 @@ export class AgentRunners {
     if (!live.runner.compact) {
       throw new ProtocolError(
         ERROR_CODES.NOT_SUPPORTED,
-        `The ${this.options.harness.id} harness cannot compact`,
+        `The ${live.harness.id} harness cannot compact`,
       );
     }
     if (live.compaction) return true;
@@ -1743,13 +2452,26 @@ export class AgentRunners {
     try {
       const { carnet, agent } = this.locate(id);
       if (agent.deferred) carnet.agents.setDeferred(id, false);
-      if (!this.live.has(id)) {
-        this.options.outbox.stopped({ session: agent.session, agent: agent.name });
-      }
+      const conversation = { session: agent.session, agent: agent.name };
+      this.options.outbox.bringBack(conversation);
+      if (!this.live.has(id)) this.options.outbox.stopped(conversation);
+      this.forgetAll(carnet, id);
     } catch {
       // The row may already be gone.
     }
     await this.stop(id);
+    void this.removeTemporary(id);
+  }
+
+  // What the agent filled it with, such as clones, would pile up.
+  private async removeTemporary(id: number): Promise<void> {
+    try {
+      const { carnet, agent } = this.locate(id);
+      const place = agent.status === 'closed' ? temporaryPlace(carnet, agent) : undefined;
+      if (place) await removeFolderIn(place.root, place.path);
+    } catch (error) {
+      this.options.log(`agent ${id} temporary folder not removed: ${(error as Error).message}`);
+    }
   }
 
   hasProcess(id: number): boolean {
@@ -1769,7 +2491,7 @@ export class AgentRunners {
   }
 
   goesOn(id: number): boolean {
-    if (this.held.has(id)) return true;
+    if (this.held.has(id) || this.later.has(id)) return true;
     const { agent } = this.locate(id);
     return this.options.outbox.waits({ session: agent.session, agent: agent.name });
   }
@@ -1778,6 +2500,7 @@ export class AgentRunners {
   private async stopLead(id: number): Promise<boolean> {
     const { carnet } = this.locate(id);
     if (!moveLead(carnet, id, { to: 'stop' })) return false;
+    this.options.limits.release(`agent:${id}`);
     this.deferred.delete(id);
     carnet.agents.setDeferred(id, false);
     await this.stop(id);
@@ -1787,11 +2510,27 @@ export class AgentRunners {
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
     if (this.exempt(id)) return this.stopLead(id);
+    this.leaveHeld(id);
     if (!this.inTurn(id)) return false;
     const live = this.live.get(id)!;
     live.untold = options.untold;
     await live.runner.interrupt();
     return true;
+  }
+
+  /** The session's agents a token limit holds stay paused until a person starts them. */
+  leavePaused(session: string): void {
+    for (const [id, queued] of this.queued) if (queued.session === session) this.leaveHeld(id);
+  }
+
+  private leaveHeld(id: number): void {
+    const leave = () => {
+      if (this.queued.get(id)?.limit) this.options.limits.leave(`agent:${id}`);
+    };
+    // A pause under way holds it only at its end.
+    const pausing = this.live.get(id)?.pausing;
+    if (pausing) void pausing.then(leave);
+    else leave();
   }
 
   handedIn(id: number): boolean {
@@ -1821,11 +2560,13 @@ export class AgentRunners {
    * Stops an agent for the machine's sake: the tool call in progress ends, its turn and its runner
    * stop, what it left running is ended, and it waits in the queue to go on.
    */
-  pause(id: number, cause: string, emergency: boolean): Promise<void> {
+  pause(id: number, cause: string, emergency: boolean, limit?: TokenLimit): Promise<void> {
     if (this.exempt(id)) return Promise.resolve();
     const live = this.live.get(id);
     if (!live) return this.endLeftovers(id, cause, emergency);
     live.urgent = emergency || (live.pausing !== undefined && live.urgent === true);
+    // A pause already under way takes it into account.
+    if (limit) live.limit = limit;
     if (live.pausing) return live.pausing;
     if (live.closing) return live.closing;
     // Listed before anything is awaited: a message sent meanwhile waits.
@@ -1848,13 +2589,14 @@ export class AgentRunners {
     const briefed = live.briefing?.done;
     if (briefed) await this.answered(live, 'not briefed', () => briefed);
     const cut = await this.toolsEnded(live);
-    // Handed in meanwhile, what it left may be in use.
-    const spared = () => !live.urgent && this.handedIn(id);
+    // Handed in meanwhile, what it left may be in use. A refused turn must still be ended.
+    const spared = () => !live.urgent && !live.limit && this.handedIn(id);
+    const inUse = () => !live.urgent && this.handedIn(id);
     const messages = spared() ? [] : await this.takeBack(live);
     const processes = await this.processesOf(id);
     if (this.stopping || this.live.get(id) !== live || live.closing) {
       await this.giveBack(live, messages);
-      if (spared()) return;
+      if (inUse()) return;
       await endProcesses(processes);
       // An emergency takes what a hand in left: its session is told.
       if (!this.stopping && processes.length > 0 && this.handedIn(id)) this.tellEnded(id, cause);
@@ -1864,41 +2606,54 @@ export class AgentRunners {
     const { carnet, agent } = this.locate(id);
     const threaded = this.threads.has(id);
     const running = agent.status === 'running' && !agent.pendingStatus;
-    // One that waits for the human is not set back to work.
-    const resumes = (running || threaded) && (live.activity !== 'idle' || messages.length > 0);
-    if (running) carnet.agents.markStopped(id, { kind: 'paused', cause });
+    const { limit } = live;
+    const why = limit ? this.options.limits.cause(limit) : cause;
+    const atWork = live.activity !== 'idle';
+    // One that waits for the human is not set back to work. A limit also cuts the turn of one that
+    // handed in and was written to since.
+    const resumes = limit
+      ? messages.length > 0 || (atWork && (!agent.pendingStatus || threaded))
+      : (running || threaded) && (atWork || messages.length > 0);
+    if (running) carnet.agents.markStopped(id, { kind: 'paused', cause: why });
     let entry: Queued | undefined;
     if (resumes) {
       // Kept as waiting, a server that stops now does not mark it down.
       if (running) carnet.agents.waitForRoom(id);
       entry = this.queuedFor(this.locate(id).agent, {
         messages,
-        cut: resumeText(cause, cut, messages.length > 0 ? undefined : this.asked.get(id)),
+        // One that handed on its closing line only has its messages to read.
+        cut:
+          limit && agent.pendingStatus && !threaded
+            ? undefined
+            : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
         told: true,
-        paused: cause,
+        ...(limit ? { limit: true } : { paused: why }),
         refusal: this.gone(id, this.closes.get(session)),
       });
       // Written with the mark: a server that dies from here on finds its place.
       this.queued.set(id, entry);
+      if (limit) this.options.limits.hold(`agent:${id}`, session, limit);
       this.keep(id);
       live.carried = new Set(messages.flatMap((message) => message.id ?? []));
     }
     if (live.activity !== 'idle') await this.cutTurn(live);
     await this.stop(id, { keepThread: resumes && threaded });
-    if (running || entry) this.notePause(carnet, agent, 'pause', cause);
-    // A close of its session has taken it out of the queue.
-    if (entry && this.queued.get(id) === entry && this.closes.get(session) === closes) {
-      this.ask(id, entry, { later: true });
-    }
+    if (running || entry) this.notePause(carnet, agent, 'pause', why);
+    // Its end is told before it is held, whose note would be lost.
     if (this.locate(id).agent.pendingStatus) {
       const after = carnet.agents.turnEnded(id, live.usage);
       if (after) this.done(after);
     }
-    if (!resumes && spared()) return;
-    await endProcesses([...processes, ...(await this.processesOf(id))]);
-    this.options.log(`agent ${agent.name} of ${session} paused: ${cause}`);
-    carnet.mainContext.enqueue(session, pausedContext(agent, cause, resumes));
+    if (limit) this.options.limits.joined(limit, session);
+    // A close of its session has taken it out of the queue.
+    if (entry && this.queued.get(id) === entry && this.closes.get(session) === closes) {
+      this.ask(id, entry, { later: true });
+    }
+    if (!resumes && inUse()) return;
+    if (!(limit && inUse())) await endProcesses([...processes, ...(await this.processesOf(id))]);
+    this.options.log(`agent ${agent.name} of ${session} paused: ${why}`);
+    carnet.mainContext.enqueue(session, pausedContext(agent, why, resumes));
     this.options.changed();
   }
 
@@ -2096,6 +2851,13 @@ export class AgentRunners {
       keepWaiting: this.stopping,
     });
     for (const agent of ended) this.done(agent);
+    const keeps = this.keeps(session);
+    for (const agent of carnet.agents.list(session)) {
+      // What a held orchestrator has not read stays with its hold, which a close leaves.
+      const held = agent.role === 'orchestrator' && leadState(agent) === 'held';
+      if (keeps || held) this.letGo(agent.id);
+      else this.forgetAll(carnet, agent.id);
+    }
     this.options.changed();
   }
 
@@ -2366,6 +3128,7 @@ export class AgentRunners {
     this.endThread(live.id);
     this.status(live);
     // Held messages continue its work: this end is not the agent's.
+    if (this.sendLater(live.id)) return;
     if (this.held.has(live.id)) {
       void this.deliver(live.id, this.takeHeld(live.id));
       return;
@@ -2430,6 +3193,21 @@ export class AgentRunners {
         // A turn that ends on a runner no longer listed is not the agent's turn.
         if (event.type === 'turn-end' && this.live.get(live.id) !== live) continue;
         if (event.type === 'turn-end' && live.cutting) continue;
+        if (event.type === 'out-of-tokens') {
+          live.limited = true;
+          // Neither its end nor the death of its process is a failure of it.
+          live.cutting = true;
+          live.toldFailure = true;
+          this.options.limitHit(
+            this.options.limits.report(live.session, event, false, live.harness.id),
+          );
+          continue;
+        }
+        if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
+          live.proved = live.readAt;
+          const by = `agent:${live.id}`;
+          this.options.limits.answered(this.modelOf(live.id), live.readAt, by, live.harness.id);
+        }
         this.noteTools(live, event);
         if (event.type === 'usage') {
           live.usage = addUsage(live.usage, event);
@@ -2501,6 +3279,11 @@ export class AgentRunners {
               live.compaction = event.reason === 'done' ? 'running' : undefined;
             }
             live.turns = (live.turns ?? 0) + 1;
+            if (event.reason === 'done') {
+              const by = `agent:${live.id}`;
+              const model = this.modelOf(live.id);
+              this.options.limits.answered(model, live.readAt, by, live.harness.id);
+            }
             if (event.reason !== 'failed') {
               live.turned = true;
               carnet.agentLines.started(live.session, live.name);
@@ -2519,12 +3302,14 @@ export class AgentRunners {
             break;
           }
           case 'delivered': {
+            live.readAt = this.options.limits.now();
             live.goesOn = false;
             // A turn that reads a message is not the compaction's own.
             if (live.compaction) live.compaction = 'queued';
             const input = live.sent.get(event.id);
             if (input) this.noteRoundRead(carnet, live, input.text);
             live.sent.delete(event.id);
+            this.forget(live.id, event.id);
             this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
             break;
           }
@@ -2534,12 +3319,14 @@ export class AgentRunners {
       live.failure = (error as Error).message;
       log(`agent ${live.name} runner failed: ${live.failure}`);
     }
-    if (live.closing || this.live.get(live.id) !== live) return;
+    // A pause or a cut for a token limit closes it.
+    if (live.closing || live.limited || this.live.get(live.id) !== live) return;
     // The process stopped by itself.
     const resting = live.resting !== undefined;
     this.release(live);
     // At rest, its end was already told.
     if (resting) return this.options.changed();
+    if (this.sendLater(live.id)) return;
     if (this.held.has(live.id)) {
       void this.deliver(live.id, this.takeHeld(live.id));
       return;

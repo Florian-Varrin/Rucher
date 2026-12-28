@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { userPromptSubmit } from '../src/commands/hook.ts';
 import { statusLine, statusLineDirectory } from '../src/commands/statusline.ts';
+import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 function workspace() {
@@ -13,6 +14,7 @@ function workspace() {
     RUCHER_WS: 'shop',
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+    ...launchVersionEnv,
   };
   return { env, root: workspace.runDirectory };
 }

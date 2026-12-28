@@ -14,6 +14,7 @@ import {
   RESOURCES_RULE,
   writeRule,
 } from '@rucher/render';
+import { dataSuffix } from '../src/data-home.ts';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -553,7 +554,7 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
   await implementWithReview();
   const { id } = carnet.agents.require(SESSION, 'hook-check');
   const notes = join(root, 'notes', `hook-check-${id}.md`);
-  const temporary = join(scratchRoots(carnet.env)[0]!, `hook-check-${id}`);
+  const temporary = join(scratchRoots(carnet.env)[0]!, `hook-check-${id}${dataSuffix(carnet.env)}`);
   expect((await call('agent_brief', { name: 'hook-check' })).text).toBe(
     [
       '# Brief of hook-check (review)',

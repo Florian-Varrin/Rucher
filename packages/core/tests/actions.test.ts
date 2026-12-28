@@ -346,6 +346,7 @@ const LOW_LEVEL = new Set([
   'move.ts',
   'notes.ts',
   'passed-up.ts',
+  'permissions.ts',
   'plan-versions.ts',
   'purge.ts',
   'questions.ts',
@@ -360,6 +361,7 @@ const LOW_LEVEL = new Set([
   'subagents.ts',
   'left-runs.ts',
   'table.ts',
+  'token-limits.ts',
   'turn.ts',
   'workspace-rows.ts',
 ]);

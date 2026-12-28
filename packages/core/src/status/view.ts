@@ -20,6 +20,7 @@ import {
   agentDoing,
   forceResumeQuestion,
   forceStartQuestion,
+  OUT_OF_TOKENS,
   compactionsText,
   contextHint,
   doneBlockedText,
@@ -86,7 +87,7 @@ export type EnrichedSessionView = Omit<
 export type EnrichedStatusView = Omit<StatusView, 'sessions'> & { sessions: EnrichedSessionView[] };
 
 type CanInput = Pick<Session, 'mode' | 'attachedTo' | 'status'> &
-  Pick<SessionState, 'activity' | 'age'>;
+  Pick<SessionState, 'activity' | 'age'> & { pinned?: boolean | undefined };
 
 export function sessionHolder(session: Pick<Session, 'attachedTo'>): SessionHolder {
   if (session.attachedTo === null) return 'none';
@@ -133,6 +134,8 @@ export function sessionCan(
     done: session.activity === 'idle' && session.age === 'recent',
     ...(session.activity !== 'idle' &&
       live && { doneBlocked: doneBlockedText(session.activity, blockers) }),
+    pin: live && !session.pinned,
+    unpin: live && session.pinned === true,
     // Only an idle session is ever past.
     hide: session.age === 'past',
     message: served && live,
@@ -158,7 +161,11 @@ export function sessionExtras(
     title: sessionTitle(session),
     runTag: runTag(session),
     runLabel: runLongTag(session),
-    can: sessionCan({ ...session, ...state }, capabilities, blockers),
+    can: sessionCan(
+      { ...session, ...state, pinned: session.pinnedAt !== null },
+      capabilities,
+      blockers,
+    ),
     holder: sessionHolder(session),
   };
 }
@@ -229,13 +236,18 @@ function withForceStart(
   agent: EnrichedAgentView,
   waitReason: ((agent: number) => string | undefined) | undefined,
 ): EnrichedAgentView {
-  if (!waitReason || agent.status !== 'running') return agent;
+  if (!waitReason || agent.status === 'closed') return agent;
+  const reason = waitReason(agent.id);
+  // Held for a token limit, it may have handed in.
+  if (reason?.startsWith(OUT_OF_TOKENS)) {
+    return { ...agent, forceStart: { question: forceResumeQuestion(agent.name, reason) } };
+  }
+  if (agent.status !== 'running') return agent;
   if (agent.state === 'paused') {
     const question = forceResumeQuestion(agent.name, agent.stopped!.cause);
     return { ...agent, forceStart: { question } };
   }
   if (!agent.waitingForRoom || agent.stopped) return agent;
-  const reason = waitReason(agent.id);
   if (reason === undefined) return agent;
   const question = forceStartQuestion(agent.name, agent.level!, reason);
   return { ...agent, forceStart: { question } };

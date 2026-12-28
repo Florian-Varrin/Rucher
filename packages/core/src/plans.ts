@@ -30,7 +30,7 @@ import { noRepoFor } from './no-repo.ts';
 import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.ts';
 import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
-import { confirmFirstWave } from './scheduler.ts';
+import { confirmPlan } from './scheduler.ts';
 import { startLeader } from './orchestrator.ts';
 import { extractSection, onlySections, readReport, replaceSections } from './report.ts';
 import { readPlanSteps } from './plan-steps.ts';
@@ -206,7 +206,7 @@ export function approveSteps(
   carnet.steps.setPlan(session, agent.job!, agent.id, steps);
   firstVersion(carnet, agent);
   carnet.plans.freeze(agent.id);
-  confirmFirstWave(carnet, session, agent.job!);
+  confirmPlan(carnet, session, agent.job!);
   // Once, when the job first gets several steps: one the human gave up is not made again.
   const hadLeader = () =>
     carnet.agents

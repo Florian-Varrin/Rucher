@@ -2,6 +2,7 @@
 import { computed, nextTick, onUpdated, ref, watch } from 'vue';
 import type { JobStepView, StepProblem, UndrawnStep } from '@rucher/protocol';
 import { direction, stepOf } from '../shell/commands.ts';
+import { dragToPan } from '../ui/pan.ts';
 import {
   CARD,
   firstNode,
@@ -45,6 +46,7 @@ const graphRoot = ref<HTMLElement | null>(null);
 const actions = ref<HTMLElement | null>(null);
 const root = ref<HTMLElement | null>(null);
 const stepRun = ref<InstanceType<typeof StepRun> | null>(null);
+const { movable, panning, hover, press } = dragToPan();
 watch(
   () => current.value?.id ?? null,
   (id) => emit('current', id),
@@ -149,7 +151,7 @@ defineExpose({ focus });
 
 <template>
   <div ref="graphRoot" class="graph" :class="{ live }">
-    <div class="scroll">
+    <div class="scroll" :class="{ movable, panning }" @mouseover="hover" @mousedown="press">
       <div
         ref="root"
         class="canvas"
@@ -313,6 +315,13 @@ defineExpose({ focus });
   min-height: 0;
   display: flex;
   overflow: auto;
+}
+.scroll.movable {
+  cursor: grab;
+}
+.scroll.panning,
+.scroll.panning .step {
+  cursor: grabbing;
 }
 .canvas {
   position: relative;

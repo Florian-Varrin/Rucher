@@ -84,7 +84,12 @@ export function subagentVerdict(
     agent && WRITING_TOOLS.has(payload.tool_name) ? copyRefusal(carnet, agent) : undefined;
   if (refusal) return deny('outside-copy', refusal);
   const places =
-    agent && writePlaces(carnet.workspace, agent, { temporaryRoots: scratchRoots, server: false });
+    agent &&
+    writePlaces(carnet.workspace, agent, {
+      temporaryRoots: scratchRoots,
+      server: false,
+      env: carnet.env,
+    });
   const notes = places?.notes;
   return checkToolCall(
     access,

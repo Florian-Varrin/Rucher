@@ -33,6 +33,7 @@ import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
+import { createSaveUnsent } from './shell/save-unsent.ts';
 import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
 import { OPEN_AGENT } from './chat/thread.ts';
@@ -70,6 +71,13 @@ const series = createSeries({
 });
 const layout = createLayout();
 const state = desk.state;
+const saveUnsent = createSaveUnsent({
+  chat,
+  series,
+  launcher,
+  jobDone: state.jobDone,
+  sessions: () => treeOf(state).flatMap((item) => item.sessions),
+});
 const paletteOpen = ref(false);
 const dormantOnly = ref(false);
 const paletteQuery = ref('');
@@ -407,7 +415,7 @@ onUnmounted(() => {
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
-    <VersionGate :desk="desk" :save-unsent="chat.saveUnsent" />
+    <VersionGate :desk="desk" :save-unsent="saveUnsent" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
@@ -705,7 +713,8 @@ dialog::backdrop {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-width: 320px;
+  /* With both panels at their narrowest, a window 640px wide still fits. */
+  min-width: 280px;
 }
 .stage {
   flex: 1;

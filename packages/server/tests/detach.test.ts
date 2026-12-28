@@ -192,7 +192,7 @@ test('Now on a message of a detached session takes it over and sends it once', a
   await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped']));
 });
 
-test('what an agent has not read is named as lost', async () => {
+test('what an agent has not read is named, and sent once the server holds the session again', async () => {
   const { server, harness } = await boot();
   const client = await connect(server);
   const id = await served(client);
@@ -212,7 +212,18 @@ test('what an agent has not read is named as lost', async () => {
   own()!.holding = true;
   await tell('and the tests');
   const { confirm } = await client.request('session.detach', { session: id });
-  expect(confirm).toContain('Lost, not yet read: “and the tests” to look.');
+  expect(confirm).toContain(
+    'Not yet read, sent once Rucher holds app again: “and the tests” to look.',
+  );
+  await client.request('session.detach', { session: id, confirmed: true });
+  await client.request('session.resume', { session: id, takeOver: true });
+  await vi.waitFor(() =>
+    expect(
+      harness.runners
+        .filter((runner) => runner.opts.agent?.id === agent.id)
+        .flatMap((runner, at) => (at === 0 ? [] : runner.sent.map((input) => input.text))),
+    ).toContain('and the tests'),
+  );
 });
 
 test('a session made in the server is detached for a terminal, its agents stopped', async () => {

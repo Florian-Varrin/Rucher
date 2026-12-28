@@ -50,7 +50,7 @@ Commands and flags complete as you type; `--session`, `resume` and `sessions mer
 
 ## The beta channel
 
-Betas are published under the `beta` tag; the plugin comes with them. With `rucher` already installed, switch in the order of [updating by hand](reference/cli.md#updating-by-hand):
+Betas are published under the `beta` tag; the plugin comes with them. A stable release moves the tag too, unless a newer beta holds it. With `rucher` already installed, switch in the order of [updating by hand](reference/cli.md#updating-by-hand):
 
 ```bash
 npm install -g @rucher/cli@beta     # back to stable: npm install -g @rucher/cli@latest

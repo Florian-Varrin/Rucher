@@ -19,5 +19,6 @@ test('v52 adds the chosen age, empty, and leaves every row as it was', () => {
   );
   expect(rows('agents')).toEqual(before.agents);
   expect(rows('changes')).toEqual(before.changes);
+  migrate(db);
   expect(getSession(testContext(db), 's2')).toMatchObject({ chosenAge: null, chosenAgeAt: null });
 });

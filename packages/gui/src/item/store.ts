@@ -93,28 +93,40 @@ export function createSeries({
   const saves = new Map<string, Map<number, number>>();
 
   const key = (item: string): string => `${state.session}/${item}`;
-  const listed = (): Map<string, PendingItem> =>
-    new Map([...items(state.session!), ...aside(state.session!)].map((item) => [item.id, item]));
+  const listed = (session = state.session!): Map<string, PendingItem> =>
+    new Map([...items(session), ...aside(session)].map((item) => [item.id, item]));
   const typedFor = (item: string): Typed =>
     (state.typed[key(item)] ??= { text: '', fields: {}, picks: {}, free: {} });
 
   // What was typed for items that left without it goes to the drafts.
-  function keep(): void {
-    const waiting = listed();
-    const prefix = key('');
+  async function keep(session = state.session!): Promise<void> {
+    const waiting = listed(session);
+    const prefix = `${session}/`;
+    const kept: Promise<void>[] = [];
     for (const [at, typed] of Object.entries(state.typed)) {
       if (!at.startsWith(prefix)) continue;
       const item = at.slice(prefix.length);
       // The one on screen is still being written.
-      if (waiting.has(item) || item === state.item?.id) continue;
+      if (waiting.has(item) || at === key(state.item?.id ?? '')) continue;
       delete state.typed[at];
       const text = [typed.text, ...Object.values(typed.fields), ...Object.values(typed.free)]
         .map((part) => part.trim())
         .filter(Boolean)
         .join('\n\n');
-      if (text)
-        void chat.keepUnsent({ session: state.session!, agent: null }, { text, images: [] });
+      if (text) kept.push(chat.keepUnsent({ session, agent: null }, { text, images: [] }));
     }
+    await Promise.all(kept);
+  }
+
+  // Whether an item that still waits holds an answer begun; what the others hold goes to the drafts.
+  async function holdsAnswer(): Promise<boolean> {
+    const sessions = new Set(Object.keys(state.typed).map((at) => at.slice(0, at.indexOf('/'))));
+    await Promise.all([...sessions].map((session) => keep(session)));
+    return Object.values(state.typed).some(
+      ({ text, fields, picks, free }) =>
+        [text, ...Object.values(fields), ...Object.values(free)].some((part) => part.trim()) ||
+        Object.values(picks).some((labels) => labels.length > 0),
+    );
   }
 
   function put(item: PendingItem): void {
@@ -152,7 +164,7 @@ export function createSeries({
     state.frozen = null;
     state.error = null;
     state.ids = [];
-    keep();
+    void keep();
   }
 
   function collect(): void {
@@ -172,7 +184,7 @@ export function createSeries({
     const item = target ? waiting.get(target) : undefined;
     if (!item) return leave();
     show(item);
-    keep();
+    void keep();
   }
 
   // Goes on to `next`, else to what arrived meanwhile; with neither, the composer comes back.
@@ -233,7 +245,7 @@ export function createSeries({
       }
       state.ids = state.ids.filter((id) => waiting.has(id) || answered.has(id) || id === current);
     }
-    keep();
+    void keep();
   }
 
   async function run(action: (session: string, item: string) => Promise<void>): Promise<void> {
@@ -288,7 +300,7 @@ export function createSeries({
         answered.clear();
         visited.clear();
         show(target);
-        keep();
+        void keep();
       } else moveTo(target.id);
       state.armedAt = 0;
     },
@@ -305,10 +317,10 @@ export function createSeries({
     },
     leave,
     sync,
-    // Where the item on screen stands among the rows of the series.
+    holdsAnswer,
+    // Where the item on screen stands in the series.
     position(): { at: number; of: number } {
-      const keys = [...new Set(state.ids.map(rowOf))];
-      return { at: keys.indexOf(rowOf(state.item?.id ?? '')) + 1, of: keys.length };
+      return { at: state.ids.indexOf(state.item?.id ?? '') + 1, of: state.ids.length };
     },
     saved(session: string, agent: string, version: number, base: number): void {
       const at = `${session}/${agent}`;

@@ -74,6 +74,8 @@ import { update } from './commands/update.ts';
 import {
   sessionsClean,
   sessionsDemote,
+  sessionsPin,
+  sessionsUnpin,
   sessionsArchive,
   sessionsMerge,
   sessionsMove,
@@ -188,7 +190,7 @@ const statusCommand = defineCommand({
       const carnet = openCliCarnet(io, args.ws);
       const options = { session: args.session, all: args.all, kind: agentKind(carnet, args.kind) };
       if (!args.watch) {
-        statusOnce(carnet, io, options);
+        await statusOnce(carnet, io, options);
         return;
       }
       const controller = new AbortController();
@@ -422,6 +424,26 @@ const sessionsDemoteCommand = defineCommand({
   },
 });
 
+const sessionsPinCommand = defineCommand({
+  meta: { name: 'pin', description: 'Keep a session with the current ones until unpinned' },
+  args: { session: sessionReference, ...workspaceArgument },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => sessionsPin(carnet, args.session, io));
+  },
+});
+
+const sessionsUnpinCommand = defineCommand({
+  meta: { name: 'unpin', description: 'Let a pinned session age again, from now' },
+  args: { session: sessionReference, ...workspaceArgument },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => sessionsUnpin(carnet, args.session, io));
+  },
+});
+
 const purgeArgument = {
   purge: { type: 'boolean', default: false, description: 'Also delete the harness transcript' },
 } as const;
@@ -514,6 +536,8 @@ const sessionsCommand = defineCommand({
     rename: sessionsRenameCommand,
     promote: sessionsPromoteCommand,
     demote: sessionsDemoteCommand,
+    pin: sessionsPinCommand,
+    unpin: sessionsUnpinCommand,
     archive: sessionsArchiveCommand,
     clean: sessionsCleanCommand,
   },

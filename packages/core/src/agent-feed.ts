@@ -113,6 +113,14 @@ export class AgentFeed {
     return output;
   }
 
+  /** Reads every session still waiting to be quiet. */
+  flushAll(): FeedOutput {
+    const output: FeedOutput = { lines: [], attention: [] };
+    if (this.store.db.isTransaction) return output;
+    for (const id of this.pending.keys()) this.read(id, output);
+    return output;
+  }
+
   /** Reads a session again though nothing was written, as after a setting changed. */
   reread(session: string, workspace: string): FeedOutput {
     const at = new Date().toISOString();

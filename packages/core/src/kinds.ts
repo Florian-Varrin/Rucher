@@ -2,7 +2,7 @@ import { rucherPaths } from '@rucher/system';
 import type { EnrichedAgentView } from './status/view.ts';
 import { type NextOptionData, RucherError } from '@rucher/protocol';
 import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
-import { deliverablesOf, shortId } from '@rucher/carnet';
+import { agentAccess, deliverablesOf, shortId } from '@rucher/carnet';
 import { agentTag } from '@rucher/render';
 import { lenientSetting } from '@rucher/config';
 import {
@@ -14,6 +14,7 @@ import {
   injectText,
   NOTHING_TO_APPLY,
   openQuestionsText as openQuestionsTextOf,
+  readOnlyPathsText,
   type ReportSummary,
   renderReportSummary,
 } from '@rucher/render';
@@ -22,6 +23,7 @@ import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, answeredPlan, planAsAnswered } from './brief.ts';
+import { absolute, inside } from './guard.ts';
 import { sessionFiles } from './harnesses/registry.ts';
 import {
   applicableRoutes,
@@ -103,9 +105,27 @@ export function mainContext(
   return { tokens, coldAbove: coldAboveSetting(carnet) };
 }
 
-export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
+// Files a task names that its read-only agent will be refused to write: outside the workspace,
+// where a path is more likely asked for than given to read.
+function refusedPaths(carnet: Carnet, agent: Agent, asked: string): string[] {
+  const workspace = carnet.workspace;
+  if (!workspace || agent.sandbox || agentAccess(agent) !== 'read-only') return [];
+  const own = [workspace.runDirectory, ...workspace.repos.map((repo) => repo.path)];
+  const named = asked.match(/(?<![\w.:/~-])~?(\/[\w.@-]+)+\.\w+/g) ?? [];
+  return [...new Set(named)].filter(
+    (path) => !own.some((folder) => inside(absolute(path, '/'), folder)),
+  );
+}
+
+export function createAgentText(
+  carnet: Carnet,
+  session: string,
+  result: CreateResult,
+  asked = '',
+): string {
   const server = runsAgents(carnet, session);
-  return createText({
+  const refused = server ? refusedPaths(carnet, result.agent, asked) : [];
+  const text = createText({
     ...result,
     job: result.agent.job === null ? undefined : carnet.jobs.require(session, result.agent.job),
     workspace: carnet.workspace?.name,
@@ -113,6 +133,7 @@ export function createAgentText(carnet: Carnet, session: string, result: CreateR
     server,
     worksIn: server ? (result.agent.isolatedSpace ?? undefined) : undefined,
   });
+  return refused.length ? `${text}\n${readOnlyPathsText(result.agent.name, refused)}` : text;
 }
 
 function requireAgent(carnet: Carnet, session: string, name: string): Agent {

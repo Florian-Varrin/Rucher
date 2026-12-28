@@ -12,6 +12,8 @@ export interface Ctx {
   expectedOn?: ((agent: Agent) => JobLead | 'session' | undefined) | undefined;
   // No server answers for the sessions it held.
   serverGone?: (() => boolean) | undefined;
+  // Whether something no agent row says waits on the user.
+  waitsBeside?: ((session: string) => boolean) | undefined;
 }
 
 /** What Carnet needs to know of the files its rows point to; Carnet never reads the disk. */

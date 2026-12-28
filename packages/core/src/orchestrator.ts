@@ -1,4 +1,5 @@
 import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
+import { sessionAgents } from './read-cache.ts';
 import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
 import {
   leadBrief,
@@ -6,6 +7,7 @@ import {
   leadWakeText,
   renderMainContext,
   VERIFY_HELD,
+  OUT_OF_TOKENS,
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
@@ -53,6 +55,8 @@ export type LeadState =
   // Its session is closed, or a server restart stopped it.
   | 'session_closed'
   | 'stopped'
+  // Cut by a token limit.
+  | 'held'
   | 'failed'
   | 'given_back';
 
@@ -71,11 +75,11 @@ export type LeadMove =
 const UP: readonly LeadState[] = ['not_started', 'at_rest', 'at_work', 'session_closed'];
 
 const FROM: Record<LeadMove['to'], readonly LeadState[]> = {
-  stop: [...UP, 'failed'],
+  stop: [...UP, 'held', 'failed'],
   fail: UP,
   close: UP,
   reopen: UP,
-  resume: [...UP, 'stopped', 'failed'],
+  resume: [...UP, 'stopped', 'held', 'failed'],
 };
 
 export function leadState(lead: Agent, atWork = false): LeadState {
@@ -83,15 +87,16 @@ export function leadState(lead: Agent, atWork = false): LeadState {
   const cause = lead.stopped?.cause;
   if (cause === LEAD_STOPPED) return 'stopped';
   if (cause === LEAD_CRASHED) return 'failed';
+  if (cause?.startsWith(OUT_OF_TOKENS)) return 'held';
   if (lead.stopped) return 'session_closed';
   if (atWork) return 'at_work';
   return lead.harnessRef ? 'at_rest' : 'not_started';
 }
 
-/** A stop only a person lifts. */
+/** A stop the server never lifts by itself. */
 export function leadStays(agent: Agent): boolean {
   const state = leadState(agent);
-  return state === 'stopped' || state === 'failed';
+  return state === 'stopped' || state === 'held' || state === 'failed';
 }
 
 /** False when its state does not allow the move. */
@@ -138,14 +143,13 @@ export function jobLeader(carnet: Carnet, session: string, job: number): Agent |
 
 /** The orchestrators that have their job in hand. */
 export function sessionLeaders(carnet: Carnet, session: string): Agent[] {
-  return carnet.agents
-    .list(session)
-    .filter(
-      (agent) =>
-        agent.role === 'orchestrator' &&
-        agent.job !== null &&
-        carnet.jobs.require(session, agent.job).owner === 'orchestrator',
-    );
+  return sessionAgents(carnet, session).filter(
+    (agent) =>
+      agent.status !== 'closed' &&
+      agent.role === 'orchestrator' &&
+      agent.job !== null &&
+      carnet.jobs.require(session, agent.job).owner === 'orchestrator',
+  );
 }
 
 /**
@@ -180,7 +184,10 @@ export function startLeader(
   handover?: Handover,
 ): Agent {
   const row = carnet.sessions.require(session);
-  const taken = new Set(carnet.agents.list(session).map((agent) => agent.name));
+  // Closed ones keep theirs: two of a same name could not be told apart.
+  const taken = new Set(
+    carnet.agents.list(session, { includeClosed: true }).map((agent) => agent.name),
+  );
   let name = `lead-${job}`;
   for (let n = 2; taken.has(name); n++) name = `lead-${job}-${n}`;
   const agent = carnet.jobs.startOrchestrator(session, {

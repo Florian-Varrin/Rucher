@@ -548,7 +548,8 @@ function approveReply(call: Call, agent: Agent, option: string): Done {
         agent,
         approval.steps,
         carnet.jobs.require(session, agent.job!),
-        approval.leader === undefined ? undefined : carnet.agents.byId(approval.leader)!.name,
+        // An amended plan has no new one: its job's still leads.
+        jobLeader(carnet, session, agent.job!)?.name,
       ),
     ],
     ...(approval.leader ? { effects: [{ type: 'launch', agent: approval.leader }] } : {}),
@@ -760,7 +761,13 @@ function heldReply({ carnet, session, item, chosen }: Call): Done {
   };
 }
 
+function limitReply({ carnet, item, chosen }: Call): Done {
+  carnet.tokenLimits.choose(Number(item.id.split(':')[1]), chosen!.id.split(':')[1]!);
+  return { line: { to: toServer, text: chosen!.label } };
+}
+
 function handle(call: Call): Done {
+  if (call.item.id.startsWith('limit:')) return limitReply(call);
   if (call.item.id.startsWith('gesture:')) return heldReply(call);
   if (call.item.id.startsWith('lead:')) return leadReply(call);
   if (call.item.id.startsWith('verify:')) return verifyReply(call);

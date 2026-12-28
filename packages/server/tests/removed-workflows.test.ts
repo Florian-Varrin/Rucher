@@ -48,6 +48,9 @@ function updated() {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   migrate(db, 57);
+  // Today's code reads them, and they only come with a later migration.
+  const later = ['pinned_at', 'unpinned_at'];
+  for (const column of later) db.exec(`ALTER TABLE sessions ADD COLUMN ${column} TEXT`);
   const carnet = new Carnet(db, createWorkspace('shop', { repos: [repo], env }), { env });
   const session = prepareServerNew(carnet, {
     kind: 'active',
@@ -96,6 +99,7 @@ function updated() {
   const workflows = join(rucherPaths(env).config, 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'spike.md'), '');
+  for (const column of later) carnet.db.exec(`ALTER TABLE sessions DROP COLUMN ${column}`);
   carnet.close();
   return { root, env, session };
 }

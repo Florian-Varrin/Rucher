@@ -13,7 +13,7 @@ import type { Carnet } from './carnet.ts';
 import { jobLeader, startLeader } from './orchestrator.ts';
 import { noRepoFor } from './no-repo.ts';
 import { resolvePlan } from './plan-check.ts';
-import { confirmFirstWave } from './scheduler.ts';
+import { confirmPlan } from './scheduler.ts';
 import type { StepRunHost } from './step-run.ts';
 
 export interface JobStartRequest {
@@ -107,7 +107,7 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
     // No agent wrote them: a number no agent bears keeps them apart, job by job.
     carnet.steps.setPlan(session, job, -job, frozen);
     carnet.jobs.claim(session, job, request.handover);
-    confirmFirstWave(carnet, session, job);
+    confirmPlan(carnet, session, job);
     if (frozen.length > 1) {
       const leader = startLeader(carnet, session, job, request.handover);
       effects.push({ type: 'launch', agent: leader.id });

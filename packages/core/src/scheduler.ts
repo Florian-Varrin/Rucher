@@ -5,6 +5,7 @@ import type { Carnet } from './carnet.ts';
 import { resolvedConfig } from './config.ts';
 import { canCarryOn, repoBusy, type SchedulerHost } from './actions/plan-step.ts';
 import { WORKSPACE_PROVIDER, REVIEW_TARGETS } from './domains.ts';
+import { oncePerRead } from './read-cache.ts';
 import type { PreparedTarget } from './review-target.ts';
 import { advanceVerifyRounds } from './verify-rounds.ts';
 
@@ -31,6 +32,10 @@ export interface JobSchedule {
 }
 
 function confirms(carnet: Carnet): boolean {
+  return oncePerRead(carnet, 'confirms', () => readConfirms(carnet));
+}
+
+function readConfirms(carnet: Carnet): boolean {
   try {
     const { values } = resolvedConfig(carnet.env, carnet.workspace);
     return values.get('waves.launch') !== 'auto';
@@ -49,16 +54,12 @@ function byId(carnet: Carnet, session: string, job: number): Map<string, JobStep
   return new Map(carnet.steps.views(session, job).map((view) => [view.step.id, view]));
 }
 
-/** An approval, or an amendment, stands for the yes of the wave that comes first. */
-export function confirmFirstWave(carnet: Carnet, session: string, job: number): void {
-  const pending = notStarted(carnet.steps.frozen(job));
-  const views = byId(carnet, session, job);
-  const first = Math.min(...pending.map(({ step }) => views.get(step.id)!.wave));
+/** An approval, or an amendment, stands for the yes of every step of the plan. */
+export function confirmPlan(carnet: Carnet, session: string, job: number): void {
   const confirmed = carnet.steps.confirmed(session, job);
-  const ids = pending
+  const ids = notStarted(carnet.steps.frozen(job))
     .map(({ step }) => step.id)
-    .filter((id) => !confirmed.has(id))
-    .filter((id) => views.get(id)!.wave === first || views.get(id)!.state === 'ready');
+    .filter((id) => !confirmed.has(id));
   carnet.steps.confirm(session, job, ids);
 }
 

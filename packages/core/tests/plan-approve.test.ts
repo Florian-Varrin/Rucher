@@ -669,6 +669,12 @@ describe('after the approval', () => {
     ).toBe(3);
   });
 
+  test('says the orchestrator still leads the job when the amendment is approved', () => {
+    const { approve } = amendedAfter(() => {});
+    const lead = expect.stringMatching(/^lead-/) as string;
+    expect(approve('approve:2').contexts).toMatchObject([{ data: { lead } }]);
+  });
+
   test('shows the plan as approved, with where its steps stand', () => {
     const made = amendedAfter(() => {});
     added(made);

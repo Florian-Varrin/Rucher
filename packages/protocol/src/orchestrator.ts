@@ -47,6 +47,26 @@ export const PassedUpSchema = z.object({
 });
 export type PassedUp = z.infer<typeof PassedUpSchema>;
 
+// What a permission of the user can cover; none covers another.
+export const PERMISSION_ACTS = ['apply', 'commit', 'push'] as const;
+export const PermissionActSchema = z.enum(PERMISSION_ACTS);
+export type PermissionAct = z.infer<typeof PermissionActSchema>;
+
+export const PermissionViewSchema = z.object({
+  id: z.number().int().positive(),
+  acts: z.array(PermissionActSchema),
+  // What the user typed to give it.
+  words: z.string(),
+  at: z.string(),
+});
+export type PermissionView = z.infer<typeof PermissionViewSchema>;
+
+export const PermissionCancelParamsSchema = z.strictObject({
+  session: z.string().min(1),
+  id: z.number().int().positive(),
+});
+export type PermissionCancelParams = z.infer<typeof PermissionCancelParamsSchema>;
+
 // What happened in a job, for a client's thread; the session's model never reads it.
 export const JobEventSchema = z.object({
   session: z.string().min(1),

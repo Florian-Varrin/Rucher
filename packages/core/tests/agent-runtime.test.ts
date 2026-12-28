@@ -1,4 +1,5 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
+import { dataSuffix } from '../src/data-home.ts';
 import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -137,7 +138,10 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start.firstMessage()).toContain(MISSION);
   expect(start.firstMessage()).toContain(`Your report: ${report}`);
   expect(start.firstMessage()).not.toContain('## Contract');
-  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
+  const temporary = join(
+    scratchRoots(carnet.env)[0]!,
+    `expiry-${agent.id}${dataSuffix(carnet.env)}`,
+  );
   expect(start).toMatchObject({
     cwd: carnet.workspace!.runDirectory,
     access: 'read-only',
@@ -159,7 +163,10 @@ test('a link standing where the temporary folder goes is given to no one', () =>
     cold: true,
     mission: MISSION,
   });
-  const temporary = join(scratchRoots(carnet.env)[0]!, `expiry-${agent.id}`);
+  const temporary = join(
+    scratchRoots(carnet.env)[0]!,
+    `expiry-${agent.id}${dataSuffix(carnet.env)}`,
+  );
   mkdirSync(dirname(temporary), { recursive: true });
   symlinkSync(repos[0]!, temporary);
   const start = prepareAgentStart(carnet, agent, carnet.sessions.require(session));
@@ -558,7 +565,10 @@ test('a read-only agent is told the same places by its brief and both refusals',
   expect(existsSync(folder)).toBe(true);
   expect(agentFence(carnet, boxed.agent).cwd).toBe(folder);
   const plain = places('look');
-  const temporary = join(scratchRoots(carnet.env)[0]!, `look-${plain.agent.id}`);
+  const temporary = join(
+    scratchRoots(carnet.env)[0]!,
+    `look-${plain.agent.id}${dataSuffix(carnet.env)}`,
+  );
   expect(boxed.writes).toMatchObject({ sandbox: folder, temporary: undefined });
   expect(plain.writes).toMatchObject({ temporary });
   for (const { agent, writes, brief, fence, contract } of [boxed, plain]) {
@@ -567,8 +577,8 @@ test('a read-only agent is told the same places by its brief and both refusals',
     expect(text).toContain(notesPath(carnet.workspace!, agent.name, agent.id));
     for (const told of [brief, fence, contract]) expect(told).toContain(text);
   }
-  expect(plain.brief).toContain('delete it before you finish');
-  expect(boxed.brief).not.toContain('delete it before you finish');
+  expect(plain.brief).toContain('it is removed once you are closed');
+  expect(boxed.brief).not.toContain('it is removed once you are closed');
   const { access, context } = agentCallContext(carnet, plain.agent.id);
   const inTemporary = { tool: 'Write', filePath: join(temporary, 'a.ts') };
   expect(checkToolCall(access, inTemporary, context).allow).toBe(true);

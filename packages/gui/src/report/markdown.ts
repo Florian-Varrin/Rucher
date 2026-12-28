@@ -225,10 +225,12 @@ interface Opener {
 
 // Past this, a marker stays as written: the spans are drawn by recursion.
 const MAX_DEPTH = 32;
-const SPECIAL = /[`*[\]]/g;
-const URL_END = /[)\s]/g;
-const SCHEME = /\((https?:)/y;
+const SPECIAL = /[`*[\]]|(?<![a-z\d])(?:https?:\/\/|mailto:)/gi;
+// Links come from model output: the schemes the desktop shell opens, and no other.
+const SCHEME = /\((https?:|mailto:)/iy;
 const SPACE = /\s/;
+const ADDRESS_END = /[\s<>"`]/;
+const PUNCTUATION = /[.,;:!?'*…»”’]/;
 
 const text = (value: string): Span => ({ type: 'text', text: value });
 
@@ -249,12 +251,59 @@ function starred(length: number, children: Span[]): Span {
   return { type: 'strong', children: length === 2 ? children : [{ type: 'em', children }] };
 }
 
+// Where each parenthesis closes, when no space comes first.
+function parentheses(source: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const open: number[] = [];
+  for (const { 0: char, index } of source.matchAll(/[()\s]/g)) {
+    if (char === '(') open.push(index);
+    else if (char !== ')') open.length = 0;
+    else if (open.length > 0) ends.set(open.pop()!, index);
+  }
+  return ends;
+}
+
+// Where a bare address stops: before the punctuation after it, a bracket it did not open, or stars
+// that close an emphasis.
+function addressEnd(source: string, from: number, closes: (stars: number) => boolean): number {
+  let round = 0;
+  let square = 0;
+  let end = from;
+  for (; end < source.length && !ADDRESS_END.test(source[end]!); end++) {
+    const char = source[end];
+    if (char === '(') round++;
+    else if (char === '[') square++;
+    else if (char === ')' && --round < 0) break;
+    else if (char === ']' && --square < 0) break;
+    else if (char === '*') {
+      let after = end + 1;
+      while (source[after] === '*') after++;
+      if (closes(after - end)) break;
+      end = after - 1;
+    }
+  }
+  while (end > from && PUNCTUATION.test(source[end - 1]!)) end--;
+  return end;
+}
+
+// A link holds no other link.
+function unlinked(spans: Span[]): Span[] {
+  return joined(
+    spans.flatMap((span) => {
+      if (span.type === 'link') return unlinked(span.children);
+      if (span.type === 'strong' || span.type === 'em')
+        return [{ ...span, children: unlinked(span.children) }];
+      return [{ ...span }];
+    }),
+  );
+}
+
 // Code, emphasis and links, read in one pass: the time stays linear whatever is left open.
 export function markdownSpans(source: string): Span[] {
   const out: Span[] = [];
   const open: Opener[] = [];
   const counts = { '*': 0, '**': 0, '***': 0, '[': 0 };
-  let urlEnd = -1;
+  let ends: Map<number, number> | undefined;
   const push = (kind: Opener['kind']): void => {
     if (open.length < MAX_DEPTH) {
       open.push({ kind, at: out.length });
@@ -267,13 +316,15 @@ export function markdownSpans(source: string): Span[] {
     counts[opener.kind]--;
     return opener;
   };
+  const takes = (kind: Opener['kind'], stars: number): boolean =>
+    kind !== '[' && (stars === 3 || kind === '***' || kind.length === stars);
+  const anyTakes = (stars: number): boolean =>
+    (Object.keys(counts) as Opener['kind'][]).some((k) => counts[k] > 0 && takes(k, stars));
   // Closes as many of the run's stars as openers take, and answers how many are left.
   const close = (stars: number): number => {
-    const takes = (kind: Opener['kind']): boolean =>
-      kind !== '[' && (stars === 3 || kind === '***' || kind.length === stars);
     while (stars > 0) {
-      if (!(Object.keys(counts) as Opener['kind'][]).some((k) => counts[k] > 0 && takes(k))) break;
-      while (!takes(open.at(-1)!.kind)) pop();
+      if (!anyTakes(stars)) break;
+      while (!takes(open.at(-1)!.kind, stars)) pop();
       const opener = open.at(-1)!;
       const used = Math.min(stars, opener.kind.length);
       const children = joined(out.splice(opener.at + 1));
@@ -295,12 +346,8 @@ export function markdownSpans(source: string): Span[] {
     SCHEME.lastIndex = at;
     const scheme = SCHEME.exec(source)?.[1];
     if (!scheme) return null;
-    const from = at + 1 + scheme.length;
-    if (urlEnd < from) {
-      URL_END.lastIndex = from;
-      urlEnd = URL_END.exec(source)?.index ?? source.length;
-    }
-    return source[urlEnd] === ')' && urlEnd > from ? urlEnd : null;
+    const end = (ends ??= parentheses(source)).get(at);
+    return end !== undefined && end > at + 1 + scheme.length ? end : null;
   };
   let last = 0;
   SPECIAL.lastIndex = 0;
@@ -309,7 +356,15 @@ export function markdownSpans(source: string): Span[] {
     const char = match[0];
     out.push(text(source.slice(last, at)));
     last = at + 1;
-    if (char === '`') {
+    if (char.length > 1) {
+      const from = at + char.length;
+      const end = addressEnd(source, from, (stars) => stars <= 3 && anyTakes(stars));
+      if (end > from) {
+        const href = source.slice(at, end);
+        out.push({ type: 'link', href, children: [text(href)] });
+      } else out.push(text(char));
+      last = Math.max(end, from);
+    } else if (char === '`') {
       const end = source.indexOf('`', at + 1);
       if (end > at + 1) {
         out.push({ type: 'code', text: source.slice(at + 1, end) });
@@ -330,7 +385,7 @@ export function markdownSpans(source: string): Span[] {
       } else {
         while (open.at(-1)!.kind !== '[') pop();
         const opener = pop();
-        const children = joined(out.splice(opener.at + 1));
+        const children = unlinked(out.splice(opener.at + 1));
         out.pop();
         out.push({ type: 'link', href: source.slice(at + 2, end), children });
         last = end + 1;

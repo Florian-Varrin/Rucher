@@ -92,6 +92,11 @@ export class Relay {
     this.publish(this.feed.flush(session), notify);
   }
 
+  settleAll(notify: Notify): void {
+    this.poll(notify);
+    this.publish(this.feed.flushAll(), notify);
+  }
+
   private publish({ lines, attention }: FeedOutput, notify: Notify): void {
     for (const session of new Set(lines.map((line) => line.session))) {
       const moved = new Set(lines.map((line) => line.id));

@@ -1,10 +1,11 @@
 import { mkdtempSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { once } from 'node:events';
+import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { ERROR_CODES, type ProtocolError } from '../src/index.ts';
-import { connectOrSpawn, socketTransport } from '../src/node.ts';
+import { connectOrSpawn, connectSocket, socketTransport } from '../src/node.ts';
 import { fakeServer, INITIALIZE, STATUS } from './helpers.ts';
 
 const servers: Server[] = [];
@@ -52,6 +53,21 @@ test('connects to a running server and completes the handshake', async () => {
   const client = await connectOrSpawn({ socketPath: path, clientInfo: { name: 't' } });
   expect(await client.request('server.status', {})).toEqual(STATUS);
   client.close();
+});
+
+test('closing lets go of a server that never ends its side', async () => {
+  const path = socketPath();
+  const stuck: Socket[] = [];
+  const server = createServer({ allowHalfOpen: true }, (socket) => stuck.push(socket.resume()));
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  const socket = await connectSocket(path);
+  const closed = once(socket, 'close');
+
+  socketTransport(socket).close();
+
+  await closed;
+  for (const held of stuck) held.destroy();
 });
 
 test('spawns the server once, then retries until it listens', async () => {

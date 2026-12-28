@@ -107,10 +107,13 @@ export interface Desk {
   doneSession(session: string): Promise<void>;
   // Makes a past session dormant; the one shown gives way to its neighbour.
   hideSession(session: string): Promise<void>;
+  pinSession(session: string): Promise<void>;
+  unpinSession(session: string): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   // Lets a stopped job go on, its orchestrator with it.
   resumeJob(session: string, job: number): Promise<void>;
+  cancelPermission(session: string, id: number): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
@@ -233,9 +236,31 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   );
   const readApplies = () => applies.read(state.selected?.session ?? null);
 
+  // Those already there when the app opens are not announced.
+  let announced: Set<string> | undefined;
+  function announcePermissions(snapshot: Snapshot): void {
+    const first = announced === undefined;
+    announced ??= new Set();
+    for (const session of snapshot.workspaces.flatMap((item) => item.sessions)) {
+      const all = [session, ...session.jobs].flatMap((holder) => holder.permissions ?? []);
+      for (const { id, acts, words } of all) {
+        const key = `${session.id}/${id}`;
+        if (announced.has(key)) continue;
+        announced.add(key);
+        if (first) continue;
+        platform.notify({
+          title: `Permission given: ${acts.join(' and ')}`,
+          body: words,
+          target: { session: session.id, agent: null },
+        });
+      }
+    }
+  }
+
   const refresh = coalesced(async () => {
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
+    announcePermissions(snapshot);
     await Promise.all([stops.read(), readApplies()]);
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
@@ -523,7 +548,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   function beside(session: string): SessionSummary | undefined {
     const workspace = state.sessions.find((item) => item.id === session)?.workspace;
     const rows = (['recent', 'past'] as const).flatMap((age) =>
-      state.sessions.filter((item) => item.workspace === workspace && item.age === age),
+      state.sessions
+        .filter((item) => item.workspace === workspace && item.age === age)
+        .toSorted((a, b) => Number(b.pinned === true) - Number(a.pinned === true)),
     );
     const at = rows.findIndex((item) => item.id === session);
     return at < 0 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
@@ -663,6 +690,16 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await client.request('session.done', { session });
       await Promise.all([refresh(), refreshSessions()]);
     },
+    async pinSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.pin', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async unpinSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.unpin', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
     async hideSession(session) {
       if (!client) throw new Error('Not connected to a Rucher server');
       const next = beside(session);
@@ -680,6 +717,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async resumeJob(session, job) {
       await connected().request('job.resume', { session, job });
+      await refresh();
+    },
+    async cancelPermission(session, id) {
+      await connected().request('permission.cancel', { session, id });
       await refresh();
     },
     async agentContext(session, agent) {

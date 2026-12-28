@@ -10,6 +10,7 @@ import {
   rucherPaths,
   strictlyInside,
 } from '@rucher/system';
+import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import type { Carnet } from './carnet.ts';
 
@@ -43,14 +44,29 @@ function copiedAt(marker: string): string | undefined {
   }
 }
 
+const isRealData = (env: NodeJS.ProcessEnv): boolean => {
+  if (!env.RUCHER_HOME) return true;
+  const database = physical(databasePath(env));
+  return realDatabasePaths(env).some((real) => physical(real) === database);
+};
+
+/**
+ * What keeps the names a data folder gives in places shared by all apart from those of the data it
+ * may be a copy of; empty for the real one.
+ */
+export function dataSuffix(env: NodeJS.ProcessEnv): string {
+  if (isRealData(env)) return '';
+  return `-${createHash('sha256')
+    .update(physical(databasePath(env)))
+    .digest('hex')
+    .slice(0, 8)}`;
+}
+
 export function dataHome(carnet: Carnet): DataHome {
   const { env } = carnet;
   const folder = env.RUCHER_HOME || rucherPaths(env).data;
   const reals = realDatabasePaths(env);
-  const database = physical(databasePath(env));
-  if (!env.RUCHER_HOME || reals.some((real) => physical(real) === database)) {
-    return { folder, kind: 'real' };
-  }
+  if (isRealData(env)) return { folder, kind: 'real' };
   const marker = join(folder, COPY_MARKER);
   if (exists(marker)) return { folder, kind: 'copy', copiedAt: copiedAt(marker) };
   // A copy made without a marker still records folders of the real data.

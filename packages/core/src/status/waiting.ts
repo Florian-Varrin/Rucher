@@ -15,7 +15,7 @@ export function waitingRows(
   if (view.age === 'archived') return [];
   const closed = view.attachedTo?.kind !== 'server' || carnet.serverGone;
   const rows = new Map(view.waiting.map((agent) => [agent.name, agent]));
-  return waitingEntries(carnet, view, { forkUnavailable: null, closed }).flatMap(
+  return waitingEntries(carnet, view, closed).flatMap(
     ({ agent, title }): (AgentView | string)[] => {
       if (agent) return [rows.get(agent)!];
       return kind ? [] : [title!];

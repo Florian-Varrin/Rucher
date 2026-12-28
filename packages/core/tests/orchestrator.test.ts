@@ -8,6 +8,7 @@ import { forkStartContext, pendingList, reportDocument } from '../src/index.ts';
 import { summarizeReport } from '../src/kinds.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
 import { agentNotes } from '../src/notes.ts';
+import { startLeader } from '../src/orchestrator.ts';
 import { resumeContext, resumeSummary } from '../src/resume.ts';
 import { resumeRefusal } from '../src/resume-all.ts';
 import { SESSION, withSession } from './helpers.ts';
@@ -110,6 +111,14 @@ test('answered, it still lists, reports and can be dropped', () => {
   expect(summarizeReport(carnet, SESSION, 'conductor').then ?? []).toEqual([]);
   carnet.agents.drop(SESSION, 'conductor');
   expect(carnet.status.session(session(carnet)).jobs).toEqual([]);
+});
+
+test('the orchestrator that replaces another does not take its name', () => {
+  const { carnet, job } = led();
+  carnet.agents.drop(SESSION, 'conductor');
+  const first = startLeader(carnet, SESSION, job);
+  carnet.agents.drop(SESSION, first.name);
+  expect(startLeader(carnet, SESSION, job).name).toBe(`${first.name}-2`);
 });
 
 test('the hook of a subagent bound to it closes writes', () => {

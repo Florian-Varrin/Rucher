@@ -89,6 +89,7 @@ export function sessionActivity(
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
   if (overlay.permissionPending) return 'waiting';
+  if (session.archivedAt === null && ctx.waitsBeside?.(session.id)) return 'waiting';
   if (hasApplyUnderWay(ctx, session.id)) return 'running';
   if (session.status !== 'running' && session.attachedTo === null) {
     return overlay.agentRunner ? 'running' : 'idle';
@@ -114,7 +115,7 @@ export function sessionAge(
   days: readonly string[] = activeDays(ctx),
 ): SessionAge {
   if (session.archivedAt !== null) return 'archived';
-  if (activity !== 'idle') return 'recent';
+  if (activity !== 'idle' || session.pinnedAt !== null) return 'recent';
   const reached = reachedAge(ctx, session, thresholds, days);
   const chosen = session.chosenAge;
   return chosen && AGES.indexOf(chosen) > AGES.indexOf(reached) ? chosen : reached;
@@ -126,7 +127,9 @@ function reachedAge(
   thresholds: AgeThresholds,
   days: readonly string[],
 ): SessionAge {
-  const since = new Date(idleSince(ctx, session));
+  const idle = idleSince(ctx, session);
+  const unpinned = session.unpinnedAt ?? '';
+  const since = new Date(unpinned > idle ? unpinned : idle);
   const count = days.filter((day) => day > localDay(since)).length;
   const limits = thresholdsOf(session.kind, thresholds);
   if (count >= limits.archived) return 'archived';

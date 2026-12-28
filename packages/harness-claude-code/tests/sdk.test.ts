@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { StartOpts } from '@rucher/protocol';
-import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  HookInput,
+  SDKRateLimitEvent,
+  SDKRateLimitInfo,
+  SDKResultSuccess,
+} from '@anthropic-ai/claude-agent-sdk';
 import {
   BLOCKED_TOOLS,
   CLAUDE_CODE_FLOOR,
@@ -226,6 +231,7 @@ test('thinking is asked as a summary through the flag settings', () => {
   const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
   expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
     showThinkingSummaries: true,
+    autoContinueAtUsageLimit: false,
   });
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
 });
@@ -847,4 +853,83 @@ test.each([
     { type: 'error', message: expect.stringContaining(why) },
     { type: 'turn-end', reason: 'failed' },
   ]);
+});
+
+const NOW = Date.parse('2027-03-02T12:00:00.000Z');
+const HOUR = 3_600_000;
+
+function limitEvent(info: SDKRateLimitInfo): SDKRateLimitEvent {
+  return { type: 'rate_limit_event', rate_limit_info: info, uuid: randomUUID(), session_id: 's' };
+}
+
+function refusal(extra: Partial<SDKResultSuccess> = {}): SDKResultSuccess {
+  return {
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 429,
+    result: "You've hit your limit",
+    usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 },
+    total_cost_usd: 0,
+    ...extra,
+  } as SDKResultSuccess;
+}
+
+const tokens = (info: SDKRateLimitInfo | undefined, result = refusal()) => {
+  const translate = createTranslator(() => NOW);
+  if (info) expect(translate(limitEvent(info))).toEqual([]);
+  return translate(result).find((event) => event.type === 'out-of-tokens');
+};
+
+test('a rejected limit that fails the turn is out of tokens, with its time and model', () => {
+  const resetsAt = (NOW + 2 * HOUR) / 1000;
+  const until = new Date(NOW + 2 * HOUR).toISOString();
+  expect(tokens({ status: 'rejected', rateLimitType: 'seven_day', resetsAt })).toEqual({
+    type: 'out-of-tokens',
+    until,
+  });
+  expect(tokens({ status: 'rejected', rateLimitType: 'seven_day_opus', resetsAt })).toEqual({
+    type: 'out-of-tokens',
+    until,
+    models: ['opus'],
+  });
+  // Milliseconds are read too; a time that makes no sense is unknown.
+  expect(tokens({ status: 'rejected', resetsAt: NOW + 2 * HOUR })).toEqual({
+    type: 'out-of-tokens',
+    until,
+  });
+  for (const odd of [1, NOW / 1000 - 60, NOW * 10]) {
+    expect(tokens({ status: 'rejected', resetsAt: odd })).toEqual({ type: 'out-of-tokens' });
+  }
+  expect(tokens({ status: 'rejected' })).toEqual({ type: 'out-of-tokens' });
+});
+
+test('neither a warning, paid extra usage nor another failure is out of tokens', () => {
+  expect(tokens({ status: 'allowed_warning' })).toBeUndefined();
+  expect(tokens({ status: 'rejected', isUsingOverage: true })).toBeUndefined();
+  expect(tokens({ status: 'rejected', overageStatus: 'allowed' })).toBeUndefined();
+  expect(tokens({ status: 'rejected', overageStatus: 'rejected' })).toBeDefined();
+  // A turn that went well, or failed for something else.
+  expect(tokens({ status: 'rejected' }, refusal({ is_error: false }))).toBeUndefined();
+  expect(tokens({ status: 'rejected' }, refusal({ api_error_status: 500 }))).toBeUndefined();
+  // A refusal with no limit told is a passing one.
+  expect(tokens(undefined)).toBeUndefined();
+});
+
+test('a message Claude Code writes itself, such as a refusal, is marked as such', () => {
+  const said = (extra: object) =>
+    createTranslator()({
+      type: 'assistant',
+      message: {
+        id: 'm',
+        model: 'claude-opus',
+        content: [{ type: 'text', text: "You've hit your limit" }],
+      },
+      parent_tool_use_id: null,
+      uuid: randomUUID(),
+      session_id: 's',
+      ...extra,
+    } as never).find((event) => event.type === 'message');
+  expect(said({ error: 'rate_limit' })).toMatchObject({ synthetic: true });
+  expect(said({})).not.toHaveProperty('synthetic');
 });

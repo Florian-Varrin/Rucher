@@ -23,6 +23,8 @@ export interface LeadersOptions {
   agents: AgentRunners;
   wakes: SessionWakes;
   isOpen: (session: string) => boolean;
+  // Whether a token limit keeps this model from starting.
+  blocked: (model: string | null, harness: string | null) => boolean;
   changed: () => void;
   log: (line: string) => void;
 }
@@ -67,7 +69,9 @@ export class Leaders {
       try {
         if (leadStays(lead)) continue;
         if (lead.stopped) moveLead(carnet, lead.id, { to: 'reopen' });
-        if (this.busy.has(lead.id)) continue;
+        if (this.busy.has(lead.id) || this.options.blocked(lead.model, lead.harness)) continue;
+        // What a token limit kept it from reading.
+        if (!agents.atWork(lead.id)) agents.recover(session, lead.id);
         if (!agents.atWork(lead.id)) noteJobReady(carnet, session, lead.job!);
         if (!lead.harnessRef) {
           if (!agents.runs(lead.id)) void this.launch(lead.id);
@@ -83,8 +87,15 @@ export class Leaders {
   /** Starts one that has no conversation yet. */
   launch(id: number): Promise<void> {
     return this.once(id, async () => {
-      if (this.due(id)) await this.options.agents.begin(id);
+      const found = this.due(id);
+      if (found && !this.options.blocked(found.lead.model, found.lead.harness))
+        await this.options.agents.begin(id);
     });
+  }
+
+  /** Runs a start of it through the slots. */
+  start(id: number, run: () => Promise<void>): Promise<void> {
+    return this.once(id, run);
   }
 
   wake(id: number): void {
@@ -96,7 +107,8 @@ export class Leaders {
   /** Sends it a question; false when it cannot be asked now. */
   ask(id: number, text: string): boolean {
     const found = this.stopping ? undefined : this.due(id);
-    if (!found?.lead.harnessRef) return false;
+    if (!found?.lead.harnessRef || this.options.blocked(found.lead.model, found.lead.harness))
+      return false;
     if (found.lead.stopped) moveLead(found.carnet, id, { to: 'reopen' });
     const { agents, log } = this.options;
     const onRead = () => {
@@ -109,6 +121,13 @@ export class Leaders {
       this.failed(found.lead);
     });
     return true;
+  }
+
+  /** Its turn was cut short: what it read stays to be told. */
+  cut(id: number): void {
+    this.woken.delete(id);
+    this.questioned.delete(id);
+    this.read.delete(id);
   }
 
   turnEnded(carnet: Carnet, lead: Agent): void {
@@ -179,7 +198,8 @@ export class Leaders {
   private async deliver(id: number): Promise<void> {
     const { agents, log } = this.options;
     const found = this.due(id);
-    if (!found || agents.atWork(id)) return;
+    if (!found || agents.atWork(id) || this.options.blocked(found.lead.model, found.lead.harness))
+      return;
     const { carnet, lead } = found;
     const due = leadWake(carnet, lead);
     if (!due) return;

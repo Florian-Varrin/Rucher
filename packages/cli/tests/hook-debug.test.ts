@@ -10,6 +10,7 @@ import {
   renderHookDebug,
   runHookCommand,
 } from '../src/hook-debug.ts';
+import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 function session(debug: boolean) {
@@ -21,6 +22,7 @@ function session(debug: boolean) {
     ...home,
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+    ...launchVersionEnv,
     ...(debug ? { RUCHER_HOOK_DEBUG: '1' } : {}),
   };
   return { root: workspace.runDirectory, api, env };

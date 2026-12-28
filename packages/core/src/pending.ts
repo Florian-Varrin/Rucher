@@ -4,6 +4,7 @@ import {
   DISCUSS,
   type Discussion,
   type SessionView,
+  type TokenLimit,
 } from '@rucher/carnet';
 import {
   LATER,
@@ -77,14 +78,20 @@ import {
   LEAD_ITEM_TITLE,
   LEAD_LABELS,
   leadItemText,
+  LIMIT_LABELS,
+  noSubstituteLabel,
+  substituteLabel,
+  substituteText,
+  limitText,
+  limitTitle,
 } from '@rucher/render';
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
-import { expectedOf, heldGestures, isRunning, jobOwner, outdated } from './gestures.ts';
-import { leadStays, sessionLeaders } from './orchestrator.ts';
+import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
+import { leadState, leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
 import { findingsView } from './kinds.ts';
@@ -95,9 +102,21 @@ import { questionOptions } from './question-options.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
 import { jobNumber } from './jobs.ts';
-import { oncePerRead } from './read-cache.ts';
+import { oncePerRead, sessionAgents } from './read-cache.ts';
 import { heldVerifies } from './verify-rounds.ts';
 import { turnFailure } from './turn-failure.ts';
+import {
+  harnessName,
+  heldForTokens,
+  stillHeld,
+  substituteFor,
+  askedSince,
+  runName,
+  LIMIT_RECOMMENDED,
+  limitCause,
+  limitType,
+  nearHours,
+} from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
 
 const EXCERPT_LINES = 8;
@@ -597,6 +616,7 @@ function serverEntries(scope: Scope): Entry[] {
     ...stepEntries(scope),
     ...failedEntries(scope),
     ...leadEntries(scope),
+    ...limitEntries(scope),
   ];
 }
 
@@ -610,14 +630,8 @@ export interface WaitingEntry {
 /**
  * Who and what the entries of the pending list are, without making what an agent's row already says.
  */
-export function waitingEntries(
-  carnet: Carnet,
-  view: SessionView,
-  host: PendingHost,
-): WaitingEntry[] {
+export function waitingEntries(carnet: Carnet, view: SessionView, closed: boolean): WaitingEntry[] {
   const session = view.id;
-  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
-  const scope: Scope = { carnet, session, host, jobs };
   // Only an agent to apply may have no item: the others are not read again.
   const applying = view.waiting.some(({ status }) => status === 'apply');
   const byName = new Map(
@@ -632,14 +646,9 @@ export function waitingEntries(
     later: later === 'plain',
   }));
   const shown = new Set<string | null>(rows.map(({ name }) => name));
-  const others = serverEntries(scope).filter(({ item }) => !shown.has(item.agent));
-  if (others.length > 0) {
-    judge(
-      carnet,
-      session,
-      others.map(({ item }) => item),
-    );
-  }
+  const others = besideEntries(carnet, session, closed).filter(
+    ({ item }) => !shown.has(item.agent),
+  );
   const titled = others
     .filter(({ item }) => item.expected?.who !== 'owner')
     .map(({ item, later }) => ({ agent: null, title: item.title, later }));
@@ -791,7 +800,7 @@ function failedEntry(scope: Scope, agent: Agent): Entry | undefined {
 function failedEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
-  return carnet.agents.list(session).flatMap((agent) => failedEntry(scope, agent) ?? []);
+  return sessionAgents(carnet, session).flatMap((agent) => failedEntry(scope, agent) ?? []);
 }
 
 /** The job's owner, when it is to settle an agent's failed turn. */
@@ -913,10 +922,15 @@ function heldEntries(scope: Scope): Entry[] {
           agent: null,
           job: jobOf(scope, held.job),
           title: heldTitle(held.act, held.subjects),
-          text: heldText({ ...held, agents: held.subjects, steps }),
+          text:
+            held.tool === PUSH_TOOL
+              ? held.why
+              : heldText({ ...held, agents: held.subjects, steps }),
           note: null,
           options: [
-            option(HELD_OPTION.run, HELD_LABELS.run(what), { recommended: true }),
+            option(HELD_OPTION.run, HELD_LABELS.run(what), {
+              recommended: held.args['wary'] !== true,
+            }),
             option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
           ],
           freeText: null,
@@ -929,12 +943,15 @@ function heldEntries(scope: Scope): Entry[] {
 
 export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
 
+// One a token limit holds still leads: its limit has its own question.
+const stayedStopped = (lead: Agent) => leadStays(lead) && leadState(lead) !== 'held';
+
 // A job whose orchestrator stays stopped.
 function leadEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
   return sessionLeaders(carnet, session)
-    .filter((lead) => leadStays(lead))
+    .filter(stayedStopped)
     .map((lead) => ({
       later: false,
       item: {
@@ -958,6 +975,152 @@ function leadEntries(scope: Scope): Entry[] {
     }));
 }
 
+export const LIMIT_OPTION = {
+  nothing: 'limit:nothing',
+  wait: 'limit:wait',
+  substitute: 'limit:substitute',
+} as const;
+
+function limitSubstitute(
+  carnet: Carnet,
+  limit: TokenLimit,
+): { option: PendingOption; text: string } {
+  const subjects = carnet.tokenLimits
+    .holds()
+    .filter((hold) => hold.limit === limit.id && stillHeld(carnet, hold))
+    .map(({ subject }) => subject.split(':') as [string, string]);
+  const replaced = new Map<string, string[]>();
+  const waiting: string[] = [];
+  const reasons: string[] = [];
+  const agents = subjects.flatMap(([kind, id]) =>
+    kind === 'agent' ? [carnet.agents.byId(Number(id))!] : [],
+  );
+  for (const agent of agents) {
+    const found = askedSince(carnet, agent) ? substituteFor(carnet, limit, agent) : undefined;
+    if (found && 'run' in found) {
+      const name = runName(found.run);
+      replaced.set(name, [...(replaced.get(name) ?? []), agent.name]);
+    } else {
+      waiting.push(agent.name);
+      reasons.push(found?.reason ?? 'nothing was asked of a paused agent since it handed in');
+    }
+  }
+  // Before any agent is held, the model the limit names stands for them.
+  if (agents.length === 0) {
+    const found = substituteFor(carnet, limit, {
+      harness: limit.harness,
+      model: limit.models[0],
+    });
+    if ('run' in found) replaced.set(runName(found.run), []);
+    else reasons.push(found.reason);
+  }
+  const sessions = subjects.filter(([kind]) => kind === 'session').length;
+  if (sessions > 0) waiting.unshift(sessions > 1 ? `${sessions} sessions` : 'the session');
+  if (replaced.size === 0) {
+    const label = noSubstituteLabel(reasons[0]!);
+    return { option: option(LIMIT_OPTION.substitute, label, { unavailable: true }), text: '' };
+  }
+  return {
+    option: option(LIMIT_OPTION.substitute, substituteLabel([...replaced.keys()])),
+    text: substituteText(replaced, waiting, limit.until !== null),
+  };
+}
+
+// Greyed out, Substitute comes last.
+function limitOptions(
+  substitute: PendingOption | undefined,
+  offered: readonly ('wait' | 'nothing')[],
+  recommended: string,
+): PendingOption[] {
+  const others = offered.map((choice) =>
+    option(LIMIT_OPTION[choice], LIMIT_LABELS[choice], {
+      role: choice === 'nothing' ? 'close' : 'act',
+      recommended: recommended === choice,
+    }),
+  );
+  if (!substitute) return others;
+  const own = { ...substitute, recommended: recommended === 'substitute' };
+  return substitute.unavailable ? [...others, own] : [own, ...others];
+}
+
+// One question per limit, shown in each session it stopped something in.
+function limitEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  // Lifted, it is asked about while something is still held for it.
+  const holds = carnet.tokenLimits.holds();
+  const asked = carnet.tokenLimits
+    .list()
+    .filter(
+      (limit) =>
+        limit.choice === null &&
+        limit.sessions.includes(session) &&
+        (!limit.lifted || holds.some((hold) => hold.limit === limit.id && stillHeld(carnet, hold))),
+    );
+  if (asked.length === 0) return [];
+  const paused = sessionAgents(carnet, session)
+    .filter(heldForTokens)
+    .map(({ name }) => name);
+  const now = carnet.now();
+  return asked.map((limit) => {
+    const type = limitType(limit.until, now, nearHours(carnet));
+    const when = limit.lifted ? 'back' : type;
+    // With no time, only tokens seen back can be waited for.
+    const offered: readonly ('wait' | 'nothing')[] =
+      limit.until !== null || limit.lifted ? ['wait', 'nothing'] : ['nothing'];
+    const substitute = limit.lifted ? undefined : limitSubstitute(carnet, limit);
+    const preferred = limit.lifted ? 'wait' : LIMIT_RECOMMENDED[type];
+    // Without a substitute to offer, waiting stands in for it.
+    const recommended =
+      preferred === 'substitute' && substitute?.option.unavailable ? 'wait' : preferred;
+    return {
+      later: false,
+      item: {
+        id: `limit:${limit.id}`,
+        type: 'blocked' as const,
+        what: 'tokens',
+        author: 'server' as const,
+        agent: null,
+        job: null,
+        title: limitTitle(harnessName(limit.harness), limit.models),
+        text: limitText(when, limitCause(limit, now), paused) + (substitute?.text ?? ''),
+        note: null,
+        // Closing, so a session no server runs keeps it.
+        options: limitOptions(substitute?.option, offered, recommended),
+        freeText: null,
+        detail: null,
+        at: limit.since,
+      },
+    };
+  });
+}
+
+function besideEntries(carnet: Carnet, session: string, closed: boolean): Entry[] {
+  return oncePerRead(carnet, `beside:${session}:${closed}:${carnet.serverGone}`, () => {
+    const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+    const host = { forkUnavailable: null, closed };
+    // None of these reads who is to settle an agent.
+    const entries = carnet.unjudged(() => serverEntries({ carnet, session, host, jobs }));
+    if (entries.length > 0) {
+      judge(
+        carnet,
+        session,
+        entries.map(({ item }) => item),
+      );
+    }
+    return entries;
+  });
+}
+
+/** Whether the user is waited on in a session for something no agent row says. */
+export function waitsBeside(carnet: Carnet, session: string): boolean {
+  // Elsewhere only a launch proposal is listed, which is counted with the agents.
+  if (!runsAgents(carnet, session)) return false;
+  const closed =
+    carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
+  return besideEntries(carnet, session, closed).some(({ item }) => item.expected?.who !== 'owner');
+}
+
 // Marks what was passed up and, in a session the server runs, who is to settle each item.
 function judgeFacts(carnet: Carnet, session: string) {
   const passed = carnet.passedUp.list(session);
@@ -968,7 +1131,7 @@ function judgeFacts(carnet: Carnet, session: string) {
     carnet.serverGone || carnet.sessions.require(session).attachedTo?.kind !== 'server';
   const down = new Set(
     sessionLeaders(carnet, session)
-      .filter((lead) => leadStays(lead))
+      .filter(stayedStopped)
       .map((lead) => lead.job!),
   );
   return { passed, runs: true, closed, down };

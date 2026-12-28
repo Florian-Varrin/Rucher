@@ -2,7 +2,14 @@ import { RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
 import { type Agent, deliverOf } from '@rucher/carnet';
 import { baseCommitOf } from '@rucher/render';
-import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
+import {
+  exists,
+  git,
+  realPath,
+  strictlyInside,
+  SystemError,
+  worktreesDirectory,
+} from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
 import { ApplyRefusal } from '../apply-provider.ts';
@@ -21,6 +28,7 @@ import {
 } from './worktree-name.ts';
 import { sameReason } from './same-reason.ts';
 import { filesLeftOut } from '../apply-choices.ts';
+import { guarded, type Space, spacesOf, workNotIn } from './work-in.ts';
 
 export interface AgentWorktree {
   path: string;
@@ -146,19 +154,48 @@ export function worktreeUnchanged(agent: Agent): boolean {
   }
 }
 
+function removable(carnet: Carnet, space: Space): boolean {
+  const root = realPath(worktreesDirectory(carnet.workspace!));
+  return strictlyInside(realPath(space.path), root);
+}
+
+/** Why closing a server's agent as committed would lose its work: none of it was applied. */
+export function unappliedWork(
+  carnet: Carnet,
+  agent: Agent,
+  commit: string | undefined,
+): string | undefined {
+  if (!guarded(carnet, agent) || !carnet.workspace || deliverOf(agent)?.target !== 'main') {
+    return undefined;
+  }
+  const applies = carnet.applies.ofAgent(agent.id);
+  if (applies.some(({ state }) => state === 'applied' || state === 'committed')) return undefined;
+  for (const space of spacesOf(agent)) {
+    if (!exists(space.path) || !removable(carnet, space)) continue;
+    const reason = workNotIn(carnet, agent, space, commit);
+    if (reason) return `${reason}. Nothing was deleted, the work is in ${space.path}`;
+  }
+  return undefined;
+}
+
+export function releaseAgentWorktree(
+  carnet: Carnet,
+  agent: Agent,
+  commit?: string,
+): string | undefined {
+  const said = release(carnet, agent, commit);
+  if (!said?.includes('worktree kept') || !guarded(carnet, agent)) return said;
+  const left = spacesOf(agent).filter((space) => exists(space.path));
+  return `${said} (${left.map((space) => space.path).join(', ')})`;
+}
+
 // Once its work is committed on the main checkout, its worktrees hold nothing more: only a
 // worktree under the run directory goes, and a branch whose work is committed or that has none.
-export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
+function release(carnet: Carnet, agent: Agent, commit: string | undefined): string | undefined {
   const workspace = carnet.workspace;
   if (!workspace || !agent.isolatedSpace || deliverOf(agent)?.target !== 'main') return undefined;
   const applies = carnet.applies.ofAgent(agent.id);
-  const data = agent.providerData as
-    | { baseCommit?: string; branch?: string; spaces?: Space[] }
-    | undefined;
-  const spaces: Space[] = [
-    { path: agent.isolatedSpace, baseCommit: data?.baseCommit, branch: data?.branch },
-    ...(data?.spaces ?? []),
-  ];
+  const spaces = spacesOf(agent);
   if (spaces.some((space) => outsideCopy(carnet, 'the worktree', space.path))) {
     return 'worktree kept: outside this copy';
   }
@@ -166,7 +203,9 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
   const waiting = applies.some((entry) =>
     ['applied', 'applying', 'queued', 'blocked', 'sent-back'].includes(entry.state),
   );
-  if (waiting || (last && last.state !== 'committed')) {
+  const served = guarded(carnet, agent);
+  const taken = last?.state === 'committed';
+  if (waiting || (last && !taken && !served)) {
     return 'worktree kept: it holds work that is not committed';
   }
   const lost = filesLeftOut(carnet, agent.id);
@@ -182,16 +221,16 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
     if (kept?.space && kept.workTree) trees.set(kept.space, kept.workTree);
   }
   const said = spaces.flatMap((space) => {
-    const committed = last ? { tree: trees.get(space.path) } : undefined;
-    return releaseSpace(carnet, space, committed) ?? [];
+    const committed = taken ? { tree: trees.get(space.path) } : undefined;
+    const refusal = (path: string) => {
+      if (committed ? holds(carnet, path, committed.tree) : !served) return undefined;
+      const reason = served ? workNotIn(carnet, agent, space, commit) : undefined;
+      if (served && !reason) return undefined;
+      return committed ? 'it holds more than what was committed' : reason;
+    };
+    return releaseSpace(carnet, space, committed, refusal) ?? [];
   });
   return said.join('; ') || undefined;
-}
-
-interface Space {
-  path: string;
-  baseCommit?: string | undefined;
-  branch?: string | undefined;
 }
 
 // Whether the worktree holds exactly this tree.
@@ -205,15 +244,17 @@ function holds(carnet: Carnet, path: string, tree: string | undefined): boolean 
   }
 }
 
-// `committed` is given for an agent the server applied: the tree its commit took.
+// `committed` is given for an agent the server applied: the tree its commit took. `refusal` says why
+// the worktree at a path must stay.
 function releaseSpace(
   carnet: Carnet,
   space: Space,
   committed: { tree: string | undefined } | undefined,
+  refusal: (path: string) => string | undefined,
 ): string | undefined {
   const workspace = carnet.workspace!;
   const path = realPath(space.path);
-  if (!strictlyInside(path, realPath(worktreesDirectory(workspace)))) return undefined;
+  if (!removable(carnet, space)) return undefined;
   const sharing = carnet.agents
     .isolated()
     .filter((other) => other.open && realPath(other.isolatedSpace) === path)
@@ -239,9 +280,8 @@ function releaseSpace(
     }
     if (!tree) continue;
     if (tree.locked) return 'worktree kept: locked';
-    if (committed && !holds(carnet, tree.path, committed.tree)) {
-      return 'worktree kept: it holds more than what was committed';
-    }
+    const reason = refusal(tree.path);
+    if (reason) return `worktree kept: ${reason}`;
     try {
       git(repo.path, ['worktree', 'remove', '--force', tree.path]);
     } catch (error) {
@@ -273,6 +313,7 @@ function releaseSpace(
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   sameRefusal: (carnet, session, one, other) =>
     sameReason(one, other, sessionLabel(carnet.sessions.require(session))),
+  unapplied: unappliedWork,
   release: releaseAgentWorktree,
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   atBase: worktreeAtBase,

@@ -274,6 +274,10 @@ function menuItem(session: TreeSession, action: SessionAction): MenuItem {
     }
     case 'hide':
       return { id: action, label: 'Hide', run: () => act(() => props.desk.hideSession(id)) };
+    case 'pin':
+      return { id: action, label: 'Pin', run: () => act(() => props.desk.pinSession(id)) };
+    case 'unpin':
+      return { id: action, label: 'Unpin', run: () => act(() => props.desk.unpinSession(id)) };
     case 'rename':
       return { id: action, label: 'Rename', run: () => startRename(session) };
     case 'detach':
@@ -483,15 +487,19 @@ function key(
           data-testid="new-session-name"
           :disabled="creating.busy"
         />
-        <label class="temp">
-          <input
-            v-model="creating.temp"
-            type="checkbox"
-            data-testid="new-session-temp"
+        <div class="lasting" role="group" aria-label="How long the session is kept">
+          <button
+            v-for="temp in [false, true]"
+            :key="String(temp)"
+            type="button"
+            :aria-pressed="creating.temp === temp"
             :disabled="creating.busy"
-          />
-          Temporary
-        </label>
+            :data-testid="temp ? 'new-session-temp' : 'new-session-named'"
+            @click="creating.temp = temp"
+          >
+            {{ temp ? 'Temporary' : 'Named' }}
+          </button>
+        </div>
         <button
           type="submit"
           data-testid="new-session-create"
@@ -579,7 +587,21 @@ function key(
                   @keydown.esc.stop.prevent="endRename(true)"
                   @blur="renameBlur"
                 />
-                <span v-else class="name" :title="session.title">{{ session.name }}</span>
+                <span
+                  v-if="session.pinned"
+                  class="pin"
+                  role="img"
+                  title="Pinned"
+                  aria-label="Pinned"
+                  data-testid="tree-pinned"
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5 2h6l-1 1v4l2 3H4l2-3V3zM8 10v4" />
+                  </svg>
+                </span>
+                <span v-if="renaming?.session !== session.id" class="name" :title="session.title">{{
+                  session.name
+                }}</span>
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
@@ -783,17 +805,11 @@ button:hover:not(:disabled) {
   border-radius: 8px;
   font-size: var(--fs-l);
 }
-.new-session .temp {
+.new-session .lasting {
   display: flex;
   flex: 1 0 100%;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  color: var(--muted);
-}
-.new-session .temp input {
-  margin: 0;
+  gap: 4px;
+  padding: 4px 0;
 }
 .new-session input::placeholder {
   color: var(--muted);
@@ -806,6 +822,18 @@ button:hover:not(:disabled) {
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
+}
+.new-session .lasting button {
+  height: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+}
+.new-session .lasting button[aria-pressed='true'] {
+  border-color: var(--focus);
+  background: var(--selected);
+  color: var(--fg-strong);
+  font-weight: 600;
 }
 .new-session .error {
   flex-basis: 100%;
@@ -892,6 +920,19 @@ ul {
   flex: none;
   border-radius: 50%;
   background: var(--unread);
+}
+.pin {
+  display: flex;
+  flex: none;
+  color: var(--muted);
+}
+.pin svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
 }
 .holder,
 .tmp {

@@ -19,6 +19,7 @@ import { V51_JOB_STEPS } from './v51-job-steps.ts';
 import { V56_ORCHESTRATOR } from './v56-orchestrator.ts';
 import { V58_NO_RUNS } from './v58-no-runs.ts';
 import { V59_TYPED_WORDS } from './v59-typed-words.ts';
+import { V63_PERMISSIONS } from './v63-permissions.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1430,6 +1431,58 @@ ALTER TABLE agent_lines ADD COLUMN gesture TEXT;
 `,
   V58_NO_RUNS,
   V59_TYPED_WORDS,
+  // Sent to an agent and not read yet; an id is shared by the agents one message reaches.
+  `
+CREATE TABLE agent_messages (
+  seq INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  entry TEXT NOT NULL,
+  UNIQUE (agent_id, id)
+);
+`,
+  // detach_asked_at lets a later server finish a detach cut short. An approval now stands for every
+  // step of its plan, those already approved included; dated as the job, to leave ages alone.
+  `
+ALTER TABLE sessions ADD COLUMN detach_asked_at TEXT;
+INSERT INTO events (session, at, type, payload)
+SELECT jobs.session, jobs.created_at, 'steps_confirmed',
+  json_object('job', jobs.id, 'steps', json_group_array(job_steps.id))
+FROM job_steps JOIN jobs ON jobs.id = job_steps.job
+WHERE job_steps.preset_def IS NOT NULL AND job_steps.status = 'pending'
+  AND job_steps.agent_id IS NULL
+GROUP BY jobs.id;
+`,
+  `
+ALTER TABLE sessions ADD COLUMN pinned_at TEXT;
+-- Ageing counts from here once the pin is gone.
+ALTER TABLE sessions ADD COLUMN unpinned_at TEXT;
+`,
+  V63_PERMISSIONS,
+  // A harness out of tokens: models is empty for the whole account, sessions a JSON array.
+  `
+CREATE TABLE token_limits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  harness TEXT NOT NULL,
+  models TEXT NOT NULL,
+  since TEXT NOT NULL,
+  until TEXT,
+  choice TEXT,
+  lifted INTEGER NOT NULL DEFAULT 0,
+  sessions TEXT NOT NULL DEFAULT '[]',
+  UNIQUE (harness, models)
+);
+`,
+  // What a token limit holds, with what the user chose for it: `agent:<id>` or `session:<id>`.
+  `
+CREATE TABLE token_holds (
+  subject TEXT PRIMARY KEY,
+  session TEXT NOT NULL,
+  limit_id INTEGER NOT NULL,
+  choice TEXT,
+  closed INTEGER NOT NULL DEFAULT 0
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

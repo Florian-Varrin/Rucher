@@ -50,16 +50,21 @@ import {
   agentFence,
   type Agent,
   sessionLeaders,
+  runsAgents,
+  LIMIT_GO_ON,
   DETACH_WAIT_MS,
   detachConfirmation,
   detachFacts,
   detachHolder,
+  leftInTerminal,
   detachStuck,
   detachTerminal,
   localProcesses,
   terminalInterface,
   passUpUndecided,
   pendingItems,
+  setRunnableHarnesses,
+  type TokenLimit,
 } from '@rucher/core';
 import {
   type Effort,
@@ -111,6 +116,7 @@ import {
   setCompacting,
   setSuggestion,
   type SuggestionState,
+  isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
@@ -119,6 +125,7 @@ import { conversationKey, type NumberedConversation, ImageNumbering } from './im
 import { imageCount, Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader } from './history.ts';
 import { timingOf } from './send-moment.ts';
+import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -169,6 +176,11 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   hooked: MainContextDelivery[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
+  // When it last read a message, and when the one it did something about was read.
+  readAt?: string;
+  proved?: string | undefined;
+  // Its turn failed for a token limit.
+  limited?: boolean;
   context?: ContextGaugeView;
 }
 
@@ -176,6 +188,7 @@ export interface RunnersOptions {
   store: CarnetStore;
   env: NodeJS.ProcessEnv;
   harness: Harness;
+  others?: readonly Harness[] | undefined;
   tokens: Tokens;
   mcpUrl: () => string;
   emit: Emit;
@@ -216,6 +229,7 @@ export function sessionSummary(
     activity: state.activity,
     age: state.age,
     archivedAt: session.archivedAt,
+    pinned: session.pinnedAt !== null,
     interface: session.interface as InterfaceId,
     mode: session.mode,
     harness:
@@ -260,10 +274,6 @@ function refuseClosing(live: Live, session: Session): void {
   if (live.closing || live.detaching) throw closingError(session);
 }
 
-function leftIn(session: Session) {
-  return { interface: terminalInterface(session), harness: session.harness };
-}
-
 function ownerExpected(carnet: Carnet, agent: Agent): boolean {
   return pendingItems(carnet, agent.session, []).some(
     (item) => item.agent === agent.name && item.expected?.who === 'owner',
@@ -271,6 +281,9 @@ function ownerExpected(carnet: Carnet, agent: Agent): boolean {
 }
 
 // The sessions this server drives: one runner per session for its main, and one per working agent.
+// How many cut sessions are sent on at once.
+const SESSION_STARTS = 2;
+
 export class Runners {
   private readonly live = new Map<string, Live>();
   // Until the main has stopped too: an agent started meanwhile would outlive its session.
@@ -293,6 +306,9 @@ export class Runners {
   private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
   private readonly wakes: SessionWakes;
   private readonly leaders: Leaders;
+  private readonly limits: TokenLimits;
+  // Sessions a limit cut, sent on and yet to show they work.
+  private readonly goingOn = new Set<string>();
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -309,9 +325,14 @@ export class Runners {
       },
     );
     this.numbering = new ImageNumbering(options.harness, options.log);
-    this.outbox = new Outbox(options.emit, ({ session, agent }, id) =>
-      this.numbering.forget(conversationKey(session, agent), id),
-    );
+    this.outbox = new Outbox(options.emit, {
+      unsent: ({ session, agent }, id) =>
+        this.numbering.forget(conversationKey(session, agent), id),
+      settled: ({ session, agent }, id, unread) => {
+        if (agent !== undefined) this.agents.settled(session, agent, id, unread);
+      },
+      keeps: (session) => this.agents.keeps(session),
+    });
     this.queue = new SessionQueue(
       options.emit,
       (session, id) => this.numbering.forget(conversationKey(session), id),
@@ -322,8 +343,35 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
+    setRunnableHarnesses(
+      [options.harness, ...(options.others ?? [])].map(({ id }) => id),
+      (harness) => this.catalogues.get(harness) ?? [],
+    );
+    this.limits = new TokenLimits(
+      {
+        store: options.store,
+        harness: options.harness.id,
+        notify: (session, title, body) =>
+          options.emit('attention', { session, reason: 'waiting', title, body }),
+        changed: options.changed,
+        readModels: () => void this.readCatalogues(),
+        log: options.log,
+      },
+      {
+        start: (subject, trial) => this.startHeld(subject, trial),
+        queued: (subject) => this.heldQueued(subject),
+        running: (subject) => this.heldRunning(subject),
+        substitute: (subject, limit) => this.substituteHeld(subject, limit),
+        replaceable: (subject, limit) => this.replaceableHeld(subject, limit),
+        over: () => this.limitOver(),
+      },
+    );
     this.agents = new AgentRunners({
       ...options,
+      limits: this.limits,
+      limitHit: (limit) => this.agents.pauseForLimit(limit),
+      leadCut: (id) => this.leaders.cut(id),
+      leadSlot: (id, run) => this.leaders.start(id, run),
       ended: (agent, line, held) => this.agentEnded(agent, line, held),
       stopped: (session, agent) => {
         this.wakes.stopped(session, agent);
@@ -336,6 +384,7 @@ export class Runners {
       outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
+      detaching: (session) => this.detaching.has(session),
       closing: (session) => this.leaving(session),
       openMain: (session) => {
         if (this.stopping || session.mode !== 'server') return;
@@ -356,6 +405,7 @@ export class Runners {
       agents: this.agents,
       wakes: this.wakes,
       isOpen: (session) => this.isOpen(session),
+      blocked: (model, harness) => !!this.limits.blocking(model, undefined, harness ?? undefined),
       changed: options.changed,
       log: options.log,
     });
@@ -418,6 +468,7 @@ export class Runners {
         this.leaving(session) ||
         live.activity !== 'idle' ||
         live.queue.held ||
+        !!this.limits.blocking(carnet.sessions.require(session).model) ||
         live.sending !== undefined ||
         live.compacting === true ||
         live.goesOn ||
@@ -436,7 +487,8 @@ export class Runners {
     }
   }
 
-  // An end already read, or whose agent was closed or set back to work, wakes nobody.
+  // An end already read, whose plan was approved since, or whose agent was closed or set back to
+  // work, wakes nobody.
   private endsToTell(
     carnet: Carnet,
     live: Live,
@@ -470,9 +522,12 @@ export class Runners {
         }
         continue;
       }
+      const view = carnet.status.agent(agent);
+      // An end its plan's approval came after leaves nothing to decide.
+      const approvedAt = view.planApproved && carnet.plans.latest(agent.id)?.frozenAt;
+      if (!failed && approvedAt && item.createdAt < approvedAt) continue;
       const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
-      const yours =
-        (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent)) === 'session';
+      const yours = (view.expected ?? carnet.failedExpected(agent)) === 'session';
       ends.set(agent.name, {
         name: agent.name,
         how,
@@ -506,6 +561,17 @@ export class Runners {
   }
 
   private modelList: readonly ModelInfo[] = [];
+
+  // The models of each harness, so that what a name stands for is known.
+  private readonly catalogues = new Map<string, readonly ModelInfo[]>();
+
+  private async readCatalogues(): Promise<void> {
+    for (const harness of [this.options.harness, ...(this.options.others ?? [])]) {
+      const models = await harness.models().catch(() => undefined);
+      if (models) this.catalogues.set(harness.id, models);
+    }
+    this.options.changed();
+  }
 
   async readModels(): Promise<readonly ModelInfo[]> {
     this.modelList = await this.options.harness.models().catch(() => this.modelList);
@@ -567,6 +633,102 @@ export class Runners {
     }
   }
 
+  /** Goes on with what a token limit stopped, once the user waits for it. */
+  limitsDue(): void {
+    if (this.stopping) return;
+    // Called from the server's timer, which nothing must break.
+    try {
+      this.limits.due();
+    } catch (error) {
+      this.options.log(`limits not checked: ${(error as Error).message}`);
+    }
+  }
+
+  get awaitingLimit(): boolean {
+    return this.limits.awaited;
+  }
+
+  private startHeld(subject: string, trial: boolean): Started {
+    const [kind, id] = subject.split(':') as [string, string];
+    const limit = this.limitHolding(subject);
+    if (kind === 'agent') return this.agents.goOnHeld(Number(id), limit.id, trial);
+    const session = this.options.store.workspace(null).sessions.get(id);
+    if (!session) return 'gone';
+    if (this.limits.blocking(session.model, limit.id)) return 'later';
+    return this.goOnSession(id, trial);
+  }
+
+  // A session's conversation cannot move: only an agent is replaced.
+  private substituteHeld(subject: string, limit: TokenLimit): 'replacing' | 'no' {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' ? this.agents.substitute(Number(id), limit) : 'no';
+  }
+
+  private replaceableHeld(subject: string, limit: TokenLimit): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' && this.agents.replaceable(Number(id), limit);
+  }
+
+  private limitHolding(subject: string): { id: number } {
+    const holds = this.options.store.workspace(null).tokenLimits.holds();
+    return { id: holds.find((hold) => hold.subject === subject)!.limit };
+  }
+
+  private heldQueued(subject: string): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    return kind === 'agent' && this.agents.waitsToStart(Number(id));
+  }
+
+  private heldRunning(subject: string): boolean {
+    const [kind, id] = subject.split(':') as [string, string];
+    if (kind === 'agent') return this.agents.trying(Number(id));
+    const live = this.live.get(id);
+    return this.goingOn.has(id) || (!!live && live.activity !== 'idle');
+  }
+
+  private limitOver(): void {
+    for (const session of this.live.keys()) void this.wakeForEnds(session);
+  }
+
+  private mayGoOn(session: string): boolean {
+    const carnet = this.options.store.forSession(session);
+    const { archivedAt } = carnet.sessions.require(session);
+    return !archivedAt && runsAgents(carnet, session) && !this.leaving(session);
+  }
+
+  // Sends it on, ahead of what it keeps queued, a few sessions at a time. Its hold stays until it
+  // shows it works, so that a server that stops meanwhile tries it again.
+  private goOnSession(session: string, trial: boolean): Started {
+    const live = this.live.get(session);
+    if (this.goingOn.has(session) || (live && live.activity !== 'idle')) return 'later';
+    if (!trial && this.goingOn.size >= SESSION_STARTS) return 'later';
+    try {
+      if (!this.mayGoOn(session)) return 'gone';
+      if (!live) this.resume(session);
+      const started = this.live.get(session)!;
+      this.goingOn.add(session);
+      void started.reconciled
+        .then(() => {
+          if (this.live.get(session) !== started || started.closing) return;
+          if (started.activity !== 'idle') return;
+          const carnet = this.options.store.forSession(session);
+          const row =
+            carnet.queue.list(session).find((one) => one.text === LIMIT_GO_ON) ??
+            this.queue.add(carnet, session, { id: randomUUID(), text: LIMIT_GO_ON }, 'wake');
+          started.queue.held = false;
+          this.dispatch(carnet, started, row);
+        })
+        .catch((error: unknown) => {
+          this.options.log(`session ${session} not resumed: ${(error as Error).message}`);
+          this.goingOn.delete(session);
+        });
+      return 'started';
+    } catch (error) {
+      this.options.log(`session ${session} not resumed: ${(error as Error).message}`);
+      return 'gone';
+    }
+  }
+
   resumeAgent(
     agent: number,
     cut: () => string,
@@ -582,6 +744,11 @@ export class Runners {
 
   waitReason(agent: number): string | undefined {
     return this.agents.waitReason(agent);
+  }
+
+  /** Sends the agents what a previous server, or a detach, left unread. */
+  recoverMessages(): void {
+    this.agents.recover();
   }
 
   get waitingForRoom(): number {
@@ -951,6 +1118,7 @@ export class Runners {
     const { session } = start;
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
+    this.limits.reopened(session.id);
     try {
       queueRemovedWorkflows(carnet, session.id);
     } catch (error) {
@@ -1031,7 +1199,10 @@ export class Runners {
     this.options.changed();
     void this.consume(carnet, live);
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
-    if (!created) this.agents.resumeDeferred(session.id);
+    if (!created) {
+      this.agents.resumeDeferred(session.id);
+      this.agents.recover(session.id);
+    }
     return this.summarize(carnet, attached);
   }
 
@@ -1089,6 +1260,12 @@ export class Runners {
         if (isModelOutput(event)) {
           for (const delivery of live.hooked.splice(0)) this.tellReceived(session, delivery);
         }
+        if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
+          live.proved = live.readAt;
+          this.goingOn.delete(session);
+          const { model } = carnet.sessions.require(session);
+          this.limits.answered(model, live.readAt, `session:${session}`);
+        }
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -1109,6 +1286,10 @@ export class Runners {
           }
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
+            break;
+          case 'out-of-tokens':
+            live.limited = true;
+            this.agents.pauseForLimit(this.limits.report(session, event, true));
             break;
           case 'compacting':
           case 'compacted':
@@ -1161,12 +1342,20 @@ export class Runners {
             live.conversed = true;
             endProgress(emit, live);
             setCompacting(emit, live, session, undefined, false);
+            this.goingOn.delete(session);
+            if (event.reason === 'done') {
+              const { model } = carnet.sessions.require(session);
+              this.limits.answered(model, live.readAt, `session:${session}`);
+            }
+            // A turn that ends otherwise than refused leaves nothing to go on with.
+            if (!live.limited) this.limits.release(`session:${session}`);
             this.outbox.turnEnded({ session });
             // As the outbox does: a turn that ends well has read what opened it.
             if (event.reason === 'done') this.readOpeners(carnet, live);
             if (!live.closing) await this.afterTurn(carnet, live, event.reason);
             break;
           case 'delivered':
+            live.readAt = this.limits.now();
             live.goesOn = false;
             this.received(live, event.id);
             if (live.sending === event.id) delete live.sending;
@@ -1240,11 +1429,14 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
-    this.closeTurn(carnet, live, reason === 'failed');
+    // Out of tokens is no failure of the session: it keeps its queue until the user writes.
+    const failed = reason === 'failed' && !live.limited;
+    this.closeTurn(carnet, live, failed);
     if (reason === 'failed') {
+      live.limited = false;
       this.hold(live);
       await this.unforce(carnet, live);
-      this.goOn(carnet, live, true);
+      this.goOn(carnet, live, failed);
       return;
     }
     // The harness still holds it and opens the next turn with it: sending it again would double it.
@@ -1327,6 +1519,8 @@ export class Runners {
         }
         // Its lines ride on the next message: sent again, it would only repeat them.
         if (isEndsWake(row.text)) this.queue.remove(carnet, row, 'failed');
+        // Sent on after a limit, it is not tried over and over.
+        if (this.goingOn.delete(live.session)) this.limits.release(`session:${live.session}`);
         if (this.live.get(live.session) !== live) return;
         this.hold(live);
         this.endTurn(carnet, live, true);
@@ -1430,6 +1624,9 @@ export class Runners {
   // alive: its process may still write, so the next start settles what it was handed.
   private release(carnet: Carnet, live: Live, { discard = false, alive = false } = {}): Session {
     this.live.delete(live.session);
+    if (this.goingOn.delete(live.session) && !this.stopping) {
+      this.limits.release(`session:${live.session}`);
+    }
     this.wakes.forget(live.session);
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, undefined, false);
@@ -1442,7 +1639,7 @@ export class Runners {
     this.permissions.forget(live.runner);
     this.agents.mainIdle(live.session);
     // Whoever frees a session being detached leaves it to the terminal: a close, a server stop.
-    const to = live.detaching ? leftIn(carnet.sessions.require(live.session)) : undefined;
+    const to = live.detaching ? leftInTerminal(carnet.sessions.require(live.session)) : undefined;
     const released = carnet.sessions.detachServer(live.session, to);
     try {
       if (discard) carnet.sessions.discard(live.session);
@@ -2058,6 +2255,7 @@ export class Runners {
         for (const id of this.agents.working(session.id)) {
           interrupted = (await stop(id)) || interrupted;
         }
+        this.agents.leavePaused(session.id);
         return done(interrupted);
       }
       case 'thread':
@@ -2193,7 +2391,7 @@ export class Runners {
           .filter((agent) => this.agents.inTurn(agent.id))
           .map((agent) => agent.name);
         facts.agents = [...new Set([...facts.agents, ...inTurn])];
-        facts.lost = carnet.agents.list(session.id).flatMap(({ name: agent }) => {
+        facts.unread = carnet.agents.list(session.id).flatMap(({ name: agent }) => {
           const unread = this.outbox.unreadTexts({ session: session.id, agent });
           return unread.map((text) => ({ agent, text }));
         });
@@ -2213,7 +2411,7 @@ export class Runners {
       const gone = session.attachedTo!;
       done = Promise.resolve();
       if (gone.kind === 'server') {
-        carnet.sessions.detachServer(session.id, leftIn(session));
+        carnet.sessions.detachServer(session.id, leftInTerminal(session));
       } else carnet.sessions.freeDetached(session.id, gone);
     }
     return { session: await this.detachingUntil(carnet, session.id, done) };
@@ -2237,8 +2435,11 @@ export class Runners {
   // Unlike a close, a runner that does not stop keeps the session.
   private async detachServed(carnet: Carnet, session: Session): Promise<void> {
     const live = this.live.get(session.id);
+    if (live?.closing) throw closingError(session);
+    // Before anything closes: a server killed from here on leaves it to the terminal.
+    carnet.sessions.askDetach(session.id);
+    this.closedByUser(session.id);
     if (!live) return this.letGo(carnet, session, live);
-    if (live.closing) throw closingError(session);
     this.outdate(live);
     live.detaching = true;
     // Nothing more goes out: a Now being made stops here.
@@ -2276,6 +2477,7 @@ export class Runners {
 
   private async letGo(carnet: Carnet, session: Session, live: Live | undefined): Promise<void> {
     await this.agents.closeSession(carnet, session.id);
+    this.closedByUser(session.id);
     // A close may have released it meanwhile.
     if (this.live.get(session.id) !== live) return;
     // The process is gone: what the transcript does not hold waits again.
@@ -2283,7 +2485,7 @@ export class Runners {
     await this.reconcile(carnet, session);
     if (this.live.get(session.id) !== live) return;
     if (live) this.release(carnet, live);
-    else carnet.sessions.detachServer(session.id, leftIn(session));
+    else carnet.sessions.detachServer(session.id, leftInTerminal(session));
     this.options.log(`session ${session.id} detached`);
   }
 
@@ -2291,10 +2493,20 @@ export class Runners {
     const { carnet, session } = this.resolve(reference);
     let closing = this.closings.get(session.id);
     if (!closing) {
-      closing = this.stopSession(carnet, session).finally(() => this.closings.delete(session.id));
+      this.closedByUser(session.id);
+      closing = this.stopSession(carnet, session).finally(() => {
+        this.closings.delete(session.id);
+        // Again, for what the close itself left held.
+        this.closedByUser(session.id);
+      });
       this.closings.set(session.id, closing);
     }
     return closing;
+  }
+
+  // A server that stops closes its sessions too, and keeps what the user chose.
+  private closedByUser(session: string): void {
+    if (!this.stopping) this.limits.closed(session);
   }
 
   private async stopSession(carnet: Carnet, session: Session): Promise<SessionSummary> {
@@ -2410,6 +2622,20 @@ export class Runners {
     const hidden = carnet.sessions.hide(session.id, this.overlayOf(session.id));
     this.options.changed();
     return this.summarize(carnet, hidden);
+  }
+
+  pin(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const pinned = carnet.sessions.pin(session.id);
+    this.options.changed();
+    return this.summarize(carnet, pinned);
+  }
+
+  unpin(reference: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    const unpinned = carnet.sessions.unpin(session.id);
+    this.options.changed();
+    return this.summarize(carnet, unpinned);
   }
 
   /** Interrupts the job's agents that are in a turn; they stay open. */

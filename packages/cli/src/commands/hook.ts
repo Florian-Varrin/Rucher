@@ -33,6 +33,7 @@ import {
 import { claudeCode, claudeCodeHooks, claudeTranscriptUsage } from '@rucher/harness-claude-code';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
+import { takeUpdateNotice } from '../update-notice.ts';
 
 // These payloads follow Claude Code's hook format, the only harness with hooks today.
 const hooks: HarnessHooks = claudeCodeHooks;
@@ -179,6 +180,15 @@ export function subagentStop(stdinText: string, io: Io): number {
   });
 }
 
+// The human reads the update notice too: only they can restart the session.
+function tellMain(io: Io, hookEventName: string, context?: string): void {
+  const systemMessage = takeUpdateNotice(io.env);
+  const additionalContext = [systemMessage, context].filter(Boolean).join('\n\n');
+  if (!additionalContext) return;
+  const hookSpecificOutput = { hookEventName, additionalContext };
+  io.stdout(`${JSON.stringify({ systemMessage, hookSpecificOutput })}\n`);
+}
+
 export function userPromptSubmit(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parsePromptPayload(stdinText);
@@ -187,11 +197,7 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
       io,
       (carnet) => {
         handleUserPromptSubmit(carnet, hooks, payload);
-        const additionalContext = carnet.discussions.reminder(payload.session_id);
-        if (additionalContext) {
-          const hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext };
-          io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
-        }
+        tellMain(io, 'UserPromptSubmit', carnet.discussions.reminder(payload.session_id));
       },
       { sweep: true },
     );
@@ -207,6 +213,7 @@ export function postToolUse(stdinText: string, io: Io): number {
     }
     withCarnet(payload, io, (carnet) => {
       handleToolUse(carnet, payload);
+      tellMain(io, 'PostToolUse');
     });
   });
 }

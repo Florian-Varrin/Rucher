@@ -24,6 +24,7 @@ import {
 import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { leadBriefText } from './orchestrator.ts';
+import { takeover } from './takeover.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
@@ -33,6 +34,7 @@ import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
+import type { HeldPush } from './push.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
@@ -47,6 +49,10 @@ export interface JobDoneRequest {
   summary: string;
   commit?: boolean | undefined;
   stamp?: string | undefined;
+  // The commit rests on a permission of the job, which must still hold when it is made.
+  permitted?: boolean | undefined;
+  // Who asked, when an agent did.
+  caller?: number | undefined;
 }
 
 export interface PassOn {
@@ -91,6 +97,7 @@ export interface AgentRuntime {
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
+  push?(session: string, held: HeldPush): Promise<PendingAnswer>;
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
@@ -227,7 +234,7 @@ export function agentCallContext(
     context: {
       label: `the ${kindWord(agent)} contract`,
       isolatedSpace: agent.isolatedSpace,
-      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true }),
+      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true, env: carnet.env }),
       // Every root but the isolated space and sandbox is a file of the agent's own.
       scratchRoots: [
         ...fence.roots.filter((root) => root !== agent.isolatedSpace && root !== agent.sandbox),
@@ -278,13 +285,24 @@ function agentRules(workspace: Workspace): string {
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
+/** Where the server puts an agent's throwaway folder, and the folder that holds it. */
+export function temporaryPlace(
+  carnet: Carnet,
+  agent: Agent,
+): { root: string; path: string } | undefined {
+  const temporaryRoots = scratchRoots(carnet.env);
+  const { temporary } = writePlaces(carnet.workspace, agent, {
+    temporaryRoots,
+    server: true,
+    env: carnet.env,
+  });
+  return temporary ? { root: temporaryRoots[0]!, path: temporary } : undefined;
+}
+
 // Claude Code skips an added directory that is missing. A link standing there is not followed.
 function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   if (agentAccess(agent) !== 'read-only') return undefined;
-  const { temporary } = writePlaces(carnet.workspace, agent, {
-    temporaryRoots: scratchRoots(carnet.env),
-    server: true,
-  });
+  const temporary = temporaryPlace(carnet, agent)?.path;
   if (!temporary) return undefined;
   try {
     mkdir(temporary, { recursive: true, mode: 0o700 });
@@ -334,7 +352,8 @@ export function prepareAgentStart(
     temporary,
   };
   if (agent.role === 'orchestrator') {
-    const firstMessage = () => leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold');
+    const firstMessage = () =>
+      leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold') + takeover(carnet, agent);
     return mode === 'cold'
       ? {
           ...base,
@@ -363,7 +382,7 @@ export function prepareAgentStart(
         coldLaunchMessage(
           launch,
           renderBrief(brief, resourcesText(agentResources(carnet, agent, live))),
-        ),
+        ) + takeover(carnet, agent),
     };
   }
   return {

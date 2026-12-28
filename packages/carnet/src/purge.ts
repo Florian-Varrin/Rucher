@@ -13,6 +13,7 @@ export function purgeDays(value: string | undefined): number {
 // A named session goes only when its last archive was by hand, never when age archived it.
 const PURGEABLE = `
   workspace = ? AND id != ? AND last_active_at < ?
+  AND pinned_at IS NULL AND COALESCE(unpinned_at, '') < ?
   AND NOT EXISTS (
     SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
   )
@@ -32,7 +33,7 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
   return transaction(ctx, () => {
     const rows = ctx.db
       .prepare(`SELECT id FROM sessions WHERE ${PURGEABLE}`)
-      .all(ctx.workspace, keepId, cutoff) as unknown as { id: string }[];
+      .all(ctx.workspace, keepId, cutoff, cutoff) as unknown as { id: string }[];
     const ids = rows.map((row) => row.id);
     for (const table of [
       'table_items',

@@ -23,7 +23,7 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
     return Number(
       db
         .prepare(
-          `UPDATE sessions SET archived_at = ?, last_active_at = ?
+          `UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL
            WHERE workspace = ? AND archived_at IS NULL`,
         )
         .run(at, at, name).changes,

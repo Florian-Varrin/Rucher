@@ -63,10 +63,16 @@ export function writePlacesText({ report, notes, sandbox, temporary }: WritePlac
   return places.length ? `${places.join(', ')} and ${last}` : last!;
 }
 
+export function readOnlyPathsText(name: string, paths: readonly string[]): string {
+  return `${name} is read-only and will be refused a write to ${paths.join(', ')}: it writes only its report, notes and temporary folder. If it is meant to write there, ask for the content in its report instead.`;
+}
+
 export function writeRule(places: WritePlaces): string {
+  // Only a server run has a report path, and there the server removes the folder.
+  const end = places.report ? 'it is removed once you are closed' : 'delete it before you finish';
   const cleanup =
     !places.sandbox && places.temporary
-      ? ' The temporary folder is yours, for throwaway files: create it if you need it, and delete it before you finish.'
+      ? ` The temporary folder is yours, for throwaway files: create it if you need it, and ${end}.`
       : '';
   return `Write only to ${writePlacesText(places)}. Write the report and notes with Write or Edit, never the shell: their folders exist. Your contract's limits on Write and on shell commands that write do not apply inside these places.${cleanup}`;
 }

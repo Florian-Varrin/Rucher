@@ -41,6 +41,9 @@ export interface WorkspaceProvider {
   unchanged(agent: Agent): boolean;
   // Whether publishing the agent's space would publish work the user has not committed.
   unpublishable(agent: Agent): boolean;
+  // Why the work of an agent the server runs is not known to be in, and where it is; `commit` is
+  // where the main says it is.
+  unapplied(carnet: Carnet, agent: Agent, commit: string | undefined): string | undefined;
   // Takes back the isolated space of an agent closed on its committed work: what it did, if anything.
-  release(carnet: Carnet, agent: Agent): string | undefined;
+  release(carnet: Carnet, agent: Agent, commit?: string): string | undefined;
 }

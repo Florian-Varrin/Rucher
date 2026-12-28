@@ -13,6 +13,7 @@ import {
   OWNER_DEADLINE_MS,
   passUpLapsed,
   userGesture,
+  withdrawPermission,
   answerResultData,
   applyChoices,
   applyContext,
@@ -100,6 +101,7 @@ import {
   resumeOutcomes,
   type AgentRuntime,
   type JobDoneRequest,
+  runsHarness,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -175,12 +177,15 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const HISTORY_CHUNK = 50;
 // What the main's agent_resume waits for the starts, before it answers without them.
 const RESUME_ANSWER_MS = 45_000;
+const OVERDUE_CHECK_MS = 60_000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
   // Built once the server holds Carnet, which the harness hooks read.
   harness: (store: CarnetStore, main: MainChannel) => Harness;
+  // Other harnesses an agent can run on: none is shipped.
+  otherHarnesses?: (store: CarnetStore, main: MainChannel) => readonly Harness[];
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
@@ -201,6 +206,8 @@ export interface ServerOptions {
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
+  // The time Carnet dates and compares with.
+  clock?: () => Date;
 }
 
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
@@ -470,16 +477,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const deadlines = new Map<string, NodeJS.Timeout>();
   function armDeadline(session: string, carnet: Carnet, items: readonly PendingItem[]): void {
     clearTimeout(deadlines.get(session));
-    const due = items
+    const now = carnet.now().getTime();
+    const waits = items
       .filter((item) => item.expected?.who === 'owner')
-      .map((item) => Date.parse(item.at) + OWNER_DEADLINE_MS);
-    if (due.length === 0) return;
+      .map((item) => Date.parse(item.at) + OWNER_DEADLINE_MS - now)
+      // Kept past its time, as a commit is while its job has steps under way: at once would loop.
+      .map((left) => (left > 0 ? left : OVERDUE_CHECK_MS));
+    if (waits.length === 0) return;
     const timer = setTimeout(
       () => {
         if (moved.size === 0) setImmediate(flushMoved);
         moved.add(session);
       },
-      Math.max(0, Math.min(...due) - carnet.now().getTime()),
+      Math.min(...waits),
     );
     timer.unref();
     deadlines.set(session, timer);
@@ -695,6 +705,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ...runners.runtime,
     apply: applyList,
     endJob,
+    push: async (session, held) => ({
+      text: await applying(session, 'push').engine.pushAsked(session, held),
+    }),
   });
 
   const notDone = (result: {
@@ -1271,6 +1284,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'session.done': (params: { session: string }) => ({ session: runners.done(params.session) }),
     'session.hide': (params: { session: string }) => ({ session: runners.hide(params.session) }),
+    'session.pin': (params: { session: string }) => ({ session: runners.pin(params.session) }),
+    'session.unpin': (params: { session: string }) => ({ session: runners.unpin(params.session) }),
     'job.rename': (params: MethodParams<'job.rename'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseRename(carnet, session);
@@ -1318,6 +1333,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       carnet.jobs.require(session.id, params.job);
       const act = params.action === 'skip' ? carnet.steps.skip : carnet.steps.restart;
       act(session.id, params.job, params.step);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return {};
+    },
+    'permission.cancel': (params: MethodParams<'permission.cancel'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      withdrawPermission(carnet, session.id, params.id);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return {};
     },
@@ -2185,7 +2206,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   try {
-    store = openCarnetStore({ env });
+    store = openCarnetStore({ env, ...(options.clock ? { now: options.clock } : {}) });
     catchUpJobs();
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);
@@ -2241,7 +2262,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       blocked: (session, agent, id, blocked) =>
         broadcast('apply.blocked', { session, agent, id, blocked }, true),
       settled: tellSettled,
-      resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || ran === harness.id),
+      resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || runsHarness(ran)),
     });
     // Before any client can ask for an apply.
     await applies.recover();
@@ -2257,15 +2278,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();
     relay = new Relay(store, feed);
-    harness = options.harness(store, {
+    const channel: MainChannel = {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
       processStarted: (session, agent, pid, mark) =>
         machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
-    });
+    };
+    harness = options.harness(store, channel);
     runners = new Runners({
+      others: options.otherHarnesses?.(store, channel),
       pick: (lead, names) => chooser.pick(lead, names),
       store,
       env,
@@ -2346,13 +2369,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
   if (options.harnessStatus?.warning) log.write(`warning: ${options.harnessStatus.warning}`);
 
-  const poll = setInterval(() => {
+  function readChanges(read: 'poll' | 'settleAll'): void {
     try {
-      relay.poll((event, payload) => broadcast(event, payload, false));
+      relay[read]((event, payload) => broadcast(event, payload, false));
     } catch (error) {
       log.write(`relay error: ${(error as Error).message}`);
     }
-  }, options.pollMs ?? 250);
+  }
+
+  const poll = setInterval(() => readChanges('poll'), options.pollMs ?? 250);
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
 
@@ -2437,6 +2462,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // A paused agent goes on from its place in the queue: without one, nothing would.
   for (const agent of store!.workspace(null).agents.atWork()) {
     if (agent.stopped?.kind !== 'paused' || runners!.isQueued(agent.id)) continue;
+    // A token limit holds an orchestrator out of the queue.
+    if (agent.role === 'orchestrator') continue;
     try {
       const carnet = carnetFor(store!, agent.session);
       if (!runsAgents(carnet, agent.session)) continue;
@@ -2448,10 +2475,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   }
 
+  // After the places in the queue, whose messages are not sent twice.
+  try {
+    runners!.recoverMessages();
+  } catch (error) {
+    log.write(`unread messages not sent again: ${(error as Error).message}`);
+  }
+
   const alive = setInterval(() => {
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.
     room.pump();
+    runners!.limitsDue();
     // For what no write tells, such as a changed setting.
     scheduleAll();
     try {
@@ -2472,6 +2507,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     () => {
       const busy =
         runners.size + runners.waitingForRoom > 0 ||
+        runners.awaitingLimit ||
         [...connections].some((connection) => connection.client);
       if (busy) lastActivity = Date.now();
       else if (idleLimit > 0 && Date.now() - lastActivity >= idleLimit) {
@@ -2496,6 +2532,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     stopping ??= (async () => {
       clearInterval(poll);
+      // The next server takes what it finds as seen: a change not read now is never told.
+      readChanges('settleAll');
       clearInterval(presetPoll);
       settings?.close();
       clearTimeout(settling);
@@ -2512,8 +2550,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await applies?.stop();
       await runners.closeAll();
       noteAlive(true);
+      const closed = [...connections].map(
+        ({ transport }) => new Promise<void>((resolve) => transport.onClose(() => resolve())),
+      );
       for (const connection of connections) connection.transport.close();
       await teardown();
+      // Their end is logged: nothing may be written once the server has stopped.
+      await Promise.all(closed);
       log.write('server stopped');
       resolveStopped();
     })();

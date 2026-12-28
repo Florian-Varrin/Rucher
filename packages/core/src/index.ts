@@ -305,6 +305,7 @@ export {
   type PassOn,
   prepareAgentStart,
   runsAgents,
+  temporaryPlace,
   untoldPromotion,
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
@@ -337,6 +338,7 @@ export {
   triagedContexts,
   waitingContext,
   pausedContext,
+  replacedContext,
   sensorContext,
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
@@ -447,6 +449,8 @@ export * from './attach.ts';
 export * from './detach.ts';
 export * from './resume-all.ts';
 export * from './room.ts';
+export * from './takeover.ts';
+export * from './token-limits.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';
@@ -504,6 +508,7 @@ export {
   dataHome,
   type DataHome,
   dataStatus,
+  dataSuffix,
   outsideCopy,
   refuseOutsideCopy,
 } from './data-home.ts';
@@ -534,6 +539,7 @@ export {
   decideGesture,
   expectedOf,
   gateTool,
+  holdJobDone,
   gestureSetting,
   heldGestures,
   OWNER_DEADLINE_MS,
@@ -575,3 +581,4 @@ export {
   takeOldWorkflowsWarning,
 } from './removed-workflows.ts';
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
+export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';

@@ -10,6 +10,8 @@ import {
   commitUnsaid,
   type CommitResult,
   dropJobPatches,
+  holdJobDone,
+  permissionFor,
   jobCommitFailed,
   type ApplyEngine,
   type JobDoneRequest,
@@ -18,6 +20,7 @@ import {
   jobEndBlocks,
   jobEnded,
   jobMissingText,
+  permissionWithdrawn,
   type JobPoint,
   requireSteps,
   uncommittedApplies,
@@ -112,7 +115,27 @@ export function jobEnds(options: JobEndsOptions) {
       }
       const ids = uncommittedApplies(carnet, session, job).map(({ id }) => id);
       if (ids.length) {
-        const result = await engine.commit(session, { ids, checkOnly: !commit });
+        let withdrawn = false;
+        // The check before it takes minutes, in which the user may cancel.
+        const beforeCommit = () => {
+          if (permissionFor(carnet, session, job, 'commit')) return;
+          withdrawn = true;
+          throw new RucherError('APPLY_STATE', permissionWithdrawn);
+        };
+        const result = await engine
+          .commit(session, {
+            ids,
+            checkOnly: !commit,
+            ...(request.permitted ? { beforeCommit } : {}),
+          })
+          .catch((error: unknown) => {
+            if (!withdrawn) throw error;
+            const waits = holdJobDone(carnet, session, { job, summary }, request.caller);
+            throw new RucherError(
+              'APPLY_STATE',
+              [permissionWithdrawn, waits].filter(Boolean).join(' '),
+            );
+          });
         if (!result.done) {
           refuse([jobCommitFailed(options.notDone(result).message, !!result.waiting)]);
         } else {

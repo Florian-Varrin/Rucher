@@ -233,6 +233,26 @@ class ScriptedRunner implements Runner {
       this.play(scripted);
       return Promise.resolve();
     }
+    // `limit`, `limit 2h`, `limit 30h opus`: out of tokens.
+    const limit = /^limit(?: (\d+)h)?(?: (\w+))?$/.exec(said);
+    if (limit) {
+      const [, hours, model] = limit;
+      this.play([
+        {
+          wait: this.stepMs,
+          event: {
+            type: 'out-of-tokens',
+            ...(hours
+              ? { until: new Date(Date.now() + Number(hours) * 3_600_000).toISOString() }
+              : {}),
+            ...(model ? { models: [model] } : {}),
+          },
+        },
+        { wait: 0, event: { type: 'error', message: "You've hit your limit" } },
+        { wait: 0, event: { type: 'turn-end', reason: 'failed' } },
+      ]);
+      return Promise.resolve();
+    }
     const proposed = /^suggest (.+)$/s.exec(said)?.[1];
     if (proposed && this.opts.suggest) {
       this.play([

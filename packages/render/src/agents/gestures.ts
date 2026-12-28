@@ -6,6 +6,7 @@ export const GESTURE_ACTS = [
   'promote',
   'apply',
   'commit',
+  'push',
   'close',
   'amend',
 ] as const;
@@ -19,6 +20,7 @@ export const ACT_WORDS: Record<GestureAct, string> = {
   promote: 'promote',
   apply: 'apply',
   commit: 'commit',
+  push: 'push',
   close: 'close',
   amend: 'edit the plan of',
 };
@@ -32,7 +34,9 @@ export const GESTURE_REASONS = {
   user: "the user's own gesture",
   words: "on the user's words",
   asked: 'the session acts for the user',
+  permitted: 'a permission of the job covers it',
   approved: 'the approval of the job covers it',
+  nothingLeft: 'its work is done, nothing is left to decide',
   setting: (name: string, value: string) => `autonomy.gestures.${name} is ${value}`,
   needsWords: (act: GestureAct) => `to ${ACT_WORDS[act]} needs the user's words`,
   owned: (owner: Owner) => `${ownerName(owner)} judges it`,
@@ -89,6 +93,7 @@ export function heldAnswer(act: GestureAct, agents: readonly string[], why: stri
 
 export function heldWithdrawn(act: GestureAct, agents: readonly string[]): string {
   const what = heldWhat(act, agents);
+  if (act === 'launch') return `The request to ${what} was withdrawn: it was launched meanwhile.`;
   return `The request to ${what} was withdrawn: ${subject(agents) || 'its subject'} was reworked or closed meanwhile.`;
 }
 
@@ -113,3 +118,48 @@ export function gestureNote(
   const said = words === undefined ? '' : ` · words: ${JSON.stringify(words)}`;
   return `${ACT_WORDS[act]} by ${by} · ${why}${said}`;
 }
+
+interface Granted {
+  job: number | null;
+  acts: readonly string[];
+  words: string;
+}
+
+const granted = ({ job, acts, words }: Granted) =>
+  `${acts.join(', ')} ${job === null ? 'in the next job' : `in job ${job}`} until it ends · words: ${JSON.stringify(words)}`;
+
+export const permissionGiven = (one: Granted) => `Permission given: ${granted(one)}`;
+
+export const permissionCancelled = (one: Granted) =>
+  `The user cancelled the permission to ${granted(one)}. Ask again before any of these.`;
+
+export const permissionNotTyped =
+  'Not recorded: quote, as written, a whole sentence the user typed to this session in the chat.';
+
+export const permissionWhichJob = 'Several jobs are open: name the one the user means.';
+
+export const permissionJobOver = (job: number) =>
+  `Job ${job} is over: it takes no permission. Omit the job to keep it for the next one.`;
+
+export const commitPushed = (repo: string, to: string) => `${repo}: pushed to ${to}`;
+
+export const commitsNotPushed = (repo: string, why: string) =>
+  `${repo}: committed, not pushed, as ${why}`;
+
+export const pushFailed = (repo: string, to: string, lines: readonly string[]) =>
+  `${repo}: committed, but the push to ${to} failed. Run it again?\n${lines.join('\n')}`;
+
+export const pushNeedsYes = (repo: string, to: string, commits: readonly string[]) =>
+  `${repo}: committed, not pushed, as ${to} would also get commits that are not of this job. Push them too?\n${commits.join('\n')}`;
+
+export const pushUnusual = (repo: string, to: string, why: string) =>
+  `${repo}: committed, not pushed, as ${why}. Push to ${to}?`;
+
+export const pushOwed = (repo: string, to: string, why: string | undefined) =>
+  `${repo}: committed, and the push did not end${why ? `; ${why}` : ''}. Push to ${to}?`;
+
+export const pushStopped = (repo: string, to: string) =>
+  `${repo}: the permission to push was cancelled while pushing to ${to}: check what it received`;
+
+export const permissionWithdrawn =
+  'The permission to commit was cancelled meanwhile: nothing was committed.';

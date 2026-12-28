@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -106,6 +106,8 @@ export async function connectServer(
       clientInfo: CLIENT,
       ...(start ? { spawn: spawnNew } : {}),
     });
+  const logPath = serverLogPath(io.env);
+  const logged = sizeOf(logPath);
   try {
     return await open().catch(async (error: unknown) => {
       const mismatch = protocolMismatch(error);
@@ -119,20 +121,39 @@ export async function connectServer(
   } catch (error) {
     if (!start || !isUnavailable(error)) throw error;
     throw new CliError(
-      `The Rucher server did not start: ${(error as Error).message}`,
-      `see its log: ${serverLogPath(io.env)}`,
+      `The Rucher server did not start: ${saidSince(logPath, logged) ?? (error as Error).message}`,
+      `see its log: ${logPath}`,
     );
+  }
+}
+
+function sizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+// The refusal a server that died at start wrote, with its hint.
+function saidSince(path: string, offset: number): string | undefined {
+  try {
+    const added = readFileSync(path).subarray(offset).toString();
+    const last = [...added.matchAll(/^error: /gm)].at(-1);
+    return last && added.slice(last.index + last[0].length).trimEnd();
+  } catch {
+    return undefined;
   }
 }
 
 const ANSWER_WAIT_MS = 5_000;
 
 // Asks the running server, without waiting long for one that is stuck.
-function askServer(io: Io): Promise<Client> {
+export function askServer(io: Io, timeoutMs = ANSWER_WAIT_MS): Promise<Client> {
   return connectOrSpawn({
     socketPath: serverSocketPath(io.env),
     clientInfo: CLIENT,
-    timeoutMs: ANSWER_WAIT_MS,
+    timeoutMs,
   });
 }
 

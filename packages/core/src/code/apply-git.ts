@@ -71,7 +71,7 @@ const SAID_LINES = 40;
 
 export const SNAPSHOT_EMAIL = 'rucher@localhost';
 
-function withoutRedirects(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutRedirects(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = { ...env };
   for (const name of REDIRECTS) delete clean[name];
   return clean;

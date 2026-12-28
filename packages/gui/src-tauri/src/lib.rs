@@ -1,4 +1,5 @@
 mod desktop;
+mod links;
 mod relay;
 mod server;
 mod update;
@@ -258,6 +259,15 @@ pub fn run() {
             let state = app.state::<AppState>();
             let args: Vec<String> = std::env::args().skip(1).collect();
             *state.pending_open.lock().unwrap() = desktop::parse_open_args(&args);
+            // Built here, not from the config: only the builder takes a new-window handler,
+            // and without one the webview drops every link.
+            let handle = app.handle().clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+                .on_new_window(move |url, _| {
+                    links::open_outside(&handle, url);
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
             Ok(())
         })
         .on_window_event(on_window_event)

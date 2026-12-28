@@ -19,24 +19,26 @@ A session has a **kind**, which says whether it is worth keeping, and two comput
 | `temp`   | the default for a new session; it may have a name; tidied sooner than a named one                         |
 | `active` | a session to keep and come back to; always named (by `session_new`, or the first title of an unnamed one) |
 
-| Activity  | Meaning                                                                                                                                 |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `running` | a Claude process or the server holds the session and its main works or an agent runs, or the server is applying an agent's changes      |
-| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on you list (question, review, apply, test, blocked) |
-| `idle`    | nothing works and nothing waits                                                                                                         |
+| Activity  | Meaning                                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs, or the server is applying an agent's changes                    |
+| `waiting` | something waits on you: a permission, the main's turn, or anything on the Waiting on you list (an agent, a blocked step, a gesture held for your yes) |
+| `idle`    | nothing works and nothing waits                                                                                                                       |
 
 The age counts only while the session is idle, in active days of the workspace (days on which any of its sessions had work). A session that works or waits is `recent`.
 
 | Age        | Meaning                                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------------------------- |
-| `recent`   | in the main list                                                                                           |
+| `recent`   | in the main list, always the age of a pinned session                                                       |
 | `past`     | shown folded, after 3 active days (temp: 1)                                                                |
 | `dormant`  | hidden from the lists, reached by `rucher find` and `rucher sessions --all`, still resumable (10; temp: 3) |
 | `archived` | closed for good after 60 active days (temp: 10), or by hand: its agents are closed, it cannot be resumed   |
 
 The thresholds are `sessions.age.named` and `sessions.age.tmp` in the [config](config.md). Archiving never deletes the journal.
 
-A client of the [server](server.md) can also age a session by hand. **Done** takes an idle `recent` session to `past`, and **Hide** takes a `past` one to `dormant`; search still finds it. A running or waiting session is refused: the app keeps **Done** in the menu of a `recent` session, greyed out with the reason, such as "1 agent is waiting on you" or "the session is working". The command palette and the message field offer `/session:done` only when it can run. The choice holds until a message, a resume, an agent the server starts for it or a merge into it, which make the session `recent` again. It only makes a session older: it still ages from its last activity, so it is archived when it would have been.
+A client of the [server](server/jobs.md#starting-the-steps) can also age a session by hand. **Done** takes an idle `recent` session to `past`, and **Hide** takes a `past` one to `dormant`; search still finds it. A running or waiting session is refused: the app keeps **Done** in the menu of a `recent` session, greyed out with the reason, such as "1 agent is waiting on you" or "the session is working". The command palette and the message field offer `/session:done` only when it can run. The choice holds until a message, a resume, an agent the server starts for it or a merge into it, which make the session `recent` again. It only makes a session older: it still ages from its last activity, so it is archived when it would have been.
+
+**Pin** keeps a session with the current ones until you unpin it: it never becomes `past`, `dormant` or `archived` by itself, even a temporary one, and it is never [purged](#housekeeping). Pinned sessions are at the top of their workspace's list, with a small icon. Pinning a `past` or `dormant` session brings it back; an archived one cannot be pinned. **Unpin** lets it age again, counted from that moment. **Done** removes the pin and moves the session to `past`, and archiving by hand removes it too. Use the context menu or the command palette (`/session:pin`, `/session:unpin`) of a client, or `rucher sessions pin <session>` and `rucher sessions unpin <session>`.
 
 The journal also records the life of each session: `session.started`, `session.resumed` and `session.forked`, written by the `SessionStart` hook, and `session.archived` when it is archived by hand.
 
@@ -84,6 +86,7 @@ From the terminal, once the session has ended:
 rucher sessions rename shop-auth shop-login   # refused while the session is running
 rucher sessions promote 5eed shop-try         # temp to active, a name is needed
 rucher sessions demote shop-try               # active to temp, the name stays
+rucher sessions pin shop-auth                 # never ages until: rucher sessions unpin shop-auth
 ```
 
 The next `rucher resume` gives Claude Code the new name as its title.
@@ -100,6 +103,8 @@ The next `rucher resume` gives Claude Code the new name as its title.
 | `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones |
 | `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                          |
 | `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                           |
+
+With a [Rucher server](server/sessions.md#server-sessions) running, `rucher status`, `--watch` included, also lists the permissions and questions its sessions ask during a turn; a server that does not answer within a second leaves them out.
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
@@ -127,7 +132,7 @@ rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--act
 
 `rucher resume <name|id>` looks the session up and runs its harness's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. A dormant session resumes normally and is recent again; an archived one cannot be resumed (`SESSION_ARCHIVED`). Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
 
-A session is attached to the process `rucher` launched for it: `rucher new`, `tmp`, `resume` and `fork` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. A session of the [Rucher server](server.md) is attached to the server while it runs there, and the server's lock (its pid and start time) tells whether it still lives; a new server releases the sessions a dead one left.
+A session is attached to the process `rucher` launched for it: `rucher new`, `tmp`, `resume` and `fork` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. A session of the [Rucher server](server/sessions.md#server-sessions) is attached to the server while it runs there, and the server's lock (its pid and start time) tells whether it still lives; a new server releases the sessions a dead one left.
 
 ## Detach it
 
@@ -138,9 +143,9 @@ rucher detach shop-auth            # --yes to interrupt what runs without being 
 A session is held by one process at a time. `rucher detach`, or **Detach** in the app's session menu, lets it go, and whoever resumes it next holds it: `rucher resume` in a terminal, or a message or **Attach** in the app. Both continue the same conversation.
 
 - **Held by a terminal:** Rucher asks the Claude Code process it recorded (same pid and same start time) to end, with `SIGTERM`, and waits 10 seconds. It is never killed. Claude Code restores the terminal and keeps the conversation; what it was still writing when asked is lost, as with an interrupt. Not available on Windows, where that signal would kill the process: quit Claude Code there.
-- **Held by the Rucher server:** the server closes its runner and waits for the process to be gone. The session then belongs to the `claude-code` interface, so `rucher resume` opens it in the terminal.
+- **Held by the Rucher server:** the server closes its runner and waits for the process to be gone. The session then belongs to the `claude-code` interface, so `rucher resume` opens it in the terminal. A server killed before it is done finishes this when it starts again.
 - **With a turn or agents running**, you are first told what will be interrupted, the agents by name, and nothing happens until you confirm. Those agents are marked down, `its session was detached` or `session closed`, and keep their work.
-- **Messages:** one waiting in the session's queue, or sent to the session and not read yet, stays. A terminal does not send it, so you are told before; it goes out as soon as the app holds the session again. One an agent has not read cannot be kept: it is named as lost before you confirm.
+- **Messages:** one waiting in the session's queue, or sent to the session and not read yet, stays. A terminal does not send it, so you are told before; it goes out as soon as the app holds the session again. One an agent has not read stays too, and is sent as soon as the server holds the session again: you are told before you confirm.
 - **If the process does not end**, the session stays attached and the reason is shown (`DETACH_REFUSED`). The server frees it later if it does end.
 - A session you opened with plain `claude` is not attached by Rucher, so it cannot be detached: quit it in its terminal.
 
@@ -201,7 +206,7 @@ rucher sessions move shop-auth --to shop --merge     # when shop already has the
 
 ## Housekeeping
 
-Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, archived temp sessions with no agent events, and named sessions archived by hand (`rucher sessions archive`, `session_archive`, a client) with no agent events. A named session archived by age, by the sweep or by `rucher sessions clean`, is never deleted, nor is one archived with its workspace or before the journal recorded archives by hand. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. A kept session forked from a purged one stays, without a parent. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
+Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, archived temp sessions with no agent events, and named sessions archived by hand (`rucher sessions archive`, `session_archive`, a client) with no agent events. A named session archived by age, by the sweep or by `rucher sessions clean`, is never deleted, nor is one archived with its workspace or before the journal recorded archives by hand. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so are pinned ones and the session being started. The delay of an unpinned session counts from the unpin. A kept session forked from a purged one stays, without a parent. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
 
 Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age (never one whose process still runs): it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
 
@@ -218,7 +223,7 @@ A session that is not idle is skipped and reported, never an error.
 `clean` then removes the agent branches of the workspace's repos, those under `branches.prefix` (`rucher/<session>/<agent>-<suffix>`), with their worktree under the run directory's `worktrees/`. A branch pairs with its agent through the worktree path Carnet stored, so renaming or merging the session or the workspace changes nothing: the branch keeps its name, the session part is only a label.
 
 - Removed: the agent reached `committed`, or no agent row is left.
-- Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked. `--force` removes them too.
+- Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked, or, for an agent the server ran, its branch has commits that no other branch, tag or remote holds. `--force` removes them too.
 - Never touched: an open agent's branch, a branch checked out outside the run directory's `worktrees/`, branches outside the prefix (those created before 0.5.0 included), and worktrees given by another path.
 
 ```bash

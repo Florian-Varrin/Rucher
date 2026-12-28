@@ -168,12 +168,12 @@ test('a right-click and the "…" button open the same menu of a session', async
   const { element, row } = await app();
   await unfold();
   await rightClick(row('old-search'));
-  expect(labels()).toEqual(['Hide', 'Rename', 'Archive']);
+  expect(labels()).toEqual(['Hide', 'Pin', 'Rename', 'Archive']);
   await press('Escape');
   expect(labels()).toEqual([]);
   element.querySelector<HTMLElement>('[data-testid="tree-more-old-search"]')!.click();
   await nextTick();
-  expect(labels()).toEqual(['Hide', 'Rename', 'Archive']);
+  expect(labels()).toEqual(['Hide', 'Pin', 'Rename', 'Archive']);
 });
 
 test('the menu moves with the arrows, keeps them from the row and closes on a press outside', async () => {
@@ -184,7 +184,7 @@ test('the menu moves with the arrows, keeps them from the row and closes on a pr
   const active = () => document.querySelector('[role="menu"] .active')?.textContent?.trim();
   expect(active()).toBe('Hide');
   expect((await press('ArrowDown')).defaultPrevented).toBe(true);
-  expect(active()).toBe('Rename');
+  expect(active()).toBe('Pin');
   expect(document.activeElement).toBe(row('old-search'));
   await press('End');
   await press('ArrowDown');
@@ -216,6 +216,34 @@ test('Done makes a recent session past, then Hide takes it out and shows another
   expect(desk.state.selected!.session).not.toBe(id);
   await nextTick();
   expect(element.querySelector('[data-testid="tree-session-old-search"]')).toBeNull();
+});
+
+test('Pin brings a past session to the top of the list, and Unpin lets it go', async () => {
+  const { element, session, row } = await app();
+  await unfold();
+  await rightClick(row('old-search'));
+  await pick('pin');
+  await until(() => session('old-search').pinned === true);
+  await nextTick();
+  expect(element.querySelector('[data-testid^="tree-session-"]')).toBe(row('old-search'));
+  expect(row('old-search').querySelector('[data-testid="tree-pinned"]')).not.toBeNull();
+  await rightClick(row('old-search'));
+  expect(labels()).toContain('Unpin');
+  expect(labels()).not.toContain('Pin');
+  await pick('unpin');
+  await until(() => session('old-search').pinned === false);
+  await nextTick();
+  expect(element.querySelector('[data-testid="tree-pinned"]')).toBeNull();
+});
+
+test('Hide shows the row above on screen, pinned sessions first', async () => {
+  const { desk, session } = await app();
+  await desk.pinSession(session('old-search').id);
+  await desk.hideSession(session('term-open').id);
+  const { id } = session('term-free');
+  desk.select({ session: id, agent: null });
+  await desk.hideSession(id);
+  expect(desk.state.selected?.session).toBe(session('cache').id);
 });
 
 test('Archive asks for a second pick', async () => {
