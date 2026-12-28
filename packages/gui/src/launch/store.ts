@@ -73,6 +73,8 @@ export interface Launcher {
   // After any other field changed.
   changed(): void;
   problem(): string | null;
+  // The texts written and not sent, by session, with the proposal they were changed on if any.
+  unsent(): { session: string; proposal: number | null }[];
   launch(): Promise<MethodResult<'agent.create'> | null>;
   // Has the main prepare the launch proposal; the request's number, or null when it cannot be made.
   ask(): Promise<number | null>;
@@ -357,6 +359,18 @@ export function createLauncher(): Launcher {
     },
     changed,
     problem: () => problemOf(state.pending),
+    unsent() {
+      keep();
+      return [
+        ...[...unsent.keys()].map((session) => ({ session, proposal: null })),
+        ...[...edits]
+          .filter(([, { task, mission }]) => task?.trim() || mission?.trim())
+          .map(([key]) => {
+            const at = key.lastIndexOf('/');
+            return { session: key.slice(0, at), proposal: Number(key.slice(at + 1)) };
+          }),
+      ];
+    },
     async launch() {
       const session = state.session;
       if (!client || !session || state.busy) return null;

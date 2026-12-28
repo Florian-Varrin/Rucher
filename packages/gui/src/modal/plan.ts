@@ -164,7 +164,7 @@ export function createPlanView(
     state.saving = true;
     state.saveError = null;
     try {
-      await desk.request('pending.reply', { session, item, option });
+      await desk.request('pending.reply', { session, item, option }, { timeoutMs: 10 * 60_000 });
     } catch (error) {
       state.saveError = (error as Error).message;
     }

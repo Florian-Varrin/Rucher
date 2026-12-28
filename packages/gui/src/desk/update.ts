@@ -244,7 +244,7 @@ export function createUpdates(
       if (await keep()) await platform.update?.restartApp();
       else if (state.update?.phase === 'ended') {
         state.update.problem =
-          'Some unsent text could not be saved as a draft: the app was not restarted.';
+          'Some unsent text would be lost, in a message, an answer, a launch or the summary of a job: the app was not restarted. Send it or clear it first.';
       }
     },
     forgetOffer() {

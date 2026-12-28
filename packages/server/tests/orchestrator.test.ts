@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { plainDecider } from '@rucher/core';
 import { databasePath, type MachineMonitor } from '@rucher/system';
@@ -1439,6 +1439,12 @@ test('a commit waits for nobody while its job has steps to finish, then counts f
   });
   const commit = async () => (await applyItem(s, 'alpha'))?.who;
   expect(await commit()).toBe('owner');
+  // Past its ten minutes and still the owner's: the server does not read the list in a loop.
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const atOnce = timers.mock.calls.filter(([, delay]) => delay === 0).length;
+  timers.mockRestore();
+  expect(atOnce).toBeLessThan(5);
   const settled = (at: string) =>
     s.db((open) =>
       open.prepare("UPDATE job_steps SET status = 'done', updated_at = ? WHERE id = 's2'").run(at),

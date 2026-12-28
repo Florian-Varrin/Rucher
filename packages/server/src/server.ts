@@ -177,6 +177,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const HISTORY_CHUNK = 50;
 // What the main's agent_resume waits for the starts, before it answers without them.
 const RESUME_ANSWER_MS = 45_000;
+const OVERDUE_CHECK_MS = 60_000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -476,16 +477,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const deadlines = new Map<string, NodeJS.Timeout>();
   function armDeadline(session: string, carnet: Carnet, items: readonly PendingItem[]): void {
     clearTimeout(deadlines.get(session));
-    const due = items
+    const now = carnet.now().getTime();
+    const waits = items
       .filter((item) => item.expected?.who === 'owner')
-      .map((item) => Date.parse(item.at) + OWNER_DEADLINE_MS);
-    if (due.length === 0) return;
+      .map((item) => Date.parse(item.at) + OWNER_DEADLINE_MS - now)
+      // Kept past its time, as a commit is while its job has steps under way: at once would loop.
+      .map((left) => (left > 0 ? left : OVERDUE_CHECK_MS));
+    if (waits.length === 0) return;
     const timer = setTimeout(
       () => {
         if (moved.size === 0) setImmediate(flushMoved);
         moved.add(session);
       },
-      Math.max(0, Math.min(...due) - carnet.now().getTime()),
+      Math.min(...waits),
     );
     timer.unref();
     deadlines.set(session, timer);
