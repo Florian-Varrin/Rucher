@@ -23,7 +23,7 @@ import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
-import { isResuming, type StoppedAgent, stopsLine } from './resume.ts';
+import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
 
@@ -58,9 +58,7 @@ const waiting = computed(() =>
   }),
 );
 const stops = computed(() => (state.connection === 'open' ? stopsLine(state.stops) : null));
-// A line that only reports a resume under way asks nothing.
-const offers = computed(() => (stops.value?.count ?? 0) > 0);
-const waitingCount = computed(() => waiting.value.length + (offers.value ? 1 : 0));
+const waitingCount = computed(() => waiting.value.length + offerCount(state));
 const choosing = ref(false);
 const choices = computed(() =>
   state.stops.agents.map((item) => ({
@@ -356,7 +354,7 @@ function move(event: KeyboardEvent): void {
       <section aria-labelledby="waiting-title">
         <h2 id="waiting-title" :class="{ waits: waitingCount > 0 }">
           <span data-testid="waiting-title">{{
-            waiting.length > 0 || offers ? 'Waiting on you' : 'Nothing waiting'
+            waitingCount > 0 ? 'Waiting on you' : 'Nothing waiting'
           }}</span>
           <span v-if="waitingCount > 0" data-testid="waiting-count">{{ waitingCount }}</span>
         </h2>

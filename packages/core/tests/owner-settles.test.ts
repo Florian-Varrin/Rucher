@@ -3,11 +3,19 @@ import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import type { ApplyEntry } from '@rucher/protocol';
 import { applyLine } from '@rucher/render';
-import { gateTool, heldGestures, outdated, passUpUndecided } from '../src/gestures.ts';
-import { applyContext, takeMainContext } from '../src/main-context.ts';
+import { reply } from '../src/actions/reply.ts';
+import {
+  gateTool,
+  heldGestures,
+  outdated,
+  passUpUndecided,
+  withdrawHeld,
+} from '../src/gestures.ts';
+import { applyContext, endedContext, takeMainContext } from '../src/main-context.ts';
 import { TOOLS } from '../src/mcp/tools.ts';
 import { leadWake, sessionOwed, startLeader } from '../src/orchestrator.ts';
 import { pendingItems } from '../src/pending.ts';
+import { waitingRows } from '../src/status/waiting.ts';
 import { setStepAside } from '../src/scheduler.ts';
 import { git, makeFixture, mark, SESSION } from './apply-fixture.ts';
 
@@ -137,6 +145,72 @@ test('work is taken back with words or a permission only', async () => {
   expect(t.woken('agent_apply', { ...back, words: 'take it back' })).toBeUndefined();
 });
 
+async function heldCommit(
+  t: ReturnType<typeof served>,
+  tool: string,
+  args: (job: number) => Record<string, unknown>,
+  // The job's words make the commit its owner's to make.
+  handed = true,
+) {
+  // Only a job with approved steps ends by a call.
+  t.carnet.jobs.start(SESSION, {
+    title: 'Export',
+    steps: [
+      { id: 's1', title: 'look', kind: 'research', brief: { goal: 'g', why: 'w', done: 'd' } },
+    ],
+    // A mission's words are not the session's to rely on.
+    handover: { words: 'do it', source: handed ? 'message' : 'mission' },
+  });
+  const job = t.carnet.jobs.list(SESSION).find(({ title }) => title === 'Export')!.id;
+  mark(t.f.agent('one', { job }), 'mod.txt', 3, 'ONE');
+  t.carnet.steps.skip(SESSION, job, 's1');
+  expect(await t.f.apply('one')).toMatchObject({ state: 'applied' });
+  const [before] = t.items();
+  expect(before).toMatchObject({ type: 'commit' });
+  expect(t.woken(tool, args(job))?.waits).toContain('commit');
+  return before!;
+}
+
+const rows = (t: ReturnType<typeof served>) =>
+  waitingRows(t.carnet, t.carnet.status.session(t.carnet.sessions.require(SESSION)));
+
+for (const [tool, args, handed] of [
+  ['agent_commit', () => ({ name: 'one' }), true],
+  // Without them the commit already waits on the user.
+  ['agent_commit', () => ({ name: 'one' }), false],
+  ['job_done', (job: number) => ({ job, summary: 'done', commit: true }), true],
+] as const) {
+  test(`a held ${tool} is the one item for the commit, and a refusal gives it to the user (words: ${handed})`, async () => {
+    const t = served();
+    await heldCommit(t, tool, args, handed);
+    const [asked, ...others] = t.items();
+    expect(asked!.id).toMatch(/^gesture:/);
+    expect(others).toEqual([]);
+    expect(rows(t)).toHaveLength(1);
+
+    reply(
+      t.carnet,
+      SESSION,
+      { item: asked!.id, option: 'gesture:refuse' },
+      { permissions: [], forkUnavailable: null },
+    );
+
+    expect(t.items()).toMatchObject([
+      { type: 'commit', expected: { who: 'human' }, passedUp: { by: 'main' } },
+    ]);
+    expect(rows(t)).toHaveLength(1);
+  });
+}
+
+test('a held commit that lapses gives the changes back to their owner', async () => {
+  const t = served();
+  const before = await heldCommit(t, 'agent_commit', () => ({ name: 'one' }));
+
+  withdrawHeld(t.carnet, SESSION, heldGestures(t.carnet, SESSION)[0]!);
+
+  expect(t.items()).toEqual([before]);
+});
+
 test('a skip that could only fail is asked of nobody', () => {
   const t = served();
   expect(() => t.woken('unblock', { job: t.job, step: 's9', choice: 'skip' })).toThrow(
@@ -244,4 +318,41 @@ test('a read report is closed, unless a gesture on its agent waits for the user'
 
   expect(t.carnet.agents.require(SESSION, 'look').status).toBe('closed');
   expect(t.carnet.agents.require(SESSION, 'kept').status).not.toBe('closed');
+});
+
+// Handed in, its apply queued for the server.
+function applying(t: ReturnType<typeof served>, job?: number) {
+  mark(t.f.agent('one', job === undefined ? {} : { job }), 'mod.txt', 3, 'ONE');
+  t.carnet.agents.finish(SESSION, 'one', { reportPath: t.report('one'), hasQuestions: false });
+  t.carnet.agents.update(SESSION, 'one', { status: 'apply' });
+  const agent = t.carnet.agents.require(SESSION, 'one');
+  const [entry] = t.carnet.applies.enqueue([{ agentId: agent.id, repos: [t.f.repo] }]);
+  const line = t.carnet.mainContext.enqueue(SESSION, endedContext(t.carnet, agent));
+  // A refused repo leaves the apply to judge.
+  const refuse = () => {
+    t.carnet.applies.lock({ repos: [t.f.repo], operation: 'apply', applyId: entry!.id });
+    t.carnet.applies.move(entry!.id, 'blocked', {
+      blocked: [{ repo: t.f.repo, cause: 'target', files: [], lines: [] }],
+    });
+  };
+  return { line, refuse };
+}
+
+test('a hand-in the server applies wakes no orchestrator until there is something to judge', () => {
+  const t = served();
+  const lead = startLeader(t.carnet, SESSION, t.job);
+  const { refuse } = applying(t, t.job);
+
+  expect(leadWake(t.carnet, lead)).toBeUndefined();
+  refuse();
+  expect(leadWake(t.carnet, lead)!.text).toContain('agent one ');
+});
+
+test('the session is not woken for a hand-in the server applies, until it is left to it', () => {
+  const t = served();
+  const { line, refuse } = applying(t);
+
+  expect(sessionOwed(t.carnet, SESSION)).toEqual([]);
+  refuse();
+  expect(sessionOwed(t.carnet, SESSION).map(({ id }) => id)).toEqual([line.id]);
 });

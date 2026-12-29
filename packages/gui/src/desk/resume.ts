@@ -50,6 +50,11 @@ export function stopsLine(stops: StopsState): { text: string; count: number } | 
   return { text, count };
 }
 
+// The offer to resume waits on the user as one entry, however many agents it names.
+export function offerCount(state: { connection: string; stops: StopsState }): number {
+  return state.connection === 'open' && (stopsLine(state.stops)?.count ?? 0) > 0 ? 1 : 0;
+}
+
 // Longer than a double click, so its second half finds the same row.
 const ROW_HOLD_MS = 1000;
 

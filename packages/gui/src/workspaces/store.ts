@@ -1,4 +1,5 @@
 import { computed, reactive, watch } from 'vue';
+import { offerCount } from '../desk/resume.ts';
 import type { Desk, Target } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
 
@@ -102,7 +103,8 @@ export function createWorkspaces(
 
   function badge(name: string): number {
     const sessions = treeOf(desk.state).find((item) => item.name === name)?.sessions ?? [];
-    return sessions.reduce((total, session) => total + session.waiting, 0);
+    // Every tab's panel shows the offer to resume.
+    return sessions.reduce((total, session) => total + session.waiting, offerCount(desk.state));
   }
 
   // A dormant or archived session is outside the tree unless selected: it belongs to the active tab

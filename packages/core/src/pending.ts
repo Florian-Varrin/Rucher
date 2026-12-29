@@ -23,6 +23,7 @@ import {
   leftLockText,
   approveLabel,
   blockedText,
+  GESTURE_REASONS,
   triedLines,
   blockedTitle,
   WHOLE_PLAN_LABEL,
@@ -649,7 +650,7 @@ function stuckSince(carnet: Carnet, agent: Agent, { id }: ApplyEntry): string {
 }
 
 // Whether an agent that waits has an item: the server moves the others by itself.
-function isListed(carnet: Carnet, agent: Agent): boolean {
+export function isListed(carnet: Carnet, agent: Agent): boolean {
   // Its apply is queued again as soon as the server gets to it.
   return !takingUp(carnet, agent) && !carnet.applies.underWay(agent);
 }
@@ -674,17 +675,30 @@ function openHeld(carnet: Carnet, session: string): HeldGesture[] {
   );
 }
 
-// A held close asks about the report already: one decision, one item.
-function dropReportsBeingClosed({ carnet, session }: Scope, items: PendingItem[]): void {
-  if (!runsAgents(carnet, session)) return;
-  const closing = new Set(
-    openHeld(carnet, session)
-      .filter((held) => held.tool === 'agent_drop')
-      .flatMap((held) => held.agents.map(({ id }) => `agent:${id}`)),
-  );
-  if (closing.size === 0) return;
-  const kept = items.filter((item) => item.type !== 'report' || !closing.has(item.id));
-  items.splice(0, items.length, ...kept);
+// A held close or commit asks about what was handed in already: one decision, one item.
+function asksAbout(held: HeldGesture): (item: PendingItem) => boolean {
+  const named = new Set(held.agents.map(({ id }) => `agent:${id}`));
+  if (held.tool === 'agent_drop') return (item) => item.type === 'report' && named.has(item.id);
+  if (held.act !== 'commit') return () => false;
+  // The end of a job names no agent.
+  return (item) =>
+    item.type === 'commit' && (named.size ? named.has(item.id) : item.job?.id === held.job);
+}
+
+function askedAbout(carnet: Carnet, session: string): ((item: PendingItem) => boolean) | undefined {
+  if (!runsAgents(carnet, session)) return undefined;
+  const asks = openHeld(carnet, session).map(asksAbout);
+  return asks.length ? (item) => asks.some((about) => about(item)) : undefined;
+}
+
+/** What a refused gesture was asked about is the user's at once: nothing else calls them to it. */
+export function passUpRefused(carnet: Carnet, session: string, held: HeldGesture): void {
+  for (const item of pendingItems(carnet, session, []).filter(asksAbout(held))) {
+    carnet.passedUp.mark(session, item.id, {
+      by: held.by === 'orchestrator' ? 'orchestrator' : 'main',
+      why: GESTURE_REASONS.refused,
+    });
+  }
 }
 
 // What waits with no gesture of an agent behind it.
@@ -712,13 +726,19 @@ export interface WaitingEntry {
  */
 export function waitingEntries(carnet: Carnet, view: SessionView, closed: boolean): WaitingEntry[] {
   const session = view.id;
-  // Only an agent to apply may have no item: the others are not read again.
-  const applying = view.waiting.some(({ status }) => status === 'apply');
+  const asked = askedAbout(carnet, session);
+  // Else only an agent to apply may have no item: the others are not read again.
+  const reread = asked || view.waiting.some(({ status }) => status === 'apply');
   const byName = new Map(
-    applying ? carnet.agents.list(session).map((agent) => [agent.name, agent]) : [],
+    reread ? carnet.agents.list(session).map((agent) => [agent.name, agent]) : [],
   );
+  const askedAlready = (name: string) => {
+    const items = carnet.unjudged(() => agentItems(carnet, byName.get(name)!));
+    return items.length > 0 && items.every(asked!);
+  };
   const rows = view.waiting.filter(
-    ({ name, status }) => status !== 'apply' || isListed(carnet, byName.get(name)!),
+    ({ name, status }) =>
+      (status !== 'apply' || isListed(carnet, byName.get(name)!)) && !(asked && askedAlready(name)),
   );
   const agents = rows.map(({ name, later }) => ({
     agent: name,
@@ -1333,12 +1353,12 @@ export function pendingList(
     ),
     ...serverEntries(scope),
   ];
+  const askedElsewhere = askedAbout(carnet, session);
   const items = [
     ...asked,
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
-  ].filter((item) => !actedOn(item, acting));
-  dropReportsBeingClosed(scope, items);
+  ].filter((item) => !actedOn(item, acting) && !askedElsewhere?.(item));
   judge(carnet, session, items);
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   const aside = runsAgents(carnet, session)
