@@ -135,8 +135,18 @@ export class Leaders {
     this.woken.delete(lead.id);
     // A turn that only answered a question has not judged what an earlier one left.
     if (this.questioned.delete(lead.id)) return;
-    leadDealtWith(carnet, lead, this.read.get(lead.id));
+    const { agents, log } = this.options;
+    const atWork = (id: number) => agents.atWork(id);
+    const effects = leadDealtWith(carnet, lead, this.read.get(lead.id), atWork);
     this.read.delete(lead.id);
+    for (const effect of effects) {
+      if (effect.type !== 'close') continue;
+      void agents
+        .close(effect.agent)
+        .catch((error: Error) =>
+          log(`orchestrator ${lead.name}: a read report not closed: ${error.message}`),
+        );
+    }
   }
 
   /** Its turn or its process failed: restarted once, then left stopped for the human. */

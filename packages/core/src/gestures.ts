@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type CarnetEvent, type Job, sanitizeNote } from '@rucher/carnet';
+import { type Agent, type CarnetEvent, type Job, sanitizeNote } from '@rucher/carnet';
 import type { ResolvedConfig } from '@rucher/config';
-import { type PendingItem, RucherError } from '@rucher/protocol';
+import { type ApplyChoice, type PendingItem, RucherError } from '@rucher/protocol';
 import {
   GESTURE_REASONS,
   commitBehindReason,
@@ -27,7 +27,8 @@ import {
   handedCommit,
   handToSession,
 } from './applied-commit.ts';
-import { waitingApply } from './apply-choices.ts';
+import { applyChoices, waitingApply } from './apply-choices.ts';
+import { atWork } from './apply-tries.ts';
 import { allSentBack } from './verify-rounds.ts';
 import { resolvedConfig } from './config.ts';
 import { applyRefusals } from './apply-engine.ts';
@@ -46,7 +47,7 @@ import { findJob } from './jobs.ts';
 import { isSpecAgent } from './spec-job.ts';
 import { lapsedWords, permissionFor } from './permissions.ts';
 import type { HeldPush } from './push.ts';
-import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
+import { type AgentEffect, type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { TOOLS, type ToolDefinition, type ToolOutput } from './mcp/tools.ts';
 import { toolNoting } from './tool-noting.ts';
@@ -80,6 +81,8 @@ export interface GestureRequest {
   loopDone?: boolean | undefined;
   // It closes agents with nothing left to apply, answer or run.
   nothingLeft?: boolean | undefined;
+  // What no setting lets through: only words or a permission.
+  strict?: boolean | undefined;
 }
 
 export interface GestureDecision {
@@ -120,7 +123,7 @@ export function decideGesture(request: GestureRequest): GestureDecision {
   const name = SETTING_OF[act];
   const bySetting = GESTURE_REASONS.setting(name, setting.value);
   if (NEEDS_WORDS.has(act)) {
-    if (setting.value === 'auto') return run(bySetting);
+    if (setting.value === 'auto' && !request.strict) return run(bySetting);
     if (asked && words === undefined) return run(GESTURE_REASONS.asked);
     if (judging && handover) return run(GESTURE_REASONS.words);
     return words === undefined
@@ -229,6 +232,50 @@ function allowedUnpermitted(carnet: Carnet, agentId: number): boolean {
   return asked.words !== undefined || gestureSetting(carnet, 'commit').value === 'auto';
 }
 
+/** Whether an agent's stuck apply is its job's owner's to settle. */
+export function ownerSettlesApply(carnet: Carnet, session: string, agent: Agent): boolean {
+  const { job, status } = agent;
+  // A closed agent's work is the user's.
+  if (job === null || status === 'closed') return false;
+  return judgedByOwner(carnet, session, job, 'send_back').result === 'owner';
+}
+
+// Whether the owner is to settle it, by the gesture that settles it.
+function settlerOf(
+  carnet: Carnet,
+  session: string,
+  item: PendingItem,
+  job: number,
+  worded: boolean,
+): GestureDecision {
+  const owner = jobOwner(carnet, session, job);
+  const user: GestureDecision = { result: 'human', reason: GESTURE_REASONS.humanOnly };
+  const theirs: GestureDecision = { result: 'owner', reason: GESTURE_REASONS.owned(owner) };
+  const [kind, id] = item.id.split(':');
+  const judged = (act: GestureAct) => judgedByOwner(carnet, session, job, act, worded);
+  if (kind === 'step') return theirs;
+  if (kind === 'verify') return judged('triage');
+  if (kind === 'job') {
+    // What a person stopped stays theirs.
+    const hold = carnet.steps.holding(session, job);
+    return owner === 'orchestrator' && hold?.by === 'orchestrator' ? theirs : user;
+  }
+  if (kind !== 'agent' && item.type === 'blocked') return user;
+  if (item.type === 'blocked') {
+    return carnet.agents.byId(Number(id))?.blockedCause ? judged('send_back') : user;
+  }
+  const apply = item.type === 'apply' ? waitingApply(carnet, Number(id)) : undefined;
+  if (apply) {
+    // Queued or being written, it is already under way.
+    const stuck = apply.state === 'blocked' || apply.state === 'sent-back';
+    return stuck && ownerSettlesApply(carnet, session, carnet.agents.byId(Number(id))!)
+      ? { result: 'owner', reason: GESTURE_REASONS.owned(owner) }
+      : user;
+  }
+  const act = ACT_OF_ITEM[item.type];
+  return act ? judged(act) : user;
+}
+
 /** Who is to settle an item that waits. */
 export function expectedOf(
   carnet: Carnet,
@@ -254,16 +301,13 @@ export function expectedOf(
       ? { who: 'human', why: GESTURE_REASONS.undecided('session') }
       : { who: 'owner', why: GESTURE_REASONS.owned('session') };
   }
-  const act = ACT_OF_ITEM[item.type];
   const job = item.job?.id ?? null;
-  // A blocked or queued apply is the user's, or already under way.
-  const applying = item.type === 'apply' && waitingApply(carnet, Number(item.id.split(':')[1]));
-  if (!act || job === null || item.thread || applying || isSpecHandIn(carnet, item)) {
+  if (job === null || item.thread || isSpecHandIn(carnet, item)) {
     return { who: 'human', why: GESTURE_REASONS.humanOnly };
   }
   const owner = jobOwner(carnet, session, job);
   const worded = work !== undefined && allowedUnpermitted(carnet, work);
-  const decision = judgedByOwner(carnet, session, job, act, worded);
+  const decision = settlerOf(carnet, session, item, job, worded);
   if (decision.result !== 'owner') return { who: 'human', why: decision.reason };
   const late =
     carnet.now().getTime() - waitingSince(carnet, item, job) >= OWNER_DEADLINE_MS &&
@@ -313,6 +357,28 @@ function written(
   args: Record<string, unknown>,
 ): [number, string | null][] {
   if (tool === JOB_DONE_TOOL) return commitContents(carnet, session, args.job as number);
+  if (tool === 'unblock' && args.choice === 'skip') {
+    const row = carnet.steps.list(args.job as number).find(({ step }) => step.id === args.step);
+    return row ? [[0, `${row.status} ${row.agentId ?? ''}`]] : [];
+  }
+  if (tool === 'unblock') {
+    const agent = carnet.agents.get(session, named(args.name)[0] ?? '');
+    const entry = agent && waitingApply(carnet, agent.id);
+    if (!entry) return [];
+    const moved = [...carnet.applies.blocked(), ...carnet.applies.sentBack()].find(
+      ({ id }) => id === entry.id,
+    );
+    return [[entry.id, `${entry.state} ${moved?.at} ${JSON.stringify(entry.blocked)}`]];
+  }
+  if (tool === 'agent_apply' && args.unapply) {
+    return (args.agents as string[]).flatMap((name) => {
+      const agent = carnet.agents.get(session, sanitizeNote(name));
+      const applies = agent ? carnet.applies.ofAgent(agent.id) : [];
+      return applies
+        .filter(({ state }) => state === 'applied')
+        .map(({ id, state }): [number, string] => [id, state]);
+    });
+  }
   const [name] = named(args.name);
   if (name === undefined || !carnet.agents.get(session, name)) return [];
   const numbers = (list: unknown) => new Set((list as { n: number }[]).map(({ n }) => n));
@@ -366,6 +432,7 @@ interface Call {
   agents: string[];
   // What it acts on when no agent says it.
   subject?: string;
+  strict?: boolean;
   // What tells it from another such gesture on the same agent.
   detail?: string | undefined;
 }
@@ -395,7 +462,34 @@ function stepAct(step: AgentStep, next: unknown): GestureAct | undefined {
 }
 
 const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | undefined> = {
-  agent_apply: (args) => ({ act: 'apply', agents: (args.agents as string[]).map(sanitizeNote) }),
+  agent_apply: (args) => ({
+    act: 'apply',
+    agents: (args.agents as string[]).map(sanitizeNote),
+    ...(args.unapply ? { detail: 'take back', strict: true } : {}),
+  }),
+  unblock: (args) => {
+    const agents = named(args.name);
+    switch (args.choice) {
+      case 'send-back':
+        return { act: 'send_back', agents };
+      case 'cancel':
+        return { act: 'send_back', agents, detail: 'cancel' };
+      case 'retry':
+        return { act: 'apply', agents, detail: 'retry' };
+      case 'apply-anyway':
+        return { act: 'apply', agents, detail: 'anyway', strict: true };
+      case 'skip': {
+        const step = sanitizeNote(String(args.step));
+        return {
+          act: 'amend',
+          agents: [],
+          subject: `job ${args.job as number} (skip step ${step})`,
+        };
+      }
+      default:
+        return undefined;
+    }
+  },
   agent_commit: (args) => ({ act: 'commit', agents: named(args.name) }),
   agent_step: (args) => {
     const act = stepAct(args.step as AgentStep, args.next);
@@ -477,6 +571,9 @@ export function gateTool(
   let words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
   delete args.permitted;
+  if (tool.name === 'unblock' && args.job !== undefined) {
+    args.job = findJob(carnet, session, args.job as number | string);
+  }
   if (tool.name === JOB_DONE_TOOL && args.job !== undefined) {
     // What a held one is compared by.
     args.job = findJob(carnet, session, args.job as number | string);
@@ -505,10 +602,18 @@ export function gateTool(
     }
     return;
   }
-  const { act, agents, subject, detail } = call;
+  const { act, agents, subject, detail, strict } = call;
   const subjects =
     subject === undefined ? agents.map((name) => heldSubject(name, detail)) : [subject];
   const known = agents.flatMap((name) => carnet.agents.get(session, name) ?? []);
+  const settles =
+    (tool.name === 'unblock' && args.name !== undefined) ||
+    (tool.name === 'agent_apply' && !!args.unapply);
+  const gone = known.find((agent) => agent.status === 'closed');
+  // Outside a turn the user is in, no model settles a closed agent's work.
+  if (settles && gone && woken) {
+    throw new RucherError('APPLY_STATE', `${gone.name} is closed: only the user settles its work`);
+  }
   const numbered = typeof args.job === 'number' ? args.job : null;
   const job = lead ? lead.job : (known[0]?.job ?? numbered);
   // A closed one is no subject that can change: a launch may reuse its name.
@@ -535,6 +640,7 @@ export function gateTool(
     owner,
     setting,
     woken,
+    strict,
     ...ended,
   });
   if (decision.result === 'run') {
@@ -597,7 +703,18 @@ function requirePossible(
   if (tool === JOB_DONE_TOOL) requireEndable(carnet, session, args.job as number, true);
   if (tool === 'agent_step') requireStep(carnet, session, args as unknown as StepAgentInput);
   if (tool === COMMIT_TOOL) requireApplied(carnet, session, args.name as string);
-  if (tool === 'agent_apply') {
+  if (tool === 'unblock' && args.choice === 'skip') {
+    if (args.job === undefined || args.step === undefined) {
+      throw new RucherError('INVALID_INPUT', 'skip needs job and step');
+    }
+    carnet.steps.requireSkippable(args.job as number, args.step as string);
+  }
+  if (tool === 'unblock' && args.name !== undefined) {
+    requireChoice(carnet, session, args.name as string, args.choice as ApplyChoice);
+  }
+  if (tool === 'agent_apply' && args.unapply) {
+    for (const name of args.agents as string[]) requireApplied(carnet, session, name, false);
+  } else if (tool === 'agent_apply') {
     const agents = [...new Set(args.agents as string[])];
     const refused = applyRefusals(carnet, session, agents);
     if (refused.size) throw new RucherError('APPLY_STATE', applyRefusedText(agents, refused));
@@ -606,17 +723,32 @@ function requirePossible(
 
 const COMMIT_TOOL = 'agent_commit';
 
-/** The applies of an agent that a commit of it would take. */
-export function requireApplied(carnet: Carnet, session: string, name: string): number[] {
+function requireChoice(carnet: Carnet, session: string, name: string, choice: ApplyChoice): void {
+  const agent = carnet.agents.require(session, name);
+  const entry = waitingApply(carnet, agent.id);
+  if (entry && applyChoices(entry, agent.status === 'closed', atWork(agent)).includes(choice))
+    return;
+  throw new RucherError('APPLY_STATE', `The apply of ${agent.name} does not take ${choice}`);
+}
+
+/** The applies of an agent that a commit of it would take, or that can be taken back. */
+export function requireApplied(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  toCommit = true,
+): number[] {
   const agent = carnet.agents.require(session, name);
   const ids = carnet.applies
     .ofAgent(agent.id)
     .filter(({ state }) => state === 'applied')
     .map(({ id }) => id);
   if (!ids.length) {
-    throw new RucherError('APPLY_STATE', `${agent.name} has no applied changes to commit`);
+    const what = toCommit ? 'commit' : 'take back';
+    throw new RucherError('APPLY_STATE', `${agent.name} has no applied changes to ${what}`);
   }
-  if (!commitable(agent)) throw new RucherError('APPLY_STATE', notCommitableText(agent.name));
+  if (toCommit && !commitable(agent))
+    throw new RucherError('APPLY_STATE', notCommitableText(agent.name));
   return ids;
 }
 
@@ -888,9 +1020,42 @@ const leaderName = (carnet: Carnet, session: string, item: PendingItem) =>
     .find((agent) => agent.role === 'orchestrator' && agent.job === item.job?.id)?.name ??
   'orchestrator';
 
+// A report its owner read and left open, with nothing to decide: the server accepts and closes it.
+function accepted(
+  carnet: Carnet,
+  session: string,
+  item: PendingItem,
+  atWork: (agent: number) => boolean,
+): AgentEffect[] | undefined {
+  if (item.type !== 'report') return;
+  const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
+  if (!agent || agent.status === 'closed' || atWork(agent.id) || !nothingLeft(carnet, agent))
+    return;
+  if (heldGestures(carnet, session).some(({ agents }) => agents.some(({ id }) => id === agent.id)))
+    return;
+  const { reason, result } = decideGesture({
+    act: 'close',
+    maker: 'main',
+    woken: true,
+    job: agent.job,
+    owner: jobOwner(carnet, session, agent.job),
+    setting: gestureSetting(carnet, 'close'),
+    nothingLeft: true,
+  });
+  if (result !== 'run') return;
+  carnet.agents.drop(session, agent.name, 'report accepted');
+  record(carnet, session, [agent.name], {
+    act: 'close',
+    by: jobOwner(carnet, session, agent.job) === 'session' ? 'main' : 'orchestrator',
+    why: reason,
+  });
+  return [{ type: 'close', agent: agent.id }];
+}
+
 /**
- * Passes up what the owner was given in a turn that ended and left waiting. `given` holds, by agent,
- * when the end it read was written: an agent that handed in later has not been read.
+ * Passes up what the owner was given in a turn that ended and left waiting, but a read report with
+ * nothing to decide, which is closed. `given` holds, by agent or `job <n>`, when what it read was
+ * written: an agent that handed in later has not been read.
  */
 export function passUpUndecided(
   carnet: Carnet,
@@ -900,22 +1065,27 @@ export function passUpUndecided(
   by: Owner,
   // Its turn failed: what it was not told yet is left too.
   failed = false,
-): void {
+  // Untold, no report is closed.
+  atWork?: (agent: number) => boolean,
+): AgentEffect[] {
+  const effects: AgentEffect[] = [];
   const handedIn = new Map(carnet.agents.list(session).map(({ name, doneAt }) => [name, doneAt]));
   for (const item of items) {
-    if (item.expected?.who !== 'owner' || !item.agent) continue;
+    const stepItem = /^(step|verify):/.test(item.id);
+    const key = item.agent ?? (stepItem && item.job ? `job ${item.job.id}` : null);
+    if (item.expected?.who !== 'owner' || key === null) continue;
     const work = item.type === 'commit' ? Number(item.id.split(':')[1]) : undefined;
     const handed = work !== undefined && !!handedCommit(carnet, work);
     if (work !== undefined && commitBehind(carnet, work).length) continue;
     if (handed && by === 'orchestrator') continue;
-    const read = given.get(item.agent);
+    const read = given.get(key);
     if (failed) {
       if (jobOwner(carnet, session, item.job?.id ?? null) !== by) continue;
-    } else if (read === undefined || (handedIn.get(item.agent) ?? '') > read) {
+    } else if (read === undefined || (handedIn.get(key) ?? '') > read) {
       // Not the item's own date: the owner's answer moves it.
       continue;
-    } else if (item.type === 'failed' && item.at > read) {
-      // It failed again after what was read.
+    } else if ((stepItem || item.type === 'failed' || item.type === 'apply') && item.at > read) {
+      // It failed or blocked again after what was read.
       continue;
     } else if (
       item.type === 'commit' &&
@@ -926,6 +1096,12 @@ export function passUpUndecided(
       continue;
     } else if (leavesNothing(carnet, session, item)) {
       continue;
+    } else {
+      const closed = atWork && accepted(carnet, session, item, atWork);
+      if (closed) {
+        effects.push(...closed);
+        continue;
+      }
     }
     if (by === 'orchestrator' && work !== undefined && sessionMayCommit(carnet, session, item)) {
       const why = GESTURE_REASONS.undecided(by);
@@ -937,6 +1113,7 @@ export function passUpUndecided(
       why: GESTURE_REASONS.undecided(by),
     });
   }
+  return effects;
 }
 
 /** Marks as passed up what its owner's time ran out on; false when there is none. */

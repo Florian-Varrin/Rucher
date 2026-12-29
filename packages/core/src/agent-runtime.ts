@@ -1,4 +1,4 @@
-import type { CommitInput } from './apply-engine.ts';
+import type { CommitInput, ResolveInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
 import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
 import {
@@ -92,6 +92,8 @@ export type AgentEffect =
 export interface AgentRuntime {
   // Whether the session's turn under way is one that no message of the user opened.
   woken?: ((session: string) => boolean) | undefined;
+  // Whether a message of the user opened or joined the turn an agent is in.
+  heard?: ((agent: number) => boolean) | undefined;
   // What `agent_commit` answers.
   commit?:
     | ((
@@ -107,6 +109,9 @@ export interface AgentRuntime {
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  // Takes their applied work back out of the checkout.
+  unapply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  resolveApply?(session: string, input: ResolveInput): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
   push?(session: string, held: HeldPush): Promise<PendingAnswer>;
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;

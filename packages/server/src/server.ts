@@ -19,6 +19,8 @@ import {
   applyChoices,
   type Agent,
   applyContext,
+  ownerSettlesApply,
+  serverMove,
   commitBehind,
   commitFailedText,
   commitMadeText,
@@ -878,6 +880,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return applyLine(entry, {
             check: typeof check === 'string' ? check : undefined,
             choices: applyChoices(entry, false),
+            settler: settlerOfApply(carnet, id, entry),
           });
         })
         .join('\n');
@@ -921,10 +924,48 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { text };
   }
 
+  function settlerOfApply(carnet: Carnet, session: string, entry: ApplyEntry) {
+    if (entry.state !== 'blocked') return;
+    const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+    if (serverMove(carnet, session, agent, entry) === 'send-back') return 'server';
+    return ownerSettlesApply(carnet, session, agent) ? 'owner' : 'human';
+  }
+
+  // What `agent_apply` answers when it takes work back.
+  async function takeBack(session: string, agents: readonly string[]): Promise<PendingAnswer> {
+    const { carnet, session: id, engine } = applying(session, 'apply.unapply');
+    const lines: string[] = [];
+    let taken = 0;
+    for (const agent of agents) {
+      try {
+        const { id: agentId } = carnet.agents.require(id, agent);
+        const result = await engine.unapply(id, agent, undefined, agentId);
+        if (!result.done) throw notDone(result);
+        carnet.mainContext.enqueue(id, applyContext(agentId, { name: agent, state: 'unapplied' }));
+        lines.push(`${agent}: taken back`);
+        taken++;
+      } catch (error) {
+        lines.push(`${agent}: not taken back, ${(error as Error).message}`);
+      }
+    }
+    advanceApplies();
+    if (!taken) throw new RucherError('APPLY_STATE', lines.join('\n'));
+    return { text: lines.join('\n') };
+  }
+
+  // What `unblock` answers for an apply.
+  async function settleApply(session: string, input: ResolveInput): Promise<PendingAnswer> {
+    const entry = await resolveApply(session, input);
+    const causes = entry.blocked ? `: ${blockedText(entry.blocked)}` : '';
+    return { text: `${entry.agent}: ${entry.state}${causes}` };
+  }
+
   // What a tool runs with here.
   const toolRuntime = (): AgentRuntime => ({
     ...runners.runtime,
     apply: applyList,
+    unapply: takeBack,
+    resolveApply: settleApply,
     commit: commitAgent,
     endJob,
     push: async (session, held) => ({

@@ -454,6 +454,8 @@ function resumeText(cause: string, cut: boolean, asked: string | undefined): str
 // The agents of the sessions this server drives: one runner per agent while it works.
 export class AgentRunners {
   private readonly live = new Map<number, AgentLive>();
+  // Orchestrators a message of the user reached since their last turn ended.
+  private readonly heard = new Set<number>();
   // Forks launched while their main was in a turn: they start from the whole turn once it ends.
   // The deferred flag is on the agent row.
   private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
@@ -2149,6 +2151,8 @@ export class AgentRunners {
       if (!options.automatic) moveLead(carnet, id, { to: 'resume' });
       else if (leadStays(agent)) return;
     }
+    const own = options.silent || options.automatic || options.volatile;
+    if (agent.role === 'orchestrator' && !own) this.heard.add(id);
     const conversation = { session: agent.session, agent: agent.name };
     // What the agent has not read of its plan goes ahead of the message, once. A command must
     // stay at the head of its own.
@@ -2376,6 +2380,7 @@ export class AgentRunners {
         `${agent.name} is in a turn outside any thread: wait for it to end`,
       );
     }
+    if (agent.role === 'orchestrator') this.heard.add(agent.id);
     // Taken before any await, so two first messages to different threads cannot both pass.
     this.threads.set(agent.id, discussion.id);
     const fresh = answering === undefined;
@@ -3113,6 +3118,7 @@ export class AgentRunners {
     endProgress(this.options.emit, live);
     setCompacting(this.options.emit, live, live.session, live.name, false);
     this.options.outbox.stopped({ session: live.session, agent: live.name }, live.carried);
+    this.unhear(live);
     if (live.unsent) this.forgetConversation(live);
     if (live.lead && live.usage) this.noteLeadTurns(live);
     // Closing, stop() ended its turn already; else its process died.
@@ -3332,6 +3338,7 @@ export class AgentRunners {
     live.activity = 'idle';
     this.endThread(live.id);
     this.status(live);
+    this.unhear(live);
     // Held messages continue its work: this end is not the agent's.
     if (this.sendLater(live.id)) return;
     if (this.held.has(live.id)) {
@@ -3361,6 +3368,16 @@ export class AgentRunners {
       data: { name: agent.name },
     });
     this.options.changed();
+  }
+
+  heardUser(id: number): boolean {
+    return this.heard.has(id);
+  }
+
+  // A message still unread opens or joins the next turn.
+  private unhear({ id, session, name }: AgentLive): void {
+    const unread = this.options.outbox.unreadTexts({ session, agent: name });
+    if (unread.length === 0) this.heard.delete(id);
   }
 
   // At rest it has no process: a wake resumes its conversation.

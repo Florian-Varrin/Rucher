@@ -1040,12 +1040,14 @@ export class ApplyEngine {
    * Takes the agent's entries off the stack, only that one with `id`: their changes leave the
    * repos, the other entries' stay. All of it or nothing.
    */
-  unapply(session: string, agent: string, id?: number): Promise<UnapplyResult> {
+  unapply(session: string, agent: string, id?: number, agentId?: number): Promise<UnapplyResult> {
     return this.track(async () => {
       const carnet = this.store.forSession(session);
       const named = this.stackOf(carnet, session)
         .flatMap(({ entries }) => entries)
-        .filter((entry) => entry.agent === agent);
+        .filter((entry) => entry.agent === agent)
+        // A name is used again once its agent is closed.
+        .filter((entry) => agentId === undefined || carnet.applies.agentId(entry.id) === agentId);
       const found = named.filter((entry) => id === undefined || entry.id === id);
       const owner = (entry: ApplyEntry) => carnet.applies.agentId(entry.id);
       // What a later apply wrote does not bring the earlier one's work again.

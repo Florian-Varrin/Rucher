@@ -234,7 +234,13 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   agent_drop: onAgent({ reason: free }),
   agent_compact: onAgent({ focus: free }),
   plan_save: onAgent({ content: free, base: free }),
-  agent_apply: { params: { agents, words: free } },
+  agent_apply: { params: { agents, unapply: free, words: free } },
+  unblock: {
+    params: { name: agent, job, step: free, choice: free, feedback: free, words: free },
+    call: (args, bound) => {
+      if (args.name === undefined) inJob(args, bound);
+    },
+  },
   agent_commit: onAgent({ words: free }),
   agent_interrupt: {
     params: { name: agent, job },

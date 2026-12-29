@@ -16,6 +16,7 @@ import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
 import { passUpUndecided, sessionMayCommit } from './gestures.ts';
 import { pendingItems } from './pending.ts';
+import type { AgentEffect } from './agent-runtime.ts';
 import { workspaceRules } from './prompt/prompt.ts';
 
 export const LEAD_STOPPED = 'stopped by hand';
@@ -46,7 +47,10 @@ const WAKING = new Set([
 // The user's answers: the session reads them with its next turn.
 const ANSWERS: ReadonlySet<string> = new Set(['gesture.answered', 'lead.answered']);
 
-const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);
+const blockedApply = ({ kind, data }: MainContextItem) =>
+  kind === 'apply.moved' && (data as { state?: string } | null)?.state === 'blocked';
+
+const wakesLead = (item: MainContextItem) => WAKING.has(item.kind) || blockedApply(item);
 
 /**
  * The states of an orchestrator. `moveLead` makes every move between them, but for the ones its
@@ -316,7 +320,8 @@ export function sessionOwed(
   return own.filter((item) => {
     const agent = item.agentId === null ? undefined : carnet.agents.byId(item.agentId);
     const theirs = !!agent && items.some((one) => one.agent === agent.name);
-    if (!wakesLead(item)) return theirs;
+    // A blocked apply the server moves itself needs nobody.
+    if (!wakesLead(item) || blockedApply(item)) return theirs;
     // A step of an approved plan is told with the next turn, unless the session is to judge it.
     if (item.kind === 'agent.ended' && agent && carnet.steps.planned(agent.id)) return theirs;
     return true;
@@ -339,15 +344,19 @@ export function setSessionHeld(carnet: Carnet, session: string, held: boolean): 
   carnet.mainContext.deliver(session, 'tool', [id]);
 }
 
-// A hand-in that waits on the human alone says nothing the orchestrator is to judge.
+// A hand-in that waits on the human alone says nothing the orchestrator is to judge, nor does a
+// blocked apply the server moves itself.
 function waking(carnet: Carnet, session: string, pending: readonly MainContextItem[]): boolean {
   const woken = pending.filter(wakesLead);
-  if (woken.some(({ kind }) => kind !== 'agent.ended')) return true;
+  const judged = (item: MainContextItem) => item.kind === 'agent.ended' || blockedApply(item);
+  if (woken.some((item) => !judged(item))) return true;
   if (woken.length === 0) return false;
   const items = pendingItems(carnet, session, []);
-  return woken.some(({ agentId }) => {
-    const own = items.filter((item) => item.agent === carnet.agents.byId(agentId ?? 0)?.name);
-    return own.length === 0 || own.some((item) => item.expected?.who === 'owner');
+  return woken.some((line) => {
+    const name = carnet.agents.byId(line.agentId ?? 0)?.name;
+    const own = items.filter((item) => item.agent === name);
+    if (own.length === 0) return !blockedApply(line);
+    return own.some((item) => item.expected?.who === 'owner');
   });
 }
 
@@ -373,24 +382,35 @@ export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
   };
 }
 
-/** A turn of it ended well: what it read is dealt with. */
+/** A turn of it ended well: what it read is dealt with. Gives what it left for the server to do. */
 export function leadDealtWith(
   carnet: Carnet,
   lead: Agent,
   read: ReadonlyMap<number, string> = new Map(),
-): void {
+  atWork?: (agent: number) => boolean,
+): AgentEffect[] {
   const { unfinished } = leadQueue(carnet, lead.session, lead.job!);
   const given = new Map<string, string>();
-  for (const { agentId, createdAt } of unfinished) {
-    const name = carnet.agents.byId(agentId ?? 0)?.name;
-    if (name !== undefined && createdAt > (given.get(name) ?? '')) given.set(name, createdAt);
+  for (const { agentId, createdAt, kind, data } of unfinished) {
+    const step = kind === 'step.blocked' || kind === VERIFY_HELD;
+    const keys = [
+      carnet.agents.byId(agentId ?? 0)?.name,
+      step ? `job ${(data as { job: number }).job}` : undefined,
+    ];
+    for (const key of keys) {
+      if (key !== undefined && createdAt > (given.get(key) ?? '')) given.set(key, createdAt);
+    }
   }
+  const effects: AgentEffect[] = [];
   if (given.size) {
     const items = pendingItems(carnet, lead.session, []);
-    passUpUndecided(carnet, lead.session, items, given, 'orchestrator');
+    effects.push(
+      ...passUpUndecided(carnet, lead.session, items, given, 'orchestrator', false, atWork),
+    );
   }
   for (const item of unfinished) {
     const text = read.get(item.id) ?? renderMainContext([item]).lines[0]!;
     carnet.mainContext.setText(lead.session, item.id, text);
   }
+  return effects;
 }

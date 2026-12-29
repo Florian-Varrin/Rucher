@@ -66,6 +66,7 @@ import {
   localProcesses,
   terminalInterface,
   passUpUndecided,
+  applyEffects,
   pendingItems,
   setRunnableHarnesses,
   type TokenLimit,
@@ -496,6 +497,7 @@ export class Runners {
       if (item.kind === VERIFY_HELD) {
         const name = (item.data as VerifyHeldLine).agent;
         ends.set(name, { name, how: 'held', at, yours: true });
+        live.given.set(`job ${(item.data as VerifyHeldLine).job}`, at);
         live.wokenFor.add(item.id);
       }
       if (item.agentId === null) {
@@ -521,7 +523,8 @@ export class Runners {
       // An end its plan's approval came after leaves nothing to decide.
       const approvedAt = view.planApproved && carnet.plans.latest(agent.id)?.frozenAt;
       if (!failed && approvedAt && at < approvedAt) continue;
-      const how = failed ? 'failed' : agent.status === 'blocked' ? 'blocked' : 'ended';
+      const stuck = agent.status === 'blocked' || item.kind === 'apply.moved';
+      const how = failed ? 'failed' : stuck ? 'blocked' : 'ended';
       const yours = (view.expected ?? carnet.failedExpected(agent)) === 'session';
       ends.set(agent.name, { name: agent.name, how, at, ...(yours ? { yours } : {}) });
     }
@@ -574,6 +577,7 @@ export class Runners {
       const live = this.live.get(session);
       return live !== undefined && live.origin !== 'user';
     },
+    heard: (agent) => this.agents.heardUser(agent),
     launch: (agent) => this.agents.launch(agent),
     wake: (agent, message) => this.agents.wake(agent, message),
     held: (agent, line) => this.agents.tellHeld(agent, line),
@@ -1674,8 +1678,20 @@ export class Runners {
     if (live.given.size === 0 && !failed) return;
     try {
       const items = pendingItems(carnet, live.session, []);
-      passUpUndecided(carnet, live.session, items, live.given, 'session', failed);
+      const atWork = (agent: number) => this.agents.atWork(agent);
+      const effects = passUpUndecided(
+        carnet,
+        live.session,
+        items,
+        live.given,
+        'session',
+        failed,
+        atWork,
+      );
       live.given.clear();
+      void applyEffects(this.runtime, effects).catch((error: Error) =>
+        this.options.log(`session ${live.session} reports not closed: ${error.message}`),
+      );
     } catch (error) {
       this.options.log(`session ${live.session} items not passed up: ${(error as Error).message}`);
     }

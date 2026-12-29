@@ -137,7 +137,12 @@ const SAID_LINES = 6;
 // One agent of an apply, as `agent_apply` answers it.
 export function applyLine(
   entry: ApplyEntry,
-  input: { check?: string | undefined; choices: readonly ApplyChoice[] },
+  input: {
+    check?: string | undefined;
+    choices: readonly ApplyChoice[];
+    // Who moves a blocked one; the human when unsaid.
+    settler?: 'server' | 'owner' | 'human' | undefined;
+  },
 ): string {
   const { agent, state } = entry;
   if (state === 'applied') {
@@ -161,9 +166,13 @@ export function applyLine(
   if (state === 'blocked') {
     const said = entry.blocked!.flatMap(({ repo, lines }) => [`${repo}:`, ...lines]);
     const more = said.length > SAID_LINES ? ['…'] : [];
-    const choices = input.choices.map((choice) => APPLY_LABELS[choice]).join(', ');
+    const who = {
+      server: 'the server sends it back to its agent',
+      owner: `its job’s owner chooses, with unblock: ${input.choices.join(', ')}`,
+      human: `the human chooses: ${input.choices.map((choice) => APPLY_LABELS[choice]).join(', ')}`,
+    }[input.settler ?? 'human'];
     return [
-      `${agent}: blocked, ${blockedCauses(entry.blocked!)} · the human chooses: ${choices}`,
+      `${agent}: blocked, ${blockedCauses(entry.blocked!)} · ${who}`,
       ...[...said.slice(0, SAID_LINES), ...more].map((line) => `  ${line}`),
     ].join('\n');
   }

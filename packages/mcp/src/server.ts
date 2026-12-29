@@ -150,7 +150,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             if (agent) await options.runtime.refreshResources(agent.id);
           }
           const caller = resolver.boundAgent()?.id;
-          const woken = options.runtime?.woken?.(sessionId);
+          // An orchestrator's turn is the user's by its own messages, not by the session's.
+          const woken =
+            resolver.boundAgent()?.role === 'orchestrator'
+              ? !options.runtime?.heard?.(caller!)
+              : options.runtime?.woken?.(sessionId);
           const { runtime } = options;
           const busy =
             runtime?.atWork &&

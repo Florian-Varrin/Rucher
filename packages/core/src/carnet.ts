@@ -104,6 +104,8 @@ import {
   confirmedSteps,
   confirmSteps,
   holdJob,
+  jobHold,
+  requireSkippable,
   isJobHeld,
   isPlanAgent,
   listFrozenSteps,
@@ -709,8 +711,10 @@ export class Carnet {
           ({ step, status }) =>
             step.target === JOB_TARGET && (status === 'pending' || status === 'blocked'),
         ),
-    hold: (session: string, job: number, held: boolean) =>
-      this.write(() => holdJob(this.ctx, session, job, held)),
+    hold: (session: string, job: number, held: boolean, by?: 'orchestrator') =>
+      this.write(() => holdJob(this.ctx, session, job, held, by)),
+    holding: (session: string, job: number) => jobHold(this.ctx, session, job),
+    requireSkippable: (job: number, step: string) => requireSkippable(this.ctx, job, step),
     confirmed: (session: string, job: number) => confirmedSteps(this.ctx, session, job),
     confirm: (session: string, job: number, steps: readonly string[]) =>
       this.write(() => confirmSteps(this.ctx, session, job, steps)),

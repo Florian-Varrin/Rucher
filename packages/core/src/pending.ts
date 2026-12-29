@@ -46,6 +46,7 @@ import {
   heldStepText,
   heldStepTitle,
   heldVerifyTitle,
+  VERIFY_HELD,
   VERIFY_LABELS,
   JOB_MISSING,
   STEP_LABELS,
@@ -629,8 +630,16 @@ function blockedApplyItem(scope: Scope, agent: Agent, entry: ApplyEntry): Pendin
     ),
     freeText: choices.includes('send-back') ? applyFeedbackHint(agent.name) : null,
     detail: agent.reportPath ? { type: 'report', agent: agent.name } : null,
-    at: agent.statusSince,
+    at: stuckSince(carnet, agent, entry),
   };
+}
+
+// Its owner's time runs from the block, which may come long after the hand-in.
+function stuckSince(carnet: Carnet, agent: Agent, { id }: ApplyEntry): string {
+  const moved = [...carnet.applies.blocked(), ...carnet.applies.sentBack()].find(
+    (one) => one.id === id,
+  );
+  return moved && moved.at > agent.statusSince ? moved.at : agent.statusSince;
 }
 
 // Whether an agent that waits has an item: the server moves the others by itself.
@@ -879,7 +888,14 @@ function stepEntries(scope: Scope): Entry[] {
   if (!runsAgents(carnet, session)) return [];
   return sessionSchedules(carnet, session).flatMap((schedule) => {
     const { job, held, left, start, confirm, blocked } = schedule;
-    const item = (id: string, title: string, text: string, options: PendingOption[]): Entry => ({
+    const created = () => carnet.jobs.require(session, job).createdAt;
+    const item = (
+      id: string,
+      title: string,
+      text: string,
+      options: PendingOption[],
+      at = created(),
+    ): Entry => ({
       later: false,
       item: {
         id,
@@ -894,19 +910,31 @@ function stepEntries(scope: Scope): Entry[] {
         options,
         freeText: null,
         detail: null,
-        at: carnet.jobs.require(session, job).createdAt,
+        at,
       },
     });
+    const since = (step: string) =>
+      carnet.steps.list(job).find((row) => row.step.id === step)?.updatedAt;
+    const heldSince = (agent: Agent) =>
+      carnet.mainContext
+        .list(session, { kinds: [VERIFY_HELD] })
+        .findLast((line) => line.agentId === agent.id)?.createdAt ?? agent.statusSince;
     return [
       ...blocked.map(({ step, reason, holds }) => {
         const frozen = carnet.steps.frozen(job).find((one) => one.step.id === step)!;
         // Starting it again cannot work until the workspace changes.
         const stuck = stuckStepText(carnet, session, frozen);
         const why = stuck ?? reason;
-        return item(`step:${job}:${step}`, heldStepTitle(step), heldStepText(why, holds), [
-          ...(stuck ? [] : [option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true })]),
-          option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
-        ]);
+        return item(
+          `step:${job}:${step}`,
+          heldStepTitle(step),
+          heldStepText(why, holds),
+          [
+            ...(stuck ? [] : [option(STEP_OPTION.start, STEP_LABELS.start, { recommended: true })]),
+            option(STEP_OPTION.skip, STEP_LABELS.skip, { role: 'close' }),
+          ],
+          since(step),
+        );
       }),
       ...heldVerifies(carnet, session, job).map(({ step, agent, why, findings }) =>
         item(
@@ -917,6 +945,7 @@ function stepEntries(scope: Scope): Entry[] {
             option(VERIFY_OPTION.fixed, VERIFY_LABELS.fixed),
             option(VERIFY_OPTION.ignored, VERIFY_LABELS.ignored, { role: 'close' }),
           ],
+          heldSince(agent),
         ),
       ),
       ...(confirm
@@ -931,9 +960,13 @@ function stepEntries(scope: Scope): Entry[] {
         : []),
       ...(held && left > 0
         ? [
-            item(`job:${job}`, STOPPED_JOB_TITLE, stoppedJobText(left), [
-              option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true }),
-            ]),
+            item(
+              `job:${job}`,
+              STOPPED_JOB_TITLE,
+              stoppedJobText(left),
+              [option(RESUME_OPTION, STEP_LABELS.resume, { recommended: true })],
+              carnet.steps.holding(session, job)?.at,
+            ),
           ]
         : []),
     ];

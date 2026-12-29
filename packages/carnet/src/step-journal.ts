@@ -21,22 +21,41 @@ function payloads(ctx: Ctx, session: string, type: string, job: number): unknown
   return rows.map((row) => JSON.parse(row.payload) as unknown);
 }
 
-export function isJobHeld(ctx: Ctx, session: string, job: number): boolean {
-  const last = ctx.db
-    .prepare(
-      `SELECT type FROM events WHERE session = ? AND type IN ('job_held', 'job_resumed')
-         AND json_extract(payload, '$.job') = ? ORDER BY id DESC LIMIT 1`,
-    )
-    .get(session, job) as { type: string } | undefined;
-  return last?.type === 'job_held';
+// Set on a hold the job's own orchestrator made: any other is a person's.
+export interface JobHold {
+  at: string;
+  by?: 'orchestrator' | undefined;
 }
 
+export function jobHold(ctx: Ctx, session: string, job: number): JobHold | undefined {
+  const last = ctx.db
+    .prepare(
+      `SELECT type, at, json_extract(payload, '$.by') AS by FROM events
+         WHERE session = ? AND type IN ('job_held', 'job_resumed')
+         AND json_extract(payload, '$.job') = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(session, job) as { type: string; at: string; by: 'orchestrator' | null } | undefined;
+  return last?.type === 'job_held' ? { at: last.at, by: last.by ?? undefined } : undefined;
+}
+
+export const isJobHeld = (ctx: Ctx, session: string, job: number): boolean =>
+  jobHold(ctx, session, job) !== undefined;
+
 /** Stops, or lets go on, the steps of a job that nobody started. */
-export function holdJob(ctx: Ctx, session: string, job: number, held: boolean): void {
+export function holdJob(
+  ctx: Ctx,
+  session: string,
+  job: number,
+  held: boolean,
+  by?: 'orchestrator',
+): void {
   requireJob(ctx, session, job);
   transaction(ctx, () => {
-    if (isJobHeld(ctx, session, job) === held) return;
-    logEvent(ctx, session, { type: held ? 'job_held' : 'job_resumed', payload: { job } });
+    const now = jobHold(ctx, session, job);
+    // A person's stop takes over an orchestrator's, never the other way.
+    if (held ? now && (by || !now.by) : !now) return;
+    const type = held ? 'job_held' : 'job_resumed';
+    logEvent(ctx, session, { type, payload: { job, ...(by ? { by } : {}) } });
   });
 }
 
@@ -259,17 +278,21 @@ export function acceptStep(ctx: Ctx, session: string, job: number, step: string)
   if (!changes) throw new RucherError('INVALID_STATUS', `Step ${step} has nothing to accept`);
 }
 
+export function requireSkippable(ctx: Ctx, job: number, step: string): void {
+  const { status, agent, held } = stepAt(ctx, job, step);
+  if (status === 'skipped' || (['applied', 'done'].includes(status) && !held)) {
+    throw new RucherError('INVALID_STATUS', `Step ${step} is ${status}`);
+  }
+  if (agent) {
+    throw new RucherError('INVALID_STATUS', `Step ${step} is ${agent}'s: close it first`);
+  }
+}
+
 /** The steps waiting on this one go on without it. */
 export function skipStep(ctx: Ctx, session: string, job: number, step: string): void {
   requireJob(ctx, session, job);
   transaction(ctx, () => {
-    const { status, agent, held } = stepAt(ctx, job, step);
-    if (status === 'skipped' || (['applied', 'done'].includes(status) && !held)) {
-      throw new RucherError('INVALID_STATUS', `Step ${step} is ${status}`);
-    }
-    if (agent) {
-      throw new RucherError('INVALID_STATUS', `Step ${step} is ${agent}'s: close it first`);
-    }
+    requireSkippable(ctx, job, step);
     ctx.db
       .prepare(`UPDATE job_steps SET status = 'skipped', updated_at = ? WHERE job = ? AND id = ?`)
       .run(nowIso(ctx), job, step);

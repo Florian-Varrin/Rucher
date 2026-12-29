@@ -99,6 +99,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
     'review_decide',
     'plan_save',
     'agent_interrupt',
+    'unblock',
     'ref_add',
     'ref_list',
     'agent_brief',
@@ -148,6 +149,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
     ['agent_commit', 'name', { name: 'apart' }],
     ['agent_resume', 'names', { names: ['apart'] }],
     ['agent_interrupt', 'job', { job: other }],
+    ['unblock', 'job', { job: other, choice: 'resume' }],
     ['agent_update', 'blocked_on', { name: 'alpha', blocked_on: 'apart' }],
     ['log_event', 'agent', { type: 'note', agent: 'apart' }],
     ['spec_read', 'agent', { ref: 'r', agent: 'apart' }],
@@ -161,7 +163,7 @@ const FREE = new Set(
   `task kind from then base_commit cold fork model harness effort level mission why done budget
   deliver repo preset mode text content base status note pass_up reason step commit link next words
   session section full echo answers all override ref folder index type limit path title focus pick
-  summary commit part`.split(/\s+/),
+  summary commit part choice feedback unapply`.split(/\s+/),
 );
 // Acts on a report file: its own test below.
 const APART = new Set(['report_path']);

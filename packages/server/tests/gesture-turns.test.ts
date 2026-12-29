@@ -380,17 +380,19 @@ const session = async (s: Booted) =>
     .find((one) => one.id === s.id)!;
 
 // Three reports of one job, handed in while the session's woken turn stays open.
-async function threeReports() {
+// With a question each, reading a report leaves something to decide.
+async function threeReports(asked = false) {
   const s = await boot();
   const called: string[] = [];
   s.request().on('attention', (payload) => {
     if (payload.agent) called.push(payload.agent);
   });
   await s.request().request('state.subscribe', {});
-  for (const name of NAMES) await s.agent(name, 'research', 'Carts');
+  for (const name of NAMES) await s.agent(name, asked ? 'free' : 'research', 'Carts');
   s.main().holding = true;
-  for (const name of NAMES) await s.handIn(name);
-  await expect.poll(() => NAMES.map(s.status), soon).toEqual(['review', 'review', 'review']);
+  for (const name of NAMES) await s.handIn(name, asked ? { questions: [QUESTION] } : {});
+  const status = asked ? 'answer' : 'review';
+  await expect.poll(() => NAMES.map(s.status), soon).toEqual([status, status, status]);
   await expect.poll(() => s.unread(), soon).toContain('<rucher-wake');
   return { s, called };
 }
@@ -433,7 +435,7 @@ test('reports the session leads never wait on the user, before or after a restar
 }, 60_000);
 
 test('what the session leaves at the end of its turn reaches the user, with why', async () => {
-  const { s, called } = await threeReports();
+  const { s, called } = await threeReports(true);
   // The wake tells one end; the next turn ends the others.
   await expect
     .poll(async () => {
