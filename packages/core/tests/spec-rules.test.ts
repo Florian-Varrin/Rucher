@@ -6,6 +6,7 @@ import { expect, test } from 'vite-plus/test';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { type Carnet, checkSpecFolder, sessionContext } from '../src/index.ts';
 import { renderBrief } from '../src/mcp/brief.ts';
+import { specJob, specMission } from '../src/spec-job.ts';
 import { textParts } from '../src/spec-parts.ts';
 import { leadBriefText } from '../src/orchestrator.ts';
 import { makeCarnet, SESSION, tempDirectory, testHome } from './helpers.ts';
@@ -150,8 +151,7 @@ test('an index that becomes invalid leaves readers on the last valid one', async
   expect(panel!.entries.map((entry) => entry.id)).toEqual(['cart']);
   expect(panel!.problems[0]).toContain(line);
   expect(panel!.problems[1]).toContain('invalid spec index');
-  expect(panel!.request).not.toContain('last valid');
-  expect(panel!.request).toContain('invalid spec index');
+  expect(panel!.regen).toEqual({ folder: panel!.path });
   expect(() => carnet.specs.add(SESSION, { path: folder })).toThrow('invalid spec index');
 
   write(folder, { 'rucher-index.yaml': index('Basket') });
@@ -229,16 +229,15 @@ test('only the first part is noted, and a change before the next one is told', a
   expect(carnet.specs.stale(SESSION)).toMatchObject([{ ref: 'cart', change: 'modified' }]);
 });
 
-test('a request to update an index says what to do with files left out', () => {
+test('an index is redone for the files left out only while some are', () => {
   const { carnet } = setup();
   const folder = shopSpec();
-  carnet.specs.add(SESSION, { path: folder });
-  const request = () => carnet.specs.panel([SESSION])[0]!.request;
+  const job = () => specJob(carnet, { folder });
   write(folder, { 'logo.png': '' });
-  expect(request()).toContain('name the others in `ignore`');
+  expect(specMission(job())).toContain('name the others in `ignore`');
   unlinkSync(join(folder, 'logo.png'));
   unlinkSync(join(folder, 'cart.md'));
-  expect(request()).not.toContain('`ignore`');
+  expect(job()).toMatchObject({ ids: ['cart'], leftOut: false });
 });
 
 test('parts are cut after a line where one is near, and never inside a character', () => {

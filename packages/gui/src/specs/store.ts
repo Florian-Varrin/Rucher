@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { Client, SpecFolderView, SpecHolder } from '@rucher/protocol';
+import type { Client, SpecFolderView, SpecHolder, SpecLaunch } from '@rucher/protocol';
 
 export interface SpecEntryShown {
   folder: string;
@@ -16,6 +16,10 @@ export interface SpecsState {
   shown: SpecEntryShown | null;
   loading: boolean;
   error: string | null;
+  /** What has the index written of the folder just refused. */
+  create: SpecLaunch | null;
+  /** The agent just launched on an index. */
+  started: string | null;
 }
 
 export interface Specs {
@@ -33,6 +37,8 @@ export interface Specs {
   attachFolder(folder: string, holder: SpecHolder): Promise<boolean>;
   move(folder: SpecFolderView, from: SpecHolder, to: SpecHolder): Promise<boolean>;
   detach(folder: SpecFolderView, holder: SpecHolder): Promise<boolean>;
+  /** Starts the agent that writes the index; false when refused. */
+  index(session: string, spec: SpecLaunch): Promise<boolean>;
 }
 
 // The spec folders of a workspace. The feed does not carry them: they are read each time asked.
@@ -43,6 +49,8 @@ export function createSpecs(): Specs {
     shown: null,
     loading: false,
     error: null,
+    create: null,
+    started: null,
   });
   let client: Client | undefined;
   let asked = 0;
@@ -51,10 +59,13 @@ export function createSpecs(): Specs {
     const workspace = state.workspace;
     if (!client || !workspace) return false;
     state.error = null;
+    state.create = null;
+    state.started = null;
     try {
       await run(client, workspace);
     } catch (error) {
       state.error = (error as Error).message;
+      state.create = (error as { data?: { spec?: SpecLaunch } }).data?.spec ?? null;
       return false;
     }
     await specs.load(workspace);
@@ -90,6 +101,17 @@ export function createSpecs(): Specs {
           holder: holding(holder),
         }),
       ),
+    async index(session, spec) {
+      let name = '';
+      // The folder as the server gave it: a reactive copy does not cross the transport.
+      const launched = await change(async (rpc) => {
+        ({
+          agent: { name },
+        } = await rpc.request('agent.create', { session, spec: { ...spec } }));
+      });
+      if (launched) state.started = name;
+      return launched;
+    },
     attach(connected) {
       client = connected;
     },
@@ -101,6 +123,8 @@ export function createSpecs(): Specs {
       }
       state.shown = null;
       state.error = null;
+      state.create = null;
+      state.started = null;
       if (!client) return;
       state.loading = true;
       try {

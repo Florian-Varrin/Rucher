@@ -13,11 +13,7 @@ export {
 } from './carnet.ts';
 export { CARNET_SCHEMA_VERSION } from './carnet-file.ts';
 export { CarnetStore } from './store.ts';
-export {
-  type SpecIndexRequest,
-  specIndexRequestText,
-  type SpecIndexUpdate,
-} from './spec-request.ts';
+export { type SpecIndexRequest, specIndexRequestText } from './spec-request.ts';
 export {
   checkSpecFolder,
   type SpecCheck,
@@ -33,6 +29,7 @@ export {
   type SpecPieceOptions,
   type SpecSectionChange,
   type StaleSpecRead,
+  missingIndexLaunch,
 } from './specs.ts';
 export {
   ApplyEngine,
@@ -587,6 +584,7 @@ export {
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
 export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';
 export { type SpecNews, specNews } from './spec-news.ts';
+export { SPEC_KIND } from './spec-job.ts';
 export {
   askedCommit,
   commitBehind,

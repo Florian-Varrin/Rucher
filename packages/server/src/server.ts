@@ -117,6 +117,8 @@ import {
   type JobDoneRequest,
   runsHarness,
   SPEC_INDEX_FILE,
+  SPEC_KIND,
+  missingIndexLaunch,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -1241,6 +1243,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { level, session, agent };
   }
 
+  // A launch on a folder is named by the server: a refusal before that names its kind.
+  const startedName = ({ name, spec }: { name?: string | undefined; spec?: unknown }) =>
+    name ? [name] : spec ? [SPEC_KIND] : [];
+
   function attachSpec(
     workspace: string,
     input: { path: string; index?: string | undefined },
@@ -1250,11 +1256,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       throw new RucherError('INVALID_SPEC', `The folder is an absolute or ~ path: ${input.path}`);
     }
     const { carnet } = specScope(workspace);
-    const attached =
-      level === 'workspace'
-        ? carnet.specs.attachToWorkspace(input)
-        : carnet.specs.add(session!, { ...input, agent });
-    return { folder: attached.path, added: attached.added };
+    try {
+      const attached =
+        level === 'workspace'
+          ? carnet.specs.attachToWorkspace(input)
+          : carnet.specs.add(session!, { ...input, agent });
+      return { folder: attached.path, added: attached.added };
+    } catch (error) {
+      const attach = agent ?? level;
+      const spec = missingIndexLaunch({ ...input, attach }, carnet.env);
+      if (!spec || !(error instanceof RucherError)) throw error;
+      throw new RucherError(error.code, error.message, error.hint, { spec });
+    }
   }
 
   function detachSpec(
@@ -1759,7 +1772,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
     'agent.create': (params: ParsedMethodParams<'agent.create'>, connection) =>
-      refusalNoted(params.session, 'start', params.name ? [params.name] : [], async () => {
+      refusalNoted(params.session, 'start', startedName(params), async () => {
         const messageAt = new Date().toISOString();
         // Read first: nothing may yield between the checks below and the write.
         const models = await runners.readModels();
@@ -1804,6 +1817,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           done: params.done,
           budget: params.budget,
           attachments: params.attachments,
+          spec: params.spec,
           deliver: params.deliver,
           repo: params.repo,
           proposal: params.proposal,

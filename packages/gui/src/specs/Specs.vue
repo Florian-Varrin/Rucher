@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue';
-import type { SpecFolderView, SpecHolder } from '@rucher/protocol';
+import type { SpecFolderView, SpecHolder, SpecLaunch } from '@rucher/protocol';
 import { focusComposer } from '../chat/focus.ts';
 import Markdown from '../chat/Markdown.vue';
 import type { Platform } from '../platform/platform.ts';
@@ -11,11 +11,10 @@ import type { Specs } from './store.ts';
 const props = defineProps<{
   specs: Specs;
   workspace: string | null;
-  canAsk: boolean;
+  canLaunch: boolean;
   session?: string | null;
   platform?: Platform;
 }>();
-const emit = defineEmits<{ ask: [text: string] }>();
 const state = props.specs.state;
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
@@ -75,9 +74,8 @@ async function back(): Promise<void> {
   opener?.focus();
 }
 
-function ask(request: string): void {
-  dialog.value?.close();
-  emit('ask', request);
+async function writeIndex(spec: SpecLaunch): Promise<void> {
+  if (props.session) await changed(props.specs.index(props.session, spec));
 }
 
 const path = ref('');
@@ -193,6 +191,20 @@ defineExpose({ open, shown });
       </header>
       <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
         {{ state.error }}
+      </p>
+      <button
+        v-if="state.create"
+        type="button"
+        class="ask"
+        data-testid="specs-create"
+        :disabled="!canLaunch"
+        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+        @click="writeIndex(state.create!)"
+      >
+        Create the index
+      </button>
+      <p v-if="state.started" role="status" data-testid="specs-started">
+        {{ state.started }} launched: the index will wait for you.
       </p>
 
       <article v-if="state.shown" data-testid="specs-entry">
@@ -329,13 +341,13 @@ defineExpose({ open, shown });
           </details>
 
           <button
-            v-if="folder.request"
+            v-if="folder.regen"
             type="button"
             class="ask"
             data-testid="specs-regen"
-            :disabled="!canAsk"
-            :title="canAsk ? undefined : 'Pick a session that takes messages'"
-            @click="ask(folder.request!)"
+            :disabled="!canLaunch"
+            :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+            @click="writeIndex(folder.regen!)"
           >
             Regenerate these entries
           </button>

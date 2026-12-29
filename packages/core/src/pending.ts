@@ -118,6 +118,7 @@ import {
   nearHours,
 } from './token-limits.ts';
 import { lacksRepo, stuckStepText } from './no-repo.ts';
+import { isSpecAgent } from './spec-job.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -510,6 +511,17 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     );
   }
   const steps = plan && planOption(agent, plan, offered);
+  const spec =
+    agent.status === 'review' && isSpecAgent(agent) ? scope.carnet.specs.pending(agent) : undefined;
+  if (spec) {
+    offered.unshift(
+      option(SPEC_OPTION, PENDING_LABELS.accept, {
+        recommended: !spec.blocked,
+        ...(spec.blocked ? { unavailable: true } : {}),
+      }),
+    );
+    for (const entry of offered.slice(1)) entry.recommended = false;
+  }
   const text = excerpt(scope.carnet, agent, type);
   const left = scope.carnet.applies.leftLock(agent);
   const reason = left
@@ -526,7 +538,13 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   return {
     ...head,
     title: handedTitle(agent.name, type, type !== 'blocked' && options[0]?.type === 'resume'),
-    text: type !== 'plan' ? text : plan?.approved ? planApprovedText(plan.approved) : PLAN_QUESTION,
+    text: spec
+      ? spec.text
+      : type !== 'plan'
+        ? text
+        : plan?.approved
+          ? planApprovedText(plan.approved)
+          : PLAN_QUESTION,
     note:
       type === 'plan'
         ? [
@@ -538,7 +556,8 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
           ]
             .filter(Boolean)
             .join('\n\n') || null
-        : [noRepo, reason].filter(Boolean).join('\n\n') || null,
+        : [spec?.blocked, ...(spec?.notes ?? []), noRepo, reason].filter(Boolean).join('\n\n') ||
+          null,
     options: steps ? [steps, ...offered] : offered,
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
     detail: agent.reportPath
@@ -549,6 +568,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
 }
 
 export const APPLY_OPTION = 'apply:';
+export const SPEC_OPTION = 'spec:accept';
 // Followed by the version of the plan it approves.
 export const APPROVE_OPTION = 'approve:';
 export const SPLIT_OPTION = 'plan:split';

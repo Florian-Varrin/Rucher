@@ -44,13 +44,12 @@ const writeIndex = (folder: string, text = INDEX) =>
   writeFileSync(join(folder, SPEC_INDEX_FILE), text);
 
 test('a folder without an index is not attached: the request to write one is printed', () => {
-  const { carnet, folder, io, withCarnet, text } = setup();
+  const { folder, io, withCarnet, text } = setup();
   expect(specImport(io, withCarnet, 'specs')).toBe(1);
   const request = text();
-  expect(request).toContain('without a worktree');
-  expect(request).toContain(`Write ${folder}/${SPEC_INDEX_FILE}`);
-  expect(request).toContain(`rucher spec index '${folder}'`);
-  expect(carnet.specs.folders(SESSION)).toEqual([]);
+  expect(request).toContain('agent_create, or agent_start in a terminal session');
+  expect(request).toContain('with kind "spec-index"');
+  expect(request).toContain(`spec ${JSON.stringify({ folder, attach: 'session' })}`);
 });
 
 test('rucher spec attaches, shows a changed entry since a revision, and detaches', () => {
@@ -116,10 +115,12 @@ test('rucher spec regen asks for the entries named, else those that need it', ()
   expect(specRegen(io, withCarnet, [])).toBe(0);
   expect(text()).toContain('nothing to redo');
   specRegen(io, withCarnet, ['overview']);
-  expect(text()).toContain('rewrite their descriptions and sections: overview.');
+  expect(text()).toContain('"entries":["overview"]');
   writeFileSync(join(folder, 'extra.md'), '# Extra\n');
   specRegen(io, withCarnet, [], { folder: 'specs' });
-  expect(text()).toContain('extra.md: not in the index');
+  const whole = text();
+  expect(whole).toContain('to update the spec index');
+  expect(whole).not.toContain('"entries"');
   expect(() => specRegen(io, withCarnet, ['none'])).toThrow('No spec entry none: overview');
 });
 
@@ -144,7 +145,7 @@ test('rucher spec regen picks the entries whose file changed since they were des
   specDiff(carnet, io);
   text();
   specRegen(io, withCarnet, [], { folder: 'specs' });
-  expect(text()).toContain('rewrite their descriptions and sections: overview.');
+  expect(text()).toContain('"entries":["overview"]');
   writeIndex(folder, INDEX.replace('at a glance', 'in short'));
   specRegen(io, withCarnet, []);
   expect(text()).toContain('nothing to redo');

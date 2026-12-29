@@ -39,7 +39,7 @@ async function mounted(refused = new Set<string>()) {
   const host = document.body.appendChild(document.createElement('div'));
   const app = createApp({
     render: () =>
-      h(Specs, { ref: view, specs, workspace: 'shop', canAsk: true, session: 's1', platform }),
+      h(Specs, { ref: view, specs, workspace: 'shop', canLaunch: true, session: 's1', platform }),
   });
   app.mount(host);
   cleanups.push(() => {

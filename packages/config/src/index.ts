@@ -86,7 +86,16 @@ export {
 } from './layers.ts';
 export { SPEC_SKILL } from './generated/spec-skill.ts';
 export * from './machine.ts';
-export { loadSpecIndex, parseSpecIndex, SPEC_INDEX_FILE, specIndexLines } from './spec-index.ts';
+export {
+  loadSpecIndex,
+  type LooseSpecEntry,
+  type LooseSpecIndex,
+  parseSpecIndex,
+  readSpecIndexLoosely,
+  SPEC_INDEX_FILE,
+  specIndexComments,
+  specIndexLines,
+} from './spec-index.ts';
 export * from './spec-sections.ts';
 export {
   CONFIG_FILE,

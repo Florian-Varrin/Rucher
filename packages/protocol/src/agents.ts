@@ -1,3 +1,4 @@
+import { SpecLaunchSchema } from './spec-index.ts';
 import { LaunchSourcesSchema, PresetSnapshotSchema, RunSourcesSchema } from './preset.ts';
 import * as z from 'zod/v4';
 import {
@@ -295,6 +296,8 @@ export const AgentCreateParamsSchema = z.object({
   effort: EffortSchema.optional(),
   level: LevelSchema.optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
+  // Launches a spec-index agent: name, task and kind may be left out.
+  spec: SpecLaunchSchema.optional(),
   // The steps that follow `kind`, fixed now.
   then: z.array(ChainStepSchema).optional(),
   // A job's number, an open one's name, or the name of a new one.

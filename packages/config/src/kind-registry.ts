@@ -96,7 +96,7 @@ function isDeclaredAll(fields: KindFields | undefined): boolean {
 }
 
 // Built-in names a user's kind may have had first: it is the built-in one only by extending it.
-const ADDED_LATER: ReadonlySet<string> = new Set(['verify']);
+const ADDED_LATER: ReadonlySet<string> = new Set(['verify', 'spec-index']);
 
 /** The built-in whose cold agent runs this kind: the end of its extends chain, when it names one. */
 export function kindRoot(resolved: Resolved<KindFields>): string | undefined {

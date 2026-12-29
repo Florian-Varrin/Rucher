@@ -82,7 +82,7 @@ A path is absolute or starts with `~`. The index is a file at the root of the fo
 - When several folders hold an id, the folder has to be named, with its index when it is attached with two.
 - A file is read only when it really is in its folder: a link or `..` leading out is refused.
 
-Rucher never writes in a spec folder.
+The only file Rucher writes in a spec folder is its index, once you [accept one](#writing-an-index).
 
 ## The map
 
@@ -128,7 +128,7 @@ The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the
 
 The window also attaches a folder, by its path, the folder picker or a drop (the last two in the desktop app), to the selected session or to the workspace. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` open the window on the matching control.
 
-`Regenerate these entries` sends the selected session the request `rucher spec regen` prints. It is never automatic, and Rucher writes nothing in a spec folder.
+`Regenerate these entries`, and `Create the index`, offered when a folder without an index is refused, start a [`spec-index` agent](#writing-an-index) on the selected session at once, without a turn of its conversation; `Create the index` attaches the folder at the level chosen once you accept. A refusal shows in the window with its reason, and a folder whose agent is still open gets no second one. Nothing is regenerated on its own.
 
 ## What changed
 
@@ -157,6 +157,14 @@ Without ids, `regen` takes the index's problems and, for an attached folder, the
 
 **Where the spec is written.** The skill from `rucher spec skill` writes a spec and its index together, without Rucher installed: put its `rucher-spec` folder in a ZIP to upload it to Claude web or Desktop.
 
-**For a spec that has no index.** `rucher spec import` attaches nothing and prints a request to paste into your session: one agent, without a worktree, reads the folder and writes the index beside the files. Review it, then run `import` again. Rucher itself writes nothing there, and never regenerates an index on its own: `rucher spec regen` prints a request only when you ask.
+**For an index to create or redo.** The [app](#in-the-app) starts the agent itself. In a terminal, `rucher spec import`, on a folder without an index, attaches nothing and prints a request to paste into your session, which launches it; `rucher spec regen` prints one when you ask. It is a `spec-index` agent: cold, read-only, Sonnet at medium effort unless [the run config](config.md) says otherwise (`run.spec-index`). Rucher briefs it from the folder, and it hands in the whole index as one YAML block of its report.
 
-A session of the [Rucher server](server/sessions.md#server-sessions) refuses an agent's writes outside the workspace and the temporary folder, so the spec folder has to be in one of them.
+The hand-in is refused while the block is no valid index, names a missing file or heading, drops the `revision`, or changes what the request did not name. Then the index waits for you, with a note (in a terminal session, the main agent's to pass on) of the files it no longer lists and the comments it loses:
+
+- **Accept**: Rucher writes the file, attaches the folder where `import` asked (the session, or `--agent`), and closes the agent. In a terminal session the main agent asks you and calls `spec_accept`.
+- **Send back**: say what to change; the agent starts again from the index as it is now.
+- **Close**: nothing is written.
+
+An index changed, or created, since the agent started is never overwritten: nothing is written, and you send it back. What you wrote or removed by hand then stays as it is, the entries the agent was asked to redo included: a hand-in that loses or alters it is refused. While your file cannot be read as an index, fix it before sending back.
+
+Rucher writes no other file of the folder. An index that is a link stays one: the YAML file it points to, inside the folder, is written.

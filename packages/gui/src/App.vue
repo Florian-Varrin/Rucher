@@ -296,13 +296,6 @@ watch(
   },
 );
 
-// The request comes worded: it goes to the session's main.
-function askSession(text: string): void {
-  const session = selectedSession.value?.id;
-  if (!session) return;
-  void chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-}
-
 function openAgent(name: string): void {
   const session = state.selected?.session;
   if (session) modal.open({ type: 'thread', session, agent: name });
@@ -541,10 +534,9 @@ onUnmounted(() => {
       ref="specsView"
       :specs="specs"
       :workspace="workspace"
-      :can-ask="selectedSession?.can.message === true"
+      :can-launch="selectedSession?.can.message === true"
       :session="selectedSession?.id ?? null"
       :platform="desk.platform"
-      @ask="askSession"
     />
     <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal

@@ -43,6 +43,7 @@ import {
   stepsUnderWay,
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
+import { isSpecAgent } from './spec-job.ts';
 import { lapsedWords, permissionFor } from './permissions.ts';
 import type { HeldPush } from './push.ts';
 import { type AgentRuntime, applyEffects, runsAgents } from './agent-runtime.ts';
@@ -214,6 +215,13 @@ function leavesNothing(carnet: Carnet, session: string, item: PendingItem): bool
   return item.type === 'report' && !!item.agent && allSentBack(carnet, session, item.agent);
 }
 
+// Only the user accepts an index.
+function isSpecHandIn(carnet: Carnet, item: PendingItem): boolean {
+  if (item.type !== 'report') return false;
+  const agent = carnet.agents.byId(Number(item.id.split(':')[1]));
+  return !!agent && isSpecAgent(agent);
+}
+
 // Asked of this work and let through without a permission, which a woken session can do again.
 function allowedUnpermitted(carnet: Carnet, agentId: number): boolean {
   const asked = askedOf(carnet, agentId);
@@ -250,7 +258,7 @@ export function expectedOf(
   const job = item.job?.id ?? null;
   // A blocked or queued apply is the user's, or already under way.
   const applying = item.type === 'apply' && waitingApply(carnet, Number(item.id.split(':')[1]));
-  if (!act || job === null || item.thread || applying) {
+  if (!act || job === null || item.thread || applying || isSpecHandIn(carnet, item)) {
     return { who: 'human', why: GESTURE_REASONS.humanOnly };
   }
   const owner = jobOwner(carnet, session, job);

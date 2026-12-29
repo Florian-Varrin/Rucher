@@ -66,6 +66,7 @@ import {
   APPLY_OPTION,
   APPROVE_OPTION,
   FAILED_OPTION,
+  SPEC_OPTION,
   SPLIT_OPTION,
   HELD_OPTION,
   RESUME_OPTION,
@@ -566,6 +567,14 @@ function agentReply(call: Call): Done {
   const { name } = agent;
   if (chosen?.id.startsWith(APPROVE_OPTION)) return approveReply(call, agent, chosen.id);
   if (chosen?.id === SPLIT_OPTION) return splitReply(call, agent);
+  if (chosen?.id === SPEC_OPTION) {
+    carnet.specs.accept(session, name);
+    return {
+      line: { to: toServer, agent, text: replyText(chosen.label, name) },
+      effects: [{ type: 'close', agent: agent.id }],
+      contexts: [closedContext(carnet.agents.require(session, name))],
+    };
+  }
   if (chosen?.id === STEP_OPTION.accept) {
     const found = acceptableStep(carnet, session, agent)!;
     carnet.steps.accept(session, found.job, found.step);

@@ -7,7 +7,7 @@ import {
   SPEC_SKILL,
   type SpecCheck,
   type SpecFolderChanges,
-  type SpecIndexUpdate,
+  type SpecIndexRequest,
   specIndexRequestText,
 } from '@rucher/core';
 import { RucherError } from '@rucher/protocol';
@@ -35,10 +35,14 @@ function check(io: Io, folder: string, index: string | undefined): SpecCheck {
 function printRequest(
   io: Io,
   { folder, indexFile }: { folder: string; indexFile: string },
-  update?: SpecIndexUpdate,
+  asked: Pick<SpecIndexRequest, 'update' | 'entries' | 'attach'> = {},
 ): void {
-  io.stderr('An agent can do it, once: paste this into your session, then review the index.\n');
-  io.stdout(specIndexRequestText({ folder, indexFile, defaultIndexFile: SPEC_INDEX_FILE, update }));
+  io.stderr(
+    'An agent can do it: paste this into your session, then accept the index it hands in.\n',
+  );
+  io.stdout(
+    specIndexRequestText({ folder, indexFile, defaultIndexFile: SPEC_INDEX_FILE, ...asked }),
+  );
 }
 
 /** Errors and warnings of a checked folder; false when it has errors. */
@@ -69,7 +73,7 @@ export function specImport(
   const checked = check(io, folder, options.index);
   if (!checked.index) {
     io.stderr(`${checked.folder} has no index ${checked.indexFile}: nothing is attached.\n`);
-    printRequest(io, checked);
+    printRequest(io, checked, { attach: options.agent ?? 'session' });
     return 1;
   }
   withCarnet((carnet) => {
@@ -230,14 +234,8 @@ export function specRegen(
     checked = check(io, target.path, target.indexFile);
   } catch (error) {
     if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
-    printRequest(
-      io,
-      {
-        folder: resolve(io.cwd, target.path),
-        indexFile: target.indexFile ?? SPEC_INDEX_FILE,
-      },
-      { ids, problems: [error.message] },
-    );
+    const folder = resolve(io.cwd, target.path);
+    printRequest(io, { folder, indexFile: target.indexFile ?? SPEC_INDEX_FILE }, { update: true });
     return 0;
   }
   if (!checked.index) {
@@ -252,14 +250,17 @@ export function specRegen(
       `No spec entry ${unknown.join(', ')}: ${known.join(', ') || 'the index has none'}`,
     );
   }
-  const problems = ids.length ? [] : checked.problems.map((problem) => problem.message);
+  const problems = ids.length
+    ? []
+    : checked.problems.filter((one) => one.severity === 'error' || one.unlisted !== undefined);
   const chosen = ids.length ? ids : outdatedIds(withCarnet, checked, options);
   if (!chosen.length && !problems.length) {
     io.stdout('nothing to redo: name the entries to regenerate them anyway\n');
     return 0;
   }
-  const leftOut = !ids.length && checked.problems.some((problem) => problem.unlisted !== undefined);
-  printRequest(io, checked, { ids: chosen, problems, leftOut });
+  // With problems to fix, the launch reads them and the outdated entries from the folder.
+  const entries = ids.length || !problems.length ? chosen : undefined;
+  printRequest(io, checked, { update: true, entries });
   return 0;
 }
 

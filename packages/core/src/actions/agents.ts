@@ -34,6 +34,7 @@ import { loopAgain, sendBackRound } from '../loop.ts';
 import { verifyRoutes } from '../verify-rounds.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 import { noteTurnRecovered } from '../turn-failure.ts';
+import { checkSpecHandIn, isSpecAgent, rebaseSpecJob, specJobOf } from '../spec-job.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -143,6 +144,9 @@ export function finishWith(
   const agent = requireOpenAgent(carnet, session, name);
   if (input.blocked)
     return finishBlocked(carnet, session, agent, { ...input, blocked: input.blocked });
+  if (isSpecAgent(agent)) {
+    checkSpecHandIn(specJobOf(carnet, agent), readReport(input.reportPath));
+  }
   const produced = checkProduced(agent, input.produced, {
     questions: (input.questions?.length ?? 0) > 0,
     findings: (input.findings?.length ?? 0) > 0,
@@ -349,7 +353,8 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   });
   clearTableOf(carnet, session, name);
   noteTurnRecovered(carnet, agent.id);
-  const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
+  const words = isSpecAgent(agent) ? rebaseSpecJob(carnet, agent, text) : text;
+  const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${words}` : words;
   return {
     agent: updated,
     effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],

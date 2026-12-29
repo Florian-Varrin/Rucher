@@ -7,6 +7,7 @@ export * from './agents/gestures.ts';
 export * from './agents/next-options.ts';
 export * from './agents/next-steps.ts';
 export * from './agents/run-step.ts';
+export * from './agents/spec.ts';
 export * from './agents/resources.ts';
 export * from './agents/texts.ts';
 export * from './status/line.ts';

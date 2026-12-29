@@ -23,12 +23,12 @@ async function loaded() {
   return specs;
 }
 
-async function render(specs: Awaited<ReturnType<typeof loaded>>, canAsk: boolean) {
+async function render(specs: Awaited<ReturnType<typeof loaded>>, canLaunch: boolean) {
   const { createSSRApp, h } = await import('vue');
   const { renderToString } = await import('vue/server-renderer');
   const { default: Specs } = await import('../src/specs/Specs.vue');
   return renderToString(
-    createSSRApp({ render: () => h(Specs, { specs, workspace: 'shop', canAsk }) }),
+    createSSRApp({ render: () => h(Specs, { specs, workspace: 'shop', canLaunch }) }),
   );
 }
 
@@ -148,4 +148,39 @@ test('the palette opens the window where the gesture is', () => {
       .run(opened, args);
     expect(asked).toEqual([at]);
   }
+});
+
+test('a folder refused for want of an index has its agent launched, or says why not', async () => {
+  const specs = await loaded();
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const spec = { folder: '/shop/specs', attach: 'workspace' };
+  const launched: unknown[] = [];
+  let refusal: Error | undefined;
+  specs.attach({
+    ...rpc,
+    request: ((method: string, params: never) => {
+      if (method === 'spec.attach') {
+        return Promise.reject(Object.assign(new Error('No index'), { data: { spec } }));
+      }
+      if (method !== 'agent.create') return rpc.request(method as 'spec.list', params);
+      launched.push(params);
+      return refusal
+        ? Promise.reject(refusal)
+        : Promise.resolve({ agent: { name: 'specs-index' } });
+    }) as typeof rpc.request,
+  });
+  expect(await specs.attachFolder('/shop/specs', { level: 'workspace' })).toBe(false);
+  expect(specs.state.create).toEqual(spec);
+  expect(await render(specs, true)).toContain('Create the index');
+
+  expect(await specs.index('shop-cache', specs.state.create!)).toBe(true);
+  expect(launched).toEqual([{ session: 'shop-cache', spec }]);
+  expect(await render(specs, true)).toContain('specs-index launched');
+
+  refusal = new Error('specs-index is already at work');
+  expect(await specs.index('shop-cache', spec)).toBe(false);
+  expect(await render(specs, true)).toContain('already at work');
 });

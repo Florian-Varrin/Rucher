@@ -15,7 +15,15 @@ export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
 export const SPEC_SKILL_SOURCE = `${repositoryRoot}docs/spec-skill/SKILL.md`;
 export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
-export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'verify', 'free'] as const;
+export const KIND_NAMES = [
+  'research',
+  'plan',
+  'implement',
+  'review',
+  'verify',
+  'free',
+  'spec-index',
+] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {

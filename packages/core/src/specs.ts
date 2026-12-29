@@ -36,7 +36,7 @@ import {
   specDocument,
   specIndexLines,
 } from '@rucher/config';
-import { RucherError, type SpecEntry, type SpecIndex } from '@rucher/protocol';
+import { RucherError, type SpecEntry, type SpecIndex, type SpecLaunch } from '@rucher/protocol';
 import {
   expandHome,
   readdirEntries,
@@ -51,7 +51,6 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { underRunDirectory } from './documents.ts';
 import { specIgnore } from './spec-ignore.ts';
 import { textParts } from './spec-parts.ts';
-import { specIndexRequestText } from './spec-request.ts';
 import { writeWorkspaceSpecs } from './workspace/workspace.ts';
 
 export type SpecLevel = 'workspace' | 'session' | 'agent';
@@ -168,7 +167,7 @@ function fileInside(folder: string, path: string): string {
   return real;
 }
 
-function readInside(folder: string, path: string): string {
+export function readInside(folder: string, path: string): string {
   return readFile(fileInside(folder, path));
 }
 
@@ -389,6 +388,20 @@ export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): Atta
   });
   return { ...folder, added };
 }
+
+/** What has the index written, for a folder that has none. */
+export function missingIndexLaunch(
+  input: SpecFolderInput & { attach: string },
+  env: NodeJS.ProcessEnv,
+): SpecLaunch | undefined {
+  const folder = resolve(expandHome(input.path, env));
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  if (!stat(folder)?.isDirectory() || stat(join(folder, indexFile))) return undefined;
+  return { folder, ...otherIndex(indexFile), attach: input.attach };
+}
+
+const otherIndex = (indexFile: string) =>
+  indexFile === SPEC_INDEX_FILE ? {} : { index: indexFile };
 
 export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
   const id = agentId(owner);
@@ -880,6 +893,17 @@ function outdated(history: readonly SpecSnapshot[], entry: SpecEntryState): bool
   return entry.hash !== null && described !== null && described !== entry.hash;
 }
 
+/** The same for one folder, whoever holds it. */
+export function outdatedSpecIds(
+  owner: SpecOwner,
+  folder: { path: string; indexFile: string },
+): string[] {
+  const loaded = tryLoad(owner, { level: 'session', ...folder });
+  if ('problem' in loaded) return [];
+  const history = listSpecSnapshots(owner.ctx, loaded.key, loaded.indexFile);
+  return loaded.entries.filter((entry) => outdated(history, entry)).map((entry) => entry.id);
+}
+
 /** Per readable folder, the entries whose file changed since their description was written. */
 export function staleSpecDescriptions(
   owner: SpecOwner,
@@ -1278,8 +1302,17 @@ export function checkSpecFolder(input: SpecFolderInput, env: NodeJS.ProcessEnv):
     throw new RucherError('INVALID_SPEC', `No spec folder ${folder}`);
   }
   if (!stat(join(folder, indexFile))) return { folder, indexFile, problems: [] };
-  const text = readInside(folder, indexFile);
-  const index = parseSpecIndex(text, join(folder, indexFile));
+  return checkSpecText(folder, indexFile, readInside(folder, indexFile));
+}
+
+/** The same check for an index the folder does not hold yet. */
+export function checkSpecText(
+  folder: string,
+  indexFile: string,
+  text: string,
+  origin = join(folder, indexFile),
+): SpecCheck & { index: SpecIndex } {
+  const index = parseSpecIndex(text, origin);
   const lines = specIndexLines(text);
   const problems: SpecProblem[] = [];
   index.entries.forEach((entry, at) => {
@@ -1349,7 +1382,7 @@ export interface SpecPanelFolder extends SpecFolder {
   unlisted: string[];
   problems: string[];
   /** Asks an agent to redo the index; absent when nothing is to be redone. */
-  request?: string | undefined;
+  regen?: SpecLaunch | undefined;
 }
 
 // The workspace's folders, then those of its sessions and their agents, each once.
@@ -1412,7 +1445,7 @@ function panelChanges(
   return [...changes.values()];
 }
 
-const holderKey = ({ path, indexFile }: { path: string; indexFile: string }) =>
+export const holderKey = ({ path, indexFile }: { path: string; indexFile: string }) =>
   `${stat(path) ? realPathStrict(path) : path}\n${indexFile}`;
 
 function holdersOf(owner: SpecOwner, sessions: readonly string[]): Map<string, SpecHolder[]> {
@@ -1467,7 +1500,6 @@ function panelFolder(
       .filter((problem) => problem.unlisted === undefined)
       .map((problem) => problem.message),
   ];
-  const asked = [...wrong, ...unlisted.map((file) => `${file}: not in the index`)];
   return {
     ...base,
     revision: loaded.revision,
@@ -1480,13 +1512,13 @@ function panelFolder(
     outdated: outdatedIds,
     unlisted,
     problems,
-    ...((ids.length > 0 || asked.length > 0) && {
-      request: specIndexRequestText({
+    ...((ids.length > 0 || wrong.length > 0 || unlisted.length > 0) && {
+      regen: {
         folder: path,
-        indexFile,
-        defaultIndexFile: SPEC_INDEX_FILE,
-        update: { ids, problems: asked, leftOut: unlisted.length > 0 },
-      }),
+        ...otherIndex(indexFile),
+        // With problems, the launch reads them and the outdated entries from the folder.
+        ...(!wrong.length && !unlisted.length && { entries: ids }),
+      },
     }),
   };
 }

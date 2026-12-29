@@ -188,6 +188,7 @@ import {
   type SpecSince,
   type SpecOwner,
   type SpecPieceOptions,
+  outdatedSpecIds,
   staleSpecDescriptions,
   staleSpecReads,
   forgetSpecMapGiven,
@@ -195,6 +196,7 @@ import {
   specMapNews,
   specReadNews,
 } from './specs.ts';
+import { acceptSpecIndex, specPending, type SpecAccepted, type SpecPending } from './spec-job.ts';
 import { specMap } from './spec-map.ts';
 import type { SpecRefs } from './brief.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -213,6 +215,7 @@ import {
   logCompaction,
   logContextWarning,
   refusedPlan,
+  requestedSpecIndex,
   sentPlanVersion,
   logEvent,
   type LogEventInput,
@@ -1618,6 +1621,7 @@ export class Carnet {
       lastAgentEvent(this.ctx, agentId, types),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+    specRequested: (agentId: number) => requestedSpecIndex(this.ctx, agentId),
     held: (session: string) => heldGestures(this.ctx, session),
     lastJobEnd: (session: string, job: number) => lastJobEnd(this.ctx, session, job),
     jobEnds: () => recordedJobEnds(this.ctx),
@@ -1675,6 +1679,9 @@ export class Carnet {
   // Reading a spec notes the hashes seen. Each call writes in its own transaction, once the files
   // are read, so that no other writer waits on the disk.
   readonly specs = {
+    accept: (session: string, name: string): SpecAccepted =>
+      this.write(() => acceptSpecIndex(this, session, name)),
+    pending: (agent: Agent): SpecPending => specPending(this, agent),
     // With an agent, the folder is that open agent's own.
     add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
       attachSpecFolder(this.specOwner(session, input.agent), input),
@@ -1705,6 +1712,8 @@ export class Carnet {
     forgetMapGiven: (session: string) => forgetSpecMapGiven(this.specOwner(session)),
     staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecDescriptions(this.specOwner(session, options.agent)),
+    outdated: (folder: Parameters<typeof outdatedSpecIds>[1]) =>
+      outdatedSpecIds(this.specOwner(''), folder),
     // Read once for all the refs of one launch, brief or plan check.
     open: (session: string, options: { agent?: string | undefined } = {}) =>
       openSpecs(this.specOwner(session, options.agent)),

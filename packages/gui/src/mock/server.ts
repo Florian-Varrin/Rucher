@@ -386,7 +386,7 @@ const SPEC_FOLDERS: SpecFolderView[] = [
     outdated: ['checkout'],
     unlisted: ['draft.md'],
     problems: [],
-    request: 'Launch a cold implement agent to update the spec index.',
+    regen: { folder: '/home/dev/src/shop-api/specs', entries: ['checkout'] },
   },
 ];
 

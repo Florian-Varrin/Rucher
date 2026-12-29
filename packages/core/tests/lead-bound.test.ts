@@ -126,6 +126,7 @@ function outside(other: number): [tool: string, param: string, args: object][] {
     ],
     ['agent_create', 'isolated', { name: 'n', isolated: '/elsewhere' }],
     ['agent_create', 'sandbox', { name: 'n', sandbox: '/elsewhere' }],
+    ['agent_create', 'spec', { name: 'n', spec: { folder: '/elsewhere' } }],
     ['launch_propose', 'name', { ...launch, name: 'apart' }],
     ['launch_propose', 'job', { ...launch, name: 'n', job: other }],
     ['launch_propose', 'target', { ...launch, name: 'n', target: 'apart' }],

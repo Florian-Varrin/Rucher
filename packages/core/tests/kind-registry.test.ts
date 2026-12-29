@@ -40,6 +40,7 @@ test('the built-in kinds load without problems and snapshot whole', () => {
     'review',
     'verify',
     'free',
+    'spec-index',
   ]);
   const review = requireKind(kinds, 'review');
   expect(review).toMatchObject({
@@ -188,7 +189,7 @@ test('an unknown kind names the known ones; an invalid one gives its problem', (
     }
   };
   expect(message('audit')).toBe(
-    'No kind named audit: research, plan, implement, review, verify, free',
+    'No kind named audit: research, plan, implement, review, verify, free, spec-index',
   );
   expect(message('broken')).toMatch(/^kind broken \(.*broken\.md\): /);
 });

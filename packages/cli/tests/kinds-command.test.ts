@@ -44,6 +44,7 @@ test('kinds list shows every layer with its tag, and the invalid ones', () => {
     'review',
     'verify',
     'free',
+    'spec-index',
     'broken',
   ]);
 });

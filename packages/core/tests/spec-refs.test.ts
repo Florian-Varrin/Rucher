@@ -204,8 +204,7 @@ test('the panel lists what changed since it was read, what is outdated and unlis
     outdated: ['cart'],
     unlisted: ['notes.md'],
   });
-  expect(panel!.request).toContain('rewrite their descriptions and sections: cart.');
-  expect(panel!.request).toContain('notes.md: not in the index');
+  expect(panel!.regen).toEqual({ folder: panel!.path });
 
   const asked = { folder, index: 'rucher-index.yaml', entry: 'cart' };
   expect(carnet.specs.show([SESSION], asked).text).toContain('New rules.');
@@ -234,7 +233,7 @@ test('a subfolder that cannot be read is named, and the rest is still shown', ()
     expect(panel!.entries.map((one) => one.id)).toEqual(['cart', 'pay']);
     expect(panel!.unlisted).toEqual(['notes.md']);
     expect(panel!.problems).toEqual([expect.stringMatching(/^locked: cannot be read: EACCES/)]);
-    expect(panel!.request).not.toContain('locked');
+    expect(panel!.regen).toEqual({ folder: panel!.path });
   } finally {
     chmodSync(locked, 0o700);
   }

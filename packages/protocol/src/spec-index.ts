@@ -88,6 +88,16 @@ export const SpecHolderSchema = z.object({
 });
 export type SpecHolder = z.infer<typeof SpecHolderSchema>;
 
+/** What a spec-index agent is launched on. */
+export const SpecLaunchSchema = z.strictObject({
+  folder: z.string().min(1),
+  index: z.string().min(1).optional(),
+  // Where the folder is attached once accepted: session, workspace or an agent's name.
+  attach: z.string().min(1).optional(),
+  entries: z.array(z.string().min(1)).optional(),
+});
+export type SpecLaunch = z.infer<typeof SpecLaunchSchema>;
+
 export const SpecFolderViewSchema = z.object({
   level: z.enum(['workspace', 'session', 'agent']),
   // Every attachment of the folder; `sessionName` is what to show for `session`.
@@ -110,8 +120,8 @@ export const SpecFolderViewSchema = z.object({
   outdated: z.array(z.string()),
   unlisted: z.array(z.string()),
   problems: z.array(z.string()),
-  // The message that asks a session's agent to redo the index.
-  request: z.string().optional(),
+  // Set when its index has something to redo.
+  regen: SpecLaunchSchema.optional(),
 });
 export type SpecFolderView = z.infer<typeof SpecFolderViewSchema>;
 

@@ -110,6 +110,14 @@ test('an invalid index is refused with its lines, and nothing is attached', asyn
   expect(written()).toBe(source);
 });
 
+test('a folder without an index is refused with the request to write one', async () => {
+  const { client, root, onSession, at } = await served();
+  const attach = client.request('spec.attach', { ...at, folder: root, holder: onSession });
+  await expect(attach).rejects.toMatchObject({
+    data: { spec: { folder: root, attach: 'session' } },
+  });
+});
+
 test('a move whose source cannot be detached leaves the folder where it was', async () => {
   const { client, holders, definition, onSession, at } = await served();
   await client.request('spec.attach', { ...at, holder: onWorkspace });

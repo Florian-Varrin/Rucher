@@ -13,6 +13,7 @@ import {
   type Mode,
   RucherError,
   PermissionActSchema,
+  type SpecLaunch,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
@@ -41,6 +42,7 @@ import {
   promoteResultText,
   renderReportSummary,
   resumedText,
+  specAcceptedText,
   sandboxRemovedSuffix,
   stillAppliedSuffix,
   permissionGiven,
@@ -255,6 +257,8 @@ const launchFields = {
   harness: z.enum(HARNESSES).optional().describe('Cold agents only'),
   effort: z.enum(EFFORTS).optional(),
   level: LevelSchema.optional().describe('1 light to 4 heaviest'),
+  // Checked at launch: a full schema would not fit the tools' budget.
+  spec: z.unknown().optional(),
   mission: z.string().optional().describe('The goal. Required when cold; sources in attachments'),
   ...briefFields,
   budget,
@@ -288,6 +292,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     budget: budgetInput(args.budget),
     attachments: args.attachments,
     deliver: deliverInput(args.deliver),
+    spec: args.spec as SpecLaunch | undefined,
   };
 }
 
@@ -325,7 +330,7 @@ const agentStart = defineTool({
 
 const repo = z.string().min(1).optional().describe('Which repo, when several');
 
-const preset = z.string().min(1).optional().describe('A preset, instead of kind');
+const preset = z.string().min(1).optional().describe('Preset, instead of kind');
 
 const agentCreate = defineTool({
   name: 'agent_create',
@@ -340,7 +345,7 @@ const agentCreate = defineTool({
     isolated: z.literal(false).optional().describe('Isolated kinds: false, no worktree'),
     repo,
     preset,
-    sandbox: z.literal(true).optional().describe('Read-only kinds: own folder to write in'),
+    sandbox: z.literal(true).optional().describe('Read-only: own writable folder'),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const result = carnet.agents.create(sessionId, {
@@ -716,6 +721,20 @@ const discussionPropose = defineTool({
       text: `${discussionLabel(discussion)} proposal recorded: end your turn, the supervisor confirms it`,
     };
   },
+});
+
+const specAccept = defineTool({
+  name: 'spec_accept',
+  act: said('accepted a spec index', 'accepting a spec index'),
+  access: 'write',
+  caller: 'main',
+  modes: INTERACTIVE_ONLY,
+  description:
+    'Main only, once the human accepts it: writes the index a spec-index agent handed in, attaches its folder and closes it.',
+  schema: z.object({ name: agentName }),
+  run: (carnet, sessionId, args) => ({
+    text: specAcceptedText(carnet.specs.accept(sessionId, args.name)),
+  }),
 });
 
 const agentDrop = defineTool({
@@ -1658,6 +1677,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentDone,
   discussionPropose,
   agentDrop,
+  specAccept,
   agentStep,
   agentApply,
   agentCommit,

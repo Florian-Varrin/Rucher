@@ -170,6 +170,10 @@ export const LEAD_RULES: Record<string, ToolRules> = {
       fork: free,
       isolated: noPath,
       sandbox: noPath,
+      // It names a folder outside the job, and where to attach it.
+      spec: (value, bound) => {
+        if (value !== undefined) bound.outside('a spec folder');
+      },
     },
     call: inJob,
   },

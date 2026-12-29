@@ -7,7 +7,7 @@ import {
   SpecIndexFileSchema,
 } from '@rucher/protocol';
 import { readFileSync } from 'node:fs';
-import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from 'yaml';
+import { isMap, isNode, isScalar, isSeq, Lexer, LineCounter, parseDocument, visit } from 'yaml';
 
 export const SPEC_INDEX_FILE = 'rucher-index.yaml';
 
@@ -208,6 +208,8 @@ function schemaProblems(
   });
 }
 
+const pathId = (path: string) => path.replace(/(?<=[^/])\.[^./]*$/, '');
+
 /** Ids from paths, then what only the whole index can tell: repeats, unknown ids and cycles. */
 function resolveEntries(file: SpecIndexFile): {
   entries: SpecEntry[];
@@ -227,7 +229,7 @@ function resolveEntries(file: SpecIndexFile): {
     }
   };
   const entries = file.entries.map((entry, index): SpecEntry => {
-    const id = entry.id ?? entry.path.replace(/(?<=[^/])\.[^./]*$/, '');
+    const id = entry.id ?? pathId(entry.path);
     claim(paths, entry.path, index, 'path');
     if (id.includes('#')) {
       problems.push({
@@ -321,6 +323,66 @@ export function parseSpecIndex(text: string, origin: string): SpecIndex {
   ];
   if (all.length) throw refuse(all);
   return { ...parsed.data, entries };
+}
+
+export interface LooseSpecEntry {
+  path: string;
+  /** As the text has it. */
+  written: Record<string, unknown>;
+  /** With the id and empty lists a valid index fills in. */
+  filled: Record<string, unknown>;
+}
+
+export interface LooseSpecIndex {
+  /** False when something of the text could not be read as an index. */
+  whole: boolean;
+  revision?: string | undefined;
+  ignore: string[];
+  entries: LooseSpecEntry[];
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** What can be read of an index, valid or not. */
+export function readSpecIndexLoosely(text: string): LooseSpecIndex {
+  const document = parseDocument(text);
+  const unread = { whole: false, ignore: [], entries: [] };
+  let data: unknown;
+  try {
+    data = document.toJS();
+  } catch {
+    return unread;
+  }
+  // An empty file holds nothing to lose.
+  if (data === null) return { ...unread, whole: !document.errors.length };
+  if (!record(data)) return unread;
+  const listed = Array.isArray(data.entries) ? data.entries : [];
+  const entries = listed.flatMap((written): LooseSpecEntry[] => {
+    if (!record(written) || typeof written.path !== 'string') return [];
+    const { path } = written;
+    const filled = { id: pathId(path), depends: [], sections: [], ...written };
+    return [{ path, written, filled }];
+  });
+  const whole =
+    !document.errors.length &&
+    (data.entries === undefined || Array.isArray(data.entries)) &&
+    entries.length === listed.length;
+  const revision = isMap(document.contents) ? document.contents.get('revision', true) : undefined;
+  const ignored = Array.isArray(data.ignore) ? data.ignore : [];
+  return {
+    whole,
+    revision: isScalar(revision) && revision.value !== null ? revision.source : undefined,
+    ignore: ignored.flatMap((path) => (typeof path === 'string' ? [path.replace(/\/$/, '')] : [])),
+    entries,
+  };
+}
+
+/** The comments of a YAML text, in the order written. */
+export function specIndexComments(text: string): string[] {
+  return [...new Lexer().lex(text)]
+    .filter((token) => token.startsWith('#'))
+    .map((token) => token.trimEnd());
 }
 
 /** The line of each entry of a valid index, and of each of its sections. */
