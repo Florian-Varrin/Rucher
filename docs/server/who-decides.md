@@ -22,9 +22,11 @@ A question, a finding, a report or a failed turn, and also:
 - an agent its environment stopped (not with `gestures.triage: human`);
 - a job its own orchestrator stopped. One a person stopped, the session's stop on their word included, stays theirs. A stop the orchestrator makes in a turn a user's message opened or joined counts as the person's.
 
-The owner is woken for each, and it becomes the user's by the same rules as the others. It has the app's choices: `unblock {name, choice}` for a blocked apply (`send-back`, `retry`, `apply-anyway`, `cancel`), `unblock {job, step, choice}` for a blocked step (`start`, `skip`), `unblock {job, choice: 'resume'}` for a stopped job, and `agent_apply {agents, unapply: true}` takes applied work back. `send-back` and `cancel` are send backs, `retry` is an apply, `skip` is a plan edit (`gestures.plan`), `start` and `resume` are no gesture. `apply-anyway` and `unapply` need a [permission](#permissions) to apply or the user's `words` (or the session in a turn the user started): `gestures.apply: auto` does not let them through. Outside a turn the user started, `unblock` by name and `unapply` are refused on a closed agent: the user keeps those choices in the app.
+The owner is woken for each, a step blocked by closing its agent included, and it becomes the user's by the same rules as the others. It has the app's choices: `unblock {name, choice}` for a blocked apply (`send-back`, `retry`, `apply-anyway`, `cancel`), `unblock {job, step, choice}` for a blocked step (`start`, `skip`), `unblock {job, choice: 'resume'}` for a stopped job, and `agent_apply {agents, unapply: true}` takes applied work back. `send-back` and `cancel` are send backs, `retry` is an apply, `skip` is a plan edit (`gestures.plan`), `start` and `resume` are no gesture. `apply-anyway` and `unapply` need a [permission](#permissions) to apply or the user's `words` (or the session in a turn the user started): `gestures.apply: auto` does not let them through. Outside a turn the user started, `unblock` by name and `unapply` are refused on a closed agent: the user keeps those choices in the app.
 
 A report its owner was given and left open at the end of its turn, with nothing left to decide (the rule of "close what leaves nothing open" above, whoever the owner is), is accepted: the server closes the agent.
+
+A report whose close is held for the user has no item of its own: the held close is the one item, and carries the report.
 
 ## Permissions
 

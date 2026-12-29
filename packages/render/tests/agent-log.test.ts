@@ -88,3 +88,11 @@ test('a notification names what the supervisor is called to', () => {
   });
   expect(attentionNotice('permission', 'ttl · Bash').title).toBe('Permission requested');
 });
+
+test('an agent that goes down stops reading as at work', () => {
+  const working = agent('solo', { kind: 'research', state: 'working' });
+  const down = { ...working, state: 'down' as const, stopped: { cause: 'gone', since: 'now' } };
+  const [line] = agentLogLines([working], [down]);
+  expect(line!.text).toBe('is down');
+  expect(jobText([{ agent: 'solo', text: 'is researching' }, line!])).toBe('solo is down');
+});

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { Carnet, MEMORY_DB, Notices, openDatabase } from '../src/index.ts';
+import { moveLead, startLeader } from '../src/orchestrator.ts';
 import { pendingList } from '../src/pending.ts';
 import { resolvePlan } from '../src/plan-check.ts';
 import { SESSION, tempDirectory, testHome, testWorkspace } from './helpers.ts';
@@ -178,5 +179,50 @@ test('a step that becomes ready in a closed session is told once', () => {
 
   carnet.steps.confirm(SESSION, job, ['s1']);
   expect(newly()).toHaveLength(1);
+  expect(newly()).toEqual([]);
+});
+
+test('a held close stands for the report it would put away', () => {
+  const { carnet, list, start, finish } = served();
+  const { id: job } = carnet.jobs.open(SESSION, 'Carts');
+  start('auth', job);
+  finish('auth');
+  const { id, reportPath, doneAt } = carnet.agents.require(SESSION, 'auth');
+  carnet.passedUp.mark(SESSION, `agent:${id}`, { by: 'main', why: 'w' });
+  expect(list().items.map((item) => item.type)).toEqual(['report']);
+
+  carnet.events.log(SESSION, {
+    type: 'gesture_held',
+    payload: {
+      act: 'close',
+      tool: 'agent_drop',
+      args: { name: 'auth' },
+      by: 'session',
+      caller: null,
+      job,
+      agents: [{ id, name: 'auth', doneAt, running: false }],
+      subjects: ['auth'],
+      why: 'w',
+      seen: [],
+    },
+  });
+
+  expect(list().entries).toHaveLength(1);
+  expect(list().items).toMatchObject([
+    { what: 'close auth', detail: { type: 'report', agent: 'auth' } },
+  ]);
+  expect(reportPath).not.toBeNull();
+});
+
+test('an orchestrator stopped by hand is listed and calls nobody', () => {
+  const { carnet, list, newly } = served();
+  const { id: job } = carnet.jobs.open(SESSION, 'Carts');
+  plan(carnet, job);
+  const lead = startLeader(carnet, SESSION, job);
+  newly();
+
+  moveLead(carnet, lead.id, { to: 'stop' });
+
+  expect(list().items.map((item) => item.id)).toContain(`lead:${job}`);
   expect(newly()).toEqual([]);
 });

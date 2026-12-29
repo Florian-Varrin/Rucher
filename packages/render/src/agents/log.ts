@@ -37,7 +37,8 @@ function stateText(agent: AgentView, finished = false): string {
   if (agent.status === 'blocked') return `is blocked: ${agent.blockedCause ?? '?'}`;
   if (agent.blocked) return agent.blockedOn ? `is waiting for ${agent.blockedOn}` : 'is blocked';
   if (agent.status === 'running') {
-    const reviewed = agent.kind === 'review' && !/^main($|:)/.test(agent.target ?? 'main');
+    const reviewed =
+      agent.kind === 'review' && !agent.stopped && !/^main($|:)/.test(agent.target ?? 'main');
     return `is ${agentDoing(agent)}${reviewed ? ` ${agent.target}` : ''}`;
   }
   const questions = agent.detail.questions ?? 0;
@@ -56,7 +57,8 @@ function sameState(before: AgentView, after: AgentView): boolean {
   return (
     before.status === after.status &&
     before.blocked === after.blocked &&
-    before.blockedOn === after.blockedOn
+    before.blockedOn === after.blockedOn &&
+    (before.state === 'down') === (after.state === 'down')
   );
 }
 
