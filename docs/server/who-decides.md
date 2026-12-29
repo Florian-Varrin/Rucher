@@ -26,7 +26,7 @@ The owner is woken for each, a step blocked by closing its agent included, and i
 
 A report its owner was given and left open at the end of its turn, with nothing left to decide (the rule of "close what leaves nothing open" above, whoever the owner is), is accepted: the server closes the agent.
 
-A report whose close is held for the user has no item of its own: the held close is the one item, and carries the report.
+A report whose close is held for the user, and changes whose commit is, have no item of their own: the held gesture is the one item. A held close carries the report. When the user refuses, that report or those changes are theirs at once. When the held gesture is withdrawn because the work moved on, they go back to whoever the rules above name.
 
 ## Permissions
 

@@ -42,6 +42,7 @@ export const GESTURE_REASONS = {
   owned: (owner: Owner) => `${ownerName(owner)} judges it`,
   undecided: (owner: Owner) => `${ownerName(owner)} did not decide`,
   humanOnly: 'only the user decides it',
+  refused: 'the user refused it',
 };
 
 const subject = (agents: readonly string[]) => agents.join(', ');

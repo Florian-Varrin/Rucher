@@ -996,6 +996,31 @@ test('a gesture the orchestrator may not make waits, survives a restart and runs
   expect(journal.map((line) => line.authorised_by)).toContain('human');
 }, 60_000);
 
+for (const restarted of [false, true]) {
+  const when = restarted ? ', after a restart' : '';
+  test(`a refused close hands the report to the user at once, with a notice${when}`, async () => {
+    const s = await boot();
+    await s.led(KEPT);
+    await s.handIn('alpha');
+    await s.call('agent_drop', { name: 'alpha', reason: 'not needed' });
+    if (restarted) await s.restart();
+    const notices: string[] = [];
+    s.client().on('attention', ({ agent }) => agent && notices.push(agent));
+    await s.client().request('state.subscribe', {});
+    const report = async () => (await s.pending()).find((entry) => entry.agent === 'alpha');
+    expect(await report()).toBeUndefined();
+
+    await s.reply((await held(s))!.id, 'gesture:refuse');
+
+    expect(await report()).toMatchObject({
+      type: 'report',
+      expected: { who: 'human', why: 'the user refused it' },
+      passedUp: { by: 'orchestrator' },
+    });
+    await expect.poll(() => notices, soon).toContain('alpha');
+  }, 60_000);
+}
+
 test('a held gesture whose agent the user closed is withdrawn with a sentence', async () => {
   const s = await boot();
   await s.led(KEPT);

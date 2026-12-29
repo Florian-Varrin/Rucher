@@ -75,6 +75,7 @@ import {
   VERIFY_OPTION,
   type AskedPermission,
   nextOptionId,
+  passUpRefused,
   pendingList,
 } from '../pending.ts';
 import { planChoice } from '../plan-choice.ts';
@@ -764,6 +765,7 @@ function leadReply({ carnet, session, item, chosen }: Call): Done {
 function heldReply({ carnet, session, item, chosen }: Call): Done {
   const run = chosen!.id === HELD_OPTION.run;
   const held = answerHeld(carnet, session, Number(item.id.split(':')[1]), run);
+  if (!run) passUpRefused(carnet, session, held);
   return {
     line: { to: toServer, text: chosen!.label },
     ...(run ? { held } : {}),

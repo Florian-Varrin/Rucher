@@ -285,6 +285,38 @@ test('a held launch has no line until it runs, then one that names who asked', a
   expect(await lines()).toEqual([...before, ['Session started', ['next']]]);
 }, 45_000);
 
+for (const restarted of [false, true]) {
+  const when = restarted ? ', after a restart' : '';
+  test(`a close the session asked and the user refused leaves them its report${when}`, async () => {
+    // A close of work with nothing left runs unless the user chose to be asked.
+    const s = await boot({ autonomy: { gestures: { launch: 'human' } } }, false);
+    await s.agent('look', 'research', 'Carts');
+    s.main().holding = true;
+    await s.handIn('look');
+    await expect.poll(() => s.unread(), soon).toContain('<rucher-wake');
+    expect(await drop(s)).toContain(WAITS);
+    if (restarted) await s.restart();
+    const notices: string[] = [];
+    s.request().on('attention', ({ agent }) => agent && notices.push(agent));
+    await s.request().request('state.subscribe', {});
+    expect((await session(s)).waitingCount).toBe(1);
+
+    await s.request().request('pending.reply', {
+      session: s.id,
+      item: (await s.gesture())!.id,
+      option: 'gesture:refuse',
+    });
+
+    expect((await s.pending()).find((item) => item.agent === 'look')).toMatchObject({
+      type: 'report',
+      expected: { who: 'human' },
+      passedUp: { by: 'main' },
+    });
+    expect((await session(s)).waitingCount).toBe(1);
+    await expect.poll(() => notices, soon).toContain('look');
+  }, 60_000);
+}
+
 test('a held launch and a failed turn are each notified once', async () => {
   const s = await boot();
   await s.woken('look');
