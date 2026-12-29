@@ -1,5 +1,19 @@
 # @rucher/gui
 
+## 0.2.0-beta.4
+
+### Minor Changes
+
+- 4360796: Applied work you allowed to commit is committed without you, after the work it depends on. The Applies panel stays current, with one row per agent.
+- 4360796: A conflict or a failed check is sent back to its agent by itself, and the app says who works on it. You get the choices once nobody does.
+- 4360796: A job's finished agents fold into one line that opens onto their threads and reports, and the button that ends a job reads "Mark job as done".
+- 4360796: The app's views stay up to date whatever made the change, and you are notified of everything new that waits on you.
+- 4360796: A preset launched from the message field, such as `/feature`, shows in the thread as your own message.
+- 4360796: The protocol changes again: update the CLI and the desktop app together.
+- 4360796: The up arrow takes a queued message back into the message field.
+- 4360796: Attach, move and detach spec folders from the app's Specs window or its palette.
+- 4360796: A read-only `spec-index` agent creates or regenerates a spec's index, from the app too. Rucher writes the file once you accept it.
+
 ## 0.2.0-beta.3
 
 ### Minor Changes

@@ -1,5 +1,17 @@
 # @rucher/protocol
 
+## 0.5.0-beta.4
+
+### Minor Changes
+
+- 4360796: Applied work you allowed to commit is committed without you, after the work it depends on. The Applies panel stays current, with one row per agent.
+- 4360796: A job's orchestrator or your session first settles what is blocked, with the new `unblock` tool; you are asked only when it cannot.
+- 4360796: A preset launched from the message field, such as `/feature`, shows in the thread as your own message.
+- 4360796: The protocol changes again: update the CLI and the desktop app together.
+- 4360796: Attach, move and detach spec folders from the app's Specs window or its palette.
+- 4360796: A read-only `spec-index` agent creates or regenerates a spec's index, from the app too. Rucher writes the file once you accept it.
+- 4360796: Large spec files are read in parts, orchestrators and plans get the spec, and a new server session has it from its first message. An invalid index keeps the last valid one in use, and every file it leaves out is reported.
+
 ## 0.5.0-beta.3
 
 ### Minor Changes
