@@ -13,6 +13,7 @@ import { createStops, resumeTimeout, type StopsState } from '../src/desk/resume.
 import { createDesk } from '../src/desk/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import { groupSessions, treeOf } from '../src/tree/tree.ts';
+import { createWorkspaces } from '../src/workspaces/store.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type AgentView = Snapshot['workspaces'][number]['sessions'][number]['agents'][number];
@@ -220,6 +221,38 @@ test('a line that only reports a resume under way is not counted as waiting', as
     Number(/data-testid="waiting-count"[^>]*>(\d+)</.exec(html)?.[1] ?? 0);
   expect(resuming).toContain('Resuming 1 agent…');
   expect(count(resuming)).toBe(count(offered) - 1);
+});
+
+test('the panel title and the workspace tab count the offer alike', async () => {
+  const { desk, session } = await deskWith(['a', 'b']);
+  const workspaces = createWorkspaces(desk, undefined);
+  const { view } = session();
+  view!.pending = [];
+  view!.entries = [];
+  view!.waitingCount = 0;
+  const workspace = treeOf(desk.state).find((item) =>
+    item.sessions.some((entry) => entry.id === view!.id),
+  )!;
+  for (const other of workspace.sessions) other.waiting = 0;
+  const counts = async () => {
+    const html = await renderToString(
+      createSSRApp(JobsPanel, {
+        desk,
+        chat: createChat(),
+        session: { ...session(), pending: [], entries: [] },
+      }),
+    );
+    return {
+      panel: Number(/data-testid="waiting-count"[^>]*>(\d+)</.exec(html)?.[1] ?? 0),
+      tab: workspaces.badge(workspace.name!),
+    };
+  };
+  const offered = await counts();
+  desk.stops.putOff();
+  const putOff = await counts();
+  desk.stop();
+  expect(offered).toEqual({ panel: 1, tab: 1 });
+  expect(putOff).toEqual({ panel: 0, tab: 0 });
 });
 
 test('the status line does not count a down agent as running', async () => {
