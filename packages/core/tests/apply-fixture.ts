@@ -129,6 +129,8 @@ export interface Fixture {
   handIn(name: string): void;
   queue(...names: string[]): ReturnType<ApplyEngine['enqueue']>;
   check(command: string): void;
+  /** Leaves a blocked apply to the user. */
+  byHand(): void;
   /** A `git` that runs `script` before the real one, for the engine only. */
   wrapGit(script: string): void;
   newEngine(options?: Partial<ApplyEngineOptions>): ApplyEngine;
@@ -189,6 +191,13 @@ export function makeFixture(
   const newEngine = (options: Partial<ApplyEngineOptions> = {}) =>
     new ApplyEngine(store, { env, ...options });
 
+  const configure = (patch: Record<string, unknown>) => {
+    const path = globalConfigPath(rucherPaths(env).config);
+    mkdirSync(join(path, '..'), { recursive: true });
+    const kept = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as object) : {};
+    writeFileSync(path, JSON.stringify({ ...kept, ...patch }));
+  };
+
   const fixture: Fixture = {
     root,
     env,
@@ -236,9 +245,10 @@ export function makeFixture(
       return fixture.engine.run(entry!.id);
     },
     check(command) {
-      const path = globalConfigPath(rucherPaths(env).config);
-      mkdirSync(join(path, '..'), { recursive: true });
-      writeFileSync(path, JSON.stringify({ apply: { check: command } }));
+      configure({ apply: { check: command } });
+    },
+    byHand() {
+      configure({ autonomy: { gestures: { triage: 'human' } } });
     },
     wrapGit(script) {
       const bin = join(root, 'bin');

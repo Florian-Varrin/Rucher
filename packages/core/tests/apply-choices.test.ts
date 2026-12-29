@@ -56,6 +56,7 @@ function handsIn(f: Fixture, name: string) {
 
 /** `one` and `two` queued in that order; `one` cannot go, over a line the user changed. */
 async function conflicting(f: Fixture) {
+  f.byHand();
   const one = f.agent('one');
   mark(one, 'mod.txt', 3, 'ONE');
   const two = f.agent('two');

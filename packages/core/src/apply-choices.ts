@@ -59,7 +59,8 @@ export function madeOnTopOf(carnet: Carnet, agent: Agent): Set<number> {
 }
 
 /** The choices an apply waits for, the default first. */
-export function applyChoices(entry: ApplyEntry, closed: boolean): ApplyChoice[] {
+export function applyChoices(entry: ApplyEntry, closed: boolean, atWork = false): ApplyChoice[] {
+  if (atWork && entry.state === 'blocked') return [];
   if (entry.state === 'sent-back') return closed ? ['cancel'] : ['send-back', 'cancel'];
   if (entry.state !== 'blocked') return [];
   if (entry.blocked!.some((block) => block.cause === 'target')) return ['retry', 'cancel'];

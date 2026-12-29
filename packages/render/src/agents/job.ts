@@ -113,6 +113,8 @@ export interface JobEventText {
     | 'held'
     | 'resumed'
     | 'blocked'
+    | 'apply-blocked'
+    | 'apply-sent-back'
     | 'skipped'
     | 'answered'
     | 'started'
@@ -145,6 +147,10 @@ export function jobEventText(event: JobEventText): string {
       return 'job goes on';
     case 'blocked':
       return `step ${event.step} blocked${event.reason ? `: ${event.reason}` : ''}`;
+    case 'apply-blocked':
+      return `${event.agent}'s apply blocked: ${event.reason}`;
+    case 'apply-sent-back':
+      return `${event.agent}'s apply blocked: ${event.reason} · sent back to it`;
     case 'skipped':
       return `step ${event.step} skipped`;
     case 'started':

@@ -42,6 +42,7 @@ export {
   type UnapplyResult,
 } from './apply-engine.ts';
 export { applyChoices } from './apply-choices.ts';
+export { atWork } from './apply-tries.ts';
 export { REVIEW_TARGETS } from './domains.ts';
 export type { PreparedTarget } from './review-target.ts';
 export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';

@@ -50,6 +50,7 @@ async function serverStart(f: Fixture) {
 async function blocked(cause: 'conflict' | 'check') {
   const f = makeFixture(['api'], undefined, true);
   cleanups.push(() => f.dispose());
+  f.byHand();
   const space = f.agent('one');
   mark(space, 'mod.txt', 3, 'ONE');
   put(space, 'new-one', '1\n');

@@ -13,6 +13,7 @@ import {
   type PendingItem,
   type PendingOption,
   type PendingPermission,
+  type ApplyEntry,
 } from '@rucher/protocol';
 import {
   APPLY_LABELS,
@@ -22,6 +23,7 @@ import {
   leftLockText,
   approveLabel,
   blockedText,
+  triedLines,
   blockedTitle,
   WHOLE_PLAN_LABEL,
   ASK_LABELS,
@@ -89,6 +91,7 @@ import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
 import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
+import { applyTries, serverMove } from './apply-tries.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
 import { leadState, leadStays, sessionLeaders } from './orchestrator.ts';
@@ -583,10 +586,11 @@ function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
 function takingUp(carnet: Carnet, agent: Agent): boolean {
   if (agent.status !== 'apply' || agent.pendingStatus || carnet.serverGone) return false;
   const entry = waitingApply(carnet, agent.id);
+  if (entry && serverMove(carnet, agent.session, agent, entry)) return true;
   if (entry?.state !== 'sent-back' || resolverOf(carnet, agent.session, agent)) return false;
   if (takeUpFailure(carnet, agent)) return false;
   const sent = carnet.applies.sentBack().find(({ id }) => id === entry.id);
-  return !!sent && (agent.doneAt ?? '') >= sent.at;
+  return !!sent && (agent.doneAt ?? '') >= (applyTries(agent, entry.id).since ?? sent.at);
 }
 
 // A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.
@@ -595,8 +599,15 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
   if (agent.status !== 'apply' || agent.pendingStatus || !runsAgents(carnet, session)) return;
   const entry = waitingApply(carnet, agent.id);
   if (!entry || (entry.state === 'sent-back' && resolverOf(carnet, session, agent))) return;
-  const choices = applyChoices(entry, false);
+  if (takingUp(carnet, agent)) return;
+  return blockedApplyItem(scope, agent, entry);
+}
+
+function blockedApplyItem(scope: Scope, agent: Agent, entry: ApplyEntry): PendingItem | undefined {
+  const { carnet } = scope;
+  const choices = applyChoices(entry, agent.status === 'closed');
   if (!choices.length) return;
+  const tries = applyTries(agent, entry.id);
   const files = [...new Set(entry.blocked?.flatMap((block) => block.files))];
   const failure = entry.state === 'sent-back' ? takeUpFailure(carnet, agent) : undefined;
   return {
@@ -607,7 +618,7 @@ function applyItem(scope: Scope, agent: Agent): PendingItem | undefined {
     agent: agent.name,
     job: jobOf(scope, agent.job),
     title: failure ? notTakenUpTitle(agent.name) : blockedTitle(agent.name, entry.blocked),
-    text: failure ?? blockedText(entry.blocked),
+    text: failure ?? [blockedText(entry.blocked), ...triedLines(tries)].join('\n'),
     note: files.join('\n') || null,
     options: choices.map((choice, index) =>
       option(`${APPLY_OPTION}${choice}`, APPLY_LABELS[choice], {
@@ -628,10 +639,25 @@ function isListed(carnet: Carnet, agent: Agent): boolean {
   return !takingUp(carnet, agent) && !carnet.applies.underWay(agent);
 }
 
+// Nobody is left to move the blocked apply of a closed agent once the server could not.
+function closedApplyEntries(scope: Scope): Entry[] {
+  const { carnet, session } = scope;
+  if (!runsAgents(carnet, session)) return [];
+  return carnet.applies.blocked().flatMap(({ id }) => {
+    const entry = carnet.applies.get(id)!;
+    if (entry.session !== session) return [];
+    const agent = carnet.agents.byId(carnet.applies.agentId(id)!)!;
+    if (agent.status !== 'closed' || applyTries(agent, id).stuck === undefined) return [];
+    const item = blockedApplyItem(scope, agent, entry);
+    return item ? [{ item, later: false }] : [];
+  });
+}
+
 // What waits with no gesture of an agent behind it.
 function serverEntries(scope: Scope): Entry[] {
   return [
     ...heldEntries(scope),
+    ...closedApplyEntries(scope),
     ...proposalEntries(scope),
     ...stepEntries(scope),
     ...failedEntries(scope),

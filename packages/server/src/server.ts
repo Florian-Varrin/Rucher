@@ -37,6 +37,7 @@ import {
   ApplyEngine,
   applyLine,
   applyRefusedText,
+  atWork,
   jobCommittedAnswer,
   jobDoneAnswer,
   JOB_DONE_UNSAID,
@@ -207,6 +208,8 @@ export interface ServerOptions {
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
+  // How often the applies are looked at with no change to call for it.
+  applyPollMs?: number | undefined;
   // How often the files behind presets.list are read again.
   presetPollMs?: number;
   idleMinutes?: number;
@@ -676,6 +679,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { carnet, session: id, engine } = applying(session, 'agent_commit');
     const ids = requireApplied(carnet, id, name);
     const result = await engine.commit(id, { ids, waits });
+    // A refused commit held the queue as much as a made one.
+    advanceApplies();
     if (!result.done) {
       if (result.behind) {
         return { text: commitWaitsText([name], result.behind, blockedText(result.blocked)) };
@@ -684,7 +689,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     tellCommitted(carnet, result.entries);
     await carryOut(result.effects);
-    advanceApplies();
     return { text: [`${name}: committed.`, ...result.kept].join('\n') };
   }
 
@@ -712,7 +716,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const closed = (entry: ApplyEntry) =>
       carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
     const queue = repo.queue.map((entry) => {
-      const choices = applyChoices(entry, closed(entry));
+      const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+      const choices = applyChoices(entry, closed(entry), atWork(agent));
       return choices.length ? { ...entry, choices } : entry;
     });
     // A commit of everything leaves dropped agents out, and is refused whole over conflict markers.
@@ -880,6 +885,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   async function commitApplies(connection: Connection, reference: string, input: CommitInput) {
     const { carnet, session, engine } = applying(reference, 'apply.commit');
     const result = await engine.commit(session, input);
+    advanceApplies();
     if (!result.done) throw notDone(result);
     const agents = new Map(
       result.entries.map((entry) => [carnet.applies.agentId(entry.id)!, entry.agent]),
@@ -891,7 +897,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       [...agents].map(([id, name]) => applyContext(id, { name, state: 'committed' })),
     );
     await carryOut(result.effects);
-    advanceApplies();
     return result;
   }
 
@@ -2614,6 +2619,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const poll = setInterval(() => readChanges('poll'), options.pollMs ?? 250);
 
+  // What no change calls for: a repo freed by hand, a lock or a refusal that only time ends.
+  const applyPoll = setInterval(() => {
+    applies!
+      .sweep()
+      .catch((error: Error) => log.write(`applies not swept: ${error.message}`))
+      .finally(advanceApplies);
+  }, options.applyPollMs ?? 60_000);
+  applyPoll.unref();
+
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
 
   // A setting says who is to settle what waits, and no write to Carnet tells that it changed.
@@ -2770,6 +2784,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The next server takes what it finds as seen: a change not read now is never told.
       readChanges('settleAll');
       clearInterval(presetPoll);
+      clearInterval(applyPoll);
       settings?.close();
       clearTimeout(settling);
       clearInterval(idle);

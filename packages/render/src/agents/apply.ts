@@ -29,6 +29,23 @@ export function blockedText(blocked: readonly ApplyBlock[] | undefined): string 
   return blocked.flatMap((block) => [`${block.repo}:`, ...block.lines]).join('\n');
 }
 
+/** What Rucher already did with a blocked apply, under why it is blocked. */
+export function triedLines({
+  sent,
+  stuck,
+}: {
+  sent: readonly string[];
+  stuck?: string | undefined;
+}): string[] {
+  const times = sent.length === 1 ? 'once' : sent.length === 2 ? 'twice' : `${sent.length} times`;
+  return [
+    ...(sent.length
+      ? [`Already sent back to its agent ${times}: after ${sent.join(', then ')}`]
+      : []),
+    ...(stuck ? [`Rucher could not move it on: ${stuck}`] : []),
+  ];
+}
+
 export const commitWaitNote = (reason: string | undefined, level: number) =>
   reason ? `commit ${WAITING_NOTE} (level ${level}): ${reason}` : 'commit runs apply.check';
 
@@ -150,6 +167,7 @@ export function applyLine(
       ...[...said.slice(0, SAID_LINES), ...more].map((line) => `  ${line}`),
     ].join('\n');
   }
+  if (state === 'sent-back') return `${agent}: blocked, sent back to its agent`;
   return `${agent}: ${state}`;
 }
 

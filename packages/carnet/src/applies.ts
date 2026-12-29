@@ -266,6 +266,14 @@ export function sentBackApplies(ctx: Ctx): { id: number; at: string }[] {
   return rows.map(({ id, at }) => ({ id: Number(id), at }));
 }
 
+/** Every blocked apply, with when it blocked. */
+export function blockedApplies(ctx: Ctx): { id: number; at: string }[] {
+  const rows = ctx.db
+    .prepare("SELECT id, updated_at AS at FROM applies WHERE state = 'blocked' ORDER BY id")
+    .all() as unknown as { id: number; at: string }[];
+  return rows.map(({ id, at }) => ({ id: Number(id), at }));
+}
+
 // What the repo refused is neither written nor the agent's to fix.
 const NOT_AFTER_REFUSAL: readonly ApplyState[] = ['applying', 'applied', 'sent-back'];
 

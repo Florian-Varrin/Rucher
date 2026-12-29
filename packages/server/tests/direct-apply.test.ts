@@ -103,6 +103,7 @@ async function serve({ f }: ReturnType<typeof setup>, decider = roomy) {
 
 test('one call applies four in order, and a conflict in the middle holds the rest', async () => {
   const made = setup('one', 'two', 'three', 'four');
+  made.f.byHand();
   // The second agent's line, changed by the user.
   mark(made.f.repo, 'mod.txt', 13, 'USER');
   const served = await serve(made);

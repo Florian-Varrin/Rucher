@@ -1,5 +1,6 @@
 import type { JobEvent, StepStatus } from '@rucher/protocol';
-import { type JobEventText, jobEventText } from '@rucher/render';
+import { blockedCauses, type JobEventText, jobEventText } from '@rucher/render';
+import { applyTries } from './apply-tries.ts';
 import type { Carnet } from './carnet.ts';
 import { changesOf } from './job-context.ts';
 
@@ -32,6 +33,9 @@ interface JobSnapshot {
       blocking: number;
       cause: string | null;
       step?: string | undefined;
+      // Why its apply is blocked, and each time it went back.
+      applyBlocked?: string | undefined;
+      applySent?: string[] | undefined;
     }
   >;
 }
@@ -89,9 +93,13 @@ export function jobsSnapshot(
             .filter((agent) => agent.job === job && agent.role !== 'orchestrator')
             .map((agent) => {
               const findings = carnet.findings.list(session, agent.name, 'open');
+              const apply = carnet.applies.ofAgent(agent.id).at(-1);
+              const sent = apply ? applyTries(agent, apply.id).sent : [];
               return [
                 agent.id,
                 {
+                  ...(apply?.blocked ? { applyBlocked: blockedCauses(apply.blocked) } : {}),
+                  ...(sent.length ? { applySent: sent } : {}),
                   name: agent.name,
                   status: agent.status,
                   findings: findings.length,
@@ -131,6 +139,15 @@ function moves(job: number, before: JobSnapshot | undefined, after: JobSnapshot)
       findings: agent.findings,
       blocking: agent.blocking,
     });
+  }
+  for (const [id, agent] of before ? after.agents : []) {
+    const was = before!.agents.get(id);
+    const line = { job, agent: agent.name, step: agent.step };
+    if ((agent.applySent?.length ?? 0) > (was?.applySent?.length ?? 0)) {
+      moved.push({ ...line, what: 'apply-sent-back', reason: agent.applySent!.at(-1) });
+    } else if (agent.applyBlocked && agent.applyBlocked !== was?.applyBlocked) {
+      moved.push({ ...line, what: 'apply-blocked', reason: agent.applyBlocked });
+    }
   }
   for (const [step, now] of after.steps) {
     const was = before?.steps.get(step);
