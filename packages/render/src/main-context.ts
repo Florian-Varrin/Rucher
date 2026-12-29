@@ -469,7 +469,7 @@ export const rucherContextBlock = (lines: readonly string[]) =>
 export function renderMainContext(
   items: readonly MainContextItem[],
   limit = MAIN_CONTEXT_LIMIT,
-  waiter: (agent: number | null) => Waiter = () => 'human',
+  waiter: (item: MainContextItem) => Waiter = () => 'human',
 ): MainContextText {
   const groups: { name: string | undefined; items: MainContextItem[] }[] = [];
   const byAgent = new Map<number, (typeof groups)[number]>();
@@ -486,7 +486,7 @@ export function renderMainContext(
   const shown = groups.slice(0, limit);
   const lines = shown.map((group) => {
     const fragments = group.items.map(fragment);
-    const line = lineOf(fragments, WAITS[waiter(group.items[0]!.agentId)]);
+    const line = lineOf(fragments, WAITS[waiter(group.items[0]!)]);
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });

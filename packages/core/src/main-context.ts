@@ -5,6 +5,7 @@ import {
   type EnqueueMainContextInput,
   type Job,
   type LaunchProposal,
+  type MainContextItem,
   type MainContextVia,
   kindWord,
 } from '@rucher/carnet';
@@ -22,6 +23,7 @@ import {
   type PausedLine,
   type ReplacedLine,
   type SensorLine,
+  type StepLine,
   type WaitingLine,
   type PutOffLine,
   type ResumedLine,
@@ -42,8 +44,10 @@ import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
+import { jobOwner } from './gestures.ts';
 import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
+import { pendingItems } from './pending.ts';
 import { recommendedThenOf } from './plan-choice.ts';
 import { HOOK_CONTEXT_MAX_CHARS } from './hook/limits.ts';
 import { queueSpecNews } from './spec-news.ts';
@@ -309,11 +313,20 @@ function dropOutdated(carnet: Carnet, session: string): void {
   }
 }
 
+function stepExpected(carnet: Carnet, session: string, { job, step }: StepLine) {
+  const id = `step:${job}:${step}`;
+  const item = pendingItems(carnet, session, []).find((one) => one.id === id);
+  return item?.expected?.who === 'owner' ? jobOwner(carnet, session, job!) : undefined;
+}
+
 // What an owner is to judge waits on it, not on the human.
-export function waiterOf(carnet: Carnet): (id: number | null) => Waiter {
-  return (id) => {
-    const agent = id === null ? undefined : carnet.agents.byId(id);
-    const expected = agent && (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent));
+export function waiterOf(carnet: Carnet): (item: MainContextItem) => Waiter {
+  return ({ session, kind, agentId, data }) => {
+    const agent = agentId === null ? undefined : carnet.agents.byId(agentId);
+    const expected =
+      kind === 'step.blocked'
+        ? stepExpected(carnet, session, data as StepLine)
+        : agent && (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent));
     if (!expected) return 'human';
     return expected === 'session' ? 'you' : 'orchestrator';
   };

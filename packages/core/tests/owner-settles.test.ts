@@ -4,10 +4,11 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import type { ApplyEntry } from '@rucher/protocol';
 import { applyLine } from '@rucher/render';
 import { gateTool, heldGestures, outdated, passUpUndecided } from '../src/gestures.ts';
-import { applyContext } from '../src/main-context.ts';
+import { applyContext, takeMainContext } from '../src/main-context.ts';
 import { TOOLS } from '../src/mcp/tools.ts';
-import { sessionOwed } from '../src/orchestrator.ts';
+import { leadWake, sessionOwed, startLeader } from '../src/orchestrator.ts';
 import { pendingItems } from '../src/pending.ts';
+import { setStepAside } from '../src/scheduler.ts';
 import { git, makeFixture, mark, SESSION } from './apply-fixture.ts';
 
 const disposals: (() => void)[] = [];
@@ -58,6 +59,39 @@ test('a blocked apply waits for its owner, who is woken for it', async () => {
   );
 
   expect(sessionOwed(t.carnet, SESSION).map(({ id }) => id)).toContain(line.id);
+});
+
+function blockedStep() {
+  const t = served();
+  t.carnet.jobs.start(SESSION, {
+    title: 'Export',
+    steps: [
+      { id: 's1', title: 'look', kind: 'research', brief: { goal: 'g', why: 'w', done: 'd' } },
+    ],
+    handover: { words: 'do it', source: 'message' },
+  });
+  const job = t.carnet.jobs.list(SESSION).find(({ title }) => title === 'Export')!.id;
+  return { ...t, job, block: () => setStepAside(t.carnet, SESSION, job, 's1', 'no range') };
+}
+
+test('a blocked step is told to the session that leads the job as waiting on it', () => {
+  const t = blockedStep();
+  t.block();
+
+  expect(takeMainContext(t.carnet, SESSION, 'message')!.text).toContain(
+    'step s1 blocked: no range · waits on you',
+  );
+});
+
+test('a blocked step is told to the orchestrator as its own, until it passes it up', () => {
+  const t = blockedStep();
+  const lead = startLeader(t.carnet, SESSION, t.job);
+  t.block();
+
+  expect(leadWake(t.carnet, lead)!.text).toContain('· waits on the orchestrator');
+
+  t.carnet.passedUp.mark(SESSION, `step:${t.job}:s1`, { by: 'orchestrator', why: 'yours' });
+  expect(leadWake(t.carnet, lead)!.text).toContain('· waits on the human');
 });
 
 test('a blocked apply is the user’s when they keep the triage', async () => {
