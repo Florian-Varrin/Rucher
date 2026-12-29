@@ -157,7 +157,10 @@ export function tauriPlatform(): Platform {
         .catch(() => {});
     },
     onOpen,
-    onDrop: (listener) => subscribe<string[]>('rucher://drop', listener),
+    onDrop: (listener) =>
+      subscribe<{ paths: string[]; x: number; y: number }>('rucher://drop', ({ paths, x, y }) =>
+        listener(paths, { x, y }),
+      ),
     pickFiles: ({ images = false }) => invoke<string[]>('pick_files', { images }),
     pickFolder: () => invoke<string | null>('pick_folder'),
     openPage: (path) => invoke<void>('open_spec_page', { path }),

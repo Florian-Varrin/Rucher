@@ -193,7 +193,7 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
   return list[(at + delta + list.length) % list.length];
 }
 
-// Where the Specs window opens: on its path field, or on the first button of a kind.
+// Where the Specs panel is shown from: on its path field, or on the first button of a kind.
 export type SpecsAt = { to: 'attach'; path: string } | { to: 'detach' | 'move' };
 
 // What the commands need from the app: state they test and effects they run.

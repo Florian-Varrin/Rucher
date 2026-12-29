@@ -26,8 +26,12 @@ export interface Specs {
   readonly state: SpecsState;
   attach(client: Client): void;
   load(workspace: string): Promise<void>;
+  /** The workspace now in view: what another one is still being asked no longer shows. */
+  turn(workspace: string | null): void;
   /** Reads the list again, leaving what is on screen. */
   refresh(): Promise<void>;
+  /** While off, a change of the folders reads nothing. */
+  follow(on: boolean): void;
   /** While held, a list read by `refresh` waits to be shown. */
   hold(on: boolean): void;
   /** An HTML entry goes to `openPage` when there is one, with the file the server names. */
@@ -38,7 +42,7 @@ export interface Specs {
   ): Promise<void>;
   back(): void;
   /** False when refused: `state.error` says why. */
-  attachFolder(folder: string, holder: SpecHolder): Promise<boolean>;
+  attachFolder(folder: string, holder: SpecHolder, workspace?: string): Promise<boolean>;
   move(folder: SpecFolderView, from: SpecHolder, to: SpecHolder): Promise<boolean>;
   detach(folder: SpecFolderView, holder: SpecHolder): Promise<boolean>;
   /** Starts the agent that writes the index; false when refused. */
@@ -61,6 +65,10 @@ export function createSpecs(): Specs {
   let listed = 0;
   let applied = 0;
   let held = false;
+  let following = true;
+  let loads = 0;
+  let inView: string | null = null;
+  let failed: string | null = null;
   let waiting: { list: number; folders: SpecFolderView[] } | undefined;
 
   // Not over what a later read gave.
@@ -68,26 +76,36 @@ export function createSpecs(): Specs {
     if (list < applied) return;
     applied = list;
     state.folders = folders;
+    // A list read ends the failure to read it, not a refusal.
+    if (state.error === failed) state.error = null;
+    failed = null;
     const { shown } = state;
     const kept = (folder: SpecFolderView) =>
       folder.path === shown?.folder && folder.indexFile === shown.indexFile;
     if (shown && !folders.some(kept)) state.shown = null;
   }
 
-  async function change(run: (client: Client, workspace: string) => Promise<unknown>) {
-    const workspace = state.workspace;
+  async function change(
+    run: (client: Client, workspace: string) => Promise<unknown>,
+    workspace = state.workspace,
+  ) {
     if (!client || !workspace) return false;
-    state.error = null;
-    state.create = null;
-    state.started = null;
+    const here = () => inView === workspace;
+    if (here()) {
+      state.error = null;
+      state.create = null;
+      state.started = null;
+    }
     try {
       await run(client, workspace);
     } catch (error) {
-      state.error = (error as Error).message;
-      state.create = (error as { data?: { spec?: SpecLaunch } }).data?.spec ?? null;
+      if (here()) {
+        state.error = (error as Error).message;
+        state.create = (error as { data?: { spec?: SpecLaunch } }).data?.spec ?? null;
+      }
       return false;
     }
-    await specs.load(workspace);
+    if (here()) await specs.load(workspace);
     return true;
   }
 
@@ -99,8 +117,8 @@ export function createSpecs(): Specs {
 
   const specs: Specs = {
     state,
-    attachFolder: (folder, holder) =>
-      change((rpc, workspace) => rpc.request('spec.attach', { workspace, folder, holder })),
+    attachFolder: (folder, holder, into) =>
+      change((rpc, workspace) => rpc.request('spec.attach', { workspace, folder, holder }), into),
     move: (folder, from, to) =>
       change((rpc, workspace) =>
         rpc.request('spec.move', {
@@ -122,19 +140,21 @@ export function createSpecs(): Specs {
       ),
     async index(session, spec) {
       let name = '';
+      const workspace = state.workspace;
       // The folder as the server gave it: a reactive copy does not cross the transport.
       const launched = await change(async (rpc) => {
         ({
           agent: { name },
         } = await rpc.request('agent.create', { session, spec: { ...spec } }));
       });
-      if (launched) state.started = name;
+      if (launched && inView === workspace) state.started = name;
       return launched;
     },
     attach(connected) {
       client = connected;
       connected.on('changes', ({ changes }) => {
         if (
+          following &&
           changes.some(
             (change) => change.entity === 'spec_folder' && change.workspace === state.workspace,
           )
@@ -155,6 +175,18 @@ export function createSpecs(): Specs {
         // What was last read stays.
       }
     },
+    follow(on) {
+      following = on;
+    },
+    turn(workspace) {
+      if (inView === workspace) return;
+      inView = workspace;
+      asked += 1;
+      state.shown = null;
+      state.error = null;
+      state.create = null;
+      state.started = null;
+    },
     hold(on) {
       held = on;
       if (on || !waiting) return;
@@ -162,8 +194,10 @@ export function createSpecs(): Specs {
       waiting = undefined;
     },
     async load(workspace) {
+      specs.turn(workspace);
       const ask = ++asked;
       const list = ++listed;
+      const mine = ++loads;
       if (state.workspace !== workspace) {
         state.workspace = workspace;
         state.folders = [];
@@ -179,9 +213,9 @@ export function createSpecs(): Specs {
         const { folders } = await client.request('spec.list', { workspace });
         take(list, folders);
       } catch (error) {
-        if (ask === asked) state.error = (error as Error).message;
+        if (ask === asked) state.error = failed = (error as Error).message;
       } finally {
-        if (ask === asked) state.loading = false;
+        if (mine === loads) state.loading = false;
       }
     },
     async show(folder, entry, openPage) {

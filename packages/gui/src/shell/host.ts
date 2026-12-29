@@ -57,7 +57,7 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
-  specs: () => { readonly shown: boolean; open(at?: SpecsAt): unknown } | null;
+  specs: () => { readonly reading: boolean; open(at?: SpecsAt): unknown } | null;
   tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
@@ -188,7 +188,7 @@ export function createHost(context: HostContext) {
         modal.state.view !== null ||
         desk.state.jobDone.open !== null ||
         context.chatView()?.referencesOpen === true ||
-        context.specs()?.shown === true
+        context.specs()?.reading === true
       );
     },
     get hasThread() {
@@ -196,7 +196,7 @@ export function createHost(context: HostContext) {
     },
     jumpInThread,
     get canShowSpecs() {
-      return context.workspace() !== null;
+      return Boolean(workspaces.active.value);
     },
     showSpecs: (at) => void context.specs()?.open(at),
     get canReference() {

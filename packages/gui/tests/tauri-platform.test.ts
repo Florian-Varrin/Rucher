@@ -181,10 +181,12 @@ test('notify gives the target to the shell and skips the plugin when it shows it
 });
 
 test('onDrop hands the dropped paths and stops listening', async () => {
-  const dropped: string[][] = [];
-  const stop = tauriPlatform().onDrop!((paths) => dropped.push(paths));
-  events.handlers.get('rucher://drop')!({ payload: ['/a/b.md', '/a/c.png'] });
-  expect(dropped).toEqual([['/a/b.md', '/a/c.png']]);
+  const dropped: unknown[] = [];
+  const stop = tauriPlatform().onDrop!((paths, at) => dropped.push([paths, at]));
+  events.handlers.get('rucher://drop')!({
+    payload: { paths: ['/a/b.md', '/a/c.png'], x: 3, y: 4 },
+  });
+  expect(dropped).toEqual([[['/a/b.md', '/a/c.png'], { x: 3, y: 4 }]]);
   stop();
   await vi.waitFor(() => expect(events.stops.at(-1)).toHaveBeenCalled());
 });

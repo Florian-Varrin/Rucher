@@ -156,8 +156,8 @@ function addDoc(): void {
 // The desktop shell gives a drop's paths itself; an open proposal takes them, not the session.
 const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => {
-    if (windows?.takesDrops()) return;
+  props.desk.platform.onDrop?.((paths, at) => {
+    if (windows?.takesDrops(at)) return;
     const added = newDocAttachments(routeDrop(paths, !!state.session).proposal, form.attachments);
     if (added.length === 0) return;
     form.attachments = [...form.attachments, ...added];

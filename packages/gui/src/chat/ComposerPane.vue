@@ -254,8 +254,8 @@ defineExpose({ pickImages, canPickImages });
 
 const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => {
-    if (!windows?.takesDrops()) void addNativeImages(routeDrop(paths, false).images);
+  props.desk.platform.onDrop?.((paths, at) => {
+    if (!windows?.takesDrops(at)) void addNativeImages(routeDrop(paths, false).images);
   }) ?? (() => {}),
 );
 
