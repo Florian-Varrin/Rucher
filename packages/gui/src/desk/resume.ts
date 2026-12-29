@@ -1,5 +1,7 @@
 import type { MethodName, MethodParams, MethodResult, RequestOptions } from '@rucher/protocol';
 
+type Snapshot = MethodResult<'state.snapshot'>;
+
 export interface StoppedAgent {
   session: string;
   agent: string;
@@ -59,7 +61,28 @@ export function resumeTimeout(count: number): number {
   return Math.ceil(count / 2) * 60_000 + 30_000;
 }
 
-export function createStops(stops: StopsState, request: Request): Stops {
+// The stopped agents something already waits on, for the user or for their job's owner.
+function awaited(snapshot: Snapshot | null): (one: StoppedAgent) => boolean {
+  const keys = new Set(
+    (snapshot?.workspaces ?? [])
+      .flatMap((workspace) => workspace.sessions)
+      .flatMap(({ id: session, pending, jobs }) =>
+        pending.flatMap((item) => {
+          // An orchestrator's item names its job only.
+          const agent =
+            item.agent ?? jobs.find((job) => item.id === `lead:${job.id}`)?.leader?.name;
+          return agent ? [keyOf({ session, agent })] : [];
+        }),
+      ),
+  );
+  return (one) => keys.has(keyOf(one));
+}
+
+export function createStops(
+  stops: StopsState,
+  request: Request,
+  snapshot: () => Snapshot | null = () => null,
+): Stops {
   const release = (keys: string[]) => {
     stops.resuming = stops.resuming.filter((key) => !keys.includes(key));
   };
@@ -69,7 +92,10 @@ export function createStops(stops: StopsState, request: Request): Stops {
     try {
       const { agents, leftOut = [] } = await request('agent.resume', { preview: true });
       release(done);
-      const next: StoppedAgent[] = agents.map(({ session, agent }) => ({ session, agent }));
+      const waits = awaited(snapshot());
+      const next: StoppedAgent[] = agents
+        .map(({ session, agent }) => ({ session, agent }))
+        .filter((item) => !waits(item));
       const listed = new Set(next.map(keyOf));
       // One being resumed keeps its place, even once the server no longer counts it.
       stops.agents.forEach((item, index) => {
@@ -95,12 +121,20 @@ export function createStops(stops: StopsState, request: Request): Stops {
       const held = one && new Promise((resolve) => setTimeout(resolve, ROW_HOLD_MS));
       try {
         const preview = await request('agent.resume', { preview: true });
-        const { agents } = await request(
-          'agent.resume',
-          one ? { session: one.session, agents: [one.agent] } : {},
-          { timeoutMs: resumeTimeout(preview.agents.length) },
+        // Resuming everything would also take those already waited on.
+        const each = one || preview.agents.some(awaited(snapshot()));
+        const targets = each
+          ? [...new Set(asked.map((item) => item.session))].map((session) => ({
+              session,
+              agents: asked.filter((item) => item.session === session).map((item) => item.agent),
+            }))
+          : [{}];
+        const timeoutMs = resumeTimeout(preview.agents.length);
+        const answers = await Promise.all(
+          targets.map((params) => request('agent.resume', params, { timeoutMs })),
         );
-        return agents
+        return answers
+          .flatMap((answer) => answer.agents)
           .filter((item) => !item.started)
           .map(({ agent, waiting, reason }) =>
             waiting ? `${agent}: ${reason}` : `${agent} did not resume: ${reason}`,

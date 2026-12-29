@@ -2,6 +2,7 @@ import type { Session } from '@rucher/carnet';
 import type { AttentionReason, PendingEntry, PendingItem } from '@rucher/protocol';
 import { attentionNotice, turnFailedNotice } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
+import { jobLeader, LEAD_STOPPED } from './orchestrator.ts';
 import { APPLY_OPTION, type PendingList } from './pending.ts';
 
 export interface Notice {
@@ -32,6 +33,13 @@ function waitingOn(list: PendingList): Map<string, PendingItem> {
       return [keyOf(entry, item), item];
     }),
   );
+}
+
+// An orchestrator stops by hand on the user's gesture or word only: nothing to call them for.
+function stoppedByUser(carnet: Carnet, session: string, item: PendingItem): boolean {
+  if (!item.id.startsWith('lead:')) return false;
+  const lead = jobLeader(carnet, session, Number(item.id.slice('lead:'.length)));
+  return lead?.stopped?.cause === LEAD_STOPPED;
 }
 
 export function failedTurnNotice(carnet: Carnet, session: string): Notice {
@@ -69,6 +77,7 @@ export class Notices {
         !before?.has(key) &&
         !TOLD_AS_ASKED.has(item.type) &&
         !this.toldElsewhere(key) &&
+        !stoppedByUser(carnet, session.id, item) &&
         !this.byClosing(session, item),
     );
     this.keep(session.id, now, list, open);

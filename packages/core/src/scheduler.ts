@@ -172,6 +172,10 @@ export function startReadySteps(
       }
     }
   }
+  // Closing a step's agent blocks the step with no line of its own.
+  for (const { job, blocked } of sessionSchedules(carnet, session)) {
+    for (const one of blocked) tellBlocked(carnet, session, job, one);
+  }
   return effects;
 }
 
@@ -241,11 +245,20 @@ export function setStepAside(
   reason: string,
 ): void {
   if (!carnet.steps.block(session, job, step, reason)) return;
-  if (alreadyTold(carnet, session, job, step, reason)) return;
   const holds = jobSchedule(carnet, session, job)!.blocked.find((one) => one.step === step)?.holds;
+  tellBlocked(carnet, session, job, { step, reason, holds: holds ?? [] });
+}
+
+function tellBlocked(
+  carnet: Carnet,
+  session: string,
+  job: number,
+  { step, reason, holds }: BlockedStep,
+): void {
+  if (alreadyTold(carnet, session, job, step, reason)) return;
   carnet.mainContext.enqueue(session, {
     kind: 'step.blocked',
-    data: { job, step, reason, holds: holds ?? [] },
+    data: { job, step, reason, holds },
   });
 }
 

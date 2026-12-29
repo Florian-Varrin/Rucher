@@ -919,3 +919,21 @@ test('an amendment that waits marks what differs, over the real states', async (
   expect(Object.keys(bare.steps)).toEqual(['s1', 's2', 's3']);
   expect(bare.live('s1')).toEqual({ text: 'at work', tone: 'working' });
 }, 30_000);
+
+test('closing a step’s agent before it hands in wakes the owner for the blocked step', async () => {
+  const s = await boot(AUTO);
+  await s.approve(plan(research('s1', 'alpha'), research('s2', 'bravo', ', deps: [s1]')));
+  await s.started('alpha');
+
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+
+  const told = () =>
+    s.host.harness.runners
+      .flatMap((runner) => runner.sent.map((message) => message.text))
+      .filter((text) => text.startsWith('<rucher-wake job='))
+      .join('\n');
+  await expect
+    .poll(told, { timeout: 8_000 })
+    .toMatch(/step s1 blocked[^\n]*waits on the orchestrator/);
+  expect(told().match(/step s1 blocked/g)).toHaveLength(1);
+}, 30_000);

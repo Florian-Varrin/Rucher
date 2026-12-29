@@ -220,8 +220,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     return client;
   }
 
-  const stops = createStops(state.stops, (method, params, options) =>
-    connected().request(method, params, options),
+  const stops = createStops(
+    state.stops,
+    (method, params, options) => connected().request(method, params, options),
+    () => state.snapshot,
   );
 
   const applies: Applies = createApplies(
@@ -285,6 +287,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     if (!state.selected) selectFirst();
   });
 
+  const leadsJob = (session: string, agent: string) =>
+    (state.snapshot?.workspaces ?? [])
+      .flatMap((item) => item.sessions)
+      .some((one) => one.id === session && one.jobs.some((job) => job.leader?.name === agent));
+
   function listen(current: Client): void {
     // Activity and age move with agents, permissions and the journal, not only with the session row.
     current.on('changes', ({ changes }) => {
@@ -318,6 +325,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       state.activities[activityKey(event.session, event.agent)] = event.activity ?? 'idle';
       // What a session allows depends on which of its agents are in a turn.
       void refreshSessions().catch(fail);
+      // A job says whether its orchestrator is in a turn, which may write nothing.
+      if (event.agent && leadsJob(event.session, event.agent)) void refresh().catch(fail);
     });
     current.on('chat.compacting', ({ session, agent, active }) => {
       state.compactions[activityKey(session, agent ?? null)] = active;

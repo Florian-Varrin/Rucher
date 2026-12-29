@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
@@ -12,6 +12,7 @@ afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 const FOLDER = '/home/dev/src/other/specs';
 const SESSION = { level: 'session', session: 'shop-cache' } as const;
 const AGENT = { ...SESSION, level: 'agent', agent: 'cache' } as const;
+const WORKSPACE = { level: 'workspace' } as const;
 
 async function loaded() {
   const [client, server] = memoryTransportPair();
@@ -35,8 +36,11 @@ test('a folder attached, moved or detached elsewhere is followed', async () => {
   await rpc.request('spec.move', { ...at, from: SESSION, to: AGENT });
   await vi.waitFor(() => expect(found()?.holders).toEqual([AGENT]));
 
+  await rpc.request('spec.move', { ...at, from: AGENT, to: WORKSPACE });
+  await vi.waitFor(() => expect(found()?.holders).toEqual([WORKSPACE]));
+
   await specs.show(found()!, 'checkout');
-  await rpc.request('spec.detach', { ...at, holder: AGENT });
+  await rpc.request('spec.detach', { ...at, holder: WORKSPACE });
   await vi.waitFor(() => expect(found()).toBeUndefined());
   expect(specs.state.shown).toBeNull();
 });
@@ -58,20 +62,17 @@ async function mounted() {
   return { ...context, element };
 }
 
-test('a workspace folder, which the feed does not tell, is read on coming back', async () => {
+test('coming back to the app reads the list again, keeping the entry shown', async () => {
   const { rpc, specs, found } = await mounted();
   await specs.show(specs.state.folders[0]!, 'checkout');
-  await rpc.request('spec.attach', {
-    workspace: 'shop',
-    folder: FOLDER,
-    holder: { level: 'workspace' },
-  });
-  await nextTick();
-  expect(found()).toBeUndefined();
+  const list = vi.spyOn(specs, 'refresh');
 
   window.dispatchEvent(new Event('focus'));
-  await vi.waitFor(() => expect(found()).toBeDefined());
+  expect(list).toHaveBeenCalledTimes(1);
+  await list.mock.results[0]!.value;
   expect(specs.state.shown).not.toBeNull();
+  expect(found()).toBeUndefined();
+  rpc.close();
 });
 
 test('the list does not move under the pointer', async () => {

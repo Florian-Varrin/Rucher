@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { toolsFor } from '@rucher/core';
 import { type MethodName, PARITY } from '@rucher/protocol';
-import { bootHost, type Host, soon } from './mirror-host.ts';
+import { bootHost, type Host, quiet, soon } from './mirror-host.ts';
 
 const READS = 'Writes nothing';
 const DEFINITIONS = 'Writes definition files, which no view of the desk shows';
@@ -646,6 +646,29 @@ story(
     );
   },
 );
+
+test('an orchestrator whose turn ends with nothing written is shown at rest', async () => {
+  host = await bootHost();
+  const h = host;
+  await open(h);
+  await planned(h, 'ttl');
+  await approve(h, 'ttl');
+  await jobOf(h, 'alpha');
+  const leader = () =>
+    h
+      .app()
+      .desk.state.snapshot!.workspaces[0]!.sessions.flatMap((one) => one.jobs)
+      .find((job) => job.leader)?.leader;
+  await vi.waitFor(() => expect(leader()?.state).toBe('at rest'), soon);
+  const name = leader()!.name!;
+  const { id } = (await h.agentRow(name))!;
+  await say(h, 'open', name);
+  await vi.waitFor(() => expect(leader()?.state).toBe('at work'), soon);
+  await quiet(h.app(), 500);
+  h.runnerOf(id!).report({ type: 'turn-end', reason: 'done' });
+  await vi.waitFor(() => expect(leader()?.state).toBe('at rest'), soon);
+  await h.check('a turn that ends with nothing written');
+}, 60_000);
 
 story(
   'applies the server moves itself',

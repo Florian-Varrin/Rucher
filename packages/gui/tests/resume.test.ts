@@ -278,3 +278,49 @@ test('the thread of a down agent says so with its cause', async () => {
 test('the time given to resume grows with the agents, two at a time', () => {
   expect([1, 2, 5].map(resumeTimeout)).toEqual([90_000, 90_000, 210_000]);
 });
+
+function pending(id: string, agent: string | null, who: 'owner' | 'human') {
+  return {
+    id,
+    type: 'blocked' as const,
+    author: 'server' as const,
+    agent,
+    job: null,
+    title: 'Stopped',
+    text: 'Stopped',
+    note: null,
+    options: [],
+    freeText: null,
+    detail: null,
+    expected: { who, why: 'stopped' },
+    at: '2026-01-01T13:36:00Z',
+  };
+}
+
+test('a stopped agent something waits on is not offered a second time', async () => {
+  const { desk, view, render } = await deskWith(['kept', 'mine', 'lead', 'free']);
+  view.pending = [pending('agent:100', 'kept', 'owner'), pending('agent:101', 'mine', 'human')];
+  view.pending.push(pending('lead:7', null, 'human'));
+  const [job] = (snapshotFixture.response.result as Snapshot).workspaces[0]!.sessions[0]!.jobs;
+  view.jobs = [{ ...job!, id: 7, agents: [], leader: { name: 'lead', state: 'stopped' } }];
+  await desk.refresh();
+  const offered = desk.state.stops.agents.map((item) => item.agent);
+  view.jobs = [];
+  const html = await render();
+  expect(offered).toEqual(['free']);
+  expect(html).toContain('1 agent stopped. Resume it?');
+
+  const asked: unknown[] = [];
+  const stops = createStops(
+    desk.state.stops,
+    (method, params) => {
+      asked.push(params);
+      return desk.request(method, params);
+    },
+    () => desk.state.snapshot,
+  );
+  await stops.resume();
+  desk.stop();
+  expect(asked).toContainEqual({ session: view.id, agents: ['free'] });
+  expect(asked).not.toContainEqual({});
+});

@@ -100,7 +100,15 @@ import {
 } from './apply-choices.ts';
 import { applyTries, serverMove } from './apply-tries.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
-import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
+import {
+  expectedOf,
+  type HeldGesture,
+  heldGestures,
+  isRunning,
+  jobOwner,
+  outdated,
+  PUSH_TOOL,
+} from './gestures.ts';
 import { leadState, leadStays, sessionLeaders } from './orchestrator.ts';
 import type { Carnet } from './carnet.ts';
 import { findingRows } from './finding-routes.ts';
@@ -660,6 +668,25 @@ function closedApplyEntries(scope: Scope): Entry[] {
   });
 }
 
+function openHeld(carnet: Carnet, session: string): HeldGesture[] {
+  return heldGestures(carnet, session).filter(
+    (held) => !isRunning(session, held.id) && !outdated(carnet, session, held),
+  );
+}
+
+// A held close asks about the report already: one decision, one item.
+function dropReportsBeingClosed({ carnet, session }: Scope, items: PendingItem[]): void {
+  if (!runsAgents(carnet, session)) return;
+  const closing = new Set(
+    openHeld(carnet, session)
+      .filter((held) => held.tool === 'agent_drop')
+      .flatMap((held) => held.agents.map(({ id }) => `agent:${id}`)),
+  );
+  if (closing.size === 0) return;
+  const kept = items.filter((item) => item.type !== 'report' || !closing.has(item.id));
+  items.splice(0, items.length, ...kept);
+}
+
 // What waits with no gesture of an agent behind it.
 function serverEntries(scope: Scope): Entry[] {
   return [
@@ -973,49 +1000,52 @@ function stepEntries(scope: Scope): Entry[] {
 
 export const HELD_OPTION = { run: 'gesture:run', refuse: 'gesture:refuse' } as const;
 
+// The report a held close would put away, to be read before answering.
+function closedReport(carnet: Carnet, held: HeldGesture): PendingItem['detail'] {
+  if (held.tool !== 'agent_drop' || held.agents.length !== 1) return null;
+  const agent = carnet.agents.byId(held.agents[0]!.id);
+  return agent?.reportPath ? { type: 'report', agent: agent.name } : null;
+}
+
 // The gestures of an owner that wait for the user.
 function heldEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
-  return heldGestures(carnet, session)
-    .filter((held) => !isRunning(session, held.id) && !outdated(carnet, session, held))
-    .map((held) => {
-      const agents = held.agents.map(({ name }) => name);
-      const steps =
-        held.job === null
-          ? []
-          : carnet.steps
-              .views(session, held.job)
-              .filter((view) => view.agent !== null && agents.includes(view.agent))
-              .map((view) => view.step.id);
-      const what = heldWhat(held.act, held.subjects);
-      return {
-        later: false,
-        item: {
-          id: `gesture:${held.id}`,
-          type: 'blocked' as const,
-          what,
-          author: 'server' as const,
-          agent: null,
-          job: jobOf(scope, held.job),
-          title: heldTitle(held.act, held.subjects),
-          text:
-            held.tool === PUSH_TOOL
-              ? held.why
-              : heldText({ ...held, agents: held.subjects, steps }),
-          note: null,
-          options: [
-            option(HELD_OPTION.run, HELD_LABELS.run(what), {
-              recommended: held.args['wary'] !== true,
-            }),
-            option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
-          ],
-          freeText: null,
-          detail: null,
-          at: held.at,
-        },
-      };
-    });
+  return openHeld(carnet, session).map((held) => {
+    const agents = held.agents.map(({ name }) => name);
+    const steps =
+      held.job === null
+        ? []
+        : carnet.steps
+            .views(session, held.job)
+            .filter((view) => view.agent !== null && agents.includes(view.agent))
+            .map((view) => view.step.id);
+    const what = heldWhat(held.act, held.subjects);
+    return {
+      later: false,
+      item: {
+        id: `gesture:${held.id}`,
+        type: 'blocked' as const,
+        what,
+        author: 'server' as const,
+        agent: null,
+        job: jobOf(scope, held.job),
+        title: heldTitle(held.act, held.subjects),
+        text:
+          held.tool === PUSH_TOOL ? held.why : heldText({ ...held, agents: held.subjects, steps }),
+        note: null,
+        options: [
+          option(HELD_OPTION.run, HELD_LABELS.run(what), {
+            recommended: held.args['wary'] !== true,
+          }),
+          option(HELD_OPTION.refuse, HELD_LABELS.refuse, { role: 'close' }),
+        ],
+        freeText: null,
+        detail: closedReport(carnet, held),
+        at: held.at,
+      },
+    };
+  });
 }
 
 export const LEAD_OPTION = { replace: 'lead:new', session: 'lead:session' } as const;
@@ -1308,6 +1338,7 @@ export function pendingList(
     ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
     ...entries.filter((entry) => entry.later).map((entry) => entry.item),
   ].filter((item) => !actedOn(item, acting));
+  dropReportsBeingClosed(scope, items);
   judge(carnet, session, items);
   const listed = runsAgents(carnet, session) ? items : items.map(recordOnly);
   const aside = runsAgents(carnet, session)
