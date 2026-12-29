@@ -5,4 +5,4 @@
 '@rucher/gui': minor
 ---
 
-A job ends when it is declared done, by its orchestrator or by you with Done, which says what is missing.
+A job ends when it is declared done, by its orchestrator or by you with "Mark job as done", which says what is missing.

@@ -12,6 +12,8 @@ metadata:
 - Protocol agent methods: schemas in `packages/protocol/src/agents.ts`, parity table `parity.ts`; the data they return mapped in `packages/core/src/agent-data.ts`; server read handlers in `packages/server/src/server.ts`.
 - Server (`packages/server/src/`): the main's runners `runners.ts`, the agents' `agent-runners.ts`, orchestrators `leaders.ts`, plan steps `scheduler.ts`, token limits `token-limits.ts`; behaviour in `docs/server/`, one file per topic.
 - What waits and who decides: `packages/core/src/pending.ts`, `gestures.ts`, `permissions.ts`, `push.ts`, answers in `actions/reply.ts`.
+- Specs: core `specs.ts`, `spec-job.ts` (index agent), `spec-news.ts` (changes told), `spec-parts.ts`; data in `packages/carnet/src/specs.ts`.
+- The server's apply: core `apply-engine.ts`, `apply-tries.ts` (sent back by itself), `apply-choices.ts`, `applied-commit.ts`; app notices `notices.ts`.
 - MCP tools and their zod schemas: `packages/core/src/mcp/tools.ts`, session resolution `mcp/session.ts`; the server `packages/mcp/src/server.ts`; instructions `packages/render/src/mcp/instructions.ts`.
 - Agent lifecycle and statuses: `packages/carnet/src/agents.ts`; report summaries gathered in `packages/core/src/kinds.ts`, worded in `packages/render/src/agents/texts.ts`; kind registry: `packages/config/src/kind-registry.ts` (schemas, `kindDefOf`, `stepTransition` in `packages/protocol/src/kinds.ts`).
 - Step chains: `packages/carnet/src/step-runs.ts` and `job-steps.ts`, `packages/core/src/chain-steps.ts` and `loop.ts`, `next-steps.ts` (gathers), `packages/render/src/agents/next-steps.ts` and `run-step.ts` (wording).
@@ -26,4 +28,4 @@ metadata:
 - Kinds, presets, profiles, config schema and resolver, layered loader and the generated texts: `packages/config/src/`.
 - Generated plugin files and prompts come from `docs/workflow.md`, `docs/kinds/` and `docs/actions/` (`packages/cli/scripts/build-skill.ts`, which also copies the plugin into `packages/cli/plugin`; the cli package's `build` copies it as well, through `scripts/copy-plugin.ts`).
 
-Checked against the tree on 2026-12-28.
+Checked against the tree on 2026-12-29.
