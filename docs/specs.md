@@ -62,7 +62,7 @@ An index is taken whole or not at all, and each problem is reported with its lin
 
 Whether the files and headings exist is not part of this check: [`rucher spec index`](#commands) also checks them.
 
-When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs window say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
+When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs panel say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
 
 ## Spec folders
 

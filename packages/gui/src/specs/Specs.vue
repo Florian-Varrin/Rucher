@@ -564,6 +564,7 @@ li {
   padding: 4px 0 8px;
 }
 .attach input {
+  box-sizing: border-box;
   flex: 1 0 100%;
   min-width: 0;
   font-family: var(--mono);
