@@ -244,15 +244,33 @@ fn notify(
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+struct Dropped {
+    paths: Vec<String>,
+    x: f64,
+    y: f64,
+}
+
 fn on_window_event(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
         let app = window.app_handle();
         app.state::<AppState>().allowed.add(paths.iter().cloned());
         let paths: Vec<String> = paths
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        let _ = app.emit(DROP_EVENT, paths);
+        // Only Windows gives physical pixels, whatever the type says.
+        let scale = if cfg!(windows) {
+            window.scale_factor().unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        let dropped = Dropped {
+            paths,
+            x: position.x / scale,
+            y: position.y / scale,
+        };
+        let _ = app.emit(DROP_EVENT, dropped);
     }
 }
 

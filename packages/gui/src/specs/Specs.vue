@@ -1,138 +1,204 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import type { SpecFolderView, SpecHolder, SpecLaunch } from '@rucher/protocol';
-import { focusComposer } from '../chat/focus.ts';
-import Markdown from '../chat/Markdown.vue';
-import type { Platform } from '../platform/platform.ts';
-import { clickOutside } from '../ui/outside.ts';
+import type { Layout } from '../layout/layout.ts';
+import Splitter from '../layout/Splitter.vue';
+import type { DropPoint, Platform } from '../platform/platform.ts';
+import { carriesFiles } from '../references/paths.ts';
 import type { SpecsAt } from '../shell/commands.ts';
 import type { Specs } from './store.ts';
 
 const props = defineProps<{
   specs: Specs;
+  layout: Layout;
   workspace: string | null;
   canLaunch: boolean;
   session?: string | null;
   platform?: Platform;
+  // No workspace is open: the panel is off screen.
+  away?: boolean;
+  offline?: boolean;
 }>();
 const state = props.specs.state;
 
-const dialog = useTemplateRef<HTMLDialogElement>('dialog');
-const shown = ref(false);
-const outside = clickOutside(() => dialog.value?.close());
+const panel = useTemplateRef<HTMLElement>('panel');
+const folded = computed(() => props.layout.specs.folded);
+const onScreen = computed(() => !props.away && !props.layout.hidden.left && !folded.value);
+const form = ref(false);
+const path = ref('');
+const chosen = ref<'session' | 'workspace'>('session');
+const level = computed(() => (props.session ? chosen.value : 'workspace'));
 
-function focus(testid: string): void {
-  dialog.value?.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
+const holdsFocus = () => panel.value?.contains(document.activeElement) === true;
+
+function focus(testid: string): boolean {
+  const target = panel.value?.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+  target?.focus();
+  return !!target;
 }
 
+const home = () => focus(form.value ? 'specs-path' : 'specs-add');
+
+// A read hashes the files: none for a panel that shows nothing.
+function read(shown = false): void {
+  const { workspace, specs } = props;
+  if (!onScreen.value || props.offline || !workspace) return;
+  const known = state.workspace === workspace;
+  if (known && state.loading) return;
+  // `load` empties the refusal shown.
+  if (known && (state.folders.length > 0 || state.error)) void specs.refresh(shown);
+  else void specs.load(workspace);
+}
+
+// Unfolding by click puts the list under the pointer, which must not hold back the first read.
+watch([onScreen, () => props.offline, () => props.workspace], ([on], [was]) => read(on && !was));
+watch(
+  onScreen,
+  (on) => {
+    props.specs.follow(on);
+    // A list taken off screen gets no `pointerleave`.
+    if (!on) props.specs.hold(false);
+  },
+  { immediate: true },
+);
+onMounted(() => read());
+
 async function open(at?: SpecsAt): Promise<void> {
-  if (!props.workspace || !dialog.value || dialog.value.open) return;
-  dialog.value.showModal();
-  shown.value = true;
-  if (at) {
-    // An entry left open hides the list.
-    props.specs.back();
-    await nextTick();
-    focus('specs-path');
+  const { workspace, layout } = props;
+  if (!workspace) return;
+  layout.hidden.left = false;
+  layout.specs.folded = false;
+  if (at?.to === 'attach') {
+    form.value = true;
+    path.value = at.path;
   }
-  if (at?.to === 'attach') path.value = at.path;
-  await props.specs.load(props.workspace);
+  const loaded = props.specs.load(workspace);
+  await nextTick();
+  if (!at) focus('specs-refresh');
+  else focus(at.to === 'attach' ? 'specs-path' : 'specs-toggle');
+  await loaded;
   if (!at || at.to === 'attach') return;
   await nextTick();
   // Not once the user has gone elsewhere.
-  if ((document.activeElement as HTMLElement | null)?.dataset.testid !== 'specs-path') return;
-  focus(`specs-${at.to}`);
+  if ((document.activeElement as HTMLElement | null)?.dataset.testid !== 'specs-toggle') return;
+  if (focus(`specs-${at.to}`)) return;
+  form.value = true;
+  await nextTick();
+  focus('specs-path');
 }
 
-function closed(): void {
-  shown.value = false;
-  props.specs.hold(false);
-  const active = document.activeElement;
-  if (active === document.body || dialog.value?.contains(active)) void focusComposer();
+function toggle(): void {
+  if (!folded.value && holdsFocus()) focus('specs-toggle');
+  props.layout.specs.folded = !folded.value;
 }
 
-// Escape leaves an open entry before it leaves the window.
-function cancel(event: Event): void {
-  if (!state.shown) return;
-  event.preventDefault();
-  void back();
+async function add(): Promise<void> {
+  form.value = folded.value || !form.value;
+  props.layout.specs.folded = false;
+  await nextTick();
+  home();
+}
+
+async function dismiss(): Promise<void> {
+  form.value = false;
+  await nextTick();
+  home();
 }
 
 let opener: HTMLElement | null = null;
 
 async function show(folder: SpecFolderView, entry: string, event: Event): Promise<void> {
   opener = event.currentTarget as HTMLElement;
-  const open = props.platform?.openPage;
-  await props.specs.show(folder, entry, open && ((file) => open(file)));
-  if (!state.shown) return;
-  await nextTick();
-  dialog.value?.querySelector<HTMLElement>('[data-testid="specs-back"]')?.focus();
+  const openPage = props.platform?.openPage;
+  await props.specs.show(folder, entry, openPage && ((file) => openPage(file)));
 }
 
-async function back(): Promise<void> {
-  props.specs.back();
-  await nextTick();
-  opener?.focus();
-}
+// Back from the reading window, to the line it was opened from.
+watch(
+  () => state.shown,
+  async (shown, before) => {
+    if (shown || !before) return;
+    await nextTick();
+    const active = document.activeElement;
+    if (active !== document.body && !active?.closest('[data-testid="specs-window"]')) return;
+    if (opener?.isConnected) opener.focus();
+    else home();
+  },
+);
 
 async function writeIndex(spec: SpecLaunch): Promise<void> {
-  if (props.session) await changed(props.specs.index(props.session, spec));
+  if (props.session) await props.specs.index(props.session, spec);
 }
-
-const path = ref('');
-const chosen = ref<'session' | 'workspace'>('session');
-const level = computed(() => (props.session ? chosen.value : 'workspace'));
 
 const holderAt = (to: 'session' | 'workspace'): SpecHolder =>
   to === 'workspace' ? { level: to } : { level: to, session: props.session! };
 
 async function attach(folder = path.value.trim()): Promise<void> {
   if (!folder) return;
+  const workspace = props.workspace!;
   path.value = folder;
-  await changed(
-    props.specs.attachFolder(folder, holderAt(level.value)).then((attached) => {
-      if (attached) path.value = '';
-      return attached;
-    }),
-  );
+  const attached = await props.specs.attachFolder(folder, holderAt(level.value), workspace);
+  if (props.workspace !== workspace) return;
+  if (attached) path.value = '';
+  else form.value = true;
 }
 
 async function browse(): Promise<void> {
+  const { workspace } = props;
   const folder = await props.platform?.pickFolder?.();
-  if (folder) await attach(folder);
+  if (folder && props.workspace === workspace) await attach(folder);
 }
 
 // One after the other: each attach reloads the list, which clears the error.
-async function attachAll(folders: readonly string[], holder: SpecHolder): Promise<void> {
+async function attachAll(
+  folders: readonly string[],
+  holder: SpecHolder,
+  workspace: string,
+): Promise<void> {
   const refused: string[] = [];
   for (const folder of folders) {
-    if (!(await props.specs.attachFolder(folder, holder))) {
-      refused.push(`${folder}: ${state.error}`);
-    }
+    const attached = await props.specs.attachFolder(folder, holder, workspace);
+    if (!attached && props.workspace === workspace) refused.push(`${folder}: ${state.error}`);
   }
-  if (refused.length > 0) state.error = refused.join('\n');
+  if (refused.length === 0 || props.workspace !== workspace) return;
+  state.error = refused.join('\n');
+  form.value = true;
+}
+
+function takesDrop(at?: DropPoint): boolean {
+  return !!at && panel.value?.contains(document.elementFromPoint(at.x, at.y)) === true;
 }
 
 let dropping = Promise.resolve();
-const stopDrop = props.platform?.onDrop?.((paths) => {
-  if (!shown.value) return;
+const stopDrop = props.platform?.onDrop?.((paths, at) => {
+  const { workspace } = props;
+  if (!workspace || !takesDrop(at)) return;
+  props.layout.specs.folded = false;
   const holder = holderAt(level.value);
-  dropping = dropping.then(() => attachAll(paths, holder));
+  dropping = dropping.then(async () => {
+    // A folded panel may not have read this workspace yet.
+    if (state.workspace !== workspace && props.workspace === workspace) {
+      await props.specs.load(workspace);
+    }
+    await attachAll(paths, holder, workspace);
+  });
 });
 onUnmounted(() => stopDrop?.());
 
-// The desktop shell gives a drop's paths itself; a browser gives none.
-function droppedInPage(): void {
-  if (!props.platform?.onDrop) state.error = 'The browser gives no path: type the folder path.';
+function draggedOver(event: DragEvent): void {
+  if (!carriesFiles(event.dataTransfer)) return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 
-// The control used is gone once the list is read again.
-async function changed(run: Promise<boolean>): Promise<void> {
-  await run;
-  await nextTick();
-  if (!dialog.value?.contains(document.activeElement)) {
-    focus('specs-path');
-  }
+// The desktop shell gives a drop's paths itself; a browser gives none.
+function droppedInPage(event: DragEvent): void {
+  if (!carriesFiles(event.dataTransfer)) return;
+  draggedOver(event);
+  if (props.platform?.onDrop) return;
+  props.layout.specs.folded = false;
+  form.value = true;
+  state.error = 'The browser gives no path: type the folder path.';
 }
 
 function holderName(holder: SpecFolderView['holders'][number]): string {
@@ -140,8 +206,6 @@ function holderName(holder: SpecFolderView['holders'][number]): string {
   const session = `session ${holder.sessionName ?? holder.session}`;
   return holder.agent ? `agent ${holder.agent} (${session})` : session;
 }
-
-const isMarkdown = (file: string) => /\.(md|markdown)$/i.test(file);
 
 function readers(change: SpecFolderView['changed'][number]): string {
   return change.readers
@@ -154,98 +218,101 @@ function readers(change: SpecFolderView['changed'][number]): string {
     .join(', ');
 }
 
+props.specs.turn(props.workspace);
 watch(
   () => props.workspace,
-  () => dialog.value?.close(),
+  (workspace) => {
+    props.specs.turn(workspace);
+    form.value = false;
+    path.value = '';
+  },
 );
 
 // Nothing tells of an index edited on disk: coming back to the app reads it.
 function returned(): void {
-  if (shown.value) void props.specs.refresh();
+  if (onScreen.value) void props.specs.refresh();
 }
 onMounted(() => window.addEventListener('focus', returned));
 onUnmounted(() => window.removeEventListener('focus', returned));
 
 // A list read again may drop what held the focus.
-watch(
-  () => state.folders,
-  async () => {
-    if (!dialog.value?.contains(document.activeElement)) return;
-    await nextTick();
-    if (!dialog.value?.contains(document.activeElement)) focus('specs-path');
-  },
-);
+watch([() => state.folders, () => state.create], async () => {
+  if (!holdsFocus()) return;
+  await nextTick();
+  if (document.activeElement === document.body) home();
+});
 
-defineExpose({ open, shown });
+defineExpose({ open, takesDrop, reading: computed(() => state.shown !== null) });
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="window"
-    aria-labelledby="specs-title"
-    data-testid="specs-window"
-    @close="closed"
-    @cancel="cancel"
-    @mousedown="outside.press"
-    @mouseup="outside.release"
-    @dragover.prevent.stop
-    @drop.prevent.stop="droppedInPage"
+  <section
+    ref="panel"
+    class="specs"
+    :class="{ folded }"
+    :style="folded ? undefined : { height: `${layout.specs.height}px` }"
+    aria-label="Specs"
+    data-testid="specs-panel"
+    @dragover="draggedOver"
+    @drop="droppedInPage"
   >
-    <section class="specs">
-      <header>
-        <h3 id="specs-title">Specs</h3>
+    <Splitter
+      v-show="!folded"
+      :layout="layout"
+      side="specs"
+      label="Resize the specs panel"
+      :shown="() => panel?.offsetHeight ?? 0"
+    />
+    <header>
+      <h2>
         <button
           type="button"
-          class="link"
-          data-testid="specs-refresh"
-          @click="workspace && specs.load(workspace)"
+          class="fold"
+          data-testid="specs-toggle"
+          :aria-expanded="!folded"
+          @mousedown.prevent
+          @click="toggle"
         >
-          refresh
+          <span aria-hidden="true">{{ folded ? '▸' : '▾' }}</span> Specs
         </button>
-        <button type="button" class="link" data-testid="specs-close" @click="dialog?.close()">
-          close
-        </button>
-      </header>
-      <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
-        {{ state.error }}
-      </p>
+      </h2>
       <button
-        v-if="state.create"
+        v-if="!folded"
         type="button"
-        class="ask"
-        data-testid="specs-create"
-        :disabled="!canLaunch"
-        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
-        @click="writeIndex(state.create!)"
+        class="link"
+        data-testid="specs-refresh"
+        @click="workspace && specs.load(workspace)"
       >
-        Create the index
+        refresh
       </button>
-      <p v-if="state.started" role="status" data-testid="specs-started">
-        {{ state.started }} launched: the index will wait for you.
-      </p>
-
-      <article v-if="state.shown" data-testid="specs-entry">
-        <button type="button" class="link" data-testid="specs-back" @click="back">← back</button>
-        <p class="muted path">
-          {{ state.shown.file
-          }}<template v-if="state.shown.revision !== null">
-            · revision {{ state.shown.revision }}</template
-          >
-        </p>
-        <Markdown v-if="isMarkdown(state.shown.file)" :text="state.shown.text" />
-        <pre v-else class="plain">{{ state.shown.text }}</pre>
-      </article>
-
-      <!-- Kept mounted: coming back finds the fold state and the button left from. -->
+      <button
+        type="button"
+        class="add"
+        data-testid="specs-add"
+        aria-label="Attach a spec folder"
+        title="Attach a spec folder"
+        :aria-expanded="form && !folded"
+        @mousedown.prevent
+        @click="add"
+      >
+        +
+      </button>
+    </header>
+    <!-- Kept mounted: unfolding finds the form and the entries left open. -->
+    <div v-show="!folded" class="body">
       <!-- Rows that move under the pointer would take a click meant for another. -->
       <div
-        v-show="!state.shown"
         data-testid="specs-list"
         @pointerenter="specs.hold(true)"
         @pointerleave="specs.hold(false)"
       >
-        <form class="attach" data-testid="specs-attach" @submit.prevent="attach()">
+        <form
+          v-show="form"
+          class="attach"
+          data-testid="specs-attach"
+          @submit.prevent="attach()"
+          @keydown.esc.stop.prevent="dismiss"
+        >
           <input
             v-model="path"
             data-testid="specs-path"
@@ -283,7 +350,7 @@ defineExpose({ open, shown });
                 type="button"
                 class="link"
                 data-testid="specs-move"
-                @click="changed(specs.move(folder, holder, holderAt('workspace')))"
+                @click="specs.move(folder, holder, holderAt('workspace'))"
               >
                 move to workspace
               </button>
@@ -292,7 +359,7 @@ defineExpose({ open, shown });
                 type="button"
                 class="link"
                 data-testid="specs-move"
-                @click="changed(specs.move(folder, holder, holderAt('session')))"
+                @click="specs.move(folder, holder, holderAt('session'))"
               >
                 move to this session
               </button>
@@ -301,7 +368,7 @@ defineExpose({ open, shown });
                 class="link"
                 data-testid="specs-detach"
                 :aria-label="`Detach ${folder.path} from ${holderName(holder)}`"
-                @click="changed(specs.detach(folder, holder))"
+                @click="specs.detach(folder, holder)"
               >
                 detach
               </button>
@@ -377,48 +444,118 @@ defineExpose({ open, shown });
           </button>
         </section>
       </div>
-    </section>
-  </dialog>
+    </div>
+    <!-- Outside what scrolls to stay in view, and below it so no row moves. -->
+    <div
+      v-show="!folded && (state.error || state.create || state.started)"
+      class="notices"
+      data-testid="specs-notices"
+    >
+      <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
+        {{ state.error }}
+      </p>
+      <button
+        v-if="state.create"
+        type="button"
+        class="ask"
+        data-testid="specs-create"
+        :disabled="!canLaunch"
+        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+        @click="writeIndex(state.create!)"
+      >
+        Create the index
+      </button>
+      <p v-if="state.started" role="status" data-testid="specs-started">
+        {{ state.started }} launched: the index will wait for you.
+      </p>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.window {
-  width: min(48rem, 92vw);
-  max-height: 80vh;
-  padding: 0;
-  border-radius: 14px;
-}
 .specs {
-  padding: 16px 18px;
-  font-size: var(--fs-l);
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 40px;
+  background: var(--panel);
+  font-size: var(--fs);
   color: var(--fg);
+}
+/* Unfolded, the splitter draws the line. */
+.specs.folded {
+  flex: none;
+  border-top: 1px solid var(--border);
 }
 header {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
 }
-h3,
+h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-l);
+}
+.fold,
+.add {
+  border: 0;
+  background: none;
+}
+.fold {
+  width: 100%;
+  padding: 2px 4px;
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.add {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-title);
+  line-height: 1;
+}
+.add:hover {
+  color: var(--fg-strong);
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+.notices {
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow: auto;
+  padding: 4px 12px 8px;
+  border-top: 1px solid var(--border);
+}
+.notices .ask {
+  margin-top: 4px;
+}
 h5 {
-  margin: 0 0 4px;
+  margin: 8px 0 4px;
   font-size: var(--fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
 }
-h3 {
-  flex: 1;
-}
-h5 {
-  margin-top: 8px;
-}
 h4 {
   margin: 0;
   font-size: var(--fs);
 }
+.path,
+li {
+  overflow-wrap: anywhere;
+}
 .path {
   font-family: var(--mono);
-  overflow-wrap: anywhere;
 }
 .folder {
   padding: 10px 0;
@@ -436,23 +573,19 @@ li {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   padding: 2px 0;
 }
 .attach {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 0;
+  gap: 6px;
+  padding: 4px 0 8px;
 }
 .attach input {
-  flex: 1;
-  min-width: 14rem;
-  font-family: var(--mono);
-}
-.plain {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  flex: 1 0 100%;
+  min-width: 0;
   font-family: var(--mono);
 }
 input:focus-visible,
@@ -473,6 +606,7 @@ summary {
 .error {
   color: var(--danger);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .link {
   padding: 0;
@@ -481,6 +615,7 @@ summary {
   color: var(--accent);
   font-family: var(--mono);
   font-size: var(--fs-s);
+  text-align: left;
 }
 .ask {
   margin-top: 8px;

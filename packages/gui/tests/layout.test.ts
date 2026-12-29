@@ -7,6 +7,7 @@ import {
   PANELS,
   readWidths,
   leaveSide,
+  SPECS,
 } from '../src/layout/layout.ts';
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -80,4 +81,17 @@ test('hiding a panel that holds the focus moves it to the composer, else to the 
     leave(inside, false);
     expect(focused).toEqual(['composer', 'button']);
   }
+});
+
+test('a value saved before the specs panel loads, and the panel is kept', async () => {
+  const storage = memoryStorage({
+    'rucher.gui.layout': '{"left":300,"right":400,"hidden":{"left":true}}',
+  });
+  const layout = createLayout(storage);
+  expect(layout.widths).toEqual({ left: 300, right: 400 });
+  expect(layout.specs).toEqual({ height: SPECS.initial, folded: false });
+  layout.resizeSpecs(10_000);
+  layout.specs.folded = true;
+  await nextTick();
+  expect(createLayout(storage).specs).toEqual({ height: SPECS.max, folded: true });
 });

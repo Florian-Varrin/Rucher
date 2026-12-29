@@ -1,12 +1,38 @@
 <script setup lang="ts">
-import { type Layout, lockSelection, PANELS, type Side, STEP } from './layout.ts';
+import { computed } from 'vue';
+import { type Layout, lockSelection, PANELS, type Side, SPECS, STEP } from './layout.ts';
 
-const props = defineProps<{ layout: Layout; side: Side; label: string }>();
+// `specs` lies above its panel and sets a height; a side lies beside its panel and sets a width.
+const props = defineProps<{
+  layout: Layout;
+  side: Side | 'specs';
+  label: string;
+  // The panel's size on screen, which a low window keeps under the saved one.
+  shown?: () => number;
+}>();
 
-// Moving right widens the left panel and narrows the right one.
+const vertical = props.side === 'specs';
+// Moving right widens the left panel and narrows the right one; moving up makes `specs` taller.
 const direction = props.side === 'left' ? 1 : -1;
+const bounds = props.side === 'specs' ? SPECS : PANELS[props.side];
+const value = computed(() =>
+  props.side === 'specs' ? props.layout.specs.height : props.layout.widths[props.side],
+);
+const current = (): number => props.shown?.() || value.value;
 
-let origin: { x: number; width: number } | null = null;
+function resize(size: number): void {
+  if (props.side === 'specs') props.layout.resizeSpecs(size);
+  else props.layout.resize(props.side, size);
+}
+
+function reset(): void {
+  if (props.side === 'specs') props.layout.resetSpecs();
+  else props.layout.reset(props.side);
+}
+
+const pointer = (event: PointerEvent): number => (vertical ? event.clientY : event.clientX);
+
+let origin: { at: number; size: number } | null = null;
 let unlock: (() => void) | null = null;
 
 function down(event: PointerEvent): void {
@@ -16,13 +42,13 @@ function down(event: PointerEvent): void {
   target.setPointerCapture(event.pointerId);
   target.focus();
   unlock?.();
-  unlock = lockSelection(document.body.style);
-  origin = { x: event.clientX, width: props.layout.widths[props.side] };
+  unlock = lockSelection(document.body.style, vertical ? 'row-resize' : 'col-resize');
+  origin = { at: pointer(event), size: current() };
 }
 
 function move(event: PointerEvent): void {
   if (!origin) return;
-  props.layout.resize(props.side, origin.width + direction * (event.clientX - origin.x));
+  resize(origin.size + direction * (pointer(event) - origin.at));
 }
 
 function up(): void {
@@ -32,32 +58,37 @@ function up(): void {
 }
 
 function key(event: KeyboardEvent): void {
-  const width = props.layout.widths[props.side];
+  const size = current();
   const step = event.shiftKey ? STEP * 4 : STEP;
+  const [shrink, grow] = vertical
+    ? ['ArrowDown', 'ArrowUp']
+    : direction > 0
+      ? ['ArrowLeft', 'ArrowRight']
+      : ['ArrowRight', 'ArrowLeft'];
   const moves: Record<string, number> = {
-    ArrowLeft: width - direction * step,
-    ArrowRight: width + direction * step,
-    Home: PANELS[props.side].min,
-    End: PANELS[props.side].max,
+    [shrink!]: size - step,
+    [grow!]: size + step,
+    Home: bounds.min,
+    End: bounds.max,
   };
   const next = moves[event.key];
   if (next === undefined) return;
   event.preventDefault();
-  props.layout.resize(props.side, next);
+  resize(next);
 }
 </script>
 
 <template>
   <div
     class="splitter"
-    :class="side"
+    :class="vertical ? 'horizontal' : side"
     role="separator"
     tabindex="0"
-    aria-orientation="vertical"
+    :aria-orientation="vertical ? 'horizontal' : 'vertical'"
     :aria-label="label"
-    :aria-valuenow="layout.widths[side]"
-    :aria-valuemin="PANELS[side].min"
-    :aria-valuemax="PANELS[side].max"
+    :aria-valuenow="value"
+    :aria-valuemin="bounds.min"
+    :aria-valuemax="bounds.max"
     :data-testid="`splitter-${side}`"
     title="Drag or use the arrow keys; double-click resets"
     @pointerdown="down"
@@ -65,7 +96,7 @@ function key(event: KeyboardEvent): void {
     @pointerup="up"
     @pointercancel="up"
     @lostpointercapture="up"
-    @dblclick="layout.reset(side)"
+    @dblclick="reset"
     @keydown="key"
   />
 </template>
@@ -88,6 +119,13 @@ function key(event: KeyboardEvent): void {
 }
 .splitter.right {
   margin: 0 -3px 0 -2px;
+}
+.splitter.horizontal {
+  width: auto;
+  height: 1px;
+  padding: 2px 0;
+  margin: -2px 0 -3px;
+  cursor: row-resize;
 }
 .splitter:hover,
 .splitter:focus-visible {

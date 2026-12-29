@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { createApp, h } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
-import Specs from '../src/specs/Specs.vue';
 import { createSpecs } from '../src/specs/store.ts';
+import { mountPanel } from './specs-panel.ts';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
@@ -47,19 +46,10 @@ test('a folder attached, moved or detached elsewhere is followed', async () => {
 
 async function mounted() {
   const context = await loaded();
-  const element = document.createElement('div');
-  document.body.append(element);
-  const app = createApp({
-    render: () =>
-      h(Specs, { ref: 'view', specs: context.specs, workspace: 'shop', canLaunch: true }),
-  });
-  const root = app.mount(element);
-  cleanups.push(() => {
-    app.unmount();
-    element.remove();
-  });
-  await (root.$refs.view as unknown as { open(): Promise<void> }).open();
-  return { ...context, element };
+  const panel = mountPanel(context.specs);
+  cleanups.push(panel.unmount);
+  await panel.view.open();
+  return { ...context, element: panel.element, click: panel.click };
 }
 
 test('coming back to the app reads the list again, keeping the entry shown', async () => {
@@ -73,6 +63,17 @@ test('coming back to the app reads the list again, keeping the entry shown', asy
   expect(specs.state.shown).not.toBeNull();
   expect(found()).toBeUndefined();
   rpc.close();
+});
+
+test('unfolding under the pointer shows what changed while folded', async () => {
+  const { rpc, found, element, click } = await mounted();
+  await click('specs-toggle');
+  await rpc.request('spec.attach', { workspace: 'shop', folder: FOLDER, holder: SESSION });
+  await click('specs-toggle');
+  element
+    .querySelector('[data-testid="specs-list"]')!
+    .dispatchEvent(new PointerEvent('pointerenter'));
+  await vi.waitFor(() => expect(found()).toBeDefined());
 });
 
 test('the list does not move under the pointer', async () => {

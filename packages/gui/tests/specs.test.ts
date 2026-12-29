@@ -11,6 +11,8 @@ import { serveMock } from '../src/mock/server.ts';
 import { COMMANDS, listed } from '../src/shell/commands.ts';
 import { createSpecs } from '../src/specs/store.ts';
 import { host } from './command-host.ts';
+import { createLayout } from '../src/layout/layout.ts';
+import { noStorage } from './specs-panel.ts';
 
 async function loaded() {
   const [client, server] = memoryTransportPair();
@@ -27,12 +29,19 @@ async function render(specs: Awaited<ReturnType<typeof loaded>>, canLaunch: bool
   const { createSSRApp, h } = await import('vue');
   const { renderToString } = await import('vue/server-renderer');
   const { default: Specs } = await import('../src/specs/Specs.vue');
+  const { default: SpecEntry } = await import('../src/specs/SpecEntry.vue');
+  const layout = createLayout(noStorage);
   return renderToString(
-    createSSRApp({ render: () => h(Specs, { specs, workspace: 'shop', canLaunch }) }),
+    createSSRApp({
+      render: () => [
+        h(Specs, { specs, layout, workspace: 'shop', canLaunch }),
+        h(SpecEntry, { specs }),
+      ],
+    }),
   );
 }
 
-test('the window shows each folder with what changed, and an entry once opened', async () => {
+test('the panel shows each folder with what changed, and an entry once opened', async () => {
   const specs = await loaded();
   const page = await render(specs, true);
   expect(page).toContain('revision 45');
@@ -52,20 +61,11 @@ test('without a session to ask, regenerating is disabled', async () => {
   expect(await render(await loaded(), false)).toMatch(/data-testid="specs-regen"[^>]* disabled/);
 });
 
-test('the window opens from the palette', () => {
+test('the panel is shown from the palette', () => {
   const found = listed(COMMANDS, host()).find((command) => command.id === 'specs');
   const opened = host();
   void found!.run(opened, '');
   expect(opened.calls).toEqual(['specs']);
-});
-
-test('the list stays mounted under an open entry, so going back finds its place', async () => {
-  const specs = await loaded();
-  await specs.show(specs.state.folders[0]!, 'checkout');
-  const page = await render(specs, true);
-  expect(page).toContain('An open cart is not an order.');
-  expect(page).toMatch(/data-testid="specs-list" style="display:none;?"/);
-  expect(page).toContain('All entries (2)');
 });
 
 test('each attachment shows its holder, with a form to add one', async () => {
@@ -136,7 +136,7 @@ test('a link written by a model never reaches the command that opens a file', as
   ]);
 });
 
-test('the palette opens the window where the gesture is', () => {
+test('the palette shows the panel where the gesture is', () => {
   for (const [id, args, at] of [
     ['spec-attach', ' ~/specs ', { to: 'attach', path: '~/specs' }],
     ['spec-detach', '', { to: 'detach' }],
@@ -224,4 +224,62 @@ test('a list older than the one shown is dropped', async () => {
   lists[0]!.resolve(['/a']);
   await load;
   expect(paths()).toEqual(['/b']);
+});
+
+function deferred() {
+  const specs = createSpecs();
+  const calls: { method: string; resolve: (value: unknown) => void; reject: (e: Error) => void }[] =
+    [];
+  specs.attach({
+    on: () => () => {},
+    request: (method: string) =>
+      new Promise((resolve, reject) => calls.push({ method, resolve, reject })),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  const list = (path: string) => ({ folders: [{ path }] });
+  return { specs, calls, list };
+}
+
+const refusal = () =>
+  Object.assign(new Error('No index'), { data: { spec: { folder: '/a', attach: 'workspace' } } });
+
+test('what was asked before a switch neither lists nor shows after it', async () => {
+  for (const turned of ['load', 'turn'] as const) {
+    const { specs, calls, list } = deferred();
+    const first = specs.load('shop');
+    calls[0]!.resolve(list('/a'));
+    await first;
+    const accepted = specs.attachFolder('/x', { level: 'workspace' });
+    const refused = specs.attachFolder('/y', { level: 'workspace' });
+    const read = specs.show(FOLDER, 'checkout');
+    // A folded panel reads nothing: it only tells of the switch.
+    if (turned === 'load') void specs.load('blog');
+    else specs.turn('blog');
+    const asked = calls.length;
+    calls[1]!.resolve({});
+    calls[2]!.reject(refusal());
+    calls[3]!.resolve({ file: '/a/checkout.md', text: 'a', revision: null });
+    expect(await Promise.all([accepted, refused, read])).toEqual([true, false, undefined]);
+    expect(calls.length).toBe(asked);
+    expect([specs.state.error, specs.state.create, specs.state.shown]).toEqual([null, null, null]);
+  }
+});
+
+test('a list read ends the error of a failed one, and keeps a refusal', async () => {
+  const { specs, calls, list } = deferred();
+  const load = specs.load('shop');
+  calls[0]!.reject(new Error('Connection closed'));
+  await load;
+  expect(specs.state.error).toBe('Connection closed');
+  const again = specs.refresh();
+  calls[1]!.resolve(list('/a'));
+  await again;
+  expect(specs.state.error).toBeNull();
+
+  const attach = specs.attachFolder('/x', { level: 'workspace' });
+  calls[2]!.reject(refusal());
+  await attach;
+  const kept = specs.refresh();
+  calls[3]!.resolve(list('/a'));
+  await kept;
+  expect([specs.state.error, specs.state.create?.folder]).toEqual(['No index', '/a']);
 });

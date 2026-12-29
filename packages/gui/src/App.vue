@@ -20,7 +20,8 @@ import JobDoneDialog from './desk/JobDoneDialog.vue';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
-import SpecsWindow from './specs/Specs.vue';
+import SpecEntry from './specs/SpecEntry.vue';
+import SpecsPanel from './specs/Specs.vue';
 import { createSpecs } from './specs/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
@@ -88,8 +89,8 @@ provide(
     modal,
     paletteOpen,
     launcher,
-    () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
-    () => specsView.value?.shown === true,
+    () => chatView.value?.referencesOpen === true || specs.state.shown !== null,
+    (at) => specs.state.shown !== null || specsView.value?.takesDrop(at) === true,
   ),
 );
 provide(OPEN_AGENT, openAgent);
@@ -137,7 +138,7 @@ function openFound(session: string, report?: string): void {
 }
 const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
-const specsView = ref<InstanceType<typeof SpecsWindow> | null>(null);
+const specsView = ref<InstanceType<typeof SpecsPanel> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
 const modalView = ref<InstanceType<typeof Modal> | null>(null);
 
@@ -397,15 +398,6 @@ onUnmounted(() => {
         <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
-        <button
-          type="button"
-          class="bar-button"
-          data-testid="open-specs"
-          :disabled="!workspace"
-          @click="specsView?.open()"
-        >
-          Specs
-        </button>
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
@@ -438,16 +430,29 @@ onUnmounted(() => {
     <div v-show="workspaces.active.value" class="panels">
       <div
         v-show="!layout.hidden.left"
-        class="panel"
+        class="panel column"
         :style="{ width: `${layout.widths.left}px` }"
         data-testid="panel-left"
       >
-        <Tree
-          ref="treeView"
-          :desk="desk"
-          :chat="chat"
-          :workspace="workspaces.active.value ?? ''"
-          @palette="openPalette"
+        <div class="sessions">
+          <Tree
+            ref="treeView"
+            :desk="desk"
+            :chat="chat"
+            :workspace="workspaces.active.value ?? ''"
+            @palette="openPalette"
+          />
+        </div>
+        <SpecsPanel
+          ref="specsView"
+          :specs="specs"
+          :layout="layout"
+          :workspace="workspace"
+          :away="!workspaces.active.value"
+          :offline="state.connection !== 'open'"
+          :can-launch="selectedSession?.can.message === true"
+          :session="selectedSession?.id ?? null"
+          :platform="desk.platform"
         />
       </div>
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
@@ -530,14 +535,7 @@ onUnmounted(() => {
         />
       </div>
     </div>
-    <SpecsWindow
-      ref="specsView"
-      :specs="specs"
-      :workspace="workspace"
-      :can-launch="selectedSession?.can.message === true"
-      :session="selectedSession?.id ?? null"
-      :platform="desk.platform"
-    />
+    <SpecEntry :specs="specs" />
     <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal
       ref="modalView"
@@ -681,18 +679,6 @@ dialog::backdrop {
   color: var(--warning);
   font-size: var(--fs);
 }
-.bar-button {
-  align-self: center;
-  padding: 3px 10px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: var(--fs);
-}
-.bar-button:hover:enabled {
-  background: var(--selected);
-  color: var(--fg-strong);
-}
 .panels {
   flex: 1;
   display: flex;
@@ -703,6 +689,14 @@ dialog::backdrop {
   min-width: 180px;
   max-width: max(180px, 28vw);
   overflow: hidden;
+}
+.column {
+  display: flex;
+  flex-direction: column;
+}
+.sessions {
+  flex: 1 1 0;
+  min-height: 260px;
 }
 .center {
   flex: 1;

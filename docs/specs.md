@@ -62,7 +62,7 @@ An index is taken whole or not at all, and each problem is reported with its lin
 
 Whether the files and headings exist is not part of this check: [`rucher spec index`](#commands) also checks them.
 
-When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs window say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
+When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs panel say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
 
 ## Spec folders
 
@@ -124,11 +124,11 @@ A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece 
 
 ## In the app
 
-The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
+The Specs panel, under the sessions (`/gui:specs` shows it), lists every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in a reading window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
 
-The window also attaches a folder, by its path, the folder picker or a drop (the last two in the desktop app), to the selected session or to the workspace. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` open the window on the matching control.
+A click on the panel's header folds it, and the bar above it resizes it. The panel also attaches a folder, by its path, the folder picker or a drop on the panel (the last two in the desktop app), to the selected session or to the workspace; `+` shows the form. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` show the panel on the matching control.
 
-`Regenerate these entries`, and `Create the index`, offered when a folder without an index is refused, start a [`spec-index` agent](#writing-an-index) on the selected session at once, without a turn of its conversation; `Create the index` attaches the folder at the level chosen once you accept. A refusal shows in the window with its reason, and a folder whose agent is still open gets no second one. Nothing is regenerated on its own.
+`Regenerate these entries`, and `Create the index`, offered when a folder without an index is refused, start a [`spec-index` agent](#writing-an-index) on the selected session at once, without a turn of its conversation; `Create the index` attaches the folder at the level chosen once you accept. A refusal shows in the panel with its reason, and a folder whose agent is still open gets no second one. Nothing is regenerated on its own.
 
 ## What changed
 

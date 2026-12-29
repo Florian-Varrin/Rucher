@@ -82,8 +82,8 @@ function drop(event: DragEvent): void {
 // The desktop shell gives the paths of a drop itself; images go to the composer, and an open launch
 // proposal takes the documents.
 const windows = inject(OPEN_WINDOWS, null);
-const stopNativeDrop = props.desk.platform.onDrop?.((paths) => {
-  if (windows?.takesDrops()) return;
+const stopNativeDrop = props.desk.platform.onDrop?.((paths, at) => {
+  if (windows?.takesDrops(at)) return;
   const { references } = routeDrop(paths, !!props.launcher.state.session);
   if (session.value && references.length > 0) void props.references.drop(references);
 });

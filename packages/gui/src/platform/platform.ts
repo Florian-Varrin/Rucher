@@ -18,6 +18,12 @@ export interface Notification {
   target?: OpenTarget;
 }
 
+// In CSS pixels from the page's top left corner.
+export interface DropPoint {
+  x: number;
+  y: number;
+}
+
 export interface NativeImage {
   mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
   data: string;
@@ -68,7 +74,7 @@ export interface Platform {
   // The app is opened on a session or an agent: a notification click, or a second launch.
   onOpen?(listener: (target: OpenTarget) => void): () => void;
   // Paths dropped on the window; the web host has none, its drops are handled in the views.
-  onDrop?(listener: (paths: string[]) => void): () => void;
+  onDrop?(listener: (paths: string[], at?: DropPoint) => void): () => void;
   pickFiles?(options: { images?: boolean }): Promise<string[]>;
   pickFolder?(): Promise<string | null>;
   // Opens the HTML file of a listed spec entry in the browser.
