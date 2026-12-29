@@ -96,7 +96,7 @@ import {
   type SendMoment,
   type SendTiming,
 } from '@rucher/protocol';
-import { AgentRunners, type MainState, type Resumed } from './agent-runners.ts';
+import { AgentRunners, type MainState, type Resumed, type IdleDelays } from './agent-runners.ts';
 import type { MachineMonitor } from '@rucher/system';
 import type { PausableAgents } from './pauser.ts';
 import type { Room } from './room.ts';
@@ -634,6 +634,18 @@ export class Runners {
       const done = action === 'resume' && agent.role === 'orchestrator';
       if (done || this.agents.worked(agent.id)) carnet.agentLines.started(session, name);
     }
+  }
+
+  idleDue(delays?: IdleDelays): Promise<void> {
+    return this.agents.idleDue(delays);
+  }
+
+  /** Once the session's process answers, or at once when it has none. */
+  async up(session: string): Promise<void> {
+    await this.live
+      .get(session)
+      ?.runner.commands?.()
+      .catch(() => undefined);
   }
 
   /** Goes on with what a token limit stopped, once the user waits for it. */

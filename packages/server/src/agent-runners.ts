@@ -90,8 +90,13 @@ import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
 import type { Started, TokenLimits } from './token-limits.ts';
 
-const STOPPED_BY_SHUTDOWN = 'server stopped';
+export const STOPPED_BY_SHUTDOWN = 'server stopped';
 const PROCESS_DIED = 'its process died';
+export const IDLE_CAUSE = 'ended its turn without handing in';
+// Kept as its note: a later server must not take it up again.
+export const INTERRUPTED_NOTE = 'stopped on request';
+const IDLE_DELAYS = { quietMs: 2 * 60_000, busyMs: 30 * 60_000 };
+export type IdleDelays = typeof IDLE_DELAYS;
 const DEFERRED_REASON = "it starts when the main's turn ends";
 // How long a runner at rest is kept for a compaction asked of it.
 const COMPACT_WAIT_MS = 5 * 60_000;
@@ -171,6 +176,8 @@ interface AgentLive extends CompactionState, ProgressState {
   unsent: boolean;
   // Its last turn was interrupted.
   interrupted?: boolean;
+  // Since when it was seen idle, owing its hand-in, and after which turn.
+  idle?: { turns: number; since: number } | undefined;
   // Whoever leads its job stopped it, so it is not told.
   untold?: boolean | undefined;
   // A job's orchestrator: it rests between turns.
@@ -501,6 +508,73 @@ export class AgentRunners {
     options.room.running = () =>
       [...this.live.values()].filter((live) => !live.lead).map((live) => this.levelOf(live.id));
     options.room.idle = () => this.waitingForHuman();
+  }
+
+  private noteInterrupted(id: number): void {
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (agent.status !== 'running' || agent.pendingStatus) return;
+      const input = { status: agent.status, note: INTERRUPTED_NOTE };
+      carnet.agents.update(agent.session, agent.name, input);
+    } catch (error) {
+      this.options.log(`agent ${id} interrupt not noted: ${(error as Error).message}`);
+    }
+  }
+
+  // Sent something to work on, it is no longer stopped.
+  private liftInterrupt(live: AgentLive, { text }: RunnerInput): void {
+    if (live.lead || slashName(text) === 'compact') return;
+    live.interrupted = false;
+    try {
+      const { carnet, agent } = this.locate(live.id);
+      if (agent.status !== 'running' || agent.note !== INTERRUPTED_NOTE) return;
+      carnet.agents.update(agent.session, agent.name, { status: agent.status, note: null });
+    } catch (error) {
+      this.options.log(`agent ${live.name} interrupt not lifted: ${(error as Error).message}`);
+    }
+  }
+
+  // The agent, while nothing but a message would move it.
+  private stalled(live: AgentLive): Agent | undefined {
+    const { id } = live;
+    if (live.lead || live.activity !== 'idle' || !live.turned || live.interrupted) return;
+    if (live.closing || live.briefing || live.resting || live.compaction) return;
+    if (this.held.has(id) || this.queued.has(id) || this.threads.has(id)) return;
+    if (this.options.permissions.of(live.session, live.name).length > 0) return;
+    const agent = this.options.store.workspace(null).agents.byId(id);
+    if (agent?.status !== 'running' || agent.pendingStatus || agent.stopped) return;
+    return agent;
+  }
+
+  /** Marks down the agents idle too long without a hand-in, and tells who leads them. */
+  async idleDue({ quietMs, busyMs }: IdleDelays = IDLE_DELAYS): Promise<void> {
+    for (const live of this.live.values()) {
+      if (!this.stalled(live)) {
+        live.idle = undefined;
+        continue;
+      }
+      const turns = live.turns ?? 0;
+      if (live.idle?.turns !== turns) live.idle = { turns, since: Date.now() };
+      const { since } = live.idle;
+      if (Date.now() - since < quietMs) continue;
+      if (Date.now() - since < busyMs && (await this.processesOf(live.id)).length > 0) continue;
+      // It may have moved while the processes were read.
+      const agent = this.stalled(live);
+      if (!agent || this.stopping || live.idle?.since !== since) continue;
+      try {
+        const carnet = this.options.store.forSession(agent.session);
+        // A failed turn is told already: its own error stays the cause.
+        const told = live.toldFailure;
+        const cause = told ? shortNote(live.failure ?? 'its turn failed') : IDLE_CAUSE;
+        carnet.agents.markStopped(agent.id, { kind: 'down', cause });
+        this.options.log(`agent ${agent.name} of ${agent.session} down: ${cause}`);
+        if (told) carnet.mainContext.dropDown(agent.session, agent.id);
+        else this.failed(agent, cause);
+        await this.stop(agent.id);
+      } catch (error) {
+        this.options.log(`agent ${agent.name} idle not told: ${(error as Error).message}`);
+      }
+    }
   }
 
   // Their turn ended with no hand-in: nothing moves them but a message.
@@ -2200,6 +2274,7 @@ export class AgentRunners {
     live.toldFailure = false;
     live.failure = undefined;
     live.toldBlock = false;
+    this.liftInterrupt(live, input);
     // It reads this after a compaction it rests for: it is at work again.
     if (live.compaction === 'running') live.compaction = 'followed';
     this.endRest(live);
@@ -2605,7 +2680,10 @@ export class AgentRunners {
     if (!this.inTurn(id)) {
       // Idle behind a command of its own, a pause must not set it back to work.
       const idle = this.live.get(id);
-      if (idle && !idle.closing && !this.handedIn(id)) idle.interrupted = true;
+      if (idle && !idle.closing && !this.handedIn(id)) {
+        idle.interrupted = true;
+        this.noteInterrupted(id);
+      }
       return false;
     }
     const live = this.live.get(id)!;
@@ -3263,6 +3341,7 @@ export class AgentRunners {
     if (live.lead) return this.leadRests(carnet, live, failed);
     try {
       this.turnEnded(carnet, live);
+      if (live.interrupted) this.noteInterrupted(live.id);
       if (live.interrupted && !live.untold) this.stoppedShort(carnet, live);
       live.untold = false;
       if (failed) this.runnerFailed(live, carnet.agents.byId(live.id), 'its turn failed');

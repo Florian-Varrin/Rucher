@@ -14,12 +14,21 @@ import {
 } from '@rucher/core';
 import { type AgentResumeData, type MethodResult, RucherError } from '@rucher/protocol';
 import { type AliveMark, processAlive } from '@rucher/system';
-import { ALREADY_RUNNING, type Resumed } from './agent-runners.ts';
+import {
+  ALREADY_RUNNING,
+  INTERRUPTED_NOTE,
+  type Resumed,
+  STOPPED_BY_SHUTDOWN,
+} from './agent-runners.ts';
 
 const SAME_BOOT_MS = 60_000;
 const HOT_MARGIN = 8;
 // How close to the server's last sign of life a shutting down machine stops the agents.
 const SHUTDOWN_WINDOW_MS = 60_000;
+// A server that has run this long since it resumed by itself was not brought down by it.
+export const RESUME_SETTLED_MS = 10 * 60_000;
+// After this many crashes, what was running is left to a person.
+export const RESUME_CRASH_LIMIT = 2;
 
 export const TERMINAL_CLOSED_CAUSE = 'its terminal session closed';
 
@@ -84,6 +93,34 @@ export function stopCauses(
     },
     since: previous && !rebooted ? Math.min(previous.boot, boot) : boot,
   };
+}
+
+/**
+ * Whether the previous server was running an agent when it stopped or crashed, on a computer that
+ * has not shut down since. Undefined when none is to be taken up.
+ */
+export function cutByServer(
+  previous: AliveMark | undefined,
+  boot: Boot,
+): ((agent: Agent) => boolean) | undefined {
+  if (!previous || rebootedSince(previous, boot)) return undefined;
+  const causes = [STOPPED_BY_SHUTDOWN, 'server crashed', 'server restarted'];
+  return ({ id, stopped, note }) =>
+    note !== INTERRUPTED_NOTE &&
+    !!stopped &&
+    causes.includes(stopped.cause) &&
+    // One an earlier resume did not get to was stopped long before.
+    (!!previous.owed?.includes(id) ||
+      Date.parse(stopped.since) >= previous.at - SHUTDOWN_WINDOW_MS);
+}
+
+/** How many times in a row a server crashed soon after it resumed by itself. */
+export function resumeCrashes(previous: AliveMark | undefined): number {
+  if (!previous) return 0;
+  const { clean, signal, resumedAt, at, crashes = 0 } = previous;
+  if (clean) return crashes;
+  const soon = !signal && resumedAt !== undefined && at - resumedAt < RESUME_SETTLED_MS;
+  return soon ? crashes + 1 : 0;
 }
 
 // An agent of a terminal session runs inside that session's process, or not at all.
@@ -249,7 +286,15 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
       preview?: boolean | undefined;
       force?: boolean | undefined;
     },
-    { within, onStarted }: Omit<StartOptions, 'force'> = {},
+    {
+      within,
+      onStarted,
+      only,
+      onAnswered,
+    }: Omit<StartOptions, 'force'> & {
+      only?: (agent: Agent) => boolean;
+      onAnswered?: (agent: Agent) => void;
+    } = {},
   ): Promise<MethodResult<'agent.resume'>> => {
     const id = session === undefined ? undefined : resolve(session).session.id;
     if (agents) {
@@ -261,7 +306,9 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
         ),
       };
     }
-    const { take, leftOut } = resumeAll(store(), id);
+    const all = resumeAll(store(), id);
+    const take = only ? all.take.filter(only) : all.take;
+    const { leftOut } = all;
     if (preview) {
       const taken = take.map((agent) => ({
         session: agent.session,
@@ -271,7 +318,11 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
       return { agents: taken, leftOut };
     }
     return {
-      agents: await Promise.all(take.map((agent) => one(agent, true, { within, onStarted }))),
+      agents: await Promise.all(
+        take.map((agent) =>
+          one(agent, true, { within, onStarted }).finally(() => onAnswered?.(agent)),
+        ),
+      ),
       leftOut,
     };
   };

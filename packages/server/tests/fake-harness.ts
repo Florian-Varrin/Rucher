@@ -89,8 +89,12 @@ export class FakeRunner implements Runner {
   // What the harness lists; undefined when it does not answer.
   listed: HarnessCommand[] | undefined;
 
-  commands(): Promise<HarnessCommand[] | undefined> {
-    return Promise.resolve(this.listed);
+  // What the listing waits for, as a process not yet up does.
+  up: Promise<void> | undefined;
+
+  async commands(): Promise<HarnessCommand[] | undefined> {
+    await this.up;
+    return this.listed;
   }
 
   // What steer() answers; requeue keeps the message out of the turn.
@@ -398,6 +402,8 @@ type FakeHarness = Harness & {
   recordedImages?: Record<string, number>;
   // Mains still starting: what they are sent is held, unread.
   bootsSlowly?: boolean;
+  // What each new main waits for before it answers.
+  mainsUp?: Promise<void>;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -409,6 +415,7 @@ export function fakeHarness(): FakeHarness {
     if (harness.slowBoot && opts.agent) runner.booting = [];
     if (harness.bootsSlowly && !opts.agent) runner.booting = [];
     if (harness.holdAgents && opts.agent) runner.holding = true;
+    if (!opts.agent) runner.up = harness.mainsUp;
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
     runner.mute = harness.mute ?? false;

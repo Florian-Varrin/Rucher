@@ -120,6 +120,7 @@ import {
   SPEC_INDEX_FILE,
   SPEC_KIND,
   missingIndexLaunch,
+  resumeAll,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -186,7 +187,17 @@ import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
-import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
+import type { IdleDelays } from './agent-runners.ts';
+import {
+  agentResumer,
+  carnetFor,
+  cutByServer,
+  markStoppedAgents,
+  RESUME_CRASH_LIMIT,
+  RESUME_SETTLED_MS,
+  resumeCrashes,
+  stopCauses,
+} from './agent-stops.ts';
 import { SensorNotes } from './sensor-notes.ts';
 import { jobEnds } from './job-end.ts';
 import { Runners } from './runners.ts';
@@ -227,6 +238,10 @@ export interface ServerOptions {
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
+  // How long an agent stays idle without a hand-in before it is told.
+  idleAgent?: IdleDelays;
+  // False leaves what the previous server was running to a person.
+  resumeCut?: boolean;
   // The time Carnet dates and compares with.
   clock?: () => Date;
 }
@@ -399,9 +414,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let applies: ApplyEngine | undefined;
   // Applies a call of the main waits for, with the lines its answer makes needless.
   const asked = new Map<number, number[]>();
-  const causes = stopCauses(readAliveMark(env), boot);
+  const previous = readAliveMark(env);
+  const causes = stopCauses(previous, boot);
+  let crashes = resumeCrashes(previous);
+  const gaveUp = crashes >= RESUME_CRASH_LIMIT;
+  const cut = options.resumeCut === false || gaveUp ? undefined : cutByServer(previous, boot);
+  if (gaveUp) log.write(`${crashes} crashes after resuming: agents left to Resume all`);
+  let owed = new Set(cut ? previous?.owed : []);
+  // With the end each had when this server took it up: null for one owed whatever happens.
+  const mains = new Map<string, string | null>(
+    (cut ? (previous?.mains ?? []) : []).map((id) => [id, null]),
+  );
+  // A count carried over lasts until this server has run for a while.
+  let resumedAt = crashes > 0 ? Date.now() : undefined;
   // Set once a termination signal asked for the stop.
   let signalled = false;
+
+  // One opened or closed since is no longer owed.
+  function stillOwed(id: string): boolean {
+    const ended = mains.get(id);
+    if (ended === null) return true;
+    try {
+      const session = carnetFor(store!, id).sessions.require(id);
+      return session.status !== 'running' && session.endedAt === ended;
+    } catch {
+      return false;
+    }
+  }
 
   function noteAlive(clean = false): void {
     const { sensors: overrides } = roomSettings(env, machine);
@@ -412,6 +451,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return limit === undefined ? [] : [{ name, temperature, critical: limit }];
       })
       .toSorted((a, b) => a.critical - a.temperature - (b.critical - b.temperature))[0];
+    if (resumedAt !== undefined && Date.now() - resumedAt >= RESUME_SETTLED_MS) {
+      resumedAt = undefined;
+      crashes = 0;
+    }
     try {
       writeAliveMark(env, {
         ...boot,
@@ -419,6 +462,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clean,
         ...(signalled ? { signal: true } : {}),
         ...(hottest ? { hottest } : {}),
+        ...(owed.size > 0 ? { owed: [...owed] } : {}),
+        ...(mains.size > 0 ? { mains: [...mains.keys()].filter(stillOwed) } : {}),
+        ...(resumedAt === undefined ? {} : { resumedAt }),
+        ...(crashes > 0 ? { crashes } : {}),
       });
     } catch (error) {
       log.write(`sign of life not written: ${(error as Error).message}`);
@@ -2453,6 +2500,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);
     // The lock is held, so a session still held by a server was left by a dead one.
+    // Before the release, which ends their turns.
+    if (cut) for (const id of store.serverSessionsMidTurn()) mains.set(id, null);
     for (const id of store.releaseServerSessions()) {
       log.write(`session ${id} released`);
       // Their runners died with the previous server.
@@ -2731,11 +2780,82 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log.write(`unread messages not sent again: ${(error as Error).message}`);
   }
 
+  if (cut) void resumeWhatWasCut(cut);
+
+  async function resumeWhatWasCut(cut: (agent: Agent) => boolean): Promise<void> {
+    try {
+      owed = new Set(
+        resumeAll(store!)
+          .take.filter(cut)
+          .map(({ id }) => id),
+      );
+      if (owed.size + mains.size === 0) return;
+      for (const id of mains.keys()) {
+        try {
+          mains.set(id, carnetFor(store!, id).sessions.require(id).endedAt);
+        } catch (error) {
+          mains.delete(id);
+          log.write(`session ${id} not reopened: ${(error as Error).message}`);
+        }
+      }
+      resumedAt = Date.now();
+      // Before anything starts: a crash from here on is counted.
+      noteAlive();
+      // One process at a time, as they start outside the room.
+      // Entries are removed as it goes, which a map's iteration allows.
+      for (const id of mains.keys()) {
+        if (stopping) return;
+        if (stillOwed(id)) {
+          // Owed until it is up.
+          mains.set(id, null);
+          openSession(id);
+          await runners!.up(id);
+        }
+        // Still owed by a server that stopped meanwhile.
+        if (stopping) return;
+        mains.delete(id);
+      }
+    } catch (error) {
+      log.write(`sessions not resumed: ${(error as Error).message}`);
+      return;
+    }
+    void resumeAgents(
+      {},
+      {
+        only: ({ id }) => owed.has(id),
+        // One refused because the server stops is still owed.
+        onAnswered: ({ id }) => {
+          if (!stopping) owed.delete(id);
+        },
+      },
+    )
+      .then(({ agents }) => {
+        for (const { session, agent, started, reason } of agents) {
+          if (!started) log.write(`agent ${agent} of ${session} not resumed: ${reason}`);
+        }
+      })
+      .catch((error: Error) => log.write(`agents not resumed: ${error.message}`));
+  }
+
+  // Reopened only: nothing of its cut turn is sent again.
+  function openSession(id: string): void {
+    try {
+      const carnet = carnetFor(store!, id);
+      if (carnet.sessions.require(id).archivedAt || !runsAgents(carnet, id)) return;
+      runners!.resume(id);
+    } catch (error) {
+      log.write(`session ${id} not reopened: ${(error as Error).message}`);
+    }
+  }
+
   const alive = setInterval(() => {
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.
     room.pump();
     runners!.limitsDue();
+    void runners!
+      .idleDue(options.idleAgent)
+      .catch((error: Error) => log.write(`idle agents not checked: ${error.message}`));
     // For what no write tells, such as a changed setting.
     scheduleAll();
     try {
@@ -2774,6 +2894,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   function stop(options: { signal?: boolean } = {}): Promise<void> {
+    // Before their close ends their turns.
+    if (!stopping) {
+      try {
+        for (const id of store!.serverSessionsMidTurn()) mains.set(id, null);
+      } catch (error) {
+        log.write(`sessions mid-turn not noted: ${(error as Error).message}`);
+      }
+    }
     if (options.signal) {
       signalled = true;
       // At once: the machine may not leave the time to finish.

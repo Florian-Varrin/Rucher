@@ -27,6 +27,7 @@ import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/prot
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
+import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -60,7 +61,12 @@ function home() {
   return { root, env };
 }
 
-async function serve(root: string, env: NodeJS.ProcessEnv, compactTimeoutMs?: number) {
+async function serve(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  compactTimeoutMs?: number,
+  idleAgent?: { quietMs: number; busyMs: number },
+) {
   const harness = fakeHarness();
   let channel!: MainChannel;
   const server = await startServer({
@@ -83,6 +89,8 @@ async function serve(root: string, env: NodeJS.ProcessEnv, compactTimeoutMs?: nu
     closeTimeoutMs: 1_000,
     ...(compactTimeoutMs ? { compactTimeoutMs } : {}),
     aliveMs: 30,
+    resumeCut: false,
+    ...(idleAgent ? { idleAgent } : {}),
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     // In memory: a line logged as a client leaves must not land in a removed folder.
     log: { path: join(root, 'server.log'), write: () => undefined },
@@ -94,10 +102,11 @@ async function serve(root: string, env: NodeJS.ProcessEnv, compactTimeoutMs?: nu
 async function boot(
   extra: (root: string) => NodeJS.ProcessEnv = () => ({}),
   compactTimeoutMs?: number,
+  idleAgent?: { quietMs: number; busyMs: number },
 ) {
   const { root, env } = home();
   Object.assign(env, extra(root));
-  const { harness, server, channel } = await serve(root, env, compactTimeoutMs);
+  const { harness, server, channel } = await serve(root, env, compactTimeoutMs, idleAgent);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -2304,4 +2313,74 @@ test('a spec change in a message taken back is told again', async () => {
     }),
   ).toEqual({ withdrawn: true });
   expect(hook()).toContain('since you read it: cart.');
+});
+
+async function idleAgent(quietMs: number, busyMs: number) {
+  const booted = await boot(undefined, undefined, { quietMs, busyMs });
+  const { client, session, harness } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.length, 'the brief');
+  const stopped = () => {
+    const store = openCarnetStore({ env: booted.env });
+    try {
+      return store.workspace('shop').agents.byId(agent.id)!.stopped;
+    } finally {
+      store.close();
+    }
+  };
+  const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  return { ...booted, agent, stopped, rest };
+}
+
+test('an agent idle with no hand-in and nothing running is marked down', async () => {
+  const { harness, agent, stopped, rest } = await idleAgent(400, 60_000);
+  await rest(150);
+  expect(stopped()).toBeNull();
+  await until(() => stopped() !== null, 'the mark');
+  expect(stopped()).toMatchObject({ kind: 'down', cause: 'ended its turn without handing in' });
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the runner to close');
+});
+
+test('one whose command still runs is given the longer delay', async () => {
+  const { session, channel, agent, stopped, rest } = await idleAgent(100, 1_200);
+  const mark = 'idle-busy';
+  const child = spawn('sleep', ['30'], { env: { ...process.env, [PROCESS_MARK]: mark } });
+  cleanups.push(() => void child.kill('SIGKILL'));
+  channel.processStarted(session.id, agent.id, child.pid!, mark);
+  await rest(600);
+  expect(stopped()).toBeNull();
+  await until(() => stopped() !== null, 'the mark');
+});
+
+test('an agent a person stopped is never told as idle', async () => {
+  const { client, session, stopped, rest } = await idleAgent(300, 300);
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await rest(700);
+  expect(stopped()).toBeNull();
+});
+
+test('sending an interrupted agent work lifts the stop', async () => {
+  const { client, session, env, agent } = await idleAgent(60_000, 60_000);
+  const note = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.note);
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => note() === INTERRUPTED_NOTE, 'the note');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(() => note() !== INTERRUPTED_NOTE, 'the lift');
 });
