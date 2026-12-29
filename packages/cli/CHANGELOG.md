@@ -1,5 +1,11 @@
 # @rucher/cli
 
+## 0.8.0-beta.5
+
+### Minor Changes
+
+- 28cc523: A commit refused by a hook in the middle of a job no longer waits 10 minutes: once the last step ends, what the orchestrator leaves goes to the session, then to you. Saying yes to a commit no longer brings a needless "Waiting on you" while it is made.
+
 ## 0.8.0-beta.4
 
 ### Minor Changes
