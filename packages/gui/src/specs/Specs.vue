@@ -299,24 +299,6 @@ defineExpose({ open, takesDrop, reading: computed(() => state.shown !== null) })
     </header>
     <!-- Kept mounted: unfolding finds the form and the entries left open. -->
     <div v-show="!folded" class="body">
-      <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
-        {{ state.error }}
-      </p>
-      <button
-        v-if="state.create"
-        type="button"
-        class="ask"
-        data-testid="specs-create"
-        :disabled="!canLaunch"
-        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
-        @click="writeIndex(state.create!)"
-      >
-        Create the index
-      </button>
-      <p v-if="state.started" role="status" data-testid="specs-started">
-        {{ state.started }} launched: the index will wait for you.
-      </p>
-
       <!-- Rows that move under the pointer would take a click meant for another. -->
       <div
         data-testid="specs-list"
@@ -462,6 +444,30 @@ defineExpose({ open, takesDrop, reading: computed(() => state.shown !== null) })
         </section>
       </div>
     </div>
+    <!-- Outside what scrolls to stay in view, and below it so no row moves. -->
+    <div
+      v-show="!folded && (state.error || state.create || state.started)"
+      class="notices"
+      data-testid="specs-notices"
+    >
+      <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
+        {{ state.error }}
+      </p>
+      <button
+        v-if="state.create"
+        type="button"
+        class="ask"
+        data-testid="specs-create"
+        :disabled="!canLaunch"
+        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+        @click="writeIndex(state.create!)"
+      >
+        Create the index
+      </button>
+      <p v-if="state.started" role="status" data-testid="specs-started">
+        {{ state.started }} launched: the index will wait for you.
+      </p>
+    </div>
   </section>
 </template>
 
@@ -519,6 +525,18 @@ h2 {
   min-height: 0;
   overflow: auto;
   padding: 0 12px 12px;
+}
+.notices {
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow: auto;
+  padding: 4px 12px 8px;
+  border-top: 1px solid var(--border);
+}
+.notices .ask {
+  margin-top: 4px;
 }
 h5 {
   margin: 8px 0 4px;

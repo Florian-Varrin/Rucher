@@ -159,3 +159,16 @@ test('a refusal that comes after a switch leaves the form as it is', async () =>
   expect(field.value).toBe('');
   expect(testid('specs-attach').style.display).toBe('none');
 });
+
+test('a refusal shows outside what scrolls, and not on a folded panel', async () => {
+  const { element, specs, testid, drop, click } = await mounted(new Set(['/bad']));
+  expect(testid('specs-notices').style.display).toBe('none');
+  drop(['/bad']);
+  await vi.waitFor(() => expect(testid('specs-error')).not.toBeNull());
+  expect(testid('specs-notices').contains(testid('specs-error'))).toBe(true);
+  expect(element.querySelector('.body')!.contains(testid('specs-notices'))).toBe(false);
+  expect(testid('specs-notices').style.display).toBe('');
+  await click('specs-toggle');
+  expect(specs.state.error).not.toBeNull();
+  expect(testid('specs-notices').style.display).toBe('none');
+});
