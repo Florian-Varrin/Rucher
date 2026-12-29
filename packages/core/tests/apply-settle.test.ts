@@ -135,6 +135,43 @@ test('an agent set to work again takes its blocked apply back', async () => {
   expect(entryOf(f).state).toBe('applied');
 });
 
+test('one set to work over a conflict is told of it, with the merge in its worktree', async () => {
+  const { f, space, untouched } = await blocked('conflict');
+  f.byHand();
+  carnetOf(f).agents.modify(SESSION, 'one', 'rename it too');
+
+  const effects = await f.engine.advance();
+
+  expect(effects).toMatchObject([
+    { type: 'wake', agent: agentOf(f).id, message: expect.stringContaining('conflict') },
+  ]);
+  expect(read(space, 'mod.txt')).toContain('<<<<<<<');
+  expect(f.engine.owed()).toEqual(effects);
+  untouched();
+});
+
+test('a send back while the hand-in is taken up does not queue it', async () => {
+  const { f } = await blocked('conflict');
+  await f.engine.advance();
+  await handIn(f);
+  const engine = f.engine as unknown as { reposOf: (...args: unknown[]) => Promise<string[]> };
+  const repos = engine.reposOf.bind(engine);
+  const spy = vi.spyOn(engine, 'reposOf').mockImplementationOnce(async (...args) => {
+    await f.engine.resolve(SESSION, { agent: 'one', choice: 'send-back' });
+    return repos(...args);
+  });
+
+  await f.engine.advance();
+
+  expect(spy).toHaveBeenCalled();
+  expect(agentOf(f).status).toBe('running');
+  expect(entryOf(f).state).toBe('sent-back');
+
+  await handIn(f);
+  await f.engine.advance();
+  expect(entryOf(f).state).not.toBe('sent-back');
+});
+
 test('one that handed in again before the server looked is tried again', async () => {
   const { f } = await blocked('check');
   f.check('true');

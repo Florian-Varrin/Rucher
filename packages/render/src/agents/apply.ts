@@ -102,13 +102,17 @@ export function applyOutcome(label: string, entry: ApplyEntry): string {
 const TAKE_UP =
   'Your worktree now holds what the repo has, merged with your work. Resolve any conflict markers, fix what stopped the apply, then finish: the apply is tried again by itself.';
 
+const UNMERGED =
+  'Your worktree changed since, so it does not hold what the repo has: finish, and the apply is tried again by itself.';
+
 export function sentBackMessage(
   blocked: readonly ApplyBlock[] | undefined,
   feedback: string | undefined,
   sides: readonly string[],
+  merged = true,
 ): string {
   return [
-    `Your apply was sent back to you. ${TAKE_UP}`,
+    `Your apply was sent back to you. ${merged ? TAKE_UP : UNMERGED}`,
     ...sides,
     ...(blocked ? [`What stopped it:\n${blockedText(blocked)}`] : []),
     ...(feedback ? [`From the supervisor: ${feedback}`] : []),

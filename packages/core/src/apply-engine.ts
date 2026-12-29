@@ -9,7 +9,7 @@ import type {
   ApplyRepo,
 } from '@rucher/protocol';
 import { type Agent, JOB_TARGET, kindWord, type ProviderData } from '@rucher/carnet';
-import type { AgentEffect } from './agent-runtime.ts';
+import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import { processMatches, runAsync } from '@rucher/system';
 import {
   blockedCauses,
@@ -509,6 +509,8 @@ export class ApplyEngine {
           this.countSendBack(carnet, agent.id, id, blocked);
           keepTries(carnet, agent.id, id, { since: undefined });
           carnet.applies.move(id, 'sent-back');
+        } else {
+          keepTries(carnet, agent.id, id, { since: new Date().toISOString() });
         }
         return this.deliver(carnet, session, agent, id, this.sentBackWords(carnet, id));
       }
@@ -540,12 +542,12 @@ export class ApplyEngine {
     }
   }
 
-  private sentBackWords(carnet: Carnet, id: number): string {
+  private sentBackWords(carnet: Carnet, id: number, merged = true): string {
     const kept = this.kept(carnet, id);
     const blocked = kept.flatMap(({ data }) => (data.why ?? []) as ApplyBlock[]);
     const feedback = kept.map(({ data }) => data.feedback as string | undefined).find(Boolean);
     const sides = kept.flatMap(({ data }) => this.provider.sides(data));
-    return sentBackMessage(blocked.length ? blocked : undefined, feedback, sides);
+    return sentBackMessage(blocked.length ? blocked : undefined, feedback, sides, merged);
   }
 
   // What a failed check left in the repos, out again before the choice takes effect.
@@ -752,7 +754,7 @@ export class ApplyEngine {
       try {
         if (agent.status !== 'closed' && (atWork(agent) || handedSince)) {
           if (stuck !== undefined && !retry) continue;
-          await this.wentBack(carnet, entry, agent, at);
+          effects.push(...(await this.wentBack(carnet, entry, agent, at)));
           unstick(carnet, agent.id, id);
           const sent = carnet.applies.get(id)!.state === 'sent-back';
           if (sent && handedSince) effects.push(...(await this.takeUp(id, at)));
@@ -790,15 +792,29 @@ export class ApplyEngine {
     entry: ApplyEntry,
     agent: Agent,
     blockedAt: string,
-  ): Promise<void> {
+  ): Promise<AgentEffect[]> {
     const { id, session } = entry;
     const blocked = entry.blocked!;
     // A refusal is not the agent's to fix: it waits in the queue for its next hand-in.
-    if (blocked.some(({ cause }) => cause === 'target')) return void (await this.again(id));
+    if (blocked.some(({ cause }) => cause === 'target')) {
+      await this.again(id);
+      return [];
+    }
+    // One that already handed in again is only tried again.
+    const tell = agent.status === 'running' && !agent.pendingStatus && runsAgents(carnet, session);
+    let merged = false;
     this.resolving.add(id);
     try {
       await this.requireUncommitted(carnet, id);
       await this.takeOut(id);
+      if (tell) {
+        try {
+          await this.handBack(id);
+          merged = true;
+        } catch (error) {
+          this.options.log?.(`apply ${id} not merged: ${(error as Error).message}`);
+        }
+      }
       this.keepReason(carnet, id, blocked, undefined);
       carnet.passedUp.drop(session, `agent:${agent.id}`);
       this.countSendBack(carnet, agent.id, id, blocked);
@@ -810,6 +826,9 @@ export class ApplyEngine {
     const sent = carnet.applies.get(id)!;
     this.tell(carnet, sent);
     this.options.settled?.(sent);
+    if (!tell) return [];
+    const message = this.sentBackWords(carnet, id, merged);
+    return this.owe(carnet, id, { effects: [{ type: 'wake', agent: agent.id, message }] });
   }
 
   // What the failed check of a closed agent left is taken back: nobody is left to fix it.
@@ -1024,11 +1043,13 @@ export class ApplyEngine {
       // Its report goes with it.
       const said = this.provider.keepSaid(agent, resolver.reportPath);
       carnet.agents.setProviderData(agent.id, said);
-      await this.again(id);
+      const queued = await this.again(id, () => handedSince(carnet.agents.byId(resolver.id)!));
+      if (queued.state === 'sent-back') return [];
       return this.dismiss(carnet, session, agent, 'its resolution is taken up');
     }
-    if (handedSince(agent)) await this.again(id);
-    else if (
+    if (handedSince(agent)) {
+      await this.again(id, () => handedSince(carnet.agents.byId(agent.id)!));
+    } else if (
       agent.status === 'running' &&
       [agent.note, agent.stopped?.cause].some((text) => text?.startsWith('did not resume'))
     ) {
@@ -1426,7 +1447,7 @@ export class ApplyEngine {
    * Queues again an apply sent back to its agent, or refused by its repo: the next attempt starts
    * from a new snapshot.
    */
-  again(id: number): Promise<ApplyEntry> {
+  again(id: number, stillHandedIn?: () => boolean): Promise<ApplyEntry> {
     return this.track(async () => {
       const carnet = this.carnetOf(id);
       const entry = carnet.applies.get(id)!;
@@ -1437,6 +1458,8 @@ export class ApplyEngine {
         entry.state === 'sent-back'
           ? await this.reposOf(carnet, carnet.agents.byId(agentId)!)
           : undefined;
+      // A send back may have set it to work again meanwhile.
+      if (stillHandedIn && !stillHandedIn()) return entry;
       const kept = this.kept(carnet, id);
       const queued = carnet.applies.move(id, 'queued', { repos });
       carnet.passedUp.drop(entry.session, `agent:${agentId}`);
