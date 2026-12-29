@@ -45,7 +45,7 @@ export interface Specs {
   index(session: string, spec: SpecLaunch): Promise<boolean>;
 }
 
-// The spec folders of a workspace. The feed names no workspace folder, only a session's or an agent's.
+// The spec folders of a workspace.
 export function createSpecs(): Specs {
   const state = reactive<SpecsState>({
     workspace: null,

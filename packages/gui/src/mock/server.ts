@@ -420,7 +420,6 @@ export function serveMock(
 
   const specFolders = structuredClone(SPEC_FOLDERS);
 
-  // As the server: the feed tells a session's or an agent's folder, not a workspace's.
   function moveSpec(path: string, from?: SpecHolder, to?: SpecHolder): void {
     let folder = specFolders.find((item) => item.path === path);
     const same = (one: SpecHolder) => (other: SpecHolder) =>
@@ -437,13 +436,16 @@ export function serveMock(
     }
     if (folder?.holders.length === 0) specFolders.splice(specFolders.indexOf(folder), 1);
     else if (folder) folder.level = folder.holders[0]!.level;
-    for (const session of new Set([from?.session, to?.session])) {
-      if (session) queueMicrotask(() => changed(session, 'spec_folder'));
+    const sessions = new Set([from, to].flatMap((holder) => holder?.session ?? []));
+    for (const session of sessions) queueMicrotask(() => changed(session, 'spec_folder'));
+    // A workspace's folder is told of no session.
+    if ([from, to].some((holder) => holder?.level === 'workspace')) {
+      queueMicrotask(() => changed(null, 'spec_folder', 'shop'));
     }
   }
 
   // The desk follows Carnet through the feed: a session change makes it read the state again.
-  function changed(session: string, entity = 'session', id = session): void {
+  function changed(session: string | null, entity = 'session', id = session!): void {
     state.seq += 1;
     const change = {
       seq: state.seq,

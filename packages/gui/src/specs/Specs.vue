@@ -159,7 +159,7 @@ watch(
   () => dialog.value?.close(),
 );
 
-// Nothing tells of a workspace folder changed elsewhere: coming back to the app reads it.
+// Nothing tells of an index edited on disk: coming back to the app reads it.
 function returned(): void {
   if (shown.value) void props.specs.refresh();
 }
