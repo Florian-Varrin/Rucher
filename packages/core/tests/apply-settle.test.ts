@@ -150,14 +150,17 @@ test('one set to work over a conflict is told of it, with the merge in its workt
   untouched();
 });
 
-test('a send back while the hand-in is taken up does not queue it', async () => {
+test('one set to work while its hand-in is taken up is not queued, and a send back is refused', async () => {
   const { f } = await blocked('conflict');
   await f.engine.advance();
   await handIn(f);
   const engine = f.engine as unknown as { reposOf: (...args: unknown[]) => Promise<string[]> };
   const repos = engine.reposOf.bind(engine);
   const spy = vi.spyOn(engine, 'reposOf').mockImplementationOnce(async (...args) => {
-    await f.engine.resolve(SESSION, { agent: 'one', choice: 'send-back' });
+    await expect(f.engine.resolve(SESSION, { agent: 'one', choice: 'send-back' })).rejects.toThrow(
+      'one works on it',
+    );
+    carnetOf(f).agents.modify(SESSION, 'one', 'rename it too');
     return repos(...args);
   });
 
