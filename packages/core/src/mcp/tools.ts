@@ -1168,9 +1168,9 @@ const agentCommit = defineTool({
   schema: z.object({ name: agentName, words }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     if (!runtime?.commit) throw new RucherError('APPLY_STATE', 'Nothing here commits agents');
-    const permitted = !!(args as { permitted?: boolean }).permitted;
+    const { permitted = false, bySetting } = args as { permitted?: boolean; bySetting?: boolean };
     // Kept beside a permission, they would outlive the user's cancel of it.
-    const waits = { permitted, words: permitted ? undefined : args.words };
+    const waits = { permitted, bySetting, words: permitted ? undefined : args.words };
     return { text: '', pending: runtime.commit(sessionId, args.name, waits) };
   },
 });
@@ -1506,6 +1506,7 @@ const jobDone = defineTool({
         commit: args.commit,
         words: args.words,
         ...((args as { permitted?: boolean }).permitted ? { permitted: true } : {}),
+        ...((args as { bySetting?: boolean }).bySetting ? { bySetting: true } : {}),
         ...(caller === undefined ? {} : { caller }),
       }),
     };

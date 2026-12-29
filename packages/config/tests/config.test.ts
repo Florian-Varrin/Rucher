@@ -156,13 +156,16 @@ test('a profile overwrites lower levels for its keys, the same level corrects it
   );
 });
 
-test('the resolved tree is checked: commit or push auto only on a task branch, decider provider known', () => {
+test('the resolved tree is checked: push auto only on a task branch, decider provider known', () => {
   const { problems } = resolveConfig({
-    global: parse({ autonomy: { gestures: { commit: 'auto' } }, decider: 'mine/d1' }),
+    global: parse({ autonomy: { gestures: { push: 'auto' } }, decider: 'mine/d1' }),
   });
   expect(problems).toHaveLength(2);
-  expect(problems[0]).toContain('autonomy.gestures.commit');
+  expect(problems[0]).toContain('autonomy.gestures.push: auto needs');
   expect(problems[1]).toContain('unknown provider mine');
+  expect(
+    resolveConfig({ global: parse({ autonomy: { gestures: { commit: 'auto' } } }) }).problems,
+  ).toEqual([]);
   expect(
     resolveConfig({
       global: parse({ decider: 'mine/d1', providers: { mine: { url: 'http://x' } } }),

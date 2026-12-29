@@ -173,7 +173,7 @@ The claude-code interface runs the `claude-code` harness only. A cold agent reso
 
 `rucher config check` checks the global file and every workspace with the global one. It refuses:
 
-- `gestures.commit` or `gestures.push` set to `auto` while `deliver` targets `main`, since nothing commits or pushes the main branch;
+- `gestures.push` set to `auto` while `deliver` targets `main`, since nothing pushes the main branch by itself (`gestures.commit` may be `auto`: a commit stays local, see [who decides](server/who-decides.md#committing-applied-work));
 - a `deliver` whose level and target don't go together: `pr` on `main`, `apply` on `own`;
 - `apply.target`, replaced by `deliver`;
 - a decider whose provider is neither built in nor declared under `providers`;

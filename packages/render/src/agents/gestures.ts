@@ -161,5 +161,7 @@ export const pushOwed = (repo: string, to: string, why: string | undefined) =>
 export const pushStopped = (repo: string, to: string) =>
   `${repo}: the permission to push was cancelled while pushing to ${to}: check what it received`;
 
+export const settingWithdrawn = 'gestures.commit is no longer auto: nothing was committed.';
+
 export const permissionWithdrawn =
   'The permission to commit was cancelled meanwhile: nothing was committed.';

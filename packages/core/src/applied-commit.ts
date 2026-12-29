@@ -1,6 +1,7 @@
 // A commit asked of applied work and not made yet, kept with its apply.
 
 import type { Agent } from '@rucher/carnet';
+import { commitsBySetting } from './gestures.ts';
 import { permissionFor } from './permissions.ts';
 import type { Carnet } from './carnet.ts';
 
@@ -16,6 +17,8 @@ export interface AskedCommit {
   doneAt?: string | null | undefined;
   // It rests on a permission, which the user may take back.
   permitted: boolean;
+  // It rests on `gestures.commit` alone, which the user may turn off.
+  bySetting?: boolean | undefined;
   // The user's, when they are what let it through.
   words?: string | undefined;
   // The applies it waits for.
@@ -46,13 +49,14 @@ export function setAskedCommit(carnet: Carnet, id: number, asked: AskedCommit | 
 /** Handed in, and neither closed nor set to work again. */
 export const commitable = ({ status, pendingStatus }: Agent) => status === 'test' && !pendingStatus;
 
-/** None for work no longer applied, taken up again or given up, or whose permission was taken back. */
+/** None for work no longer applied, taken up again or given up, or no longer allowed. */
 export function askedCommit(carnet: Carnet, id: number): AskedCommit | undefined {
   if (carnet.applies.get(id)?.state !== 'applied') return undefined;
   const asked = recorded(carnet, id);
   if (!asked) return undefined;
   const agent = agentOf(carnet, id);
   if (!commitable(agent) || agent.doneAt !== asked.doneAt) return undefined;
+  if (asked.bySetting && !commitsBySetting(carnet)) return undefined;
   const { session, job } = agent;
   return !asked.permitted || permissionFor(carnet, session, job, 'commit') ? asked : undefined;
 }
@@ -158,6 +162,7 @@ export interface DueCommit {
   session: string;
   ids: number[];
   permitted: boolean;
+  bySetting?: boolean | undefined;
   words?: string | undefined;
 }
 
@@ -169,8 +174,8 @@ export function dueCommits(carnet: Carnet): DueCommit[] {
       const asked = askedCommit(carnet, id);
       if (!asked?.behind || asked.behind.some((one) => isApplied(carnet, one))) continue;
       const agentId = carnet.applies.agentId(id)!;
-      const { permitted, words } = asked;
-      const one = due.get(agentId) ?? { session, ids: [], permitted, words };
+      const { permitted, bySetting, words } = asked;
+      const one = due.get(agentId) ?? { session, ids: [], permitted, bySetting, words };
       if (!one.ids.includes(id)) one.ids.push(id);
       due.set(agentId, one);
     }

@@ -17,6 +17,7 @@ import {
   NOT_TAKEN_UP,
   notCommitableText,
   permissionWithdrawn,
+  settingWithdrawn,
   resolveMission,
   resolvingNote,
   sentBackMessage,
@@ -29,6 +30,7 @@ import {
   commitBlockers,
   dueCommits,
   setAskedCommit,
+  type AskedCommit,
 } from './applied-commit.ts';
 import { permissionFor } from './permissions.ts';
 import { listWorkspaces } from './workspace/workspace.ts';
@@ -61,7 +63,7 @@ import {
 } from './apply-provider.ts';
 import type { Carnet } from './carnet.ts';
 import { runStepOf } from './chain-steps.ts';
-import { showOwedPush } from './gestures.ts';
+import { commitsBySetting, showOwedPush } from './gestures.ts';
 import { resolvedConfig } from './config.ts';
 import { applyProvider, WORKSPACE_PROVIDER } from './domains.ts';
 import {
@@ -154,7 +156,7 @@ export interface CommitInput {
   // Called once nothing but the commits is left to do; it throws to have none made.
   beforeCommit?: (() => void) | undefined;
   // With `ids`: refused over others' applied work, it waits for theirs and is made then.
-  waits?: { permitted: boolean; words?: string | undefined } | undefined;
+  waits?: Pick<AskedCommit, 'permitted' | 'bySetting' | 'words'> | undefined;
 }
 
 // A waiting commit the server made, or could not and will not try again by itself.
@@ -206,12 +208,19 @@ function perAgent<T extends { id: number }>(stacked: T[], agentOf: (id: number) 
 }
 
 // The check before a commit takes minutes, in which what was asked may no longer hold.
-function requireStillAsked(carnet: Carnet, ids: readonly number[], permitted: boolean): void {
+function requireStillAsked(
+  carnet: Carnet,
+  ids: readonly number[],
+  { permitted, bySetting }: NonNullable<CommitInput['waits']>,
+): void {
   for (const id of ids) {
     const agent = carnet.agents.byId(carnet.applies.agentId(id)!)!;
     if (!commitable(agent)) throw new RucherError('APPLY_STATE', notCommitableText(agent.name));
     if (permitted && !permissionFor(carnet, agent.session, agent.job, 'commit')) {
       throw new RucherError('APPLY_STATE', permissionWithdrawn);
+    }
+    if (bySetting && !commitsBySetting(carnet)) {
+      throw new RucherError('APPLY_STATE', settingWithdrawn);
     }
   }
 }
@@ -1126,10 +1135,11 @@ export class ApplyEngine {
           .flatMap(({ name }) => dueCommits(this.store.workspace(name)))
           .find(({ ids }) => !tried.has(ids.join()));
         if (!due || this.stopping.signal.aborted) return made;
-        const { session, ids, permitted, words } = due;
+        const { session, ids, permitted, bySetting, words } = due;
         tried.add(ids.join());
         try {
-          const result = await this.commit(session, { ids, waits: { permitted, words } });
+          const waits = { permitted, bySetting, words };
+          const result = await this.commit(session, { ids, waits });
           if (result.done) made.push({ session, ids, result });
           else if (!result.busy && !result.waiting && !result.behind) {
             const refused = (result.blocked ?? []).flatMap(({ lines }) => lines).join('\n');
@@ -1140,6 +1150,8 @@ export class ApplyEngine {
           // Taken up again or given up since it was found due: nothing to tell.
           const agents = ids.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!);
           if (!agents.every(commitable)) continue;
+          // Turned off meanwhile: the work waits for the user, with nothing to fix.
+          if (bySetting && !commitsBySetting(carnet)) continue;
           for (const id of ids) {
             const asked = askedCommit(carnet, id);
             if (asked) setAskedCommit(carnet, id, { ...asked, behind: undefined });
@@ -1637,7 +1649,7 @@ export class ApplyEngine {
       }
 
       input.beforeCommit?.();
-      if (input.waits) requireStillAsked(carnet, ids, input.waits.permitted);
+      if (input.waits) requireStillAsked(carnet, ids, input.waits);
       for (const repo of repos) this.markCommit(carnet, repo, plans.get(repo)!, ids);
       marked = true;
       const made = new Map<number, string>();
@@ -2286,6 +2298,18 @@ export class ApplyEngine {
     }
     if (carnet.agents.get(session, agent)?.status === 'apply') {
       carnet.agents.step(session, { name: agent, step: 'applied' });
+    }
+    this.askCommit(carnet, agentId);
+  }
+
+  // Of all it has applied, to make one commit; never over conflict markers.
+  private askCommit(carnet: Carnet, agentId: number): void {
+    const applied = carnet.applies.ofAgent(agentId).filter(({ state }) => state === 'applied');
+    if (applied.some(({ flags }) => flags?.includes('conflicts'))) return;
+    if (!commitsBySetting(carnet)) return;
+    for (const { id } of applied) {
+      // Behind nothing, it is due at once.
+      setAskedCommit(carnet, id, { permitted: false, bySetting: true, behind: [] });
     }
   }
 

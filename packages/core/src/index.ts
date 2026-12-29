@@ -544,6 +544,7 @@ export {
   answerHeld,
   decideGesture,
   expectedOf,
+  commitsBySetting,
   gateTool,
   ownerSettlesApply,
   holdJobDone,

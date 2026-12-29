@@ -6,6 +6,7 @@ export const ORCHESTRATOR_CONTRACT = [
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
   '- Apply and commit need words of the human, said in the discussion you inherited or to you, or a permission the job holds. Without them, pass it up. Give the words you rely on in `words`.',
   '- Under either, commit each agent with `agent_commit` once it is applied and you checked it, without waiting for the job’s end.',
+  '- Where `gestures.commit` is `auto`, the server commits applied work by itself and tells you; make with `agent_commit` only one it could not, once what stopped it is fixed.',
   '- A review that ends clean holds its target until you close it with `agent_drop`.',
   '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
   '- A blocked apply or step, a held verify, a job you stopped and an agent its environment stopped are yours: settle them (`unblock`, `review_decide`, `agent_modify`) or pass them up. Applying anyway and taking work back (`agent_apply` with `unapply`) need words or a permission.',

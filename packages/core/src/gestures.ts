@@ -229,8 +229,11 @@ function isSpecHandIn(carnet: Carnet, item: PendingItem): boolean {
 function allowedUnpermitted(carnet: Carnet, agentId: number): boolean {
   const asked = askedOf(carnet, agentId);
   if (!asked || asked.permitted) return false;
-  return asked.words !== undefined || gestureSetting(carnet, 'commit').value === 'auto';
+  return asked.words !== undefined || commitsBySetting(carnet);
 }
+
+export const commitsBySetting = (carnet: Carnet) =>
+  gestureSetting(carnet, 'commit').value === 'auto';
 
 /** Whether an agent's stuck apply is its job's owner's to settle. */
 export function ownerSettlesApply(carnet: Carnet, session: string, agent: Agent): boolean {
@@ -571,6 +574,7 @@ export function gateTool(
   let words = args.words as string | undefined;
   if (!runsAgents(carnet, session)) return;
   delete args.permitted;
+  delete args.bySetting;
   if (tool.name === 'unblock' && args.job !== undefined) {
     args.job = findJob(carnet, session, args.job as number | string);
   }
@@ -647,8 +651,11 @@ export function gateTool(
     const quoted = permission?.words ?? words;
     record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
     // Whatever words go with it, the user's cancel holds until the commit is written.
-    if (permitted && (tool.name === COMMIT_TOOL || tool.name === JOB_DONE_TOOL)) {
-      args.permitted = true;
+    if (tool.name === COMMIT_TOOL || tool.name === JOB_DONE_TOOL) {
+      const asked = maker === 'main' && !woken;
+      if (permitted) args.permitted = true;
+      // Nothing else lets it through, so it holds only while the setting does.
+      else if (!asked && words === undefined && setting.value === 'auto') args.bySetting = true;
     }
     return;
   }

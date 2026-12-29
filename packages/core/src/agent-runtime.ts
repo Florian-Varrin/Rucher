@@ -52,6 +52,8 @@ export interface JobDoneRequest {
   stamp?: string | undefined;
   // The commit rests on a permission of the job, which must still hold when it is made.
   permitted?: boolean | undefined;
+  // It rests on `gestures.commit` being `auto`, which must still be when it is made.
+  bySetting?: boolean | undefined;
   // The user's, when an agent quotes them.
   words?: string | undefined;
   // Who asked, when an agent did.

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -1386,3 +1386,260 @@ test('a permission quoted to job_done and cancelled while it waits commits nothi
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(s.commits()).toEqual(['Add alpha']);
 });
+
+const AUTO = { autonomy: { gestures: { commit: 'auto' } } };
+
+const refuse = (repo: string) => {
+  const hook = join(repo, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\necho no hats on fridays\nexit 1\n');
+  chmodSync(hook, 0o755);
+};
+
+test('on commit auto, what an orchestrator applies is committed unasked, and not pushed', async () => {
+  const s = await boot(AUTO);
+  const remote = join(s.repo, '..', 'remote.git');
+  s.git('init', '--bare', remote);
+  s.git('remote', 'add', 'origin', remote);
+  s.git('push', '-u', 'origin', 'HEAD');
+  const pushed = () => s.git('rev-parse', '@{upstream}');
+  const before = pushed();
+
+  await s.shortJob();
+
+  await expect
+    .poll(() => s.rows('SELECT state FROM applies'), soon)
+    .toEqual([{ state: 'committed' }]);
+  expect(s.commits()).toEqual(['Add alpha']);
+  expect((await s.pending()).filter((item) => item.id.startsWith('gesture:'))).toEqual([]);
+  const answer = await s.call('job_done', { job: 1, summary: 'Carts expire' });
+  expect(answer).toContain('Job 1 is done');
+  expect(pushed()).toBe(before);
+  expect(s.git('ls-remote', '--heads', 'origin')).toContain(before);
+});
+
+test.each(['main', 'client'] as const)(
+  'on commit auto, an agent alone applied by %s is committed unasked',
+  async (by) => {
+    const s = await boot(AUTO);
+    await s.say(
+      `call agent_create ${JSON.stringify({ name: 'solo', kind: 'implement', task: 't', mission: 'm' })}`,
+    );
+    await s.change('solo');
+    if (by === 'main') await s.say(`call agent_apply ${JSON.stringify({ agents: ['solo'] })}`);
+    else await s.client().request('apply.enqueue', { session: s.id, agents: ['solo'] });
+
+    await expect.poll(() => s.commits(), soon).toEqual(['Add solo']);
+  },
+);
+
+test('on commit auto, what a session leading a job applies is committed unasked', async () => {
+  const s = await boot(AUTO);
+  await s.start([implement('s1', 'alpha'), research('s2', 'bravo', ['s1'])]);
+  await s.atWork('alpha');
+  await s
+    .client()
+    .request('chat.interrupt', { session: s.id, target: { to: 'agent', name: s.lead().name } });
+  const item = (await s.pending()).find((entry) => entry.id.startsWith('lead:'))!;
+  await s
+    .client()
+    .request('pending.reply', { session: s.id, item: item.id, option: 'lead:session' });
+  await s.change('alpha');
+  expect(s.rows('SELECT owner FROM jobs')).toEqual([{ owner: 'session' }]);
+
+  await s.say(`call agent_apply ${JSON.stringify({ agents: ['alpha'] })}`);
+
+  await expect.poll(() => s.commits(), soon).toEqual(['Add alpha']);
+});
+
+test('on commit auto, a refused hook is told to the orchestrator', async () => {
+  const s = await boot(AUTO);
+  refuse(s.repo);
+
+  await s.shortJob();
+
+  await expect.poll(() => s.sent(s.lead().name).join('\n'), soon).toContain('no hats on fridays');
+  expect(s.commits()).toEqual([]);
+});
+
+test('on commit auto, a refused hook wakes a session that leads itself', async () => {
+  const s = await boot(AUTO);
+  refuse(s.repo);
+  await s.say(
+    `call agent_create ${JSON.stringify({ name: 'solo', kind: 'implement', task: 't', mission: 'm' })}`,
+  );
+  await s.change('solo');
+
+  await s.client().request('apply.enqueue', { session: s.id, agents: ['solo'] });
+
+  await expect
+    .poll(
+      () =>
+        s
+          .main()
+          .sent.map((input) => input.text)
+          .join('\n'),
+      soon,
+    )
+    .toContain('no hats on fridays');
+  expect(s.commits()).toEqual([]);
+  // Left there, it is the user's.
+  await expect
+    .poll(async () => (await s.pending()).map((item) => item.expected?.who), soon)
+    .toEqual(['human']);
+});
+
+const setCommit = (s: Awaited<ReturnType<typeof boot>>, commit: 'auto' | 'human') => {
+  const path = join(rucherPaths(s.host.env).config, 'config.json');
+  const config = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify({ ...config, autonomy: { gestures: { commit } } }));
+};
+
+// Leaves the checkout changed, so a commit runs it again; `../hold` makes it wait for `../go`.
+const HOLDING = [
+  'touch "churn-$$"',
+  'if [ -e ../hold ]; then touch ../started; while [ ! -f ../go ]; do sleep 0.1; done; fi',
+].join('; ');
+
+const solo = async (s: Awaited<ReturnType<typeof boot>>, name: string) => {
+  await s.say(
+    `call agent_create ${JSON.stringify({ name, kind: 'implement', task: 't', mission: 'm' })}`,
+  );
+  await s.change(name);
+};
+
+const enqueue = (s: Awaited<ReturnType<typeof boot>>, name: string) =>
+  s.client().request('apply.enqueue', { session: s.id, agents: [name] });
+
+const states = (s: Awaited<ReturnType<typeof boot>>) =>
+  s.rows<{ state: string }>('SELECT state FROM applies ORDER BY id').map((row) => row.state);
+
+test.each(['agent_commit', 'job_done'])(
+  'the setting turned off while %s waits for the check commits nothing',
+  async (tool) => {
+    const s = await boot({ ...AUTO, apply: { check: HOLDING } });
+    const file = (name: string) => join(s.repo, '..', name);
+    refuse(s.repo);
+    await s.shortJob();
+    await expect.poll(() => s.sent(s.lead().name).join('\n'), soon).toContain('no hats on fridays');
+    rmSync(join(s.repo, '.git', 'hooks', 'pre-commit'));
+    writeFileSync(join(s.repo, 'churn-again'), '');
+    writeFileSync(file('hold'), '');
+
+    const args = tool === 'job_done' ? { job: 1, summary: 'x' } : { name: 'alpha' };
+    const answer = s.call(tool, args);
+    await expect.poll(() => existsSync(file('started')), soon).toBe(true);
+    setCommit(s, 'human');
+    writeFileSync(file('go'), '');
+
+    expect(await answer).toContain('no longer auto');
+    expect(s.commits()).toEqual([]);
+    expect(states(s)).toEqual(['applied']);
+  },
+);
+
+test('the setting turned off while the commit after an apply waits for the check', async () => {
+  // The apply's own run goes through, the one before the commit waits.
+  const check = `if [ -e ../hold-next ]; then mv ../hold-next ../hold; touch churn; else ${HOLDING}; fi`;
+  const s = await boot({ ...AUTO, apply: { check } });
+  const file = (name: string) => join(s.repo, '..', name);
+  await solo(s, 'solo');
+  writeFileSync(file('hold-next'), '');
+  await enqueue(s, 'solo');
+  await expect.poll(() => existsSync(file('started')), soon).toBe(true);
+  setCommit(s, 'human');
+  writeFileSync(file('go'), '');
+
+  await expect
+    .poll(async () => (await s.pending()).map((item) => item.expected?.who), soon)
+    .toEqual(['human']);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(states(s)).toEqual(['applied']);
+  expect(s.commits()).toEqual([]);
+});
+
+test('the setting turned off while a commit waits behind other work makes none', async () => {
+  const s = await boot({ autonomy: { gestures: { commit: 'human' } } });
+  await solo(s, 'bravo');
+  await enqueue(s, 'bravo');
+  await expect.poll(() => states(s), soon).toEqual(['applied']);
+  setCommit(s, 'auto');
+  refuse(s.repo);
+  await solo(s, 'alpha');
+  await enqueue(s, 'alpha');
+  const waits = () => JSON.stringify(s.rows('SELECT provider_data FROM apply_repos'));
+  await expect.poll(waits, soon).toMatch(/behind\W+\[\d/);
+
+  setCommit(s, 'human');
+  rmSync(join(s.repo, '.git', 'hooks', 'pre-commit'));
+  await s.client().request('apply.commit', { session: s.id, agents: ['bravo'] });
+  await s.restart();
+
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  expect(states(s)).toEqual(['committed', 'applied']);
+  expect(s.commits()).toEqual(['Add bravo']);
+});
+
+test.each(['solo.txt', 'more.txt'])(
+  'on commit auto, a refused commit reworked in %s makes one commit of all of it',
+  async (path) => {
+    const s = await boot(AUTO);
+    refuse(s.repo);
+    await solo(s, 'solo');
+    await enqueue(s, 'solo');
+    await expect
+      .poll(
+        () =>
+          s
+            .main()
+            .sent.map((input) => input.text)
+            .join('\n'),
+        soon,
+      )
+      .toContain('no hats on fridays');
+    rmSync(join(s.repo, '.git', 'hooks', 'pre-commit'));
+
+    await s.say(`call agent_modify ${JSON.stringify({ name: 'solo', text: 'more' })}`);
+    await s.atWork('solo');
+    writeFileSync(join(s.agent('solo').isolated_space, path), 'reworked\n');
+    await s.handIn('solo');
+    await enqueue(s, 'solo');
+
+    await expect.poll(() => states(s), soon).toEqual(['committed', 'committed']);
+    expect(s.commits()).toEqual(['Add solo']);
+    expect(s.git('status', '--porcelain')).toBe('');
+    expect(s.git('show', `HEAD:${path}`)).toBe('reworked');
+    expect(s.git('show', 'HEAD:solo.txt')).toBe(path === 'solo.txt' ? 'reworked' : 'solo');
+  },
+);
+
+test.each(['stays auto', 'is off while the job ends'])(
+  'work declined at the end of its job is not committed later, when the setting %s',
+  async (setting) => {
+    const s = await boot({ autonomy: { gestures: { commit: 'human' } } });
+    await solo(s, 'solo');
+    await enqueue(s, 'solo');
+    await expect.poll(() => states(s), soon).toEqual(['applied']);
+    setCommit(s, 'auto');
+    refuse(s.repo);
+    await s.shortJob();
+    const waits = () => JSON.stringify(s.rows('SELECT provider_data FROM apply_repos'));
+    await expect.poll(waits, soon).toMatch(/behind\W+\[\d/);
+    const [{ job }] = s.rows<{ job: number }>("SELECT job FROM agents WHERE name = 'alpha'") as [
+      { job: number },
+    ];
+
+    if (setting !== 'stays auto') setCommit(s, 'human');
+    const request = { session: s.id, job, summary: 'Carts expire', commit: false };
+    const end = await s.client().request('job.done', request);
+    expect(end.summary).toContain('applied, not committed: alpha');
+    setCommit(s, 'auto');
+    rmSync(join(s.repo, '.git', 'hooks', 'pre-commit'));
+    await s.client().request('apply.commit', { session: s.id, agents: ['solo'] });
+
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(s.commits()).toEqual(['Add solo']);
+
+    await s.client().request('apply.commit', { session: s.id, agents: ['alpha'] });
+    expect(s.commits()).toEqual(['Add solo', 'Add alpha']);
+  },
+);
