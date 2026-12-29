@@ -660,13 +660,15 @@ test('a stopped job sends its round once it is resumed', async () => {
   await expect.poll(() => s.told('alpha').length, soon).toBe(1);
 });
 
-test('a held Verify of a job the session leads wakes the session', async () => {
+test('a held Verify and the step it holds wake once the session that leads the job', async () => {
   const s = await verified([implement('s1', 'alpha'), verify('v', ['s1'])], ['alpha']);
   await sentBack(s);
   s.rows("UPDATE jobs SET owner = 'session'");
   await drop(s, 'alpha');
   const wakes = () =>
-    s.main().sent.filter((input) => input.text.includes('<rucher-wake ends="check:held">'));
+    s
+      .main()
+      .sent.filter((input) => input.text.includes('<rucher-wake ends="check:held,job 1:stuck">'));
   await expect.poll(() => wakes().length, soon).toBe(1);
 });
 
