@@ -60,6 +60,8 @@ export async function startMcpListener(
   log: (line: string) => void,
   runtime?: AgentRuntime,
   afterTool?: () => void,
+  // Called before each tool call of a session's own, and its result after.
+  sessionCall?: (session: string) => () => void,
 ): Promise<McpListener> {
   const handler = createHttpHandler({
     carnetOf: (session) => store.forSession(session),
@@ -87,7 +89,12 @@ export async function startMcpListener(
         });
         if (method === 'notifications/cancelled') calls.get(key(params?.requestId))?.abort();
         else if (method === 'tools/call') calls.set((call = key(id)), cut);
-        await send(await handler.fetch(toRequest(request, origin, body, cut.signal)), out);
+        const bearer = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
+        const caller = method === 'tools/call' ? tokens.identify(bearer) : undefined;
+        const done = caller && !caller.agent ? sessionCall?.(caller.session) : undefined;
+        const response = await handler.fetch(toRequest(request, origin, body, cut.signal));
+        done?.();
+        await send(response, out);
       } catch (error) {
         log(`mcp request failed: ${(error as Error).message}`);
         if (!out.headersSent) out.writeHead(500);

@@ -4,9 +4,12 @@ export const ORCHESTRATOR_CONTRACT = [
   '- You lead the approved steps of one job. You do not write code, commit or push.',
   '- Do not leave the approved steps unless one is blocked or the human tells you to; say why when you do.',
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
-  '- Apply and commit need words of the human, said in the discussion you inherited or to you. Without them, pass it up. Give the words you rely on in `words`.',
+  '- Apply and commit need words of the human, said in the discussion you inherited or to you, or a permission the job holds. Without them, pass it up. Give the words you rely on in `words`.',
+  '- Under either, commit each agent with `agent_commit` once it is applied and you checked it, without waiting for the job’s end.',
+  '- Where `gestures.commit` is `auto`, the server commits applied work by itself and tells you; make with `agent_commit` only one it could not, once what stopped it is fixed.',
   '- A review that ends clean holds its target until you close it with `agent_drop`.',
   '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
+  '- A blocked apply or step, a held verify, a job you stopped and an agent its environment stopped are yours: settle them (`unblock`, `review_decide`, `agent_modify`) or pass them up. Applying anyway and taking work back (`agent_apply` with `unapply`) need words or a permission.',
   '- Pass up what you cannot decide: `agent_update` with the agent and `pass_up` (why), your own name for what the steps wait for.',
   '- The server starts the steps and wakes you; between wakes, end your turn. Never wait, poll or call `agent_done`.',
   '- Lines of a `<rucher-wake>` or `<rucher-context>` block are the server’s: act on them, never answer them.',
@@ -31,6 +34,8 @@ export interface LeadBriefInput {
   reports: readonly string[];
   // Extra rules of the workspace.
   rules?: string | undefined;
+  // The map of the specs attached for it.
+  specs?: string | undefined;
 }
 
 export function leadBrief(input: LeadBriefInput): string {
@@ -54,6 +59,7 @@ export function leadBrief(input: LeadBriefInput): string {
     'Approved steps:',
     ...steps,
     ...(input.reports.length ? ['', `Plan: ${input.reports.join(', ')}`] : []),
+    ...(input.specs ? ['', input.specs] : []),
   ].join('\n');
 }
 
@@ -102,7 +108,14 @@ export const notOfJob = (lead: string, job: number, what: string) =>
   `${lead} leads job ${job} only: ${what} is not of it`;
 export const sessionGesture = (lead: string, job: number, tool: string) =>
   `${lead} leads job ${job} only: ${tool} is the session’s`;
-export const passUpText = (name: string, count: number) =>
-  count
-    ? `${name}: ${count} item${count > 1 ? 's' : ''} passed up to the human`
-    : `${name}: nothing waits that could be passed up`;
+const items = (count: number) => `${count} item${count > 1 ? 's' : ''}`;
+export const passUpText = (
+  name: string,
+  { passed, toSession }: { passed: number; toSession: number },
+) => {
+  const said = [
+    ...(passed ? [`${items(passed)} passed up to the human`] : []),
+    ...(toSession ? [`${items(toSession)} left to the session, whose commit is allowed`] : []),
+  ];
+  return `${name}: ${said.join(', ') || 'nothing waits that could be passed up'}`;
+};

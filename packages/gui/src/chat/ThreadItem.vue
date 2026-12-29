@@ -109,7 +109,12 @@ function contextLabel(lines: string[]): string {
       </div>
     </template>
     <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
-    <ActionLine v-else-if="item.kind === 'action'" :item="item" />
+    <template v-else-if="item.kind === 'action'">
+      <div v-if="item.line.message" class="bubble asked">
+        <div class="text" data-role="user" data-testid="message">{{ item.line.message }}</div>
+      </div>
+      <ActionLine :item="item" />
+    </template>
     <JobEvents v-else-if="item.kind === 'job'" :item="item" :received-of="received" />
     <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     <template v-if="at !== null">
@@ -147,6 +152,9 @@ function contextLabel(lines: string[]): string {
 }
 .answer {
   padding: 2px 0;
+}
+.asked {
+  margin-bottom: 8px;
 }
 .during {
   margin-top: 2px;

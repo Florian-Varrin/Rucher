@@ -10,6 +10,7 @@ import {
   schemaVersion,
 } from '../src/index.ts';
 import { SESSION } from './helpers.ts';
+import { withoutLaterTriggers } from '../../carnet/tests/later-triggers.ts';
 
 const AT = '2026-12-06T00:00:00.000Z';
 
@@ -60,9 +61,7 @@ test('v26 keeps a populated v25 database and puts discussions in the feed', () =
   expect(count(db, 'changes')).toBe(before);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(triggerNames(db)).toEqual(
-    expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs|passed_up)_/.test(name)),
-    ),
+    expect.arrayContaining(withoutLaterTriggers(CHANGE_TRIGGER_NAMES)),
   );
 
   db.prepare(
@@ -99,8 +98,6 @@ test('a v24 database still migrates through v26', () => {
   expect(count(db, 'review_findings')).toBe(2);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(triggerNames(db)).toEqual(
-    expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs|passed_up)_/.test(name)),
-    ),
+    expect.arrayContaining(withoutLaterTriggers(CHANGE_TRIGGER_NAMES)),
   );
 });

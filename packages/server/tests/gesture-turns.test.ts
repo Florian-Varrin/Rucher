@@ -19,8 +19,8 @@ const soon = { timeout: 8_000 };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
-async function boot(config: object = {}) {
-  const host = await bootHost(config, { wakeDelayMs: 150 });
+async function boot(config: object = {}, resumeCut = true) {
+  const host = await bootHost(config, { wakeDelayMs: 150, resumeCut });
   cleanups.push(() => host.stop());
   let client!: Awaited<ReturnType<typeof connectOrSpawn>>;
   const connect = async () => {
@@ -285,6 +285,24 @@ test('a held launch has no line until it runs, then one that names who asked', a
   expect(await lines()).toEqual([...before, ['Session started', ['next']]]);
 }, 45_000);
 
+test('a held launch and a failed turn are each notified once', async () => {
+  const s = await boot();
+  await s.woken('look');
+  const notices: string[] = [];
+  await s.request().request('state.subscribe', {});
+  s.request().on('attention', ({ title, body }) => notices.push(`${title}: ${body}`));
+  const launch = { name: 'next', task: 't', kind: 'research', mode: 'cold', mission: 'Look.' };
+  expect(await s.call(s.main(), 'agent_create', launch)).toContain(WAITS);
+  const held = 'Waiting on you: Waiting to launch next';
+  await expect.poll(() => notices.filter((notice) => notice === held), soon).toHaveLength(1);
+
+  s.main().report({ type: 'turn-end', reason: 'failed' });
+
+  const failed = 'Turn failed: cart';
+  await expect.poll(() => notices.filter((notice) => notice === failed), soon).toHaveLength(1);
+  expect(notices.filter((notice) => notice === held)).toHaveLength(1);
+}, 45_000);
+
 test('a held answer is withdrawn once the user answered the question', async () => {
   const s = await boot({ autonomy: { gestures: { question: 'human' } } });
   await s.woken('look', { questions: [QUESTION] }, 'free');
@@ -362,15 +380,19 @@ const session = async (s: Booted) =>
     .find((one) => one.id === s.id)!;
 
 // Three reports of one job, handed in while the session's woken turn stays open.
-async function threeReports() {
-  const s = await boot();
+// With a question each, reading a report leaves something to decide.
+async function threeReports(asked = false, resumeCut = true) {
+  const s = await boot({}, resumeCut);
   const called: string[] = [];
-  s.request().on('attention', (payload) => called.push(payload.agent ?? ''));
+  s.request().on('attention', (payload) => {
+    if (payload.agent) called.push(payload.agent);
+  });
   await s.request().request('state.subscribe', {});
-  for (const name of NAMES) await s.agent(name, 'research', 'Carts');
+  for (const name of NAMES) await s.agent(name, asked ? 'free' : 'research', 'Carts');
   s.main().holding = true;
-  for (const name of NAMES) await s.handIn(name);
-  await expect.poll(() => NAMES.map(s.status), soon).toEqual(['review', 'review', 'review']);
+  for (const name of NAMES) await s.handIn(name, asked ? { questions: [QUESTION] } : {});
+  const status = asked ? 'answer' : 'review';
+  await expect.poll(() => NAMES.map(s.status), soon).toEqual([status, status, status]);
   await expect.poll(() => s.unread(), soon).toContain('<rucher-wake');
   return { s, called };
 }
@@ -386,7 +408,8 @@ const forSession = async (s: Booted) => {
 };
 
 test('reports the session leads never wait on the user, before or after a restart', async () => {
-  const { s, called } = await threeReports();
+  // Resumed, the cut turn would read the reports and close them.
+  const { s, called } = await threeReports(false, false);
   const owned = {
     waiting: [],
     count: 0,
@@ -413,7 +436,7 @@ test('reports the session leads never wait on the user, before or after a restar
 }, 60_000);
 
 test('what the session leaves at the end of its turn reaches the user, with why', async () => {
-  const { s, called } = await threeReports();
+  const { s, called } = await threeReports(true);
   // The wake tells one end; the next turn ends the others.
   await expect
     .poll(async () => {

@@ -23,6 +23,7 @@ import { readPlanSteps } from './plan-steps.ts';
 import { extractSection, stepCount } from './report.ts';
 import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
+import { isSpecAgent } from './spec-job.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
 export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -169,7 +170,15 @@ function nextStepsInput(
       .map((other) => other.name),
     delivery: held ? undefined : delivery(carnet, agent),
     server: runsAgents(carnet, session),
+    spec: specInput(carnet, session, agent),
   };
+}
+
+// A server session shows the losses on the waiting item itself.
+function specInput(carnet: Carnet, session: string, agent: Agent): NextStepsInput['spec'] {
+  if (!isSpecAgent(agent)) return undefined;
+  const asked = agent.status === 'review' && !runsAgents(carnet, session);
+  return { notes: asked ? carnet.specs.pending(agent).notes : [] };
 }
 
 export function nextSteps(

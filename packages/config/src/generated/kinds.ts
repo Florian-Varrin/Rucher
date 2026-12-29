@@ -222,4 +222,26 @@ Questions for the human go through \`agent_done\`, each with a \`text\`, a \`rec
 
 End with \`agent_done\` as your last tool action: your name, the report path, \`produced\` (what you hand in: \`report\`, \`plan\`, \`findings\`, \`changes\`, a list), \`questions\` or \`findings\` when you have some, and optionally \`recommended_then\` (\`{then, reason}\`, the next step you recommend, like \`promote implement\`). Then reply with one line: \`<name> done, report written\`.`,
   },
+  {
+    name: 'spec-index',
+    fields: {
+      abbr: 'si',
+      mode: 'cold',
+      access: 'read-only',
+      produces: ['report'],
+      supervisor: ['read'],
+      then: ['none'],
+    },
+    contract: `You are a spec-index agent: read the spec folder your brief names and hand in its index. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad and your notes, no shell command that writes, no commit. Never write in the spec folder: Rucher writes the index once it is accepted.
+
+Report sections, in this order:
+
+- \`## Index\`: the whole index, in one \`yaml\` block and nothing else.
+- \`## Notes\`: what you left out, and what you were unsure of.
+- \`## Learnings\`: candidate learnings, or \`none\`.
+
+\`agent_done\` checks the index against the folder and against your brief, and refuses it with what is wrong: fix the block and call it again.
+
+End with \`agent_done\` (your name, the report path) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
+  },
 ];

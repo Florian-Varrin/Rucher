@@ -4,7 +4,10 @@ import { GESTURES, parseConfig, type ConfigFile, type Source } from './schema.ts
 export const DEFAULT_PROFILE = 'off';
 
 export const RUCHER_DEFAULTS: ConfigFile = {
-  run: { default: { harness: DEFAULT_HARNESS } },
+  run: {
+    default: { harness: DEFAULT_HARNESS },
+    kinds: { 'spec-index': { model: 'sonnet', effort: 'medium' } },
+  },
   interface: DEFAULT_INTERFACE,
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },

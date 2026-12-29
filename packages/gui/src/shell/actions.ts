@@ -38,7 +38,7 @@ export interface Registry<Host> {
     // Once the read in flight is over, trying once more when it failed: whether the list is known.
     ready?: () => Promise<boolean>;
     // Why it was not launched, or null.
-    launch: (name: string, mission: string) => Promise<string | null>;
+    launch: (name: string, mission: string, message?: string) => Promise<string | null>;
   };
 }
 

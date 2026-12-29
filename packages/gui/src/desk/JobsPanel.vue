@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onUpdated, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
 import type { Notice } from '../shell/notice.ts';
 import {
@@ -127,6 +127,47 @@ async function resumeLead(job: number): Promise<void> {
   }
 }
 
+// By `session/job`: what was opened stays so while the list updates.
+const unfolded = ref(new Set<string>());
+const isUnfolded = (job: string) => unfolded.value.has(`${props.session!.id}/${job}`);
+
+function toggleFinished(job: string): void {
+  const key = `${props.session!.id}/${job}`;
+  if (!unfolded.value.delete(key)) unfolded.value.add(key);
+}
+
+function foldKey(event: KeyboardEvent, job: string): void {
+  const way = direction(event);
+  if (way !== 'left' && way !== 'right') return;
+  event.preventDefault();
+  if (isUnfolded(job) === (way === 'left')) toggleFinished(job);
+}
+
+// A finished agent shares its thread with an open one of the same name, which then shows its state.
+function foldOf(job: JobGroup) {
+  const session = props.session!.id;
+  const open = new Set(view.value?.agents.map((agent) => agent.name));
+  const seen: Record<string, number> = {};
+  const done = job.finished.map(({ name, abbr }) => {
+    seen[name] = (seen[name] ?? 0) + 1;
+    const shared = open.has(name);
+    return {
+      name,
+      abbr,
+      key: `${name}/${seen[name]}`,
+      unread: !shared && props.chat.seen.unread(threadKey({ session, agent: name })),
+      selected: !shared && props.viewing === name,
+    };
+  });
+  return {
+    done,
+    open: isUnfolded(job.key),
+    unread: done.some((one) => one.unread),
+    selected: !isUnfolded(job.key) && done.some((one) => one.selected),
+  };
+}
+const folds = computed(() => new Map(jobs.value.map((job) => [job.key, foldOf(job)])));
+
 // The waiting item that asks who leads a job.
 const leadItem = (job: number) => pending.value.find((item) => item.id === `lead:${job}`);
 
@@ -207,6 +248,34 @@ onUpdated(() => {
   const active = document.activeElement;
   kept = active && active !== document.body ? null : (rows()[0] ?? root.value);
   kept?.focus();
+});
+
+// An agent's row leaves as it finishes or goes back to work: the focus goes where the agent went.
+let followed: { from: Element; session: string; job: string; name: string } | null = null;
+onBeforeUpdate(() => {
+  const from = document.activeElement;
+  const item = from?.closest<HTMLElement>('[data-agent]');
+  const job = item?.closest<HTMLElement>('[data-job]');
+  followed =
+    item && job && root.value?.contains(item)
+      ? {
+          from: from!,
+          session: job.dataset.session!,
+          job: job.dataset.job!,
+          name: item.dataset.agent!,
+        }
+      : null;
+});
+onUpdated(() => {
+  const left = followed;
+  followed = null;
+  if (!left || left.from.isConnected || left.session !== props.session?.id) return;
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const group = root.value?.querySelector(`[data-job="${left.job}"]`);
+  // The latest of a name is the one that just moved.
+  const own = [...(group?.querySelectorAll(`[data-agent="${left.name}"]`) ?? [])].at(-1);
+  (own ?? group)?.querySelector<HTMLElement>(own ? 'button.row' : 'button.fold')?.focus();
 });
 
 // A gesture of the stopped line may remove the button it came from, at once or once it ends.
@@ -389,6 +458,8 @@ function move(event: KeyboardEvent): void {
           :key="job.key"
           class="job"
           :data-testid="`job-${job.key}`"
+          :data-job="job.key"
+          :data-session="session!.id"
           tabindex="-1"
         >
           <h3 :title="job.title">{{ job.title }}</h3>
@@ -426,7 +497,7 @@ function move(event: KeyboardEvent): void {
           >
             {{ job.leader.state }}
           </p>
-          <ul>
+          <ul class="agents">
             <AgentRow
               v-for="agent in job.agents"
               :key="agent.id"
@@ -456,16 +527,59 @@ function move(event: KeyboardEvent): void {
                 Lead it from the session…
               </button>
             </li>
-            <li
-              v-for="done in job.finished"
-              :key="done.name"
-              class="finished"
-              :data-testid="`finished-${done.name}`"
-            >
-              <span class="mark" aria-label="finished">✓</span>
-              <span class="kind">[{{ done.abbr }}]</span>
-              <span class="name">{{ done.name }}</span>
+            <li v-if="job.finished.length > 0">
+              <button
+                type="button"
+                class="row fold"
+                :class="{ selected: folds.get(job.key)!.selected }"
+                data-testid="finished-fold"
+                :aria-expanded="folds.get(job.key)!.open"
+                :aria-label="`${job.finished.length} finished${
+                  folds.get(job.key)!.unread ? ', unread' : ''
+                }`"
+                @click="toggleFinished(job.key)"
+                @keydown="foldKey($event, job.key)"
+              >
+                <span class="mark" aria-hidden="true">{{
+                  folds.get(job.key)!.open ? '▾' : '▸'
+                }}</span>
+                <span>{{ job.finished.length }} finished</span>
+                <span
+                  v-if="!folds.get(job.key)!.open && folds.get(job.key)!.unread"
+                  class="unread"
+                  data-testid="fold-unread"
+                  title="Unread messages"
+                  aria-hidden="true"
+                ></span>
+              </button>
             </li>
+            <template v-if="folds.get(job.key)!.open">
+              <li
+                v-for="done in folds.get(job.key)!.done"
+                :key="done.key"
+                :data-agent="done.name"
+                :data-testid="`finished-${done.name}`"
+              >
+                <button
+                  type="button"
+                  class="row finished"
+                  :class="{ selected: done.selected }"
+                  :aria-label="`Agent ${done.name}, finished${done.unread ? ', unread' : ''}`"
+                  @click="emit('agent', done.name)"
+                >
+                  <span class="mark" aria-hidden="true">✓</span>
+                  <span class="kind">[{{ done.abbr }}]</span>
+                  <span class="name">{{ done.name }}</span>
+                  <span
+                    v-if="done.unread"
+                    class="unread"
+                    data-testid="agent-unread"
+                    title="Unread messages"
+                    aria-hidden="true"
+                  ></span>
+                </button>
+              </li>
+            </template>
           </ul>
         </div>
       </section>
@@ -589,7 +703,8 @@ button.progress:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.job ul {
+/* Rows reach past the job's edges, so that their text sits on them. */
+.job .agents {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -619,12 +734,16 @@ button.progress:focus-visible {
   color: var(--muted);
   font-size: var(--fs-l);
 }
-.finished {
-  display: flex;
+.row.fold,
+.row.finished {
+  flex-direction: row;
   align-items: baseline;
   gap: 6px;
   padding: 5px 8px;
   color: var(--muted);
+}
+.row.selected {
+  background: var(--selected);
 }
 .mark {
   flex: none;
@@ -637,7 +756,19 @@ button.progress:focus-visible {
   font-size: var(--fs);
 }
 .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
+}
+.unread {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--unread);
 }
 /* Or the browser scrolls after what changes inside a held section. */
 .jobs.held {

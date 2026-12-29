@@ -29,6 +29,7 @@ export {
   type SpecPieceOptions,
   type SpecSectionChange,
   type StaleSpecRead,
+  missingIndexLaunch,
 } from './specs.ts';
 export {
   ApplyEngine,
@@ -40,7 +41,8 @@ export {
   type RevertResult,
   type UnapplyResult,
 } from './apply-engine.ts';
-export { applyChoices } from './apply-choices.ts';
+export { applyChoices, offeredChoices } from './apply-choices.ts';
+export { atWork, serverMove } from './apply-tries.ts';
 export { REVIEW_TARGETS } from './domains.ts';
 export type { PreparedTarget } from './review-target.ts';
 export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
@@ -54,7 +56,8 @@ export {
   jobCommitFailed,
   jobWorkChangedText,
 } from '@rucher/render';
-export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
+export { AgentFeed, type FeedOutput } from './agent-feed.ts';
+export { failedTurnNotice, type Notice, Notices } from './notices.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   type FolderMove,
@@ -521,6 +524,9 @@ export {
   leadDealtWith,
   type LeadWake,
   leadWake,
+  sessionOwed,
+  sessionHeld,
+  setSessionHeld,
   leadStays,
   leadState,
   type LeadMove,
@@ -538,7 +544,9 @@ export {
   answerHeld,
   decideGesture,
   expectedOf,
+  commitsBySetting,
   gateTool,
+  ownerSettlesApply,
   holdJobDone,
   gestureSetting,
   heldGestures,
@@ -582,3 +590,15 @@ export {
 } from './removed-workflows.ts';
 export { noteTurnFailed, noteTurnRecovered, turnFailure } from './turn-failure.ts';
 export { givePermission, permissionFor, withdrawPermission } from './permissions.ts';
+export { type SpecNews, specNews } from './spec-news.ts';
+export { SPEC_KIND } from './spec-job.ts';
+export {
+  askedCommit,
+  commitBehind,
+  handedCommit,
+  type HandedCommit,
+  takeHandovers,
+} from './applied-commit.ts';
+export { requireApplied } from './gestures.ts';
+export { handToSession } from './applied-commit.ts';
+export type { Retried } from './apply-engine.ts';

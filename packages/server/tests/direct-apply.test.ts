@@ -3,6 +3,7 @@ import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import type { ApplyEntry } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
   git,
@@ -103,6 +104,7 @@ async function serve({ f }: ReturnType<typeof setup>, decider = roomy) {
 
 test('one call applies four in order, and a conflict in the middle holds the rest', async () => {
   const made = setup('one', 'two', 'three', 'four');
+  made.f.byHand();
   // The second agent's line, changed by the user.
   mark(made.f.repo, 'mod.txt', 13, 'USER');
   const served = await serve(made);
@@ -354,8 +356,34 @@ test('the main is told of an apply the next server finds blocked', async () => {
   expect(await served.told()).toContain('agent one apply blocked: a failed check');
 });
 
+test('a blocked apply enters the waiting list its clients are told, with one notice', async () => {
+  const made = setup('one');
+  made.f.byHand();
+  mark(made.f.repo, 'mod.txt', 5, 'USER');
+  const served = await serve(made);
+  await served.client.request('state.subscribe', {});
+  const notices: (string | undefined)[] = [];
+  served.client.on('attention', ({ agent }) => notices.push(agent));
+  let waits: string[] = [];
+  served.client.on('pending.changed', ({ items }) => {
+    waits = items.map((item) => item.title);
+  });
+
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+
+  await until(() => expect(waits).toEqual([expect.stringContaining('conflict')]));
+  await until(() => expect(notices).toEqual(['one']));
+  // A trigger that a read or the flush fed would never stop writing.
+  const fed = () => made.f.store.workspace('shop').changes.lastSeq();
+  const last = fed();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(fed()).toBe(last);
+  expect(notices).toEqual(['one']);
+});
+
 test('a blocked apply the human cancelled no longer reads as waiting', async () => {
   const made = setup('one');
+  made.f.byHand();
   mark(made.f.repo, 'mod.txt', 5, 'USER');
   const served = await serve(made);
   await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
@@ -372,6 +400,7 @@ test('a blocked apply the human cancelled no longer reads as waiting', async () 
 
 test('the main is told of an apply sent back', async () => {
   const made = setup('one');
+  made.f.byHand();
   mark(made.f.repo, 'mod.txt', 5, 'USER');
   const served = await serve(made);
   await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
@@ -417,4 +446,68 @@ test("a dropped agent's work is named, and left out of a commit of the whole sta
   expect(answer).toContain('still applied');
   expect(git(made.f.repo, 'log', '--format=%s').trim().split('\n')).toEqual(['one work', 'base']);
   expect(made.state('two')).toBe('applied');
+});
+
+test('a commit the main made by hand leaves the panel with no other call', async () => {
+  const made = setup('one');
+  const served = await serve(made);
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('applied'));
+  const stacks: number[] = [];
+  served.client.on('apply.changed', ({ repo }) => {
+    stacks.push(repo.stack.length);
+  });
+
+  git(made.f.repo, 'commit', '-q', '-a', '-m', 'by hand');
+  const commit = git(made.f.repo, 'rev-parse', 'HEAD').trim();
+  await served.call('agent_step', { name: 'one', step: 'committed', commit, words: 'commit it' });
+  await until(() => expect(stacks.at(-1)).toBe(0));
+});
+
+test('agent_commit waits for the work its hook needs, then the server makes it', async () => {
+  const made = setup('one', 'two');
+  const served = await serve(made);
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one', 'two'] });
+  await until(() => expect(made.state('two')).toBe('applied'));
+  // Refuses `two` until `one`'s line is committed.
+  put(
+    made.f.repo,
+    '.git/hooks/pre-commit',
+    '#!/bin/sh\ngit show :mod.txt | grep -q ONE || exit 1\n',
+  );
+  chmodSync(join(made.f.repo, '.git/hooks/pre-commit'), 0o755);
+  const subjects = () => git(made.f.repo, 'log', '--format=%s').trim().split('\n');
+
+  expect(await served.call('agent_commit', { name: 'two', words: 'commit it' })).toContain(
+    'waits for one',
+  );
+  expect(await served.call('agent_commit', { name: 'one', words: 'commit it' })).toContain(
+    'one: committed.',
+  );
+  await until(() => expect(made.state('two')).toBe('committed'));
+  expect(subjects()).toEqual(['two work', 'one work', 'base']);
+});
+
+test('a sent back apply offers its choices only once nobody is on it, told as it happens', async () => {
+  const made = setup('one');
+  mark(made.f.repo, 'mod.txt', 5, 'USER');
+  made.f.byHand();
+  const served = await serve(made);
+  let heard: ApplyEntry | undefined;
+  served.client.on('apply.changed', ({ repo }) => (heard = repo.queue[0]));
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('blocked'));
+
+  await served.client.request('apply.resolve', {
+    session: SESSION,
+    agent: 'one',
+    choice: 'send-back',
+  });
+  await until(() => expect(heard?.state).toBe('sent-back'));
+  expect(heard).not.toHaveProperty('choices');
+
+  const { id } = made.carnet.agents.get(SESSION, 'one')!;
+  made.carnet.agents.markStopped(id, { kind: 'down', cause: 'gone' });
+
+  await until(() => expect(heard?.choices).toEqual(['send-back', 'cancel']));
 });

@@ -29,9 +29,10 @@ import {
 } from '@rucher/render';
 import { reviewTargetDirectory, rm } from '@rucher/system';
 import { createHash } from 'node:crypto';
+import { setAskedCommit } from './applied-commit.ts';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
-import { heardWords, heldGestures, PUSH_TOOL, withdrawHeld } from './gestures.ts';
+import { gestureSetting, heardWords, heldGestures, PUSH_TOOL, withdrawHeld } from './gestures.ts';
 import { jobLeader, leadDealtWith, ledJob } from './orchestrator.ts';
 import { permissionFor } from './permissions.ts';
 import { askedSince, heldForTokens } from './token-limits.ts';
@@ -337,7 +338,10 @@ export function commitOf(
 ): boolean | undefined {
   if (asked !== undefined || jobEnded(carnet, session, job)) return asked;
   const { commits, applies } = uncommitted(carnet, session, job);
-  if (permissionFor(carnet, session, job, 'commit')) {
+  const unasked =
+    gestureSetting(carnet, 'commit').value === 'auto' ||
+    !!permissionFor(carnet, session, job, 'commit');
+  if (unasked) {
     return commits.length || applies.length ? true : undefined;
   }
   return commits.length && !applies.length ? true : undefined;
@@ -492,6 +496,12 @@ export function requireSteps(carnet: Carnet, session: string, job: number): JobS
  */
 export function endJob(carnet: Carnet, session: string, input: JobEndInput): JobEnd {
   const { job, summary } = input;
+  // Declined, no commit asked earlier is made later.
+  if (input.commit === false) {
+    for (const { id } of uncommittedApplies(carnet, session, job)) {
+      setAskedCommit(carnet, id, undefined);
+    }
+  }
   const known = jobEnded(carnet, session, job);
   if (known) {
     let told = known.summary;

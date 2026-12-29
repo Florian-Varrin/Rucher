@@ -59,7 +59,12 @@ const tag = computed(() => {
 </script>
 
 <template>
-  <li :data-testid="`agent-${agent.name}`" :data-status="agent.status" :data-state="agent.state">
+  <li
+    :data-agent="agent.name"
+    :data-testid="`agent-${agent.name}`"
+    :data-status="agent.status"
+    :data-state="agent.state"
+  >
     <button
       ref="row"
       type="button"

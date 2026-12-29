@@ -6,6 +6,7 @@ import * as z from 'zod/v4';
 import {
   type AgentEffect,
   AgentFeed,
+  Notices,
   agentFence,
   agentReportData,
   answeredContexts,
@@ -16,7 +17,24 @@ import {
   withdrawPermission,
   answerResultData,
   applyChoices,
+  offeredChoices,
+  type Agent,
   applyContext,
+  ownerSettlesApply,
+  serverMove,
+  commitBehind,
+  commitFailedText,
+  commitMadeText,
+  commitsAfter,
+  commitsOnceChecked,
+  commitWaitsText,
+  handedCommit,
+  handedCommitText,
+  handToSession,
+  pendingItems,
+  permissionFor,
+  requireApplied,
+  takeHandovers,
   baselineJobMoves,
   recordJobMoves,
   type PendingAnswer,
@@ -102,6 +120,10 @@ import {
   type AgentRuntime,
   type JobDoneRequest,
   runsHarness,
+  SPEC_INDEX_FILE,
+  SPEC_KIND,
+  missingIndexLaunch,
+  resumeAll,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -138,6 +160,7 @@ import {
   DISCUSS,
   LATER,
   type PendingItem,
+  type SpecHolder,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import {
@@ -167,7 +190,17 @@ import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
-import { agentResumer, carnetFor, markStoppedAgents, stopCauses } from './agent-stops.ts';
+import type { IdleDelays } from './agent-runners.ts';
+import {
+  agentResumer,
+  carnetFor,
+  cutByServer,
+  markStoppedAgents,
+  RESUME_CRASH_LIMIT,
+  RESUME_SETTLED_MS,
+  resumeCrashes,
+  stopCauses,
+} from './agent-stops.ts';
 import { SensorNotes } from './sensor-notes.ts';
 import { jobEnds } from './job-end.ts';
 import { Runners } from './runners.ts';
@@ -189,6 +222,8 @@ export interface ServerOptions {
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
+  // How often the applies are looked at with no change to call for it.
+  applyPollMs?: number | undefined;
   // How often the files behind presets.list are read again.
   presetPollMs?: number;
   idleMinutes?: number;
@@ -206,6 +241,10 @@ export interface ServerOptions {
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
+  // How long an agent stays idle without a hand-in before it is told.
+  idleAgent?: IdleDelays;
+  // False leaves what the previous server was running to a person.
+  resumeCut?: boolean;
   // The time Carnet dates and compares with.
   clock?: () => Date;
 }
@@ -378,9 +417,35 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let applies: ApplyEngine | undefined;
   // Applies a call of the main waits for, with the lines its answer makes needless.
   const asked = new Map<number, number[]>();
-  const causes = stopCauses(readAliveMark(env), boot);
+  const previous = readAliveMark(env);
+  const causes = stopCauses(previous, boot);
+  let crashes = resumeCrashes(previous);
+  const gaveUp = crashes >= RESUME_CRASH_LIMIT;
+  const cut = options.resumeCut === false || gaveUp ? undefined : cutByServer(previous, boot);
+  if (gaveUp) log.write(`${crashes} crashes after resuming: agents left to Resume all`);
+  let owed = new Set(cut ? previous?.owed : []);
+  // With the end each had when this server took it up: null for one owed whatever happens.
+  const mains = new Map<string, string | null>(
+    (cut ? (previous?.mains ?? []) : []).map((id) => [id, null]),
+  );
+  // Sessions whose cut agents are not back yet: their orchestrators would be told they are down.
+  const resuming = new Set<string>();
+  // A count carried over lasts until this server has run for a while.
+  let resumedAt = crashes > 0 ? Date.now() : undefined;
   // Set once a termination signal asked for the stop.
   let signalled = false;
+
+  // One opened or closed since is no longer owed.
+  function stillOwed(id: string): boolean {
+    const ended = mains.get(id);
+    if (ended === null) return true;
+    try {
+      const session = carnetFor(store!, id).sessions.require(id);
+      return session.status !== 'running' && session.endedAt === ended;
+    } catch {
+      return false;
+    }
+  }
 
   function noteAlive(clean = false): void {
     const { sensors: overrides } = roomSettings(env, machine);
@@ -391,6 +456,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return limit === undefined ? [] : [{ name, temperature, critical: limit }];
       })
       .toSorted((a, b) => a.critical - a.temperature - (b.critical - b.temperature))[0];
+    if (resumedAt !== undefined && Date.now() - resumedAt >= RESUME_SETTLED_MS) {
+      resumedAt = undefined;
+      crashes = 0;
+    }
     try {
       writeAliveMark(env, {
         ...boot,
@@ -398,6 +467,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clean,
         ...(signalled ? { signal: true } : {}),
         ...(hottest ? { hottest } : {}),
+        ...(owed.size > 0 ? { owed: [...owed] } : {}),
+        ...(mains.size > 0 ? { mains: [...mains.keys()].filter(stillOwed) } : {}),
+        ...(resumedAt === undefined ? {} : { resumedAt }),
+        ...(crashes > 0 ? { crashes } : {}),
       });
     } catch (error) {
       log.write(`sign of life not written: ${(error as Error).message}`);
@@ -406,7 +479,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   // The list each session's clients were last told, to send it only when it differs.
   const told = new Map<string, string>();
+  const notices = new Notices();
   const moved = new Set<string>();
+  // Whether the feed moved since the applies were last told.
+  let fed = false;
   let stopping: Promise<void> | undefined;
   // What presets.list last answered for each workspace a client listed.
   const listedPresets = new Map<string | undefined, string>();
@@ -441,7 +517,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         : PENDING_EVENTS.has(event)
           ? [(payload as { session: string }).session]
           : [];
-    if (sessions.length === 0) return;
+    if (event === 'changes') fed = true;
+    // A change of no session may still move the applies.
+    if (sessions.length === 0 && event !== 'changes') return;
     if (moved.size === 0) setImmediate(flushMoved);
     for (const session of sessions) moved.add(session);
   }
@@ -519,6 +597,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
         const list = waitingNow(carnet, session);
+        for (const notice of notices.newly(carnet, session, list, runners.isOpen(id))) {
+          broadcast('attention', notice, false);
+        }
         // With nobody to tell, the next client reads the list afresh.
         if (![...connections].some((connection) => connection.client)) {
           told.delete(session.id);
@@ -530,6 +611,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         broadcast('pending.changed', { session: session.id, ...list }, true);
       } catch (error) {
         log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
+      }
+    }
+    if (!fed) return;
+    fed = false;
+    try {
+      tellApplies();
+    } catch (error) {
+      log.write(`applies not told: ${(error as Error).message}`);
+    }
+  }
+
+  // What waits as the server starts was told by the last one, or is read by who connects.
+  function baselineNotices(): void {
+    for (const { name } of listWorkspaces(env)) {
+      try {
+        const carnet = store!.workspace(name);
+        for (const session of carnet.sessions.list({ includeTemp: true })) {
+          if (session.interface !== 'rucher') continue;
+          const list = runners.waiting(carnet, session);
+          notices.baseline(session.id, list, runners.isOpen(session.id));
+        }
+      } catch (error) {
+        log.write(`workspace ${name} waiting lists not read: ${(error as Error).message}`);
       }
     }
   }
@@ -569,6 +673,105 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   async function runApplies(): Promise<void> {
     await carryOutApplies(await applies!.advance());
+    // Not awaited: a commit runs hooks, which must not hold up the queue.
+    void retryCommits().catch((error: Error) => log.write(`commits not retried: ${error.message}`));
+  }
+
+  function tellCommitted(carnet: Carnet, entries: readonly ApplyEntry[]): void {
+    const made = new Map(entries.map((one) => [carnet.applies.agentId(one.id)!, one.agent]));
+    for (const [agent, name] of made) {
+      carnet.mainContext.enqueue(
+        entries[0]!.session,
+        applyContext(agent, { name, state: 'committed' }),
+      );
+    }
+  }
+
+  // Whoever leads the job is told, which wakes it.
+  function tellLead(carnet: Carnet, agent: Agent, text: string): void {
+    const { id: agentId, session, job } = agent;
+    // The line names it, so a turn that leaves its commit passes it on.
+    const data = { job, text };
+    carnet.mainContext.enqueue(session, { kind: 'gesture.answered', agentId, data });
+    runners.lead(session);
+  }
+
+  async function retryCommits(): Promise<void> {
+    for (const { session, ids, result, refused } of await applies!.retryAsked()) {
+      const carnet = store!.forSession(session);
+      const owners = ids.map((id) => carnet.agents.byId(carnet.applies.agentId(id)!)!);
+      const names = [...new Set(owners.map(({ name }) => name))];
+      const [first] = owners;
+      const { job } = first!;
+      const led = job !== null && carnet.jobs.require(session, job).owner === 'orchestrator';
+      if (result) {
+        tellCommitted(carnet, result.entries);
+        if (led) tellLead(carnet, first!, commitMadeText(names));
+        await carryOut(result.effects);
+        advanceApplies();
+      } else {
+        log.write(commitFailedText(names, refused!));
+        if (led) tellLead(carnet, first!, commitFailedText(names, refused!));
+        else handToSession(carnet, first!.id, { from: 'rucher', why: refused! });
+      }
+    }
+    for (const session of new Set(
+      appliesNow().flatMap(({ stack }) => stack.map((one) => one.session)),
+    )) {
+      if (!runners.isOpen(session)) continue;
+      for (const handed of takeHandovers(store!.forSession(session), session)) {
+        const { agent, from, why, words } = handed;
+        await runners.handOver(session, agent, handedCommitText(from, agent, why, words));
+      }
+    }
+  }
+
+  const appliesNow = () =>
+    listWorkspaces(env).flatMap(({ name }) => store!.workspace(name).applies.status());
+
+  // Every apply moved since it was last told, whatever moved it.
+  const toldApplies = new Map<string, { session: string; view: string }>();
+
+  function tellApplies(): void {
+    if (!applies) return;
+    const repos = new Map(appliesNow().map((repo) => [repo.repo, repo]));
+    for (const name of new Set([...toldApplies.keys(), ...repos.keys()])) {
+      const repo = repos.get(name) ?? { repo: name, lock: null, queue: [], stack: [] };
+      const session = [...repo.stack, ...repo.queue][0]?.session ?? toldApplies.get(name)?.session;
+      if (session) sendApplies(session, repo);
+    }
+  }
+
+  function sendApplies(session: string, repo: ApplyRepo): void {
+    const payload = { session, repo: offered(store!.forSession(session), repo) };
+    const view = JSON.stringify(payload.repo);
+    const before = toldApplies.get(repo.repo);
+    if (before?.view === view) return;
+    if (repo.lock || repo.queue.length || repo.stack.length) {
+      toldApplies.set(repo.repo, { session, view });
+    } else toldApplies.delete(repo.repo);
+    broadcast('apply.changed', payload, true);
+  }
+
+  async function commitAgent(
+    session: string,
+    name: string,
+    waits: NonNullable<CommitInput['waits']>,
+  ): Promise<PendingAnswer> {
+    const { carnet, session: id, engine } = applying(session, 'agent_commit');
+    const ids = requireApplied(carnet, id, name);
+    const result = await engine.commit(id, { ids, waits });
+    // A refused commit held the queue as much as a made one.
+    advanceApplies();
+    if (!result.done) {
+      if (result.behind) {
+        return { text: commitWaitsText([name], result.behind, blockedText(result.blocked)) };
+      }
+      throw notDone(result);
+    }
+    tellCommitted(carnet, result.entries);
+    await carryOut(result.effects);
+    return { text: [`${name}: committed.`, ...result.kept].join('\n') };
   }
 
   async function carryOutApplies(effects: readonly AgentEffect[]): Promise<void> {
@@ -595,7 +798,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const closed = (entry: ApplyEntry) =>
       carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
     const queue = repo.queue.map((entry) => {
-      const choices = applyChoices(entry, closed(entry));
+      const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+      const choices = offeredChoices(carnet, agent, entry);
       return choices.length ? { ...entry, choices } : entry;
     });
     // A commit of everything leaves dropped agents out, and is refused whole over conflict markers.
@@ -606,6 +810,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         .filter((entry) => entry.flags?.includes('conflicts') && !closed(entry))
         .map((entry) => entry.session),
     );
+    const items = new Map<string, PendingItem[]>();
+    // Waiting on the user, it is not said to need nothing of them.
+    const asked = (id: number) => {
+      const { session } = carnet.agents.byId(id)!;
+      const own = items.get(session) ?? pendingItems(carnet, session, []);
+      items.set(session, own);
+      return own.some((item) => item.id === `agent:${id}` && item.expected?.who === 'human');
+    };
     const stack = repo.stack.map((entry) => {
       const waiting = applies?.waitingOn(entry.id);
       return {
@@ -613,9 +825,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(entry.flags?.includes('conflicts') ? { byHand: true } : {}),
         commitsAll: !closed(entry) && !refused.has(entry.session),
         ...(waiting ? { note: commitWaitNote(waiting.reason, CHECK_LEVEL) } : {}),
+        ...(asked(carnet.applies.agentId(entry.id)!) ? {} : onItsOwn(carnet, entry)),
+        owner: carnet.applies.agentId(entry.id)!,
       };
     });
     return { ...repo, queue, stack };
+  }
+
+  function onItsOwn(carnet: Carnet, entry: ApplyEntry): { onItsOwn?: string } {
+    const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+    const behind = commitBehind(carnet, agent.id);
+    if (behind.length) return { onItsOwn: commitsAfter(behind) };
+    const { session, job, status } = agent;
+    if (status !== 'test' || entry.flags?.includes('conflicts')) return {};
+    if (!permissionFor(carnet, session, job, 'commit')) return {};
+    const lead = handedCommit(carnet, agent.id) ? undefined : jobLeader(carnet, session, job!);
+    return { onItsOwn: commitsOnceChecked(lead?.name ?? 'the session') };
   }
 
   // A session whose agents the server runs, and the engine that applies them.
@@ -657,6 +882,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return applyLine(entry, {
             check: typeof check === 'string' ? check : undefined,
             choices: applyChoices(entry, false),
+            settler: settlerOfApply(carnet, id, entry),
           });
         })
         .join('\n');
@@ -700,10 +926,49 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { text };
   }
 
+  function settlerOfApply(carnet: Carnet, session: string, entry: ApplyEntry) {
+    if (entry.state !== 'blocked') return;
+    const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
+    if (serverMove(carnet, session, agent, entry) === 'send-back') return 'server';
+    return ownerSettlesApply(carnet, session, agent) ? 'owner' : 'human';
+  }
+
+  // What `agent_apply` answers when it takes work back.
+  async function takeBack(session: string, agents: readonly string[]): Promise<PendingAnswer> {
+    const { carnet, session: id, engine } = applying(session, 'apply.unapply');
+    const lines: string[] = [];
+    let taken = 0;
+    for (const agent of agents) {
+      try {
+        const { id: agentId } = carnet.agents.require(id, agent);
+        const result = await engine.unapply(id, agent, undefined, agentId);
+        if (!result.done) throw notDone(result);
+        carnet.mainContext.enqueue(id, applyContext(agentId, { name: agent, state: 'unapplied' }));
+        lines.push(`${agent}: taken back`);
+        taken++;
+      } catch (error) {
+        lines.push(`${agent}: not taken back, ${(error as Error).message}`);
+      }
+    }
+    advanceApplies();
+    if (!taken) throw new RucherError('APPLY_STATE', lines.join('\n'));
+    return { text: lines.join('\n') };
+  }
+
+  // What `unblock` answers for an apply.
+  async function settleApply(session: string, input: ResolveInput): Promise<PendingAnswer> {
+    const entry = await resolveApply(session, input);
+    const causes = entry.blocked ? `: ${blockedText(entry.blocked)}` : '';
+    return { text: `${entry.agent}: ${entry.state}${causes}` };
+  }
+
   // What a tool runs with here.
   const toolRuntime = (): AgentRuntime => ({
     ...runners.runtime,
     apply: applyList,
+    unapply: takeBack,
+    resolveApply: settleApply,
+    commit: commitAgent,
     endJob,
     push: async (session, held) => ({
       text: await applying(session, 'push').engine.pushAsked(session, held),
@@ -712,16 +977,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const notDone = (result: {
     busy?: true;
+    behind?: string[] | undefined;
     waiting?: { reason?: string | undefined };
     blocked?: readonly ApplyBlock[] | undefined;
   }) =>
     new RucherError(
       'APPLY_STATE',
-      result.waiting
-        ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
-        : result.busy
-          ? 'Another write holds the repo: try again once it ends'
-          : blockedText(result.blocked),
+      result.behind
+        ? commitWaitsText(['the job'], result.behind, blockedText(result.blocked))
+        : result.waiting
+          ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
+          : result.busy
+            ? 'Another write holds the repo: try again once it ends'
+            : blockedText(result.blocked),
     );
 
   async function unapply(connection: Connection, reference: string, agent: string, entry?: number) {
@@ -738,6 +1006,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   async function commitApplies(connection: Connection, reference: string, input: CommitInput) {
     const { carnet, session, engine } = applying(reference, 'apply.commit');
     const result = await engine.commit(session, input);
+    advanceApplies();
     if (!result.done) throw notDone(result);
     const agents = new Map(
       result.entries.map((entry) => [carnet.applies.agentId(entry.id)!, entry.agent]),
@@ -749,7 +1018,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       [...agents].map(([id, name]) => applyContext(id, { name, state: 'committed' })),
     );
     await carryOut(result.effects);
-    advanceApplies();
     return result;
   }
 
@@ -925,6 +1193,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     agents: readonly string[],
     reason?: string,
     failed?: boolean,
+    typed?: { message: string; messageAt: string },
   ): void {
     // The server starts and stops nothing for a terminal session.
     if (!runsAgents(carnet, session) || (agents.length === 0 && !failed)) return;
@@ -933,6 +1202,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       by: 'user' as const,
       agents,
       ...(reason === undefined ? {} : { reason }),
+      ...typed,
       ...(failed ? { failed } : {}),
     };
     noteAction(carnet, (event, payload) => broadcast(event, payload, false), session, note);
@@ -1084,6 +1354,57 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const sessions = carnet.sessions.list({ includeTemp: true }).map((session) => session.id);
     return { carnet, sessions };
   };
+
+  // Keeps only what the level uses, so that two holders of one owner compare equal.
+  function specHolder(workspace: string, { level, session, agent }: SpecHolder): SpecHolder {
+    if (level === 'workspace') return { level };
+    if (!session) {
+      throw new RucherError('INVALID_SPEC', 'Pick a session to attach the folder to');
+    }
+    if (!specScope(workspace).sessions.includes(session)) {
+      throw new RucherError('INVALID_SPEC', `No session ${session} in workspace ${workspace}`);
+    }
+    if (level === 'session') return { level, session };
+    if (!agent) throw new RucherError('INVALID_SPEC', 'Name the agent that holds the folder');
+    return { level, session, agent };
+  }
+
+  // A launch on a folder is named by the server: a refusal before that names its kind.
+  const startedName = ({ name, spec }: { name?: string | undefined; spec?: unknown }) =>
+    name ? [name] : spec ? [SPEC_KIND] : [];
+
+  function attachSpec(
+    workspace: string,
+    input: { path: string; index?: string | undefined },
+    { level, session, agent }: SpecHolder,
+  ) {
+    if (!/^[/~]/.test(input.path)) {
+      throw new RucherError('INVALID_SPEC', `The folder is an absolute or ~ path: ${input.path}`);
+    }
+    const { carnet } = specScope(workspace);
+    try {
+      const attached =
+        level === 'workspace'
+          ? carnet.specs.attachToWorkspace(input)
+          : carnet.specs.add(session!, { ...input, agent });
+      return { folder: attached.path, added: attached.added };
+    } catch (error) {
+      const attach = agent ?? level;
+      const spec = missingIndexLaunch({ ...input, attach }, carnet.env);
+      if (!spec || !(error instanceof RucherError)) throw error;
+      throw new RucherError(error.code, error.message, error.hint, { spec });
+    }
+  }
+
+  function detachSpec(
+    workspace: string,
+    input: { path: string; index?: string | undefined },
+    { level, session, agent }: SpecHolder,
+  ) {
+    const { carnet } = specScope(workspace);
+    if (level === 'workspace') carnet.specs.detachFromWorkspace(input);
+    else carnet.specs.remove(session!, { ...input, agent });
+  }
 
   // A version of a plan written by the supervisor: the main is told, and the check answers it.
   async function savePlan(
@@ -1507,7 +1828,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...carnet.replies
           .list(session.id)
           .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
-      ].sort((left, right) => left.at.localeCompare(right.at));
+      ].sort(
+        // A typed message comes before what it started in the same millisecond.
+        (left, right) =>
+          left.at.localeCompare(right.at) || Number('message' in right) - Number('message' in left),
+      );
       const ref = session.harnessRef ?? session.id;
       const { page, messages } = await mainHistory(
         async (extra) => {
@@ -1573,7 +1898,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
     'agent.create': (params: ParsedMethodParams<'agent.create'>, connection) =>
-      refusalNoted(params.session, 'start', params.name ? [params.name] : [], async () => {
+      refusalNoted(params.session, 'start', startedName(params), async () => {
+        const messageAt = new Date().toISOString();
         // Read first: nothing may yield between the checks below and the write.
         const models = await runners.readModels();
         const efforts = (model: string) => harness.capabilities.effort(model);
@@ -1617,6 +1943,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           done: params.done,
           budget: params.budget,
           attachments: params.attachments,
+          spec: params.spec,
           deliver: params.deliver,
           repo: params.repo,
           proposal: params.proposal,
@@ -1631,7 +1958,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellMain(connection, carnet, session.id, [
           launchedContext(result.agent, result.cold, result.preset?.name),
         ]);
-        noteUser(carnet, session.id, 'start', [result.agent.name]);
+        const { message } = params;
+        const typed = message === undefined ? undefined : { message, messageAt };
+        noteUser(carnet, session.id, 'start', [result.agent.name], undefined, false, typed);
         await carryOut(result.effects);
         return {
           agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
@@ -1926,6 +2255,40 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, sessions } = specScope(params.workspace);
       return { folders: carnet.specs.panel(sessions) };
     },
+    'spec.attach': ({ workspace, folder, index, holder }: ParsedMethodParams<'spec.attach'>) => {
+      const input = { path: folder, index };
+      return { folder: attachSpec(workspace, input, specHolder(workspace, holder)).folder };
+    },
+    'spec.detach': ({
+      workspace,
+      folder,
+      index = SPEC_INDEX_FILE,
+      holder,
+    }: ParsedMethodParams<'spec.detach'>) => {
+      detachSpec(workspace, { path: folder, index }, specHolder(workspace, holder));
+      return { folder };
+    },
+    'spec.move': ({
+      workspace,
+      folder,
+      index = SPEC_INDEX_FILE,
+      ...holders
+    }: ParsedMethodParams<'spec.move'>) => {
+      const input = { path: folder, index };
+      const from = specHolder(workspace, holders.from);
+      const to = specHolder(workspace, holders.to);
+      const moved = attachSpec(workspace, input, to);
+      const same =
+        from.level === to.level && from.session === to.session && from.agent === to.agent;
+      if (same) return { folder: moved.folder };
+      try {
+        detachSpec(workspace, input, from);
+      } catch (error) {
+        if (moved.added) detachSpec(workspace, { path: moved.folder, index }, to);
+        throw error;
+      }
+      return { folder: moved.folder };
+    },
     'spec.read': ({ workspace, ...asked }: ParsedMethodParams<'spec.read'>) => {
       const { carnet, sessions } = specScope(workspace);
       return carnet.specs.show(sessions, asked);
@@ -2075,7 +2438,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
   }
 
-  // An answer that settles what was passed up is for the orchestrator to go on with.
+  // The passed up items already told as answered.
+  const answeredUp = new Set<string>();
+
+  // An answer that settles what was passed up is for the orchestrator to go on with: call what
+  // it returns once the answer is given.
+  function settlingPassedUp(session: string): () => void {
+    const before = passedUp(session);
+    // Waiting again, it was passed up anew.
+    for (const id of before.keys())
+      answeredUp.delete(`${runners.resolve(session).session.id}:${id}`);
+    return () => {
+      if (before.size === 0) return;
+      const { carnet, session: row } = runners.resolve(session);
+      const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
+      for (const [id, data] of before) {
+        // Calls under way see the same item settled: one of them tells it.
+        const key = `${row.id}:${id}`;
+        if (waits.has(id) || answeredUp.has(key)) continue;
+        answeredUp.add(key);
+        carnet.mainContext.enqueue(row.id, { kind: 'lead.answered', data });
+      }
+      runners.lead(row.id);
+    };
+  }
+
   async function answering(
     name: string,
     params: { session: string },
@@ -2084,17 +2471,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { session } = params;
     const open = runners.resolve(session);
     waitingNow(open.carnet, open.session);
-    const before = passedUp(session);
+    const settled = settlingPassedUp(session);
     const result = await run();
     const found = runners.resolve(session);
     userGesture(found.carnet, found.session.id, name, params);
-    if (before.size === 0) return result;
-    const { carnet, session: row } = runners.resolve(session);
-    const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
-    for (const [id, data] of before) {
-      if (!waits.has(id)) carnet.mainContext.enqueue(row.id, { kind: 'lead.answered', data });
-    }
-    runners.lead(row.id);
+    settled();
     return result;
   }
 
@@ -2211,6 +2592,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const oldWorkflows = takeOldWorkflowsWarning(env, 'server', listWorkspaces(env));
     if (oldWorkflows) log.write(oldWorkflows);
     // The lock is held, so a session still held by a server was left by a dead one.
+    // Before the release, which ends their turns.
+    if (cut) for (const id of store.serverSessionsMidTurn()) mains.set(id, null);
     for (const id of store.releaseServerSessions()) {
       log.write(`session ${id} released`);
       // Their runners died with the previous server.
@@ -2230,11 +2613,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       env,
       log: (line) => log.write(line),
       changed: (session, repo) => {
-        broadcast(
-          'apply.changed',
-          { session, repo: offered(store!.forSession(session), repo) },
-          true,
-        );
+        sendApplies(session, repo);
         // A repo set free may let a step start.
         setImmediate(scheduleAll);
       },
@@ -2259,8 +2638,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         });
       },
-      blocked: (session, agent, id, blocked) =>
-        broadcast('apply.blocked', { session, agent, id, blocked }, true),
+      blocked: (session, agent, id, blocked) => {
+        broadcast('apply.blocked', { session, agent, id, blocked }, true);
+        // A pass moves what was blocked before it, not what it blocks itself.
+        advanceApplies();
+      },
       settled: tellSettled,
       resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || runsHarness(ran)),
     });
@@ -2295,6 +2677,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       harness,
       tokens,
       mcpUrl: () => mcp!.url,
+      resuming: (session) => resuming.has(session),
       emit: (event, payload) => broadcast(event, payload, true),
       changed: () => {
         relay.poll((event, payload) => broadcast(event, payload, false));
@@ -2342,7 +2725,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         relay.poll((event, payload) => broadcast(event, payload, false));
         advanceApplies();
       },
+      settlingPassedUp,
     );
+    baselineNotices();
     // What a choice or a hand in left to do when the last server stopped.
     carryOutApplies(applies.owed()).catch((error: Error) =>
       log.write(`apply effects not carried out: ${error.message}`),
@@ -2378,6 +2763,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   const poll = setInterval(() => readChanges('poll'), options.pollMs ?? 250);
+
+  // What no change calls for: a repo freed by hand, a lock or a refusal that only time ends.
+  const applyPoll = setInterval(() => {
+    applies!
+      .sweep()
+      .catch((error: Error) => log.write(`applies not swept: ${error.message}`))
+      .finally(advanceApplies);
+  }, options.applyPollMs ?? 60_000);
+  applyPoll.unref();
 
   const presetPoll = setInterval(checkPresets, options.presetPollMs ?? 2000);
 
@@ -2466,7 +2860,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (agent.role === 'orchestrator') continue;
     try {
       const carnet = carnetFor(store!, agent.session);
-      if (!runsAgents(carnet, agent.session)) continue;
+      if (!runsAgents(carnet, agent.session) || runners!.rejoin(agent)) continue;
       carnet.agents.markStopped(agent.id, { kind: 'down', cause: causes.server });
     } catch (error) {
       log.write(
@@ -2482,11 +2876,86 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log.write(`unread messages not sent again: ${(error as Error).message}`);
   }
 
+  if (cut) void resumeWhatWasCut(cut);
+
+  async function resumeWhatWasCut(cut: (agent: Agent) => boolean): Promise<void> {
+    try {
+      const take = resumeAll(store!).take.filter(cut);
+      owed = new Set(take.map(({ id }) => id));
+      for (const { session } of take) resuming.add(session);
+      if (owed.size + mains.size === 0) return;
+      for (const id of mains.keys()) {
+        try {
+          mains.set(id, carnetFor(store!, id).sessions.require(id).endedAt);
+        } catch (error) {
+          mains.delete(id);
+          log.write(`session ${id} not reopened: ${(error as Error).message}`);
+        }
+      }
+      resumedAt = Date.now();
+      // Before anything starts: a crash from here on is counted.
+      noteAlive();
+      // One process at a time, as they start outside the room.
+      // Entries are removed as it goes, which a map's iteration allows.
+      for (const id of mains.keys()) {
+        if (stopping) return;
+        if (stillOwed(id)) {
+          // Owed until it is up.
+          mains.set(id, null);
+          openSession(id);
+          await runners!.up(id);
+        }
+        // Still owed by a server that stopped meanwhile.
+        if (stopping) return;
+        mains.delete(id);
+      }
+    } catch (error) {
+      log.write(`sessions not resumed: ${(error as Error).message}`);
+      resuming.clear();
+      return;
+    }
+    const resumed = resumeAgents(
+      {},
+      {
+        only: ({ id }) => owed.has(id),
+        // One refused because the server stops is still owed.
+        onAnswered: ({ id }) => {
+          if (!stopping) owed.delete(id);
+        },
+      },
+    );
+    // The call above put every agent back at work or in line.
+    const held = [...resuming];
+    resuming.clear();
+    for (const session of held) runners!.lead(session);
+    try {
+      for (const { session, agent, started, reason } of (await resumed).agents) {
+        if (!started) log.write(`agent ${agent} of ${session} not resumed: ${reason}`);
+      }
+    } catch (error) {
+      log.write(`agents not resumed: ${(error as Error).message}`);
+    }
+  }
+
+  // Reopened only: nothing of its cut turn is sent again.
+  function openSession(id: string): void {
+    try {
+      const carnet = carnetFor(store!, id);
+      if (carnet.sessions.require(id).archivedAt || !runsAgents(carnet, id)) return;
+      runners!.resume(id);
+    } catch (error) {
+      log.write(`session ${id} not reopened: ${(error as Error).message}`);
+    }
+  }
+
   const alive = setInterval(() => {
     noteAlive();
     // A limit that lifts and a wait that grows old change who may start.
     room.pump();
     runners!.limitsDue();
+    void runners!
+      .idleDue(options.idleAgent)
+      .catch((error: Error) => log.write(`idle agents not checked: ${error.message}`));
     // For what no write tells, such as a changed setting.
     scheduleAll();
     try {
@@ -2525,6 +2994,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   function stop(options: { signal?: boolean } = {}): Promise<void> {
+    // Before their close ends their turns.
+    if (!stopping) {
+      try {
+        for (const id of store!.serverSessionsMidTurn()) mains.set(id, null);
+      } catch (error) {
+        log.write(`sessions mid-turn not noted: ${(error as Error).message}`);
+      }
+    }
     if (options.signal) {
       signalled = true;
       // At once: the machine may not leave the time to finish.
@@ -2535,6 +3012,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The next server takes what it finds as seen: a change not read now is never told.
       readChanges('settleAll');
       clearInterval(presetPoll);
+      clearInterval(applyPoll);
       settings?.close();
       clearTimeout(settling);
       clearInterval(idle);

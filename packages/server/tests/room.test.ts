@@ -240,7 +240,8 @@ test('the queue is kept through a restart, in its order', async () => {
   await pause();
   expect(second.started()).toEqual(['two']);
   expect(agentOf(env, cart, 'three').waitingForRoomSince).not.toBeNull();
-  expect(agentOf(env, cart, 'one').stopped?.cause).toBe('server stopped');
+  // Resumed by the server, behind those already waiting.
+  expect(agentOf(env, cart, 'one').waitingForRoomSince).not.toBeNull();
 });
 
 test('resume all starts what has room and leaves the rest queued', async () => {

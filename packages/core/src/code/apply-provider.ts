@@ -658,6 +658,29 @@ export function gitApplyProvider(env: NodeJS.ProcessEnv): ApplyProvider {
       return prepared(git, reverted, undefined);
     },
 
+    async committed(repo, raw) {
+      const git = open(repo);
+      const data = dataSchema.parse(raw);
+      const changes = await git.changes(data.before, data.after);
+      const paths = changes.map((change) => change.path);
+      const head = await git.text(['rev-parse', '--verify', 'HEAD^{commit}']);
+      // HEAD without the change: it differs from HEAD only where HEAD holds some of it.
+      const without = await git.merge(data.after, head, data.before);
+      const there = await git.entries(head, paths);
+      const left = await git.entries(without.tree, paths);
+      const failed = new Set(without.conflict?.files);
+      return changes
+        .filter(({ path, from, to }) => {
+          const now = there.get(path);
+          if (same(now, from)) return false;
+          if (same(now, to)) return true;
+          // An untracked file of the user's that the change edits.
+          if (!now && from && to) return false;
+          return failed.has(path) || !same(left.get(path), now);
+        })
+        .map((change) => change.path);
+    },
+
     async moved(repo, raw) {
       const git = open(repo);
       const data = dataSchema.parse(raw);

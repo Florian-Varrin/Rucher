@@ -1,5 +1,12 @@
-import { expect, test } from 'vite-plus/test';
-import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vite-plus/test';
+import {
+  createClient,
+  handshake,
+  memoryTransportPair,
+  type SpecFolderView,
+} from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import { COMMANDS, listed } from '../src/shell/commands.ts';
 import { createSpecs } from '../src/specs/store.ts';
@@ -16,12 +23,12 @@ async function loaded() {
   return specs;
 }
 
-async function render(specs: Awaited<ReturnType<typeof loaded>>, canAsk: boolean) {
+async function render(specs: Awaited<ReturnType<typeof loaded>>, canLaunch: boolean) {
   const { createSSRApp, h } = await import('vue');
   const { renderToString } = await import('vue/server-renderer');
   const { default: Specs } = await import('../src/specs/Specs.vue');
   return renderToString(
-    createSSRApp({ render: () => h(Specs, { specs, workspace: 'shop', canAsk }) }),
+    createSSRApp({ render: () => h(Specs, { specs, workspace: 'shop', canLaunch }) }),
   );
 }
 
@@ -59,4 +66,162 @@ test('the list stays mounted under an open entry, so going back finds its place'
   expect(page).toContain('An open cart is not an order.');
   expect(page).toMatch(/data-testid="specs-list" style="display:none;?"/);
   expect(page).toContain('All entries (2)');
+});
+
+test('each attachment shows its holder, with a form to add one', async () => {
+  const page = await render(await loaded(), true);
+  expect(page).toContain('>workspace</span>');
+  expect(page).toContain('data-testid="specs-attach"');
+  expect(page).toContain('detach');
+});
+
+test('a refused attach keeps the list and says why', async () => {
+  const specs = createSpecs();
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  specs.attach({
+    ...rpc,
+    request: ((method: string, params: never) =>
+      method === 'spec.attach'
+        ? Promise.reject(new Error('line 3: unknown key'))
+        : rpc.request(method as 'spec.list', params)) as typeof rpc.request,
+  });
+  await specs.load('shop');
+  expect(await specs.attachFolder('/x', { level: 'workspace' })).toBe(false);
+  expect(specs.state.error).toBe('line 3: unknown key');
+  expect(specs.state.folders.length).toBeGreaterThan(0);
+});
+
+function serving(file: string, text: string) {
+  const specs = createSpecs();
+  const openPage = vi.fn((_file: string) => Promise.resolve());
+  specs.attach({
+    on: () => () => {},
+    request: (method: string) =>
+      Promise.resolve(method === 'spec.read' ? { file, text, revision: null } : { folders: [] }),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  return { specs, openPage };
+}
+
+const FOLDER = { path: '/specs', indexFile: 'rucher-index.yaml' } as SpecFolderView;
+
+test('an HTML entry is opened with the file the server names, not shown', async () => {
+  const { specs, openPage } = serving('/real/page.HTML', '<p>hi</p>');
+  await specs.load('shop');
+  await specs.show(FOLDER, '../typed', openPage);
+  expect(openPage.mock.calls).toEqual([['/real/page.HTML']]);
+  expect(specs.state.shown).toBeNull();
+});
+
+test('a link written by a model never reaches the command that opens a file', async () => {
+  const link = '[open](file:///tmp/evil.html) and [it](/tmp/evil.html)';
+  const { specs, openPage } = serving('/specs/notes.md', link);
+  await specs.load('shop');
+  await specs.show(FOLDER, 'notes', openPage);
+  expect(await render(specs, true)).toContain('file:///tmp/evil.html');
+  expect(openPage).not.toHaveBeenCalled();
+
+  // A click on such a link is a navigation: nothing else in the page calls the command.
+  const source = join(import.meta.dirname, '../src');
+  const callers = readdirSync(source, { recursive: true, encoding: 'utf8' })
+    .filter((path) => /\.(ts|vue)$/.test(path))
+    .filter((path) => /openPage|open_spec_page/.test(readFileSync(join(source, path), 'utf8')));
+  expect(callers.sort()).toEqual([
+    'platform/platform.ts',
+    'platform/tauri.ts',
+    'specs/Specs.vue',
+    'specs/store.ts',
+  ]);
+});
+
+test('the palette opens the window where the gesture is', () => {
+  for (const [id, args, at] of [
+    ['spec-attach', ' ~/specs ', { to: 'attach', path: '~/specs' }],
+    ['spec-detach', '', { to: 'detach' }],
+    ['spec-move', '', { to: 'move' }],
+  ] as const) {
+    const asked: unknown[] = [];
+    const opened = { ...host(), showSpecs: (where?: unknown) => void asked.push(where) };
+    void listed(COMMANDS, opened)
+      .find((command) => command.id === id)!
+      .run(opened, args);
+    expect(asked).toEqual([at]);
+  }
+});
+
+test('a folder refused for want of an index has its agent launched, or says why not', async () => {
+  const specs = await loaded();
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const spec = { folder: '/shop/specs', attach: 'workspace' };
+  const launched: unknown[] = [];
+  let refusal: Error | undefined;
+  specs.attach({
+    ...rpc,
+    request: ((method: string, params: never) => {
+      if (method === 'spec.attach') {
+        return Promise.reject(Object.assign(new Error('No index'), { data: { spec } }));
+      }
+      if (method !== 'agent.create') return rpc.request(method as 'spec.list', params);
+      launched.push(params);
+      return refusal
+        ? Promise.reject(refusal)
+        : Promise.resolve({ agent: { name: 'specs-index' } });
+    }) as typeof rpc.request,
+  });
+  expect(await specs.attachFolder('/shop/specs', { level: 'workspace' })).toBe(false);
+  expect(specs.state.create).toEqual(spec);
+  expect(await render(specs, true)).toContain('Create the index');
+
+  expect(await specs.index('shop-cache', specs.state.create!)).toBe(true);
+  expect(launched).toEqual([{ session: 'shop-cache', spec }]);
+  expect(await render(specs, true)).toContain('specs-index launched');
+
+  refusal = new Error('specs-index is already at work');
+  expect(await specs.index('shop-cache', spec)).toBe(false);
+  expect(await render(specs, true)).toContain('already at work');
+});
+
+function answering() {
+  const specs = createSpecs();
+  const lists: { resolve: (paths: string[]) => void; reject: () => void }[] = [];
+  specs.attach({
+    on: () => () => {},
+    request: () =>
+      new Promise((resolve, reject) => {
+        lists.push({
+          resolve: (paths) => resolve({ folders: paths.map((path) => ({ path })) }),
+          reject: () => reject(new Error('gone')),
+        });
+      }),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  const paths = () => specs.state.folders.map((folder) => folder.path);
+  return { specs, lists, paths };
+}
+
+test('a reread that is pending or fails does not discard what the load read', async () => {
+  const { specs, lists, paths } = answering();
+  const load = specs.load('shop');
+  const refresh = specs.refresh();
+  lists[0]!.resolve(['/a']);
+  await load;
+  expect(paths()).toEqual(['/a']);
+  lists[1]!.reject();
+  await refresh;
+  expect(paths()).toEqual(['/a']);
+});
+
+test('a list older than the one shown is dropped', async () => {
+  const { specs, lists, paths } = answering();
+  const load = specs.load('shop');
+  const refresh = specs.refresh();
+  lists[1]!.resolve(['/b']);
+  await refresh;
+  lists[0]!.resolve(['/a']);
+  await load;
+  expect(paths()).toEqual(['/b']);
 });

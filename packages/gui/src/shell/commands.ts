@@ -193,11 +193,14 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
   return list[(at + delta + list.length) % list.length];
 }
 
+// Where the Specs window opens: on its path field, or on the first button of a kind.
+export type SpecsAt = { to: 'attach'; path: string } | { to: 'detach' | 'move' };
+
 // What the commands need from the app: state they test and effects they run.
 export interface CommandHost {
   readonly canLaunch: boolean;
   readonly canShowSpecs: boolean;
-  showSpecs(): void;
+  showSpecs(at?: SpecsAt): void;
   readonly canMessage: boolean;
   // The message field holds the focus.
   readonly composing: boolean;
@@ -680,6 +683,31 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     explain: 'show the specs of the workspace',
     when: (host) => host.canShowSpecs,
     run: (host) => host.showSpecs(),
+  },
+  {
+    id: 'spec-attach',
+    namespace: 'gui',
+    name: 'spec-attach',
+    explain: 'attach a spec folder',
+    params: [{ name: 'path' }],
+    when: (host) => host.canShowSpecs,
+    run: (host, args) => host.showSpecs({ to: 'attach', path: args.trim() }),
+  },
+  {
+    id: 'spec-detach',
+    namespace: 'gui',
+    name: 'spec-detach',
+    explain: 'detach a spec folder',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs({ to: 'detach' }),
+  },
+  {
+    id: 'spec-move',
+    namespace: 'gui',
+    name: 'spec-move',
+    explain: 'move a spec folder to the session or workspace',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs({ to: 'move' }),
   },
   {
     id: 'ref-add',

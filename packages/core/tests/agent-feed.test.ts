@@ -47,28 +47,27 @@ test('a session that existed before the feed is its baseline: nothing in it is t
   const { carnet, root, feed, change } = feedOf('2000-01-01T00:00:00.000Z');
   serverSession(carnet, root);
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'implement' });
-  expect(feed.observe([change('agent')], 0)).toEqual({ lines: [], attention: [] });
-  expect(feed.observe([], 150)).toEqual({ lines: [], attention: [] });
+  expect(feed.observe([change('agent')], 0)).toEqual({ lines: [] });
+  expect(feed.observe([], 150)).toEqual({ lines: [] });
 
   const report = join(root, 'auth.md');
   writeFileSync(report, '# r\n');
   carnet.agents.finish(SESSION, 'auth', { reportPath: report, hasQuestions: false });
   feed.observe([change('agent')], 1_000);
-  const { lines, attention } = feed.observe([], 1_150);
+  const { lines } = feed.observe([], 1_150);
   expect(lines.map((line) => [line.agent, line.text])).toEqual([
     ['auth', expect.stringMatching(/^(?!report).+ · report /)],
   ]);
-  expect(attention).toMatchObject([{ agent: 'auth', reason: 'waiting', body: 'auth' }]);
   expect(carnet.agentLines.list(SESSION)).toEqual(lines);
   expect(lines.map((line) => line.at)).toEqual(['2026-12-21T09:00:00.000Z']);
-  expect(feed.observe([], 2_150)).toEqual({ lines: [], attention: [] });
+  expect(feed.observe([], 2_150)).toEqual({ lines: [] });
 });
 
 test('a session created after the feed started tells its first agents, once quiet', () => {
   const { carnet, root, feed, change } = feedOf('2999-01-01T00:00:00.000Z');
   serverSession(carnet, root);
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'implement' });
-  expect(feed.observe([change('agent')], 0)).toEqual({ lines: [], attention: [] });
+  expect(feed.observe([change('agent')], 0)).toEqual({ lines: [] });
   const { lines } = feed.observe([], 150);
   expect(lines.map((line) => line.text)).toEqual(['is working']);
 });
@@ -78,7 +77,7 @@ test('a session of a terminal interface is not told', () => {
   carnet.sessions.create({ id: SESSION, kind: 'active', name: 'cart', cwd: root });
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'implement' });
   feed.observe([change('agent')], 0);
-  expect(feed.observe([], 150)).toEqual({ lines: [], attention: [] });
+  expect(feed.observe([], 150)).toEqual({ lines: [] });
 });
 
 test('nothing is read inside a transaction: the session waits for the next poll', () => {
@@ -87,33 +86,7 @@ test('nothing is read inside a transaction: the session waits for the next poll'
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'implement' });
   feed.observe([change('agent')], 0);
   carnet.db.exec('BEGIN');
-  expect(feed.observe([], 500)).toEqual({ lines: [], attention: [] });
+  expect(feed.observe([], 500)).toEqual({ lines: [] });
   carnet.db.exec('ROLLBACK');
   expect(feed.observe([], 600).lines.map((line) => line.text)).toEqual(['is working']);
-});
-
-test('an agent put off until another hands in is told as recalled, not as waiting again', () => {
-  const { carnet, root, feed, change } = feedOf('2999-01-01T00:00:00.000Z');
-  serverSession(carnet, root);
-  carnet.agents.start(SESSION, { name: 'slow', task: 't', kind: 'implement' });
-  carnet.agents.start(SESSION, { name: 'asks', task: 't', kind: 'implement' });
-  const report = join(root, 'r.md');
-  writeFileSync(report, '# r\n');
-  carnet.agents.finish(SESSION, 'asks', { reportPath: report, hasQuestions: false });
-  carnet.agents.later(SESSION, 'asks', 'slow');
-  feed.observe([change('agent')], 0);
-  feed.observe([], 150);
-  carnet.agents.finish(SESSION, 'slow', { reportPath: report, hasQuestions: false });
-  feed.observe([change('agent')], 1_000);
-  const { attention } = feed.observe([], 1_150);
-  expect(attention.map((item) => `${item.agent} ${item.reason}`).sort()).toEqual([
-    'asks recalled',
-    'slow waiting',
-  ]);
-  carnet.agents.update(SESSION, 'slow', { status: 'running' });
-  feed.observe([change('agent')], 2_000);
-  expect(feed.observe([], 2_150).attention).toEqual([]);
-  carnet.agents.finish(SESSION, 'slow', { reportPath: report, hasQuestions: false });
-  feed.observe([change('agent')], 3_000);
-  expect(feed.observe([], 3_150).attention.map((item) => item.reason)).toEqual(['waiting']);
 });

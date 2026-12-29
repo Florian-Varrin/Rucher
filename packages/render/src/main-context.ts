@@ -93,6 +93,8 @@ export interface PausedLine {
   name: string;
   reason: string;
   resumes: boolean;
+  // It was stopped before the pause: nothing sets it back to work.
+  halted?: boolean;
 }
 
 export interface ReplacedLine {
@@ -274,6 +276,10 @@ interface Fragment {
   waits?: boolean;
 }
 
+export interface SpecNewsLine {
+  text: string;
+}
+
 export interface StepLine {
   step: string;
   job?: number | undefined;
@@ -313,6 +319,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'workflows.removed': (data: RemovedWorkflowsLine) => ({
     line: 'text' in data ? data.text : leftRuns(data.runs),
   }),
+  'spec.news': (data: SpecNewsLine) => ({ line: data.text }),
   'agent.stopped': () => ({ line: 'was stopped before it handed in', waits: true }),
   'gesture.answered': (data: GestureLine) => ({ line: data.text }),
   'lead.answered': (data: AnsweredUpLine) => ({
@@ -424,7 +431,8 @@ export const isNeverDropped = (kind: string): boolean =>
   kind === 'job.step' ||
   kind === 'job.ended' ||
   kind === 'job.done' ||
-  kind === 'workflows.removed';
+  kind === 'workflows.removed' ||
+  kind === 'spec.news';
 
 // Only the last state an event set is told: what an agent waited for is stale once settled.
 function lineOf(fragments: readonly Fragment[], waits: string): string {
@@ -454,11 +462,14 @@ export interface MainContextText {
   items: Map<number, string>;
 }
 
+export const rucherContextBlock = (lines: readonly string[]) =>
+  `<rucher-context>\n${lines.join('\n')}\n</rucher-context>`;
+
 /** One line per agent, its events merged in order; past the limit, a count of the rest. */
 export function renderMainContext(
   items: readonly MainContextItem[],
   limit = MAIN_CONTEXT_LIMIT,
-  waiter: (agent: number | null) => Waiter = () => 'human',
+  waiter: (item: MainContextItem) => Waiter = () => 'human',
 ): MainContextText {
   const groups: { name: string | undefined; items: MainContextItem[] }[] = [];
   const byAgent = new Map<number, (typeof groups)[number]>();
@@ -475,7 +486,7 @@ export function renderMainContext(
   const shown = groups.slice(0, limit);
   const lines = shown.map((group) => {
     const fragments = group.items.map(fragment);
-    const line = lineOf(fragments, WAITS[waiter(group.items[0]!.agentId)]);
+    const line = lineOf(fragments, WAITS[waiter(group.items[0]!)]);
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });
@@ -488,5 +499,5 @@ export function renderMainContext(
     .flatMap((group) => group.items)
     .filter((item) => !isNeverDropped(item.kind)).length;
   if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
-  return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
+  return { lines, items: told, text: rucherContextBlock(lines) };
 }

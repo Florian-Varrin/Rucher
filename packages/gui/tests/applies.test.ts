@@ -294,6 +294,86 @@ test('an entry sent back says so, and a blocked one with no choice offers none',
   expect(find('queued-6')!.textContent).toContain('sent back');
   expect(find('cancel-6')).not.toBeNull();
   expect(find('queued-4')!.querySelector('button')).toBeNull();
+  expect(find('queued-4')!.textContent).toContain('ttl works on it');
+});
+
+test('a sent back apply says who works on it, with no button', async () => {
+  const { find, desk, changed } = await mount([repo()]);
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  session.agents.push(
+    { name: 'ttl', status: 'apply', blockedOn: 'apply-ttl' } as (typeof session.agents)[number],
+    { name: 'apply-ttl', status: 'running' } as (typeof session.agents)[number],
+  );
+  const sent = entry(4, 'ttl', { session: session.id, state: 'sent-back' });
+  await changed([repo({ queue: [sent] })]);
+  expect(find('queued-4')!.querySelector('button')).toBeNull();
+  expect(find('queued-4')!.textContent).toContain('apply-ttl works on it');
+  await changed([repo({ queue: [{ ...sent, choices: ['send-back', 'cancel'] }] })]);
+  expect(find('queued-4')!.textContent).not.toContain('works on it');
+  expect(find('send-back-4')).not.toBeNull();
+});
+
+test('a stopped agent is named beside the choices, and a put off one is not another', async () => {
+  const { find, desk, changed } = await mount([repo()]);
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  session.agents.push(
+    { name: 'ttl', status: 'answer', blockedOn: 'other' } as (typeof session.agents)[number],
+    { name: 'other', status: 'running' } as (typeof session.agents)[number],
+    {
+      name: 'redis',
+      status: 'running',
+      stopped: true,
+      state: 'paused',
+    } as unknown as (typeof session.agents)[number],
+  );
+  const sent = { session: session.id, state: 'sent-back' as const };
+  await changed([
+    repo({
+      queue: [entry(4, 'ttl', sent), entry(5, 'redis', { ...sent, choices: ['cancel'] })],
+    }),
+  ]);
+  expect(find('queued-4')!.textContent).toContain('ttl waits for an answer');
+  expect(find('queued-5')!.textContent).toContain('redis is paused');
+  expect(find('cancel-5')).not.toBeNull();
+});
+
+test('a blocked apply its agent takes up says so and takes no late choice', async () => {
+  const { find, click, move, changed, server } = await mount([repo({ queue: [blocked()] })]);
+  expect(find('queued-4')!.textContent).not.toContain('works on it');
+  // The pointer keeps the buttons on screen after their choices are gone.
+  server.answer = () => ({ entry: blocked() });
+  await click('apply-anyway-4', 100);
+  await changed([repo({ queue: [blocked({ choices: undefined })] })]);
+  expect(find('send-back-4')!.getAttribute('aria-disabled')).toBe('true');
+  await click('send-back-4', 100);
+  expect(server.calls).toHaveLength(1);
+  await move(300);
+  expect(find('queued-4')!.querySelector('button')).toBeNull();
+  expect(find('queued-4')!.textContent).toContain('ttl works on it');
+});
+
+test('a choice on a block that gave way to another is not sent again', async () => {
+  const { find, click, move, changed, server } = await mount([repo({ queue: [blocked()] })]);
+  server.answer = () => ({ entry: blocked() });
+  await click('apply-anyway-4', 100);
+  const failed = [{ repo: API, cause: 'check' as const, files: [], lines: ['1 test failed'] }];
+  await changed([repo({ queue: [blocked({ blocked: failed })] })]);
+  expect(find('apply-anyway-4')!.getAttribute('aria-disabled')).toBe('true');
+  await click('apply-anyway-4', 100);
+  expect(server.calls).toHaveLength(1);
+  await move(300);
+  expect(find('queued-4')!.textContent).toContain('Check failed');
+  await click('apply-anyway-4', 300);
+  expect(server.calls).toHaveLength(2);
+});
+
+test('an agent that asks on a blocked apply is not said to work on it', async () => {
+  const { find, desk, changed } = await mount([repo()]);
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  session.agents.push({ name: 'ttl', status: 'answer' } as (typeof session.agents)[number]);
+  await changed([repo({ queue: [blocked({ session: session.id, choices: undefined })] })]);
+  expect(find('queued-4')!.textContent).toContain('ttl waits for an answer');
+  expect(find('queued-4')!.textContent).not.toContain('works on it');
 });
 
 test('what another window did shows, and the focus does not fall out', async () => {
@@ -435,4 +515,32 @@ test('the arrows of the panel reach the applies', async () => {
   expect(document.activeElement!.closest('.applies')).toBeNull();
   expect(document.activeElement!.matches('button.row')).toBe(true);
   expect(element.querySelector('[aria-label="Applies in shop-api"]')).not.toBeNull();
+});
+
+test('an agent applied twice shows once, with the files of both and one Commit', async () => {
+  const { element, find, press, server } = await mount([
+    repo({
+      stack: [
+        entry(20, 'redis', { owner: 7, repos: [{ repo: API, files: ['a.ts'] }] }),
+        entry(21, 'redis', {
+          owner: 7,
+          repos: [{ repo: API, files: ['b.ts'] }],
+          onItsOwn: 'after ttl',
+        }),
+      ],
+    }),
+  ]);
+  expect(element.querySelectorAll('ol > li')).toHaveLength(1);
+  expect(find('stacked-21')!.textContent).toContain('Commits by itself after ttl');
+
+  await press('commit-21');
+  await press('unapply-21');
+  expect(find('unapply-question-21')).not.toBeNull();
+  expect(find('stacked-21')!.textContent).toContain('a.ts');
+  expect(find('stacked-21')!.textContent).toContain('b.ts');
+  await press('unapply-confirm-21');
+  expect(server.calls).toEqual([
+    { method: 'apply.commit', params: { session: 'cache', id: 21 } },
+    { method: 'apply.unapply', params: { session: 'cache', agent: 'redis' } },
+  ]);
 });

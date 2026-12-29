@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h, nextTick, type ShallowRef, shallowRef } from 'vue';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
 import ComposerPane from '../src/chat/ComposerPane.vue';
 import { COMMANDS, type CommandHost } from '../src/shell/commands.ts';
 import type { Registry } from '../src/shell/actions.ts';
 import { host as commandHost } from './command-host.ts';
-import { createChat } from '../src/chat/store.ts';
+import { createChat, threadKey } from '../src/chat/store.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -38,9 +38,13 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
 // The composer of a session in the middle of a turn, with two messages waiting.
-async function busy(actions?: Registry<CommandHost>) {
+async function busy(
+  actions?: Registry<CommandHost>,
+  on: Platform = platform,
+  shown?: ShallowRef<{ session: string; agent: string | null } | undefined>,
+) {
   const chat = createChat();
-  const desk = createDesk(platform, { attach: chat.attach });
+  const desk = createDesk(on, { attach: chat.attach });
   await desk.start();
   const session = treeOf(desk.state)[0]!.sessions.find(
     (item) => item.id === desk.state.selected!.session,
@@ -63,7 +67,7 @@ async function busy(actions?: Registry<CommandHost>) {
         launcher: createLauncher(),
         references: createReferences(),
         session,
-        target,
+        target: shown?.value ?? target,
         thread,
         targetName: session.name,
         recipient: session.name,
@@ -94,7 +98,7 @@ async function busy(actions?: Registry<CommandHost>) {
     button(moment, row).dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
     await nextTick();
   };
-  return { chat, thread, host, button, pressed, field, waiting, click };
+  return { chat, target, thread, host, button, pressed, field, waiting, click };
 }
 
 test('each queued message shows the three moments, the chosen one pressed', async () => {
@@ -169,6 +173,7 @@ test('a click while another message is rewritten leaves the edit open and unsave
     field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await nextTick();
   };
+  thread.queued[1]!.imageCount = 1;
   await press('ArrowUp');
   await press('Enter');
   expect(field().textContent).toBe('second');
@@ -183,7 +188,8 @@ test('a click while another message is rewritten leaves the edit open and unsave
 });
 
 test('the message being rewritten has no buttons until the edit is left', async () => {
-  const { button, field } = await busy();
+  const { thread, button, field } = await busy();
+  thread.queued[0]!.imageCount = 1;
   const press = async (key: string) => {
     field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await nextTick();
@@ -207,6 +213,7 @@ test('rewriting a queued message into a harness line waits for the list without 
   let answer = () => {};
   chat.commands = () => new Promise((resolve) => (answer = () => resolve(listed)));
   const edit = vi.spyOn(chat, 'edit');
+  thread.queued[1]!.imageCount = 1;
   await press('ArrowUp');
   await press('Enter');
 
@@ -241,4 +248,160 @@ test('a message moved between the moments still shows when it was sent', async (
   const read = () => thread.items.find((item) => item.kind === 'message' && item.text === 'first');
   await until(() => read() !== undefined);
   expect(read()).toMatchObject({ sentAt: sent });
+});
+
+function keys(field: () => HTMLElement) {
+  return async (key: string) => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    await nextTick();
+  };
+}
+
+const image = { mediaType: 'image/png', data: 'aGk=' } as const;
+
+test('with several, the up arrow selects and Enter takes the selected message back', async () => {
+  const { chat, thread, field, waiting } = await busy();
+  const press = keys(field);
+  await press('ArrowUp');
+  await press('ArrowUp');
+  expect(chat.field.text).toBe('');
+  await press('Enter');
+  await until(() => chat.field.text === 'first');
+  await until(() => thread.queued.length === 1);
+  expect(waiting()).toEqual([['second', 'queued']]);
+});
+
+test('with one, the up arrow takes it back at once, images included', async () => {
+  const { chat, thread, field, target } = await busy();
+  await chat.withdraw(target, thread.queued[1]!.id);
+  await until(() => thread.queued.length === 1);
+  thread.queued[0]!.images = [image];
+  thread.queued[0]!.imageCount = 1;
+  await keys(field)('ArrowUp');
+  await until(() => thread.queued.length === 0);
+  await until(() => chat.field.images.length === 1);
+  expect(chat.field.text).toContain('first');
+  expect(chat.field.images[0]).toMatchObject(image);
+});
+
+test('a message taken back over a text written meanwhile goes to the drafts', async () => {
+  const { chat, thread, field } = await busy();
+  const press = keys(field);
+  await press('ArrowUp');
+  await press('Enter');
+  chat.field.text = 'half written';
+  await until(() => Object.values(chat.drafts.stacks).some((stack) => stack.length === 1));
+  expect(chat.field.text).toBe('half written');
+  expect(thread.queued).toHaveLength(1);
+});
+
+test('a message already read is not written in the field, and it says so', async () => {
+  const { chat, field, host } = await busy();
+  const withdraw = vi.spyOn(chat, 'withdraw').mockResolvedValue('kept');
+  const press = keys(field);
+  await press('ArrowUp');
+  await press('Enter');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(withdraw).toHaveBeenCalledTimes(1);
+  expect(chat.field.text).toBe('');
+  expect(host.textContent).toContain('could not be taken back');
+});
+
+test('a withdraw left unanswered keeps the message in the drafts, images included', async () => {
+  let cut = () => {};
+  const { chat, target, thread, host, field } = await busy(undefined, {
+    ...platform,
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server, undefined, 200);
+      cut = () => server.close();
+      return Promise.resolve(client);
+    },
+  });
+  await chat.withdraw(target, thread.queued[1]!.id);
+  await until(() => thread.queued.length === 1);
+  thread.queued[0]!.images = [image];
+  thread.queued[0]!.imageCount = 1;
+  // Cut before the server reads the request, so that no answer comes back.
+  const pressed = keys(field)('ArrowUp');
+  cut();
+  await pressed;
+  const drafts = () => Object.values(chat.drafts.stacks).flat();
+  await until(() => drafts().length === 1);
+  expect(drafts()[0]!.text).toContain('first');
+  expect(drafts()[0]!.images[0]).toMatchObject(image);
+  expect(chat.field.text).toBe('');
+  await until(() => host.textContent!.includes('may still be queued'));
+});
+
+// Holds the answer of the next withdraw until it is let through.
+function holdWithdraw(chat: ReturnType<typeof createChat>) {
+  const real = chat.withdraw.bind(chat);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const spy = vi.spyOn(chat, 'withdraw').mockImplementation(async (...args) => {
+    const outcome = await real(...args);
+    await held;
+    return outcome;
+  });
+  return { spy, release: () => release() };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const save = (field: () => HTMLElement) =>
+  field().dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+
+test('a draft is not reopened while a message is being taken back', async () => {
+  const { chat, target, field } = await busy();
+  const key = threadKey(target);
+  await chat.drafts.push(key, { text: 'a draft', images: [] });
+  const withdraw = holdWithdraw(chat);
+  const press = keys(field);
+  await press('ArrowUp');
+  await press('Enter');
+  save(field);
+  await settle();
+  expect(chat.field.text).toBe('');
+  withdraw.release();
+  await until(() => chat.field.text === 'second');
+  await settle();
+  expect(chat.field.text).toBe('second');
+  expect(chat.drafts.stacks[key]!.map((draft) => draft.text)).toEqual(['a draft']);
+});
+
+test('no message is taken back while a draft is being reopened', async () => {
+  const { chat, target, thread, field } = await busy();
+  await chat.drafts.push(threadKey(target), { text: 'a draft', images: [] });
+  const withdraw = vi.spyOn(chat, 'withdraw');
+  save(field);
+  await keys(field)('ArrowUp');
+  await keys(field)('Enter');
+  await until(() => chat.field.text === 'a draft');
+  expect(withdraw).not.toHaveBeenCalled();
+  expect(thread.queued).toHaveLength(2);
+});
+
+test('a reopened draft does not overwrite what was written meanwhile', async () => {
+  const { chat, target, field } = await busy();
+  const key = threadKey(target);
+  await chat.drafts.push(key, { text: 'a draft', images: [] });
+  save(field);
+  chat.field.text = 'half written';
+  await settle();
+  expect(chat.field.text).toBe('half written');
+  expect(chat.drafts.stacks[key]!.map((draft) => draft.text)).toEqual(['a draft']);
+});
+
+test('a message taken back after leaving its conversation says where it is', async () => {
+  const shown = shallowRef<{ session: string; agent: string | null }>();
+  const { chat, target, host, field } = await busy(undefined, platform, shown);
+  const withdraw = holdWithdraw(chat);
+  const press = keys(field);
+  await press('ArrowUp');
+  await press('Enter');
+  shown.value = { session: target.session, agent: 'other' };
+  await nextTick();
+  withdraw.release();
+  await until(() => host.textContent!.includes('drafts of the conversation you left'));
+  expect(chat.drafts.stacks[threadKey(target)]!.map((draft) => draft.text)).toEqual(['second']);
 });

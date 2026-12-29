@@ -1,28 +1,52 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef, watch } from 'vue';
-import type { SpecFolderView } from '@rucher/protocol';
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
+import type { SpecFolderView, SpecHolder, SpecLaunch } from '@rucher/protocol';
 import { focusComposer } from '../chat/focus.ts';
 import Markdown from '../chat/Markdown.vue';
+import type { Platform } from '../platform/platform.ts';
 import { clickOutside } from '../ui/outside.ts';
+import type { SpecsAt } from '../shell/commands.ts';
 import type { Specs } from './store.ts';
 
-const props = defineProps<{ specs: Specs; workspace: string | null; canAsk: boolean }>();
-const emit = defineEmits<{ ask: [text: string] }>();
+const props = defineProps<{
+  specs: Specs;
+  workspace: string | null;
+  canLaunch: boolean;
+  session?: string | null;
+  platform?: Platform;
+}>();
 const state = props.specs.state;
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
 const shown = ref(false);
 const outside = clickOutside(() => dialog.value?.close());
 
-function open(): void {
+function focus(testid: string): void {
+  dialog.value?.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
+}
+
+async function open(at?: SpecsAt): Promise<void> {
   if (!props.workspace || !dialog.value || dialog.value.open) return;
   dialog.value.showModal();
   shown.value = true;
-  void props.specs.load(props.workspace);
+  if (at) {
+    // An entry left open hides the list.
+    props.specs.back();
+    await nextTick();
+    focus('specs-path');
+  }
+  if (at?.to === 'attach') path.value = at.path;
+  await props.specs.load(props.workspace);
+  if (!at || at.to === 'attach') return;
+  await nextTick();
+  // Not once the user has gone elsewhere.
+  if ((document.activeElement as HTMLElement | null)?.dataset.testid !== 'specs-path') return;
+  focus(`specs-${at.to}`);
 }
 
 function closed(): void {
   shown.value = false;
+  props.specs.hold(false);
   const active = document.activeElement;
   if (active === document.body || dialog.value?.contains(active)) void focusComposer();
 }
@@ -38,7 +62,9 @@ let opener: HTMLElement | null = null;
 
 async function show(folder: SpecFolderView, entry: string, event: Event): Promise<void> {
   opener = event.currentTarget as HTMLElement;
-  await props.specs.show(folder, entry);
+  const open = props.platform?.openPage;
+  await props.specs.show(folder, entry, open && ((file) => open(file)));
+  if (!state.shown) return;
   await nextTick();
   dialog.value?.querySelector<HTMLElement>('[data-testid="specs-back"]')?.focus();
 }
@@ -49,10 +75,73 @@ async function back(): Promise<void> {
   opener?.focus();
 }
 
-function ask(request: string): void {
-  dialog.value?.close();
-  emit('ask', request);
+async function writeIndex(spec: SpecLaunch): Promise<void> {
+  if (props.session) await changed(props.specs.index(props.session, spec));
 }
+
+const path = ref('');
+const chosen = ref<'session' | 'workspace'>('session');
+const level = computed(() => (props.session ? chosen.value : 'workspace'));
+
+const holderAt = (to: 'session' | 'workspace'): SpecHolder =>
+  to === 'workspace' ? { level: to } : { level: to, session: props.session! };
+
+async function attach(folder = path.value.trim()): Promise<void> {
+  if (!folder) return;
+  path.value = folder;
+  await changed(
+    props.specs.attachFolder(folder, holderAt(level.value)).then((attached) => {
+      if (attached) path.value = '';
+      return attached;
+    }),
+  );
+}
+
+async function browse(): Promise<void> {
+  const folder = await props.platform?.pickFolder?.();
+  if (folder) await attach(folder);
+}
+
+// One after the other: each attach reloads the list, which clears the error.
+async function attachAll(folders: readonly string[], holder: SpecHolder): Promise<void> {
+  const refused: string[] = [];
+  for (const folder of folders) {
+    if (!(await props.specs.attachFolder(folder, holder))) {
+      refused.push(`${folder}: ${state.error}`);
+    }
+  }
+  if (refused.length > 0) state.error = refused.join('\n');
+}
+
+let dropping = Promise.resolve();
+const stopDrop = props.platform?.onDrop?.((paths) => {
+  if (!shown.value) return;
+  const holder = holderAt(level.value);
+  dropping = dropping.then(() => attachAll(paths, holder));
+});
+onUnmounted(() => stopDrop?.());
+
+// The desktop shell gives a drop's paths itself; a browser gives none.
+function droppedInPage(): void {
+  if (!props.platform?.onDrop) state.error = 'The browser gives no path: type the folder path.';
+}
+
+// The control used is gone once the list is read again.
+async function changed(run: Promise<boolean>): Promise<void> {
+  await run;
+  await nextTick();
+  if (!dialog.value?.contains(document.activeElement)) {
+    focus('specs-path');
+  }
+}
+
+function holderName(holder: SpecFolderView['holders'][number]): string {
+  if (holder.level === 'workspace') return 'workspace';
+  const session = `session ${holder.sessionName ?? holder.session}`;
+  return holder.agent ? `agent ${holder.agent} (${session})` : session;
+}
+
+const isMarkdown = (file: string) => /\.(md|markdown)$/i.test(file);
 
 function readers(change: SpecFolderView['changed'][number]): string {
   return change.readers
@@ -70,6 +159,23 @@ watch(
   () => dialog.value?.close(),
 );
 
+// Nothing tells of a workspace folder changed elsewhere: coming back to the app reads it.
+function returned(): void {
+  if (shown.value) void props.specs.refresh();
+}
+onMounted(() => window.addEventListener('focus', returned));
+onUnmounted(() => window.removeEventListener('focus', returned));
+
+// A list read again may drop what held the focus.
+watch(
+  () => state.folders,
+  async () => {
+    if (!dialog.value?.contains(document.activeElement)) return;
+    await nextTick();
+    if (!dialog.value?.contains(document.activeElement)) focus('specs-path');
+  },
+);
+
 defineExpose({ open, shown });
 </script>
 
@@ -83,6 +189,8 @@ defineExpose({ open, shown });
     @cancel="cancel"
     @mousedown="outside.press"
     @mouseup="outside.release"
+    @dragover.prevent.stop
+    @drop.prevent.stop="droppedInPage"
   >
     <section class="specs">
       <header>
@@ -102,6 +210,20 @@ defineExpose({ open, shown });
       <p v-if="state.error" class="error" role="alert" data-testid="specs-error">
         {{ state.error }}
       </p>
+      <button
+        v-if="state.create"
+        type="button"
+        class="ask"
+        data-testid="specs-create"
+        :disabled="!canLaunch"
+        :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+        @click="writeIndex(state.create!)"
+      >
+        Create the index
+      </button>
+      <p v-if="state.started" role="status" data-testid="specs-started">
+        {{ state.started }} launched: the index will wait for you.
+      </p>
 
       <article v-if="state.shown" data-testid="specs-entry">
         <button type="button" class="link" data-testid="specs-back" @click="back">← back</button>
@@ -111,11 +233,37 @@ defineExpose({ open, shown });
             · revision {{ state.shown.revision }}</template
           >
         </p>
-        <Markdown :text="state.shown.text" />
+        <Markdown v-if="isMarkdown(state.shown.file)" :text="state.shown.text" />
+        <pre v-else class="plain">{{ state.shown.text }}</pre>
       </article>
 
       <!-- Kept mounted: coming back finds the fold state and the button left from. -->
-      <div v-show="!state.shown" data-testid="specs-list">
+      <!-- Rows that move under the pointer would take a click meant for another. -->
+      <div
+        v-show="!state.shown"
+        data-testid="specs-list"
+        @pointerenter="specs.hold(true)"
+        @pointerleave="specs.hold(false)"
+      >
+        <form class="attach" data-testid="specs-attach" @submit.prevent="attach()">
+          <input
+            v-model="path"
+            data-testid="specs-path"
+            aria-label="Folder to attach"
+            placeholder="Folder path (/… or ~/…), or drop a folder"
+          />
+          <button v-if="platform?.pickFolder" type="button" @click="browse">Browse…</button>
+          <select
+            :value="level"
+            aria-label="Attach to"
+            data-testid="specs-level"
+            @change="chosen = ($event.target as HTMLSelectElement).value as typeof chosen"
+          >
+            <option value="session" :disabled="!session">This session</option>
+            <option value="workspace">Workspace</option>
+          </select>
+          <button type="submit" :disabled="!path.trim()">Attach</button>
+        </form>
         <p v-if="state.folders.length === 0" class="muted" data-testid="specs-empty">
           {{ state.loading ? 'Reading…' : 'No spec folder is attached.' }}
         </p>
@@ -126,10 +274,39 @@ defineExpose({ open, shown });
           data-testid="specs-folder"
         >
           <h4 class="path">{{ folder.path }}</h4>
-          <p class="muted">
-            {{ folder.level }}
-            <template v-if="folder.revision !== null">· revision {{ folder.revision }}</template>
-          </p>
+          <p v-if="folder.revision !== null" class="muted">revision {{ folder.revision }}</p>
+          <ul data-testid="specs-holders">
+            <li v-for="holder in folder.holders" :key="holderName(holder)">
+              <span>{{ holderName(holder) }}</span>
+              <button
+                v-if="holder.level !== 'workspace'"
+                type="button"
+                class="link"
+                data-testid="specs-move"
+                @click="changed(specs.move(folder, holder, holderAt('workspace')))"
+              >
+                move to workspace
+              </button>
+              <button
+                v-if="session && (holder.session !== session || holder.agent)"
+                type="button"
+                class="link"
+                data-testid="specs-move"
+                @click="changed(specs.move(folder, holder, holderAt('session')))"
+              >
+                move to this session
+              </button>
+              <button
+                type="button"
+                class="link"
+                data-testid="specs-detach"
+                :aria-label="`Detach ${folder.path} from ${holderName(holder)}`"
+                @click="changed(specs.detach(folder, holder))"
+              >
+                detach
+              </button>
+            </li>
+          </ul>
           <p v-if="folder.problem" class="error">{{ folder.problem }}</p>
 
           <template v-if="folder.changed.length > 0">
@@ -188,13 +365,13 @@ defineExpose({ open, shown });
           </details>
 
           <button
-            v-if="folder.request"
+            v-if="folder.regen"
             type="button"
             class="ask"
             data-testid="specs-regen"
-            :disabled="!canAsk"
-            :title="canAsk ? undefined : 'Pick a session that takes messages'"
-            @click="ask(folder.request!)"
+            :disabled="!canLaunch"
+            :title="canLaunch ? undefined : 'Pick a session that takes messages'"
+            @click="writeIndex(folder.regen!)"
           >
             Regenerate these entries
           </button>
@@ -261,6 +438,27 @@ li {
   align-items: baseline;
   gap: 8px;
   padding: 2px 0;
+}
+.attach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
+.attach input {
+  flex: 1;
+  min-width: 14rem;
+  font-family: var(--mono);
+}
+.plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+}
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 details {
   margin-top: 8px;

@@ -101,6 +101,8 @@ export interface ApplyProvider {
   ): Promise<PreparedRepo>;
   /** What would take written applies back, newest first, keeping what changed since. */
   prepareRevert(repo: string, steps: readonly ProviderData[], tag: string): Promise<PreparedRepo>;
+  /** The files of which the history already holds some of what was written. */
+  committed(repo: string, data: ProviderData): Promise<string[]>;
   /** Whether the repo changed since `data` was prepared. */
   moved(repo: string, data: ProviderData): Promise<boolean>;
   write(repo: string, data: ProviderData): Promise<void>;

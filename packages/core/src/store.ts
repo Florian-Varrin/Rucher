@@ -55,6 +55,13 @@ export class CarnetStore {
     return readChanges(this.db, null, seq, limit);
   }
 
+  serverSessionsMidTurn(): string[] {
+    return serverSessionIds(this.db).filter((id) => {
+      const turn = this.carnetOf(id).turn.get(id);
+      return turn === 'working' || turn === 'waiting';
+    });
+  }
+
   /**
    * Detaches every session held by a server: at start, the previous one is gone. One it was asked to
    * detach is left to the terminal.

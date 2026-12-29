@@ -22,6 +22,9 @@ const missing = computed(() => {
   return offered.value && holds ? list.points : undefined;
 });
 
+const FINISHED = new Set(['applied', 'done', 'skipped']);
+const early = computed(() => props.job.steps?.some((one) => !FINISHED.has(one.state)));
+
 const control = ref<HTMLButtonElement | null>(null);
 
 const list = ref<HTMLElement | null>(null);
@@ -47,12 +50,14 @@ function start(): void {
       ref="control"
       type="button"
       class="declare"
+      :class="{ early }"
+      :title="busy ? undefined : 'Ends this job, after a confirmation'"
       data-testid="job-done"
-      :aria-label="`Declare ${job.title} done`"
+      :aria-label="`${busy ?? 'Mark job as done'}: ${job.title}`"
       :aria-disabled="busy !== undefined"
       @click="start"
     >
-      {{ busy ?? 'Done' }}
+      {{ busy ?? 'Mark job as done…' }}
     </button>
     <div v-if="missing" ref="list" class="missing" role="alert" data-testid="job-missing">
       <p>Not done:</p>
@@ -88,6 +93,9 @@ button {
   background: none;
   font-size: var(--fs);
 }
+.declare.early {
+  color: var(--muted);
+}
 button:hover {
   background: var(--hover);
 }
@@ -96,6 +104,7 @@ button:focus-visible {
   outline-offset: 2px;
 }
 button[aria-disabled='true'] {
+  border-color: var(--border);
   color: var(--muted);
   cursor: default;
 }

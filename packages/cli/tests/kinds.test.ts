@@ -52,6 +52,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
     'agents/plan.md',
     'agents/research.md',
     'agents/review.md',
+    'agents/spec-index.md',
     'agents/verify.md',
     'skills/next/SKILL.md',
     'skills/start/SKILL.md',
@@ -101,6 +102,7 @@ test('Config holds every next step and contract, generated from docs/actions and
     spawn: ['option', 'option_server', 'route', 'job', 'job_server'],
     triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],
+    spec: ['loses', 'ask', 'ask_server'],
     step: [
       'alternatives',
       'worktree',

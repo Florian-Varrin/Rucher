@@ -39,12 +39,16 @@ const next = computed(() => {
   if (props.picked !== undefined) return props.picked;
   return (props.messages.find((message) => message.state === 'forced') ?? props.messages[0])?.id;
 });
+function enterDoes(message: QueuedMessage): string {
+  if (message.label !== undefined) return '';
+  if (message.images || !message.imageCount) return ' · Enter takes it back';
+  return props.session && message.state === 'queued' ? ' · Enter edits' : '';
+}
 const hint = computed(() => {
   const picked = props.messages.find((message) => message.id === props.picked);
   if (!picked) return null;
-  if (!props.session) return 'j k to move · Delete removes · Esc goes back';
-  const edits = picked.label === undefined && picked.state === 'queued' ? ' · Enter edits' : '';
-  return `j k to move${edits} · Delete removes · Ctrl+Enter changes when it is sent · Esc goes back`;
+  const sends = props.session ? ' · Ctrl+Enter changes when it is sent' : '';
+  return `j k to move${enterDoes(picked)} · Delete removes${sends} · Esc goes back`;
 });
 
 // A choice made from the field is heard, as no button has the focus then.
@@ -184,7 +188,7 @@ li {
   row-gap: 6px;
   align-items: baseline;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 8px 36px 8px 14px;
   border-radius: 10px;
   background: var(--panel-2);
 }
@@ -280,9 +284,6 @@ li:hover .remove,
 .remove:focus-visible {
   opacity: 1;
   color: var(--fg-strong);
-}
-li:is(:hover, :focus-within) {
-  padding-right: 36px;
 }
 /* Beside its state, a message would be left a few letters a line. */
 @container (max-width: 30rem) {

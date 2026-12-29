@@ -96,6 +96,8 @@ An agent can continue under another kind (research into plan or implement, a val
 
 An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of dead ends), then `agent_step dropped` with the reason as `note`.
 
+In a server session, a blocked apply or step, a held verify, a job its orchestrator stopped and an agent its environment stopped are the job owner's to settle before the user's: `unblock`, `review_decide`, `agent_modify`, or leave it to the user. Applying anyway and taking work back (`agent_apply` with `unapply`) need the user's words or a permission ([who decides](server/who-decides.md#what-goes-to-the-owner-first)).
+
 ## Keeping the main lean
 
 Every fork inherits the main's context on every turn, so what the main holds, each fork pays again. Brief agents by reference (paths, attachments); after `agent_report`, ask the decision without restating the summary; after a commit, one line with the sha.

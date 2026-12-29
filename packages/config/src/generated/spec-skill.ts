@@ -26,6 +26,9 @@ Conventions that help, none required by the format:
 \`\`\`yaml
 version: 1
 revision: 3
+ignore:
+  - mockups
+  - "**/*.png"
 entries:
   - path: status.md
     description: "Where the work stands: read this first"
@@ -48,7 +51,10 @@ entries:
 | ---------- | -------- | ------------------------------------------------------------- |
 | \`version\`  | yes      | \`1\`, without quotes                                           |
 | \`revision\` | no       | your revision of the whole spec, such as \`45\` or \`2026-01-31\` |
+| \`ignore\`   | no       | files and folders left out of the index on purpose            |
 | \`entries\`  | yes      | the list of files, in the order they are to be shown          |
+
+Every file of the folder that no entry lists is reported, whatever its type, except the index, dotfiles and \`node_modules\`. Name in \`ignore\` what is not worth an entry (images, exports, sources of diagrams), as paths relative to the spec folder, in which \`*\` stands within one name and \`**\` across folders: \`*.png\` at the root only, \`**/*.png\` at any depth, \`images/**\` all that \`images\` holds. A folder covers all it holds. No \`!\`, no braces. Quote a pattern that starts with \`*\`: unquoted, YAML reads an alias and the index is refused.
 
 Each entry:
 
@@ -81,12 +87,12 @@ The index is taken whole or not at all:
 - a \`title\`, \`id\` or \`path\` left unquoted and followed by \`#\` on its line;
 - a number, \`true\`, \`false\`, \`null\` or nothing where text is expected (quote \`"9.2"\`; \`revision\` may be a number);
 - an empty text, one on several lines, or one starting or ending with a space;
-- a path, an id, a section title of one entry, or a dependency listed twice;
+- a path, an id, a section title of one entry, a dependency or an ignored path listed twice;
 - a dependency no entry has, or a cycle.
 
 ## Before handing over
 
-1. Every \`path\` is a file of the folder, and every file worth reading is listed.
+1. Every \`path\` is a file of the folder, every file worth reading is listed, and \`ignore\` names the others.
 2. Every section \`title\` is the start of a heading of its file.
 3. Every description is quoted, and escaped as its quotes require.
 4. \`revision\` changed if the spec did.

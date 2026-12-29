@@ -23,6 +23,8 @@ export interface LeadersOptions {
   agents: AgentRunners;
   wakes: SessionWakes;
   isOpen: (session: string) => boolean;
+  // Nothing is told to an orchestrator of such a session: what is down there is coming back.
+  resuming: (session: string) => boolean;
   // Whether a token limit keeps this model from starting.
   blocked: (model: string | null, harness: string | null) => boolean;
   changed: () => void;
@@ -62,13 +64,13 @@ export class Leaders {
 
   run(session: string): void {
     const { store, agents, wakes, isOpen, log } = this.options;
-    if (this.stopping || !isOpen(session)) return;
+    if (this.stopping || !isOpen(session) || this.options.resuming(session)) return;
     const carnet = store.forSession(session);
     if (!runsAgents(carnet, session)) return;
     for (const lead of sessionLeaders(carnet, session)) {
       try {
         if (leadStays(lead)) continue;
-        if (lead.stopped) moveLead(carnet, lead.id, { to: 'reopen' });
+        if (lead.stopped) this.reopen(carnet, lead.id);
         if (this.busy.has(lead.id) || this.options.blocked(lead.model, lead.harness)) continue;
         // What a token limit kept it from reading.
         if (!agents.atWork(lead.id)) agents.recover(session, lead.id);
@@ -109,8 +111,9 @@ export class Leaders {
     const found = this.stopping ? undefined : this.due(id);
     if (!found?.lead.harnessRef || this.options.blocked(found.lead.model, found.lead.harness))
       return false;
-    if (found.lead.stopped) moveLead(found.carnet, id, { to: 'reopen' });
+    if (this.options.resuming(found.lead.session)) return false;
     const { agents, log } = this.options;
+    if (found.lead.stopped) this.reopen(found.carnet, id);
     const onRead = () => {
       if (!this.woken.has(id)) this.questioned.add(id);
     };
@@ -135,8 +138,18 @@ export class Leaders {
     this.woken.delete(lead.id);
     // A turn that only answered a question has not judged what an earlier one left.
     if (this.questioned.delete(lead.id)) return;
-    leadDealtWith(carnet, lead, this.read.get(lead.id));
+    const { agents, log } = this.options;
+    const atWork = (id: number) => agents.atWork(id);
+    const effects = leadDealtWith(carnet, lead, this.read.get(lead.id), atWork);
     this.read.delete(lead.id);
+    for (const effect of effects) {
+      if (effect.type !== 'close') continue;
+      void agents
+        .close(effect.agent)
+        .catch((error: Error) =>
+          log(`orchestrator ${lead.name}: a read report not closed: ${error.message}`),
+        );
+    }
   }
 
   /** Its turn or its process failed: restarted once, then left stopped for the human. */
@@ -149,13 +162,17 @@ export class Leaders {
     this.questioned.delete(lead.id);
     if (!this.restarted.has(lead.id)) {
       this.restarted.add(lead.id);
-      moveLead(carnet, lead.id, { to: 'reopen' });
+      this.reopen(carnet, lead.id);
       this.options.log(`orchestrator ${lead.name} failed: restarted once`);
     } else {
       moveLead(carnet, lead.id, { to: 'fail' });
       this.options.log(`orchestrator ${lead.name} stopped: it failed twice`);
     }
     this.options.changed();
+  }
+
+  private reopen(carnet: Carnet, id: number): void {
+    moveLead(carnet, id, { to: 'reopen' }, (other) => this.options.agents.comingBack(other));
   }
 
   // The one that may run now, with its workspace.
@@ -200,6 +217,7 @@ export class Leaders {
     const found = this.due(id);
     if (!found || agents.atWork(id) || this.options.blocked(found.lead.model, found.lead.harness))
       return;
+    if (this.options.resuming(found.lead.session)) return;
     const { carnet, lead } = found;
     const due = leadWake(carnet, lead);
     if (!due) return;

@@ -12,6 +12,7 @@ import {
   addUserMessage,
   answeredPermission,
   appendHistory,
+  applyActions,
   askedPermission,
   appendHistoryEvents,
   applyEvent,
@@ -231,6 +232,34 @@ test("a job's line is updated where it stands, and a page read before the change
     total: 1,
   });
   expect(thread.items[0]).toMatchObject({ line: { text: 'a has 2 questions' } });
+});
+
+test('a typed launch stands before what it started, live and after a reload', () => {
+  const at = '2026-12-02T00:00:00.000Z';
+  const line = {
+    id: 'act-1',
+    at,
+    text: 'You started',
+    message: '/feature dark theme',
+    by: 'user' as const,
+    agents: [{ name: 'a', known: true }],
+    calls: [],
+  };
+  const live = newThread('messages');
+  applyJob(live, jobLine('job-1', at, 'waiting for room'));
+  applyActions(live, [line]);
+  const reloaded = newThread('messages');
+  loadHistory(reloaded, {
+    messages: [jobEntry('act-1', at), jobEntry('job-1', at)],
+    jobs: [jobLine('job-1', at, 'waiting for room')],
+    actions: [line],
+    start: 0,
+    total: 2,
+  });
+  for (const thread of [live, reloaded]) {
+    expect(visibleItems(thread).map((item) => item.id)).toEqual(['act-1', 'job-1']);
+  }
+  expect(reloaded.items[0]).toMatchObject({ line: { message: '/feature dark theme' } });
 });
 
 test('a job line told late goes where its time puts it, as a reload would', () => {

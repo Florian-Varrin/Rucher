@@ -20,6 +20,7 @@ import { V56_ORCHESTRATOR } from './v56-orchestrator.ts';
 import { V58_NO_RUNS } from './v58-no-runs.ts';
 import { V59_TYPED_WORDS } from './v59-typed-words.ts';
 import { V63_PERMISSIONS } from './v63-permissions.ts';
+import { V68_CHANGE_SOURCES } from './v68-change-sources.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
@@ -1483,6 +1484,24 @@ CREATE TABLE token_holds (
   closed INTEGER NOT NULL DEFAULT 0
 );
 `,
+  // What readers are left on while an index is invalid.
+  `
+CREATE TABLE spec_indexes (
+  folder TEXT NOT NULL,
+  index_file TEXT NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (folder, index_file)
+);
+`,
+  // What a reader was last told, so a change is told once.
+  `
+ALTER TABLE spec_reads ADD COLUMN told TEXT;
+CREATE TABLE spec_given (
+  session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  folders TEXT NOT NULL
+);
+`,
+  changeTriggers(V68_CHANGE_SOURCES),
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

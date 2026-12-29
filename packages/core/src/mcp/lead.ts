@@ -170,6 +170,10 @@ export const LEAD_RULES: Record<string, ToolRules> = {
       fork: free,
       isolated: noPath,
       sandbox: noPath,
+      // It names a folder outside the job, and where to attach it.
+      spec: (value, bound) => {
+        if (value !== undefined) bound.outside('a spec folder');
+      },
     },
     call: inJob,
   },
@@ -230,7 +234,14 @@ export const LEAD_RULES: Record<string, ToolRules> = {
   agent_drop: onAgent({ reason: free }),
   agent_compact: onAgent({ focus: free }),
   plan_save: onAgent({ content: free, base: free }),
-  agent_apply: { params: { agents, words: free } },
+  agent_apply: { params: { agents, unapply: free, words: free } },
+  unblock: {
+    params: { name: agent, job, step: free, choice: free, feedback: free, words: free },
+    call: (args, bound) => {
+      if (args.name === undefined) inJob(args, bound);
+    },
+  },
+  agent_commit: onAgent({ words: free }),
   agent_interrupt: {
     params: { name: agent, job },
     call: (args, bound) => {
@@ -277,7 +288,7 @@ export const LEAD_RULES: Record<string, ToolRules> = {
     },
   },
   spec_read: {
-    params: { ref: free, agent: selfOrAgent, folder: free, index: free },
+    params: { ref: free, agent: selfOrAgent, folder: free, index: free, part: free },
     // What it reads is noted as its own.
     call: (args, { lead }) => {
       args.agent ??= lead.name;

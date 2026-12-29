@@ -12,6 +12,7 @@ import {
   type PresetSnapshot,
   type RunSources,
   RucherError,
+  type SpecLaunch,
   type MethodParams,
 } from '@rucher/protocol';
 import type { KindDefinition } from '@rucher/protocol';
@@ -77,6 +78,15 @@ import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
 import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
 import { refuseWithoutRepo } from '../no-repo.ts';
+import {
+  keepSpecJob,
+  SPEC_KIND,
+  specJob,
+  type SpecJob,
+  specMission,
+  specName,
+  refuseSecondSpecAgent,
+} from '../spec-job.ts';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -123,6 +133,8 @@ export interface CreateAgentInput {
   proposalVersion?: string | undefined;
   // Not taken from the proposal.
   cleared?: MethodParams<'agent.create'>['cleared'];
+  // The spec folder a spec-index agent writes the index of.
+  spec?: SpecLaunch | undefined;
 }
 
 export interface CreateResult {
@@ -277,6 +289,14 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   input = fromProposal(carnet, session, input);
   const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
   if (preset) input = withPreset(carnet, session, input, preset);
+  if (input.spec) {
+    const { folder } = input.spec;
+    input = {
+      ...input,
+      name: input.name || specName(carnet, session, folder),
+      task: input.task || `Index ${folder}`,
+    };
+  }
   const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
   if (!input.name || !task) {
     throw new RucherError('INVALID_INPUT', 'name and a task or a mission are required');
@@ -285,7 +305,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   const named = input as CreateAgentInput & { name: string; task: string };
   const chainStart = planChainStart(carnet, session, named);
   const step = chainStart?.links[chainStart.index];
-  const kind = step?.kind ?? named.kind;
+  const kind = step?.kind ?? named.kind ?? (named.spec ? SPEC_KIND : undefined);
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
@@ -326,6 +346,31 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   });
 }
 
+// The server writes the brief from the folder as it is, ahead of anything the launch adds.
+function specLaunch(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  definition: KindDefinition,
+): { job: SpecJob; mission: string } | undefined {
+  if (definition.root !== SPEC_KIND) {
+    if (input.spec) {
+      throw new RucherError('INVALID_INPUT', `spec only goes with the kind ${SPEC_KIND}`);
+    }
+    return undefined;
+  }
+  if (!input.spec) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      `${SPEC_KIND} needs spec: { folder }, the folder to index`,
+    );
+  }
+  if (input.fork) throw new RucherError('INVALID_INPUT', `${SPEC_KIND} runs cold`);
+  const job = specJob(carnet, input.spec);
+  refuseSecondSpecAgent(carnet, job);
+  return { job, mission: [specMission(job), input.mission?.trim()].filter(Boolean).join('\n\n') };
+}
+
 function createAgent(
   carnet: Carnet,
   session: string,
@@ -345,6 +390,8 @@ function createAgent(
 ): CreateResult {
   const workspace = carnet.workspace;
   const { kind, definition, chainStart, preset } = resolved;
+  const spec = specLaunch(carnet, session, input, definition);
+  if (spec) input = { ...input, mission: spec.mission };
   const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
   const refs = [...(resolved.refs ?? []), ...specRefs];
   refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
@@ -466,6 +513,7 @@ function createAgent(
     attachments,
     chainStart,
   );
+  if (spec) keepSpecJob(carnet, agent, spec.job);
   approveSources(carnet, session, agent, stepHost(input));
   if (workspace) {
     for (const folder of [reportsDirectory(workspace), notesDirectory(workspace)]) {
@@ -620,6 +668,12 @@ export function promote(
   const current = requireOpenAgent(carnet, session, name);
   requireNotHeld(carnet, session, name, 'its promotion');
   const definition = given.frozen ?? (given.kind ? carnet.kindDefinition(given.kind) : undefined);
+  if (definition?.root === SPEC_KIND) {
+    throw new RucherError(
+      'INVALID_KIND',
+      `${SPEC_KIND} is launched with its folder, not promoted to`,
+    );
+  }
   const server = runsAgents(carnet, session);
   if (server && definition && !given.isolated && !current.isolatedSpace) {
     refuseWithoutRepo(carnet, definition);

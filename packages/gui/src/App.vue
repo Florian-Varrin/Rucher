@@ -89,6 +89,7 @@ provide(
     paletteOpen,
     launcher,
     () => chatView.value?.referencesOpen === true || specsView.value?.shown === true,
+    () => specsView.value?.shown === true,
   ),
 );
 provide(OPEN_AGENT, openAgent);
@@ -221,8 +222,8 @@ const registry = {
       return offeredPresets.value;
     },
     ready: () => presets.ready(),
-    launch: (name: string, mission: string) =>
-      launchPreset(desk, notice, served.value!.session, name, mission),
+    launch: (name: string, mission: string, message?: string) =>
+      launchPreset(desk, notice, served.value!.session, name, mission, message),
   },
 };
 
@@ -294,13 +295,6 @@ watch(
     }
   },
 );
-
-// The request comes worded: it goes to the session's main.
-function askSession(text: string): void {
-  const session = selectedSession.value?.id;
-  if (!session) return;
-  void chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-}
 
 function openAgent(name: string): void {
   const session = state.selected?.session;
@@ -540,8 +534,9 @@ onUnmounted(() => {
       ref="specsView"
       :specs="specs"
       :workspace="workspace"
-      :can-ask="selectedSession?.can.message === true"
-      @ask="askSession"
+      :can-launch="selectedSession?.can.message === true"
+      :session="selectedSession?.id ?? null"
+      :platform="desk.platform"
     />
     <ContextMenu :platform="desk.platform" @error="fail" />
     <Modal

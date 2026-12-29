@@ -180,6 +180,23 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
   expect(existsSync(join(result.backup, 'definition', 'workspace.json'))).toBe(true);
 });
 
+test('a merge of two workspaces with a spec at the same place keeps one index', () => {
+  const { env } = homes();
+  const shop = populate(env, 'shop', FROM_SESSION, []);
+  const store = populate(env, 'store', INTO_SESSION, []);
+  const carnet = openWorkspaceCarnet(shop, { env });
+  const insert = carnet.db.prepare("INSERT INTO spec_indexes VALUES (?, 'i.yaml', ?)");
+  insert.run(join(shop.runDirectory, 'specs'), 'shop');
+  insert.run(join(store.runDirectory, 'specs'), 'store');
+
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+
+  const rows = openWorkspaceCarnet(loadWorkspace('store', env), { env })
+    .db.prepare('SELECT folder FROM spec_indexes')
+    .all();
+  expect(rows).toEqual([{ folder: join(store.runDirectory, 'specs') }]);
+});
+
 test('a merge follows a renamed report stored under its real path when the data directory is a symlink', () => {
   const { env, carnet, shop, store } = setup(true);
   const report = join(shop.runDirectory, 'reports', 'cache.md');

@@ -10,7 +10,7 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { applyFiles, gestureKey, hasApplies, repoName } from './applies.ts';
+import { type ApplyRow, gestureKey, hasApplies, repoName, stackRows } from './applies.ts';
 import type { Hold } from './hold.ts';
 import type { Desk } from './store.ts';
 
@@ -63,6 +63,36 @@ function running(key: string): boolean {
   return props.desk.state.applies.running.includes(`${props.session}/${key}`);
 }
 
+// Not once the block it answers has given way to another.
+function offered({ id, blocked }: ApplyEntry, choice: ApplyChoice): boolean {
+  const shown = JSON.stringify(blocked);
+  return live.value.some(({ queue }) =>
+    queue.some(
+      (entry) =>
+        entry.id === id &&
+        entry.choices?.includes(choice) &&
+        JSON.stringify(entry.blocked) === shown,
+    ),
+  );
+}
+
+// Who has a blocked or sent back apply, when no choice is offered or they are not going on.
+function onIt({ session, agent, state, choices }: ApplyEntry): string | null {
+  if (state !== 'blocked' && state !== 'sent-back') return null;
+  const open = props.desk.state.snapshot?.workspaces
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session)
+    ?.agents.filter((item) => item.status !== 'closed');
+  // Another may resolve it in its place.
+  const resolver = open?.find((item) => item.name === `apply-${agent}`);
+  const found = resolver ?? open?.find((item) => item.name === agent);
+  const name = resolver?.name ?? agent;
+  if (found?.status === 'answer') return `${name} waits for an answer`;
+  if (found?.status === 'blocked') return `${name} is blocked`;
+  if (found?.stopped) return `${name} is ${found.state}`;
+  return choices ? null : `${name} works on it`;
+}
+
 function accept(event: MouseEvent): boolean {
   const shown = repos.value;
   if (!props.hold.accept(event)) return false;
@@ -75,15 +105,26 @@ function commit(event: MouseEvent, entry?: ApplyEntry): void {
   void props.desk.applies.commit(props.session, entry, entry?.byHand);
 }
 
-function unapply(event: MouseEvent, entry: ApplyEntry): void {
+function unapply(event: MouseEvent, { entry, entries }: ApplyRow): void {
   if (!accept(event) || !has('stack', entry.id)) return;
   // The pointer keeps the question in place until it moves.
   if (!props.hold.held.value) asking.value = null;
-  void props.desk.applies.unapply(props.session, entry);
+  const namesake = live.value.some(({ stack }) =>
+    stack.some(
+      (other) =>
+        other.session === entry.session &&
+        other.agent === entry.agent &&
+        other.owner !== entry.owner,
+    ),
+  );
+  // By id, one that a later apply passed meanwhile is refused rather than widened.
+  const byId = namesake || entries.length === 1;
+  const ids = byId ? entries.map((one) => one.id).toReversed() : undefined;
+  void props.desk.applies.unapply(props.session, entry, ids);
 }
 
 function resolve(event: MouseEvent, entry: ApplyEntry, choice: ApplyChoice): void {
-  if (!accept(event) || !has('queue', entry.id)) return;
+  if (!accept(event) || !offered(entry, choice)) return;
   void props.desk.applies.resolve(props.session, entry, choice);
 }
 
@@ -112,8 +153,6 @@ function who(entry: ApplyEntry): string {
   const session = props.desk.state.sessions.find((item) => item.id === entry.session);
   return `${entry.agent} (${session?.name ?? entry.session})`;
 }
-
-const unwritten = (entry: ApplyEntry) => entry.repos.flatMap((repo) => repo.unwritten ?? []);
 
 // Never on another button: a second Enter would act on something else.
 let held: string | null = null;
@@ -200,6 +239,9 @@ onUpdated(() => {
                   @keydown.stop
                   >{{ block.lines.join('\n') }}</pre>
               </template>
+              <p v-if="offersIn(entry, repo) && onIt(entry)" class="state" role="status">
+                {{ onIt(entry) }}
+              </p>
               <p v-if="entry.choices && offersIn(entry, repo)" class="actions">
                 <button
                   v-for="choice in entry.choices"
@@ -207,7 +249,7 @@ onUpdated(() => {
                   type="button"
                   :data-testid="`${choice}-${entry.id}`"
                   :aria-label="`${CHOICES[choice]}: ${entry.agent}`"
-                  :aria-disabled="!has('queue', entry.id) || running(gestureKey('resolve', entry))"
+                  :aria-disabled="!offered(entry, choice) || running(gestureKey('resolve', entry))"
                   @click="resolve($event, entry, choice)"
                 >
                   {{ CHOICES[choice] }}
@@ -220,22 +262,25 @@ onUpdated(() => {
           <h4>Applied, not committed</h4>
           <ol>
             <li
-              v-for="entry in repo.stack"
+              v-for="{ entry, entries, files, unwritten } in stackRows(repo.stack)"
               :key="entry.id"
               :class="{ gone: !has('stack', entry.id) }"
               :data-testid="`stacked-${entry.id}`"
               :data-entry="entry.id"
               tabindex="-1"
             >
-              <p :title="applyFiles(entry).join('\n')">
+              <p :title="files.join('\n')">
                 <span class="name">{{ who(entry) }}</span>
                 <span v-for="flag in entry.flags" :key="flag" class="flag">{{ FLAGS[flag] }}</span>
                 <span v-if="entry.session === session && entry.commitsAll === false" class="state"
                   >not in Commit all</span
                 >
               </p>
-              <p v-if="unwritten(entry).length > 0" class="blocked">
-                Left out: {{ unwritten(entry).join(', ') }}
+              <p v-if="unwritten.length > 0" class="blocked">
+                Left out: {{ unwritten.join(', ') }}
+              </p>
+              <p v-if="entry.onItsOwn" class="state" data-testid="on-its-own">
+                Commits by itself {{ entry.onItsOwn }}
               </p>
               <p v-if="entry.note" class="state" role="status">{{ entry.note }}</p>
               <template v-if="asking === `${repo.repo} ${entry.id}`">
@@ -243,17 +288,17 @@ onUpdated(() => {
                   Take back what {{ entry.agent }} changed in these files?
                 </p>
                 <ul class="files" aria-label="Files">
-                  <li v-for="file in applyFiles(entry)" :key="file">{{ file }}</li>
+                  <li v-for="file in files" :key="file">{{ file }}</li>
                 </ul>
                 <p class="actions">
                   <button
                     type="button"
                     :data-testid="`unapply-confirm-${entry.id}`"
-                    :aria-label="`Unapply ${entry.agent}: ${applyFiles(entry).join(', ')}`"
+                    :aria-label="`Unapply ${entry.agent}: ${files.join(', ')}`"
                     :aria-disabled="
                       !has('stack', entry.id) || running(gestureKey('unapply', entry))
                     "
-                    @click="unapply($event, entry)"
+                    @click="unapply($event, { entry, entries, files, unwritten })"
                   >
                     Unapply
                   </button>
@@ -353,6 +398,9 @@ li {
 .blocked,
 .flag {
   color: var(--warning);
+}
+p.state {
+  margin-left: 0;
 }
 .muted {
   color: var(--muted);

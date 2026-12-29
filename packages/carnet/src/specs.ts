@@ -40,7 +40,12 @@ export interface SpecReadRow {
   revision: string | null;
   hash: string;
   readAt: string;
+  /** The hash its reader was last told the piece has, empty once told it is gone. */
+  told?: string | undefined;
 }
+
+/** Per folder, a hash of each entry of the index its session was last given. */
+export type SpecGiven = Record<string, Record<string, string>>;
 
 interface FolderRow {
   id: number;
@@ -64,6 +69,7 @@ interface ReadRow {
   revision: string | null;
   hash: string;
   read_at: string;
+  told: string | null;
 }
 
 function toFolder(row: FolderRow): SpecFolderRow {
@@ -93,6 +99,7 @@ function toRead(row: ReadRow): SpecReadRow {
     revision: row.revision,
     hash: row.hash,
     readAt: row.read_at,
+    ...(row.told !== null && { told: row.told }),
   };
 }
 
@@ -124,9 +131,9 @@ export function addSpecFolder(
   ctx: Ctx,
   session: string,
   folder: { path: string; indexFile: string; agentId: number | null },
-): SpecFolderRow {
+): SpecFolderRow & { added: boolean } {
   const { path, indexFile, agentId } = folder;
-  ctx.db
+  const { changes } = ctx.db
     .prepare(
       `INSERT OR IGNORE INTO spec_folders (session, agent_id, path, index_file, added_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -138,11 +145,38 @@ export function addSpecFolder(
        WHERE session = ? AND agent_id IS ? AND path = ? AND index_file = ?`,
     )
     .get(session, agentId, path, indexFile) as unknown as FolderRow;
-  return toFolder(row);
+  return { ...toFolder(row), added: Number(changes) > 0 };
 }
 
 export function removeSpecFolder(ctx: Ctx, id: number): void {
   ctx.db.prepare('DELETE FROM spec_folders WHERE id = ?').run(id);
+}
+
+// A workspace's folders are kept in its definition file, which no trigger sees.
+export function noteWorkspaceSpecs(ctx: Ctx, workspace: string): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO changes (at, workspace, entity, id, op) VALUES (?, ?, 'spec_folder', ?, 'update')`,
+    )
+    .run(nowIso(ctx), workspace, workspace);
+}
+
+/** Keeps the text of the last index of a folder that read as valid. */
+export function recordSpecIndex(ctx: Ctx, folder: string, indexFile: string, text: string): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO spec_indexes (folder, index_file, content) VALUES (?, ?, ?)
+       ON CONFLICT (folder, index_file) DO UPDATE SET content = excluded.content
+         WHERE content IS NOT excluded.content`,
+    )
+    .run(folder, indexFile, text);
+}
+
+export function findSpecIndex(ctx: Ctx, folder: string, indexFile: string): string | undefined {
+  const row = ctx.db
+    .prepare('SELECT content FROM spec_indexes WHERE folder = ? AND index_file = ?')
+    .get(folder, indexFile) as { content: string } | undefined;
+  return row?.content;
 }
 
 /** Keeps a new state of a folder only when it differs from the last one kept. */
@@ -217,7 +251,7 @@ export function recordSpecRead(
   ctx: Ctx,
   session: string,
   agentId: number | null,
-  read: Omit<SpecReadRow, 'readAt'>,
+  read: Omit<SpecReadRow, 'readAt' | 'told'>,
 ): void {
   const { folder, indexFile, entry, section, revision, hash } = read;
   ctx.db
@@ -240,6 +274,42 @@ export function listSpecReads(ctx: Ctx, session: string, agentId: number | null)
     .prepare('SELECT * FROM spec_reads WHERE session = ? AND agent_id IS ? ORDER BY id')
     .all(session, agentId) as unknown as ReadRow[];
   return rows.map(toRead);
+}
+
+export function setSpecReadTold(
+  ctx: Ctx,
+  session: string,
+  agentId: number | null,
+  read: SpecReadRow,
+  told: string | null,
+  was: string | null,
+): void {
+  ctx.db
+    .prepare(
+      `UPDATE spec_reads SET told = ? WHERE session = ? AND agent_id IS ?
+         AND folder = ? AND index_file = ? AND entry = ? AND section IS ? AND told IS ?`,
+    )
+    .run(told, session, agentId, read.folder, read.indexFile, read.entry, read.section, was);
+}
+
+export function findSpecGiven(ctx: Ctx, session: string): SpecGiven | undefined {
+  const row = ctx.db.prepare('SELECT folders FROM spec_given WHERE session = ?').get(session) as
+    | { folders: string }
+    | undefined;
+  return row && (JSON.parse(row.folders) as SpecGiven);
+}
+
+export function putSpecGiven(ctx: Ctx, session: string, given: SpecGiven): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO spec_given (session, folders) VALUES (?, ?)
+       ON CONFLICT (session) DO UPDATE SET folders = excluded.folders`,
+    )
+    .run(session, JSON.stringify(given));
+}
+
+export function removeSpecGiven(ctx: Ctx, session: string): void {
+  ctx.db.prepare('DELETE FROM spec_given WHERE session = ?').run(session);
 }
 
 export interface FolderSpecReadRow extends SpecReadRow {

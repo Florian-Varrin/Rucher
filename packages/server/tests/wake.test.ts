@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace, endsWakeText } from '@rucher/core';
+import { createWorkspace, endsWakeText, openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { createMachineMonitor } from '@rucher/system';
+import { createMachineMonitor, databasePath } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -249,8 +250,8 @@ test('a stopped session waits for the user', async () => {
   expect(wakes()).toEqual([]);
 });
 
-test('a closed session is not started, and an open one again is not woken', async () => {
-  const { agent, handIn, wakes, client, session, harness } = await boot();
+test('a closed session is not started, and is woken once it is open again', async () => {
+  const { agent, handIn, client, session, harness } = await boot();
   await agent('look');
   const done = vi.fn();
   client.on('agent.done', done);
@@ -261,13 +262,18 @@ test('a closed session is not started, and an open one again is not woken', asyn
   await settle();
   expect(harness.runners).toHaveLength(started);
   await client.request('session.resume', { session: session.id });
-  await settle();
-  expect(wakes()).toEqual([]);
-  expect(harness.runners.at(-1)!.sent).toEqual([]);
+  await vi.waitFor(() => expect(harness.runners.at(-1)!.sent).toHaveLength(1));
+  expect(harness.runners.at(-1)!.sent[0]!.text).toContain('look ended');
 });
 
-test('a restarted server wakes nobody for an old end', async () => {
-  const booted = await boot();
+const woken = (served: Awaited<ReturnType<typeof serve>>) =>
+  served.harness.runners
+    .flatMap((runner) => runner.sent)
+    .map((input) => input.text)
+    .filter((text) => text.includes('<rucher-wake ends='));
+
+test('a restart between an end and its wake loses nothing, and tells it once', async () => {
+  const booted = await boot(60_000);
   const { agent, handIn, client, session, where } = booted;
   await agent('look');
   const done = vi.fn();
@@ -278,9 +284,166 @@ test('a restarted server wakes nobody for an old end', async () => {
   await booted.stop();
   const again = await serve(where);
   await again.client.request('session.resume', { session: session.id });
+  await vi.waitFor(() => expect(woken(again)).toHaveLength(1), LONG);
+  expect(woken(again)[0]).toContain('look ended');
+  again.client.close();
+  await again.stop();
+  const third = await serve(where);
+  await third.client.request('session.resume', { session: session.id });
   await settle();
-  expect(again.harness.runners.flatMap((runner) => runner.sent)).toEqual([]);
-});
+  expect(woken(third)).toEqual([]);
+}, 30_000);
+
+test.each([
+  [
+    'a blocked step',
+    { kind: 'step.blocked', data: { job: 1, step: 's1', reason: 'no', holds: [] } },
+    'job 1 stuck',
+  ],
+  [
+    'a finished job',
+    { kind: 'job.ready', data: { job: 1, key: 'k', missing: [] } },
+    'job 1 finished',
+  ],
+  ['an answer of the user', { kind: 'gesture.answered', data: { text: 'done' } }, undefined],
+  [
+    'a gesture of the user',
+    { kind: 'agent.unresumed', actor: 'gui', data: { name: 'x', reason: 'no' } },
+    undefined,
+  ],
+])(
+  '%s in Carnet: what the session is woken for',
+  async (_, line, told) => {
+    const booted = await boot();
+    const { client, session, where } = booted;
+    client.close();
+    await booted.stop();
+    const store = openCarnetStore({ env: where.env });
+    const carnet = store.forSession(session.id);
+    carnet.jobs.start(session.id, {
+      title: 'Export',
+      steps: [
+        { id: 's1', title: 'look', kind: 'research', brief: { goal: 'g', why: 'w', done: 'd' } },
+      ],
+      handover: { words: 'do it', source: 'message' },
+    });
+    carnet.mainContext.enqueue(session.id, line);
+    store.close();
+    const again = await serve(where);
+    await again.client.request('session.resume', { session: session.id });
+    if (told) await vi.waitFor(() => expect(woken(again)[0]).toContain(told), LONG);
+    else {
+      await settle();
+      expect(woken(again)).toEqual([]);
+    }
+  },
+  20_000,
+);
+
+// The agent has handed in and the server stopped before its wake; `write` changes Carnet meanwhile.
+async function endUnread(
+  write?: (
+    carnet: ReturnType<ReturnType<typeof openCarnetStore>['forSession']>,
+    id: string,
+  ) => void,
+) {
+  const booted = await boot(60_000);
+  const { agent, handIn, client, session, where } = booted;
+  await agent('look');
+  const done = vi.fn();
+  client.on('agent.done', done);
+  await handIn('look');
+  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  client.close();
+  await booted.stop();
+  const store = openCarnetStore({ env: where.env });
+  write?.(store.forSession(session.id), session.id);
+  store.close();
+  const again = await serve(where);
+  await again.client.request('session.resume', { session: session.id });
+  return { again, session };
+}
+
+const WAKE_ROW = endsWakeText([{ name: 'look', how: 'ended' }]);
+
+test('a wake handed out and not read before a restart is sent afresh', async () => {
+  const { again } = await endUnread((carnet, id) => {
+    carnet.queue.enqueue(id, { id: 'lost', kind: 'wake', text: WAKE_ROW });
+    carnet.queue.move('lost', 'forced');
+    const lines = carnet.mainContext.pending(id).map((line) => line.id);
+    carnet.mainContext.deliver(id, 'message', lines);
+  });
+  await vi.waitFor(() => expect(woken(again)).toHaveLength(1), LONG);
+  expect(woken(again)[0]).toContain('agent look ');
+  await settle();
+  expect(woken(again)).toHaveLength(1);
+}, 20_000);
+
+test('a wake held back by a queued message goes out once it is withdrawn', async () => {
+  const { again, session } = await endUnread((carnet, id) => {
+    carnet.queue.enqueue(id, { id: 'left', kind: 'message', text: 'left over' });
+  });
+  await settle();
+  expect(woken(again)).toEqual([]);
+  await again.client.request('chat.withdraw', { session: session.id, messageId: 'left' });
+  await vi.waitFor(() => expect(woken(again)).toHaveLength(1), LONG);
+}, 20_000);
+
+test('lines that cannot be taken are woken for once', async () => {
+  const { agent, handIn, wakes, where } = await boot();
+  await agent('look');
+  const db = new DatabaseSync(databasePath(where.env), { timeout: 5_000 });
+  db.exec(
+    "CREATE TRIGGER untaken BEFORE UPDATE OF delivered_at ON main_context BEGIN SELECT RAISE(ABORT, 'no'); END",
+  );
+  db.close();
+  await handIn('look');
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
+  await settle(DELAY * 10);
+  expect(wakes()).toHaveLength(1);
+}, 20_000);
+
+test('a Stop holds after a restart, until the next message', async () => {
+  const booted = await boot();
+  const { agent, handIn, say, client, session, where } = booted;
+  await agent('look');
+  await say('ask go');
+  await client.request('chat.interrupt', { session: session.id, target: { to: 'main' } });
+  await handIn('look');
+  await settle();
+  client.close();
+  await booted.stop();
+  const again = await serve(where);
+  await again.client.request('session.resume', { session: session.id });
+  await settle();
+  expect(woken(again)).toEqual([]);
+  await again.client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'go on',
+  });
+  await vi.waitFor(() =>
+    expect(again.harness.runners.at(-1)!.sent.at(-1)!.text).toContain('agent look '),
+  );
+}, 20_000);
+
+test('a Stop is over once the session comes back from a terminal', async () => {
+  const booted = await boot();
+  const { agent, handIn, say, client, session, where } = booted;
+  await agent('look');
+  await say('ask go');
+  await client.request('chat.interrupt', { session: session.id, target: { to: 'main' } });
+  await handIn('look');
+  await settle();
+  client.close();
+  await booted.stop();
+  const store = openCarnetStore({ env: where.env });
+  store.forSession(session.id).sessions.setInterface(session.id, 'claude-code', 'claude-code');
+  store.close();
+  const again = await serve(where);
+  await again.client.request('session.resume', { session: session.id, takeOver: true });
+  await vi.waitFor(() => expect(woken(again)).toHaveLength(1), LONG);
+}, 20_000);
 
 test('an agent that does not start wakes the session', async () => {
   const { wakes, client, session, harness } = await boot();
@@ -298,7 +461,7 @@ test('an agent that does not start wakes the session', async () => {
 });
 
 test('an agent that sets itself blocked wakes the session once a turn, with its reason', async () => {
-  const { agent, wakes, shown, client, session, where } = await boot();
+  const { agent, wakes, shown, client, session, where } = await boot(TOGETHER);
   await agent('look');
   const tell = (...calls: string[]) =>
     client.request('chat.send', {
@@ -318,13 +481,13 @@ test('an agent that sets itself blocked wakes the session once a turn, with its 
       blocked: { on: 'environment', cause, tried: 'twice' },
     });
   await tell(block, block, handIn('no network'));
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('blocked: no network');
   await vi.waitFor(() => expect(shown).toContain('Session woken up · look blocked'));
-  await settle();
+  await settle(TOGETHER * 2);
   expect(wakes()).toHaveLength(1);
   await tell(handIn('no key'));
-  await vi.waitFor(() => expect(wakes()).toHaveLength(2));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
   expect(wakes()[1]).toContain('no key');
 });
 

@@ -18,6 +18,7 @@ export const EVENT_TYPES = [
   'briefed',
   'plan_sent',
   'plan_refused',
+  'spec_requested',
   'told',
   'round_sent',
   'spawn_held',
@@ -47,6 +48,7 @@ export const EVENT_TYPES = [
 const SERVER_EVENT_TYPES = [
   'plan_sent',
   'plan_refused',
+  'spec_requested',
   'told',
   'round_sent',
   'spawn_held',
@@ -406,6 +408,16 @@ export function refusedPlan(
     )
     .get(agentId) as { payload: string } | undefined;
   return row ? (JSON.parse(row.payload) as { version: number; content: string }) : undefined;
+}
+
+/** What an agent was last asked to index, with the index as it was then. */
+export function requestedSpecIndex(ctx: Ctx, agentId: number): unknown {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'spec_requested' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row && JSON.parse(row.payload);
 }
 
 export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {

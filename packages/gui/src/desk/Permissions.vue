@@ -28,7 +28,7 @@ async function cancel(id: number): Promise<void> {
 </script>
 
 <template>
-  <ul class="permissions">
+  <ul class="permissions" :class="{ waiting }">
     <li v-for="one in permissions" :key="one.id" :data-testid="`permission-${one.id}`">
       <p>
         May {{ one.acts.join(' and ') }} without asking,
@@ -49,8 +49,9 @@ async function cancel(id: number): Promise<void> {
 <style scoped>
 ul {
   list-style: none;
-  margin: 4px 0;
-  padding: 0 8px;
+}
+.permissions.waiting {
+  padding: 0 10px;
 }
 li {
   display: flex;

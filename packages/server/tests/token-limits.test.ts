@@ -127,7 +127,7 @@ async function serve(
   });
   cleanups.unshift(() => client.close());
   const told: string[] = [];
-  client.on('attention', ({ title }) => told.push(title));
+  client.on('attention', ({ body }) => told.push(body));
   await client.request('state.subscribe', {});
   const ids = inCarnet(env, (carnet) =>
     sessions.map(
@@ -1615,3 +1615,34 @@ test.each(['limit:wait', 'limit:nothing'])(
   },
   20_000,
 );
+
+// Its turn was over: what refused it is the turn its background command opened.
+test('one refused while it waited for its own command is held, not left', async () => {
+  const s = await serve();
+  const [cart] = s.ids as [string];
+  await s.create('cache');
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await settle();
+  s.runners('cache')[0]!.outOfTokens();
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await s.client.request('agent.resume', { session: cart, agents: ['cache'] });
+  await until(() => (s.runners('cache')[1]?.sent.length ?? 0) > 0, 'cache resumed');
+  expect(s.runners('cache')[1]!.sent[0]!.text).toContain('the account was out of tokens');
+});
+
+test('a resume that fails once its limit lifts is told', async () => {
+  const s = await serve();
+  const cache = await s.launch('cache');
+  cache.outOfTokens({ until: s.time.in(2) });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await wait(s);
+  s.harness.startError = new Error('no harness today');
+  s.time.later(3 * HOUR);
+  await until(
+    () =>
+      inCarnet(s.env, (carnet) => carnet.mainContext.list(s.ids[0]!)).some(
+        (line) => line.kind === 'agent.failed',
+      ),
+    'the failure told',
+  );
+});

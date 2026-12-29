@@ -110,7 +110,7 @@ export function chainLeavesLine(kinds: readonly string[]): string {
 
 export function leftLockText(repo: string, operation: 'apply' | 'unapply' | 'commit'): string {
   const what = operation === 'unapply' ? 'revert' : operation;
-  return `${repo} was left locked by a ${what} that did not end: restart the server to recover it.`;
+  return `${repo} was left locked by a ${what} that did not end: the server keeps trying to recover it.`;
 }
 
 export function recheckMessage(target: string): string {

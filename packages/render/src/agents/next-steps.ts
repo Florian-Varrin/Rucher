@@ -257,6 +257,8 @@ function optionPages(
 /** What the next steps of a waiting agent depend on, gathered from Carnet. */
 export interface NextStepsInput {
   agent: Agent;
+  // It hands in a spec index, which is accepted rather than followed up.
+  spec?: { notes: readonly string[] } | undefined;
   // Its plan has several steps.
   wholePlan?: boolean | undefined;
   // The number of steps of its plan's block.
@@ -385,6 +387,14 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
       ? `its ${input.awaitingKind} ${input.awaitingReview}: handle that first`
       : `its review ${input.awaitingReview}: triage that first`;
     return `Waiting on ${first}, then this agent comes back with its own next steps. Nothing to do here until then.`;
+  }
+  if (input.spec) {
+    const { notes } = input.spec;
+    const loses = notes.length
+      ? part('spec', 'loses', server)?.replaceAll('{{items}}', () => notes.join('\n'))
+      : undefined;
+    const ask = fill(part('spec', 'ask', server) ?? '', { agent: agent.name });
+    return [loses, ask].filter(Boolean).join('\n\n');
   }
   const parts: string[] = [];
   const discussed = input.discussions.map(discussionLabel);

@@ -9,7 +9,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
-import { roomy } from './roomy.ts';
+import { roomy, toggled } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -23,7 +23,7 @@ const MODELS = [
   { id: 'haiku', resolved: 'claude-haiku-5-5' },
 ];
 
-async function boot({ spoken = true, models = MODELS as ModelInfo[] } = {}) {
+async function boot({ spoken = true, models = MODELS as ModelInfo[], decider = roomy } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-presets-'));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
@@ -53,7 +53,7 @@ async function boot({ spoken = true, models = MODELS as ModelInfo[] } = {}) {
       pollMs: 20,
       presetPollMs: 20,
       idleMinutes: 0,
-      decider: roomy,
+      decider,
       closeTimeoutMs: 1_000,
       log: { path: join(root, 'server.log'), write: () => undefined },
     });
@@ -406,4 +406,53 @@ test('a preset proposal edited in the launch window launches with its preset', a
   });
   expect(created).toMatchObject({ mode: 'cold', model: 'opus', preset: { name: 'study' } });
   expect(created.preset?.sources).toMatchObject({ mode: 'preset study (user)', model: 'launch' });
+});
+
+test('a typed launch is kept whole as the human’s message, before what it started', async () => {
+  const room = toggled();
+  const { client, session, stop, serve } = await boot({ decider: room.decider });
+  room.full = true;
+  const mission = [MISSION, '', '  - one column per field', 'x'.repeat(5_000)].join('\n');
+  const message = `/feature ${mission}`;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    preset: 'feature',
+    mission,
+    typed: mission,
+    message,
+  });
+  const read = async (from: typeof client) => {
+    const page = await from.request('chat.history', { session: session.id });
+    const line = page.actions!.at(-1)!;
+    const ids = page.messages.map((entry) => entry.id);
+    return { line, job: page.jobs![0]!, ids };
+  };
+
+  await until(async () => (await read(client)).job !== undefined);
+  const before = await read(client);
+  expect(before.line).toMatchObject({ text: 'You started', message, by: 'user' });
+  expect(before.line.at <= before.job.at).toBe(true);
+  expect(before.ids.indexOf(before.line.id)).toBeLessThan(before.ids.indexOf(before.job.id));
+  const { agents } = await client.request('agent.list', { session: session.id });
+  expect(agents.find(({ name }) => name === agent.name)!.note).toContain('waiting for room');
+
+  await stop();
+  const again = await serve();
+  expect((await read(again.client)).line).toEqual(before.line);
+});
+
+test('two typed launches keep a message each, and a refused one adds none', async () => {
+  const { client, session } = await boot();
+  const launch = (preset: string, message: string) =>
+    client.request('agent.create', { session: session.id, preset, mission: MISSION, message });
+  await launch('feature', '/feature one');
+  await launch('feature', '/feature two');
+  await expect(launch('nothing', '/nothing three')).rejects.toThrow('nothing');
+
+  const { actions } = await client.request('chat.history', { session: session.id });
+  expect(actions!.map(({ text, message }) => [text, message])).toEqual([
+    ['You started', '/feature one'],
+    ['You started', '/feature two'],
+    ['You could not start', undefined],
+  ]);
 });

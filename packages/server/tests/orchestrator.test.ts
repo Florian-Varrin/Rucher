@@ -5,8 +5,9 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { plainDecider } from '@rucher/core';
+import { openCarnetStore, plainDecider } from '@rucher/core';
 import { databasePath, type MachineMonitor } from '@rucher/system';
+import { Leaders } from '../src/leaders.ts';
 import { bootHost } from './bare-host.ts';
 import type { FakeRunner } from './fake-harness.ts';
 
@@ -21,6 +22,12 @@ const step = (id: string, title: string, more = '') =>
 const plan = (...steps: string[]) =>
   `## Understanding\n\nu\n\n## Plan\n\n\`\`\`yaml\nsteps:\n${steps.join('\n')}\n\`\`\`\n`;
 const TWO = plan(step('s1', 'alpha'), step('s2', 'bravo'));
+// A later step reads both reports, so reading one does not close its agent.
+const KEPT = plan(
+  step('s1', 'alpha'),
+  step('s2', 'bravo'),
+  step('s3', 'carol', ', deps: [s1, s2]'),
+);
 
 const soon = { timeout: 8_000 };
 
@@ -57,6 +64,8 @@ async function boot({
   closeTimeoutMs = 1_000,
   points = 0,
   equivalents = {} as Record<string, string>,
+  // Whether the server resumes by itself what it was running when it stopped.
+  resumeCut = true,
 } = {}) {
   // With points, the plain rule decides who starts, on a quiet made-up computer.
   const host = await bootHost(
@@ -68,6 +77,7 @@ async function boot({
     {
       wakeDelayMs: 250,
       closeTimeoutMs,
+      resumeCut,
       ...(points ? { decider: plainDecider, machine: idleMachine() } : {}),
     },
   );
@@ -256,6 +266,17 @@ test('a plan of one step stays with the session', async () => {
   expect(s.owner()).toBe('session');
 }, 30_000);
 
+test('a session is woken once every step of a job it leads is finished', async () => {
+  const s = await boot();
+  await s.approve(plan(step('s1', 'alpha')));
+  await s.started('alpha');
+  await s.handIn('alpha');
+  const finished = () => s.main().sent.filter((input) => /:finished[",]/.test(input.text));
+  await expect.poll(() => finished().length, soon).toBe(1);
+  await quiet();
+  expect(finished()).toHaveLength(1);
+}, 30_000);
+
 test('a session that leads a plan is woken once for a step it is to judge', async () => {
   const s = await boot();
   await s.approve(plan(step('s1', 'alpha')));
@@ -373,7 +394,7 @@ test('a call outside its job is refused', async () => {
 
 test('what it passes up is marked, and the answer wakes it', async () => {
   const s = await boot();
-  await s.led();
+  await s.led(KEPT);
   await s.handIn('alpha');
   await expect.poll(() => s.wakes().length, soon).toBe(1);
   await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
@@ -388,6 +409,18 @@ test('what it passes up is marked, and the answer wakes it', async () => {
   expect(s.wakes()[1]).toContain('the human answered what was passed up');
 }, 45_000);
 
+test('the session settles what was passed up with its own tools, and it is woken', async () => {
+  const s = await boot();
+  await s.led(KEPT);
+  await s.handIn('alpha');
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  await s.call('agent_update', { name: 'alpha', pass_up: 'your call' });
+  await s.say('call agent_drop {"name":"alpha"}');
+  await expect.poll(() => s.wakes().length, soon).toBe(2);
+  expect(s.wakes()[1]).toContain('was passed up');
+}, 45_000);
+
 test('a restart of the server starts it again with what it missed, once', async () => {
   const s = await boot();
   await s.led();
@@ -396,6 +429,7 @@ test('a restart of the server starts it again with what it missed, once', async 
   await s.restart();
   await expect.poll(() => s.wakes().length, soon).toBe(1);
   expect(s.wakes()[0]).toContain('agent alpha');
+  expect(s.wakes()[0]).not.toContain('failed');
   await quiet();
   await s.restart();
   await quiet();
@@ -634,7 +668,7 @@ test('a wake waiting for its process to close does not lift a stop', async () =>
 
 for (const way of ['resume', 'job.resume', 'lead:new'] as const) {
   test(`brought back by ${way} after a restart, it is told which agents are down`, async () => {
-    const s = await boot();
+    const s = await boot({ resumeCut: false });
     await atWork(s);
     await stopIt(s);
     await s.restart();
@@ -650,6 +684,20 @@ for (const way of ['resume', 'job.resume', 'lead:new'] as const) {
     expect(s.wakes().join('\n')).toContain('agent bravo');
   }, 45_000);
 }
+
+test('agents the server resumes are not told as down, and a stopped orchestrator stays so', async () => {
+  const s = await boot();
+  await atWork(s);
+  await stopIt(s);
+  await s.restart();
+  for (const name of ['alpha', 'bravo']) {
+    await expect.poll(() => s.agent(name).stop_cause, soon).toBeNull();
+  }
+  await stoppedWithoutAWake(s);
+  await resumeIt(s);
+  await quiet();
+  expect(s.wakes().join('\n')).not.toContain('failed');
+}, 45_000);
 
 test('a closed session starts no orchestrator until it is opened', async () => {
   const s = await boot();
@@ -704,7 +752,7 @@ test('no new plan brings an orchestrator back to a job led from the session', as
 }, 45_000);
 
 test('orchestrators start two at a time', async () => {
-  const s = await boot();
+  const s = await boot({ resumeCut: false });
   const names = [
     ['ttl', 'alpha', 'bravo'],
     ['csv', 'charlie', 'delta'],
@@ -877,7 +925,7 @@ test('a question its turn left open becomes the user’s, while the other step g
 
 test('a report its own answer left open is the user’s at the end of the same turn', async () => {
   const s = await boot();
-  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.led(KEPT.replaceAll('kind: research', 'kind: free'));
   await s.started('bravo');
   s.host.harness.holdAgents = true;
   await s.handIn('alpha', { questions: [QUESTION] });
@@ -919,7 +967,7 @@ test('a report its own answer left open is the user’s at the end of the same t
 
 test('a gesture the orchestrator may not make waits, survives a restart and runs on a yes', async () => {
   const s = await boot();
-  await s.led();
+  await s.led(KEPT);
   await s.handIn('alpha');
   const said = await s.call('agent_drop', { name: 'alpha', reason: 'not needed' });
   expect(said).toContain('Waiting on the user, not done: close alpha');
@@ -950,7 +998,7 @@ test('a gesture the orchestrator may not make waits, survives a restart and runs
 
 test('a held gesture whose agent the user closed is withdrawn with a sentence', async () => {
   const s = await boot();
-  await s.led();
+  await s.led(KEPT);
   await s.handIn('alpha');
   await s.call('agent_drop', { name: 'alpha' });
   expect(await held(s)).toBeDefined();
@@ -1257,6 +1305,35 @@ test('room that frees up is the orchestrator’s to give', async () => {
   expect(questions()).toHaveLength(1);
 }, 30_000);
 
+test('it is not asked to choose while cut agents of its session come back', async () => {
+  const s = await boot();
+  await s.led();
+  const store = openCarnetStore({ env: s.host.env });
+  cleanups.unshift(() => store.close());
+  let resuming = true;
+  const sent: string[] = [];
+  const leaders = new Leaders({
+    store,
+    isOpen: () => true,
+    resuming: () => resuming,
+    blocked: () => false,
+    agents: {
+      hasProcess: () => true,
+      comingBack: () => false,
+      send: (_id: number, message: { text: string }) => {
+        sent.push(message.text);
+        return Promise.resolve();
+      },
+    },
+  } as unknown as ConstructorParameters<typeof Leaders>[0]);
+
+  expect(leaders.ask(s.lead().id, 'which first?')).toBe(false);
+  expect(sent).toEqual([]);
+  resuming = false;
+  expect(leaders.ask(s.lead().id, 'which first?')).toBe(true);
+  expect(sent).toEqual(['which first?']);
+}, 30_000);
+
 const listedMoves = async (s: Booted) =>
   (await jobLine(s))?.block!.groups.flatMap((group) => group.lines.map((line) => line.text)) ?? [];
 
@@ -1328,7 +1405,7 @@ test('a wake says of each hand-in who it waits on, and the record keeps the word
   await release(s);
   await expect.poll(() => s.wakes().join('\n'), soon).toContain('agent bravo');
   const wake = s.wakes().join('\n');
-  expect(wake).toMatch(/agent alpha [^\n]*waits on the human$/m);
+  expect(wake).toMatch(/agent alpha [^\n]*waits on the orchestrator$/m);
   expect(wake).toMatch(/agent bravo [^\n]*waits on the orchestrator$/m);
   const kept = () =>
     s.db((open) =>
@@ -1338,7 +1415,7 @@ test('a wake says of each hand-in who it waits on, and the record keeps the word
         .map((row) => (row as { text: string }).text)
         .join('\n'),
     );
-  await expect.poll(kept, soon).toMatch(/agent alpha [^\n]*waits on the human$/m);
+  await expect.poll(kept, soon).toMatch(/agent alpha [^\n]*waits on the orchestrator$/m);
   expect(kept()).toMatch(/agent bravo [^\n]*waits on the orchestrator$/m);
 }, 45_000);
 
@@ -1644,3 +1721,139 @@ test('a server that stops keeps Wait and resume of a cut orchestrator', async ()
   await s.reboot();
   await expect.poll(got, { timeout: 15_000 }).toBe(1);
 }, 45_000);
+
+const applyStates = (s: Booted) =>
+  s.db((open) =>
+    (open.prepare('SELECT state FROM applies ORDER BY id').all() as { state: string }[]).map(
+      (row) => row.state,
+    ),
+  );
+
+// A call of the orchestrator in a turn no message of the user opened or joined.
+async function ownCall(s: Booted, name: string, args: Record<string, unknown>): Promise<string> {
+  const { url, token } = s.runnersOf(s.lead().name).at(-1)!.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const said = await mcp.callTool({ name, arguments: args });
+  await mcp.close();
+  return JSON.stringify(said.content);
+}
+
+const WORDS = 'apply and commit at the end';
+
+async function building1(s: Booted) {
+  const args = {
+    title: 'Export CSV',
+    words: WORDS,
+    steps: [building('s1', 'alpha'), research('s2', 'bravo')],
+  };
+  await s.say(`call job_start ${JSON.stringify(args)}`);
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  await s.started(s.lead().name);
+}
+
+test('the orchestrator sends a conflicted apply back, and it applies after the hand-in', async () => {
+  const s = await boot();
+  await building1(s);
+  await s.started('alpha');
+  const repo = join(s.host.env.RUCHER_HOME!, 'repos', 'shop-api');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      stdio: 'ignore',
+    });
+  writeFileSync(join(repo, 'alpha.txt'), 'mine\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'mine');
+  const space = await handInChange(s, 'alpha');
+  await s.call('agent_apply', { agents: ['alpha'], words: WORDS });
+  // The server sends it back twice by itself.
+  for (let round = 0; round < 2; round++) {
+    await expect.poll(() => s.agent('alpha').status, soon).toBe('running');
+    await s.handIn('alpha');
+  }
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toMatchObject({ who: expect.stringMatching(/owner|human/) });
+  await expect.poll(() => applyStates(s), soon).toEqual(['blocked']);
+
+  expect(await s.call('unblock', { name: 'alpha', choice: 'send-back' })).toContain('sent-back');
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('running');
+  writeFileSync(join(space, 'alpha.txt'), 'mine\nx\n');
+  await s.handIn('alpha');
+
+  await expect.poll(() => applyStates(s), soon).toEqual(['applied']);
+}, 60_000);
+
+test('the orchestrator starts a blocked step again, and lifts only a stop of its own', async () => {
+  const s = await boot();
+  await s.led();
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  const item = async () => (await s.pending()).find((entry) => entry.id.startsWith('step:'));
+  await expect.poll(item, soon).toBeDefined();
+  expect(await s.call('unblock', { step: 's1', choice: 'start' })).toContain('starts again');
+  await expect.poll(() => s.rows("name = 'alpha'").length, soon).toBe(2);
+
+  const job = s.lead().job;
+  await s.call('agent_interrupt', { job });
+  expect(await s.call('unblock', { job, choice: 'resume' })).toContain('only they let it go on');
+}, 60_000);
+
+test('a closed agent’s apply is the user’s, whom the orchestrator cannot stand in for', async () => {
+  const s = await boot();
+  await building1(s);
+  await handInChange(s, 'alpha');
+  await s.call('agent_apply', { agents: ['alpha'], words: WORDS });
+  await expect.poll(() => applyStates(s), soon).toEqual(['applied']);
+  const both = { agents: ['alpha', 'bravo'], unapply: true, words: WORDS };
+  s.host.harness.holdAgents = true;
+  const turns = s.wakes().length;
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  await expect.poll(() => s.wakes().length, soon).toBeGreaterThan(turns);
+
+  expect(await ownCall(s, 'agent_apply', both)).toContain('alpha is closed');
+
+  expect(applyStates(s)).toEqual(['applied']);
+  await s.client().request('apply.unapply', { session: s.id, agent: 'alpha' });
+  expect(applyStates(s)).toEqual(['unapplied']);
+}, 60_000);
+
+test('a user’s turn that is cut leaves none of their say to the next one', async () => {
+  const s = await boot();
+  await building1(s);
+  await handInChange(s, 'alpha');
+  await s.call('agent_apply', { agents: ['alpha'], words: WORDS });
+  await expect.poll(() => applyStates(s), soon).toEqual(['applied']);
+  const both = { agents: ['alpha', 'bravo'], unapply: true, words: WORDS };
+  const runner = await busy(s);
+  s.host.harness.holdAgents = true;
+  (runner as unknown as { output: { close(): void } }).output.close();
+  const turns = s.wakes().length;
+  await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
+  await expect.poll(() => s.wakes().length, soon).toBeGreaterThan(turns);
+
+  expect(await ownCall(s, 'agent_apply', both)).toContain('alpha is closed');
+}, 60_000);
+
+test('taking several agents’ work back says what came of each', async () => {
+  const s = await boot();
+  await building1(s);
+  await handInChange(s, 'alpha');
+  await s.call('agent_apply', { agents: ['alpha'], words: WORDS });
+  await expect.poll(() => applyStates(s), soon).toEqual(['applied']);
+  await s.started('bravo');
+
+  const said = await s.call('agent_apply', {
+    agents: ['alpha', 'bravo'],
+    unapply: true,
+    words: WORDS,
+  });
+
+  expect(said).toContain('alpha: taken back');
+  expect(said).toContain('bravo: not taken back');
+  expect(applyStates(s)).toEqual(['unapplied']);
+}, 60_000);

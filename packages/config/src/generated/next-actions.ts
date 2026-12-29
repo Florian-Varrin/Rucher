@@ -145,6 +145,17 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     job: `- **Spawn {{kind}}:** the job's next step: \`agent_start\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
     job_server: `- **Spawn {{kind}}:** the job's next step: \`agent_create\` with \`job: {{run}}\`, \`kind: {{kind}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
   },
+  spec: {
+    loses: `Accepting loses what follows. Tell the human all of it before you ask:
+
+{{items}}`,
+    ask: `Ask the human with \`AskUserQuestion\`, after they could read the \`## Index\` block of {{agent}}'s report:
+
+- **Accept:** call \`spec_accept\` (name {{agent}}). It writes the index, attaches its folder and closes the agent. Never write the file yourself. When it says the index changed since the agent started, send it back.
+- **Send back:** \`agent_modify\` with what they want changed, then \`SendMessage\` it to {{agent}}.
+- **Close:** \`agent_drop\`, which writes nothing.`,
+    ask_server: `The index of {{agent}} waits for the human in "Waiting on you", where they accept it, send it back or close it. Never write the file yourself.`,
+  },
   step: {
     alternatives: `Alternatives, off the job's chain, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its chain:`,
     worktree: `, in a worktree when the human allows one (without it, \`ISOLATION_REQUIRED\` gives the \`git worktree add\` command), or \`isolated: false\``,

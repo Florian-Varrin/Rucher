@@ -160,6 +160,8 @@ test('a commit is not left by a turn while the job has steps to finish', () => {
     steps: {
       list: (job: number) => [{ status: 'applied' }, { status: job === 1 ? 'todo' : 'done' }],
     },
+    applies: { ofAgent: () => [] },
+    permissions: { list: () => [] },
     passedUp: { mark: (_session: string, id: string) => marked.push(id) },
   } as unknown as Carnet;
   const item = (id: string, job: number) =>

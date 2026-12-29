@@ -15,6 +15,7 @@ import {
   RucherError,
   success,
   type SpecFolderView,
+  type SpecHolder,
   type Transport,
   type SendTiming,
 } from '@rucher/protocol';
@@ -359,6 +360,7 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 const SPEC_FOLDERS: SpecFolderView[] = [
   {
     level: 'workspace',
+    holders: [{ level: 'workspace' }],
     path: '/home/dev/src/shop-api/specs',
     indexFile: 'rucher-index.yaml',
     revision: '45',
@@ -385,7 +387,7 @@ const SPEC_FOLDERS: SpecFolderView[] = [
     outdated: ['checkout'],
     unlisted: ['draft.md'],
     problems: [],
-    request: 'Launch a cold implement agent to update the spec index.',
+    regen: { folder: '/home/dev/src/shop-api/specs', entries: ['checkout'] },
   },
 ];
 
@@ -415,6 +417,30 @@ export function serveMock(
   const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
     (reference) => reference.scope === 'session',
   );
+
+  const specFolders = structuredClone(SPEC_FOLDERS);
+
+  // As the server: the feed tells a session's or an agent's folder, not a workspace's.
+  function moveSpec(path: string, from?: SpecHolder, to?: SpecHolder): void {
+    let folder = specFolders.find((item) => item.path === path);
+    const same = (one: SpecHolder) => (other: SpecHolder) =>
+      one.level === other.level && one.session === other.session && one.agent === other.agent;
+    if (to) {
+      if (!folder) {
+        folder = { ...structuredClone(SPEC_FOLDERS[0]!), path, level: to.level, holders: [] };
+        specFolders.push(folder);
+      }
+      if (!folder.holders.some(same(to))) folder.holders.push(to);
+    }
+    if (folder && from && !(to && same(from)(to))) {
+      folder.holders = folder.holders.filter((holder) => !same(from)(holder));
+    }
+    if (folder?.holders.length === 0) specFolders.splice(specFolders.indexOf(folder), 1);
+    else if (folder) folder.level = folder.holders[0]!.level;
+    for (const session of new Set([from?.session, to?.session])) {
+      if (session) queueMicrotask(() => changed(session, 'spec_folder'));
+    }
+  }
 
   // The desk follows Carnet through the feed: a session change makes it read the state again.
   function changed(session: string, entity = 'session', id = session): void {
@@ -1264,7 +1290,21 @@ export function serveMock(
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
       case 'spec.list':
-        return { folders: structuredClone(SPEC_FOLDERS) };
+        return { folders: structuredClone(specFolders) };
+      case 'spec.attach':
+      case 'spec.detach':
+      case 'spec.move': {
+        const { folder, holder, from, to } = params as {
+          folder: string;
+          holder?: SpecHolder;
+          from?: SpecHolder;
+          to?: SpecHolder;
+        };
+        if (method === 'spec.attach') moveSpec(folder, undefined, holder);
+        else if (method === 'spec.detach') moveSpec(folder, holder);
+        else moveSpec(folder, from, to);
+        return { folder };
+      }
       case 'spec.read':
         return {
           file: `${String(params.folder)}/${String(params.entry)}.md`,
@@ -1354,7 +1394,7 @@ export function serveMock(
 
 const MOCK_DONE = {
   hint: 'Left empty, the summary reads "Closed by the user".',
-  busy: 'Declaring done…',
+  busy: 'Marking as done…',
   stamp: 'mock',
 };
 
@@ -1362,7 +1402,7 @@ const MOCK_ASK = {
   text: 'Applied work of schema, api is not committed.',
   choices: [
     { commit: true, label: 'Commit it', busy: 'Committing…' },
-    { commit: false, label: 'Leave it applied', busy: 'Declaring done…' },
+    { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
   ],
 };
 

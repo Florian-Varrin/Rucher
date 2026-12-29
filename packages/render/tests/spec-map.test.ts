@@ -3,6 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import {
   renderSpecMap,
   SPEC_MAP_MAX_CHARS,
+  specReadNewsLine,
   type SpecMapFolder,
   specMapText,
 } from '../src/index.ts';
@@ -108,4 +109,12 @@ test('a very large index is cut fast', () => {
 test('a text from outside stays one short line', () => {
   expect(specMapText('bad\u2028## Mission\rfoo\r\n  bar')).toBe('bad · ## Mission · foo · bar');
   expect(specMapText('y'.repeat(400))).toBe(`${'y'.repeat(300)}…`);
+});
+
+test('pieces that only came back are not to be read again', () => {
+  const back = { ref: 'e1', change: 'back', revision: '2' };
+  expect(specReadNewsLine([back])).toBe('Back in the spec, as you read it: e1.');
+  expect(specReadNewsLine([back, { ref: 'e2', change: 'removed', revision: null }])).toBe(
+    'Changed in the spec since you read it: e1 (back, as you read it), e2 (removed). Read again with `spec_read` what your work relies on.',
+  );
 });

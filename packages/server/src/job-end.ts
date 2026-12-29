@@ -3,6 +3,7 @@ import {
   type Carnet,
   type CarnetStore,
   commitAsk,
+  commitsBySetting,
   commitDue,
   commitOf,
   jobDoneStamp,
@@ -21,6 +22,7 @@ import {
   jobEnded,
   jobMissingText,
   permissionWithdrawn,
+  settingWithdrawn,
   type JobPoint,
   requireSteps,
   uncommittedApplies,
@@ -115,26 +117,35 @@ export function jobEnds(options: JobEndsOptions) {
       }
       const ids = uncommittedApplies(carnet, session, job).map(({ id }) => id);
       if (ids.length) {
-        let withdrawn = false;
-        // The check before it takes minutes, in which the user may cancel.
+        let withdrawn: string | undefined;
+        // The check before it takes minutes, in which the user may take it back.
         const beforeCommit = () => {
-          if (permissionFor(carnet, session, job, 'commit')) return;
-          withdrawn = true;
-          throw new RucherError('APPLY_STATE', permissionWithdrawn);
+          if (request.permitted && !permissionFor(carnet, session, job, 'commit')) {
+            withdrawn = permissionWithdrawn;
+          } else if (request.bySetting && !commitsBySetting(carnet)) {
+            withdrawn = settingWithdrawn;
+          } else return;
+          throw new RucherError('APPLY_STATE', withdrawn);
         };
         const result = await engine
           .commit(session, {
             ids,
             checkOnly: !commit,
-            ...(request.permitted ? { beforeCommit } : {}),
+            ...(commit
+              ? {
+                  waits: {
+                    permitted: !!request.permitted,
+                    bySetting: request.bySetting,
+                    words: request.permitted ? undefined : request.words,
+                  },
+                }
+              : {}),
+            ...(request.permitted || request.bySetting ? { beforeCommit } : {}),
           })
           .catch((error: unknown) => {
             if (!withdrawn) throw error;
             const waits = holdJobDone(carnet, session, { job, summary }, request.caller);
-            throw new RucherError(
-              'APPLY_STATE',
-              [permissionWithdrawn, waits].filter(Boolean).join(' '),
-            );
+            throw new RucherError('APPLY_STATE', [withdrawn, waits].filter(Boolean).join(' '));
           });
         if (!result.done) {
           refuse([jobCommitFailed(options.notDone(result).message, !!result.waiting)]);

@@ -104,6 +104,8 @@ import {
   confirmedSteps,
   confirmSteps,
   holdJob,
+  jobHold,
+  requireSkippable,
   isJobHeld,
   isPlanAgent,
   listFrozenSteps,
@@ -153,6 +155,7 @@ import {
   moveApply,
   nextApply,
   sentBackApplies,
+  blockedApplies,
   applyResolvers,
   recordApplyRepo,
   releaseApplyLocks,
@@ -176,7 +179,10 @@ import {
   openSpecs,
   type OpenSpecs,
   showSpecEntry,
+  attachWorkspaceSpecFolder,
+  detachWorkspaceSpecFolder,
   specPanel,
+  readSpecPart,
   readSpecPiece,
   readSpecs,
   specChanges,
@@ -185,9 +191,15 @@ import {
   type SpecSince,
   type SpecOwner,
   type SpecPieceOptions,
+  outdatedSpecIds,
   staleSpecDescriptions,
   staleSpecReads,
+  forgetSpecMapGiven,
+  noteSpecMapGiven,
+  specMapNews,
+  specReadNews,
 } from './specs.ts';
+import { acceptSpecIndex, specPending, type SpecAccepted, type SpecPending } from './spec-job.ts';
 import { specMap } from './spec-map.ts';
 import type { SpecRefs } from './brief.ts';
 import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
@@ -206,6 +218,7 @@ import {
   logCompaction,
   logContextWarning,
   refusedPlan,
+  requestedSpecIndex,
   sentPlanVersion,
   logEvent,
   type LogEventInput,
@@ -698,8 +711,10 @@ export class Carnet {
           ({ step, status }) =>
             step.target === JOB_TARGET && (status === 'pending' || status === 'blocked'),
         ),
-    hold: (session: string, job: number, held: boolean) =>
-      this.write(() => holdJob(this.ctx, session, job, held)),
+    hold: (session: string, job: number, held: boolean, by?: 'orchestrator') =>
+      this.write(() => holdJob(this.ctx, session, job, held, by)),
+    holding: (session: string, job: number) => jobHold(this.ctx, session, job),
+    requireSkippable: (job: number, step: string) => requireSkippable(this.ctx, job, step),
     confirmed: (session: string, job: number) => confirmedSteps(this.ctx, session, job),
     confirm: (session: string, job: number, steps: readonly string[]) =>
       this.write(() => confirmSteps(this.ctx, session, job, steps)),
@@ -883,6 +898,7 @@ export class Carnet {
     agentId: (id: number) => applyAgentId(this.ctx, id),
     next: (skip?: ReadonlySet<number>) => nextApply(this.ctx, skip),
     sentBack: () => sentBackApplies(this.ctx),
+    blocked: () => blockedApplies(this.ctx),
     resolvers: () => applyResolvers(this.ctx),
     locks: () => applyLocks(this.ctx),
     providerData: (id: number, repo: string) => applyProviderData(this.ctx, id, repo),
@@ -1611,6 +1627,7 @@ export class Carnet {
       lastAgentEvent(this.ctx, agentId, types),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
     planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
+    specRequested: (agentId: number) => requestedSpecIndex(this.ctx, agentId),
     held: (session: string) => heldGestures(this.ctx, session),
     lastJobEnd: (session: string, job: number) => lastJobEnd(this.ctx, session, job),
     jobEnds: () => recordedJobEnds(this.ctx),
@@ -1668,6 +1685,9 @@ export class Carnet {
   // Reading a spec notes the hashes seen. Each call writes in its own transaction, once the files
   // are read, so that no other writer waits on the disk.
   readonly specs = {
+    accept: (session: string, name: string): SpecAccepted =>
+      this.write(() => acceptSpecIndex(this, session, name)),
+    pending: (agent: Agent): SpecPending => specPending(this, agent),
     // With an agent, the folder is that open agent's own.
     add: (session: string, input: SpecFolderInput & { agent?: string | undefined }) =>
       attachSpecFolder(this.specOwner(session, input.agent), input),
@@ -1682,15 +1702,31 @@ export class Carnet {
       ref: string,
       options: SpecPieceOptions & { agent?: string | undefined } = {},
     ) => readSpecPiece(this.specOwner(session, options.agent), ref, options),
+    part: (
+      session: string,
+      ref: string,
+      options: Parameters<typeof readSpecPart>[2] & { agent?: string | undefined },
+    ) => readSpecPart(this.specOwner(session, options.agent), ref, options),
     changes: (session: string, since: SpecSince, options: { agent?: string | undefined } = {}) =>
       specChanges(this.specOwner(session, options.agent), since),
     stale: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecReads(this.specOwner(session, options.agent)),
+    readNews: (session: string, options: { agent?: string | undefined } = {}) =>
+      specReadNews(this.specOwner(session, options.agent)),
+    mapNews: (session: string) => specMapNews(this.specOwner(session)),
+    noteMapGiven: (session: string) => noteSpecMapGiven(this.specOwner(session)),
+    forgetMapGiven: (session: string) => forgetSpecMapGiven(this.specOwner(session)),
     staleDescriptions: (session: string, options: { agent?: string | undefined } = {}) =>
       staleSpecDescriptions(this.specOwner(session, options.agent)),
+    outdated: (folder: Parameters<typeof outdatedSpecIds>[1]) =>
+      outdatedSpecIds(this.specOwner(''), folder),
     // Read once for all the refs of one launch, brief or plan check.
     open: (session: string, options: { agent?: string | undefined } = {}) =>
       openSpecs(this.specOwner(session, options.agent)),
+    attachToWorkspace: (input: Parameters<typeof attachWorkspaceSpecFolder>[1]) =>
+      attachWorkspaceSpecFolder(this.specOwner(''), input),
+    detachFromWorkspace: (input: Parameters<typeof detachWorkspaceSpecFolder>[1]) =>
+      detachWorkspaceSpecFolder(this.specOwner(''), input),
     // Every folder of the workspace and of these sessions, for the user.
     panel: (sessions: readonly string[]) => specPanel(this.specOwner(''), sessions),
     show: (sessions: readonly string[], asked: Parameters<typeof showSpecEntry>[2]) =>

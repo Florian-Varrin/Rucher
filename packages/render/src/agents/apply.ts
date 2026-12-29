@@ -29,6 +29,23 @@ export function blockedText(blocked: readonly ApplyBlock[] | undefined): string 
   return blocked.flatMap((block) => [`${block.repo}:`, ...block.lines]).join('\n');
 }
 
+/** What Rucher already did with a blocked apply, under why it is blocked. */
+export function triedLines({
+  sent,
+  stuck,
+}: {
+  sent: readonly string[];
+  stuck?: string | undefined;
+}): string[] {
+  const times = sent.length === 1 ? 'once' : sent.length === 2 ? 'twice' : `${sent.length} times`;
+  return [
+    ...(sent.length
+      ? [`Already sent back to its agent ${times}: after ${sent.join(', then ')}`]
+      : []),
+    ...(stuck ? [`Rucher could not move it on: ${stuck}`] : []),
+  ];
+}
+
 export const commitWaitNote = (reason: string | undefined, level: number) =>
   reason ? `commit ${WAITING_NOTE} (level ${level}): ${reason}` : 'commit runs apply.check';
 
@@ -42,6 +59,30 @@ export const commitRefusedLines = (lines: readonly string[]) => [
 ];
 
 export const waitsText = (holder: string) => `Waits for the apply of ${holder}`;
+
+const listed = (names: readonly string[]) => names.join(', ');
+export const commitBehindReason = (behind: readonly string[]) =>
+  `the server commits it after ${listed(behind)}`;
+export const commitWaitsText = (
+  agents: readonly string[],
+  behind: readonly string[],
+  refused: string,
+) =>
+  `the commit of ${listed(agents)} waits for ${listed(behind)}: the server makes it by itself once that work is committed or taken back. It was refused with:\n${refused}`;
+export const commitOrTakeBackReason = (behind: readonly string[]) =>
+  `commit or take back the work of ${listed(behind)} first`;
+export const notCommitableText = (agent: string) =>
+  `${agent} is not waiting for a commit: its work is committed once handed in and applied`;
+export const commitMadeText = (agents: readonly string[]) =>
+  `The server committed ${listed(agents)}, which was waiting`;
+export const commitFailedText = (agents: readonly string[], why: string) =>
+  `The waiting commit of ${listed(agents)} was refused, and nothing else is in its way:\n${why}`;
+export const handedCommitText = (from: string, agent: string, why: string, words?: string) => {
+  const quoted = words === undefined ? '' : ` with \`words\` ${JSON.stringify(words)}`;
+  return `<rucher-wake from="${from}">\n${from} leaves the commit of ${agent} to you: ${why}\nMake it with agent_commit${quoted}, after fixing what stops it; leave it only if you cannot.\n</rucher-wake>`;
+};
+export const commitsAfter = (behind: readonly string[]) => `after ${listed(behind)}`;
+export const commitsOnceChecked = (by: string) => `once ${by} has checked it`;
 
 export const applyFeedbackHint = (who: string) => `Send it back to ${who} with this instruction`;
 
@@ -61,13 +102,17 @@ export function applyOutcome(label: string, entry: ApplyEntry): string {
 const TAKE_UP =
   'Your worktree now holds what the repo has, merged with your work. Resolve any conflict markers, fix what stopped the apply, then finish: the apply is tried again by itself.';
 
+const UNMERGED =
+  'Your worktree changed since, so it does not hold what the repo has: finish, and the apply is tried again by itself.';
+
 export function sentBackMessage(
   blocked: readonly ApplyBlock[] | undefined,
   feedback: string | undefined,
   sides: readonly string[],
+  merged = true,
 ): string {
   return [
-    `Your apply was sent back to you. ${TAKE_UP}`,
+    `Your apply was sent back to you. ${merged ? TAKE_UP : UNMERGED}`,
     ...sides,
     ...(blocked ? [`What stopped it:\n${blockedText(blocked)}`] : []),
     ...(feedback ? [`From the supervisor: ${feedback}`] : []),
@@ -96,7 +141,12 @@ const SAID_LINES = 6;
 // One agent of an apply, as `agent_apply` answers it.
 export function applyLine(
   entry: ApplyEntry,
-  input: { check?: string | undefined; choices: readonly ApplyChoice[] },
+  input: {
+    check?: string | undefined;
+    choices: readonly ApplyChoice[];
+    // Who moves a blocked one; the human when unsaid.
+    settler?: 'server' | 'owner' | 'human' | undefined;
+  },
 ): string {
   const { agent, state } = entry;
   if (state === 'applied') {
@@ -120,12 +170,17 @@ export function applyLine(
   if (state === 'blocked') {
     const said = entry.blocked!.flatMap(({ repo, lines }) => [`${repo}:`, ...lines]);
     const more = said.length > SAID_LINES ? ['…'] : [];
-    const choices = input.choices.map((choice) => APPLY_LABELS[choice]).join(', ');
+    const who = {
+      server: 'the server sends it back to its agent',
+      owner: `its job’s owner chooses, with unblock: ${input.choices.join(', ')}`,
+      human: `the human chooses: ${input.choices.map((choice) => APPLY_LABELS[choice]).join(', ')}`,
+    }[input.settler ?? 'human'];
     return [
-      `${agent}: blocked, ${blockedCauses(entry.blocked!)} · the human chooses: ${choices}`,
+      `${agent}: blocked, ${blockedCauses(entry.blocked!)} · ${who}`,
       ...[...said.slice(0, SAID_LINES), ...more].map((line) => `  ${line}`),
     ].join('\n');
   }
+  if (state === 'sent-back') return `${agent}: blocked, sent back to its agent`;
   return `${agent}: ${state}`;
 }
 

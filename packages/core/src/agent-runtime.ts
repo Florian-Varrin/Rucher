@@ -1,3 +1,4 @@
+import type { CommitInput, ResolveInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
 import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
 import {
@@ -51,6 +52,10 @@ export interface JobDoneRequest {
   stamp?: string | undefined;
   // The commit rests on a permission of the job, which must still hold when it is made.
   permitted?: boolean | undefined;
+  // It rests on `gestures.commit` being `auto`, which must still be when it is made.
+  bySetting?: boolean | undefined;
+  // The user's, when an agent quotes them.
+  words?: string | undefined;
   // Who asked, when an agent did.
   caller?: number | undefined;
 }
@@ -89,6 +94,16 @@ export type AgentEffect =
 export interface AgentRuntime {
   // Whether the session's turn under way is one that no message of the user opened.
   woken?: ((session: string) => boolean) | undefined;
+  // Whether a message of the user opened or joined the turn an agent is in.
+  heard?: ((agent: number) => boolean) | undefined;
+  // What `agent_commit` answers.
+  commit?:
+    | ((
+        session: string,
+        agent: string,
+        waits: NonNullable<CommitInput['waits']>,
+      ) => Promise<PendingAnswer>)
+    | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
   held(agent: number, line: number): Promise<void>;
@@ -96,6 +111,9 @@ export interface AgentRuntime {
   close(agent: number): Promise<void>;
   // Applies the agents' work in order and answers one line for each.
   apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  // Takes their applied work back out of the checkout.
+  unapply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  resolveApply?(session: string, input: ResolveInput): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
   push?(session: string, held: HeldPush): Promise<PendingAnswer>;
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
@@ -118,6 +136,8 @@ export interface AgentRuntime {
   // Records a gesture as a line of its thread; the returned function turns it into a failure.
   noted?: (session: string, note: ActionNote) => (reason: string) => void;
   atWork?(agent: number): boolean;
+  // Why a message waits for the agent to be let start; absent when nothing holds it.
+  waits?(agent: number): string | undefined;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.

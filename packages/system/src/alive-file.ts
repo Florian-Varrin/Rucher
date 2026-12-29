@@ -15,6 +15,13 @@ export interface AliveMark {
   clean: boolean;
   // The request was a termination signal, as a shutting down machine sends.
   signal?: boolean | undefined;
+  // What an automatic resume has still to take up: agents, and sessions whose main was mid-turn.
+  owed?: number[] | undefined;
+  mains?: string[] | undefined;
+  // When the server last resumed by itself, until it has run for a while.
+  resumedAt?: number | undefined;
+  // How many times in a row a server crashed soon after resuming by itself.
+  crashes?: number | undefined;
   // The sensor then nearest its critical point.
   hottest?: (Pick<SensorReading, 'name' | 'temperature'> & { critical: number }) | undefined;
 }

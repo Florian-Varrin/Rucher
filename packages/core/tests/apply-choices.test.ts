@@ -56,6 +56,7 @@ function handsIn(f: Fixture, name: string) {
 
 /** `one` and `two` queued in that order; `one` cannot go, over a line the user changed. */
 async function conflicting(f: Fixture) {
+  f.byHand();
   const one = f.agent('one');
   mark(one, 'mod.txt', 3, 'ONE');
   const two = f.agent('two');
@@ -540,6 +541,7 @@ test('a resolving agent is told why, also when asked again', async () => {
   const f = fixture();
   await failing(f);
   await f.engine.resolve(SESSION, { agent: 'one', choice: 'send-back', feedback: 'mind the gap' });
+  carnetOf(f).agents.markStopped(agent(f, 'one').id, { kind: 'down', cause: 'gone' });
   const again = await choose(f, 'send-back');
   expect(again.effects).toMatchObject([{ message: expect.stringContaining('mind the gap') }]);
   carnetOf(f).agents.moveStatus(agent(f, 'one').id, 'running', 'did not resume: gone');

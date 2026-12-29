@@ -20,6 +20,8 @@ const COMMANDS = [
   'rucher_close',
   'take_pending_open',
   'pick_files',
+  'pick_folder',
+  'open_spec_page',
   'read_image',
   'clipboard_image',
   'clipboard_text',

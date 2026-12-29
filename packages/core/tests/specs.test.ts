@@ -135,7 +135,7 @@ test('files outside the folder are refused, through a link or ..', () => {
   expect(carnet.specs.piece(SESSION, 'inner').text).toBe('# Real\n');
 
   writeFileSync(join(folder, 'rucher-index.yaml'), index([{ path: '../secret.md', id: 'up' }]));
-  expect(carnet.specs.read(SESSION)[0]!.problem).toContain('without . or ..');
+  expect(carnet.specs.read(SESSION)[0]!.stale).toContain('without . or ..');
 
   unlinkSync(join(folder, 'rucher-index.yaml'));
   write(outside, { 'index.yaml': index([{ path: 'real.md' }]) });
@@ -363,10 +363,10 @@ test('a folder that cannot be read leaves its pieces unreadable, not removed', (
   const folder = shopSpec();
   carnet.specs.add(SESSION, { path: folder });
   carnet.specs.piece(SESSION, 'overview#9.1');
-  write(folder, { 'rucher-index.yaml': 'version: 1\nentries:\n  - path: [\n' });
+  unlinkSync(join(folder, 'rucher-index.yaml'));
 
   expect(carnet.specs.stale(SESSION)).toMatchObject([
-    { ref: 'overview#9.1', change: 'unreadable', problem: expect.stringContaining('invalid') },
+    { ref: 'overview#9.1', change: 'unreadable', problem: expect.stringContaining('No index') },
   ]);
 });
 

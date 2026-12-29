@@ -113,6 +113,14 @@ test('answered, it still lists, reports and can be dropped', () => {
   expect(carnet.status.session(session(carnet)).jobs).toEqual([]);
 });
 
+test('an orchestrator ending its turn is not told to hand in', () => {
+  const { carnet, job } = led();
+  carnet.agents.drop(SESSION, 'conductor');
+  const lead = startLeader(carnet, SESSION, job);
+  expect(lead.status).toBe('running');
+  expect(carnet.agents.stopNudge(lead.id)).toBeUndefined();
+});
+
 test('the orchestrator that replaces another does not take its name', () => {
   const { carnet, job } = led();
   carnet.agents.drop(SESSION, 'conductor');

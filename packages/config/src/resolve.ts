@@ -94,7 +94,7 @@ function writeLevel(
 }
 
 /**
- * Every deliver value goes with its target, and nothing commits or pushes the main branch: checked
+ * Every deliver value goes with its target, and nothing pushes the main branch by itself: checked
  * on resolved configs and on profiles.
  */
 export function deliverProblems(values: Map<string, unknown>): string[] {
@@ -105,14 +105,10 @@ export function deliverProblems(values: Map<string, unknown>): string[] {
     if (problem) problems.push(`${key}: ${problem}`);
   }
   const target = (values.get('deliver') as Deliver | undefined)?.target ?? DEFAULT_DELIVER.target;
-  if (target === 'main') {
-    for (const gesture of ['commit', 'push']) {
-      if (values.get(`autonomy.gestures.${gesture}`) === 'auto') {
-        problems.push(
-          `autonomy.gestures.${gesture}: auto needs deliver target task or own, nothing commits or pushes the main branch`,
-        );
-      }
-    }
+  if (target === 'main' && values.get('autonomy.gestures.push') === 'auto') {
+    problems.push(
+      'autonomy.gestures.push: auto needs deliver target task or own, nothing pushes the main branch',
+    );
   }
   return problems;
 }

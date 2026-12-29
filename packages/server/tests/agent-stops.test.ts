@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   type Carnet,
   createWorkspace,
@@ -24,6 +24,7 @@ import {
 } from '@rucher/system';
 import { agentResumer } from '../src/agent-stops.ts';
 import { startServer } from '../src/index.ts';
+import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
 
@@ -85,8 +86,15 @@ const retry =
 const agentsOf = (env: NodeJS.ProcessEnv, session: string) =>
   inCarnet(env, (carnet) => carnet.agents.list(session));
 
-async function serve(root: string, env: NodeJS.ProcessEnv, aliveMs = 30) {
+async function serve(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  aliveMs = 30,
+  extra: Partial<Parameters<typeof startServer>[0]> = { resumeCut: false },
+  setup?: (harness: ReturnType<typeof fakeHarness>) => void,
+) {
   const harness = fakeHarness();
+  setup?.(harness);
   const server = await startServer({
     env,
     version: '0.0.0-test',
@@ -98,6 +106,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv, aliveMs = 30) {
     decider: roomy,
     closeTimeoutMs: 1_000,
     aliveMs,
+    ...extra,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -127,7 +136,7 @@ test('a server killed in the middle of 3 agents marks them down, and one gesture
   expect(agentsOf(env, session).map((agent) => agent.stopped?.cause)).toEqual(
     names.map(() => 'server crashed'),
   );
-  // Never by itself.
+  // Held back by `resumeCut`.
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(harness.runners).toHaveLength(0);
 
@@ -811,4 +820,186 @@ test('a second death after a resume is told, the first one still unread', async 
   expect(toldOf(env, session)).toEqual([
     `agent one down: server restarted; then ${resumed}; then ${failed}; then ${resumed}; then ${failed} · waits on the human`,
   ]);
+});
+
+const running = (harness: ReturnType<typeof fakeHarness>) =>
+  harness.runners.filter((runner) => runner.opts.agent).map((runner) => runner.resumed);
+
+for (const [how, mark, cause] of [
+  ['crashed', { clean: false }, 'server crashed'],
+  ['stopped', { clean: true }, 'server stopped'],
+] as const) {
+  test(`after a server ${how}, what it was running goes on, not what a person stopped`, async () => {
+    const { root, env } = home();
+    const session = left(env, ['one', 'two']);
+    const closed = left(env, ['three'], 'closed');
+    inCarnet(env, (carnet) => {
+      const two = carnet.agents.require(session, 'two');
+      carnet.agents.update(session, 'two', { status: 'running', note: INTERRUPTED_NOTE });
+      if (mark.clean) carnet.agents.markStopped(two.id, { kind: 'down', cause });
+      for (const agent of carnet.agents.list(session)) {
+        if (mark.clean && agent.name === 'one') {
+          carnet.agents.markStopped(agent.id, { kind: 'down', cause });
+        }
+      }
+      const three = carnet.agents.require(closed, 'three');
+      carnet.agents.markStopped(three.id, { kind: 'down', cause: 'session closed' });
+    });
+    writeAliveMark(env, { ...bootedAt(), at: Date.now(), ...mark });
+    const { harness } = await serve(root, env, 30, {});
+    await until(() => running(harness).length > 0, 'the resume');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(running(harness)).toEqual(['ref-one']);
+    expect(agentsOf(env, session)[1]!.stopped?.cause).toBe(cause);
+    expect(agentsOf(env, closed)[0]!.stopped?.cause).toBe('session closed');
+  });
+}
+
+test('after a shutdown of the computer, nothing is resumed', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one']);
+  writeAliveMark(env, { ...earlierBoot(), at: Date.now(), clean: false });
+  const { harness } = await serve(root, env, 30, {});
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(running(harness)).toEqual([]);
+  expect(agentsOf(env, session)[0]!.stopped).not.toBeNull();
+});
+
+test('one an earlier resume did not get to is taken up however long ago it stopped', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one', 'two']);
+  const id = inCarnet(env, (carnet) => {
+    for (const agent of carnet.agents.list(session)) {
+      carnet.agents.markStopped(agent.id, { kind: 'down', cause: 'server crashed' });
+    }
+    return carnet.agents.require(session, 'one').id;
+  });
+  // Both stopped well before the last sign of life.
+  writeAliveMark(env, { ...bootedAt(), at: Date.now() + 600_000, clean: false, owed: [id] });
+  const { harness } = await serve(root, env, 60_000, {});
+  await until(() => running(harness).length > 0, 'the resume');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(running(harness)).toEqual(['ref-one']);
+});
+
+test('a clean stop keeps owing the agent still waiting for a start', async () => {
+  const { root, env } = home();
+  left(env, ['one', 'two', 'three']);
+  writeAliveMark(env, { ...bootedAt(), at: Date.now(), clean: false });
+  const first = await serve(root, env, 60_000, {}, (harness) => (harness.slowBoot = true));
+  await until(() => running(first.harness).length === 2, 'two starts');
+  first.client.close();
+  await first.server.stop();
+  const mark = readAliveMark(env)!;
+  expect(mark.owed?.length).toBeGreaterThan(0);
+  writeAliveMark(env, { ...mark, at: Date.now() + 600_000 });
+  const second = await serve(root, env, 60_000, {});
+  await until(() => running(second.harness).includes('ref-three'), 'the third');
+});
+
+test('after two crashes soon after resuming, what was running is left to a person', async () => {
+  const { root, env } = home();
+  const session = left(env, ['one']);
+  const now = Date.now();
+  const mark = { ...bootedAt(), at: now, clean: false, resumedAt: now - 1_000, crashes: 1 };
+  writeAliveMark(env, mark);
+  const { harness, client } = await serve(root, env, 30, {});
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(running(harness)).toEqual([]);
+  const { agents } = await client.request('agent.resume', {});
+  expect(agents).toEqual([{ session, agent: 'one', started: true }]);
+});
+
+for (const [how, clean] of [
+  ['stopped', true],
+  ['crashed', false],
+] as const) {
+  test(`a session whose main alone was mid-turn is reopened after the server ${how}`, async () => {
+    const { root, env } = home();
+    const first = await serve(root, env, 60_000, {});
+    const { session } = await first.client.request('session.create', {
+      workspace: 'shop',
+      name: 'cart',
+      kind: 'active',
+    });
+    first.harness.runners[0]!.holding = true;
+    await first.client.request('chat.send', {
+      session: session.id,
+      target: { to: 'main' },
+      text: 'go',
+    });
+    first.client.close();
+    // A crash leaves the turn as it stands.
+    const holder = inCarnet(env, (carnet) => carnet.sessions.require(session.id).attachedTo);
+    await first.server.stop();
+    if (!clean) {
+      inCarnet(env, (carnet) => {
+        carnet.sessions.attach(session.id, holder!);
+        carnet.turn.start(session.id);
+      });
+      writeAliveMark(env, { ...bootedAt(), at: Date.now(), clean });
+    }
+    const second = await serve(root, env, 60_000, {});
+    await until(() => second.harness.runners.length === 1, 'the session');
+    expect(second.harness.runners[0]!.sent).toEqual([]);
+  });
+}
+
+test('cut sessions reopen one at a time, the rest still owed after a stop midway', async () => {
+  const { root, env } = home();
+  const ids = [left(env, [], 'cart'), left(env, [], 'pay')];
+  const mark = { ...bootedAt(), at: Date.now(), clean: false, mains: ids };
+  writeAliveMark(env, mark);
+  const first = await serve(root, env, 60_000, {}, (harness) => {
+    harness.mainsUp = new Promise(() => undefined);
+  });
+  await until(() => first.harness.runners.length === 1, 'the first session');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(first.harness.runners).toHaveLength(1);
+  first.client.close();
+  await first.server.stop();
+  expect(readAliveMark(env)!.mains).toContain(ids[1]);
+  const second = await serve(root, env, 60_000, {});
+  await until(() => second.harness.runners.length === 2, 'both sessions');
+});
+
+for (const settled of [true, false]) {
+  const then = settled ? 'settled, resumes again' : 'crashed soon, still resumes nothing';
+  test(`a server that gave up, then ${then}`, async () => {
+    const { root, env } = home();
+    const session = left(env, ['one']);
+    const now = Date.now();
+    writeAliveMark(env, { ...bootedAt(), at: now, clean: false, resumedAt: now, crashes: 1 });
+    if (settled) vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      const first = await serve(root, env, 20, {});
+      await until(() => readAliveMark(env)!.crashes === 2, 'the count');
+      if (!settled) {
+        const mark = readAliveMark(env)!;
+        first.client.close();
+        await first.server.stop();
+        writeAliveMark(env, { ...mark, clean: false });
+      } else {
+        vi.setSystemTime(now + 11 * 60_000);
+        await until(() => readAliveMark(env)!.crashes === undefined, 'the reset');
+        await first.client.request('agent.resume', { session, agents: ['one'] });
+        first.client.close();
+        await first.server.stop();
+      }
+      const second = await serve(root, env, 20, {});
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(running(second.harness)).toEqual(settled ? ['ref-one'] : []);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+test('a session owed that no longer exists holds nothing else back', async () => {
+  const { root, env } = home();
+  const mains = ['gone', left(env, ['one'])];
+  writeAliveMark(env, { ...bootedAt(), at: Date.now(), clean: false, mains });
+  const { harness } = await serve(root, env, 30, {});
+  await until(() => running(harness).includes('ref-one'), 'the resume');
+  await until(() => !readAliveMark(env)!.mains, 'nothing owed');
 });

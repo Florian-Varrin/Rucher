@@ -8,6 +8,7 @@ Folders are attached, checked and compared with [`rucher spec`](#commands). Agen
 # specs/rucher-index.yaml
 version: 1
 revision: 45
+ignore: [assets, drafts/old.md, '**/*.png']
 entries:
   - path: overview.md
     id: overview
@@ -26,7 +27,10 @@ entries:
 | ---------- | -------- | ------------------------------------------------------------------------------------- |
 | `version`  | yes      | `1`, without quotes                                                                   |
 | `revision` | no       | the author's revision of the whole spec, kept as written (`45`, `2026-12-20`, `1.10`) |
+| `ignore`   | no       | files and folders left out of the index on purpose, relative to the spec folder       |
 | `entries`  | yes      | the list of files, in the order they are to be shown                                  |
+
+Every file of the folder that no entry lists is reported, whatever its type, except the index, dotfiles, `node_modules` and what `ignore` names. An item is a path, in which `*` stands within one name and `**` across folders: `*.png` is the PNG files at the root, `**/*.png` those at any depth, `images/**` all that `images` holds. A folder that is named, or whose whole content is, covers all it holds. There is no `!` and there are no braces. Quote a pattern that starts with `*`, which YAML would read as an alias. `ignore` changes nothing in what can be read.
 
 Each entry:
 
@@ -53,10 +57,12 @@ An index is taken whole or not at all, and each problem is reported with its lin
 - an unquoted section title, id or path followed by a `#` on its line (`'9.2' # note` is fine);
 - a number, `true`, `false`, `null` or nothing where text is expected (the revision may be a number);
 - an empty text, one that spans lines, or one that starts or ends with a space;
-- a path, an id, a section title of one entry, or a dependency listed twice;
+- a path, an id, a section title of one entry, a dependency or an ignored path listed twice;
 - a dependency no entry has, or a cycle.
 
 Whether the files and headings exist is not part of this check: [`rucher spec index`](#commands) also checks them.
+
+When the index of a folder Rucher has already read becomes invalid, readers stay on the last valid one: the map, `spec_read` and the Specs window say so in one line, and `spec_read` still reads the files as they are now. `import` and `index` refuse the invalid index, and so is a folder never read while valid. A removed index is not replaced.
 
 ## Spec folders
 
@@ -76,7 +82,7 @@ A path is absolute or starts with `~`. The index is a file at the root of the fo
 - When several folders hold an id, the folder has to be named, with its index when it is attached with two.
 - A file is read only when it really is in its folder: a link or `..` leading out is refused.
 
-Rucher never writes in a spec folder.
+The only file Rucher writes in a spec folder is its index, once you [accept one](#writing-an-index).
 
 ## The map
 
@@ -87,11 +93,24 @@ Instead of the files, a reader is given one line per entry (id, type, status, de
 
 A map holds 8,000 characters at most, and less for a session that has much else to be told as it starts. Past that, section lines are left out, then entries, from the first folders on; each folder says what it lost and which index to read. A description longer than 300 characters is shortened. A folder that cannot be read is listed with the reason.
 
-A folder attached or detached later shows in the next map. After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
+The orchestrator of a job gets its map in its brief too. An agent that writes a plan is also told, when specs are attached, to read the entries its task needs first and to put the useful ones in each step's `refs`.
+
+A folder attached or detached later shows in the next map, and a session of the [Rucher server](server/sessions.md#server-sessions) does not wait for it, as [below](#while-a-session-is-open). After a detach `spec_read` no longer finds its entries, though a conversation still holds the old map and what it already read, and what was read from it counts as removed.
+
+## While a session is open
+
+The [Rucher server](server/sessions.md#server-sessions) compares what each reader was last given with the folders as they are, so a folder attached or an index changed by the CLI, the app or by hand counts the same. It reads a file again only when its date or size moved, starts no turn and interrupts no one.
+
+- The session gets the map of a folder attached since its own, and, when an index changes, the lines of the entries added or changed and the ids removed. It gets them with your next message or its next tool result.
+- A session or an agent, orchestrator included, that read a piece or was given it in a brief is told in one line which pieces have changed or are gone since, once per change: with its next tool result, or with the next message it gets when it is at rest. Who read one section is told nothing of the others. A piece told as gone that comes back as it was read is said to be back, and what a message carried is told again when that message is taken back unread.
+
+`spec_read` of a piece counts it as read anew. An interactive session gets none of this before its conversation is compacted or resumed.
 
 ## `spec_read`
 
-The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id). The answer is headed by the revision, the status, the file and, for a section, its lines.
+The [MCP tool](reference/mcp.md) that reads one piece: `ref` (`id` or `id#start of a title`), `agent` (the reader's name, to reach its own folders; filled in for an agent the server runs), `folder` and `index` (when several folders hold the id), `part`. The answer is headed by the revision, the status, the file and, for a section, its lines.
+
+A file or section over 20 kB comes in numbered parts: the first answer says how many there are, and `part` asks for the next ones. A part ends after a line, a tag or a space where it can, and the parts joined give the whole text back. The first part is what counts as the read: a later one says when the file changed since it, and the parts then have to be read again.
 
 ## In a brief
 
@@ -105,9 +124,11 @@ A plan step's `brief.refs`, or a `doc` attachment of a launch, may name a piece 
 
 ## In the app
 
-The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the markdown files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read.
+The Specs window (the `Specs` button, or `/gui:specs`) shows every folder of the workspace and of its sessions and agents, archived sessions aside: its revision, the pieces that changed or are gone since a session or an agent read them and did not read again, whole or in part (with who and at which revision), the entries whose description may be out of date, the files the index leaves out, and what `rucher spec index` reports as errors. An entry opens in the window, which counts as no read: Markdown rendered, any other text file as plain text, and in the desktop app an HTML file in the browser.
 
-`Regenerate these entries` sends the selected session the request `rucher spec regen` prints. It is never automatic, and Rucher writes nothing in a spec folder.
+The window also attaches a folder, by its path, the folder picker or a drop (the last two in the desktop app), to the selected session or to the workspace. Each attachment shows its holder (workspace, session or agent), and can be detached or moved to the workspace or the selected session. For the workspace, only the `specs` key of `workspace.json` changes. A folder without an index, or with an invalid one, is refused with the reason. The palette's `gui:spec-attach`, `gui:spec-move` and `gui:spec-detach` open the window on the matching control.
+
+`Regenerate these entries`, and `Create the index`, offered when a folder without an index is refused, start a [`spec-index` agent](#writing-an-index) on the selected session at once, without a turn of its conversation; `Create the index` attaches the folder at the level chosen once you accept. A refusal shows in the window with its reason, and a folder whose agent is still open gets no second one. Nothing is regenerated on its own.
 
 ## What changed
 
@@ -130,12 +151,20 @@ Each time it reads an index, Rucher keeps a hash of every entry and listed secti
 
 Without ids, `regen` takes the index's problems and, for an attached folder, the entries whose file changed since their description was written.
 
-`--index <name>` names an index other than `rucher-index.yaml`. `index` reports as errors a listed file that is missing and a title no heading starts with, and as warnings the markdown files the index leaves out. With a folder, it needs no workspace.
+`--index <name>` names an index other than `rucher-index.yaml`. `index` reports as errors a listed file that is missing and a title no heading starts with, and as warnings the files the index leaves out. With a folder, it needs no workspace.
 
 ## Writing an index
 
 **Where the spec is written.** The skill from `rucher spec skill` writes a spec and its index together, without Rucher installed: put its `rucher-spec` folder in a ZIP to upload it to Claude web or Desktop.
 
-**For a spec that has no index.** `rucher spec import` attaches nothing and prints a request to paste into your session: one agent, without a worktree, reads the folder and writes the index beside the files. Review it, then run `import` again. Rucher itself writes nothing there, and never regenerates an index on its own: `rucher spec regen` prints a request only when you ask.
+**For an index to create or redo.** The [app](#in-the-app) starts the agent itself. In a terminal, `rucher spec import`, on a folder without an index, attaches nothing and prints a request to paste into your session, which launches it; `rucher spec regen` prints one when you ask. It is a `spec-index` agent: cold, read-only, Sonnet at medium effort unless [the run config](config.md) says otherwise (`run.spec-index`). Rucher briefs it from the folder, and it hands in the whole index as one YAML block of its report.
 
-A session of the [Rucher server](server/sessions.md#server-sessions) refuses an agent's writes outside the workspace and the temporary folder, so the spec folder has to be in one of them.
+The hand-in is refused while the block is no valid index, names a missing file or heading, drops the `revision`, or changes what the request did not name. Then the index waits for you, with a note (in a terminal session, the main agent's to pass on) of the files it no longer lists and the comments it loses:
+
+- **Accept**: Rucher writes the file, attaches the folder where `import` asked (the session, or `--agent`), and closes the agent. In a terminal session the main agent asks you and calls `spec_accept`.
+- **Send back**: say what to change; the agent starts again from the index as it is now.
+- **Close**: nothing is written.
+
+An index changed, or created, since the agent started is never overwritten: nothing is written, and you send it back. What you wrote or removed by hand then stays as it is, the entries the agent was asked to redo included: a hand-in that loses or alters it is refused. While your file cannot be read as an index, fix it before sending back.
+
+Rucher writes no other file of the folder. An index that is a link stays one: the YAML file it points to, inside the folder, is written.

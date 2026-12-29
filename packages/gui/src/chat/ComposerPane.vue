@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
@@ -26,6 +27,7 @@ import { createPresetSend } from './preset-send.ts';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
 import {
   type Draft,
+  type DraftContent,
   draftLabel,
   landsHere,
   PUSH_NOTICE,
@@ -250,9 +252,11 @@ const canPickImages = computed(
 );
 defineExpose({ pickImages, canPickImages });
 
+const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
-    (() => {}),
+  props.desk.platform.onDrop?.((paths) => {
+    if (!windows?.takesDrops()) void addNativeImages(routeDrop(paths, false).images);
+  }) ?? (() => {}),
 );
 
 // An edit left unsaved goes to the drafts of its conversation.
@@ -319,12 +323,44 @@ function toggleDrafts(): void {
   pickedId.value = undefined;
 }
 
-// False when another conversation opened since the draft was taken: it is not shown there.
-async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
+// A take back and a draft coming back both fill an empty field: neither starts during the other.
+let taking = false;
+let reopening = 0;
+async function reopens<T>(work: () => Promise<T>): Promise<T> {
+  reopening++;
+  try {
+    return await work();
+  } finally {
+    reopening--;
+  }
+}
+
+function fieldNow() {
+  return {
+    key: target.value ? threadKey(target.value) : '',
+    text: draft.value,
+    images: images.value.map((image) => image.id),
+  };
+}
+
+const DRAFT_KEPT = 'The draft stays in your drafts: the field was written in meanwhile.';
+
+// False when the draft stays in its stack: another conversation opened since it was taken, or the
+// field no longer holds what it did then.
+async function restoreDraft(
+  key: string,
+  restored: Draft,
+  was: ReturnType<typeof fieldNow>,
+): Promise<boolean> {
   const shown = target.value ? threadKey(target.value) : null;
   const { here, problem } = await landsHere(props.chat.drafts, key, shown, restored);
   if (!here) {
     if (problem) imageNotice.value = problem;
+    return false;
+  }
+  if (!stillWritten(was, fieldNow())) {
+    const result = await props.chat.drafts.putBack(key, restored);
+    imageNotice.value = result === 'failed' ? PUSH_NOTICE.failed : DRAFT_KEPT;
     return false;
   }
   first.value = restored.first ?? 1;
@@ -337,7 +373,7 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
 
 // Sets what is being written aside, or brings the last draft back when nothing is written.
 async function keepDraft(): Promise<void> {
-  if (!target.value) return;
+  if (!target.value || taking) return;
   const key = threadKey(target.value);
   const written = { text: ownText(), images: images.value, first: first.value };
   const typed = draft.value;
@@ -362,29 +398,32 @@ async function keepDraft(): Promise<void> {
     draftsOpen.value = false;
     return;
   }
-  const last = await props.chat.drafts.reopen(key);
-  if (last === 'several') return toggleDrafts();
-  if (!last) return;
-  if ('problem' in last) imageNotice.value = last.problem;
-  else await restoreDraft(key, last.draft);
+  const was = fieldNow();
+  await reopens(async () => {
+    const last = await props.chat.drafts.reopen(key);
+    if (last === 'several') return toggleDrafts();
+    if (!last) return;
+    if ('problem' in last) imageNotice.value = last.problem;
+    else await restoreDraft(key, last.draft, was);
+  });
 }
 
 async function pickDraft(picked: Draft): Promise<boolean> {
-  if (!target.value) return false;
+  if (!target.value || taking) return false;
   const key = threadKey(target.value);
-  const result = await props.chat.drafts.swap(key, picked.id, {
-    text: ownText(),
-    images: images.value,
-    first: first.value,
+  const was = fieldNow();
+  const current = { text: ownText(), images: images.value, first: first.value };
+  return reopens(async () => {
+    const result = await props.chat.drafts.swap(key, picked.id, current);
+    if ('draft' in result) {
+      if (!(await restoreDraft(key, result.draft, was))) return false;
+      draftsOpen.value = false;
+      if (result.problem) imageNotice.value = result.problem;
+      return !result.problem;
+    }
+    imageNotice.value = result.problem;
+    return false;
   });
-  if ('draft' in result) {
-    if (!(await restoreDraft(key, result.draft))) return false;
-    draftsOpen.value = false;
-    if (result.problem) imageNotice.value = result.problem;
-    return !result.problem;
-  }
-  imageNotice.value = result.problem;
-  return false;
 }
 
 async function removeDraft(picked: Draft): Promise<void> {
@@ -486,19 +525,78 @@ function editable(row: QueuedMessage): boolean {
   return ownQueue.value && row.label === undefined && row.state === 'queued';
 }
 
+// A queued message as the field holds it.
+function contentOf(row: QueuedMessage): { text: string; images: PendingImage[]; first: number } {
+  const number = row.firstImage ?? 1;
+  return {
+    // Without the images, the text may still end with the server's line for each.
+    text: row.images ? placeMarks(row.text, row.images.length, number) : unmarked(row.text),
+    images: (row.images ?? []).map((image) => ({
+      ...image,
+      id: crypto.randomUUID(),
+      bytes: byteSize(image.data),
+    })),
+    first: number,
+  };
+}
+
+function fill(content: DraftContent): void {
+  first.value = content.first ?? 1;
+  draft.value = content.text;
+  images.value = content.images;
+}
+
+// Withdrawing a message whose images this client does not hold would lose them.
+function unheldImages(row: QueuedMessage): boolean {
+  return !row.images && Boolean(row.imageCount);
+}
+
+function takeable(row: QueuedMessage): boolean {
+  return row.label === undefined && (!unheldImages(row) || editable(row));
+}
+
+// Whether the server took it back, and whether its conversation is still the one shown.
+const ASIDE = {
+  taken: {
+    here: 'The message taken back is in your drafts.',
+    left: 'The message taken back is in the drafts of the conversation you left.',
+  },
+  unanswered: {
+    here: 'The message is in your drafts and may still be queued.',
+    left: 'The message is in the drafts of the conversation you left and may still be queued.',
+  },
+};
+
+const NOT_TAKEN = 'The message could not be taken back: it may already be read.';
+
+async function takeBack(row: QueuedMessage): Promise<void> {
+  const shown = target.value;
+  if (!shown || taking || reopening > 0 || !takeable(row) || offline()) return;
+  if (unheldImages(row)) return edit(row);
+  pickedId.value = undefined;
+  const key = threadKey(shown);
+  const content = contentOf(row);
+  taking = true;
+  const outcome = await props.chat.withdraw(shown, row.id).finally(() => (taking = false));
+  const shows = () => !unmounted && target.value !== null && threadKey(target.value) === key;
+  if (outcome === 'kept') {
+    if (shows()) imageNotice.value = NOT_TAKEN;
+    return;
+  }
+  if (outcome === 'taken' && shows() && empty.value) {
+    editing.value = null;
+    fill(content);
+    return;
+  }
+  const result = await props.chat.drafts.putBack(key, content);
+  const saved = ASIDE[outcome][shows() ? 'here' : 'left'];
+  imageNotice.value = result === 'failed' ? PUSH_NOTICE.failed : saved;
+}
+
 function edit(row: QueuedMessage): void {
   if (!editable(row)) return;
   pickedId.value = undefined;
-  // Without the images, the text may still end with the server's line for each.
-  first.value = row.firstImage ?? 1;
-  draft.value = row.images
-    ? placeMarks(row.text, row.images.length, first.value)
-    : unmarked(row.text);
-  images.value = (row.images ?? []).map((image) => ({
-    ...image,
-    id: crypto.randomUUID(),
-    bytes: byteSize(image.data),
-  }));
+  fill(contentOf(row));
   editing.value = {
     id: row.id,
     first: row.firstImage,
@@ -663,6 +761,14 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     if (!event.repeat) void send();
   } else if (drafting) {
     void draftKey(action, letter);
+  } else if (
+    action === 'previous' &&
+    !picked.value &&
+    !editing.value &&
+    queued.value.length === 1 &&
+    takeable(queued.value[0]!)
+  ) {
+    void takeBack(queued.value[0]!);
   } else if (action === 'previous' || action === 'next') {
     pickedId.value =
       neighbour(
@@ -675,7 +781,7 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     if (picked.value) pickedId.value = undefined;
     else clearField();
   } else if (picked.value) {
-    if (action === 'open') edit(picked.value);
+    if (action === 'open') void takeBack(picked.value);
     else withdraw(picked.value.id);
   }
   return action;

@@ -45,6 +45,8 @@ test('migrates an in-memory database to the latest version', () => {
     'search_sources',
     'sessions',
     'spec_folders',
+    'spec_given',
+    'spec_indexes',
     'spec_reads',
     'spec_snapshots',
     'sqlite_sequence',

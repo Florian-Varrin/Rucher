@@ -59,7 +59,8 @@ function rewritePrefix(
   return Number(
     db
       .prepare(
-        `UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1)
+        // An index is rebuilt at its next valid read, so the row in the way gives place.
+        `UPDATE ${table === 'spec_indexes' ? 'OR REPLACE ' : ''}${table} SET ${column} = ? || substr(${column}, length(?) + 1)
          WHERE ${column} = ? OR substr(${column}, 1, length(?) + 1) = ? || '/'`,
       )
       .run(to, from, from, from, from).changes,
@@ -78,6 +79,7 @@ const RUN_PATH_COLUMNS = [
   ['spec_folders', 'path'],
   ['spec_snapshots', 'folder'],
   ['spec_reads', 'folder'],
+  ['spec_indexes', 'folder'],
 ] as const;
 
 // realFrom is realpath(from) taken before the directory moves. After the move, from is gone,

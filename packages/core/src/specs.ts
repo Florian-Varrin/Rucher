@@ -2,6 +2,8 @@ import {
   addSpecFolder,
   type Ctx,
   type FolderSpecReadRow,
+  findSpecGiven,
+  findSpecIndex,
   findSpecSnapshot,
   getAgentById,
   getSession,
@@ -11,12 +13,18 @@ import {
   listSpecFolders,
   listSpecReads,
   listSpecSnapshots,
+  recordSpecIndex,
   recordSpecRead,
+  putSpecGiven,
   recordSpecSnapshot,
+  noteWorkspaceSpecs,
   removeSpecFolder,
+  removeSpecGiven,
   requireAgent,
+  setSpecReadTold,
   type SpecEntryState,
   type SpecFolderRow,
+  type SpecGiven,
   type SpecReadRow,
   type SpecSnapshot,
   specRevisions,
@@ -29,7 +37,7 @@ import {
   specDocument,
   specIndexLines,
 } from '@rucher/config';
-import { RucherError, type SpecEntry, type SpecIndex } from '@rucher/protocol';
+import { RucherError, type SpecEntry, type SpecIndex, type SpecLaunch } from '@rucher/protocol';
 import {
   expandHome,
   readdirEntries,
@@ -42,7 +50,9 @@ import {
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { underRunDirectory } from './documents.ts';
-import { specIndexRequestText } from './spec-request.ts';
+import { specIgnore } from './spec-ignore.ts';
+import { textParts } from './spec-parts.ts';
+import { writeWorkspaceSpecs } from './workspace/workspace.ts';
 
 export type SpecLevel = 'workspace' | 'session' | 'agent';
 
@@ -53,10 +63,19 @@ export interface SpecFolder {
 }
 
 export type ReadSpecFolder = SpecFolder &
-  ({ index: SpecIndex; problem?: undefined } | { index?: undefined; problem: string });
+  (
+    | {
+        index: SpecIndex;
+        /** Says that the index is the last valid one. */
+        stale?: string | undefined;
+        problem?: undefined;
+      }
+    | { index?: undefined; stale?: undefined; problem: string }
+  );
 
 export interface SpecPiece {
   folder: string;
+  stale?: string | undefined;
   revision: string | null;
   entry: SpecEntry;
   /** The title asked for; null for the whole file. */
@@ -91,6 +110,7 @@ export type SpecFolderChanges = SpecFolder &
         since: { revision: string | null; at: string };
         revision: string | null;
         entries: SpecEntryChange[];
+        stale?: string | undefined;
         problem?: undefined;
       }
     | { since?: undefined; revision?: undefined; entries?: undefined; problem: string }
@@ -148,7 +168,7 @@ function fileInside(folder: string, path: string): string {
   return real;
 }
 
-function readInside(folder: string, path: string): string {
+export function readInside(folder: string, path: string): string {
   return readFile(fileInside(folder, path));
 }
 
@@ -179,6 +199,11 @@ interface Indexed extends SpecFolder {
   key: string;
   index: SpecIndex;
   revision: string | null;
+  /** The text `index` was read from. */
+  source: string;
+  /** Why the index in the folder is refused, when `index` is the last valid one. */
+  invalid?: string | undefined;
+  stale?: string | undefined;
 }
 
 interface Loaded extends Indexed {
@@ -208,9 +233,35 @@ function loadIndex(owner: SpecOwner, folder: SpecFolder): Indexed {
     if (!(error instanceof RucherError) || error.code !== 'SPEC_NOT_FOUND') throw error;
     throw new RucherError('INVALID_SPEC', `No index ${folder.indexFile} in ${folder.path}`);
   }
-  const index = parseSpecIndex(readFile(file), join(folder.path, folder.indexFile));
-  const revision = index.revision ?? null;
-  return { ...folder, real, key: spelled(owner, folder.path), index, revision };
+  const key = spelled(owner, folder.path);
+  const read = validIndex(owner, folder, key, readFile(file));
+  return { ...folder, real, key, ...read, revision: read.index.revision ?? null };
+}
+
+/** The index of a text, else the last valid one of the folder. */
+function validIndex(
+  owner: SpecOwner,
+  folder: SpecFolder,
+  key: string,
+  source: string,
+): Pick<Indexed, 'index' | 'source' | 'invalid' | 'stale'> {
+  const origin = join(folder.path, folder.indexFile);
+  try {
+    return { index: parseSpecIndex(source, origin), source };
+  } catch (error) {
+    if (!(error instanceof RucherError)) throw error;
+    const last = findSpecIndex(owner.ctx, key, folder.indexFile);
+    if (last === undefined) throw error;
+    let index: SpecIndex;
+    try {
+      index = parseSpecIndex(last, origin);
+    } catch {
+      throw error;
+    }
+    const [, first] = error.message.split('\n');
+    const stale = `${folder.indexFile} is invalid, this is the last valid one (${first})`;
+    return { index, source: last, invalid: error.message, stale };
+  }
 }
 
 function hashed(folder: Indexed): Loaded {
@@ -237,7 +288,8 @@ function tryLoad(owner: SpecOwner, folder: SpecFolder): Attempt {
 function keep(owner: SpecOwner, folders: readonly Attempt[]): void {
   for (const folder of folders) {
     if ('problem' in folder) continue;
-    const { key, indexFile, revision, entries } = folder;
+    const { key, indexFile, revision, entries, source } = folder;
+    recordSpecIndex(owner.ctx, key, indexFile, source);
     recordSpecSnapshot(owner.ctx, key, indexFile, { revision, entries });
   }
 }
@@ -311,8 +363,13 @@ function openAgentId(owner: SpecOwner): number | null {
   return agent.id;
 }
 
+export type AttachedSpecFolder = SpecFolder & {
+  /** False when the folder was already attached there. */
+  added: boolean;
+};
+
 /** With an agent, the folder is that open agent's own. */
-export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): SpecFolder {
+export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): AttachedSpecFolder {
   openAgentId(owner);
   const folder: SpecFolder = {
     level: owner.agent ? 'agent' : 'session',
@@ -320,16 +377,32 @@ export function attachSpecFolder(owner: SpecOwner, input: SpecFolderInput): Spec
     indexFile: indexFileName(input.index ?? SPEC_INDEX_FILE),
   };
   const loaded = loadFolder(owner, folder);
-  owner.write(() => {
+  // Only a valid index is attached.
+  if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
+  const { added } = owner.write(() => {
     keep(owner, [loaded]);
-    addSpecFolder(owner.ctx, owner.session, {
+    return addSpecFolder(owner.ctx, owner.session, {
       path: folder.path,
       indexFile: folder.indexFile,
       agentId: openAgentId(owner),
     });
   });
-  return folder;
+  return { ...folder, added };
 }
+
+/** What has the index written, for a folder that has none. */
+export function missingIndexLaunch(
+  input: SpecFolderInput & { attach: string },
+  env: NodeJS.ProcessEnv,
+): SpecLaunch | undefined {
+  const folder = resolve(expandHome(input.path, env));
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  if (!stat(folder)?.isDirectory() || stat(join(folder, indexFile))) return undefined;
+  return { folder, ...otherIndex(indexFile), attach: input.attach };
+}
+
+const otherIndex = (indexFile: string) =>
+  indexFile === SPEC_INDEX_FILE ? {} : { index: indexFile };
 
 export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
   const id = agentId(owner);
@@ -350,6 +423,56 @@ export function detachSpecFolder(owner: SpecOwner, input: SpecFolderInput): void
   for (const row of rows) removeSpecFolder(owner.ctx, row.id);
 }
 
+function sameWorkspaceFolder(owner: SpecOwner, input: SpecFolderInput) {
+  const path = resolve(expandHome(input.path, owner.env));
+  return (folder: SpecFolder) =>
+    folder.path === path && (input.index === undefined || folder.indexFile === input.index);
+}
+
+function writtenSpecs(owner: SpecOwner) {
+  const { workspace } = owner;
+  if (!workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
+  return {
+    name: workspace.name,
+    definition: workspace.definition,
+    folders: workspaceFolders(workspace, owner.env),
+    written: (workspace.specs ?? []) as unknown[],
+  };
+}
+
+export function attachWorkspaceSpecFolder(
+  owner: SpecOwner,
+  input: SpecFolderInput,
+): AttachedSpecFolder {
+  const { name, definition, folders, written } = writtenSpecs(owner);
+  const absolute = resolve(expandHome(input.path, owner.env));
+  const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
+  const folder: SpecFolder = { level: 'workspace', path: absolute, indexFile };
+  const loaded = loadFolder(owner, folder);
+  if (loaded.invalid !== undefined) throw new RucherError('CONFIG_INVALID', loaded.invalid);
+  owner.write(() => keep(owner, [loaded]));
+  const added = !folders.some(sameWorkspaceFolder(owner, { path: absolute, index: indexFile }));
+  if (added) {
+    // `~` is kept as typed.
+    const path = input.path.startsWith('~') ? input.path : absolute;
+    const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
+    writeWorkspaceSpecs(definition, [...written, item]);
+    owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
+  }
+  return { ...folder, added };
+}
+
+export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
+  const { name, definition, folders, written } = writtenSpecs(owner);
+  const same = sameWorkspaceFolder(owner, input);
+  const kept = written.filter((_, at) => !same(folders[at]!));
+  if (kept.length === written.length) {
+    throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${input.path} on the workspace`);
+  }
+  writeWorkspaceSpecs(definition, kept);
+  owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
+}
+
 /** Each folder with its index, or why it cannot be read. */
 export function readSpecs(owner: SpecOwner): ReadSpecFolder[] {
   return openSpecs(owner).read();
@@ -359,7 +482,7 @@ function readFolder(loaded: Attempt): ReadSpecFolder {
   const { level: folderLevel, path, indexFile } = loaded;
   return 'problem' in loaded
     ? { level: folderLevel, path, indexFile, problem: loaded.problem }
-    : { level: folderLevel, path, indexFile, index: loaded.index };
+    : { level: folderLevel, path, indexFile, index: loaded.index, stale: loaded.stale };
 }
 
 // The folders that could hold the piece were read, and it is in none.
@@ -378,10 +501,12 @@ function unknownEntry(id: string, folders: readonly IndexAttempt[], nor = '') {
       : `${folder.path}: ${folder.index.entries.map((entry) => entry.id).join(', ') || 'no entry'}`,
   );
   const listed = lines.length ? `\n${lines.join('\n')}` : ': no spec folder is attached';
-  // A folder that cannot be read may hold it: that goes on the first line, the one a brief keeps.
-  const broken = folders.flatMap((folder) =>
-    'problem' in folder ? [`${folder.path} cannot be read (${oneLine(folder.problem)})`] : [],
-  );
+  // A folder that cannot be read, or whose index is invalid, may hold it: that goes on the first
+  // line, the one a brief keeps.
+  const broken = folders.flatMap((folder) => {
+    if ('problem' in folder) return [`${folder.path} cannot be read (${oneLine(folder.problem)})`];
+    return folder.stale ? [`in ${folder.path}, ${folder.stale}`] : [];
+  });
   if (!broken.length) return new MissingPiece(`No spec entry ${id}${nor}${listed}`);
   return new RucherError(
     'SPEC_NOT_FOUND',
@@ -450,18 +575,27 @@ function findPiece(
   }
   if (!holding[0]) throw unknownEntry(id, folders, nor);
   const { folder, entry } = holding[0];
-  const file = fileInside(folder.real, entry.path);
+  const since = folder.stale ? ` · ${folder.stale}` : '';
+  let file: string;
+  try {
+    file = fileInside(folder.real, entry.path);
+  } catch (error) {
+    if (!since || !(error instanceof RucherError)) throw error;
+    throw new RucherError(error.code, `${error.message}${since}`);
+  }
   const content = readFile(file);
   const document = title === null ? undefined : specDocument(content);
   const section = title ? document?.section(title) : undefined;
   if (document && !section) {
     const titles = document.headings.map((heading) => `- ${heading.title}`);
-    throw new MissingPiece(
-      `No section starting with "${title}" in ${id} (${entry.path})${titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading'}`,
-    );
+    const message = `No section starting with "${title}" in ${id} (${entry.path})${since}${titles.length ? `, which has:\n${titles.join('\n')}` : ', which has no heading'}`;
+    // Under an invalid index, whether the piece is gone is not known.
+    if (since) throw new RucherError('SPEC_NOT_FOUND', message);
+    throw new MissingPiece(message);
   }
   const piece: SpecPiece = {
     folder: folder.path,
+    stale: folder.stale,
     revision: folder.revision,
     entry,
     section: title,
@@ -506,6 +640,45 @@ export function readSpecPiece(
   const { piece, folder } = findPiece(folders, ref);
   noteRead(owner, folders, folder, piece);
   return piece;
+}
+
+export interface SpecPiecePart extends SpecPiece {
+  part: number;
+  parts: number;
+  /** The piece is no longer the one the first part was cut from. */
+  changed: boolean;
+}
+
+/**
+ * A piece in parts of `max` bytes at most, `text` being the one asked for. Only the first part notes
+ * the read, so that a change between two parts still shows.
+ */
+export function readSpecPart(
+  owner: SpecOwner,
+  ref: string,
+  options: SpecPieceOptions & { part?: number | undefined; max: number },
+): SpecPiecePart {
+  const folders = chosenFolders(owner, options).map((folder) => tryLoad(owner, folder));
+  const { piece, folder } = findPiece(folders, ref);
+  const parts = textParts(piece.text, options.max);
+  const part = options.part ?? 1;
+  const text = parts[part - 1];
+  if (text === undefined) {
+    throw new RucherError('INVALID_SPEC', `${ref} has ${parts.length} part(s), not ${part}`);
+  }
+  let changed = false;
+  if (part === 1) noteRead(owner, folders, folder, piece);
+  else {
+    const first = listSpecReads(owner.ctx, owner.session, agentId(owner)).find(
+      (read) =>
+        read.folder === folder.key &&
+        read.indexFile === folder.indexFile &&
+        read.entry === piece.entry.id &&
+        read.section === piece.section,
+    );
+    changed = first !== undefined && first.hash !== hashOf(piece.text);
+  }
+  return { ...piece, text, part, parts: parts.length, changed };
 }
 
 const isPathOrLink = (ref: string) => /^([~/\\]|[a-z][\w+.-]*:[/\\])/i.test(ref) || isAbsolute(ref);
@@ -708,6 +881,7 @@ export function specChanges(owner: SpecOwner, since: SpecSince): SpecFolderChang
       since: { revision: before.revision, at: before.takenAt },
       revision: loaded.revision,
       entries: entryChanges(before.entries, loaded.entries),
+      stale: loaded.stale,
     };
   });
 }
@@ -721,6 +895,17 @@ function outdated(history: readonly SpecSnapshot[], entry: SpecEntryState): bool
     described = was.hash ?? described;
   }
   return entry.hash !== null && described !== null && described !== entry.hash;
+}
+
+/** The same for one folder, whoever holds it. */
+export function outdatedSpecIds(
+  owner: SpecOwner,
+  folder: { path: string; indexFile: string },
+): string[] {
+  const loaded = tryLoad(owner, { level: 'session', ...folder });
+  if ('problem' in loaded) return [];
+  const history = listSpecSnapshots(owner.ctx, loaded.key, loaded.indexFile);
+  return loaded.entries.filter((entry) => outdated(history, entry)).map((entry) => entry.id);
 }
 
 /** Per readable folder, the entries whose file changed since their description was written. */
@@ -738,42 +923,105 @@ export function staleSpecDescriptions(
   });
 }
 
-// Each file of a folder is parsed once, however many of its sections were read.
+interface FileState {
+  hash: string;
+  section(title: string): { hash: string; from: number } | undefined;
+}
+
+function fileState(content: string): FileState {
+  let document: SpecDocument | undefined;
+  const sections = new Map<string, { hash: string; from: number } | undefined>();
+  return {
+    hash: hashOf(content),
+    section(title) {
+      if (!sections.has(title)) {
+        document ??= specDocument(content);
+        const found = document.section(title);
+        sections.set(title, found && { hash: hashOf(found.text), from: found.from });
+      }
+      return sections.get(title);
+    },
+  };
+}
+
+// Undefined when it cannot be taken: the file is then read, and refused or not.
+function signature(file: string): string | undefined {
+  const found = stat(file);
+  return found && `${found.mtimeMs}:${found.ctimeMs}:${found.size}`;
+}
+
+const knownFiles = new Map<string, { signature: string; state: FileState }>();
+const knownIndexes = new Map<
+  string,
+  { signature: string; last: string | undefined; indexed: IndexAttempt }
+>();
+
+// Read again only when its date or size moved.
+function unmovedFile(folder: string, path: string): FileState {
+  const file = join(folder, path);
+  const now = signature(file);
+  const known = knownFiles.get(file);
+  if (known && known.signature === now) return known.state;
+  const state = fileState(readInside(folder, path));
+  if (now) knownFiles.set(file, { signature: now, state });
+  return state;
+}
+
+function unmovedIndex(owner: SpecOwner, folder: SpecFolder): IndexAttempt {
+  const now = signature(join(folder.path, folder.indexFile));
+  const path = spelled(owner, folder.path);
+  const key = `${path}\n${folder.indexFile}`;
+  // A refused index also stands on the last valid one, which may move under the same signature.
+  const lastValid = () => findSpecIndex(owner.ctx, path, folder.indexFile);
+  const known = knownIndexes.get(key);
+  if (known && known.signature === now) {
+    const { indexed } = known;
+    const valid = !('problem' in indexed) && indexed.invalid === undefined;
+    if (valid || known.last === lastValid()) return { ...indexed, ...folder };
+  }
+  const indexed = tryIndex(owner, folder);
+  if (now) knownIndexes.set(key, { signature: now, last: lastValid(), indexed });
+  return indexed;
+}
+
+// Each file of a folder is taken once, however many of its sections were read.
 function pieceReader(
-  folder: Loaded,
+  folder: Indexed,
+  load: (folder: string, path: string) => FileState,
 ): (read: SpecReadRow) => { hash: string; from: number | null } | undefined {
-  const files = new Map<string, { content: string; document: SpecDocument }>();
+  const files = new Map<string, FileState>();
   return (read) => {
     const entry = folder.index.entries.find((candidate) => candidate.id === read.entry);
     if (!entry) return undefined;
     let file = files.get(entry.path);
     if (!file) {
       try {
-        const content = readInside(folder.real, entry.path);
-        file = { content, document: specDocument(content) };
+        file = load(folder.real, entry.path);
       } catch {
         return undefined;
       }
       files.set(entry.path, file);
     }
-    if (read.section === null) return { hash: hashOf(file.content), from: null };
-    const section = file.document.section(read.section);
-    return section && { hash: hashOf(section.text), from: section.from };
+    return read.section === null ? { hash: file.hash, from: null } : file.section(read.section);
   };
 }
+
+const readState = (folder: string, path: string) => fileState(readInside(folder, path));
 
 // The reads of one reader that no longer are what they were, oldest first. A later read, still
 // current, of the whole entry or of the same section takes over an older one.
 function outdatedReads<Read extends SpecReadRow>(
   pieceOf: ReturnType<typeof pieceReader>,
   reads: readonly Read[],
-): { read: Read; hash: string | undefined }[] {
+): { stale: { read: Read; hash: string | undefined }[]; same: Read[] } {
   const current: { entry: string; from: number | null }[] = [];
+  const same: Read[] = [];
   const stale: { read: Read; hash: string | undefined }[] = [];
   for (const read of reads.toReversed()) {
     const piece = pieceOf(read);
     if (piece?.hash === read.hash) {
       current.push({ entry: read.entry, from: piece.from });
+      same.push(read);
       continue;
     }
     const taken = current.some(
@@ -781,7 +1029,59 @@ function outdatedReads<Read extends SpecReadRow>(
     );
     if (!taken) stale.push({ read, hash: piece?.hash });
   }
-  return stale.reverse();
+  return { stale: stale.reverse(), same };
+}
+
+// Each read that is no longer what it was, with the hash its piece has now.
+function compareReads(
+  owner: SpecOwner,
+  reads: readonly SpecReadRow[],
+  folders: readonly IndexAttempt[],
+  load: (folder: string, path: string) => FileState,
+): {
+  changes: { read: SpecReadRow; hash: string | undefined; stale: StaleSpecRead }[];
+  same: Set<SpecReadRow>;
+} {
+  const known = new Map(
+    folders.map((folder) => [
+      `${spelled(owner, folder.path)}\n${folder.indexFile}`,
+      'problem' in folder ? folder : { ...folder, pieceOf: pieceReader(folder, load) },
+    ]),
+  );
+  const of = (read: SpecReadRow) => known.get(`${read.folder}\n${read.indexFile}`);
+  const changed = new Map<SpecReadRow, string | undefined>();
+  const same = new Set<SpecReadRow>();
+  for (const folder of known.values()) {
+    if ('problem' in folder) continue;
+    const own = reads.filter((read) => of(read) === folder);
+    const outdated = outdatedReads(folder.pieceOf, own);
+    for (const { read, hash } of outdated.stale) changed.set(read, hash);
+    for (const read of outdated.same) same.add(read);
+  }
+  const changes = reads.flatMap((read) => {
+    const folder = of(read);
+    const piece = {
+      folder: folder?.path ?? read.folder,
+      ref: read.section === null ? read.entry : `${read.entry}#${read.section}`,
+      readRevision: read.revision,
+      readAt: read.readAt,
+    };
+    const hash = changed.get(read);
+    if (folder && 'problem' in folder) {
+      const { problem } = folder;
+      const stale: StaleSpecRead = { ...piece, change: 'unreadable', problem, revision: null };
+      return [{ read, hash, stale }];
+    }
+    // A folder no longer attached leaves what was read of it removed.
+    if (folder && !changed.has(read)) return [];
+    const stale: StaleSpecRead = {
+      ...piece,
+      change: hash === undefined ? 'removed' : 'modified',
+      revision: folder?.revision ?? null,
+    };
+    return [{ read, hash, stale }];
+  });
+  return { changes, same };
 }
 
 /** The pieces this reader read that have changed since, are gone, or cannot be checked. */
@@ -790,42 +1090,174 @@ export function staleSpecReads(owner: SpecOwner): StaleSpecRead[] {
   if (!reads.length) return [];
   const folders = specFolders(owner).map((folder) => tryLoad(owner, folder));
   owner.write(() => keep(owner, folders));
-  const known = new Map(
-    folders.map((folder) => [
-      `${spelled(owner, folder.path)}\n${folder.indexFile}`,
-      'problem' in folder ? folder : { ...folder, pieceOf: pieceReader(folder) },
-    ]),
-  );
-  const of = (read: SpecReadRow) => known.get(`${read.folder}\n${read.indexFile}`);
-  const changed = new Map<SpecReadRow, string | undefined>();
-  for (const folder of known.values()) {
-    if ('problem' in folder) continue;
-    const own = reads.filter((read) => of(read) === folder);
-    for (const { read, hash } of outdatedReads(folder.pieceOf, own)) changed.set(read, hash);
+  return compareReads(owner, reads, folders, readState).changes.map(({ stale }) => stale);
+}
+
+/** `back`: told as removed, it is again what was read. */
+export type SpecReadChange = Omit<StaleSpecRead, 'change'> & {
+  change: StaleSpecRead['change'] | 'back';
+};
+
+export interface SpecReadNews {
+  changes: SpecReadChange[];
+  /** Notes that the reader got them, so they are not told again. */
+  told(): void;
+  /** For a message that never reached its reader. */
+  untold(): void;
+}
+
+/** The changes of what this reader read that it was not told yet. */
+export function specReadNews(owner: SpecOwner): SpecReadNews | undefined {
+  const id = agentId(owner);
+  const reads = listSpecReads(owner.ctx, owner.session, id);
+  if (!reads.length) return undefined;
+  const folders = specFolders(owner).map((folder) => unmovedIndex(owner, folder));
+  const { changes, same } = compareReads(owner, reads, folders, unmovedFile);
+  const stale = new Set(changes.map(({ read }) => read));
+  const mark = (read: SpecReadRow, told: string | null, was: string | null) =>
+    setSpecReadTold(owner.ctx, owner.session, id, read, told, was);
+  // Back to what was read: the same change would be news again.
+  const reverted = reads.filter((read) => read.told && !stale.has(read));
+  if (reverted.length) {
+    owner.write(() => {
+      for (const read of reverted) mark(read, null, read.told!);
+    });
   }
-  return reads.flatMap((read): StaleSpecRead[] => {
-    const folder = of(read);
-    const piece = {
-      folder: folder?.path ?? read.folder,
-      ref: read.section === null ? read.entry : `${read.entry}#${read.section}`,
-      readRevision: read.revision,
-      readAt: read.readAt,
-    };
-    if (folder && 'problem' in folder) {
-      return [{ ...piece, change: 'unreadable', problem: folder.problem, revision: null }];
+  const news = [
+    ...changes
+      .filter(
+        ({ read, hash, stale }) => stale.change !== 'unreadable' && read.told !== (hash ?? ''),
+      )
+      .map(({ read, hash, stale }) => ({ read, told: hash ?? '', change: stale })),
+    ...reads
+      .filter((read) => read.told === '' && same.has(read))
+      .map((read) => ({ read, told: null, change: backRead(owner, folders, read) })),
+  ];
+  if (!news.length) return undefined;
+  return {
+    changes: news.map(({ change }) => change),
+    told: () => {
+      const states = folders.map((folder) => ('problem' in folder ? folder : hashed(folder)));
+      owner.write(() => {
+        keep(owner, states);
+        for (const { read, told } of news) mark(read, told, read.told ?? null);
+      });
+    },
+    untold: () => {
+      owner.write(() => {
+        for (const { read, told } of news) mark(read, read.told ?? null, told);
+      });
+    },
+  };
+}
+
+function backRead(
+  owner: SpecOwner,
+  folders: readonly IndexAttempt[],
+  read: SpecReadRow,
+): SpecReadChange {
+  const folder = folders.find(
+    (one) => folderKey(owner, one) === `${read.folder}\n${read.indexFile}`,
+  );
+  return {
+    folder: folder?.path ?? read.folder,
+    ref: read.section === null ? read.entry : `${read.entry}#${read.section}`,
+    change: 'back',
+    readRevision: read.revision,
+    revision: folder && !('problem' in folder) ? folder.revision : null,
+    readAt: read.readAt,
+  };
+}
+
+const entryHashes = (index: SpecIndex): Record<string, string> =>
+  Object.fromEntries(index.entries.map((entry) => [entry.id, hashOf(JSON.stringify(entry))]));
+
+const folderKey = (owner: SpecOwner, folder: SpecFolder) =>
+  `${spelled(owner, folder.path)}\n${folder.indexFile}`;
+
+// A folder that cannot be read keeps what was given of it.
+function givenNow(
+  owner: SpecOwner,
+  folders: readonly IndexAttempt[],
+  before: SpecGiven,
+): SpecGiven {
+  return Object.fromEntries(
+    folders.flatMap((folder) => {
+      const key = folderKey(owner, folder);
+      const entries = 'problem' in folder ? before[key] : entryHashes(folder.index);
+      return entries ? [[key, entries]] : [];
+    }),
+  );
+}
+
+/** Notes the indexes the session's map holds now. */
+export function noteSpecMapGiven(owner: SpecOwner): void {
+  const folders = specFolders(owner).map((folder) => unmovedIndex(owner, folder));
+  const given = givenNow(owner, folders, {});
+  owner.write(() => putSpecGiven(owner.ctx, owner.session, given));
+}
+
+/** For a conversation that is about to be given its map anew. */
+export function forgetSpecMapGiven(owner: SpecOwner): void {
+  owner.write(() => removeSpecGiven(owner.ctx, owner.session));
+}
+
+export interface SpecMapNews {
+  /** Folders the session was given no map of. */
+  added: ReadSpecFolder[];
+  changed: {
+    path: string;
+    indexFile: string;
+    revision: string | null;
+    entries: SpecEntry[];
+    removed: string[];
+  }[];
+  told(): void;
+}
+
+/** How the session's indexes differ from the map it was last given; all of them before a first map. */
+export function specMapNews(owner: SpecOwner): SpecMapNews | undefined {
+  const before = findSpecGiven(owner.ctx, owner.session) ?? {};
+  const folders = specFolders(owner).map((folder) => unmovedIndex(owner, folder));
+  const after = givenNow(owner, folders, before);
+  if (JSON.stringify(after) === JSON.stringify(before)) return undefined;
+  const added: ReadSpecFolder[] = [];
+  const changed: SpecMapNews['changed'] = [];
+  for (const folder of folders) {
+    if ('problem' in folder) continue;
+    const key = folderKey(owner, folder);
+    const was = before[key];
+    if (!was) {
+      const { level: folderLevel, path, indexFile, index, stale } = folder;
+      added.push({ level: folderLevel, path, indexFile, index, stale });
+      continue;
     }
-    // A folder no longer attached leaves what was read of it removed.
-    if (folder && !changed.has(read)) return [];
-    const change = changed.get(read) === undefined ? 'removed' : 'modified';
-    return [{ ...piece, change, revision: folder?.revision ?? null }];
-  });
+    const now = after[key]!;
+    const entries = folder.index.entries.filter((entry) => was[entry.id] !== now[entry.id]);
+    const removed = Object.keys(was).filter((id) => !(id in now));
+    if (entries.length || removed.length) {
+      const { path, indexFile, revision } = folder;
+      changed.push({ path, indexFile, revision, entries, removed });
+    }
+  }
+  return {
+    added,
+    changed,
+    told: () => {
+      const states = folders.map((folder) => ('problem' in folder ? folder : hashed(folder)));
+      owner.write(() => {
+        keep(owner, states);
+        putSpecGiven(owner.ctx, owner.session, after);
+      });
+    },
+  };
 }
 
 export interface SpecProblem {
   severity: 'error' | 'warning';
   /** The entry the problem is in; absent for what the index does not list. */
   id?: string | undefined;
-  /** A markdown file the index leaves out. */
+  /** A file the index leaves out. */
   unlisted?: string | undefined;
   message: string;
 }
@@ -838,7 +1270,13 @@ export interface SpecCheck {
   problems: SpecProblem[];
 }
 
-function markdownFiles(folder: string, unreadable: string[], under = ''): string[] {
+// Every file the index should account for: dotfiles, `node_modules` and `ignored` paths apart.
+function folderFiles(
+  folder: string,
+  ignored: ReturnType<typeof specIgnore>,
+  unreadable: string[],
+  under = '',
+): string[] {
   let entries: ReturnType<typeof readdirEntries>;
   try {
     entries = readdirEntries(join(folder, under));
@@ -849,14 +1287,16 @@ function markdownFiles(folder: string, unreadable: string[], under = ''): string
   return entries.flatMap((entry) => {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') return [];
     const path = under ? `${under}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return markdownFiles(folder, unreadable, path);
-    return entry.name.endsWith('.md') ? [path] : [];
+    if (ignored(path, entry.isDirectory())) return [];
+    if (entry.isDirectory()) return folderFiles(folder, ignored, unreadable, path);
+    // A link to a folder is not walked, and is no file.
+    return entry.isSymbolicLink() && stat(join(folder, path))?.isDirectory() ? [] : [path];
   });
 }
 
 /**
- * A folder's index against its files: missing files and headings are errors, markdown files left out
- * are warnings. An invalid index throws.
+ * A folder's index against its files: missing files and headings are errors, files left out are
+ * warnings. An invalid index throws.
  */
 export function checkSpecFolder(input: SpecFolderInput, env: NodeJS.ProcessEnv): SpecCheck {
   const folder = resolve(input.cwd ?? process.cwd(), expandHome(input.path, env));
@@ -865,8 +1305,17 @@ export function checkSpecFolder(input: SpecFolderInput, env: NodeJS.ProcessEnv):
     throw new RucherError('INVALID_SPEC', `No spec folder ${folder}`);
   }
   if (!stat(join(folder, indexFile))) return { folder, indexFile, problems: [] };
-  const text = readInside(folder, indexFile);
-  const index = parseSpecIndex(text, join(folder, indexFile));
+  return checkSpecText(folder, indexFile, readInside(folder, indexFile));
+}
+
+/** The same check for an index the folder does not hold yet. */
+export function checkSpecText(
+  folder: string,
+  indexFile: string,
+  text: string,
+  origin = join(folder, indexFile),
+): SpecCheck & { index: SpecIndex } {
+  const index = parseSpecIndex(text, origin);
   const lines = specIndexLines(text);
   const problems: SpecProblem[] = [];
   index.entries.forEach((entry, at) => {
@@ -892,8 +1341,9 @@ export function checkSpecFolder(input: SpecFolderInput, env: NodeJS.ProcessEnv):
   });
   const listed = new Set(index.entries.map((entry) => entry.path));
   const unreadable: string[] = [];
-  for (const path of markdownFiles(folder, unreadable).sort()) {
-    if (!listed.has(path)) {
+  const ignored = specIgnore(index.ignore ?? []);
+  for (const path of folderFiles(folder, ignored, unreadable).sort()) {
+    if (!listed.has(path) && path !== indexFile) {
       problems.push({ severity: 'warning', unlisted: path, message: `${path}: not in the index` });
     }
   }
@@ -916,7 +1366,15 @@ export interface SpecPanelChange {
   readers: SpecReader[];
 }
 
+export interface SpecHolder {
+  level: SpecLevel;
+  session?: string | undefined;
+  agent?: string | undefined;
+  sessionName?: string | undefined;
+}
+
 export interface SpecPanelFolder extends SpecFolder {
+  holders: SpecHolder[];
   problem?: string | undefined;
   revision: string | null;
   entries: { id: string; path: string; description: string }[];
@@ -927,7 +1385,7 @@ export interface SpecPanelFolder extends SpecFolder {
   unlisted: string[];
   problems: string[];
   /** Asks an agent to redo the index; absent when nothing is to be redone. */
-  request?: string | undefined;
+  regen?: SpecLaunch | undefined;
 }
 
 // The workspace's folders, then those of its sessions and their agents, each once.
@@ -964,7 +1422,7 @@ function panelChanges(
   folder: Loaded,
   sessions: ReadonlySet<string>,
 ): SpecPanelChange[] {
-  const pieceOf = pieceReader(folder);
+  const pieceOf = pieceReader(folder, readState);
   const readers = new Map<string, FolderSpecReadRow[]>();
   for (const read of listFolderSpecReads(owner.ctx, folder.key, folder.indexFile)) {
     if (!sessions.has(read.session)) continue;
@@ -973,7 +1431,7 @@ function panelChanges(
   }
   const changes = new Map<string, SpecPanelChange>();
   for (const reads of readers.values()) {
-    for (const { read, hash } of outdatedReads(pieceOf, reads)) {
+    for (const { read, hash } of outdatedReads(pieceOf, reads).stale) {
       const reader = readerOf(owner.ctx, read);
       if (!reader) continue;
       const ref = read.section === null ? read.entry : `${read.entry}#${read.section}`;
@@ -990,13 +1448,37 @@ function panelChanges(
   return [...changes.values()];
 }
 
+export const holderKey = ({ path, indexFile }: { path: string; indexFile: string }) =>
+  `${stat(path) ? realPathStrict(path) : path}\n${indexFile}`;
+
+function holdersOf(owner: SpecOwner, sessions: readonly string[]): Map<string, SpecHolder[]> {
+  const holders = new Map<string, SpecHolder[]>();
+  const add = (folder: { path: string; indexFile: string }, holder: SpecHolder) => {
+    const key = holderKey(folder);
+    holders.set(key, [...(holders.get(key) ?? []), holder]);
+  };
+  for (const folder of workspaceFolders(owner.workspace, owner.env)) {
+    add(folder, { level: 'workspace' });
+  }
+  for (const session of sessions) {
+    const sessionName = getSession(owner.ctx, session)?.name ?? session;
+    for (const row of listAttachedSpecFolders(owner.ctx, session)) {
+      const agent = row.agentId === null ? undefined : getAgentById(owner.ctx, row.agentId)?.name;
+      add(row, { level: level(row), session, sessionName, ...(agent && { agent }) });
+    }
+  }
+  return holders;
+}
+
 function panelFolder(
   owner: SpecOwner,
   loaded: Attempt,
   sessions: ReadonlySet<string>,
+  holders: ReadonlyMap<string, SpecHolder[]>,
 ): SpecPanelFolder {
   const { level: folderLevel, path, indexFile } = loaded;
-  const base = { level: folderLevel, path, indexFile };
+  const held = holders.get(holderKey(loaded)) ?? [];
+  const base = { level: folderLevel, path, indexFile, holders: held };
   if ('problem' in loaded) {
     const empty = { entries: [], changed: [], outdated: [], unlisted: [], problems: [] };
     return { ...base, ...empty, problem: loaded.problem, revision: null };
@@ -1005,16 +1487,22 @@ function panelFolder(
   const outdatedIds = loaded.entries
     .filter((entry) => outdated(history, entry))
     .map((entry) => entry.id);
-  const checked = checkSpecFolder({ path: loaded.real, index: indexFile }, owner.env).problems;
+  // Nothing is checked against an index its author has since rewritten.
+  const checked: SpecProblem[] =
+    loaded.invalid === undefined
+      ? checkSpecFolder({ path: loaded.real, index: indexFile }, owner.env).problems
+      : [{ severity: 'error', message: loaded.invalid }];
   const errors = checked.filter((problem) => problem.severity === 'error');
   const unlisted = checked.flatMap((problem) => problem.unlisted ?? []);
   const ids = [...new Set([...outdatedIds, ...errors.flatMap((problem) => problem.id ?? [])])];
   const wrong = errors.map((problem) => problem.message);
   // What could not be read is shown, but no rewrite of the index mends it.
-  const problems = checked
-    .filter((problem) => problem.unlisted === undefined)
-    .map((problem) => problem.message);
-  const asked = [...wrong, ...unlisted.map((file) => `${file}: not in the index`)];
+  const problems = [
+    ...(loaded.stale ? [loaded.stale] : []),
+    ...checked
+      .filter((problem) => problem.unlisted === undefined)
+      .map((problem) => problem.message),
+  ];
   return {
     ...base,
     revision: loaded.revision,
@@ -1027,13 +1515,13 @@ function panelFolder(
     outdated: outdatedIds,
     unlisted,
     problems,
-    ...((ids.length > 0 || asked.length > 0) && {
-      request: specIndexRequestText({
+    ...((ids.length > 0 || wrong.length > 0 || unlisted.length > 0) && {
+      regen: {
         folder: path,
-        indexFile,
-        defaultIndexFile: SPEC_INDEX_FILE,
-        update: { ids, problems: asked },
-      }),
+        ...otherIndex(indexFile),
+        // With problems, the launch reads them and the outdated entries from the folder.
+        ...(!wrong.length && !unlisted.length && { entries: ids }),
+      },
     }),
   };
 }
@@ -1043,12 +1531,13 @@ export function specPanel(owner: SpecOwner, sessions: readonly string[]): SpecPa
   const folders = panelFolders(owner, sessions).map((folder) => tryLoad(owner, folder));
   owner.write(() => keep(owner, folders));
   const readers = new Set(sessions);
+  const holders = holdersOf(owner, sessions);
   return folders.map((folder) => {
     try {
-      return panelFolder(owner, folder, readers);
+      return panelFolder(owner, folder, readers, holders);
     } catch (error) {
       // One folder never takes the others' state with it.
-      return panelFolder(owner, { ...folder, problem: reason(error) }, readers);
+      return panelFolder(owner, { ...folder, problem: reason(error) }, readers, holders);
     }
   });
 }
