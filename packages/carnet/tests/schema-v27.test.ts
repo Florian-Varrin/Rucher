@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vite-plus/test';
 import { V20_KIND_DEFS } from '../src/db/v20-kind-defs.ts';
 import { CHANGE_TRIGGER_NAMES, MEMORY_DB, migrate, schemaVersion } from '../src/index.ts';
+import { withoutLaterTriggers } from './later-triggers.ts';
 
 const SESSION = '0360889d-99c7-4c8f-8447-50ce30696e5a';
 
@@ -104,9 +105,7 @@ test('v27 names the harness and the interface, and gives each session its mode',
   for (const gone of ['sessions_host_pid', 'agents_host_agent_id'])
     expect(names(db, 'index')).not.toContain(gone);
   expect(names(db, 'trigger')).toEqual(
-    expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs|passed_up)_/.test(name)),
-    ),
+    expect.arrayContaining(withoutLaterTriggers(CHANGE_TRIGGER_NAMES)),
   );
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 });

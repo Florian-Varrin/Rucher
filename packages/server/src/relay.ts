@@ -77,7 +77,7 @@ export class Relay {
     }
   }
 
-  // The agents' log and what the supervisor must be called to, as this batch moved them.
+  // The agents' log, as this batch moved it.
   private tell(page: readonly Change[], notify: Notify): void {
     this.publish(this.feed.observe(page), notify);
   }
@@ -97,7 +97,7 @@ export class Relay {
     this.publish(this.feed.flushAll(), notify);
   }
 
-  private publish({ lines, attention }: FeedOutput, notify: Notify): void {
+  private publish({ lines }: FeedOutput, notify: Notify): void {
     for (const session of new Set(lines.map((line) => line.session))) {
       const moved = new Set(lines.map((line) => line.id));
       const jobs = lines.flatMap((line) => (line.session === session ? (line.job ?? []) : []));
@@ -106,7 +106,6 @@ export class Relay {
         notify('job.changed', { session, line });
       }
     }
-    for (const item of attention) notify('attention', item);
   }
 
   private derive(change: Change, notify: Notify): void {

@@ -69,6 +69,7 @@ import {
   pendingItems,
   setRunnableHarnesses,
   type TokenLimit,
+  failedTurnNotice,
 } from '@rucher/core';
 import {
   type Effort,
@@ -353,8 +354,6 @@ export class Runners {
       {
         store: options.store,
         harness: options.harness.id,
-        notify: (session, title, body) =>
-          options.emit('attention', { session, reason: 'waiting', title, body }),
         changed: options.changed,
         readModels: () => void this.readCatalogues(),
         log: options.log,
@@ -1415,7 +1414,10 @@ export class Runners {
         carnet.references.list(session, { all: true }).length === 0;
       if (discard) this.options.log(`session ${session} never started: removed`);
       // An owner that dies has failed: the user is called, unlike for one that was closed.
-      else if (!this.stopping) this.closeTurn(carnet, live, true);
+      else if (!this.stopping) {
+        this.closeTurn(carnet, live, true);
+        if (live.activity !== 'idle') this.tellFailedTurn(carnet, session);
+      }
       this.release(carnet, live, { discard });
     } catch (error) {
       this.options.log(`session ${session} release failed: ${(error as Error).message}`);
@@ -1656,9 +1658,14 @@ export class Runners {
     else carnet.turn.end(live.session);
     this.queue.announceAll(carnet, live.session);
     this.closeTurn(carnet, live, failed);
+    if (failed) this.tellFailedTurn(carnet, live.session);
     this.options.changed();
     this.agents.mainIdle(live.session);
     if (!failed) void this.wakeForEnds(live.session);
+  }
+
+  private tellFailedTurn(carnet: Carnet, session: string): void {
+    this.options.emit('attention', failedTurnNotice(carnet, session));
   }
 
   // What it was woken to judge and left waiting becomes the user's.

@@ -56,7 +56,8 @@ export {
   jobCommitFailed,
   jobWorkChangedText,
 } from '@rucher/render';
-export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
+export { AgentFeed, type FeedOutput } from './agent-feed.ts';
+export { failedTurnNotice, type Notice, Notices } from './notices.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   type FolderMove,

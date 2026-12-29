@@ -285,6 +285,24 @@ test('a held launch has no line until it runs, then one that names who asked', a
   expect(await lines()).toEqual([...before, ['Session started', ['next']]]);
 }, 45_000);
 
+test('a held launch and a failed turn are each notified once', async () => {
+  const s = await boot();
+  await s.woken('look');
+  const notices: string[] = [];
+  await s.request().request('state.subscribe', {});
+  s.request().on('attention', ({ title, body }) => notices.push(`${title}: ${body}`));
+  const launch = { name: 'next', task: 't', kind: 'research', mode: 'cold', mission: 'Look.' };
+  expect(await s.call(s.main(), 'agent_create', launch)).toContain(WAITS);
+  const held = 'Waiting on you: Waiting to launch next';
+  await expect.poll(() => notices.filter((notice) => notice === held), soon).toHaveLength(1);
+
+  s.main().report({ type: 'turn-end', reason: 'failed' });
+
+  const failed = 'Turn failed: cart';
+  await expect.poll(() => notices.filter((notice) => notice === failed), soon).toHaveLength(1);
+  expect(notices.filter((notice) => notice === held)).toHaveLength(1);
+}, 45_000);
+
 test('a held answer is withdrawn once the user answered the question', async () => {
   const s = await boot({ autonomy: { gestures: { question: 'human' } } });
   await s.woken('look', { questions: [QUESTION] }, 'free');
@@ -365,7 +383,9 @@ const session = async (s: Booted) =>
 async function threeReports() {
   const s = await boot();
   const called: string[] = [];
-  s.request().on('attention', (payload) => called.push(payload.agent ?? ''));
+  s.request().on('attention', (payload) => {
+    if (payload.agent) called.push(payload.agent);
+  });
   await s.request().request('state.subscribe', {});
   for (const name of NAMES) await s.agent(name, 'research', 'Carts');
   s.main().holding = true;

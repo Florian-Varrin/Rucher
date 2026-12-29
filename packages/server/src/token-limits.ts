@@ -3,11 +3,9 @@ import {
   type Carnet,
   type CarnetStore,
   coversModel,
-  harnessName,
   holdGone,
   holdHarness,
   limitCause,
-  limitTitle,
   runsHarness,
   stillHeld,
   type TokenHold,
@@ -22,8 +20,6 @@ const TRY_MS = 5 * 60_000;
 export interface TokenLimitsOptions {
   store: CarnetStore;
   harness: string;
-  // Told once per limit.
-  notify: (session: string, title: string, body: string) => void;
   changed: () => void;
   // Read before the user is asked, and after a restart.
   readModels: () => void;
@@ -129,7 +125,6 @@ export class TokenLimits {
     }
     if (anew) {
       this.options.log(`${harness} ${this.cause(limit)}`);
-      this.options.notify(session, limitTitle(harnessName(harness), models), this.cause(limit));
     }
     this.options.changed();
     return limit;

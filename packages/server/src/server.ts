@@ -6,6 +6,7 @@ import * as z from 'zod/v4';
 import {
   type AgentEffect,
   AgentFeed,
+  Notices,
   agentFence,
   agentReportData,
   answeredContexts,
@@ -474,7 +475,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   // The list each session's clients were last told, to send it only when it differs.
   const told = new Map<string, string>();
+  const notices = new Notices();
   const moved = new Set<string>();
+  // Whether the feed moved since the applies were last told.
+  let fed = false;
   let stopping: Promise<void> | undefined;
   // What presets.list last answered for each workspace a client listed.
   const listedPresets = new Map<string | undefined, string>();
@@ -509,7 +513,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         : PENDING_EVENTS.has(event)
           ? [(payload as { session: string }).session]
           : [];
-    if (sessions.length === 0) return;
+    if (event === 'changes') fed = true;
+    // A change of no session may still move the applies.
+    if (sessions.length === 0 && event !== 'changes') return;
     if (moved.size === 0) setImmediate(flushMoved);
     for (const session of sessions) moved.add(session);
   }
@@ -587,6 +593,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { carnet, session } = runners.resolve(id);
         for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
         const list = waitingNow(carnet, session);
+        for (const notice of notices.newly(carnet, session, list, runners.isOpen(id))) {
+          broadcast('attention', notice, false);
+        }
         // With nobody to tell, the next client reads the list afresh.
         if (![...connections].some((connection) => connection.client)) {
           told.delete(session.id);
@@ -598,6 +607,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         broadcast('pending.changed', { session: session.id, ...list }, true);
       } catch (error) {
         log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
+      }
+    }
+    if (!fed) return;
+    fed = false;
+    try {
+      tellApplies();
+    } catch (error) {
+      log.write(`applies not told: ${(error as Error).message}`);
+    }
+  }
+
+  // What waits as the server starts was told by the last one, or is read by who connects.
+  function baselineNotices(): void {
+    for (const { name } of listWorkspaces(env)) {
+      try {
+        const carnet = store!.workspace(name);
+        for (const session of carnet.sessions.list({ includeTemp: true })) {
+          if (session.interface !== 'rucher') continue;
+          const list = runners.waiting(carnet, session);
+          notices.baseline(session.id, list, runners.isOpen(session.id));
+        }
+      } catch (error) {
+        log.write(`workspace ${name} waiting lists not read: ${(error as Error).message}`);
       }
     }
   }
@@ -636,7 +668,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   async function runApplies(): Promise<void> {
-    tellApplies();
     await carryOutApplies(await applies!.advance());
     // Not awaited: a commit runs hooks, which must not hold up the queue.
     void retryCommits().catch((error: Error) => log.write(`commits not retried: ${error.message}`));
@@ -2649,6 +2680,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       settlingPassedUp,
     );
+    baselineNotices();
     // What a choice or a hand in left to do when the last server stopped.
     carryOutApplies(applies.owed()).catch((error: Error) =>
       log.write(`apply effects not carried out: ${error.message}`),
@@ -2677,9 +2709,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   function readChanges(read: 'poll' | 'settleAll'): void {
     try {
-      const before = relay.position;
       relay[read]((event, payload) => broadcast(event, payload, false));
-      if (relay.position !== before) tellApplies();
     } catch (error) {
       log.write(`relay error: ${(error as Error).message}`);
     }

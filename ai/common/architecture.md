@@ -69,7 +69,7 @@ Schema v42 stores `agents.nothing_to_apply`. Schema v48 replaces the agent's wor
 - `permissions` (v63, `permissions.ts`, rules in `core/src/permissions.ts`): what the user lets be done on a job, with their sentence. Triggers on jobs, events and sessions end one with its job or at an archive. `core/src/push.ts` decides a push, `core/src/code/git-push.ts` makes it.
 - `token_limits` and `token_holds` (v64 and v65, `token-limits.ts`): each limit met, per harness and models, and what it holds with the choice made. Rules in `core/src/token-limits.ts`, tries and releases in `server/src/token-limits.ts`.
 
-The queue, reply lines and plan versions stay out of the changes feed: their events say them.
+Every table is in the changes feed or says in `UNFED_TABLES` (`db/changes-schema.ts`) why not, and a test reads the schema for it. The queue and reply lines stay out: their events say them.
 
 `agents.harness_ref` (the agent's conversation on its harness, to resume it) is set by `carnet.agents.setHarnessRef`.
 

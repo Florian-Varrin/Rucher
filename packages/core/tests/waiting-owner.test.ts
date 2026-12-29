@@ -2,15 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
-import {
-  AgentFeed,
-  Carnet,
-  type CarnetStore,
-  type Change,
-  MEMORY_DB,
-  openDatabase,
-  transaction,
-} from '../src/index.ts';
+import { Carnet, MEMORY_DB, Notices, openDatabase, transaction } from '../src/index.ts';
 import { pendingList } from '../src/pending.ts';
 import { SESSION, tempDirectory, testHome, testWorkspace } from './helpers.ts';
 
@@ -39,23 +31,12 @@ function handedIn(status: string, apply: 'auto' | 'human') {
     kind: status === 'answer' || status === 'discussing' ? 'free' : 'research',
     job,
   });
-  const store = { env, db: carnet.db, workspace: () => carnet } as unknown as CarnetStore;
-  const feed = new AgentFeed(store);
-  const read = () => {
-    feed.observe(
-      [
-        {
-          workspace: 'w',
-          session: SESSION,
-          entity: 'agent',
-          at: new Date().toISOString(),
-        } as Change,
-      ],
-      0,
-    );
-    return feed.flush(SESSION);
+  const notices = new Notices();
+  const newly = () => {
+    const session = carnet.sessions.require(SESSION);
+    return notices.newly(carnet, session, pendingList(carnet, SESSION, []), true);
   };
-  read();
+  newly();
   const reportPath = join(root, 'look.md');
   writeFileSync(reportPath, '## For the main\n\nDone.\n');
   carnet.agents.finishWith(SESSION, 'look', {
@@ -63,7 +44,7 @@ function handedIn(status: string, apply: 'auto' | 'human') {
     ...(status === 'answer' || status === 'discussing' ? { questions: [QUESTION] } : {}),
   });
   carnet.db.prepare('UPDATE agents SET status = ?').run(status);
-  return { carnet, attention: read().attention };
+  return { carnet, attention: newly() };
 }
 
 test.each([

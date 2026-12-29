@@ -127,7 +127,7 @@ async function serve(
   });
   cleanups.unshift(() => client.close());
   const told: string[] = [];
-  client.on('attention', ({ title }) => told.push(title));
+  client.on('attention', ({ body }) => told.push(body));
   await client.request('state.subscribe', {});
   const ids = inCarnet(env, (carnet) =>
     sessions.map(

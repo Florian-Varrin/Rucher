@@ -355,6 +355,30 @@ test('the main is told of an apply the next server finds blocked', async () => {
   expect(await served.told()).toContain('agent one apply blocked: a failed check');
 });
 
+test('a blocked apply enters the waiting list its clients are told, with one notice', async () => {
+  const made = setup('one');
+  mark(made.f.repo, 'mod.txt', 5, 'USER');
+  const served = await serve(made);
+  await served.client.request('state.subscribe', {});
+  const notices: (string | undefined)[] = [];
+  served.client.on('attention', ({ agent }) => notices.push(agent));
+  let waits: string[] = [];
+  served.client.on('pending.changed', ({ items }) => {
+    waits = items.map((item) => item.title);
+  });
+
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+
+  await until(() => expect(waits).toEqual([expect.stringContaining('conflict')]));
+  await until(() => expect(notices).toEqual(['one']));
+  // A trigger that a read or the flush fed would never stop writing.
+  const fed = () => made.f.store.workspace('shop').changes.lastSeq();
+  const last = fed();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(fed()).toBe(last);
+  expect(notices).toEqual(['one']);
+});
+
 test('a blocked apply the human cancelled no longer reads as waiting', async () => {
   const made = setup('one');
   mark(made.f.repo, 'mod.txt', 5, 'USER');

@@ -17,6 +17,11 @@ export function attentionNotice(reason: AttentionReason, subject: string): Atten
   return { title: TITLES[reason], body: subject };
 }
 
+export const turnFailedNotice = (session: string): AttentionNotice => ({
+  title: 'Turn failed',
+  body: session,
+});
+
 export const jobDoneNotice = (job: number, title: string): AttentionNotice => ({
   title: 'Job done',
   body: `job ${job} "${title}"`,
