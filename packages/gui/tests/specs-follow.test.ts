@@ -49,7 +49,7 @@ async function mounted() {
   const panel = mountPanel(context.specs);
   cleanups.push(panel.unmount);
   await panel.view.open();
-  return { ...context, element: panel.element };
+  return { ...context, element: panel.element, click: panel.click };
 }
 
 test('coming back to the app reads the list again, keeping the entry shown', async () => {
@@ -63,6 +63,17 @@ test('coming back to the app reads the list again, keeping the entry shown', asy
   expect(specs.state.shown).not.toBeNull();
   expect(found()).toBeUndefined();
   rpc.close();
+});
+
+test('unfolding under the pointer shows what changed while folded', async () => {
+  const { rpc, found, element, click } = await mounted();
+  await click('specs-toggle');
+  await rpc.request('spec.attach', { workspace: 'shop', folder: FOLDER, holder: SESSION });
+  await click('specs-toggle');
+  element
+    .querySelector('[data-testid="specs-list"]')!
+    .dispatchEvent(new PointerEvent('pointerenter'));
+  await vi.waitFor(() => expect(found()).toBeDefined());
 });
 
 test('the list does not move under the pointer', async () => {

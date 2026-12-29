@@ -40,17 +40,18 @@ function focus(testid: string): boolean {
 const home = () => focus(form.value ? 'specs-path' : 'specs-add');
 
 // A read hashes the files: none for a panel that shows nothing.
-function read(): void {
+function read(shown = false): void {
   const { workspace, specs } = props;
   if (!onScreen.value || props.offline || !workspace) return;
   const known = state.workspace === workspace;
   if (known && state.loading) return;
   // `load` empties the refusal shown.
-  if (known && (state.folders.length > 0 || state.error)) void specs.refresh();
+  if (known && (state.folders.length > 0 || state.error)) void specs.refresh(shown);
   else void specs.load(workspace);
 }
 
-watch([onScreen, () => props.offline, () => props.workspace], read);
+// Unfolding by click puts the list under the pointer, which must not hold back the first read.
+watch([onScreen, () => props.offline, () => props.workspace], ([on], [was]) => read(on && !was));
 watch(
   onScreen,
   (on) => {
@@ -60,7 +61,7 @@ watch(
   },
   { immediate: true },
 );
-onMounted(read);
+onMounted(() => read());
 
 async function open(at?: SpecsAt): Promise<void> {
   const { workspace, layout } = props;

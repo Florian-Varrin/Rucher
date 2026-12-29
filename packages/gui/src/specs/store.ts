@@ -28,8 +28,8 @@ export interface Specs {
   load(workspace: string): Promise<void>;
   /** The workspace now in view: what another one is still being asked no longer shows. */
   turn(workspace: string | null): void;
-  /** Reads the list again, leaving what is on screen. */
-  refresh(): Promise<void>;
+  /** Reads the list again, leaving what is on screen. `now` shows it even while held. */
+  refresh(now?: boolean): Promise<void>;
   /** While off, a change of the folders reads nothing. */
   follow(on: boolean): void;
   /** While held, a list read by `refresh` waits to be shown. */
@@ -163,13 +163,13 @@ export function createSpecs(): Specs {
         }
       });
     },
-    async refresh() {
+    async refresh(now = false) {
       const workspace = state.workspace;
       if (!client || !workspace) return;
       const list = ++listed;
       try {
         const { folders } = await client.request('spec.list', { workspace });
-        if (!held) take(list, folders);
+        if (now || !held) take(list, folders);
         else if (!waiting || waiting.list < list) waiting = { list, folders };
       } catch {
         // What was last read stays.
