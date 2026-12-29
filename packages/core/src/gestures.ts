@@ -1128,7 +1128,7 @@ function passUp(carnet: Carnet, session: string, item: PendingItem, by: Owner): 
 }
 
 /** Passes up the refused commits an orchestrator leaves once its job's work is finished. */
-export function passUpRefused(
+export function passUpRefusedCommits(
   carnet: Carnet,
   { session, job }: Agent,
   items: readonly PendingItem[],

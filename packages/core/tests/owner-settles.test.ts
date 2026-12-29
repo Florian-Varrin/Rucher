@@ -4,11 +4,13 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import type { ApplyEntry } from '@rucher/protocol';
 import { applyLine } from '@rucher/render';
 import { reply } from '../src/actions/reply.ts';
+import type { AgentRuntime } from '../src/agent-runtime.ts';
 import {
   gateTool,
   heldGestures,
   outdated,
   passUpUndecided,
+  runHeld,
   withdrawHeld,
 } from '../src/gestures.ts';
 import { applyContext, endedContext, takeMainContext } from '../src/main-context.ts';
@@ -199,6 +201,35 @@ for (const [tool, args, handed] of [
       { type: 'commit', expected: { who: 'human' }, passedUp: { by: 'main' } },
     ]);
     expect(rows(t)).toHaveLength(1);
+  });
+}
+
+for (const [tool, args] of [
+  ['agent_commit', () => ({ name: 'one' })],
+  ['job_done', (job: number) => ({ job, summary: 'done', commit: true })],
+] as const) {
+  test(`a held ${tool} the user agreed to asks nothing while it is made, and comes back if it fails`, async () => {
+    const t = served();
+    const before = await heldCommit(t, tool, args);
+    const { held } = reply(
+      t.carnet,
+      SESSION,
+      { item: t.items()[0]!.id, option: 'gesture:run' },
+      { permissions: [], forkUnavailable: null },
+    );
+    let fail!: (error: Error) => void;
+    const made = new Promise<never>((_resolve, reject) => (fail = reject));
+    const run = runHeld(t.carnet, SESSION, held!, {
+      commit: () => made,
+      endJob: () => made,
+    } as unknown as AgentRuntime);
+
+    expect(t.items()).toEqual([]);
+    expect(rows(t)).toEqual([]);
+
+    fail(new Error('the hook refuses'));
+    await expect(run).rejects.toThrow('the hook refuses');
+    expect(t.items()).toMatchObject([{ id: before.id, type: 'commit' }]);
   });
 }
 

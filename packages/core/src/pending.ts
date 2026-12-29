@@ -670,9 +670,7 @@ function closedApplyEntries(scope: Scope): Entry[] {
 }
 
 function openHeld(carnet: Carnet, session: string): HeldGesture[] {
-  return heldGestures(carnet, session).filter(
-    (held) => !isRunning(session, held.id) && !outdated(carnet, session, held),
-  );
+  return heldGestures(carnet, session).filter((held) => !outdated(carnet, session, held));
 }
 
 // A held close or commit asks about what was handed in already: one decision, one item.
@@ -687,6 +685,7 @@ function asksAbout(held: HeldGesture): (item: PendingItem) => boolean {
 
 function askedAbout(carnet: Carnet, session: string): ((item: PendingItem) => boolean) | undefined {
   if (!runsAgents(carnet, session)) return undefined;
+  // One being made still answers for them.
   const asks = openHeld(carnet, session).map(asksAbout);
   return asks.length ? (item) => asks.some((about) => about(item)) : undefined;
 }
@@ -1031,7 +1030,8 @@ function closedReport(carnet: Carnet, held: HeldGesture): PendingItem['detail'] 
 function heldEntries(scope: Scope): Entry[] {
   const { carnet, session } = scope;
   if (!runsAgents(carnet, session)) return [];
-  return openHeld(carnet, session).map((held) => {
+  const shown = openHeld(carnet, session).filter(({ id }) => !isRunning(session, id));
+  return shown.map((held) => {
     const agents = held.agents.map(({ name }) => name);
     const steps =
       held.job === null
