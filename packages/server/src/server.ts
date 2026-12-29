@@ -2364,7 +2364,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
   }
 
-  // An answer that settles what was passed up is for the orchestrator to go on with.
+  // The passed up items already told as answered.
+  const answeredUp = new Set<string>();
+
+  // An answer that settles what was passed up is for the orchestrator to go on with: call what
+  // it returns once the answer is given.
+  function settlingPassedUp(session: string): () => void {
+    const before = passedUp(session);
+    // Waiting again, it was passed up anew.
+    for (const id of before.keys())
+      answeredUp.delete(`${runners.resolve(session).session.id}:${id}`);
+    return () => {
+      if (before.size === 0) return;
+      const { carnet, session: row } = runners.resolve(session);
+      const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
+      for (const [id, data] of before) {
+        // Calls under way see the same item settled: one of them tells it.
+        const key = `${row.id}:${id}`;
+        if (waits.has(id) || answeredUp.has(key)) continue;
+        answeredUp.add(key);
+        carnet.mainContext.enqueue(row.id, { kind: 'lead.answered', data });
+      }
+      runners.lead(row.id);
+    };
+  }
+
   async function answering(
     name: string,
     params: { session: string },
@@ -2373,17 +2397,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { session } = params;
     const open = runners.resolve(session);
     waitingNow(open.carnet, open.session);
-    const before = passedUp(session);
+    const settled = settlingPassedUp(session);
     const result = await run();
     const found = runners.resolve(session);
     userGesture(found.carnet, found.session.id, name, params);
-    if (before.size === 0) return result;
-    const { carnet, session: row } = runners.resolve(session);
-    const waits = new Set(runners.waiting(carnet, row).items.map((item) => item.id));
-    for (const [id, data] of before) {
-      if (!waits.has(id)) carnet.mainContext.enqueue(row.id, { kind: 'lead.answered', data });
-    }
-    runners.lead(row.id);
+    settled();
     return result;
   }
 
@@ -2629,6 +2647,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         relay.poll((event, payload) => broadcast(event, payload, false));
         advanceApplies();
       },
+      settlingPassedUp,
     );
     // What a choice or a hand in left to do when the last server stopped.
     carryOutApplies(applies.owed()).catch((error: Error) =>

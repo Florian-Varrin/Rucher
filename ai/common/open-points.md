@@ -20,4 +20,3 @@ Not settled or not built yet. A resolved point is deleted; its reason moves to `
 - **A launch proposal has no decider pre-fill and no task templates yet**: spec §10 lets a decider (§12) or a template open a proposal without a main turn; only the main (`launch_prepare`, `launch_propose`) and Launch direct (`launch.suggest`) produce one today. The proposal storage takes a ready proposal from either later.
 - **A budget of a job and its pull request are not part of its end.**
 - **An end that fails after its client is gone gives no reason**: `job.done` answers the call only, so the app shows the control again and the reason comes at the next try.
-- **An answer the session gives with its own tools to a passed up item does not wake the orchestrator**: only the clients' methods do. A passed up mark on a step or wave item is not cleared when the item goes, so the same id coming back still carries it.

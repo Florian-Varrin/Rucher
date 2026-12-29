@@ -29,7 +29,7 @@ const SESSION_LINES: ReadonlySet<string> = new Set([
   'job.done',
 ]);
 
-// What makes it take a turn; the other lines wait for that turn.
+// What makes whoever leads take a turn; the other lines wait for that turn.
 const WAKING = new Set([
   'agent.ended',
   'agent.failed',
@@ -42,6 +42,9 @@ const WAKING = new Set([
   'job.ready',
   VERIFY_HELD,
 ]);
+
+// The user's answers: the session reads them with its next turn.
+const ANSWERS: ReadonlySet<string> = new Set(['gesture.answered', 'lead.answered']);
 
 const wakesLead = (item: MainContextItem) => WAKING.has(item.kind);
 
@@ -286,6 +289,54 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     rules: workspaceRules(carnet.workspace) || undefined,
     specs: specMap(carnet, session, agent.name),
   });
+}
+
+/**
+ * The unread lines the session is to take a turn for. A line about an agent whose item is the
+ * session's counts whatever its kind. `unread`: delivered lines it has not read yet.
+ */
+export function sessionOwed(
+  carnet: Carnet,
+  session: string,
+  unread: ReadonlySet<number> = new Set(),
+): MainContextItem[] {
+  const lines = unread.size
+    ? carnet.mainContext
+        .list(session)
+        .toReversed()
+        .filter((item) => item.deliveredAt === null || unread.has(item.id))
+    : carnet.mainContext.pending(session);
+  // A gesture of the user wakes nobody.
+  const own = lines.filter(
+    (item) =>
+      item.actor === null && !ANSWERS.has(item.kind) && ledJob(carnet, session, item) === undefined,
+  );
+  if (own.length === 0) return [];
+  const items = pendingItems(carnet, session, []).filter((item) => item.expected?.who === 'owner');
+  return own.filter((item) => {
+    const agent = item.agentId === null ? undefined : carnet.agents.byId(item.agentId);
+    const theirs = !!agent && items.some((one) => one.agent === agent.name);
+    if (!wakesLead(item)) return theirs;
+    // A step of an approved plan is told with the next turn, unless the session is to judge it.
+    if (item.kind === 'agent.ended' && agent && carnet.steps.planned(agent.id)) return theirs;
+    return true;
+  });
+}
+
+const HELD = 'session.held';
+const RELEASED = 'session.released';
+
+/** Whether the session waits for the user, as after a Stop or a failed turn. */
+export function sessionHeld(carnet: Carnet, session: string): boolean {
+  const [last] = carnet.mainContext.list(session, { kinds: [HELD, RELEASED], limit: 1 });
+  return last?.kind === HELD;
+}
+
+export function setSessionHeld(carnet: Carnet, session: string, held: boolean): void {
+  if (sessionHeld(carnet, session) === held) return;
+  const { id } = carnet.mainContext.enqueue(session, { kind: held ? HELD : RELEASED });
+  // A mark, never read by anyone.
+  carnet.mainContext.deliver(session, 'tool', [id]);
 }
 
 // A hand-in that waits on the human alone says nothing the orchestrator is to judge.

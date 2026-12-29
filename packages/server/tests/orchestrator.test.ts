@@ -256,6 +256,17 @@ test('a plan of one step stays with the session', async () => {
   expect(s.owner()).toBe('session');
 }, 30_000);
 
+test('a session is woken once every step of a job it leads is finished', async () => {
+  const s = await boot();
+  await s.approve(plan(step('s1', 'alpha')));
+  await s.started('alpha');
+  await s.handIn('alpha');
+  const finished = () => s.main().sent.filter((input) => /:finished[",]/.test(input.text));
+  await expect.poll(() => finished().length, soon).toBe(1);
+  await quiet();
+  expect(finished()).toHaveLength(1);
+}, 30_000);
+
 test('a session that leads a plan is woken once for a step it is to judge', async () => {
   const s = await boot();
   await s.approve(plan(step('s1', 'alpha')));
@@ -386,6 +397,18 @@ test('what it passes up is marked, and the answer wakes it', async () => {
   await s.reply(item.id, close.id);
   await expect.poll(() => s.wakes().length, soon).toBe(2);
   expect(s.wakes()[1]).toContain('the human answered what was passed up');
+}, 45_000);
+
+test('the session settles what was passed up with its own tools, and it is woken', async () => {
+  const s = await boot();
+  await s.led();
+  await s.handIn('alpha');
+  await expect.poll(() => s.wakes().length, soon).toBe(1);
+  await expect.poll(() => s.runnersOf(s.lead().name).at(-1)!.closed, soon).toBe(true);
+  await s.call('agent_update', { name: 'alpha', pass_up: 'your call' });
+  await s.say('call agent_drop {"name":"alpha"}');
+  await expect.poll(() => s.wakes().length, soon).toBe(2);
+  expect(s.wakes()[1]).toContain('was passed up');
 }, 45_000);
 
 test('a restart of the server starts it again with what it missed, once', async () => {

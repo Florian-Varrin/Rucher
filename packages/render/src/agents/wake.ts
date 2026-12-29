@@ -206,7 +206,8 @@ const ENDS = /^<rucher-wake ends="([^"]*)">\n[\s\S]*\n<\/rucher-wake>$/;
 const listed = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 
-const END_CASES = ['ended', 'blocked', 'failed', 'held'] as const;
+// `stuck` and `finished` are said of a job.
+const END_CASES = ['ended', 'blocked', 'failed', 'held', 'stuck', 'finished'] as const;
 export type EndCase = (typeof END_CASES)[number];
 
 export interface AgentEnd {
@@ -226,13 +227,17 @@ const told = (ends: readonly AgentEnd[]) =>
 export function endsWakeText(ends: readonly AgentEnd[]): string {
   const yours = ends.filter((end) => end.yours).map((end) => end.name);
   const left = 'say in one or two lines what is ready, then stop and decide nothing.';
-  const others = yours.length < ends.length ? ` For the rest, ${left}` : '';
+  const jobs = ends.filter((end) => end.how === 'stuck' || end.how === 'finished').length;
+  const lead = jobs ? 'You lead the job: act on what its line says.' : '';
+  const others = yours.length + jobs < ends.length ? ` For the rest, ${left}` : '';
   return [
     `<rucher-wake ends="${ends.map(({ name, how }) => `${name}:${how}`).join(',')}">`,
     `From the server, not the human: ${told(ends)}. The rucher-context lines say more, and what is next.`,
-    yours.length === 0
-      ? `If the human told you to handle this yourself, go on. If not, ${left}`
-      : `${listed(yours)} ${yours.length > 1 ? 'wait' : 'waits'} on you: read each report, then answer, triage or send back. What you leave undecided at the end of this turn goes to the human.${others}`,
+    yours.length > 0
+      ? `${listed(yours)} ${yours.length > 1 ? 'wait' : 'waits'} on you: read each report, then answer, triage or send back. What you leave undecided at the end of this turn goes to the human.${lead && ` ${lead}`}${others}`
+      : lead
+        ? `${lead}${others}`
+        : `If the human told you to handle this yourself, go on. If not, ${left}`,
     '</rucher-wake>',
   ].join('\n');
 }
