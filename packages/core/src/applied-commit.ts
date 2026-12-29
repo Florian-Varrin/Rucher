@@ -90,6 +90,12 @@ export const askedOf = (carnet: Carnet, agentId: number): AskedCommit | undefine
     .map(({ id }) => askedCommit(carnet, id))
     .find(Boolean);
 
+/** Whether its commit was refused with nothing else in its way, and nobody has it in hand since. */
+export function commitRefused(carnet: Carnet, agentId: number): boolean {
+  const asked = askedOf(carnet, agentId);
+  return !!asked && !asked.behind && !asked.handed;
+}
+
 /** The handover to the session of an agent's commit. */
 export function handedCommit(carnet: Carnet, agentId: number): AskedCommit['handed'] {
   return appliedOf(carnet, agentId)

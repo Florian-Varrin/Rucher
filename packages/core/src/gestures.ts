@@ -24,6 +24,7 @@ import {
   behindOnlyClosed,
   commitable,
   commitBehind,
+  commitRefused,
   handedCommit,
   handToSession,
 } from './applied-commit.ts';
@@ -41,6 +42,7 @@ import {
   JOB_DONE_TOOL,
   requireSteps,
   stepsUnderWay,
+  workFinished,
 } from './job-end.ts';
 import { findJob } from './jobs.ts';
 import { isSpecAgent } from './spec-job.ts';
@@ -1110,17 +1112,34 @@ export function passUpUndecided(
         continue;
       }
     }
-    if (by === 'orchestrator' && work !== undefined && sessionMayCommit(carnet, session, item)) {
-      const why = GESTURE_REASONS.undecided(by);
-      handToSession(carnet, work, { from: leaderName(carnet, session, item), why });
-      continue;
-    }
-    carnet.passedUp.mark(session, item.id, {
-      by: by === 'session' ? 'main' : 'orchestrator',
-      why: GESTURE_REASONS.undecided(by),
-    });
+    passUp(carnet, session, item, by);
   }
   return effects;
+}
+
+function passUp(carnet: Carnet, session: string, item: PendingItem, by: Owner): void {
+  const why = GESTURE_REASONS.undecided(by);
+  if (by === 'orchestrator' && sessionMayCommit(carnet, session, item)) {
+    const work = Number(item.id.split(':')[1]);
+    handToSession(carnet, work, { from: leaderName(carnet, session, item), why });
+    return;
+  }
+  carnet.passedUp.mark(session, item.id, { by: by === 'session' ? 'main' : 'orchestrator', why });
+}
+
+/** Passes up the refused commits an orchestrator leaves once its job's work is finished. */
+export function passUpRefused(
+  carnet: Carnet,
+  { session, job }: Agent,
+  items: readonly PendingItem[],
+): void {
+  if (job === null || !workFinished(carnet, session, job)) return;
+  for (const item of items) {
+    if (item.type !== 'commit' || item.job?.id !== job || item.expected?.who !== 'owner') continue;
+    if (commitRefused(carnet, Number(item.id.split(':')[1]))) {
+      passUp(carnet, session, item, 'orchestrator');
+    }
+  }
 }
 
 /** Marks as passed up what its owner's time ran out on; false when there is none. */

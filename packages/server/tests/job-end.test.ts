@@ -1464,6 +1464,43 @@ test('on commit auto, a refused hook is told to the orchestrator', async () => {
   expect(s.commits()).toEqual([]);
 });
 
+test.each(['a report', 'a change'])(
+  'on commit auto, a commit refused before the last step, %s, ends with the session, then the user',
+  async (last) => {
+    const s = await boot(AUTO);
+    refuse(s.repo);
+    const second = last === 'a report' ? research('s2', 'bravo', []) : implement('s2', 'bravo');
+    await s.start([implement('s1', 'alpha'), second]);
+    const lead = () => s.sent(s.lead().name).join('\n');
+    const main = () =>
+      s
+        .main()
+        .sent.map((input) => input.text)
+        .join('\n');
+    await s.change('alpha');
+    await s.applied('alpha');
+    await expect.poll(lead, soon).toContain('no hats on fridays');
+    // The orchestrator's turn is over, and the commit still its own while a step is at work.
+    await s.say('go on', s.lead().name);
+    expect(main()).not.toContain('leaves the commit of alpha');
+
+    if (last === 'a report') {
+      await s.atWork('bravo');
+      await s.handIn('bravo');
+    } else {
+      await s.change('bravo');
+      await s.applied('bravo');
+    }
+
+    await expect.poll(lead, soon).toContain('The commit of alpha was refused');
+    await expect.poll(main, soon).toContain('leaves the commit of alpha to you');
+    await expect
+      .poll(async () => (await s.pending()).find((item) => item.agent === 'alpha')?.expected, soon)
+      .toEqual({ who: 'human', why: 'the session did not decide' });
+    expect(s.commits()).toEqual([]);
+  },
+);
+
 test('on commit auto, a refused hook wakes a session that leads itself', async () => {
   const s = await boot(AUTO);
   refuse(s.repo);
