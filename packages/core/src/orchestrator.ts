@@ -109,13 +109,19 @@ export function leadStays(agent: Agent): boolean {
 }
 
 /** False when its state does not allow the move. */
-export function moveLead(carnet: Carnet, id: number, move: LeadMove): boolean {
+export function moveLead(
+  carnet: Carnet,
+  id: number,
+  move: LeadMove,
+  // Agents on their way back, which are not told as down.
+  comingBack: (agent: number) => boolean = () => false,
+): boolean {
   const lead = carnet.agents.byId(id);
   if (!lead || !FROM[move.to].includes(leadState(lead))) return false;
   if (move.to === 'reopen' || move.to === 'resume') {
     if (!lead.stopped) return true;
     carnet.agents.clearStop(id);
-    tellDown(carnet, lead);
+    tellDown(carnet, lead, comingBack);
     return true;
   }
   const cause = move.to === 'close' ? move.cause : move.to === 'stop' ? LEAD_STOPPED : LEAD_CRASHED;
@@ -125,7 +131,11 @@ export function moveLead(carnet: Carnet, id: number, move: LeadMove): boolean {
 }
 
 // Every way back says which agents of the job are down, unless it has read it already.
-function tellDown(carnet: Carnet, lead: Agent): void {
+function tellDown(
+  carnet: Carnet,
+  lead: Agent,
+  comingBack: (agent: number) => boolean = () => false,
+): void {
   const { session } = lead;
   const lines = carnet.mainContext.list(session);
   for (const agent of carnet.agents.list(session)) {
@@ -133,6 +143,7 @@ function tellDown(carnet: Carnet, lead: Agent): void {
     if (agent.job !== lead.job || agent.role === 'orchestrator' || stopped?.kind !== 'down') {
       continue;
     }
+    if (comingBack(agent.id)) continue;
     const told = lines.some(
       (line) =>
         line.agentId === agent.id &&

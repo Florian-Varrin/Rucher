@@ -152,6 +152,15 @@ export function removeSpecFolder(ctx: Ctx, id: number): void {
   ctx.db.prepare('DELETE FROM spec_folders WHERE id = ?').run(id);
 }
 
+// A workspace's folders are kept in its definition file, which no trigger sees.
+export function noteWorkspaceSpecs(ctx: Ctx, workspace: string): void {
+  ctx.db
+    .prepare(
+      `INSERT INTO changes (at, workspace, entity, id, op) VALUES (?, ?, 'spec_folder', ?, 'update')`,
+    )
+    .run(nowIso(ctx), workspace, workspace);
+}
+
 /** Keeps the text of the last index of a folder that read as valid. */
 export function recordSpecIndex(ctx: Ctx, folder: string, indexFile: string, text: string): void {
   ctx.db

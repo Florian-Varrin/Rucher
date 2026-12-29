@@ -137,6 +137,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 async function serve(
   pause: NonNullable<Parameters<typeof startServer>[0]['pause']> = {},
   { root, env } = home(),
+  resumeCut = true,
 ) {
   const harness = fakeHarness();
   const machine = fakeMachine();
@@ -152,6 +153,7 @@ async function serve(
     aliveMs: 30,
     machine: machine.monitor,
     pause: { calmMs: 0, freezeMs: 100, holdMs: 0, ...pause },
+    resumeCut,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
@@ -681,7 +683,7 @@ linux('a paused agent with no place in the queue is marked down at start', async
     carnet.agents.clearStop(id);
     carnet.agents.markStopped(id, { kind: 'paused', cause: 'memory is low' });
   });
-  await serve({}, where).catch(() => undefined);
+  await serve({}, where, false).catch(() => undefined);
   expect(first.agent('one').stopped?.kind).toBe('down');
 });
 
@@ -705,7 +707,7 @@ linux(
         );
       }
     });
-    await serve({}, where).catch(() => undefined);
+    await serve({}, where, false).catch(() => undefined);
     expect(first.agent('final').stopped?.kind).toBe('down');
     expect(first.lines('agent.down').map((line) => line.data)).toMatchObject([{ name: 'back' }]);
   },

@@ -17,6 +17,7 @@ import {
   recordSpecRead,
   putSpecGiven,
   recordSpecSnapshot,
+  noteWorkspaceSpecs,
   removeSpecFolder,
   removeSpecGiven,
   requireAgent,
@@ -432,6 +433,7 @@ function writtenSpecs(owner: SpecOwner) {
   const { workspace } = owner;
   if (!workspace) throw new RucherError('INVALID_SPEC', 'No workspace to attach to');
   return {
+    name: workspace.name,
     definition: workspace.definition,
     folders: workspaceFolders(workspace, owner.env),
     written: (workspace.specs ?? []) as unknown[],
@@ -442,7 +444,7 @@ export function attachWorkspaceSpecFolder(
   owner: SpecOwner,
   input: SpecFolderInput,
 ): AttachedSpecFolder {
-  const { definition, folders, written } = writtenSpecs(owner);
+  const { name, definition, folders, written } = writtenSpecs(owner);
   const absolute = resolve(expandHome(input.path, owner.env));
   const indexFile = indexFileName(input.index ?? SPEC_INDEX_FILE);
   const folder: SpecFolder = { level: 'workspace', path: absolute, indexFile };
@@ -455,18 +457,20 @@ export function attachWorkspaceSpecFolder(
     const path = input.path.startsWith('~') ? input.path : absolute;
     const item = indexFile === SPEC_INDEX_FILE ? path : { path, index: indexFile };
     writeWorkspaceSpecs(definition, [...written, item]);
+    owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
   }
   return { ...folder, added };
 }
 
 export function detachWorkspaceSpecFolder(owner: SpecOwner, input: SpecFolderInput): void {
-  const { definition, folders, written } = writtenSpecs(owner);
+  const { name, definition, folders, written } = writtenSpecs(owner);
   const same = sameWorkspaceFolder(owner, input);
   const kept = written.filter((_, at) => !same(folders[at]!));
   if (kept.length === written.length) {
     throw new RucherError('SPEC_NOT_FOUND', `No spec folder ${input.path} on the workspace`);
   }
   writeWorkspaceSpecs(definition, kept);
+  owner.write(() => noteWorkspaceSpecs(owner.ctx, name));
 }
 
 /** Each folder with its index, or why it cannot be read. */

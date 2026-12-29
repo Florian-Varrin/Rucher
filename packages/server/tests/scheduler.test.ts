@@ -781,6 +781,14 @@ const progress = async (s: Awaited<ReturnType<typeof boot>>) => {
     .jobs.find((job) => job.progress)!.progress;
 };
 
+// Its turn stays open, so it is not yet woken for what is handed in.
+async function keepLeadBusy(s: Awaited<ReturnType<typeof boot>>) {
+  await s.say('ask hold on', 'lead-1');
+  await expect
+    .poll(() => s.pending().then((items) => items.some((item) => item.type === 'permission')))
+    .toBe(true);
+}
+
 test('the approved plan says where each step stands, and its choices act', async () => {
   const s = await boot();
   await s.approve(
@@ -808,6 +816,7 @@ test('the approved plan says where each step stands, and its choices act', async
   });
   s.db((open) => open.exec("UPDATE agents SET waiting_for_room_since = NULL WHERE name = 'alpha'"));
 
+  await keepLeadBusy(s);
   await s.handIn('alpha');
   expect((await shown(s)).live('s1')).toMatchObject({
     text: 'handed in · → orchestrator',
@@ -851,6 +860,7 @@ test('a step its loop sent back says the round', async () => {
     ),
   );
   await s.started('alpha');
+  await keepLeadBusy(s);
   await s.handIn('alpha');
   await s.started('charlie');
   await s.handIn('charlie', {

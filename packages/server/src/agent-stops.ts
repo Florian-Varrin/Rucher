@@ -307,7 +307,10 @@ export function agentResumer({ store, resolve, resume, log }: AgentResumerOption
       };
     }
     const all = resumeAll(store(), id);
-    const take = only ? all.take.filter(only) : all.take;
+    // Orchestrators last: their way back says which agents of the job are still down.
+    const take = (only ? all.take.filter(only) : all.take).toSorted(
+      (a, b) => Number(a.role === 'orchestrator') - Number(b.role === 'orchestrator'),
+    );
     const { leftOut } = all;
     if (preview) {
       const taken = take.map((agent) => ({

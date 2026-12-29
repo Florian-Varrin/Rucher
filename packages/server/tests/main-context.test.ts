@@ -205,7 +205,7 @@ test('an inject and a discussion from a client are queued; a blocked end says wh
   expect(text).toContain('carts expire in cron.ts');
   expect(text).toContain('question 1/1 is being discussed by the supervisor with');
   expect(text).toContain('agent probe launched');
-  expect(text).toContain('blocked: redis down · waits on the human');
+  expect(text).toContain('blocked: redis down · waits on you');
 });
 
 test('a promote and a Modify from a client are queued for the main', async () => {

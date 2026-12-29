@@ -16,7 +16,7 @@ export async function bootHost(
   options: Partial<
     Pick<
       Parameters<typeof startServer>[0],
-      'wakeDelayMs' | 'closeTimeoutMs' | 'decider' | 'machine' | 'pause'
+      'wakeDelayMs' | 'closeTimeoutMs' | 'decider' | 'machine' | 'pause' | 'resumeCut'
     >
   > = {},
 ) {

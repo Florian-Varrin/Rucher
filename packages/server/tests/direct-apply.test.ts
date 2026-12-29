@@ -357,6 +357,7 @@ test('the main is told of an apply the next server finds blocked', async () => {
 
 test('a blocked apply enters the waiting list its clients are told, with one notice', async () => {
   const made = setup('one');
+  made.f.byHand();
   mark(made.f.repo, 'mod.txt', 5, 'USER');
   const served = await serve(made);
   await served.client.request('state.subscribe', {});
@@ -381,6 +382,7 @@ test('a blocked apply enters the waiting list its clients are told, with one not
 
 test('a blocked apply the human cancelled no longer reads as waiting', async () => {
   const made = setup('one');
+  made.f.byHand();
   mark(made.f.repo, 'mod.txt', 5, 'USER');
   const served = await serve(made);
   await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
@@ -397,6 +399,7 @@ test('a blocked apply the human cancelled no longer reads as waiting', async () 
 
 test('the main is told of an apply sent back', async () => {
   const made = setup('one');
+  made.f.byHand();
   mark(made.f.repo, 'mod.txt', 5, 'USER');
   const served = await serve(made);
   await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });

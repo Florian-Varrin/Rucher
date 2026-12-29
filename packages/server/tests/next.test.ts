@@ -172,6 +172,14 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
   const check = launched.agent.name;
   const checker = launched.agent.id;
   await until(() => runnerOf(checker)?.sent.length === 1, 'the verify brief');
+  // A woken turn left open: ended, it would close the verifier the test closes.
+  const asked = next(client, 'permission.requested', () => true);
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'ask hold on',
+  });
+  await asked;
 
   for (const round of [1, 2]) {
     await finish(check, CHECKED);

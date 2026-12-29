@@ -428,6 +428,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const mains = new Map<string, string | null>(
     (cut ? (previous?.mains ?? []) : []).map((id) => [id, null]),
   );
+  // Sessions whose cut agents are not back yet: their orchestrators would be told they are down.
+  const resuming = new Set<string>();
   // A count carried over lasts until this server has run for a while.
   let resumedAt = crashes > 0 ? Date.now() : undefined;
   // Set once a termination signal asked for the stop.
@@ -2636,8 +2638,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         });
       },
-      blocked: (session, agent, id, blocked) =>
-        broadcast('apply.blocked', { session, agent, id, blocked }, true),
+      blocked: (session, agent, id, blocked) => {
+        broadcast('apply.blocked', { session, agent, id, blocked }, true);
+        // A pass moves what was blocked before it, not what it blocks itself.
+        advanceApplies();
+      },
       settled: tellSettled,
       resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || runsHarness(ran)),
     });
@@ -2672,6 +2677,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       harness,
       tokens,
       mcpUrl: () => mcp!.url,
+      resuming: (session) => resuming.has(session),
       emit: (event, payload) => broadcast(event, payload, true),
       changed: () => {
         relay.poll((event, payload) => broadcast(event, payload, false));
@@ -2874,11 +2880,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   async function resumeWhatWasCut(cut: (agent: Agent) => boolean): Promise<void> {
     try {
-      owed = new Set(
-        resumeAll(store!)
-          .take.filter(cut)
-          .map(({ id }) => id),
-      );
+      const take = resumeAll(store!).take.filter(cut);
+      owed = new Set(take.map(({ id }) => id));
+      for (const { session } of take) resuming.add(session);
       if (owed.size + mains.size === 0) return;
       for (const id of mains.keys()) {
         try {
@@ -2907,9 +2911,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
     } catch (error) {
       log.write(`sessions not resumed: ${(error as Error).message}`);
+      resuming.clear();
       return;
     }
-    void resumeAgents(
+    const resumed = resumeAgents(
       {},
       {
         only: ({ id }) => owed.has(id),
@@ -2918,13 +2923,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           if (!stopping) owed.delete(id);
         },
       },
-    )
-      .then(({ agents }) => {
-        for (const { session, agent, started, reason } of agents) {
-          if (!started) log.write(`agent ${agent} of ${session} not resumed: ${reason}`);
-        }
-      })
-      .catch((error: Error) => log.write(`agents not resumed: ${error.message}`));
+    );
+    // The call above put every agent back at work or in line.
+    const held = [...resuming];
+    resuming.clear();
+    for (const session of held) runners!.lead(session);
+    try {
+      for (const { session, agent, started, reason } of (await resumed).agents) {
+        if (!started) log.write(`agent ${agent} of ${session} not resumed: ${reason}`);
+      }
+    } catch (error) {
+      log.write(`agents not resumed: ${(error as Error).message}`);
+    }
   }
 
   // Reopened only: nothing of its cut turn is sent again.

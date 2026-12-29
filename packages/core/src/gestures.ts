@@ -622,6 +622,8 @@ export function gateTool(
   const job = lead ? lead.job : (known[0]?.job ?? numbered);
   // A closed one is no subject that can change: a launch may reuse its name.
   const open = known.filter((agent) => agent.status !== 'closed');
+  // The user has nothing to agree to.
+  if (act === 'close' && known.length === agents.length && !open.length) return;
   const owner = jobOwner(carnet, session, job);
   const setting = gestureSetting(carnet, act);
   const all = (of: typeof endsLoop) => open.length > 0 && open.every((agent) => of(carnet, agent));

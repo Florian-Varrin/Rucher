@@ -49,11 +49,13 @@ function planned(carnet: Carnet, id: string): number {
 
 const kinds: [string, string, (carnet: Carnet, id: string) => void][] = [
   [
-    'a blocked step',
+    'a blocked step passed up',
     'step:',
     (carnet, id) => {
       const job = planned(carnet, id);
       carnet.steps.block(id, job, 's1', 'no repository');
+      const [item] = pendingList(carnet, id, []).items;
+      carnet.passedUp.mark(id, item!.id, { by: 'main', why: 'no repository to add' });
     },
   ],
   ['a wave to confirm', 'wave:', (carnet, id) => void planned(carnet, id)],
@@ -121,6 +123,15 @@ test.each(kinds)('%s alone makes the session wait, so not done', (_, prefix, mak
   const notIdle = expect.objectContaining({ code: 'SESSION_NOT_IDLE' });
   expect(() => carnet.sessions.done(id)).toThrow(notIdle);
   expect(() => carnet.sessions.drop(id)).toThrow(notIdle);
+});
+
+test('a blocked step left to the session does not wait for the user', () => {
+  const { carnet, id } = served();
+  const job = planned(carnet, id);
+  carnet.steps.block(id, job, 's1', 'no repository');
+
+  expect(pendingList(carnet, id, []).items[0]!.expected?.who).toBe('owner');
+  expect(carnet.sessions.states([carnet.sessions.require(id)]).get(id)!.activity).toBe('idle');
 });
 
 test('ready steps of a session that is not open wait for it', () => {

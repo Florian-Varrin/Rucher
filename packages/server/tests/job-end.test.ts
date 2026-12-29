@@ -590,11 +590,12 @@ test('a clean review of the rework closes the reviewer without the user', async 
   expect(s.agent('charlie').status).toBe('closed');
 });
 
-test('a target taken up again after the review keeps its reviewer open', async () => {
+test('a target taken up again before the review is settled keeps its reviewer open', async () => {
   const s = await looped();
-  await s.handIn('charlie');
+  await s.handIn('charlie', { findings: [{ severity: 'to_fix', text: 'more' }] });
   await s.call('agent_modify', { name: 'alpha', text: 'more' });
   await s.atWork('alpha');
+  await s.call('review_decide', { name: 'charlie', decisions: [{ n: 1, decision: 'dismissed' }] });
 
   expect(await closing(s)).toContain(HELD);
   await s.change('alpha', 'never reviewed');
@@ -615,7 +616,9 @@ test('a rework handed in during the review the scheduler started is not seen by 
 
 test('a rework handed in during a review started by agent_modify is not seen by it', async () => {
   const s = await looped();
-  await s.handIn('charlie');
+  await s.handIn('charlie', { findings: [{ severity: 'to_fix', text: 'more' }] });
+  await s.call('review_decide', { name: 'charlie', decisions: [{ n: 1, decision: 'sent' }] });
+  await s.change('alpha', 'reworked');
   await s.call('agent_modify', { name: 'charlie', text: 'again' });
   await s.atWork('charlie');
   await rework(s, 'under its feet');

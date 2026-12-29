@@ -481,6 +481,7 @@ test('a turn that only answered a question deals with no line', async () => {
     } as never,
     wakes: {} as never,
     isOpen: () => true,
+    resuming: () => false,
     blocked: () => false,
     changed: () => undefined,
     log: () => undefined,

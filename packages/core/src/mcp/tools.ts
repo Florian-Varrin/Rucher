@@ -746,6 +746,8 @@ const agentDrop = defineTool({
     reason: z.string().optional().describe('Why it is closed, for the journal'),
   }),
   run: (carnet, sessionId, args) => {
+    const current = carnet.agents.require(sessionId, args.name);
+    if (current.status === 'closed') return { text: `${current.name} is already closed` };
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
     return {
       text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}${stillAppliedSuffix(stillApplied(carnet, agent.id))}`,

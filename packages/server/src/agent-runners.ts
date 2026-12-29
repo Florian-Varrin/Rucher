@@ -471,6 +471,8 @@ export class AgentRunners {
   private readonly held = new Map<number, { session: string; messages: Wake[] }>();
   // Kept messages this server already has in hand, as `agent:id`.
   private readonly inHand = new Set<string>();
+  // What a resume waits for, so that an unread message is not sent by both.
+  private readonly recovering = new Map<number, Promise<void>>();
   // Left by an earlier run: a send that fails keeps them.
   private readonly recovered = new Set<string>();
   // Those that wait for the end of the turn under way.
@@ -870,9 +872,14 @@ export class AgentRunners {
       agents.set(row.agentId, rows);
     }
     for (const [id, rows] of agents) {
-      void this.recoverAgent(id, rows, byHand).catch((error: unknown) => {
-        this.options.log(`agent ${id} unread messages not sent: ${(error as Error).message}`);
-      });
+      const recovery = this.recoverAgent(id, rows, byHand)
+        .catch((error: unknown) => {
+          this.options.log(`agent ${id} unread messages not sent: ${(error as Error).message}`);
+        })
+        .finally(() => {
+          if (this.recovering.get(id) === recovery) this.recovering.delete(id);
+        });
+      this.recovering.set(id, recovery);
     }
   }
 
@@ -1044,6 +1051,8 @@ export class AgentRunners {
   ): Promise<Resumed> {
     const { session } = this.locate(id).agent;
     const closes = this.closes.get(session);
+    const recovery = this.recovering.get(id);
+    if (recovery) await recovery;
     for (let live = this.live.get(id); live?.closing || live?.pausing; live = this.live.get(id)) {
       await (live.pausing ?? live.closing);
     }
@@ -1072,7 +1081,7 @@ export class AgentRunners {
       // As for any resume, its session opens.
       this.options.openMain(carnet.sessions.require(agent.session));
       if (leadState(agent) === 'held') this.wakeHeld(id);
-      else moveLead(carnet, id, { to: 'resume' });
+      else moveLead(carnet, id, { to: 'resume' }, (other) => this.comingBack(other));
       this.options.limits.release(`agent:${id}`);
       this.options.changed();
       return {};
@@ -2954,6 +2963,13 @@ export class AgentRunners {
   /** Whether a runner, the queue or the main's turn already holds it. */
   isStarting(id: number): boolean {
     return this.live.has(id) || this.queued.has(id) || this.deferred.has(id);
+  }
+
+  /** Whether it is in line or has a runner, though its stop may still be noted. */
+  comingBack(id: number): boolean {
+    const live = this.live.get(id);
+    if (this.queued.has(id) || this.delivering.has(id) || this.recovering.has(id)) return true;
+    return !!live && !live.closing;
   }
 
   /** Whether it has a place in the queue. */

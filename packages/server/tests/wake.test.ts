@@ -461,7 +461,7 @@ test('an agent that does not start wakes the session', async () => {
 });
 
 test('an agent that sets itself blocked wakes the session once a turn, with its reason', async () => {
-  const { agent, wakes, shown, client, session, where } = await boot();
+  const { agent, wakes, shown, client, session, where } = await boot(TOGETHER);
   await agent('look');
   const tell = (...calls: string[]) =>
     client.request('chat.send', {
@@ -481,13 +481,13 @@ test('an agent that sets itself blocked wakes the session once a turn, with its 
       blocked: { on: 'environment', cause, tried: 'twice' },
     });
   await tell(block, block, handIn('no network'));
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('blocked: no network');
   await vi.waitFor(() => expect(shown).toContain('Session woken up · look blocked'));
-  await settle();
+  await settle(TOGETHER * 2);
   expect(wakes()).toHaveLength(1);
   await tell(handIn('no key'));
-  await vi.waitFor(() => expect(wakes()).toHaveLength(2));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
   expect(wakes()[1]).toContain('no key');
 });
 

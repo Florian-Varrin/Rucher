@@ -218,6 +218,8 @@ export interface RunnersOptions {
   compactTimeoutMs?: number | undefined;
   // How long an agent's end waits for others before it wakes its session.
   wakeDelayMs?: number | undefined;
+  // Whether agents of the session cut by a restart are still on their way back.
+  resuming?: ((session: string) => boolean) | undefined;
 }
 
 export function sessionSummary(
@@ -406,6 +408,7 @@ export class Runners {
       agents: this.agents,
       wakes: this.wakes,
       isOpen: (session) => this.isOpen(session),
+      resuming: (session) => !!options.resuming?.(session),
       blocked: (model, harness) => !!this.limits.blocking(model, undefined, harness ?? undefined),
       changed: options.changed,
       log: options.log,

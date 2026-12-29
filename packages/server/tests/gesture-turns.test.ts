@@ -19,8 +19,8 @@ const soon = { timeout: 8_000 };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
-async function boot(config: object = {}) {
-  const host = await bootHost(config, { wakeDelayMs: 150 });
+async function boot(config: object = {}, resumeCut = true) {
+  const host = await bootHost(config, { wakeDelayMs: 150, resumeCut });
   cleanups.push(() => host.stop());
   let client!: Awaited<ReturnType<typeof connectOrSpawn>>;
   const connect = async () => {
@@ -381,8 +381,8 @@ const session = async (s: Booted) =>
 
 // Three reports of one job, handed in while the session's woken turn stays open.
 // With a question each, reading a report leaves something to decide.
-async function threeReports(asked = false) {
-  const s = await boot();
+async function threeReports(asked = false, resumeCut = true) {
+  const s = await boot({}, resumeCut);
   const called: string[] = [];
   s.request().on('attention', (payload) => {
     if (payload.agent) called.push(payload.agent);
@@ -408,7 +408,8 @@ const forSession = async (s: Booted) => {
 };
 
 test('reports the session leads never wait on the user, before or after a restart', async () => {
-  const { s, called } = await threeReports();
+  // Resumed, the cut turn would read the reports and close them.
+  const { s, called } = await threeReports(false, false);
   const owned = {
     waiting: [],
     count: 0,

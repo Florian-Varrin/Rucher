@@ -5,8 +5,9 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { plainDecider } from '@rucher/core';
+import { openCarnetStore, plainDecider } from '@rucher/core';
 import { databasePath, type MachineMonitor } from '@rucher/system';
+import { Leaders } from '../src/leaders.ts';
 import { bootHost } from './bare-host.ts';
 import type { FakeRunner } from './fake-harness.ts';
 
@@ -63,6 +64,8 @@ async function boot({
   closeTimeoutMs = 1_000,
   points = 0,
   equivalents = {} as Record<string, string>,
+  // Whether the server resumes by itself what it was running when it stopped.
+  resumeCut = true,
 } = {}) {
   // With points, the plain rule decides who starts, on a quiet made-up computer.
   const host = await bootHost(
@@ -74,6 +77,7 @@ async function boot({
     {
       wakeDelayMs: 250,
       closeTimeoutMs,
+      resumeCut,
       ...(points ? { decider: plainDecider, machine: idleMachine() } : {}),
     },
   );
@@ -425,6 +429,7 @@ test('a restart of the server starts it again with what it missed, once', async 
   await s.restart();
   await expect.poll(() => s.wakes().length, soon).toBe(1);
   expect(s.wakes()[0]).toContain('agent alpha');
+  expect(s.wakes()[0]).not.toContain('failed');
   await quiet();
   await s.restart();
   await quiet();
@@ -663,7 +668,7 @@ test('a wake waiting for its process to close does not lift a stop', async () =>
 
 for (const way of ['resume', 'job.resume', 'lead:new'] as const) {
   test(`brought back by ${way} after a restart, it is told which agents are down`, async () => {
-    const s = await boot();
+    const s = await boot({ resumeCut: false });
     await atWork(s);
     await stopIt(s);
     await s.restart();
@@ -679,6 +684,20 @@ for (const way of ['resume', 'job.resume', 'lead:new'] as const) {
     expect(s.wakes().join('\n')).toContain('agent bravo');
   }, 45_000);
 }
+
+test('agents the server resumes are not told as down, and a stopped orchestrator stays so', async () => {
+  const s = await boot();
+  await atWork(s);
+  await stopIt(s);
+  await s.restart();
+  for (const name of ['alpha', 'bravo']) {
+    await expect.poll(() => s.agent(name).stop_cause, soon).toBeNull();
+  }
+  await stoppedWithoutAWake(s);
+  await resumeIt(s);
+  await quiet();
+  expect(s.wakes().join('\n')).not.toContain('failed');
+}, 45_000);
 
 test('a closed session starts no orchestrator until it is opened', async () => {
   const s = await boot();
@@ -733,7 +752,7 @@ test('no new plan brings an orchestrator back to a job led from the session', as
 }, 45_000);
 
 test('orchestrators start two at a time', async () => {
-  const s = await boot();
+  const s = await boot({ resumeCut: false });
   const names = [
     ['ttl', 'alpha', 'bravo'],
     ['csv', 'charlie', 'delta'],
@@ -1284,6 +1303,35 @@ test('room that frees up is the orchestrator’s to give', async () => {
   await quiet();
   expect(s.runnersOf('bravo')).toEqual([]);
   expect(questions()).toHaveLength(1);
+}, 30_000);
+
+test('it is not asked to choose while cut agents of its session come back', async () => {
+  const s = await boot();
+  await s.led();
+  const store = openCarnetStore({ env: s.host.env });
+  cleanups.unshift(() => store.close());
+  let resuming = true;
+  const sent: string[] = [];
+  const leaders = new Leaders({
+    store,
+    isOpen: () => true,
+    resuming: () => resuming,
+    blocked: () => false,
+    agents: {
+      hasProcess: () => true,
+      comingBack: () => false,
+      send: (_id: number, message: { text: string }) => {
+        sent.push(message.text);
+        return Promise.resolve();
+      },
+    },
+  } as unknown as ConstructorParameters<typeof Leaders>[0]);
+
+  expect(leaders.ask(s.lead().id, 'which first?')).toBe(false);
+  expect(sent).toEqual([]);
+  resuming = false;
+  expect(leaders.ask(s.lead().id, 'which first?')).toBe(true);
+  expect(sent).toEqual(['which first?']);
 }, 30_000);
 
 const listedMoves = async (s: Booted) =>
