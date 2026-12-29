@@ -63,6 +63,31 @@ function running(key: string): boolean {
   return props.desk.state.applies.running.includes(`${props.session}/${key}`);
 }
 
+// Not once the block it answers has given way to another.
+function offered({ id, blocked }: ApplyEntry, choice: ApplyChoice): boolean {
+  const shown = JSON.stringify(blocked);
+  return live.value.some(({ queue }) =>
+    queue.some(
+      (entry) =>
+        entry.id === id &&
+        entry.choices?.includes(choice) &&
+        JSON.stringify(entry.blocked) === shown,
+    ),
+  );
+}
+
+// An agent is also at work on an apply while it waits or is stopped.
+function onIt({ session, agent }: ApplyEntry): string {
+  const found = props.desk.state.snapshot?.workspaces
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session)
+    ?.agents.find((item) => item.name === agent && item.status !== 'closed');
+  if (found?.status === 'answer') return `${agent} waits for an answer`;
+  if (found?.status === 'blocked') return `${agent} is blocked`;
+  if (found?.stopped) return `${agent} is ${found.state}`;
+  return `${agent} works on it`;
+}
+
 function accept(event: MouseEvent): boolean {
   const shown = repos.value;
   if (!props.hold.accept(event)) return false;
@@ -94,7 +119,7 @@ function unapply(event: MouseEvent, { entry, entries }: ApplyRow): void {
 }
 
 function resolve(event: MouseEvent, entry: ApplyEntry, choice: ApplyChoice): void {
-  if (!accept(event) || !has('queue', entry.id)) return;
+  if (!accept(event) || !offered(entry, choice)) return;
   void props.desk.applies.resolve(props.session, entry, choice);
 }
 
@@ -209,6 +234,13 @@ onUpdated(() => {
                   @keydown.stop
                   >{{ block.lines.join('\n') }}</pre>
               </template>
+              <p
+                v-if="entry.state === 'blocked' && !entry.choices && offersIn(entry, repo)"
+                class="state"
+                role="status"
+              >
+                {{ onIt(entry) }}
+              </p>
               <p v-if="entry.choices && offersIn(entry, repo)" class="actions">
                 <button
                   v-for="choice in entry.choices"
@@ -216,7 +248,7 @@ onUpdated(() => {
                   type="button"
                   :data-testid="`${choice}-${entry.id}`"
                   :aria-label="`${CHOICES[choice]}: ${entry.agent}`"
-                  :aria-disabled="!has('queue', entry.id) || running(gestureKey('resolve', entry))"
+                  :aria-disabled="!offered(entry, choice) || running(gestureKey('resolve', entry))"
                   @click="resolve($event, entry, choice)"
                 >
                   {{ CHOICES[choice] }}
@@ -365,6 +397,9 @@ li {
 .blocked,
 .flag {
   color: var(--warning);
+}
+p.state {
+  margin-left: 0;
 }
 .muted {
   color: var(--muted);

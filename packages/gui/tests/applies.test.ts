@@ -294,6 +294,46 @@ test('an entry sent back says so, and a blocked one with no choice offers none',
   expect(find('queued-6')!.textContent).toContain('sent back');
   expect(find('cancel-6')).not.toBeNull();
   expect(find('queued-4')!.querySelector('button')).toBeNull();
+  expect(find('queued-4')!.textContent).toContain('ttl works on it');
+});
+
+test('a blocked apply its agent takes up says so and takes no late choice', async () => {
+  const { find, click, move, changed, server } = await mount([repo({ queue: [blocked()] })]);
+  expect(find('queued-4')!.textContent).not.toContain('works on it');
+  // The pointer keeps the buttons on screen after their choices are gone.
+  server.answer = () => ({ entry: blocked() });
+  await click('apply-anyway-4', 100);
+  await changed([repo({ queue: [blocked({ choices: undefined })] })]);
+  expect(find('send-back-4')!.getAttribute('aria-disabled')).toBe('true');
+  await click('send-back-4', 100);
+  expect(server.calls).toHaveLength(1);
+  await move(300);
+  expect(find('queued-4')!.querySelector('button')).toBeNull();
+  expect(find('queued-4')!.textContent).toContain('ttl works on it');
+});
+
+test('a choice on a block that gave way to another is not sent again', async () => {
+  const { find, click, move, changed, server } = await mount([repo({ queue: [blocked()] })]);
+  server.answer = () => ({ entry: blocked() });
+  await click('apply-anyway-4', 100);
+  const failed = [{ repo: API, cause: 'check' as const, files: [], lines: ['1 test failed'] }];
+  await changed([repo({ queue: [blocked({ blocked: failed })] })]);
+  expect(find('apply-anyway-4')!.getAttribute('aria-disabled')).toBe('true');
+  await click('apply-anyway-4', 100);
+  expect(server.calls).toHaveLength(1);
+  await move(300);
+  expect(find('queued-4')!.textContent).toContain('Check failed');
+  await click('apply-anyway-4', 300);
+  expect(server.calls).toHaveLength(2);
+});
+
+test('an agent that asks on a blocked apply is not said to work on it', async () => {
+  const { find, desk, changed } = await mount([repo()]);
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  session.agents.push({ name: 'ttl', status: 'answer' } as (typeof session.agents)[number]);
+  await changed([repo({ queue: [blocked({ session: session.id, choices: undefined })] })]);
+  expect(find('queued-4')!.textContent).toContain('ttl waits for an answer');
+  expect(find('queued-4')!.textContent).not.toContain('works on it');
 });
 
 test('what another window did shows, and the focus does not fall out', async () => {

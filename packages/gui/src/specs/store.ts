@@ -26,6 +26,10 @@ export interface Specs {
   readonly state: SpecsState;
   attach(client: Client): void;
   load(workspace: string): Promise<void>;
+  /** Reads the list again, leaving what is on screen. */
+  refresh(): Promise<void>;
+  /** While held, a list read by `refresh` waits to be shown. */
+  hold(on: boolean): void;
   /** An HTML entry goes to `openPage` when there is one, with the file the server names. */
   show(
     folder: SpecFolderView,
@@ -41,7 +45,7 @@ export interface Specs {
   index(session: string, spec: SpecLaunch): Promise<boolean>;
 }
 
-// The spec folders of a workspace. The feed does not carry them: they are read each time asked.
+// The spec folders of a workspace. The feed names no workspace folder, only a session's or an agent's.
 export function createSpecs(): Specs {
   const state = reactive<SpecsState>({
     workspace: null,
@@ -54,6 +58,21 @@ export function createSpecs(): Specs {
   });
   let client: Client | undefined;
   let asked = 0;
+  let listed = 0;
+  let applied = 0;
+  let held = false;
+  let waiting: { list: number; folders: SpecFolderView[] } | undefined;
+
+  // Not over what a later read gave.
+  function take(list: number, folders: SpecFolderView[]): void {
+    if (list < applied) return;
+    applied = list;
+    state.folders = folders;
+    const { shown } = state;
+    const kept = (folder: SpecFolderView) =>
+      folder.path === shown?.folder && folder.indexFile === shown.indexFile;
+    if (shown && !folders.some(kept)) state.shown = null;
+  }
 
   async function change(run: (client: Client, workspace: string) => Promise<unknown>) {
     const workspace = state.workspace;
@@ -114,12 +133,41 @@ export function createSpecs(): Specs {
     },
     attach(connected) {
       client = connected;
+      connected.on('changes', ({ changes }) => {
+        if (
+          changes.some(
+            (change) => change.entity === 'spec_folder' && change.workspace === state.workspace,
+          )
+        ) {
+          void specs.refresh();
+        }
+      });
+    },
+    async refresh() {
+      const workspace = state.workspace;
+      if (!client || !workspace) return;
+      const list = ++listed;
+      try {
+        const { folders } = await client.request('spec.list', { workspace });
+        if (!held) take(list, folders);
+        else if (!waiting || waiting.list < list) waiting = { list, folders };
+      } catch {
+        // What was last read stays.
+      }
+    },
+    hold(on) {
+      held = on;
+      if (on || !waiting) return;
+      take(waiting.list, waiting.folders);
+      waiting = undefined;
     },
     async load(workspace) {
       const ask = ++asked;
+      const list = ++listed;
       if (state.workspace !== workspace) {
         state.workspace = workspace;
         state.folders = [];
+        applied = list;
       }
       state.shown = null;
       state.error = null;
@@ -129,7 +177,7 @@ export function createSpecs(): Specs {
       state.loading = true;
       try {
         const { folders } = await client.request('spec.list', { workspace });
-        if (ask === asked) state.folders = folders;
+        take(list, folders);
       } catch (error) {
         if (ask === asked) state.error = (error as Error).message;
       } finally {

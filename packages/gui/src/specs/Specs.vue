@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import type { SpecFolderView, SpecHolder, SpecLaunch } from '@rucher/protocol';
 import { focusComposer } from '../chat/focus.ts';
 import Markdown from '../chat/Markdown.vue';
@@ -46,6 +46,7 @@ async function open(at?: SpecsAt): Promise<void> {
 
 function closed(): void {
   shown.value = false;
+  props.specs.hold(false);
   const active = document.activeElement;
   if (active === document.body || dialog.value?.contains(active)) void focusComposer();
 }
@@ -158,6 +159,23 @@ watch(
   () => dialog.value?.close(),
 );
 
+// Nothing tells of a workspace folder changed elsewhere: coming back to the app reads it.
+function returned(): void {
+  if (shown.value) void props.specs.refresh();
+}
+onMounted(() => window.addEventListener('focus', returned));
+onUnmounted(() => window.removeEventListener('focus', returned));
+
+// A list read again may drop what held the focus.
+watch(
+  () => state.folders,
+  async () => {
+    if (!dialog.value?.contains(document.activeElement)) return;
+    await nextTick();
+    if (!dialog.value?.contains(document.activeElement)) focus('specs-path');
+  },
+);
+
 defineExpose({ open, shown });
 </script>
 
@@ -220,7 +238,13 @@ defineExpose({ open, shown });
       </article>
 
       <!-- Kept mounted: coming back finds the fold state and the button left from. -->
-      <div v-show="!state.shown" data-testid="specs-list">
+      <!-- Rows that move under the pointer would take a click meant for another. -->
+      <div
+        v-show="!state.shown"
+        data-testid="specs-list"
+        @pointerenter="specs.hold(true)"
+        @pointerleave="specs.hold(false)"
+      >
         <form class="attach" data-testid="specs-attach" @submit.prevent="attach()">
           <input
             v-model="path"

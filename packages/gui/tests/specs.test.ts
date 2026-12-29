@@ -98,6 +98,7 @@ function serving(file: string, text: string) {
   const specs = createSpecs();
   const openPage = vi.fn((_file: string) => Promise.resolve());
   specs.attach({
+    on: () => () => {},
     request: (method: string) =>
       Promise.resolve(method === 'spec.read' ? { file, text, revision: null } : { folders: [] }),
   } as unknown as Parameters<typeof specs.attach>[0]);
@@ -183,4 +184,44 @@ test('a folder refused for want of an index has its agent launched, or says why 
   refusal = new Error('specs-index is already at work');
   expect(await specs.index('shop-cache', spec)).toBe(false);
   expect(await render(specs, true)).toContain('already at work');
+});
+
+function answering() {
+  const specs = createSpecs();
+  const lists: { resolve: (paths: string[]) => void; reject: () => void }[] = [];
+  specs.attach({
+    on: () => () => {},
+    request: () =>
+      new Promise((resolve, reject) => {
+        lists.push({
+          resolve: (paths) => resolve({ folders: paths.map((path) => ({ path })) }),
+          reject: () => reject(new Error('gone')),
+        });
+      }),
+  } as unknown as Parameters<typeof specs.attach>[0]);
+  const paths = () => specs.state.folders.map((folder) => folder.path);
+  return { specs, lists, paths };
+}
+
+test('a reread that is pending or fails does not discard what the load read', async () => {
+  const { specs, lists, paths } = answering();
+  const load = specs.load('shop');
+  const refresh = specs.refresh();
+  lists[0]!.resolve(['/a']);
+  await load;
+  expect(paths()).toEqual(['/a']);
+  lists[1]!.reject();
+  await refresh;
+  expect(paths()).toEqual(['/a']);
+});
+
+test('a list older than the one shown is dropped', async () => {
+  const { specs, lists, paths } = answering();
+  const load = specs.load('shop');
+  const refresh = specs.refresh();
+  lists[1]!.resolve(['/b']);
+  await refresh;
+  lists[0]!.resolve(['/a']);
+  await load;
+  expect(paths()).toEqual(['/b']);
 });
