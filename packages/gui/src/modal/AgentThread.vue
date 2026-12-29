@@ -25,6 +25,10 @@ const state = props.desk.state;
 const target = { session: props.session.id, agent: props.name };
 
 const agent = computed(() => props.session.view?.agents.find((item) => item.name === props.name));
+// A finished agent is listed by name only; its report stays readable.
+const finished = computed(() =>
+  props.session.view?.jobs.some((job) => job.finished.some((done) => done.name === props.name)),
+);
 const served = computed(() => props.session.served === true);
 // The item the agent waits on, else what one that asks nothing still takes.
 const actions = computed(
@@ -181,7 +185,7 @@ defineExpose({
             {{ agent.kind }} · {{ doing }}
             <template v-if="agent.runTag"> · {{ agent.runLabel ?? agent.runTag }}</template>
           </template>
-          <template v-else>No longer listed</template>
+          <template v-else>{{ finished ? 'Finished' : 'No longer listed' }}</template>
         </span>
         <button
           type="button"
@@ -203,7 +207,7 @@ defineExpose({
           Plan
         </button>
         <button
-          v-if="agent?.reportPath"
+          v-if="agent?.reportPath || finished"
           type="button"
           data-testid="agent-report"
           @click="emit('report')"

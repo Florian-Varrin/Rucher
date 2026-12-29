@@ -413,7 +413,8 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(row).toMatch(/class="head"[^>]*>claude·fork·opus<\/span><span class="tail"[^>]*>·medium</);
   expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
   expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
-  expect(html).toContain('data-testid="finished-old-plan"');
+  expect(html).toContain('data-testid="finished-fold"');
+  expect(html).toContain('1 finished');
 });
 
 test('an orchestrator row shows the words of its role where a kind goes', async () => {
