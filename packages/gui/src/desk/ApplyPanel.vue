@@ -76,16 +76,21 @@ function offered({ id, blocked }: ApplyEntry, choice: ApplyChoice): boolean {
   );
 }
 
-// An agent is also at work on an apply while it waits or is stopped.
-function onIt({ session, agent }: ApplyEntry): string {
-  const found = props.desk.state.snapshot?.workspaces
+// Who has a blocked or sent back apply, when no choice is offered or they are not going on.
+function onIt({ session, agent, state, choices }: ApplyEntry): string | null {
+  if (state !== 'blocked' && state !== 'sent-back') return null;
+  const open = props.desk.state.snapshot?.workspaces
     .flatMap((item) => item.sessions)
     .find((item) => item.id === session)
-    ?.agents.find((item) => item.name === agent && item.status !== 'closed');
-  if (found?.status === 'answer') return `${agent} waits for an answer`;
-  if (found?.status === 'blocked') return `${agent} is blocked`;
-  if (found?.stopped) return `${agent} is ${found.state}`;
-  return `${agent} works on it`;
+    ?.agents.filter((item) => item.status !== 'closed');
+  // Another may resolve it in its place.
+  const resolver = open?.find((item) => item.name === `apply-${agent}`);
+  const found = resolver ?? open?.find((item) => item.name === agent);
+  const name = resolver?.name ?? agent;
+  if (found?.status === 'answer') return `${name} waits for an answer`;
+  if (found?.status === 'blocked') return `${name} is blocked`;
+  if (found?.stopped) return `${name} is ${found.state}`;
+  return choices ? null : `${name} works on it`;
 }
 
 function accept(event: MouseEvent): boolean {
@@ -234,11 +239,7 @@ onUpdated(() => {
                   @keydown.stop
                   >{{ block.lines.join('\n') }}</pre>
               </template>
-              <p
-                v-if="entry.state === 'blocked' && !entry.choices && offersIn(entry, repo)"
-                class="state"
-                role="status"
-              >
+              <p v-if="offersIn(entry, repo) && onIt(entry)" class="state" role="status">
                 {{ onIt(entry) }}
               </p>
               <p v-if="entry.choices && offersIn(entry, repo)" class="actions">

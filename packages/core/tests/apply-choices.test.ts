@@ -541,6 +541,7 @@ test('a resolving agent is told why, also when asked again', async () => {
   const f = fixture();
   await failing(f);
   await f.engine.resolve(SESSION, { agent: 'one', choice: 'send-back', feedback: 'mind the gap' });
+  carnetOf(f).agents.markStopped(agent(f, 'one').id, { kind: 'down', cause: 'gone' });
   const again = await choose(f, 'send-back');
   expect(again.effects).toMatchObject([{ message: expect.stringContaining('mind the gap') }]);
   carnetOf(f).agents.moveStatus(agent(f, 'one').id, 'running', 'did not resume: gone');

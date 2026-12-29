@@ -1646,3 +1646,25 @@ test.each(['stays auto', 'is off while the job ends'])(
     expect(s.commits()).toEqual(['Add solo', 'Add alpha']);
   },
 );
+
+test('applied work says it commits by itself while a permission to commit covers it', async () => {
+  const s = await boot();
+  await s.shortJob();
+  let heard: string | undefined;
+  s.client().on('apply.changed', ({ repo }) => (heard = repo.stack[0]?.onItsOwn));
+  const read = async () => {
+    const { repos } = await s.client().request('apply.status', { session: s.id });
+    return repos[0]!.stack[0]!.onItsOwn;
+  };
+  expect(await read()).toBeUndefined();
+
+  const cancel = await permit(s);
+
+  await expect.poll(() => heard, soon).toBe('once lead-1 has checked it');
+  expect(await read()).toBe(heard);
+
+  await cancel();
+
+  await expect.poll(() => heard, soon).toBeUndefined();
+  expect(await read()).toBeUndefined();
+});

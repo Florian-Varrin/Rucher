@@ -17,6 +17,7 @@ import {
   withdrawPermission,
   answerResultData,
   applyChoices,
+  offeredChoices,
   type Agent,
   applyContext,
   ownerSettlesApply,
@@ -40,7 +41,6 @@ import {
   ApplyEngine,
   applyLine,
   applyRefusedText,
-  atWork,
   jobCommittedAnswer,
   jobDoneAnswer,
   JOB_DONE_UNSAID,
@@ -799,7 +799,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
     const queue = repo.queue.map((entry) => {
       const agent = carnet.agents.byId(carnet.applies.agentId(entry.id)!)!;
-      const choices = applyChoices(entry, closed(entry), atWork(agent));
+      const choices = offeredChoices(carnet, agent, entry);
       return choices.length ? { ...entry, choices } : entry;
     });
     // A commit of everything leaves dropped agents out, and is refused whole over conflict markers.

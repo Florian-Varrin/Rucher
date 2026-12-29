@@ -1,6 +1,8 @@
 import { type ApplyChoice, type ApplyEntry, RucherError } from '@rucher/protocol';
 import { type Agent, deliverOf, skipsApply } from '@rucher/carnet';
+import { NOT_TAKEN_UP } from '@rucher/render';
 import { runsAgents } from './agent-runtime.ts';
+import { applyTries, atWork } from './apply-tries.ts';
 import type { Carnet } from './carnet.ts';
 import { heldBy, requireNotHeld } from './chain-steps.ts';
 
@@ -58,9 +60,51 @@ export function madeOnTopOf(carnet: Carnet, agent: Agent): Set<number> {
   return found;
 }
 
+// Why the server could not take up what was sent back.
+export function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
+  const why = carnet.passedUp.list(agent.session).get(`agent:${agent.id}`)?.why;
+  return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
+}
+
+// Who has what was sent back: its agent, or the one resolving it in its place.
+const workerOf = (carnet: Carnet, agent: Agent) =>
+  resolverOf(carnet, agent.session, agent) ?? agent;
+
+// One blocked by its environment or stopped is at work on nothing.
+const goingOn = (agent: Agent) =>
+  atWork(agent) && !agent.stopped && (agent.status !== 'blocked' || agent.pendingStatus !== null);
+
+/**
+ * Whether a blocked or sent back apply is being seen to, so it asks for no choice. Nobody sees to it
+ * once whoever had it is stopped, closed or blocked by their environment, nor what was sent back once
+ * they handed in what cannot be taken up.
+ */
+export function applyWorkedOn(carnet: Carnet, agent: Agent, entry: ApplyEntry): boolean {
+  if (agent.status === 'closed') return false;
+  if (entry.state === 'blocked') return goingOn(agent);
+  if (entry.state !== 'sent-back') return false;
+  const worker = workerOf(carnet, agent);
+  if (atWork(worker)) return goingOn(worker);
+  const handed = worker.status === 'apply' || worker.status === 'test' || worker.nothingToApply;
+  if (!handed || takeUpFailure(carnet, agent)) return false;
+  const sent = carnet.applies.sentBack().find(({ id }) => id === entry.id);
+  if (!sent) return false;
+  const since = worker === agent ? (applyTries(agent, entry.id).since ?? sent.at) : sent.at;
+  return (worker.doneAt ?? '') >= since;
+}
+
+/** What `apply.resolve` takes for it now. */
+export function offeredChoices(carnet: Carnet, agent: Agent, entry: ApplyEntry): ApplyChoice[] {
+  const closed = agent.status === 'closed';
+  const choices = applyChoices(entry, closed, applyWorkedOn(carnet, agent, entry));
+  // A pause normally lifts by itself, and what was sent back goes on with it.
+  const paused = entry.state === 'sent-back' && workerOf(carnet, agent).stopped?.kind === 'paused';
+  return paused ? choices.filter((choice) => choice !== 'send-back') : choices;
+}
+
 /** The choices an apply waits for, the default first. */
-export function applyChoices(entry: ApplyEntry, closed: boolean, atWork = false): ApplyChoice[] {
-  if (atWork && entry.state === 'blocked') return [];
+export function applyChoices(entry: ApplyEntry, closed: boolean, workedOn = false): ApplyChoice[] {
+  if (workedOn) return [];
   if (entry.state === 'sent-back') return closed ? ['cancel'] : ['send-back', 'cancel'];
   if (entry.state !== 'blocked') return [];
   if (entry.blocked!.some((block) => block.cause === 'target')) return ['retry', 'cancel'];

@@ -35,7 +35,8 @@ import {
 import { permissionFor } from './permissions.ts';
 import { listWorkspaces } from './workspace/workspace.ts';
 import {
-  applyChoices,
+  offeredChoices,
+  applyWorkedOn,
   applyHeld,
   appliesToMain,
   requireApplicable,
@@ -427,12 +428,11 @@ export class ApplyEngine {
           `A choice on the apply of ${agent.name} is already being carried out`,
         );
       }
-      const working = atWork(agent);
-      const offered = applyChoices(entry, agent.status === 'closed', working);
+      const offered = offeredChoices(carnet, agent, entry);
       if (!offered.includes(input.choice)) {
         const instead = offered.length
           ? `it takes ${offered.join(', ')}`
-          : working && entry.state === 'blocked'
+          : applyWorkedOn(carnet, agent, entry)
             ? `${agent.name} works on it`
             : `it is ${entry.state}`;
         throw new RucherError(

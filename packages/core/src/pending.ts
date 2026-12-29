@@ -59,7 +59,6 @@ import {
   failedText,
   failedTitle,
   noRepoPromoteText,
-  NOT_TAKEN_UP,
   notTakenUpTitle,
   stoppedJobText,
   waveText,
@@ -91,7 +90,14 @@ import {
 import { promotionNeeds } from './actions/next.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { acceptableStep, sessionSchedules } from './scheduler.ts';
-import { applyChoices, resolverOf, serverTakes, waitingApply } from './apply-choices.ts';
+import {
+  applyChoices,
+  applyWorkedOn,
+  resolverOf,
+  serverTakes,
+  takeUpFailure,
+  waitingApply,
+} from './apply-choices.ts';
 import { applyTries, serverMove } from './apply-tries.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
 import { expectedOf, heldGestures, isRunning, jobOwner, outdated, PUSH_TOOL } from './gestures.ts';
@@ -577,21 +583,13 @@ export const SPEC_OPTION = 'spec:accept';
 export const APPROVE_OPTION = 'approve:';
 export const SPLIT_OPTION = 'plan:split';
 
-// Why the server could not take up what was sent back.
-function takeUpFailure(carnet: Carnet, agent: Agent): string | undefined {
-  const why = carnet.passedUp.list(agent.session).get(`agent:${agent.id}`)?.why;
-  return why?.startsWith(NOT_TAKEN_UP) ? why : undefined;
-}
-
 // Sent back and handed in since: nothing but the server has to move it.
 function takingUp(carnet: Carnet, agent: Agent): boolean {
   if (agent.status !== 'apply' || agent.pendingStatus || carnet.serverGone) return false;
   const entry = waitingApply(carnet, agent.id);
   if (entry && serverMove(carnet, agent.session, agent, entry)) return true;
   if (entry?.state !== 'sent-back' || resolverOf(carnet, agent.session, agent)) return false;
-  if (takeUpFailure(carnet, agent)) return false;
-  const sent = carnet.applies.sentBack().find(({ id }) => id === entry.id);
-  return !!sent && (agent.doneAt ?? '') >= (applyTries(agent, entry.id).since ?? sent.at);
+  return applyWorkedOn(carnet, agent, entry);
 }
 
 // A blocked apply, or one sent back that nobody works on, in place of what the agent handed in.

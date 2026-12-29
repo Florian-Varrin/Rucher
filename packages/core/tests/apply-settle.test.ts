@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { rmSync, writeFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { applyTries } from '../src/apply-tries.ts';
-import { applyChoices } from '../src/index.ts';
+import { applyTries, keepTries } from '../src/apply-tries.ts';
+import { applyChoices, offeredChoices } from '../src/index.ts';
 import { jobEvents, jobsSnapshot } from '../src/job-events.ts';
 import { pendingItems } from '../src/pending.ts';
 import {
@@ -453,4 +453,20 @@ test('the apply of a closed agent that cannot be taken back waits, with why', as
   );
   await f.engine.resolve(SESSION, outcome.apply!);
   expect(entryOf(f).state).toBe('cancelled');
+});
+
+test('a stuck apply whose agent is down or blocked offers its choices', async () => {
+  const { f } = await blocked('check');
+  f.byHand();
+  carnetOf(f).agents.modify(SESSION, 'one', 'do it better');
+  keepTries(carnetOf(f), agentOf(f).id, entryOf(f).id, { stuck: 'history holds some of it' });
+  expect(offeredChoices(carnetOf(f), agentOf(f), entryOf(f))).toEqual([]);
+
+  const all = ['send-back', 'apply-anyway', 'cancel'];
+  carnetOf(f).agents.markStopped(agentOf(f).id, { kind: 'down', cause: 'gone' });
+  expect(offeredChoices(carnetOf(f), agentOf(f), entryOf(f))).toEqual(all);
+
+  carnetOf(f).agents.clearStop(agentOf(f).id);
+  carnetOf(f).agents.update(SESSION, 'one', { status: 'blocked' });
+  expect(offeredChoices(carnetOf(f), agentOf(f), entryOf(f))).toEqual(all);
 });

@@ -3,6 +3,7 @@ import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import type { ApplyEntry } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
   git,
@@ -485,4 +486,28 @@ test('agent_commit waits for the work its hook needs, then the server makes it',
   );
   await until(() => expect(made.state('two')).toBe('committed'));
   expect(subjects()).toEqual(['two work', 'one work', 'base']);
+});
+
+test('a sent back apply offers its choices only once nobody is on it, told as it happens', async () => {
+  const made = setup('one');
+  mark(made.f.repo, 'mod.txt', 5, 'USER');
+  made.f.byHand();
+  const served = await serve(made);
+  let heard: ApplyEntry | undefined;
+  served.client.on('apply.changed', ({ repo }) => (heard = repo.queue[0]));
+  await served.client.request('apply.enqueue', { session: SESSION, agents: ['one'] });
+  await until(() => expect(made.state('one')).toBe('blocked'));
+
+  await served.client.request('apply.resolve', {
+    session: SESSION,
+    agent: 'one',
+    choice: 'send-back',
+  });
+  await until(() => expect(heard?.state).toBe('sent-back'));
+  expect(heard).not.toHaveProperty('choices');
+
+  const { id } = made.carnet.agents.get(SESSION, 'one')!;
+  made.carnet.agents.markStopped(id, { kind: 'down', cause: 'gone' });
+
+  await until(() => expect(heard?.choices).toEqual(['send-back', 'cancel']));
 });

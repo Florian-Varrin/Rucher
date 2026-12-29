@@ -27,8 +27,7 @@ import {
   handedCommit,
   handToSession,
 } from './applied-commit.ts';
-import { applyChoices, waitingApply } from './apply-choices.ts';
-import { atWork } from './apply-tries.ts';
+import { offeredChoices, waitingApply } from './apply-choices.ts';
 import { allSentBack } from './verify-rounds.ts';
 import { resolvedConfig } from './config.ts';
 import { applyRefusals } from './apply-engine.ts';
@@ -735,8 +734,7 @@ const COMMIT_TOOL = 'agent_commit';
 function requireChoice(carnet: Carnet, session: string, name: string, choice: ApplyChoice): void {
   const agent = carnet.agents.require(session, name);
   const entry = waitingApply(carnet, agent.id);
-  if (entry && applyChoices(entry, agent.status === 'closed', atWork(agent)).includes(choice))
-    return;
+  if (entry && offeredChoices(carnet, agent, entry).includes(choice)) return;
   throw new RucherError('APPLY_STATE', `The apply of ${agent.name} does not take ${choice}`);
 }
 
