@@ -49,6 +49,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
+- **An SDK `SessionStart` hook callback never fires on `startup` or `resume`** (live, Claude Code 2.1.358 and SDK 0.3.345, 2026-12-29): what a server session must know from its start goes with its next message, not through that hook.
 - **A subagent's compaction fires that SessionStart too**, with its `agent_id` and `agent_type`; `session_id` and `transcript_path` stay the main's, so `agent_id` is the only safe test. `PreCompact` and `PostCompact` carry the same identity (live, Claude Code 2.1.357, 2026-12-23).
 - **Each subagent compaction also fires a `SubagentStop`** with an unknown `agent_id`, an empty `agent_type` and the summary as last message: never count, pair or end an agent on it (same check).
 - **A terminal compaction can be recorded long after it happened**: `PostToolUse` only reads the transcript's tail, `SubagentStop` the whole file. Order events by the boundary's `timestamp` (`at` in the `compacted` payload), not by the row's id.

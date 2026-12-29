@@ -213,7 +213,9 @@ export function stopSubagent(
 
 /** What keeps a stopping agent going once: it is still running with its end not yet declared. */
 export function stopNudge(agent: Agent | undefined): string | undefined {
-  return agent?.status === 'running' && !agent.pendingStatus ? STOP_NUDGE : undefined;
+  // An orchestrator ends its turn between wakes, and never hands in.
+  if (!agent || agent.role === 'orchestrator') return undefined;
+  return agent.status === 'running' && !agent.pendingStatus ? STOP_NUDGE : undefined;
 }
 
 export function nudgeSubagent(

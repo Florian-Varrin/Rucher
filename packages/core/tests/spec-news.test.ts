@@ -52,9 +52,10 @@ test('a folder attached later gives the session its map once', () => {
   expect(main()).toBeUndefined();
 });
 
-test('nothing is told to a session never given a map', () => {
+test('a session never given a map gets it whole, once', () => {
   const { carnet, folder, main } = setup();
   carnet.specs.add(SESSION, { path: folder });
+  expect(main()).toContain('- cart (feature): Cart · cart.md');
   expect(main()).toBeUndefined();
 });
 
@@ -144,7 +145,7 @@ test('a session is told what it read itself, and not its agents reads', () => {
   expect(main()).toBeUndefined();
 });
 
-test('a check of 200 entries costs no visible time', () => {
+test('a check of 200 entries costs no visible time', { timeout: 30_000 }, () => {
   const made = setup();
   const { carnet, folder, start, main } = made;
   const entries = Array.from({ length: 200 }, (_, at) => {

@@ -2216,7 +2216,7 @@ test('agent_list shows an agent whose turn failed as failed', async () => {
 
 test('a spec that changed is told by the tool hook, the next message and to the main, once', async () => {
   const booted = await boot();
-  const { env, root, client, channel, session, main, server } = booted;
+  const { env, root, client, session, main, server } = booted;
   const folder = join(root, 'specs');
   mkdirSync(folder);
   const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
@@ -2225,12 +2225,6 @@ test('a spec that changed is told by the tool hook, the next message and to the 
     join(folder, 'rucher-index.yaml'),
     'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
   );
-  const store = openCarnetStore({ env });
-  try {
-    hooks(store, channel).sessionStart!(session.id, 'startup', undefined);
-  } finally {
-    store.close();
-  }
   inCarnet(env, (carnet) => carnet.specs.add(session.id, { path: folder }));
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
   expect(main.sent.at(-1)?.text).toContain('- cart (feature): Cart');

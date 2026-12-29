@@ -1156,7 +1156,7 @@ export class Runners {
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
       ...(suggests ? { suggest: true } : {}),
     };
-    // Its start gives the conversation its map; until then there is nothing to compare with.
+    // The conversation gets its whole map with its next message.
     carnet.specs.forgetMapGiven(session.id);
     let runner: Runner;
     try {

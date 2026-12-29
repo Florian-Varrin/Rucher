@@ -1211,10 +1211,9 @@ export interface SpecMapNews {
   told(): void;
 }
 
-/** How the session's indexes differ from the map it was last given; nothing before a first map. */
+/** How the session's indexes differ from the map it was last given; all of them before a first map. */
 export function specMapNews(owner: SpecOwner): SpecMapNews | undefined {
-  const before = findSpecGiven(owner.ctx, owner.session);
-  if (!before) return undefined;
+  const before = findSpecGiven(owner.ctx, owner.session) ?? {};
   const folders = specFolders(owner).map((folder) => unmovedIndex(owner, folder));
   const after = givenNow(owner, folders, before);
   if (JSON.stringify(after) === JSON.stringify(before)) return undefined;
