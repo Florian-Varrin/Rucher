@@ -29,7 +29,7 @@ import {
 } from '@rucher/render';
 import { reviewTargetDirectory, rm } from '@rucher/system';
 import { createHash } from 'node:crypto';
-import { setAskedCommit } from './applied-commit.ts';
+import { commitRefused, setAskedCommit } from './applied-commit.ts';
 import { waitingApply } from './apply-choices.ts';
 import type { Carnet } from './carnet.ts';
 import { gestureSetting, heardWords, heldGestures, PUSH_TOOL, withdrawHeld } from './gestures.ts';
@@ -278,6 +278,10 @@ function workMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
     .map((entry) => ({ ...JOB_MISSING.apply(entry.agent, entry.state), agent: entry.agent }));
   return [...stepMissing(carnet, session, job), ...own, ...applies];
 }
+
+/** Whether its steps and agents have nothing left to do. A step may still be shown as at work. */
+export const workFinished = (carnet: Carnet, session: string, job: number): boolean =>
+  workMissing(carnet, session, job).length === 0;
 
 /** One point per thing that keeps the job from being done; none when it can be declared. */
 export function jobMissing(carnet: Carnet, session: string, job: number): JobPoint[] {
@@ -568,7 +572,7 @@ export function dropJobPatches(carnet: Carnet, session: string, job: number): vo
 /** Tells the orchestrator once that every step of its job is finished. */
 export function noteJobReady(carnet: Carnet, session: string, job: number): void {
   const rows = carnet.steps.list(job);
-  if (carnet.steps.frozen(job).length === 0 || workMissing(carnet, session, job).length) return;
+  if (carnet.steps.frozen(job).length === 0 || !workFinished(carnet, session, job)) return;
   if (jobEnded(carnet, session, job)) return;
   // A rework hands in again: each finish is told once.
   const key = JSON.stringify(
@@ -592,5 +596,8 @@ export function noteJobReady(carnet: Carnet, session: string, job: number): void
     ].map(({ text }) => text),
     ...(unsaid ? [unsaid] : []),
   ];
-  carnet.mainContext.enqueue(session, { kind: 'job.ready', data: { job, key, missing } });
+  const refused = namesOf(
+    uncommittedWork(carnet, session, job).filter(({ agent }) => commitRefused(carnet, agent.id)),
+  );
+  carnet.mainContext.enqueue(session, { kind: 'job.ready', data: { job, key, missing, refused } });
 }

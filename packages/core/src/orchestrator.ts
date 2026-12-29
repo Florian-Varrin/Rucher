@@ -14,7 +14,7 @@ import { specMap } from './spec-map.ts';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
-import { passUpUndecided, sessionMayCommit } from './gestures.ts';
+import { passUpRefusedCommits, passUpUndecided, sessionMayCommit } from './gestures.ts';
 import { isListed, pendingItems } from './pending.ts';
 import type { AgentEffect } from './agent-runtime.ts';
 import { workspaceRules } from './prompt/prompt.ts';
@@ -425,6 +425,10 @@ export function leadDealtWith(
     effects.push(
       ...passUpUndecided(carnet, lead.session, items, given, 'orchestrator', false, atWork),
     );
+  }
+  // It names every refused commit, and no later line names those of earlier steps.
+  if (unfinished.some(({ kind }) => kind === 'job.ready')) {
+    passUpRefusedCommits(carnet, lead, pendingItems(carnet, lead.session, []));
   }
   for (const item of unfinished) {
     const text = read.get(item.id) ?? renderMainContext([item]).lines[0]!;

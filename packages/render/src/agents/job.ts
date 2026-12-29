@@ -175,6 +175,8 @@ export const jobDoneText = (data: JobDoneLine): string => `${named(data)} done Â
 export interface JobReadyLine {
   job: number;
   missing: string[];
+  // The agents whose commit was refused and is still to be made.
+  refused?: string[] | undefined;
   // The steps as they were finished, so that the same end is told once.
   key: string;
 }
@@ -190,9 +192,12 @@ export interface VerifyHeldLine {
   key: string;
 }
 
-export function jobReadyText({ job, missing }: JobReadyLine): string {
+export function jobReadyText({ job, missing, refused = [] }: JobReadyLine): string {
   const left = missing.length ? ` Missing: ${missing.join(' ')}` : '';
-  return `every step of job ${job} is finished: declare it with job_done, saying commit: true or false if work is applied.${left}`;
+  const open = refused.length
+    ? ` The commit of ${refused.join(', ')} was refused and is still to be made: fix what stops it and call agent_commit; left as it is, it is passed on when your turn ends.`
+    : '';
+  return `every step of job ${job} is finished: declare it with job_done, saying commit: true or false if work is applied.${left}${open}`;
 }
 
 export function jobCommitUnsaid(
