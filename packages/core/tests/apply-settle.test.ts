@@ -4,6 +4,8 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { applyTries, keepTries } from '../src/apply-tries.ts';
 import { applyChoices, offeredChoices } from '../src/index.ts';
 import { jobEvents, jobsSnapshot } from '../src/job-events.ts';
+import { endedContext } from '../src/main-context.ts';
+import { sessionOwed } from '../src/orchestrator.ts';
 import { pendingItems } from '../src/pending.ts';
 import {
   files,
@@ -75,6 +77,16 @@ test('a conflict goes back to its agent by itself, and waits for nobody', async 
   expect(agentOf(f).status).toBe('running');
   expect(read(space, 'mod.txt')).toContain('<<<<<<<');
   untouched();
+});
+
+test('the hand-in of a resolution wakes nobody while the server takes it up', async () => {
+  const { f } = await blocked('conflict');
+  await f.engine.advance();
+  await handIn(f);
+  carnetOf(f).mainContext.enqueue(SESSION, endedContext(carnetOf(f), agentOf(f)));
+
+  expect(entryOf(f).state).toBe('sent-back');
+  expect(sessionOwed(carnetOf(f), SESSION)).toEqual([]);
 });
 
 test('after two send backs the item stays, with the reason and what was tried', async () => {

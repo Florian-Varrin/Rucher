@@ -4,7 +4,7 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import type { ApplyEntry } from '@rucher/protocol';
 import { applyLine } from '@rucher/render';
 import { gateTool, heldGestures, outdated, passUpUndecided } from '../src/gestures.ts';
-import { applyContext, takeMainContext } from '../src/main-context.ts';
+import { applyContext, endedContext, takeMainContext } from '../src/main-context.ts';
 import { TOOLS } from '../src/mcp/tools.ts';
 import { leadWake, sessionOwed, startLeader } from '../src/orchestrator.ts';
 import { pendingItems } from '../src/pending.ts';
@@ -244,4 +244,41 @@ test('a read report is closed, unless a gesture on its agent waits for the user'
 
   expect(t.carnet.agents.require(SESSION, 'look').status).toBe('closed');
   expect(t.carnet.agents.require(SESSION, 'kept').status).not.toBe('closed');
+});
+
+// Handed in, its apply queued for the server.
+function applying(t: ReturnType<typeof served>, job?: number) {
+  mark(t.f.agent('one', job === undefined ? {} : { job }), 'mod.txt', 3, 'ONE');
+  t.carnet.agents.finish(SESSION, 'one', { reportPath: t.report('one'), hasQuestions: false });
+  t.carnet.agents.update(SESSION, 'one', { status: 'apply' });
+  const agent = t.carnet.agents.require(SESSION, 'one');
+  const [entry] = t.carnet.applies.enqueue([{ agentId: agent.id, repos: [t.f.repo] }]);
+  const line = t.carnet.mainContext.enqueue(SESSION, endedContext(t.carnet, agent));
+  // A refused repo leaves the apply to judge.
+  const refuse = () => {
+    t.carnet.applies.lock({ repos: [t.f.repo], operation: 'apply', applyId: entry!.id });
+    t.carnet.applies.move(entry!.id, 'blocked', {
+      blocked: [{ repo: t.f.repo, cause: 'target', files: [], lines: [] }],
+    });
+  };
+  return { line, refuse };
+}
+
+test('a hand-in the server applies wakes no orchestrator until there is something to judge', () => {
+  const t = served();
+  const lead = startLeader(t.carnet, SESSION, t.job);
+  const { refuse } = applying(t, t.job);
+
+  expect(leadWake(t.carnet, lead)).toBeUndefined();
+  refuse();
+  expect(leadWake(t.carnet, lead)!.text).toContain('agent one ');
+});
+
+test('the session is not woken for a hand-in the server applies, until it is left to it', () => {
+  const t = served();
+  const { line, refuse } = applying(t);
+
+  expect(sessionOwed(t.carnet, SESSION)).toEqual([]);
+  refuse();
+  expect(sessionOwed(t.carnet, SESSION).map(({ id }) => id)).toEqual([line.id]);
 });

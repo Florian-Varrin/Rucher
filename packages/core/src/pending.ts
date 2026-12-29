@@ -649,7 +649,7 @@ function stuckSince(carnet: Carnet, agent: Agent, { id }: ApplyEntry): string {
 }
 
 // Whether an agent that waits has an item: the server moves the others by itself.
-function isListed(carnet: Carnet, agent: Agent): boolean {
+export function isListed(carnet: Carnet, agent: Agent): boolean {
   // Its apply is queued again as soon as the server gets to it.
   return !takingUp(carnet, agent) && !carnet.applies.underWay(agent);
 }

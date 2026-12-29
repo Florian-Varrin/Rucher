@@ -15,7 +15,7 @@ import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
 import { passUpUndecided, sessionMayCommit } from './gestures.ts';
-import { pendingItems } from './pending.ts';
+import { isListed, pendingItems } from './pending.ts';
 import type { AgentEffect } from './agent-runtime.ts';
 import { workspaceRules } from './prompt/prompt.ts';
 
@@ -51,6 +51,12 @@ const blockedApply = ({ kind, data }: MainContextItem) =>
   kind === 'apply.moved' && (data as { state?: string } | null)?.state === 'blocked';
 
 const wakesLead = (item: MainContextItem) => WAKING.has(item.kind) || blockedApply(item);
+
+// A hand-in the server applies by itself: nothing to judge until it is done.
+function serverHasIt(carnet: Carnet, { kind, agentId }: MainContextItem): boolean {
+  const agent = kind === 'agent.ended' ? carnet.agents.byId(agentId ?? 0) : undefined;
+  return !!agent && !isListed(carnet, agent);
+}
 
 /**
  * The states of an orchestrator. `moveLead` makes every move between them, but for the ones its
@@ -331,6 +337,7 @@ export function sessionOwed(
   return own.filter((item) => {
     const agent = item.agentId === null ? undefined : carnet.agents.byId(item.agentId);
     const theirs = !!agent && items.some((one) => one.agent === agent.name);
+    if (serverHasIt(carnet, item)) return false;
     // A blocked apply the server moves itself needs nobody.
     if (!wakesLead(item) || blockedApply(item)) return theirs;
     // A step of an approved plan is told with the next turn, unless the session is to judge it.
@@ -358,7 +365,7 @@ export function setSessionHeld(carnet: Carnet, session: string, held: boolean): 
 // A hand-in that waits on the human alone says nothing the orchestrator is to judge, nor does a
 // blocked apply the server moves itself.
 function waking(carnet: Carnet, session: string, pending: readonly MainContextItem[]): boolean {
-  const woken = pending.filter(wakesLead);
+  const woken = pending.filter((item) => wakesLead(item) && !serverHasIt(carnet, item));
   const judged = (item: MainContextItem) => item.kind === 'agent.ended' || blockedApply(item);
   if (woken.some((item) => !judged(item))) return true;
   if (woken.length === 0) return false;
