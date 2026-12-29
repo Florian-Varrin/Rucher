@@ -129,6 +129,8 @@ export interface AgentRuntime {
   // Records a gesture as a line of its thread; the returned function turns it into a failure.
   noted?: (session: string, note: ActionNote) => (reason: string) => void;
   atWork?(agent: number): boolean;
+  // Why a message waits for the agent to be let start; absent when nothing holds it.
+  waits?(agent: number): string | undefined;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.

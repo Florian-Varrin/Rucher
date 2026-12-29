@@ -427,7 +427,7 @@ export function stopRunningAgents(
 
 const PAUSED_OPENING = 'You were paused because';
 const ENDED_TEXT =
-  'What you had left running was ended for the computer, such as a dev server: start again what you need.';
+  'What you had left running was ended for the computer, such as background commands or a dev server: start again what you need.';
 
 // A command of a tool cut short may have left a file half written.
 function resumeText(cause: string, cut: boolean, asked: string | undefined): string {
@@ -441,7 +441,7 @@ function resumeText(cause: string, cut: boolean, asked: string | undefined): str
   const why = cause.startsWith(OUT_OF_TOKENS)
     ? `the account was ${cause}`
     : `the computer was reaching its limits (${cause})`;
-  return `${PAUSED_OPENING} ${why}, and can now go on with your task. What you had left running, such as a dev server, was ended: start again what you need.${half}${then}`;
+  return `${PAUSED_OPENING} ${why}, and can now go on with your task. What you had left running, such as background commands or a dev server, was ended: start again what you need.${half}${then}`;
 }
 
 // The agents of the sessions this server drives: one runner per agent while it works.
@@ -1028,6 +1028,7 @@ export class AgentRunners {
     if (force) return this.force(id, held.cut ?? '');
     this.options.limits.release(`agent:${id}`);
     held.limit = undefined;
+    held.paused = undefined;
     held.byHand = true;
     held.told = false;
     return new Promise<Resumed>((resolve) => {
@@ -1123,13 +1124,16 @@ export class AgentRunners {
     const known = entry.limit === true;
     entry.limit = true;
     entry.told = true;
-    entry.paused = undefined;
-    entry.reason = limit ? this.options.limits.cause(limit) : OUT_OF_TOKENS;
+    // Only an entry a stop holds keeps it: a token limit clears it.
+    const paused = limit ? undefined : entry.paused;
+    let cause = limit ? this.options.limits.cause(limit) : (paused ?? OUT_OF_TOKENS);
     try {
       const { carnet, agent } = this.locate(id);
+      if (!limit) cause = paused ?? agent.stopped?.cause ?? OUT_OF_TOKENS;
+      if (limit) entry.paused = undefined;
+      entry.reason = cause;
       // Put back by a restart, it has its mark and note.
       if (!known || limit || !agent.note?.startsWith(PAUSED_NOTE)) {
-        const cause = limit ? this.options.limits.cause(limit) : OUT_OF_TOKENS;
         if (agent.status === 'running') {
           carnet.agents.markStopped(id, { kind: 'paused', cause });
           carnet.agents.waitForRoom(id);
@@ -1141,7 +1145,7 @@ export class AgentRunners {
     } catch (error) {
       this.options.log(`agent ${id} not held: ${(error as Error).message}`);
     }
-    entry.settle?.({ reason: `${PAUSED_NOTE}: ${OUT_OF_TOKENS}`, waiting: true });
+    entry.settle?.({ reason: `${PAUSED_NOTE}: ${cause}`, waiting: true });
     entry.settle = undefined;
     this.options.changed();
   }
@@ -1487,7 +1491,8 @@ export class AgentRunners {
       this.admitted.add(id);
       try {
         if (cut !== undefined) {
-          const reason = await this.continue(carnet, agent, cut);
+          const unasked = !queued.settle;
+          const reason = await this.continue(carnet, agent, cut, unasked);
           settle({ reason });
           for (const message of messages) await this.forward(id, message);
         } else if (agent.harnessRef) {
@@ -1596,7 +1601,48 @@ export class AgentRunners {
     this.hold(agent, { since, boot, messages, cut, note, told, paused, limit }, { later: true });
   }
 
-  private async continue(carnet: Carnet, agent: Agent, cut: string): Promise<string | undefined> {
+  /**
+   * Queues again an agent whose pause said it would not go on; false for one that was stopped.
+   */
+  rejoin({ id, session, status, pendingStatus, harnessRef, stopped }: Agent): boolean {
+    if (status !== 'running' || pendingStatus || !harnessRef) return false;
+    if (stopped?.kind !== 'paused' || stopped.cause.startsWith(OUT_OF_TOKENS)) return false;
+    const { carnet, agent } = this.locate(id);
+    if (carnet.sessions.require(session).archivedAt) return false;
+    const line = carnet.mainContext
+      .list(session)
+      .findLast(
+        (item) =>
+          item.kind === 'agent.paused' && item.agentId === id && item.createdAt >= stopped.since,
+      );
+    const told = line?.data as { resumes: boolean; halted?: boolean } | undefined;
+    if (!told || told.resumes || told.halted) return false;
+    const { cause } = stopped;
+    this.options.room.troubled();
+    carnet.agents.waitForRoom(id);
+    this.hold(
+      agent,
+      {
+        cut: resumeText(cause, false, undefined),
+        boot: true,
+        told: true,
+        paused: cause,
+        refusal: this.gone(id, this.closes.get(session)),
+      },
+      { later: true },
+    );
+    this.keep(id);
+    carnet.mainContext.enqueue(session, pausedContext(agent, cause, true));
+    return true;
+  }
+
+  // `unasked`: no one waits for the answer, so a failure is told to whoever leads it.
+  private async continue(
+    carnet: Carnet,
+    agent: Agent,
+    cut: string,
+    unasked: boolean,
+  ): Promise<string | undefined> {
     const { id } = agent;
     try {
       const { cwd } = agentFence(carnet, agent);
@@ -1618,6 +1664,7 @@ export class AgentRunners {
       this.options.log(`agent ${agent.name} did not resume: ${message}`);
       this.failStarts(carnet, id, shortNote(`did not resume: ${message}`));
       this.markDown(carnet, id, shortNote(`did not resume: ${message}`));
+      if (unasked) this.failed(agent, `did not resume: ${message}`);
       this.options.changed();
       return message;
     }
@@ -2057,6 +2104,7 @@ export class AgentRunners {
         onRead: read,
       });
     }
+    if (!options.automatic) this.lift(id);
     // What the limit kept from it follows what lifted the hold.
     if (held) {
       this.options.limits.release(`agent:${id}`);
@@ -2297,6 +2345,7 @@ export class AgentRunners {
       const text = carnet.discussions.message(current, input.text);
       this.asked.set(agent.id, text);
       await this.forward(agent.id, { ...input, text });
+      this.lift(agent.id);
     } catch (error) {
       if (fresh) {
         if (ref !== undefined) carnet.discussions.undoTurn(discussion.id, ref);
@@ -2553,21 +2602,51 @@ export class AgentRunners {
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
-    if (!this.inTurn(id)) return false;
+    if (!this.inTurn(id)) {
+      // Idle behind a command of its own, a pause must not set it back to work.
+      const idle = this.live.get(id);
+      if (idle && !idle.closing && !this.handedIn(id)) idle.interrupted = true;
+      return false;
+    }
     const live = this.live.get(id)!;
     live.untold = options.untold;
     await live.runner.interrupt();
     return true;
   }
 
-  /** The session's agents a token limit holds stay paused until a person starts them. */
+  /** The session's paused agents stay paused until a person starts them. */
   leavePaused(session: string): void {
     for (const [id, queued] of this.queued) if (queued.session === session) this.leaveHeld(id);
   }
 
+  // A message lifts what a stop holds, not what a token limit does.
+  private lift(id: number): void {
+    const entry = this.queued.get(id);
+    if (!entry?.limit || entry.paused === undefined) return;
+    this.options.limits.release(`agent:${id}`);
+    entry.limit = undefined;
+    entry.reason = undefined;
+    entry.boot = true;
+    entry.refusal = this.gone(id, this.closes.get(entry.session));
+    this.ask(id, entry);
+    this.keep(id);
+  }
+
+  /** Why a message waits for its agent to be let start. */
+  waits(id: number): string | undefined {
+    return this.queued.get(id)?.reason;
+  }
+
   private leaveHeld(id: number): void {
     const leave = () => {
-      if (this.queued.get(id)?.limit) this.options.limits.leave(`agent:${id}`);
+      const queued = this.queued.get(id);
+      if (!queued || (!queued.limit && queued.paused === undefined)) return;
+      // Out of the room queue, as one a token limit holds.
+      if (!queued.limit) {
+        queued.byHand = false;
+        this.park(id, queued, undefined);
+      }
+      this.options.limits.leave(`agent:${id}`, queued.session);
     };
     // A pause under way holds it only at its end.
     const pausing = this.live.get(id)?.pausing;
@@ -2651,11 +2730,14 @@ export class AgentRunners {
     const { limit } = live;
     const why = limit ? this.options.limits.cause(limit) : cause;
     const atWork = live.activity !== 'idle';
-    // One that waits for the human is not set back to work. A limit also cuts the turn of one that
-    // handed in and was written to since.
-    const resumes = limit
-      ? messages.length > 0 || (atWork && (!agent.pendingStatus || threaded))
-      : (running || threaded) && (atWork || messages.length > 0);
+    // One that owes a hand-in goes on, its turn over or not, unless it was stopped. One that waits
+    // for the human is not set back to work. A limit also cuts the turn of one that handed in and
+    // was written to since.
+    const owes = running && !live.interrupted;
+    const resumes =
+      owes ||
+      messages.length > 0 ||
+      (atWork && (limit ? !agent.pendingStatus || threaded : running || threaded));
     if (running) carnet.agents.markStopped(id, { kind: 'paused', cause: why });
     let entry: Queued | undefined;
     if (resumes) {
@@ -2663,9 +2745,9 @@ export class AgentRunners {
       if (running) carnet.agents.waitForRoom(id);
       entry = this.queuedFor(this.locate(id).agent, {
         messages,
-        // One that handed on its closing line only has its messages to read.
+        // One that handed in only has its messages to read.
         cut:
-          limit && agent.pendingStatus && !threaded
+          (limit ? agent.pendingStatus : !running) && !threaded
             ? undefined
             : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
@@ -2695,7 +2777,7 @@ export class AgentRunners {
     if (!resumes && inUse()) return;
     if (!(limit && inUse())) await endProcesses([...processes, ...(await this.processesOf(id))]);
     this.options.log(`agent ${agent.name} of ${session} paused: ${why}`);
-    carnet.mainContext.enqueue(session, pausedContext(agent, why, resumes));
+    carnet.mainContext.enqueue(session, pausedContext(agent, why, resumes, running && !resumes));
     this.options.changed();
   }
 

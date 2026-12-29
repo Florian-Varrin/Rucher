@@ -188,6 +188,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             // The write is done: an error here would tell the model it was not.
             try {
               await applyEffects(options.runtime, out.effects, noting.interrupted);
+              text = out.applied?.() ?? text;
             } catch (error) {
               const { message } = error as Error;
               noting.failed(message);

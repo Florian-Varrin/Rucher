@@ -113,13 +113,14 @@ export function waitingContext(agent: Agent, reason: string): EnqueueMainContext
   return { kind: 'agent.waiting', agentId: agent.id, data };
 }
 
-/** `resumes`: it was at work, so it goes on by itself; else only what it left running ended. */
+/** `resumes`: it goes on by itself; else only what it left running ended. */
 export function pausedContext(
   agent: Agent,
   reason: string,
   resumes: boolean,
+  halted = false,
 ): EnqueueMainContextInput {
-  const data: PausedLine = { name: agent.name, reason, resumes };
+  const data: PausedLine = { name: agent.name, reason, resumes, ...(halted ? { halted } : {}) };
   return { kind: 'agent.paused', agentId: agent.id, data };
 }
 

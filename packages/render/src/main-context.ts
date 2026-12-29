@@ -93,6 +93,8 @@ export interface PausedLine {
   name: string;
   reason: string;
   resumes: boolean;
+  // It was stopped before the pause: nothing sets it back to work.
+  halted?: boolean;
 }
 
 export interface ReplacedLine {

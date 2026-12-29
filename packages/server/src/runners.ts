@@ -604,6 +604,7 @@ export class Runners {
     efforts: (model) => this.options.harness.capabilities.effort(model),
     models: () => this.modelList,
     atWork: (agent) => this.agents.atWork(agent),
+    waits: (agent) => this.agents.waits(agent),
     inTurn: (agent) => this.agents.inTurn(agent),
     goesOn: (agent) => this.agents.goesOn(agent),
     resources: (agent) => this.agents.resources(agent),
@@ -742,6 +743,10 @@ export class Runners {
   /** Back in the queue: an agent a previous server left in it. */
   restoreQueued(agent: Agent, entry: RoomEntry): void {
     this.agents.restore(agent, entry);
+  }
+
+  rejoin(agent: Agent): boolean {
+    return this.agents.rejoin(agent);
   }
 
   waitReason(agent: number): string | undefined {

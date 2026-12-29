@@ -2687,7 +2687,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (agent.role === 'orchestrator') continue;
     try {
       const carnet = carnetFor(store!, agent.session);
-      if (!runsAgents(carnet, agent.session)) continue;
+      if (!runsAgents(carnet, agent.session) || runners!.rejoin(agent)) continue;
       carnet.agents.markStopped(agent.id, { kind: 'down', cause: causes.server });
     } catch (error) {
       log.write(

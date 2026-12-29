@@ -44,6 +44,7 @@ import {
   sandboxRemovedSuffix,
   stillAppliedSuffix,
   permissionGiven,
+  PAUSED_NOTE,
 } from '@rucher/render';
 import { stillApplied } from '../actions/agents.ts';
 import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
@@ -83,6 +84,8 @@ export interface ToolOutput {
   effects?: readonly AgentEffect[] | undefined;
   // The answer, when it is only known once the server has acted.
   later?: Promise<string> | undefined;
+  // The answer once the effects show another one.
+  applied?: (() => string | undefined) | undefined;
   // The agents its action line names, when the arguments do not say.
   acted?: readonly string[] | undefined;
   // Told once the server has acted, when the outcome is only known then.
@@ -480,6 +483,10 @@ const agentModify = defineTool({
     const { agent, effects } = carnet.agents.modify(sessionId, args.name, args.text);
     return {
       text: `${EMOJI.running} ${agent.name} back to work with the changes`,
+      applied: () => {
+        const why = runtime?.waits?.(agent.id);
+        return why && `${EMOJI.running} ${agent.name} waits to start with the changes: ${why}`;
+      },
       effects,
       acted: resumes ? [agent.name] : [],
     };
@@ -1463,9 +1470,15 @@ const agentInterrupt = defineTool({
     const waiting = asked.filter(
       (agent) => !isLead(agent) && agent.status === 'running' && agent.deferred,
     );
-    // In no turn, yet its limit would start it again.
-    const paused = asked.filter(
-      (agent) => !isLead(agent) && !running.includes(agent) && heldForTokens(agent),
+    // In no turn, yet a limit or the calm could set it going again.
+    const resting = asked.filter(
+      (agent) => !isLead(agent) && !running.includes(agent) && agent.status !== 'closed',
+    );
+    const paused = resting.filter(
+      (agent) =>
+        heldForTokens(agent) ||
+        agent.stopped?.kind === 'paused' ||
+        agent.note?.startsWith(PAUSED_NOTE),
     );
     const byLead = !!ledBy(carnet, caller);
     const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
@@ -1488,7 +1501,7 @@ const agentInterrupt = defineTool({
       lines.push(`No step of job ${stopped.join(', ')} starts until the supervisor lets it go on`);
     }
     if (paused.length) {
-      lines.push(`Paused, out of tokens, until started by hand: ${names(paused)}`);
+      lines.push(`Paused until started by hand: ${names(paused)}`);
     }
     if (waiting.length) {
       lines.push(
@@ -1497,7 +1510,7 @@ const agentInterrupt = defineTool({
     }
     return {
       text: lines.join('\n'),
-      effects: (named ? [named] : [...running, ...paused]).map((agent) => ({
+      effects: (named ? [named] : [...running, ...resting]).map((agent) => ({
         type: 'interrupt',
         agent: agent.id,
         ...(byLead ? { untold: true } : {}),

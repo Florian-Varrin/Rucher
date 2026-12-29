@@ -150,8 +150,9 @@ export class TokenLimits {
   }
 
   /** The user stopped it: it stays paused until a person starts it, whatever its limit becomes. */
-  leave(subject: string): void {
-    if (!this.holdOf(subject)) return;
+  leave(subject: string, session: string): void {
+    // One no limit held yet: a later one must not take it over.
+    if (!this.holdOf(subject)) this.carnet.tokenLimits.hold({ subject, session, limit: 0 });
     this.carnet.tokenLimits.leave(subject);
     this.options.changed();
   }
