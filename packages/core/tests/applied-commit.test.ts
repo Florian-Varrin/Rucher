@@ -155,7 +155,10 @@ test('without a permission or words, a commit waits for the human as before', as
   const tool = TOOLS.find((entry) => entry.name === 'agent_commit')!;
   const held = gateTool(t.carnet, SESSION, tool, { name: 'one' }, t.one.lead.id, true);
   expect(held?.waits).toBeDefined();
-  expect(t.forHuman()).toEqual(['one', 'two']);
+  // The held commit asks for the first one already.
+  expect(t.forHuman()).toEqual(['two']);
+  const asked = pendingItems(t.carnet, SESSION, []).filter(({ id }) => id.startsWith('gesture:'));
+  expect(asked).toMatchObject([{ title: expect.stringContaining('one') }]);
 });
 
 test('one commit holds every apply of an agent, and a later hand-in makes another', async () => {
