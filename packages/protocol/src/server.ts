@@ -661,6 +661,9 @@ export const ChatTextMessageEventSchema = z.object({
   kind: z.literal('event').optional(),
   images: z.number().int().positive().optional(),
   firstImage: z.number().int().positive().optional(),
+  // A message read in mid-turn may be told after what follows it: the `messageId` or tool call `id`
+  // it goes ahead of.
+  before: z.string().optional(),
 });
 // Sent again with the same `messageId` on an edit or a state change.
 export const ChatQueuedEventSchema = z.object({ ...fromChat, ...QueuedMessageSchema.shape });

@@ -3671,7 +3671,11 @@ export class AgentRunners {
             live.sent.delete(event.id);
             live.news.delete(event.id);
             this.forget(live.id, event.id);
-            this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
+            this.options.outbox.read(
+              { session: live.session, agent: live.name },
+              event.id,
+              event.before,
+            );
             break;
           }
         }

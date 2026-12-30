@@ -2,6 +2,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { proof } from '../src/proof.ts';
 
 export interface FakeRun {
   // Updates given to onDelta; `$steer` waits for a steer, `$cancel` for a cancel, `$sleep` a while, `$kill` kills
@@ -108,13 +109,28 @@ function hook(local: Local, payload: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local: Local = {}) {
+function play(
+  planned: FakeRun,
+  onDelta?: Delta,
+  streamed: unknown[] = [],
+  local: Local = {},
+  prompt?: string,
+) {
   let release: (() => void) | undefined;
   let steered: (() => void) | undefined;
   let cancelled = false;
   let taken = false;
   let over = false;
   let moved = false;
+  // What the turn has not saved yet, lost if it is cut.
+  let unsaved: { text: string; kept: (type: string) => boolean }[] = [];
+  const save = (which: (one: (typeof unsaved)[number]) => boolean) => {
+    const saved = unsaved.filter(which);
+    unsaved = unsaved.filter((one) => !saved.includes(one));
+    for (const { text } of saved) note('saved', text);
+  };
+  const take = (text: string) => unsaved.push({ text, kept: proof() });
+  if (prompt !== undefined) take(prompt);
   const done = (async () => {
     for (const step of planned.steps ?? []) {
       await new Promise((resolve) => setImmediate(resolve));
@@ -139,8 +155,10 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
       } else {
         moved = true;
         onDelta?.({ update: step });
+        save((one) => one.kept(String(step.type)));
       }
     }
+    if (!cancelled && (planned.status ?? 'finished') === 'finished') save(() => true);
     return {
       status: cancelled ? 'cancelled' : (planned.status ?? 'finished'),
       ...(planned.error ? { error: planned.error } : {}),
@@ -168,8 +186,10 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
       // Read by the model, answered after the turn's end.
       if (outcome === 'late') {
         taken = true;
+        take(text);
         steered?.();
         await done;
+        save(() => true);
         await new Promise((resolve) => setTimeout(resolve, 50));
         onDelta?.({ update: { type: 'user-message-appended', userMessage: { text } } });
         return 'complete_delivered';
@@ -179,6 +199,7 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
       // Taken, the model not there yet.
       if (outcome === 'unread') return 'complete_delivered';
       if (outcome === 'complete_delivered') {
+        take(text);
         onDelta?.({ update: { type: 'user-message-appended', userMessage: { text } } });
       }
       if (!late) {
@@ -215,7 +236,8 @@ function agent(agentId: string, local?: Local) {
         command.unref();
         note('background', command.pid);
       }
-      return play(script.runs?.[sent++] ?? {}, options.onDelta, [], local);
+      const prompt = typeof message === 'string' ? message : (message as { text: string }).text;
+      return play(script.runs?.[sent++] ?? {}, options.onDelta, [], local, prompt);
     },
     async resumeTurn(options: { onDelta?: Delta }) {
       note('resumeTurn');

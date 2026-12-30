@@ -208,9 +208,11 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The default variant of a model can be Fast with the long context** (`grok-4.7`, `composer-2.5`): always send the parameters. The effort parameter is `effort`, `reasoning_effort` or `reasoning` by model.
 - **An environment key wins over the stored login**, while `Cursor.auth.status()` only speaks of the login: with a wrong `CURSOR_API_KEY` it says logged in and every call fails with a 401. An expired login reads `logged-out`.
 - **A call refused by `autoReview` gets no end**: close it when the model moves on.
-- **Steering moves a running command to the background**: the model gets an empty result and reads its output later.
+- **Steering moves a running command to the background**: the model gets an empty result and is told not to wait for it, and may read that its workspace folders changed to none. The steered text says the command is still the agent's to wait for (`src/proof.ts`).
+- **A steered message is lost by a cut although Grok says it appended it** (seen on real turns, 2026-12-30): a cancel, restart or pause goes back to the last saved step, and a step is saved only as the next one starts. A message is kept once, after it, a step started, its model call completed and another started (6 of 6 cuts at that point kept it, cuts 100 ms after the first completed step lost it).
+- **A turn cancelled before its first saved step forgets its prompt** (seen 3 of 3, 0.3 to 2.5 s after the send): the conversation goes on without it. Rucher sends it again with the next message.
 - **Options are forgotten between processes**: give MCP servers, disallowed tools and local options again to `Agent.resume`.
-- **The SDK writes in `~/.cursor/projects`** whatever the store: `CURSOR_DATA_DIR` moves it. The login stays in `~/.cursor/sdk/auth.json`.
+- **The SDK writes in `~/.cursor/projects`** whatever the store: `CURSOR_DATA_DIR` moves transcripts, not command output (`terminals/`), whose folder the local runtime builds from `homedir()` with no option (read in the SDK 1.7.0 code). The login stays in `~/.cursor/sdk/auth.json`.
 - **The sandbox refuses to start where user namespaces are restricted** (Ubuntu's AppArmor).
 - **The SDK takes the git root around its `cwd` as the project** (live, 2026-12-30): in a repository, the hooks of a nested start folder are never read and nothing says so. The worker's `GIT_CEILING_DIRECTORIES` holds the start folders.
 - **A `dirs` folder is outside the SDK's workspace**: a write there asks with `Out of workspace`, and auto-review's mode asks `onToolApproval` too. `/tmp` is writable to anyone, so a trial under it shows none of this.

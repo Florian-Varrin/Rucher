@@ -50,6 +50,8 @@ type Line =
   | { sent: string; images?: number[] }
   // The messages Grok does not have, to go with the next one; each line replaces the one before.
   | { held: HeldInput[] }
+  // Where the entry of this id goes, once written; the next turn line forgets one never written.
+  | { place: string }
   // A turn that started and has no end was cut.
   | { turn: 'open' | 'closed' };
 
@@ -105,11 +107,17 @@ export class Conversations {
 
   // An entry written again takes the place of the one of its id.
   entries(id: string): HistoryEntry[] {
-    const entries = new Map<string, HistoryEntry>();
+    const entries = new Map<string, HistoryEntry | undefined>();
     for (const line of this.lines(id)) {
       if ('entry' in line) entries.set(line.entry.id, line.entry);
+      else if ('place' in line) {
+        entries.delete(line.place);
+        entries.set(line.place, undefined);
+      } else if ('turn' in line) {
+        for (const [key, entry] of entries) if (!entry) entries.delete(key);
+      }
     }
-    return [...entries.values()];
+    return [...entries.values()].filter((entry) => entry !== undefined);
   }
 
   page(id: string, query: HistoryQuery): HistoryPage {
@@ -129,11 +137,11 @@ export class Conversations {
   }
 
   // What the unfinished turn was sent, for when the harness kept nothing of it.
-  unfinished(id: string): string | undefined {
+  unfinished(id: string, without: Set<string>): string | undefined {
     let sent: string[] = [];
     for (const line of this.lines(id)) {
       if ('turn' in line && line.turn === 'closed') sent = [];
-      if ('sent' in line && line.sent !== undefined) {
+      if ('sent' in line && line.sent !== undefined && !without.has(line.sent)) {
         const lost = line.images?.map((number) => `#${number}`).join(', ');
         sent.push(
           lost ? `${line.sent}\n(Not sent again, the images are lost: ${lost}.)` : line.sent,

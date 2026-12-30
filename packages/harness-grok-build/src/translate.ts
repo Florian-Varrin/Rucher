@@ -169,6 +169,13 @@ export class Translator {
     return [{ type: 'message', messageId: this.messageId, role: 'assistant', text }];
   }
 
+  // What is written from here on is another message.
+  split(): RunnerEvent[] {
+    const events = this.written();
+    this.message = undefined;
+    return events;
+  }
+
   // A refused call never ends in the SDK's updates: the model moving on closes it.
   private dropped(): RunnerEvent[] {
     return this.close((call) => call.step < this.step);

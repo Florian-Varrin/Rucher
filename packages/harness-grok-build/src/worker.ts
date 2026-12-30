@@ -18,8 +18,10 @@ import type {
   HookVerdict,
   Outgoing,
   ToWorker,
+  Update,
 } from './ipc.ts';
 import { type CatalogueItem, selectModel, type Selection } from './models.ts';
+import { proof } from './proof.ts';
 
 type Sdk = typeof import('@cursor/sdk');
 type Send = Extract<ToWorker, { type: 'send' }>;
@@ -314,8 +316,8 @@ function outgoing(parts: Outgoing[]): Outgoing {
 }
 
 // The SDK may only find at the first message that the sandbox cannot run.
-async function deliver(message: Parameters<SDKAgent['send']>[0]): Promise<Run> {
-  const own = { model: selection.model, onDelta };
+async function deliver(message: Parameters<SDKAgent['send']>[0], delta: Delta): Promise<Run> {
+  const own = { model: selection.model, onDelta: delta };
   try {
     return await agent!.send(message, own);
   } catch (error) {
@@ -346,10 +348,19 @@ async function send(message: Send, job: Job): Promise<void> {
   let lost: Outgoing[] = [];
   let taken = false;
   let over = false;
+  // What went to Grok, to go again if the turn is cut before saving it.
+  let parts: Outgoing[] = [];
+  let saves: ((type: string) => boolean) | undefined;
+  let saved = false;
+  const delta: Delta = (args) => {
+    if (saves?.((args.update as Update).type)) saved = true;
+    return onDelta(args);
+  };
   const reached = () => {
     // Too late once the turn is over: the message was held.
     if (over) return;
     taken = true;
+    saves = proof();
     held = [];
     post({ type: 'started', seq });
   };
@@ -362,6 +373,10 @@ async function send(message: Send, job: Job): Promise<void> {
     over = true;
     if (!taken && result.status === 'cancelled') held.push(own);
     if (!taken && result.status === 'error') keep(failureOf(result.error));
+    if (taken && !saved && result.status !== 'finished') {
+      const again = result.status === 'cancelled' || passes(failureOf(result.error));
+      held.push(...(again ? parts : [own]));
+    }
     finish(seq, result);
   };
   if (message.cut) {
@@ -369,13 +384,14 @@ async function send(message: Send, job: Job): Promise<void> {
     const moved = new Promise<void>((resolve) => (move = resolve));
     const run = await takeUp((args) => {
       move();
-      return onDelta(args);
+      return delta(args);
     });
     if (run === 'unsaved') {
       if (message.lost) lost = [{ text: message.lost, images: [] }];
     } else if (run) {
       post({ type: 'taken-up', seq });
-      const whole = outgoing([...held, own]);
+      parts = [...held, own];
+      const whole = outgoing(parts);
       // A steered message carries text only.
       const steered =
         whole.images.length === 0 && run.steer
@@ -396,7 +412,8 @@ async function send(message: Send, job: Job): Promise<void> {
     held.push(own);
     return post({ type: 'finished', seq, status: 'cancelled' });
   }
-  const whole = outgoing([...lost, ...held, own]);
+  parts = [...lost, ...held, own];
+  const whole = outgoing(parts);
   let run: Run;
   try {
     run = await deliver(
@@ -406,6 +423,7 @@ async function send(message: Send, job: Job): Promise<void> {
             images: whole.images.map(({ data, mediaType }) => ({ data, mimeType: mediaType })),
           }
         : whole.text,
+      delta,
     );
   } catch (error) {
     keep(failure(error));

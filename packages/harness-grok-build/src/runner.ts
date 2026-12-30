@@ -29,6 +29,7 @@ import { passes } from './failure.ts';
 import { owns, refusal, subagentRefusal } from './gate.ts';
 import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing, Update } from './ipc.ts';
 import { grokBuildDialect } from './dialect.ts';
+import { proof, steeredText } from './proof.ts';
 import { describeTool } from './tool-line.ts';
 import { toolId, Translator } from './translate.ts';
 
@@ -131,15 +132,26 @@ export function workerEnv(host: RunnerHost, added?: Record<string, string>): Nod
   return {
     ...withoutSessionEnv(host.env),
     ...added,
-    // Transcripts and command output go there rather than to ~/.cursor.
+    // Transcripts go there rather than to ~/.cursor, not the SDK's command output.
     CURSOR_DATA_DIR: host.directory,
   };
+}
+
+// A steered message the turn holds. before: the first message or call that came after it.
+interface Appended {
+  proof: (type: string) => boolean;
+  id: string;
+  before?: string;
 }
 
 interface Pending {
   input?: RunnerInput;
   // Grok has the message.
   started?: boolean;
+  // Fed until Grok has saved what the turn was sent: `input`, and what went along.
+  unproven?: (type: string) => boolean;
+  carried?: HeldInput[];
+  lost?: string;
   // Sent to take up the cut turn, and whether that turn goes on.
   cut?: boolean;
   takenUp?: boolean;
@@ -183,8 +195,9 @@ export class GrokBuildRunner implements Runner {
   // What was sent and has no end yet, in order.
   private readonly pending = new Map<number, Pending>();
   private readonly steering = new Map<number, (outcome: 'delivered' | 'requeue') => void>();
-  // Messages the running turn took and the model has not read.
+  // Messages the running turn took and may still lose.
   private steered: RunnerInput[] = [];
+  private readonly appended = new WeakMap<RunnerInput, Appended>();
   // Those Grok has not said it took.
   private readonly unanswered = new Set<RunnerInput>();
   // An agent's messages that must not pass a steered one, in the order sent.
@@ -348,8 +361,9 @@ export class GrokBuildRunner implements Runner {
     // Over whatever a command may have done to it since.
     this.writeFolder();
     const seq = ++this.seq;
-    const lost = this.cut ? this.conversations.unfinished(this.agentId) : undefined;
-    this.pending.set(seq, { input, cut: this.cut });
+    const held = new Set(this.held.map(({ text }) => text));
+    const lost = this.cut ? this.conversations.unfinished(this.agentId, held) : undefined;
+    this.pending.set(seq, { input, cut: this.cut, ...(lost === undefined ? {} : { lost }) });
     this.worker.send({
       type: 'send',
       seq,
@@ -371,6 +385,7 @@ export class GrokBuildRunner implements Runner {
     this.steered.push(input);
     this.unanswered.add(input);
     this.steeredAt.set(input, seq);
+    this.appended.delete(input);
     return new Promise((resolve) => {
       this.steering.set(seq, (outcome) => {
         this.unanswered.delete(input);
@@ -380,7 +395,7 @@ export class GrokBuildRunner implements Runner {
         }
         resolve(outcome);
       });
-      this.worker.send({ type: 'steer', seq, text: input.text });
+      this.worker.send({ type: 'steer', seq, text: steeredText(input.text) });
     });
   }
 
@@ -441,6 +456,7 @@ export class GrokBuildRunner implements Runner {
     this.settleSteers();
     this.cancelAsked();
     await this.worker.close();
+    this.holdUnproven();
     if (working) await endMarked(this.mark);
     this.output.close();
     await this.removeSocket();
@@ -668,9 +684,29 @@ export class GrokBuildRunner implements Runner {
 
   private emit(events: RunnerEvent[]): void {
     for (const event of events) {
+      this.follows(event);
       this.recorder.record(event, () => this.translator.messageId);
       this.output.push(event);
     }
+  }
+
+  private follows(event: RunnerEvent): void {
+    let id: string | undefined;
+    if (event.type === 'tool') id = event.status === 'started' ? event.id : undefined;
+    else if ('messageId' in event) id = event.messageId;
+    if (id === undefined) return;
+    for (const input of this.steered) {
+      const appended = this.appended.get(input);
+      if (appended) appended.before ??= id;
+    }
+  }
+
+  // Grok has put a steered message here; it shows here once read.
+  private place(input: RunnerInput): void {
+    this.emit(this.translator.split());
+    const id = input.id ?? randomUUID();
+    this.write({ place: id });
+    this.appended.set(input, { proof: proof(), id });
   }
 
   // A line of Rucher's own in the conversation.
@@ -685,13 +721,17 @@ export class GrokBuildRunner implements Runner {
 
   // The model reads this message now. unsent: Grok does not have it.
   private read(input: RunnerInput, unsent = false): void {
-    this.emit(this.translator.written());
-    const id = input.id ?? randomUUID();
+    const appended = this.appended.get(input);
+    this.appended.delete(input);
+    if (!appended) this.emit(this.translator.written());
+    const id = appended?.id ?? input.id ?? randomUUID();
     this.write({
       entry: userEntry(input, id, new Date().toISOString()),
       ...(unsent ? imageNumbers(input) : sentAs(input)),
     });
-    if (input.id) this.output.push({ type: 'delivered', id: input.id });
+    if (!input.id) return;
+    const before = appended?.before;
+    this.output.push({ type: 'delivered', id: input.id, ...(before ? { before } : {}) });
   }
 
   private receive(message: FromWorker): void {
@@ -733,6 +773,8 @@ export class GrokBuildRunner implements Runner {
         const pending = this.pending.get(message.seq);
         if (!pending?.input) return;
         pending.started = true;
+        pending.unproven = proof();
+        pending.carried = this.held;
         this.write({ turn: 'open' });
         this.readHeld();
         this.read(pending.input);
@@ -741,16 +783,16 @@ export class GrokBuildRunner implements Runner {
       case 'update': {
         const { update } = message;
         if (update.type === 'user-message-appended') {
-          const input = this.steered.find((one) => one.text === update.userMessage?.text);
-          if (!input) return;
-          this.steered = this.steered.filter((one) => one !== input);
-          this.read(input);
-          this.flush();
+          const input = this.steered.find(
+            (one) => !this.appended.has(one) && steeredText(one.text) === update.userMessage?.text,
+          );
+          if (input) this.place(input);
         } else if (update.type === 'summary-started') {
           this.output.push({ type: 'compacting', active: true });
         } else if (update.type === 'summary-completed') {
           this.compacted('auto', update.failed === true);
         } else {
+          this.prove(update.type);
           this.emit(this.translator.update(update));
           if (this.unseen(update)) this.unguarded();
         }
@@ -785,10 +827,40 @@ export class GrokBuildRunner implements Runner {
     this.write({ held: [] });
   }
 
+  // The model reads a steered message only if its step is saved.
+  private prove(type: string): void {
+    const [running] = this.pending.values();
+    if (running?.unproven?.(type)) delete running.unproven;
+    const kept = this.steered.filter((one) => this.appended.get(one)?.proof(type));
+    if (kept.length === 0) return;
+    this.steered = this.steered.filter((one) => !kept.includes(one));
+    for (const input of kept) this.read(input);
+    this.flush();
+  }
+
+  // What a cut turn may not have saved goes again with the next message. It already shows as read.
+  // After a refusal, what has had its second try is dropped.
+  private hold({ input, carried, lost, takenUp, unproven }: Pending, failure?: Failure): void {
+    if (!input || !unproven) return;
+    const again = !failure || passes(failure);
+    const parts: RunnerInput[] = [
+      ...(again && lost !== undefined && !takenUp ? [{ text: lost }] : []),
+      ...(again ? (carried ?? []) : []),
+      input,
+    ];
+    this.held.push(...parts.map((part) => ({ ...part, read: true as const })));
+    this.write({ held: this.held });
+  }
+
+  private holdUnproven(): void {
+    for (const pending of this.pending.values()) this.hold(pending);
+  }
+
   // The conversation cannot go on: the runner ends.
   private abandon(failure: Failure): void {
     if (this.pending.size > 0) this.fail(failure);
     else this.output.push({ type: 'error', message: failureReason(failure, this.host.env) });
+    this.holdUnproven();
     this.pending.clear();
     this.settleSteers();
     this.closing = true;
@@ -844,6 +916,7 @@ export class GrokBuildRunner implements Runner {
     const interrupted = status === 'cancelled' || this.interrupted === seq;
     if (this.interrupted === seq) this.interrupted = undefined;
     const { input, compaction, started, takenUp } = pending;
+    if (status !== 'finished') this.hold(pending, failure);
     if (input && !started) {
       if (status === 'cancelled') {
         this.held.push(input);
@@ -874,7 +947,7 @@ export class GrokBuildRunner implements Runner {
         ...(failure ? { error: failureReason(failure, this.host.env) } : {}),
       });
     }
-    // What the turn took without saying when it was read; a turn cut short leaves it unread.
+    // A turn that ends well saves all it took; one cut short leaves it unread.
     const taken = this.steered.filter((one) => !this.unanswered.has(one));
     this.steered = this.steered.filter((one) => this.unanswered.has(one));
     if (status === 'finished') for (const input of taken) this.read(input);
@@ -931,6 +1004,7 @@ export class GrokBuildRunner implements Runner {
     void this.removeSocket();
     if (this.pending.size > 0) {
       // The turn stays open in the record: it was cut.
+      this.holdUnproven();
       this.emit(this.translator.end());
       this.fail({ kind: 'other', message: `Grok Build stopped (${reason})`, passing: true });
       this.pending.clear();

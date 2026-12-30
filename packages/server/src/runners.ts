@@ -1553,7 +1553,7 @@ export class Runners {
         if (!isStartupOrDeath(event)) live.unstarted = false;
         if (live.closing || live.detaching) {
           // What it read before it went must not wait again.
-          if (event.type === 'delivered') this.delivered(carnet, live, event.id);
+          if (event.type === 'delivered') this.delivered(carnet, live, event.id, event.before);
           continue;
         }
         // A turn the harness opens on its own may only show through its output.
@@ -1662,7 +1662,7 @@ export class Runners {
             live.goesOn = false;
             this.received(live, event.id);
             if (live.sending === event.id) delete live.sending;
-            this.delivered(carnet, live, event.id);
+            this.delivered(carnet, live, event.id, event.before);
             this.readAhead(carnet, live, event.id);
             break;
         }
@@ -1703,14 +1703,19 @@ export class Runners {
     setSuggestion(this.options.emit, live, live.session, null);
   }
 
-  private delivered(carnet: Carnet, live: Live, id: string): void {
+  private delivered(carnet: Carnet, live: Live, id: string, before?: string): void {
     const { session } = live;
-    if (this.queue.waiting(carnet, session, id)) this.readRow(carnet, live, id);
+    if (this.queue.waiting(carnet, session, id)) this.readRow(carnet, live, id, { before });
     // One sent to an idle main has no row left to read, or had one for this alone.
-    this.outbox.read({ session }, id);
+    this.outbox.read({ session }, id, before);
   }
 
-  private readRow(carnet: Carnet, live: Live, id: string, options?: { kept: boolean }): void {
+  private readRow(
+    carnet: Carnet,
+    live: Live,
+    id: string,
+    options?: { kept?: boolean; before?: string | undefined },
+  ): void {
     const row = this.queue.waiting(carnet, live.session, id);
     // One already shown was added as its turn began, which may be over.
     if (row?.kind === 'server' && this.queue.opener(id) !== false) live.acting.add(row.text);

@@ -256,7 +256,8 @@ export type RunnerEvent =
       synthetic?: boolean;
     }
   // The model reads this message now: the events before it came first, the ones after it next.
-  | { type: 'delivered'; id: string }
+  // before: the message or tool call already told that the message was read ahead of.
+  | { type: 'delivered'; id: string; before?: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
   | {
       type: 'tool';

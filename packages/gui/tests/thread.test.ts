@@ -1445,3 +1445,23 @@ test.each(['before', 'after'])(
     vi.useRealTimers();
   },
 );
+
+test('puts a message read in mid-turn ahead of what followed it', () => {
+  const thread = newThread('full');
+  const read = { type: 'message', session, role: 'assistant' } as const;
+  const tool = { type: 'tool', session, name: 'Read', category: 'read', raw: null } as const;
+  applyEvent(thread, { ...read, messageId: 'one', text: 'one' });
+  applyEvent(thread, { ...tool, id: 'c1', line: 'reads a', status: 'done' });
+  applyEvent(thread, { ...tool, id: 'c2', line: 'reads b', status: 'done' });
+  applyEvent(thread, { ...read, messageId: 'reply', text: 'reply' });
+  applyEvent(thread, { ...read, role: 'user', messageId: 'asked', text: 'and?', before: 'c2' });
+  applyEvent(thread, { ...read, role: 'user', messageId: 'more', text: 'so?', before: 'reply' });
+  expect(thread.items.map((item) => item.id)).toEqual([
+    'one',
+    'tools-c1',
+    'asked',
+    'tools-c2',
+    'more',
+    'reply',
+  ]);
+});

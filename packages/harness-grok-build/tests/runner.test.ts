@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { type ConversationFiles, conversationFiles } from '@rucher/core';
 import type { RunnerEvent } from '@rucher/protocol';
 import { describe, expect, test } from 'vite-plus/test';
+import { steeredText } from '../src/proof.ts';
 import { grokBuildHarness } from '../src/index.ts';
 import { options, runners, setup, watch } from './host.ts';
 
@@ -45,6 +46,9 @@ const hooked = (tool: string, id: string) => ({
     cwd: '',
   },
 });
+
+const nextStep = { type: 'step-started' };
+const aStep = [nextStep, { type: 'model-call-completed' }, nextStep];
 
 describe('a turn', () => {
   test('gives thoughts, text, tool calls, usage, context and history', async () => {
@@ -192,7 +196,7 @@ describe('a turn', () => {
     await until('delta');
     expect(await runner.steer!({ id: 'm2', text: 'also this' })).toBe('delivered');
     const events = await until('turn-end');
-    expect(given('steer')).toBe('also this');
+    expect(given('steer')).toBe(steeredText('also this'));
     expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
   });
 
@@ -223,7 +227,7 @@ describe('a turn', () => {
     await until('delta');
     await runner.send({ id: 'm2', text: 'also this' });
     const events = await until('turn-end');
-    expect(given('steer')).toBe('also this');
+    expect(given('steer')).toBe(steeredText('also this'));
     expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
     expect(calls().filter((one) => one.call === 'send')).toHaveLength(1);
   });
@@ -256,7 +260,7 @@ describe('a turn', () => {
     const events = await until('turn-end', 2);
     expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
     const sent = calls().filter((one) => one.call === 'send');
-    expect(sent.map((one) => one.given.message)).toEqual(['go', 'also this']);
+    expect(sent.map((one) => one.given.message)).toEqual(['go', 'go\n\nalso this']);
   });
 
   const image = [{ mediaType: 'image/png', data: 'aa' }];
@@ -388,6 +392,231 @@ describe('a turn', () => {
     await second.send({ id: 'm2', text: 'also this' });
     await after.until('turn-end');
     expect((await ids()).filter((id) => id === 'm2')).toHaveLength(1);
+  });
+
+  const steered = { type: '$steer' };
+  const one = { type: 'text-delta', text: 'one' };
+  const saved = (calls: ReturnType<typeof setup>['calls']) =>
+    calls()
+      .filter((call) => call.call === 'saved' && String(call.given).includes('also this'))
+      .map((call) => String(call.given));
+  const messageSteered = async (made: ReturnType<typeof setup>) => {
+    const runner = made.harness.start(options);
+    const watched = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await watched.until('delta');
+    await runner.send({ id: 'm2', text: 'also this' });
+    while (!made.calls().some((call) => call.call === 'steer')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return { runner, ...watched };
+  };
+
+  test('sends again a message that joined a turn interrupted before saving it', async () => {
+    // A step under way when the message came in does not save it.
+    const steps = [one, steered, { type: 'model-call-completed' }, nextStep, { type: '$cancel' }];
+    const made = setup({ runs: [{ steps }, {}] });
+    const { runner, events, until } = await messageSteered(made);
+    await runner.interrupt();
+    await until('turn-end', 2);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+    expect(saved(made.calls)).toEqual(['go\n\nalso this']);
+  });
+
+  test.each([
+    { name: 'a restart', keepProcesses: false },
+    { name: 'a pause', keepProcesses: true },
+  ])('leaves unread a message that joined a turn cut by $name', async ({ keepProcesses }) => {
+    const made = setup({ runs: [{ steps: [one, steered, nextStep, { type: '$cancel' }] }] });
+    const { runner, events } = await messageSteered(made);
+    const ref = await runner.harnessRef;
+    await runner.close({ keepProcesses });
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1']);
+    expect(saved(made.calls)).toEqual([]);
+
+    made.play({ resumeTurn: { steps: [steered] } });
+    const second = made.harness.resume(ref, options);
+    const after = watch(second);
+    await second.send({ id: 'm2', text: 'also this' });
+    await after.until('turn-end');
+    expect(of(after.events, 'delivered').map((event) => event.id)).toEqual(['m2']);
+    expect(saved(made.calls)).toEqual(['go\n\nalso this']);
+  });
+
+  test('reads once a message a step followed, though its turn is cut', async () => {
+    const steps = [one, steered, ...aStep, { type: '$cancel' }];
+    const made = setup({ runs: [{ steps }, {}] });
+    const { runner, events, until } = await messageSteered(made);
+    await until('delivered', 2);
+    await runner.interrupt();
+    await until('turn-end');
+    await runner.send({ id: 'm3', text: 'then' });
+    await until('turn-end', 2);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2', 'm3']);
+    expect(saved(made.calls)).toEqual([steeredText('also this')]);
+    expect(made.calls().findLast((call) => call.call === 'send')!.given.message).toBe('then');
+  });
+
+  test.each([
+    { name: 'an interrupt', restarts: false },
+    { name: 'a restart', restarts: true },
+  ])(
+    'keeps for the next message one sent again, then cut by $name before saved',
+    async ({ restarts }) => {
+      const made = setup({
+        runs: [{ steps: [one, steered, { type: '$cancel' }] }, { steps: [{ type: '$cancel' }] }],
+      });
+      let { runner, events, until } = await messageSteered(made);
+      await runner.interrupt();
+      await until('delivered', 2);
+      if (restarts) {
+        const ref = await runner.harnessRef;
+        await runner.close();
+        made.play({ resumeTurn: { steps: [steered] } });
+        runner = made.harness.resume(ref, options);
+        ({ events, until } = watch(runner));
+      } else {
+        await runner.interrupt();
+        await until('turn-end', 2);
+      }
+      await runner.send({ id: 'm3', text: 'then' });
+      await until('turn-end', restarts ? 1 : 3);
+      const given = made.calls().filter((call) => call.call === 'send' || call.call === 'steer');
+      const last = given.at(-1)!.given;
+      expect(last.message ?? last).toBe('go\n\nalso this\n\nthen');
+      expect(of(events, 'delivered').filter((event) => event.id === 'm2')).toHaveLength(
+        restarts ? 0 : 1,
+      );
+    },
+  );
+
+  const sends = (calls: ReturnType<typeof setup>['calls']) =>
+    calls()
+      .filter((call) => call.call === 'send')
+      .map((call) => call.given.message);
+
+  test.each([
+    { name: 'a brief', given: options },
+    { name: 'a message of the session', given: mainOptions },
+  ])('sends $name again, with the next message, after an interrupt', async ({ given }) => {
+    const made = setup({ runs: [{ steps: [one, { type: '$cancel' }] }, { steps: [one] }, {}] });
+    const runner = made.harness.start(given);
+    const { events, until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'the brief' });
+    await until('delta');
+    await runner.interrupt();
+    await until('turn-end');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sends(made.calls)).toEqual(['the brief']);
+    await runner.send({ id: 'm2', text: 'then' });
+    await until('turn-end', 2);
+    // That turn saved both.
+    await runner.send({ id: 'm3', text: 'last' });
+    await until('turn-end', 3);
+    expect(sends(made.calls)).toEqual(['the brief', 'the brief\n\nthen', 'last']);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  test('sends a brief again after each cut until a turn saves it', async () => {
+    const cancelled = { steps: [one, { type: '$cancel' }] };
+    const made = setup({ runs: [cancelled, cancelled, {}] });
+    const runner = made.harness.start(options);
+    const { until } = watch(runner);
+    for (const [index, text] of ['the brief', 'then'].entries()) {
+      await runner.send({ text });
+      await until('delta', index + 1);
+      await runner.interrupt();
+      await until('turn-end', index + 1);
+    }
+    await runner.send({ text: 'last' });
+    await until('turn-end', 3);
+    expect(sends(made.calls).at(-1)).toBe('the brief\n\nthen\n\nlast');
+  });
+
+  test.each([
+    { name: 'taken up', script: { resumeTurn: { steps: [steered] } }, call: 'steer' },
+    { name: 'gone', script: { resumeTurnError: 'resume_nothing_saved' }, call: 'send' },
+  ])('sends a brief cut by a restart again, its turn $name', async ({ script, call }) => {
+    const made = setup({ runs: [{ steps: [one, { type: '$cancel' }] }] });
+    const first = made.harness.start(options);
+    const before = watch(first);
+    await first.send({ id: 'm1', text: 'the brief' });
+    await before.until('delta');
+    const ref = await first.harnessRef;
+    await first.close();
+    made.play(script);
+    const second = made.harness.resume(ref, options);
+    const after = watch(second);
+    await second.send({ id: 'm2', text: 'go on' });
+    await after.until('turn-end');
+    const last = made.calls().findLast((one) => one.call === call)!.given;
+    expect(last.message ?? last).toBe('the brief\n\ngo on');
+    expect(of(after.events, 'delivered').map((event) => event.id)).toEqual(['m2']);
+  });
+
+  const reply = { type: 'text-delta', text: 'REPLY to m2' };
+  const after = { type: 'text-delta', text: 'after' };
+  const last = [nextStep, reply, { type: 'model-call-completed' }];
+
+  test.each([
+    { name: 'a middle step', steps: [...last, nextStep, after], tail: ['after'], given: options },
+    { name: 'the last step', steps: last, tail: [], given: options },
+    { name: 'a session', steps: [...last, nextStep, after], tail: ['after'], given: mainOptions },
+  ])('shows a steered message ahead of its reply, in $name', async ({ steps, tail, given }) => {
+    const made = setup({ runs: [{ steps: [one, steered, ...steps] }] });
+    const runner = made.harness.start(given);
+    const { events, until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    if (given === mainOptions) await runner.steer!({ id: 'm2', text: 'question' });
+    else await runner.send({ id: 'm2', text: 'question' });
+    await until('turn-end');
+    const history = await made.harness.history(await runner.harnessRef, made.home, { limit: 20 });
+    expect(history.messages.map((message) => message.text)).toEqual([
+      'go',
+      'one',
+      'question',
+      'REPLY to m2',
+      ...tail,
+    ]);
+    const answer = of(events, 'message').find((event) => event.text === 'REPLY to m2')!;
+    expect(of(events, 'delivered').at(-1)).toEqual({
+      type: 'delivered',
+      id: 'm2',
+      before: answer.messageId,
+    });
+  });
+
+  test('keeps no place for a message its cut turn loses', async () => {
+    const made = setup({ runs: [{ steps: [one, steered, { type: '$cancel' }] }, {}] });
+    const { runner, until } = await messageSteered(made);
+    await runner.interrupt();
+    await until('turn-end', 2);
+    const history = await made.harness.history(await runner.harnessRef, made.home, { limit: 20 });
+    expect(history.messages.map((message) => message.text)).toEqual([
+      'go',
+      'one',
+      'Interrupted',
+      'also this',
+    ]);
+  });
+
+  test('sends again what a turn stopped for an unguarded call was sent', async () => {
+    const unguarded = call('x', 'read', { path: '/repo/a' }, ok);
+    const made = setup({ runs: [{}, { steps: [unguarded] }] });
+    const first = made.harness.start(options);
+    const before = watch(first);
+    await first.send({ text: 'first' });
+    await before.until('turn-end');
+    await first.send({ text: 'second' });
+    await before.until('turn-end', 2);
+    const ref = await first.harnessRef;
+    made.play({});
+    const second = made.harness.resume(ref, options);
+    const resumed = watch(second);
+    await second.send({ text: 'resume' });
+    await resumed.until('turn-end');
+    expect(sends(made.calls).at(-1)).toBe('second\n\nresume');
   });
 
   test('is interrupted by a cancel', async () => {
@@ -783,6 +1012,10 @@ describe('a cut turn', () => {
       });
       await watched.until('turn-end');
       first.play(script);
+      // As when Rucher itself died with the turn, holding nothing.
+      const history = join(first.home, 'grok-build', 'history', `${await runner.harnessRef}.jsonl`);
+      const lines = readFileSync(history, 'utf8').split('\n');
+      writeFileSync(history, lines.filter((line) => !line.startsWith('{"held"')).join('\n'));
       const resumed = first.harness.resume(await runner.harnessRef, options);
       const after = watch(resumed);
       await resumed.send({ text: 'go on' });
@@ -813,25 +1046,45 @@ describe('a cut turn', () => {
     expect(first.calls().filter((one) => one.call === 'send')).toHaveLength(1);
   });
 
-  test('does not send again a message steered into it, then stopped', async () => {
+  test.each([
+    {
+      name: 'does not send again a message steered into it, saved then stopped',
+      steps: [{ type: '$sleep' }, ...aStep],
+      expected: ['one', 'one\n\ntwo', 'three'],
+    },
+    {
+      name: 'sends again a message steered into it, stopped before saved',
+      steps: [],
+      expected: ['one', 'one\n\ntwo', 'one\n\ntwo\n\nthree'],
+    },
+  ])('$name', async ({ steps, expected }) => {
     const first = setup(cut);
     const runner = first.harness.start(options);
     const watched = watch(runner);
     await runner.send({ text: 'one' });
     await watched.until('turn-end');
     first.play({
-      resumeTurn: { steps: [{ type: 'text-delta', text: 'on' }, { type: '$cancel' }] },
+      resumeTurn: {
+        steps: [
+          { type: 'text-delta', text: 'on' },
+          ...steps,
+          { type: '$sleep' },
+          { type: '$cancel' },
+        ],
+      },
     });
     const resumed = first.harness.resume(await runner.harnessRef, options);
     const after = watch(resumed);
     await resumed.send({ id: 'm2', text: 'two' });
     await after.until('delivered');
+    // Every step is in.
+    await new Promise((resolve) => setTimeout(resolve, 800));
     await resumed.interrupt();
     await after.until('turn-end');
     await resumed.send({ text: 'three' });
     await after.until('turn-end', 2);
     const given = first.calls().filter((one) => one.call === 'send' || one.call === 'steer');
-    expect(given.map((one) => one.given.message ?? one.given)).toEqual(['one', 'two', 'three']);
+    expect(given.map((one) => one.given.message ?? one.given)).toEqual(expected);
   });
 
   test('left by a close is taken up too, but not an interrupted one', async () => {
