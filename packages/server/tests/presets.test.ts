@@ -10,6 +10,7 @@ import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy, toggled } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -106,14 +107,6 @@ async function boot({ spoken = true, models = MODELS as ModelInfo[], decider = r
   const runnerOf = (agent: number) =>
     harness.runners.findLast((runner) => runner.opts.agent?.id === agent);
   return { env, root, harness, client, stop, serve, session, main, preset, file, brief, runnerOf };
-}
-
-async function until(check: () => Promise<boolean> | boolean): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error('timed out');
 }
 
 const MISSION = 'Add CSV export to the orders page';

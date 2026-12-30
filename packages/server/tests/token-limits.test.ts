@@ -24,6 +24,7 @@ import {
 } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -54,14 +55,6 @@ function inCarnet<T>(env: NodeJS.ProcessEnv, run: (carnet: Carnet) => T): T {
   } finally {
     store.close();
   }
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
@@ -716,9 +709,9 @@ test('still out at the time, with none: asked again', async () => {
     'limit:nothing',
   ]);
   expect(s.told).toHaveLength(2);
+  await until(() => paused(s.agent('one').note) === true, 'paused again');
   await settle();
   expect(started(s)).toHaveLength(2);
-  expect(paused(s.agent('one').note)).toBe(true);
 });
 
 test.each(restarts)('the session goes on by itself before its agents%s', async (_, then) => {

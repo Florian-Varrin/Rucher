@@ -3,8 +3,10 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import { join } from 'node:path';
 import type { RunnerInput } from '@rucher/protocol';
+import { createMachineMonitor } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { type FakeRunner, fakeHarness } from './fake-harness.ts';
+import { calmMachine } from './calm-machine.ts';
 import { roomy } from './roomy.ts';
 import './setup.ts';
 
@@ -69,6 +71,7 @@ const server = await startServer({
   pollMs: 20,
   idleMinutes: 0,
   decider: roomy,
+  machine: calmMachine(createMachineMonitor()),
 });
 process.on('SIGTERM', () => void server.stop().then(() => process.exit()));
 process.stdout.write('ready');

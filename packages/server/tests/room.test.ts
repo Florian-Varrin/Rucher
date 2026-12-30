@@ -15,6 +15,7 @@ import { type MachineMonitor, rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { Room } from '../src/room.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -122,14 +123,6 @@ async function serve(root: string, env: NodeJS.ProcessEnv, monitor = fakeMachine
         : [],
     );
   return { harness, server, client, launch, started };
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 100));

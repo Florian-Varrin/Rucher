@@ -2,9 +2,11 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ApplyEngine } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { createMachineMonitor } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { Runners } from '../src/runners.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { calmMachine } from './calm-machine.ts';
 import { roomy } from './roomy.ts';
 
 // A server that ends job 1 and is killed on the way, at the point named.
@@ -31,6 +33,7 @@ await startServer({
   pollMs: 20,
   idleMinutes: 0,
   decider: roomy,
+  machine: calmMachine(createMachineMonitor()),
   closeTimeoutMs: 1_000,
   log: { path: join(root, 'child.log'), write: () => undefined },
 });

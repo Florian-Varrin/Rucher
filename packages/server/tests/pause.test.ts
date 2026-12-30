@@ -24,6 +24,7 @@ import {
 } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { until } from './until.ts';
 
 const linux = test.runIf(process.platform === 'linux');
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -122,14 +123,6 @@ function fakeMachine() {
       sample();
     },
   };
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
