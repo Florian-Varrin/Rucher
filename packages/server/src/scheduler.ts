@@ -5,6 +5,7 @@ import {
   type CarnetStore,
   jobsReviewAhead,
   type PreparedTarget,
+  readyHarnesses,
   runsAgents,
   startReadySteps,
   unstartedAgents,
@@ -37,6 +38,8 @@ export class Scheduler {
   // What a step would run on cannot be told apart without the harness's model list.
   private models: Promise<unknown> | 'read' | undefined;
 
+  private readonly rereading = new Set<string>();
+
   // By session, then by job and step: what was written for a step not started yet.
   private readonly prepared = new Map<string, Map<string, PreparedTarget>>();
   private readonly preparing = new Map<string, Promise<void>>();
@@ -45,7 +48,8 @@ export class Scheduler {
 
   constructor(private readonly options: SchedulerOptions) {}
 
-  run(session: string): void {
+  // `reread`: the harnesses were just read for this run.
+  run(session: string, reread = false): void {
     const { store, runners, harness, log } = this.options;
     if (this.stopping.signal.aborted) return;
     if (!runners.isOpen(session)) {
@@ -61,6 +65,22 @@ export class Scheduler {
         this.models = 'read';
         try {
           this.run(session);
+        } catch (error) {
+          log(`session ${session} steps not started: ${(error as Error).message}`);
+        }
+      });
+      return;
+    }
+    if (this.rereading.has(session)) return;
+    // A step is not set aside for what may have changed since it was read.
+    const stale =
+      !reread && readyHarnesses(carnet, session).some((harness) => runners.unusableReason(harness));
+    if (stale) {
+      this.rereading.add(session);
+      void runners.readModels().then(() => {
+        this.rereading.delete(session);
+        try {
+          this.run(session, true);
         } catch (error) {
           log(`session ${session} steps not started: ${(error as Error).message}`);
         }
@@ -86,7 +106,6 @@ export class Scheduler {
       carnet,
       session,
       {
-        harness: harness.id,
         models: runners.runtime.models?.(),
         efforts: (model: string) => harness.capabilities.effort(model) as Effort[],
         forkUnavailable: runners.forkUnavailable(carnet.sessions.require(session)),

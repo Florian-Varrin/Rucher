@@ -1263,6 +1263,31 @@ test.each<[string, Record<string, string>, string]>([
   await expect(choose(s, 'limit:substitute')).rejects.toThrow();
 });
 
+test('a harness named alone is not passed an effort its default model lacks', async () => {
+  const other = secondHarness();
+  other.models = () => Promise.resolve([{ id: 'small', default: true }]);
+  other.capabilities.effort = () => ['low'];
+  const s = await serve(clock(), equipped({ 'claude-code': 'grok-build' }), ['cart'], [other]);
+  await s.client.request('agent.create', {
+    session: s.ids[0]!,
+    name: 'cache',
+    task: 'Look at cache',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    effort: 'high',
+  });
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await s.say('cache', 'open');
+  const { id } = s.agent('cache');
+  s.runners('cache')[0]!.outOfTokens({ until: s.time.in(30) });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await choose(s, 'limit:substitute');
+
+  await until(() => (briefed(other.runners, id)?.sent.length ?? 0) > 0, 'briefed on the other');
+  expect(briefed(other.runners, id)!.opts.effort).toBeUndefined();
+});
+
 test('substitute on another harness, which a server without it leaves held', async () => {
   const made = equipped({
     'claude-code': 'grok-build/fast',

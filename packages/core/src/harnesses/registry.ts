@@ -231,6 +231,19 @@ export function sessionFiles(
   return interfacesOfHarness(session.harness).find((iface) => iface.launch)?.launch;
 }
 
+export type ConversationFiles = Pick<HarnessLaunch, 'transcriptFiles'>;
+
+const CONVERSATIONS: Record<string, ConversationFiles> = {};
+
+/** For a harness with no interface of its own, whose conversations are files all the same. */
+export function registerConversationFiles(harness: string, files: ConversationFiles): void {
+  CONVERSATIONS[harness] = files;
+}
+
+export function conversationFiles(harness: string): ConversationFiles | undefined {
+  return CONVERSATIONS[harness] ?? interfacesOfHarness(harness).find((one) => one.launch)?.launch;
+}
+
 export function harnessHooks(id: string): HarnessHooks {
   const found = interfaceById(id);
   if (!found.hooks) {

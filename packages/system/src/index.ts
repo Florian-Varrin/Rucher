@@ -109,3 +109,4 @@ export {
   serverLogPath,
   takeServerLock,
 } from './server-lock.ts';
+export * from './versions.ts';

@@ -1,6 +1,7 @@
+import { runsHarness, servedHarness } from './harnesses/served.ts';
 import { lenientSetting } from '@rucher/config';
 import type { Agent, TokenLimit } from '@rucher/carnet';
-import { DEFAULT_HARNESS, type ModelInfo, modelNamed } from '@rucher/protocol';
+import { DEFAULT_HARNESS, modelNamed } from '@rucher/protocol';
 import { OUT_OF_TOKENS, PAUSED_NOTE, tokensCause } from '@rucher/render';
 import { rucherPaths } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
@@ -61,22 +62,9 @@ export function blockingLimit(
   );
 }
 
-// Those the running server can start agents on.
-let runnable: ReadonlySet<string> = new Set([DEFAULT_HARNESS]);
-
-let listed: (harness: string) => readonly ModelInfo[] = () => [];
-
-export function setRunnableHarnesses(
-  harnesses: Iterable<string>,
-  models: typeof listed = () => [],
-): void {
-  runnable = new Set(harnesses);
-  listed = models;
-}
-
 // The model a name stands for, undefined when it cannot be told.
 function realModel({ harness, model }: ModelRun): string | undefined {
-  const models = listed(harness);
+  const models = servedHarness(harness)?.models() ?? [];
   const own = model === 'default' ? undefined : model;
   if (models.length === 0) return own;
   const row = model === undefined ? models.find((one) => one.default) : modelNamed(models, model);
@@ -84,8 +72,6 @@ function realModel({ harness, model }: ModelRun): string | undefined {
   const real = row ?? models.find((one) => own && one.resolved?.split('-').includes(own));
   return real?.resolved ?? (real?.id === 'default' ? undefined : real?.id);
 }
-
-export const runsHarness = (harness: string): boolean => runnable.has(harness);
 
 export interface ModelRun {
   harness: string;
@@ -139,6 +125,8 @@ export function substituteFor(
   if (!runsHarness(run.harness)) {
     return { reason: `this server cannot run ${harnessName(run.harness)}` };
   }
+  const unusable = servedHarness(run.harness)?.unusable();
+  if (unusable) return { reason: `${harnessName(run.harness)} cannot run: ${unusable}` };
   const limits = carnet.tokenLimits.list();
   const out = (model: string | undefined, among = limits) =>
     blockingLimit(among, run.harness, model, carnet.now());

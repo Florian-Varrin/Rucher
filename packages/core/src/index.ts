@@ -450,6 +450,7 @@ export {
 export { eventUsage, formatTokens, formatUsage, launchReason } from '@rucher/render';
 export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
+export * from './harnesses/served.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';

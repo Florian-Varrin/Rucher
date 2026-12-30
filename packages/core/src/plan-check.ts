@@ -10,6 +10,7 @@ import {
 } from '@rucher/carnet';
 import {
   CHAIN_STEP_PREFIX,
+  DEFAULT_HARNESS,
   DeliverSchema,
   deliverProblem,
   EFFORTS,
@@ -42,6 +43,7 @@ import {
 } from './plan-steps.ts';
 import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 import { loopRounds } from './chain-steps.ts';
+import { type HarnessCatalogue, harnessCatalogue } from './harnesses/served.ts';
 
 interface Checked {
   draft: DraftStep;
@@ -70,11 +72,12 @@ function runField(step: Partial<Step>, field: 'harness' | 'model' | 'effort'): s
 function runProblems(
   carnet: Carnet,
   { draft, run }: Checked,
-  host: StepRunHost,
+  catalogue: (harness: string) => HarnessCatalogue,
   continued: Checked | undefined,
   found: Found,
 ): void {
   const { fields: step, label } = draft;
+  const offered = catalogue(run.harness ?? DEFAULT_HARNESS);
   const unavailable = run.issues.some(({ type }) => type === 'unavailable-harness');
   for (const issue of run.issues) {
     const add = (field: string, message: string, fix: string, list = found.problems) =>
@@ -99,6 +102,10 @@ function runProblems(
         add('kind', issue.message, 'fix the config');
         break;
       case 'unavailable-harness':
+        if (issue.reason) {
+          add(runField(step, 'harness'), issue.message, 'write another harness in run');
+          break;
+        }
         add(
           runField(step, 'harness'),
           `${issue.message.replace(/ for [^:]*: the claude-code interface .*/, '')}: it is not available yet, only claude-code runs`,
@@ -132,12 +139,13 @@ function runProblems(
         add(
           runField(step, 'model'),
           `${issue.message}${asked}`,
-          `write model: ${oneOf(host.models!.map(({ id }) => id))}`,
+          `write model: ${oneOf((offered.models ?? []).map(({ id }) => id))}`,
         );
         break;
       case 'untaken-effort': {
         if (unavailable) break;
-        const takes = run.model ? (host.efforts?.(run.model) ?? []) : [];
+        const model = run.model ?? offered.models?.find((one) => one.default)?.id;
+        const takes = model ? (offered.efforts?.(model) ?? []) : [];
         add(
           runField(step, 'effort'),
           `${issue.message}${asked}`,
@@ -452,9 +460,11 @@ export function runChoices(
   const runnable = fields.kind !== undefined || fields.preset !== undefined;
   const runWith = (field: RunField, value: string | undefined) =>
     choose(draft, { ...fields, run: { ...fields.run, [field]: value } as Step['run'] });
+  const harness = choose(draft, fields).harness ?? DEFAULT_HARNESS;
+  const models = harnessCatalogue(carnet.sessions.require(session), offered)(harness).models ?? [];
   const candidates: Record<RunField, readonly string[]> = {
     harness: HARNESS_IDS,
-    model: (offered.models ?? []).map((model) => model.id),
+    model: models.map((model) => model.id),
     effort: EFFORTS,
   };
   // The default, unless it names an effort that would be set aside.
@@ -484,7 +494,7 @@ export function runChoices(
         ...accepted.map((value) => ({
           value,
           run: value,
-          model: field === 'model' ? modelNamed(offered.models ?? [], value) : undefined,
+          model: field === 'model' ? modelNamed(models, value) : undefined,
         })),
       ],
     };
@@ -517,6 +527,7 @@ export function resolvePlan(
   const found: Found = { problems: [], warnings: [] };
 
   const { byId, checked, check, continuedBy } = stepRuns(carnet, session, drafts, offered, agent);
+  const catalogue = harnessCatalogue(carnet.sessions.require(session), offered);
 
   const all = drafts.flatMap((draft) => check(draft) ?? []);
   const changing = all.filter(({ definition }) => {
@@ -526,7 +537,7 @@ export function resolvePlan(
   for (const one of all) {
     const continued = continuedBy(one.draft);
     const own: Found = { problems: [], warnings: [] };
-    if (!one.frozen) runProblems(carnet, one, offered, continued, own);
+    if (!one.frozen) runProblems(carnet, one, catalogue, continued, own);
     const kinds = kindProblems(carnet, one, continued, changing);
     const { loop, target } = one.draft.fields;
     if (!one.frozen && loop?.exhausted && target && readsApplied({ target } as Step)) {

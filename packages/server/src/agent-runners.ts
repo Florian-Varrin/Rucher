@@ -43,6 +43,7 @@ import {
   PAUSED_NOTE,
   type TokenLimit,
   WAITING_NOTE,
+  servedHarness,
 } from '@rucher/core';
 import {
   type ContextGauge,
@@ -85,7 +86,7 @@ import {
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
-import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
 import type { Started, TokenLimits } from './token-limits.ts';
@@ -325,6 +326,8 @@ export interface AgentRunnersOptions {
   closing: (session: string) => boolean;
   openMain: (session: Session) => void;
   history: HistoryReader;
+  // Why a harness cannot run an agent for now.
+  unusable: (harness: string) => string | undefined;
   env: NodeJS.ProcessEnv;
   closeTimeoutMs?: number | undefined;
   compactTimeoutMs?: number | undefined;
@@ -502,6 +505,13 @@ export class AgentRunners {
     return this.options.others?.find((harness) => harness.id === id) ?? this.options.harness;
   }
 
+  private historyOf(agent: Agent): HistoryReader {
+    const { harness, history } = this.options;
+    const own = this.harnessOf(agent.harness);
+    const known = !agent.harness || own.id === agent.harness;
+    return historyReader(known ? own : undefined, harness, history);
+  }
+
   // The limit that keeps this one from starting now.
   private limitOn({ model, harness }: Agent, besides?: number): TokenLimit | undefined {
     return this.options.limits.blocking(model, besides, harness ?? this.options.harness.id);
@@ -663,6 +673,7 @@ export class AgentRunners {
   }
 
   private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
+    if (this.harnessOf(agent.harness) !== this.options.harness) return undefined;
     const main = carnet.sessions.require(agent.session);
     const files = sessionFiles(main);
     const transcript = files
@@ -1003,7 +1014,7 @@ export class AgentRunners {
     if (!agent.harnessRef) return new Set();
     try {
       const { cwd } = agentFence(carnet, agent);
-      const page = await this.options.history(agent.harnessRef, cwd, { limit: HISTORY_MAX });
+      const page = await this.historyOf(agent)(agent.harnessRef, cwd, { limit: HISTORY_MAX });
       return new Set(page.messages.map((message) => message.id));
     } catch (error) {
       this.options.log(`agent ${agent.name} transcript not read: ${(error as Error).message}`);
@@ -1922,7 +1933,17 @@ export class AgentRunners {
   private takenEffort(agent: Agent): Effort | undefined {
     const { effort, model } = agent;
     if (!isEffort(effort)) return undefined;
-    const takes = model ? this.harnessOf(agent.harness).capabilities.effort(model) : undefined;
+    const harness = this.harnessOf(agent.harness);
+    // One on a conversation of its own with no model named runs the account's default one.
+    const own = agent.context === 'cold' || harness !== this.options.harness;
+    const runs =
+      model ??
+      (own
+        ? servedHarness(harness.id)
+            ?.models()
+            ?.find((one) => one.default)?.id
+        : undefined);
+    const takes = runs ? harness.capabilities.effort(runs) : undefined;
     return !takes || takes.includes(effort) ? effort : undefined;
   }
 
@@ -1940,6 +1961,10 @@ export class AgentRunners {
         'HARNESS_UNAVAILABLE',
         `${agent.name} runs on ${agent.harness}, this server on ${this.options.harness.id}`,
       );
+    }
+    const unusable = this.options.unusable(harness.id);
+    if (unusable) {
+      throw new RucherError('HARNESS_UNAVAILABLE', `${harness.id} cannot run: ${unusable}`);
     }
     if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
     if (agent.role === 'orchestrator' && !moveLead(carnet, agent.id, { to: 'reopen' })) {
@@ -2537,7 +2562,7 @@ export class AgentRunners {
   private async transcriptEnd(carnet: Carnet, agent: Agent): Promise<string> {
     if (!agent.harnessRef) return '';
     try {
-      const page = await this.options.history(agent.harnessRef, agentFence(carnet, agent).cwd, {
+      const page = await this.historyOf(agent)(agent.harnessRef, agentFence(carnet, agent).cwd, {
         limit: 1,
       });
       return page.messages.at(-1)?.id ?? '';

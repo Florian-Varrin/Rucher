@@ -42,13 +42,15 @@ export interface ChooseRunInput {
   parent?: RunPair | undefined;
   interface: string;
   config?: Omit<ConfigLevels, 'session'> | undefined;
-  /** What the account offers; what is left out is not checked. */
-  catalogue?:
-    | {
-        models?: readonly ModelInfo[] | undefined;
-        efforts?: ((model: string) => readonly string[]) | undefined;
-      }
-    | undefined;
+  /** What each harness offers; what is left out is not checked. */
+  catalogue?: Catalogue | ((harness: string) => Catalogue) | undefined;
+}
+
+export interface Catalogue {
+  models?: readonly ModelInfo[] | undefined;
+  efforts?: ((model: string) => readonly string[]) | undefined;
+  /** Why no agent can run on this harness. */
+  unavailable?: string | undefined;
 }
 
 export type RunIssueType =
@@ -70,6 +72,8 @@ export interface RunIssue {
   source: string;
   message: string;
   code: RucherErrorCode;
+  /** The harness's own, when it cannot run for now. */
+  reason?: string | undefined;
 }
 
 export interface RunChoice {
@@ -91,6 +95,11 @@ const FIXED_BY: Record<'fork' | 'promote', string> = {
 function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
   const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
   return `${model} does not take effort ${effort}: it takes ${list}`;
+}
+
+function catalogueOf(input: ChooseRunInput, harness: string | undefined): Catalogue | undefined {
+  const { catalogue } = input;
+  return typeof catalogue === 'function' ? catalogue(harness ?? DEFAULT_HARNESS) : catalogue;
 }
 
 function defined(pair: RunPair | undefined): RunPair {
@@ -185,7 +194,7 @@ function fixedIssue(input: ChooseRunInput, { under, top }: Levels): RunIssue | u
   if (changed) {
     return issue(changed, `${FIXED_BY[context]}: no harness or model for ${input.kind} here`);
   }
-  const models = input.catalogue?.models ?? [];
+  const models = catalogueOf(input, parent.harness)?.models ?? [];
   const main = parent.harness ?? DEFAULT_HARNESS;
   const harness = under.harness?.value;
   const model = top.model?.value;
@@ -312,25 +321,44 @@ function configuredRun(input: ChooseRunInput): RunChoice {
 }
 
 function catalogueIssues(input: ChooseRunInput, choice: RunChoice): RunIssue[] {
-  const { catalogue } = input;
+  const catalogue = catalogueOf(input, choice.harness);
   const { effort, sources } = choice;
+  const reason = catalogue?.unavailable;
+  if (reason) {
+    const harness = choice.harness ?? DEFAULT_HARNESS;
+    return [
+      {
+        type: 'unavailable-harness',
+        field: 'harness',
+        source: sources.harness ?? 'launch',
+        message: `${harness} cannot run ${input.kind}: ${reason}`,
+        code: 'HARNESS_UNAVAILABLE',
+        reason,
+      },
+    ];
+  }
   // A refused fork is still checked against the model it was asked for.
   const refused = choice.issues.some(({ type }) => type === 'fixed');
   const model = (refused && input.said?.model) || choice.model;
-  if (!model || !catalogue) return [];
+  if (!catalogue) return [];
+  // A cold agent with no model named runs the account's default one.
+  const runs =
+    model ??
+    (input.context === 'cold' ? catalogue.models?.find((one) => one.default)?.id : undefined);
+  if (!runs) return [];
   const issues: RunIssue[] = [];
-  const takes = effort ? catalogue.efforts?.(model) : undefined;
+  const takes = effort ? catalogue.efforts?.(runs) : undefined;
   if (takes && !takes.includes(effort!)) {
     issues.push({
       type: 'untaken-effort',
       field: 'effort',
       source: sources.effort!,
-      message: untakenEffortText(model, effort!, takes),
+      message: untakenEffortText(runs, effort!, takes),
       code: 'INVALID_INPUT',
     });
   }
   const { models } = catalogue;
-  if (models && !modelNamed(models, model)) {
+  if (model && models && !modelNamed(models, model)) {
     issues.push({
       type: models.length ? 'unknown-model' : 'unread-models',
       field: 'model',

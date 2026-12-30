@@ -152,6 +152,11 @@ export const FindResultSchema = z.object({
   ),
 });
 
+// What a read of the harnesses changed: the whole of `harnesses`.
+export const HarnessesChangedEventSchema = z.object({
+  harnesses: z.array(HarnessInfoSchema),
+});
+
 // takeOver: a detached session of a terminal interface on the server's harness moves to the server.
 export const SessionResumeParamsSchema = SessionRefParamsSchema.extend({
   takeOver: z.boolean().optional(),

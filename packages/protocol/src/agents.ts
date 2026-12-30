@@ -11,6 +11,7 @@ import {
 } from './kinds.ts';
 import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
+import { HarnessModelSchema } from './state.ts';
 import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
 import { launchBriefShape } from './step.ts';
@@ -706,15 +707,7 @@ export const LaunchSuggestResultSchema = z.object({
   // the kind takes no target.
   targets: z.array(z.string()),
   // What the harness the agent would run on offers; empty when it lists none.
-  models: z.array(
-    z.object({
-      id: z.string(),
-      label: z.string().optional(),
-      default: z.boolean().optional(),
-      // Empty: the model takes none. Absent: not known.
-      efforts: z.array(EffortSchema).optional(),
-    }),
-  ),
+  models: z.array(HarnessModelSchema),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),
 });

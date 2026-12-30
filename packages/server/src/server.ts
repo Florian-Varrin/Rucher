@@ -175,6 +175,7 @@ import {
   serverLogPath,
   serverSocketPath,
   takeServerLock,
+  versionWarning,
 } from '@rucher/system';
 import { definitionHandlers } from './definitions.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
@@ -230,9 +231,10 @@ export interface ServerOptions {
   // How long session.close waits for a runner to stop before releasing it anyway.
   closeTimeoutMs?: number;
   compactTimeoutMs?: number;
+  // How long a read of a harness's models and availability is waited for.
+  harnessReadTimeoutMs?: number;
   wakeDelayMs?: number;
   log?: Log;
-  harnessStatus?: HarnessStatus;
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
   // How long a pause and the brake wait; the defaults suit a real machine.
@@ -260,15 +262,6 @@ export interface MainChannel {
   agentPausing(agent: number): boolean;
 }
 
-export interface HarnessStatus {
-  id: string;
-  path: string;
-  version: string | null;
-  minimum: string | null;
-  source: string;
-  warning: string | null;
-}
-
 export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
 export interface RunningServer {
@@ -279,6 +272,12 @@ export interface RunningServer {
   readonly machine: MachineMonitor;
   // Resolves once the server has stopped, by a client or when idle.
   readonly stopped: Promise<void>;
+}
+
+function binaryStatus({ id, binary }: Harness) {
+  if (!binary) return null;
+  const { path, version, minimum, source } = binary;
+  return { id, path, version, minimum, source, warning: versionWarning(binary) };
 }
 
 interface Connection {
@@ -414,6 +413,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
+  let others: readonly Harness[] = [];
   let applies: ApplyEngine | undefined;
   // Applies a call of the main waits for, with the lines its answer makes needless.
   const asked = new Map<number, number[]>();
@@ -1452,7 +1452,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logPath: log.path,
       data: dataStatus(store!.workspace(null)),
       mcp: mcp ? { url: mcp.url } : null,
-      harness: options.harnessStatus ?? null,
+      harness: binaryStatus(harness),
       compact: runners.compactAvailable(),
       harnesses: runners.harnesses(),
       ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
@@ -1768,13 +1768,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.before === undefined && params.after === undefined
           ? { queued: runners.queued(session.id, agent, thread) }
           : {};
-      const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
       const timed = (page: HistoryPage) =>
         page.messages.map((message) => ({ ...message, at: message.at ?? null }));
       if (params.thread !== undefined) {
         const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
         const page = await threadHistory(
-          options.history,
+          runners.historyOf(agent.harness),
           agent.harnessRef,
           agentFence(carnet, agent).cwd,
           carnet.discussions.turns(discussion.id),
@@ -1795,6 +1794,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { cwd } = ref ? agentFence(carnet, agent) : { cwd: '' };
         const actions =
           agent.role === 'orchestrator' ? actionLines(carnet, session.id, agent.name) : [];
+        const read = (kept: string, folder: string, extra = query) =>
+          runners.historyOf(agent.harness)(kept, folder, extra);
         const own = actions.length
           ? await mainHistory(
               async (extra) => {
@@ -1837,7 +1838,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { page, messages } = await mainHistory(
         async (extra) => {
           const page: HistoryPage = session.cwd
-            ? await read(ref, session.cwd, extra)
+            ? await options.history(ref, session.cwd, extra)
             : { messages: [], start: 0, total: 0 };
           return { ...page, messages: timed(page) };
         },
@@ -2669,8 +2670,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
     };
     harness = options.harness(store, channel);
+    others = options.otherHarnesses?.(store, channel) ?? [];
     runners = new Runners({
-      others: options.otherHarnesses?.(store, channel),
+      others,
       pick: (lead, names) => chooser.pick(lead, names),
       store,
       env,
@@ -2688,6 +2690,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
       compactTimeoutMs: options.compactTimeoutMs,
+      harnessReadTimeoutMs: options.harnessReadTimeoutMs,
       room,
       machine,
       thaw: (agent) => pauser?.release(agent),
@@ -2752,7 +2755,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   if (process.platform !== 'win32') chmodSync(socketPath, 0o600);
   log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
-  if (options.harnessStatus?.warning) log.write(`warning: ${options.harnessStatus.warning}`);
+  for (const one of [harness, ...others]) {
+    const warning = one.binary && versionWarning(one.binary);
+    if (warning) log.write(`warning: ${warning}`);
+  }
+  // Not awaited: a harness slow to answer does not hold the server back.
+  void runners.readModels();
 
   function readChanges(read: 'poll' | 'settleAll'): void {
     try {

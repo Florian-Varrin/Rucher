@@ -1,4 +1,5 @@
 import {
+  DEFAULT_HARNESS,
   type DiscussionProposal,
   type DiscussionSettlement,
   type InterfaceId,
@@ -487,7 +488,7 @@ import {
   type SearchOptions,
 } from './search.ts';
 import { endTurn, failTurn, getTurn, getTurnStartedAt, startTurn, waitTurn } from '@rucher/carnet';
-import { sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
+import { conversationFiles, sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
 import { CarnetStore } from './store.ts';
 import { rollbackCount, transaction } from '@rucher/carnet';
 import {
@@ -1205,10 +1206,15 @@ export class Carnet {
   }
 
   private agentTranscripts(session: Session): string[] {
-    const files = sessionFiles(session);
-    if (!files) return [];
+    const own = sessionFiles(session);
     const found = listAgents(this.ctx, session.id, { includeClosed: true }).flatMap((agent) => {
       const ref = agent.harnessRef;
+      const harness = agent.harness ?? session.harness;
+      const files =
+        harness && harness !== (session.harness ?? DEFAULT_HARNESS)
+          ? conversationFiles(harness)
+          : own;
+      if (!files) return [];
       // Anything but a plain id could resolve to a folder shared with other conversations.
       if (!ref || !/^[\w-]+$/.test(ref)) return [];
       // A promoted agent may have talked in the run directory before it had an isolated space.

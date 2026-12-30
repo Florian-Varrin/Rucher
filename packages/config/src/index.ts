@@ -123,6 +123,7 @@ export {
 } from './resolve.ts';
 export {
   chooseRun,
+  type Catalogue,
   type ChooseRunInput,
   requireRun,
   type RunChoice,

@@ -6,6 +6,7 @@ import {
   sessionContext,
 } from '@rucher/core';
 import {
+  claudeCodeBinary,
   claudeCodeHarness,
   type ClaudeCodeHooks,
   claudeHistory,
@@ -66,9 +67,11 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
   return startServer({
     env: options.env,
     version: options.version,
-    harnessStatus: { id: 'claude-code', ...claude },
-    harness: (store, main) =>
-      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
+    harness: (store, main) => ({
+      ...claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
+      history: claudeHistory,
+      binary: claudeCodeBinary(claude),
+    }),
     history: claudeHistory,
   });
 }

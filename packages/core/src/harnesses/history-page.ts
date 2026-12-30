@@ -1,10 +1,6 @@
-export interface HistoryQuery {
-  limit: number;
-  // The most entries an `after` page returns; the limit when absent.
-  afterMax?: number;
-  before?: string;
-  after?: string;
-}
+import type { HistoryQuery } from '@rucher/protocol';
+
+export type { HistoryQuery };
 
 export interface PageOf<T> {
   messages: T[];

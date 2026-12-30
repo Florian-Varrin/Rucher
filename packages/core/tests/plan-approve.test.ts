@@ -742,7 +742,7 @@ describe('in a workspace without a repository', () => {
     f.handIn(PLAN);
     f.approve();
     const bare = openWorkspaceCarnet({ ...f.workspace, repos: [] }, { env: f.env });
-    const start = () => startReadySteps(bare, f.session, { ...HOST, harness: 'claude-code' });
+    const start = () => startReadySteps(bare, f.session, HOST);
     const told = () => bare.mainContext.list(f.session, { kinds: ['step.blocked'] });
 
     start();
@@ -797,7 +797,7 @@ describe('in a workspace with several repositories', () => {
     f.handIn(plan(step('id: s1, kind: implement'), step('id: s2, kind: research, deps: [s1]')));
     f.approve();
     const carnet = two(f);
-    startReadySteps(carnet, f.session, { ...HOST, harness: 'claude-code' });
+    startReadySteps(carnet, f.session, HOST);
     const item = pendingItems(carnet, f.session, [], HOST).find(({ id }) => id.endsWith(':s1'))!;
 
     expect(item.text).toContain('the step names none');

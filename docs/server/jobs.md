@@ -34,7 +34,7 @@ The block is checked whole each time the plan is read or saved, and every error 
 - **Shape:** required and unknown fields, a complete brief, unique ids, at least one step.
 - **References:** `deps`, `target`, `continue` and `loop.back` name steps of the block, and no steps wait for each other (`loop.back` counts, as a `target` does).
 - **Kinds:** the kind and the preset exist; a `target` for the kinds that need one, none for those that take none; `continue` and `loop.exhausted` follow the promotions of the kind (`then`).
-- **What it runs on** ([choosing](../config.md#choosing-harness-model-and-effort)): only `claude-code` runs, the model is in the account's list, a fork or a continued step names no other harness or model.
+- **What it runs on** ([choosing](../config.md#choosing-harness-model-and-effort)): the harness is one the session can run and that can be used now (only `claude-code` in the claude-code interface), the model is in that harness's list for the account, a fork or a continued step names no other harness or model.
 - **`deliver`:** a level its target allows, and no target `own` when several steps change the code.
 
 The [plan contract](../kinds/plan.md) asks its agent for the block when there is work to launch, with these rules, and tells it to carry the person's words and its preset's [way of working](../presets.md) onto each step. The `agent_done` that hands in a refused block gives the errors with their lines and asks the agent to fix them and call it again.

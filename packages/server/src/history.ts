@@ -1,31 +1,25 @@
-import type * as z from 'zod/v4';
-import type { ChatMessageSchema } from '@rucher/protocol';
+import type {
+  Harness,
+  HistoryEntry,
+  HistoryPage,
+  HistoryQuery,
+  HistoryReader,
+} from '@rucher/protocol';
 
-// `at` is when the transcript recorded the entry, when it did.
-export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'> & { at?: string };
-
-export interface HistoryPage {
-  messages: HistoryEntry[];
-  start: number;
-  total: number;
-  restarted?: true;
-}
-
-export interface HistoryReader {
-  (
-    session: string,
-    cwd: string,
-    query: { limit: number; afterMax?: number; before?: string; after?: string },
-  ): Promise<HistoryPage>;
-}
+export type { HistoryEntry, HistoryPage, HistoryQuery, HistoryReader };
 
 export const HISTORY_MAX = 1000;
 
-export interface HistoryQuery {
-  limit: number;
-  afterMax?: number;
-  before?: string;
-  after?: string;
+const NO_HISTORY: HistoryReader = () => Promise.resolve({ messages: [], start: 0, total: 0 });
+
+// `main` is the server's main harness, `fallback` its reader; an unknown harness has no record.
+export function historyReader(
+  harness: Harness | undefined,
+  main: Harness,
+  fallback: HistoryReader,
+): HistoryReader {
+  if (harness?.history) return harness.history.bind(harness);
+  return harness === main ? fallback : NO_HISTORY;
 }
 
 /**

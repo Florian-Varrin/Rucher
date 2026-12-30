@@ -1,5 +1,6 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { ChatProgressEvent, EFFORTS } from './server.ts';
+import type * as z from 'zod/v4';
+import type { ChatMessageSchema, ChatProgressEvent, EFFORTS } from './server.ts';
 import type {
   HarnessCapabilities,
   PermissionCause,
@@ -124,8 +125,49 @@ export interface LiveUsage {
   turnTokens: number;
 }
 
+// `at` is when the transcript recorded the entry, when it did.
+export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'> & { at?: string };
+
+export interface HistoryPage {
+  messages: HistoryEntry[];
+  start: number;
+  total: number;
+  restarted?: true;
+}
+
+export interface HistoryQuery {
+  limit: number;
+  // The most entries an `after` page returns; the limit when absent.
+  afterMax?: number;
+  before?: string;
+  after?: string;
+}
+
+// A conversation as `chat.history` gives it, by its harness id and folder.
+export type HistoryReader = (ref: string, cwd: string, query: HistoryQuery) => Promise<HistoryPage>;
+
+// The binary a harness runs, with the versions its adapter supports.
+export interface HarnessBinary {
+  name: string;
+  path: string;
+  version: string | null;
+  // Where it was found.
+  source: string;
+  minimum: string | null;
+  // The first version past the supported range.
+  below?: string;
+  why?: string;
+  // What brings it into the range.
+  fix?: string;
+}
+
 export interface Harness {
   id: HarnessId;
+  // Absent: the server's main harness is then read by the reader the server is given.
+  history?: HistoryReader;
+  binary?: HarnessBinary;
+  // Why no agent can run on it now, such as not installed or not connected; undefined when one can.
+  unusable?(): Promise<string | undefined>;
   capabilities: Capabilities;
   models(): Promise<ModelInfo[]>;
   start(opts: StartOpts): Runner;

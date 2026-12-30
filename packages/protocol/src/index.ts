@@ -16,7 +16,12 @@ export {
 export type {
   Access,
   Harness,
+  HarnessBinary,
   HarnessId,
+  HistoryEntry,
+  HistoryPage,
+  HistoryQuery,
+  HistoryReader,
   Capabilities,
   ContextGauge,
   ToolCategory,

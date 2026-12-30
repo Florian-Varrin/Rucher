@@ -27,6 +27,7 @@ import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import type { OpenSpecs } from './specs.ts';
 import { configLevels } from './config.ts';
+import { harnessCatalogue } from './harnesses/served.ts';
 import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS, textProblem } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
@@ -222,9 +223,9 @@ export function suggestLaunch(
       step: step?.run,
       preset: preset && runPreset(preset),
       parent,
-      interface: 'claude-code',
+      interface: session.interface,
       config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
-      catalogue: { models: host.models, efforts: host.efforts },
+      catalogue: harnessCatalogue(session, host),
     }),
   );
   // Undefined when the launch would be refused for it.
@@ -293,7 +294,8 @@ export function suggestLaunch(
       .flatMap((proposal) => (proposal.fields?.name ? [proposal.fields.name] : [])),
   ]);
 
-  const modelEfforts = model ? modelNamed(host.models ?? [], model)?.efforts : undefined;
+  const offered = harnessCatalogue(session, host)(harness).models ?? [];
+  const modelEfforts = model ? modelNamed(offered, model)?.efforts : undefined;
 
   return {
     kind,
@@ -339,7 +341,7 @@ export function suggestLaunch(
     name: source ? suggestAgentName(source, carnet.kinds(), openNames) : null,
     label: source ? taskLabel(source) : null,
     targets: kindDef.target === 'none' ? [] : targetChoices(carnet, session.id),
-    models: (host.models ?? []).map(({ id, label, default: isDefault, efforts }) => ({
+    models: offered.map(({ id, label, default: isDefault, efforts }) => ({
       id,
       ...(label ? { label } : {}),
       ...(isDefault ? { default: true } : {}),

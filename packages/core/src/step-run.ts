@@ -13,6 +13,7 @@ import {
 import type { FrozenStep } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
+import { harnessCatalogue } from './harnesses/served.ts';
 import { type LaunchPreset, launchPreset, runPreset } from './launch-preset.ts';
 
 export interface StepRunHost {
@@ -96,9 +97,9 @@ export function chooseStepRun(
       step: step.run,
       preset: preset && runPreset(preset),
       parent: context === 'cold' ? undefined : parent,
-      interface: 'claude-code',
+      interface: main.interface,
       config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
-      catalogue: { models: host.models, efforts: host.efforts },
+      catalogue: harnessCatalogue(main, host),
     });
     return { kind, level, ...(context === 'promote' ? {} : { mode }), ...choice };
   } catch (error) {

@@ -379,6 +379,14 @@ export const ContextGaugeSchema = z.object({
 });
 export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 
+export const HarnessModelSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  default: z.boolean().optional(),
+  // Empty: the model takes none. Absent: not known.
+  efforts: z.array(EffortSchema).optional(),
+});
+
 export const HarnessCapabilitiesSchema = z.object({
   fork: z.boolean(),
   resume: z.boolean(),
@@ -413,6 +421,12 @@ export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 export const HarnessInfoSchema = z.object({
   id: z.enum(HARNESS_IDS),
   capabilities: HarnessCapabilitiesSchema,
+  // What its account offers; absent until read, and on an older server.
+  models: z.array(HarnessModelSchema).optional(),
+  // Why no agent can run on it now; absent when one can.
+  unusable: z.string().optional(),
+  // Its binary is outside the versions its adapter supports, which blocks nothing.
+  warning: z.string().optional(),
 });
 export type HarnessInfo = z.infer<typeof HarnessInfoSchema>;
 

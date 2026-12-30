@@ -148,7 +148,7 @@ Each launch says why it runs on each value, in the same words in the app, the se
 
 An entry replaces the ones after it whole: a `run.review` with no effort does not take `run.default`'s. An entry that names only an effort keeps the harness and model of the next one.
 
-Each model takes its own levels, some none, as the Rucher server's harness lists them for your account. An effort said at launch that the model does not take is refused; one that comes from the config or a step is not passed on, and the launch says so. Where the server cannot read the list, or in the claude-code interface, nothing is checked.
+Each model takes its own levels, some none, as the harness it runs on lists them for your account in the Rucher server. An effort said at launch that the model does not take is refused; one that comes from the config or a step is not passed on, and the launch says so. The launch proposal and the plan check say so before the launch; a cold agent with no model named is checked against the account's default one. Where the server cannot read the list, or in the claude-code interface, nothing is checked.
 
 Rucher's defaults give every kind `claude-code` with the harness's own model.
 

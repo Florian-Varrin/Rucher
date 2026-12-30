@@ -179,6 +179,14 @@ export function startReadySteps(
   return effects;
 }
 
+/** The harnesses the ready steps of a session name. */
+export function readyHarnesses(carnet: Carnet, session: string): string[] {
+  return sessionSchedules(carnet, session).flatMap(({ job, start }) => {
+    const frozen = carnet.steps.frozen(job);
+    return start.flatMap((id) => frozen.find((one) => one.step.id === id)?.step.run?.harness ?? []);
+  });
+}
+
 export interface WantedTarget {
   job: number;
   step: string;

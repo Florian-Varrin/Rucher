@@ -68,7 +68,7 @@ import {
   passUpUndecided,
   applyEffects,
   pendingItems,
-  setRunnableHarnesses,
+  serveHarnesses,
   type TokenLimit,
   failedTurnNotice,
 } from '@rucher/core';
@@ -129,7 +129,7 @@ import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
 import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
-import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
 import { timingOf } from './send-moment.ts';
 import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
@@ -206,6 +206,8 @@ export interface RunnersOptions {
   settle: (session: string) => void;
   log: (line: string) => void;
   history: HistoryReader;
+  // How long a read of a harness is waited for.
+  harnessReadTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
   thaw: (agent: number) => void;
@@ -287,6 +289,8 @@ function refuseClosing(live: Live, session: Session): void {
 // The sessions this server drives: one runner per session for its main, and one per working agent.
 // How many cut sessions are sent on at once.
 const SESSION_STARTS = 2;
+const HARNESS_READ_TIMEOUT_MS = 5_000;
+const HARNESS_REREAD_MS = 10_000;
 
 export class Runners {
   private readonly live = new Map<string, Live>();
@@ -349,9 +353,13 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
-    setRunnableHarnesses(
-      [options.harness, ...(options.others ?? [])].map(({ id }) => id),
-      (harness) => this.catalogues.get(harness) ?? [],
+    serveHarnesses(
+      this.all().map((harness) => ({
+        id: harness.id,
+        models: () => this.catalogues.get(harness.id),
+        efforts: (model) => harness.capabilities.effort(model),
+        unusable: () => this.refusalReason(harness.id),
+      })),
     );
     this.limits = new TokenLimits(
       {
@@ -372,6 +380,7 @@ export class Runners {
     );
     this.agents = new AgentRunners({
       ...options,
+      unusable: (harness) => this.refusalReason(harness),
       limits: this.limits,
       limitHit: (limit) => this.agents.pauseForLimit(limit),
       leadCut: (id) => this.leaders.cut(id),
@@ -560,18 +569,110 @@ export class Runners {
 
   // The models of each harness, so that what a name stands for is known.
   private readonly catalogues = new Map<string, readonly ModelInfo[]>();
+  // Why each harness that cannot run an agent cannot.
+  private readonly unusable = new Map<string, string>();
+
+  private all(): Harness[] {
+    return [this.options.harness, ...(this.options.others ?? [])];
+  }
+
+  private reads = 0;
+  private readonly kept = new Map<string, number>();
+  private rereadAt = 0;
+  private announced = '';
+
+  // Waited for so long only: a late answer is still kept, unless a newer one came first.
+  private async read<T>(
+    what: string,
+    read: () => Promise<T>,
+    keep: (value: T) => void,
+  ): Promise<void> {
+    const turn = ++this.reads;
+    const done = Promise.resolve()
+      .then(read)
+      .then((value) => {
+        if ((this.kept.get(what) ?? 0) > turn) return;
+        this.kept.set(what, turn);
+        keep(value);
+        this.announceHarnesses();
+      })
+      .catch((error: Error) => this.options.log(`${what} not read: ${error.message}`));
+    await new Promise<void>((resolve) => {
+      const late = setTimeout(() => {
+        this.options.log(`${what} not read in time`);
+        resolve();
+      }, this.options.harnessReadTimeoutMs ?? HARNESS_READ_TIMEOUT_MS);
+      late.unref();
+      void done.then(() => {
+        clearTimeout(late);
+        resolve();
+      });
+    });
+  }
+
+  private async readHarness(harness: Harness): Promise<void> {
+    await Promise.all([
+      this.read(
+        `${harness.id} models`,
+        () => harness.models(),
+        (models) => {
+          this.catalogues.set(harness.id, models);
+          if (harness === this.options.harness) this.modelList = models;
+        },
+      ),
+      this.read(
+        `${harness.id} availability`,
+        async () => harness.unusable?.().catch((error: Error) => error.message),
+        (reason) => {
+          if (reason) this.unusable.set(harness.id, reason);
+          else this.unusable.delete(harness.id);
+        },
+      ),
+    ]);
+  }
+
+  private announceHarnesses(): void {
+    const harnesses = this.harnesses();
+    const said = JSON.stringify(harnesses);
+    if (said === this.announced) return;
+    this.announced = said;
+    this.options.emit('harnesses.changed', { harnesses });
+  }
 
   private async readCatalogues(): Promise<void> {
-    for (const harness of [this.options.harness, ...(this.options.others ?? [])]) {
-      const models = await harness.models().catch(() => undefined);
-      if (models) this.catalogues.set(harness.id, models);
-    }
+    await this.readModels();
     this.options.changed();
   }
 
+  /** Reads every harness again; the models returned are the main's. */
   async readModels(): Promise<readonly ModelInfo[]> {
-    this.modelList = await this.options.harness.models().catch(() => this.modelList);
+    await Promise.all(this.all().map((harness) => this.readHarness(harness)));
     return this.modelList;
+  }
+
+  /** Why this harness cannot run an agent, as last read. */
+  unusableReason(harness: string): string | undefined {
+    return this.unusable.get(harness);
+  }
+
+  // Asking why reads the harnesses again, so that the next try sees what changed meanwhile. Many
+  // ask with nothing refused, so reads are spaced out.
+  private refusalReason(harness: string): string | undefined {
+    const reason = this.unusableReason(harness);
+    if (reason && Date.now() - this.rereadAt >= HARNESS_REREAD_MS) {
+      this.rereadAt = Date.now();
+      void this.readModels();
+    }
+    return reason;
+  }
+
+  // Undefined for a harness this server does not hold.
+  private harnessNamed(id: string | null | undefined): Harness | undefined {
+    return id ? this.all().find((harness) => harness.id === id) : this.options.harness;
+  }
+
+  historyOf(harness: string | null | undefined): HistoryReader {
+    return historyReader(this.harnessNamed(harness), this.options.harness, this.options.history);
   }
 
   // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
@@ -990,7 +1091,12 @@ export class Runners {
   }
 
   harnesses(): HarnessInfo[] {
-    return [harnessInfo(this.options.harness)];
+    return this.all().map((harness) =>
+      harnessInfo(harness, {
+        models: this.catalogues.get(harness.id),
+        unusable: this.unusable.get(harness.id),
+      }),
+    );
   }
 
   ids(): string[] {
@@ -1751,7 +1857,8 @@ export class Runners {
     } catch (error) {
       this.options.log(`agent ${agent.name} directory not read: ${(error as Error).message}`);
     }
-    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd };
+    const harness = this.harnessNamed(agent.harness);
+    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd, harness };
   }
 
   private conversations(reference: string, target: ChatTarget): NumberedConversation[] {
@@ -1801,13 +1908,16 @@ export class Runners {
     mode: 'queue' | 'steer' = 'queue',
   ): Promise<SendState> {
     const input = typeof message === 'string' ? { text: message } : message;
-    this.refuseImages(input.images);
+    for (const { harness, agent } of this.harnessesOf(reference, target)) {
+      this.refuseImages(input.images, harness, agent);
+    }
     const state = (): SendState =>
       input.id !== undefined && this.outbox.waiting(input.id) ? 'queued' : 'sent';
     const command = slashName(input.text);
-    if (command !== null && this.options.harness.clearCommands?.includes(command)) {
-      await this.refuseClear(reference, target, command);
-    }
+    const clears = this.harnessesOf(reference, target).some(
+      ({ harness }) => command !== null && harness.clearCommands?.includes(command),
+    );
+    if (clears) await this.refuseClear(reference, target, command!);
     switch (target.to) {
       case 'main':
         return this.sendMain(reference, input, { mode });
@@ -1840,11 +1950,45 @@ export class Runners {
     }
   }
 
-  private refuseImages(images: RunnerInput['images']): void {
-    if (images?.length && !this.options.harness.capabilities.images) {
+  // Who a message to `target` reaches, `agent` naming all but the main.
+  private harnessesOf(
+    reference: string,
+    target: ChatTarget,
+  ): { harness: Harness; agent?: string }[] {
+    const main = { harness: this.options.harness };
+    if (target.to === 'main') return [main];
+    const { carnet, session } = this.resolve(reference);
+    const of = (agent: Agent) => ({
+      harness: this.harnessNamed(agent.harness) ?? this.options.harness,
+      agent: agent.name,
+    });
+    switch (target.to) {
+      case 'agent':
+        return [of(carnet.agents.require(session.id, target.name))];
+      case 'thread':
+        return [of(carnet.discussions.requireThread(session.id, target.id).agent)];
+      case 'all':
+        return [
+          main,
+          ...this.agents.working(session.id).flatMap((id) => {
+            const agent = carnet.agents.byId(id);
+            return agent ? [of(agent)] : [];
+          }),
+        ];
+    }
+  }
+
+  private refuseImages(
+    images: RunnerInput['images'],
+    harness = this.options.harness,
+    agent?: string,
+  ): void {
+    if (images?.length && !harness.capabilities.images) {
       throw new ProtocolError(
         ERROR_CODES.INVALID_PARAMS,
-        `${this.options.harness.id} does not take images`,
+        agent
+          ? `${agent} runs on ${harness.id}, which does not take images`
+          : `${harness.id} does not take images`,
       );
     }
   }

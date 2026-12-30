@@ -1,8 +1,8 @@
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { RucherError } from '@rucher/protocol';
-import { runCommand } from '@rucher/system';
+import { type HarnessBinary, RucherError } from '@rucher/protocol';
+import { compareVersions, runCommand, versionWarning } from '@rucher/system';
 
 // The SDK's MCP delivery refuses older Claude Code binaries at startup.
 export const CLAUDE_CODE_FLOOR = '2.1.326';
@@ -18,20 +18,6 @@ export interface ClaudeCode {
   minimum: string;
   // Set when the binary is older than the minimum or its version is unreadable: the server still starts.
   warning: string | null;
-}
-
-function parts(version: string): number[] {
-  return version.split('.').map((part) => Number.parseInt(part, 10) || 0);
-}
-
-export function compareVersions(a: string, b: string): number {
-  const left = parts(a);
-  const right = parts(b);
-  for (let index = 0; index < Math.max(left.length, right.length); index++) {
-    const delta = (left[index] ?? 0) - (right[index] ?? 0);
-    if (delta !== 0) return Math.sign(delta);
-  }
-  return 0;
 }
 
 // The SDK exports no manifest.json, so it is found beside its entry.
@@ -139,10 +125,19 @@ export function findClaudeCode(
     );
   }
   const version = /\d+\.\d+\.\d+/.exec(output)?.[0] ?? null;
-  const found = version ? `Claude Code ${version}` : 'Claude Code of unknown version';
-  const warning =
-    version && compareVersions(version, minimum) >= 0
-      ? null
-      : `${found} at ${path} is older than ${minimum}, the version the Agent SDK expects: ${FIX[source]}`;
-  return { path, version, source, minimum, warning };
+  const found = { path, version, source, minimum };
+  return { ...found, warning: versionWarning(claudeCodeBinary(found)) };
+}
+
+export function claudeCodeBinary(claude: Omit<ClaudeCode, 'warning'>): HarnessBinary {
+  const { path, version, source, minimum } = claude;
+  return {
+    name: 'Claude Code',
+    path,
+    version,
+    source,
+    minimum,
+    why: 'the version the Agent SDK expects',
+    fix: FIX[source],
+  };
 }
