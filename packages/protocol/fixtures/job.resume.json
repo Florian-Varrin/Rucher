@@ -1,0 +1,17 @@
+{
+  "method": "job.resume",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 94,
+    "method": "job.resume",
+    "params": {
+      "session": "cache",
+      "job": 3
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 94,
+    "result": {}
+  }
+}

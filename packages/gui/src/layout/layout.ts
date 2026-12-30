@@ -13,11 +13,13 @@ export const PANELS: Record<Side, Bounds> = {
   right: { initial: 324, min: 260, max: 560 },
 };
 
+export const SPECS: Bounds = { initial: 280, min: 120, max: 1200 };
+
 export const STEP = 16;
 
 type DragStyle = Pick<CSSStyleDeclaration, 'userSelect' | 'webkitUserSelect' | 'cursor'>;
 
-export function lockSelection(style: DragStyle): () => void {
+export function lockSelection(style: DragStyle, cursor = 'col-resize'): () => void {
   const saved = {
     userSelect: style.userSelect,
     webkitUserSelect: style.webkitUserSelect,
@@ -25,7 +27,7 @@ export function lockSelection(style: DragStyle): () => void {
   };
   style.userSelect = 'none';
   style.webkitUserSelect = 'none';
-  style.cursor = 'col-resize';
+  style.cursor = cursor;
   return () => {
     style.userSelect = saved.userSelect;
     style.webkitUserSelect = saved.webkitUserSelect;
@@ -37,9 +39,11 @@ const KEY = 'rucher.gui.layout';
 
 export type Widths = Record<Side, number>;
 
+const within = ({ min, max }: Bounds, size: number): number =>
+  Math.round(Math.min(max, Math.max(min, size)));
+
 export function clamp(side: Side, width: number): number {
-  const { min, max } = PANELS[side];
-  return Math.round(Math.min(max, Math.max(min, width)));
+  return within(PANELS[side], width);
 }
 
 export function readWidths(storage: Pick<Storage, 'getItem'> | undefined): Widths {
@@ -71,16 +75,49 @@ export function readHidden(storage: Pick<Storage, 'getItem'> | undefined): Hidde
   }
 }
 
-// The side panels' widths and whether they show, kept from one opening to the next.
+export interface SpecsPanel {
+  height: number;
+  folded: boolean;
+}
+
+export function readSpecsPanel(storage: Pick<Storage, 'getItem'> | undefined): SpecsPanel {
+  const panel = { height: SPECS.initial, folded: false };
+  try {
+    const saved = JSON.parse(storage?.getItem(KEY) ?? 'null') as {
+      specs?: Partial<SpecsPanel>;
+    } | null;
+    const height = saved?.specs?.height;
+    if (typeof height === 'number' && Number.isFinite(height)) {
+      panel.height = within(SPECS, height);
+    }
+    panel.folded = saved?.specs?.folded === true;
+  } catch {
+    // A broken value falls back to the defaults.
+  }
+  return panel;
+}
+
+// The panels' sizes and whether they show, kept from one opening to the next.
 export function createLayout(storage: Storage | undefined = globalThis.localStorage) {
   const widths = reactive(readWidths(storage));
   const hidden = reactive(readHidden(storage));
-  watch([widths, hidden], () =>
-    storage?.setItem(KEY, JSON.stringify({ ...widths, hidden: { ...hidden } })),
+  const specs = reactive(readSpecsPanel(storage));
+  watch([widths, hidden, specs], () =>
+    storage?.setItem(
+      KEY,
+      JSON.stringify({ ...widths, hidden: { ...hidden }, specs: { ...specs } }),
+    ),
   );
   return {
     widths,
     hidden,
+    specs,
+    resizeSpecs(height: number) {
+      specs.height = within(SPECS, height);
+    },
+    resetSpecs() {
+      specs.height = SPECS.initial;
+    },
     toggle(side: Side) {
       hidden[side] = !hidden[side];
     },

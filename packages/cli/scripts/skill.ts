@@ -7,7 +7,7 @@ export const SKILL_PATH = `${repositoryRoot}plugins/claude-code/skills/rucher/SK
 
 const FRONTMATTER = `---
 name: rucher
-description: Rucher multi-agent workflow. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
+description: Rucher multi-agent rules. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
 ---
 `;
 

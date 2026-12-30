@@ -1,9 +1,14 @@
 import type { Ctx } from './context.ts';
 import type { Session, SessionKind } from './sessions.ts';
-import { hasWaitingAgent } from './status/view.ts';
+import { getAgentById } from './agents.ts';
+import { applyUnderWay, hasWaitingAgent } from './status/view.ts';
 
 export type SessionActivity = 'running' | 'waiting' | 'idle';
 export type SessionAge = 'recent' | 'past' | 'dormant' | 'archived';
+// An age set by hand: it only makes a session older.
+export type ChosenAge = 'past' | 'dormant';
+
+const AGES: readonly SessionAge[] = ['recent', 'past', 'dormant', 'archived'];
 
 export interface AgeThreshold {
   past: number;
@@ -21,6 +26,8 @@ export const DEFAULT_AGE_THRESHOLDS: AgeThresholds = {
 export interface ActivityOverlay {
   // A pending permission only the server knows.
   permissionPending?: boolean | undefined;
+  // The server runs an agent of the session, or is about to: its main may be gone.
+  agentRunner?: boolean | undefined;
   // Skips the agent query when set.
   agentWaiting?: boolean | undefined;
   // The session's own main asks: its running turn is not work.
@@ -38,7 +45,7 @@ export function activeDays(ctx: Ctx): string[] {
     .prepare(
       `SELECT DISTINCT date(events.at, 'localtime') AS day FROM events
        JOIN sessions ON sessions.id = events.session
-       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived')
+       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived', 'job_seen', 'job_move', 'job_notified')
        ORDER BY day DESC`,
     )
     .all(ctx.workspace) as { day: string }[];
@@ -51,7 +58,7 @@ export function idleSince(ctx: Ctx, session: Session): string {
       `SELECT MAX(
          last_active_at,
          COALESCE((SELECT MAX(at) FROM events
-           WHERE session = sessions.id AND type != 'session.ended'), ''),
+           WHERE session = sessions.id AND type NOT IN ('session.ended', 'job_seen', 'job_move', 'job_notified')), ''),
          COALESCE((SELECT MAX(updated_at) FROM agents WHERE session = sessions.id), '')
        ) AS at FROM sessions WHERE id = ?`,
     )
@@ -61,24 +68,36 @@ export function idleSince(ctx: Ctx, session: Session): string {
 
 function hasRunningAgent(ctx: Ctx, session: string): boolean {
   return !!ctx.db
-    .prepare("SELECT 1 FROM agents WHERE session = ? AND status = 'running' LIMIT 1")
+    .prepare(
+      "SELECT 1 FROM agents WHERE session = ? AND status = 'running' AND stop_kind IS NULL LIMIT 1",
+    )
     .get(session);
 }
 
-// Not live (no process, nothing attached) means idle, whatever stale rows say.
+function hasApplyUnderWay(ctx: Ctx, session: string): boolean {
+  return ctx.db
+    .prepare("SELECT id FROM agents WHERE session = ? AND status = 'apply'")
+    .all(session)
+    .some((row) => applyUnderWay(ctx, getAgentById(ctx, Number(row['id']))!));
+}
+
+// Not live (no process, nothing attached), stale rows say nothing: only the overlay does.
 export function sessionActivity(
   ctx: Ctx,
   session: Session,
   overlay: ActivityOverlay = {},
 ): SessionActivity {
   if (overlay.agentWaiting ?? hasWaitingAgent(ctx, session)) return 'waiting';
-  if (session.status !== 'running' && session.attachedTo === null) return 'idle';
+  if (overlay.permissionPending) return 'waiting';
+  if (session.archivedAt === null && ctx.waitsBeside?.(session.id)) return 'waiting';
+  if (hasApplyUnderWay(ctx, session.id)) return 'running';
+  if (session.status !== 'running' && session.attachedTo === null) {
+    return overlay.agentRunner ? 'running' : 'idle';
+  }
   const turn = ctx.db.prepare('SELECT turn FROM sessions WHERE id = ?').get(session.id) as {
     turn: string | null;
   };
-  if (overlay.permissionPending || turn.turn === 'waiting') {
-    return 'waiting';
-  }
+  if (turn.turn === 'waiting') return 'waiting';
   if ((turn.turn === 'working' && !overlay.ownTurn) || hasRunningAgent(ctx, session.id))
     return 'running';
   return 'idle';
@@ -96,8 +115,21 @@ export function sessionAge(
   days: readonly string[] = activeDays(ctx),
 ): SessionAge {
   if (session.archivedAt !== null) return 'archived';
-  if (activity !== 'idle') return 'recent';
-  const since = new Date(idleSince(ctx, session));
+  if (activity !== 'idle' || session.pinnedAt !== null) return 'recent';
+  const reached = reachedAge(ctx, session, thresholds, days);
+  const chosen = session.chosenAge;
+  return chosen && AGES.indexOf(chosen) > AGES.indexOf(reached) ? chosen : reached;
+}
+
+function reachedAge(
+  ctx: Ctx,
+  session: Session,
+  thresholds: AgeThresholds,
+  days: readonly string[],
+): SessionAge {
+  const idle = idleSince(ctx, session);
+  const unpinned = session.unpinnedAt ?? '';
+  const since = new Date(unpinned > idle ? unpinned : idle);
   const count = days.filter((day) => day > localDay(since)).length;
   const limits = thresholdsOf(session.kind, thresholds);
   if (count >= limits.archived) return 'archived';

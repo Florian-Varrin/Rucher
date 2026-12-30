@@ -1,5 +1,6 @@
 import { type Ctx, nowIso } from './context.ts';
 import { markActive } from './events.ts';
+import { clearChosenAge } from './sessions.ts';
 
 export const TURNS = ['working', 'waiting', 'failed'] as const;
 export type Turn = (typeof TURNS)[number];
@@ -9,6 +10,13 @@ export function getTurn(ctx: Ctx, session: string): Turn | null {
     | { turn: Turn | null }
     | undefined;
   return row?.turn ?? null;
+}
+
+export function getTurnStartedAt(ctx: Ctx, session: string): string | undefined {
+  const row = ctx.db.prepare('SELECT turn_started_at FROM sessions WHERE id = ?').get(session) as
+    | { turn_started_at: string | null }
+    | undefined;
+  return row?.turn_started_at ?? undefined;
 }
 
 // The UPDATE matches no row when the state already holds, so repeating a call writes nothing.
@@ -30,6 +38,7 @@ function setTurn(ctx: Ctx, session: string, turn: Turn | null): void {
 export function startTurn(ctx: Ctx, session: string): void {
   setTurn(ctx, session, 'working');
   markActive(ctx, session);
+  clearChosenAge(ctx, session);
 }
 
 export function waitTurn(ctx: Ctx, session: string): void {

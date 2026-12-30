@@ -13,6 +13,7 @@ import {
   isOpen,
   rowState,
   readGroups,
+  sessionActions,
   sessionUnread,
   timeLabel,
   treeOf,
@@ -74,9 +75,11 @@ function row(
     age,
     archivedAt: null,
     temp: false,
+    pinned: false,
     lastActiveAt: null,
     waiting: 0,
     pending: [],
+    entries: [],
     view: null,
   };
 }
@@ -99,7 +102,13 @@ test('sessions split by age, filtered by name substring, dormant ones counted ap
   expect(some.dormant.map((item) => item.name)).toEqual(['old']);
 });
 
-test('a pinned dormant session joins the main list instead of the dormant count', () => {
+test('pinned sessions come first, the others keep their order', () => {
+  const rows = [row('a', 'recent'), row('b', 'recent'), row('c', 'recent')];
+  rows[2]!.pinned = true;
+  expect(groupSessions(rows, '').recent.map((item) => item.name)).toEqual(['c', 'a', 'b']);
+});
+
+test('a selected dormant session joins the main list instead of the dormant count', () => {
   const grouped = groupSessions([row('a', 'recent'), row('old', 'dormant')], '', 'old');
   expect(grouped.recent.map((item) => item.name)).toEqual(['a', 'old']);
   expect(grouped.dormant).toEqual([]);
@@ -183,11 +192,10 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
-test('the tree lists sessions only, each with its state and no button', async () => {
+test('the tree lists sessions only, each with its state and no button but its actions', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const html = await renderToString(
@@ -197,7 +205,9 @@ test('the tree lists sessions only, each with its state and no button', async ()
   expect(html).not.toContain('tree-agent-');
   expect(html).toMatch(/data-testid="tree-waiting"[^>]*>\d+ waiting</);
   const list = html.slice(html.indexOf('role="tree"'));
-  expect(list).not.toContain('<button');
+  expect((list.match(/<button/g) ?? []).length).toBe(
+    (list.match(/data-testid="tree-more-/g) ?? []).length,
+  );
 });
 
 test('a row says what waits first, and the filters keep the waiting or the running ones', () => {
@@ -260,6 +270,27 @@ test('the dot carries the activity', async () => {
   expect(created.name).toBe('fresh');
 });
 
+test('a temporary session, named or not, is selected and marked tmp', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  for (const name of ['', 'spike']) {
+    const created = await desk.createSession('shop', name, true);
+    expect(created).toMatchObject({ name: name || null, kind: 'temp' });
+    expect(desk.state.selected).toEqual({ session: created.id, agent: null });
+    const html = await renderToString(
+      createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+    );
+    const label = name || created.id.slice(0, 8);
+    expect(html).toMatch(
+      new RegExp(
+        `aria-selected="true"[^>]*data-testid="tree-session-${label}"(?:(?!</li>)[\\s\\S])*data-testid="tree-tmp"`,
+      ),
+    );
+  }
+  await expect(desk.createSession('shop', '')).rejects.toThrow('An active session needs a name');
+  desk.stop();
+});
+
 test('the session row is unread for its main and for its agents', async () => {
   const chat = createChat();
   const desk = createDesk(
@@ -272,7 +303,6 @@ test('the session row is unread for its main and for its agents', async () => {
       },
       startServer: () => Promise.resolve(),
       notify: () => {},
-      editText: () => Promise.resolve(null),
     } satisfies Platform,
     { attach: chat.attach },
   );
@@ -307,4 +337,11 @@ test('each session says where it runs, once the server tells it', () => {
   expect(text('none', { takeOver: true })).toBe('detached');
   expect(text('none')).toBeUndefined();
   expect(text(null)).toBeUndefined();
+});
+
+test('a held session offers Detach, which an older server does not', () => {
+  const can = { resume: false, takeOver: false, close: false, archive: true };
+  const held = { ...can, message: true, compact: false, rename: true };
+  expect(sessionActions({ ...held, detach: true })).toEqual(['rename', 'detach', 'archive']);
+  expect(sessionActions(held)).toEqual(['rename', 'archive']);
 });

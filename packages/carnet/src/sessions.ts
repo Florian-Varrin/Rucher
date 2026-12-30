@@ -3,9 +3,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { closeAgentsWhere } from './agents.ts';
+import { skipStepsWhere } from './step-records.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
-import { type ActivityOverlay, sessionActivity } from './session-status.ts';
+import {
+  type ActivityOverlay,
+  type AgeThresholds,
+  type ChosenAge,
+  sessionActivity,
+  sessionState,
+} from './session-status.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
 import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
@@ -41,6 +48,10 @@ export interface Session {
   lastActiveAt: string;
   endedAt: string | null;
   archivedAt: string | null;
+  chosenAge: ChosenAge | null;
+  chosenAgeAt: string | null;
+  pinnedAt: string | null;
+  unpinnedAt: string | null;
   // The main agent's harness, model and effort; harnessRef is its id there when it differs from id.
   harness: string | null;
   model: string | null;
@@ -72,6 +83,10 @@ interface SessionRow {
   last_active_at: string;
   ended_at: string | null;
   archived_at: string | null;
+  chosen_age: ChosenAge | null;
+  chosen_age_at: string | null;
+  pinned_at: string | null;
+  unpinned_at: string | null;
   harness: string | null;
   model: string | null;
   effort: string | null;
@@ -86,6 +101,10 @@ export interface HarnessSessionPayload {
   source?: string | undefined;
   session_title?: string | undefined;
   model?: string | undefined;
+  // Set when the hook fires inside a subagent; session_id and transcript_path stay the main's.
+  agent_id?: string | undefined;
+  agent_type?: string | undefined;
+  transcript_path?: string | undefined;
 }
 
 export type HookSessionPayload = HarnessSessionPayload;
@@ -122,7 +141,8 @@ export interface ListSessionsOptions {
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
   hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, archived_at, harness, model,
-  effort, harness_ref, profile, profile_def`;
+  effort, harness_ref, profile, profile_def, chosen_age, chosen_age_at,
+  pinned_at, unpinned_at`;
 
 // The claude-code interface is its own harness; the others set their harness themselves.
 function interfaceHarness(id: string): string | null {
@@ -151,6 +171,10 @@ function toSession(row: SessionRow): Session {
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
     archivedAt: row.archived_at,
+    chosenAge: row.chosen_age,
+    chosenAgeAt: row.chosen_age_at,
+    pinnedAt: row.pinned_at,
+    unpinnedAt: row.unpinned_at,
     harness: row.harness,
     model: row.model,
     effort: row.effort,
@@ -396,13 +420,110 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
   return rows.map(toSession);
 }
 
+// No activity and no event: the choice is no work of the session.
+function chooseAge(
+  ctx: Ctx,
+  id: string,
+  age: ChosenAge,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay,
+): Session {
+  const session = requireSession(ctx, id);
+  const label = session.name ?? shortId(session.id);
+  const [from, action, done] =
+    age === 'past' ? ['recent', 'mark it done', 'marked done'] : ['past', 'hide it', 'hidden'];
+  const state = sessionState(ctx, session, thresholds, overlay);
+  if (state.age === 'archived') {
+    throw new RucherError('SESSION_ARCHIVED', `Session ${label} is archived`);
+  }
+  if (state.activity !== 'idle') {
+    throw new RucherError('SESSION_NOT_IDLE', `Session ${label} is not idle: ${action} once it is`);
+  }
+  if (state.age !== from) {
+    throw new RucherError(
+      'SESSION_AGE_INVALID',
+      `Session ${label} is ${state.age}: only a ${from} session can be ${done}`,
+    );
+  }
+  const at = nowIso(ctx);
+  ctx.db
+    .prepare('UPDATE sessions SET chosen_age = ?, chosen_age_at = ? WHERE id = ?')
+    .run(age, at, id);
+  dropPin(ctx, id, at);
+  return requireSession(ctx, id);
+}
+
+function dropPin(ctx: Ctx, id: string, at: string): void {
+  ctx.db
+    .prepare(
+      `UPDATE sessions SET pinned_at = NULL, unpinned_at = ?
+       WHERE id = ? AND pinned_at IS NOT NULL`,
+    )
+    .run(at, id);
+}
+
+// Pinning is no work of the session: no activity and no event.
+export function pinSession(ctx: Ctx, id: string): Session {
+  const session = requireSession(ctx, id);
+  if (session.archivedAt !== null) {
+    throw new RucherError(
+      'SESSION_ARCHIVED',
+      `Session ${session.name ?? shortId(session.id)} is archived`,
+    );
+  }
+  ctx.db
+    .prepare(
+      `UPDATE sessions
+       SET pinned_at = COALESCE(pinned_at, ?), chosen_age = NULL, chosen_age_at = NULL
+       WHERE id = ?`,
+    )
+    .run(nowIso(ctx), id);
+  return requireSession(ctx, id);
+}
+
+export function unpinSession(ctx: Ctx, id: string): Session {
+  requireSession(ctx, id);
+  dropPin(ctx, id, nowIso(ctx));
+  return requireSession(ctx, id);
+}
+
+export function doneSession(
+  ctx: Ctx,
+  id: string,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay = {},
+): Session {
+  return chooseAge(ctx, id, 'past', thresholds, overlay);
+}
+
+export function hideSession(
+  ctx: Ctx,
+  id: string,
+  thresholds: AgeThresholds,
+  overlay: ActivityOverlay = {},
+): Session {
+  return chooseAge(ctx, id, 'dormant', thresholds, overlay);
+}
+
+export function clearChosenAge(ctx: Ctx, id: string): void {
+  ctx.db
+    .prepare(
+      `UPDATE sessions SET chosen_age = NULL, chosen_age_at = NULL
+       WHERE id = ? AND chosen_age IS NOT NULL`,
+    )
+    .run(id);
+}
+
 // Stamps the date and closes the agents, with no idle check.
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
   closeAgentsWhere(ctx.db, 'session = ?', [id], at);
+  skipStepsWhere(ctx.db, 'session = ?', [id], at);
   dismissOpenLaunchProposals(ctx, id);
   ctx.db
-    .prepare('UPDATE sessions SET archived_at = ?, last_active_at = ? WHERE id = ?')
+    .prepare(
+      'UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL WHERE id = ?',
+    )
     .run(at, at, id);
   return requireSession(ctx, id);
 }
@@ -588,14 +709,15 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   requireSession(ctx, id);
   ctx.db
     .prepare(
-      `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL
+      `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL,
+         chosen_age = NULL, chosen_age_at = NULL, detach_asked_at = NULL
        WHERE id = ?`,
     )
     .run(JSON.stringify(holder), nowIso(ctx), id);
   return requireSession(ctx, id);
 }
 
-// The session moves to another interface for good: its mode follows, and so does its harness.
+// The session moves to another interface: its mode follows, and so does its harness.
 export function setSessionInterface(
   ctx: Ctx,
   id: string,
@@ -641,6 +763,18 @@ export function detachSession(
 ): Session {
   const session = requireSession(ctx, id);
   if (!session.attachedTo || !isHolder(session.attachedTo)) return session;
-  ctx.db.prepare('UPDATE sessions SET attached_to = NULL WHERE id = ?').run(id);
+  ctx.db
+    .prepare('UPDATE sessions SET attached_to = NULL, detach_asked_at = NULL WHERE id = ?')
+    .run(id);
   return requireSession(ctx, id);
+}
+
+export function askDetach(ctx: Ctx, id: string): void {
+  ctx.db.prepare('UPDATE sessions SET detach_asked_at = ? WHERE id = ?').run(nowIso(ctx), id);
+}
+
+export function detachAsked(ctx: Ctx, id: string): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM sessions WHERE id = ? AND detach_asked_at IS NOT NULL')
+    .get(id);
 }

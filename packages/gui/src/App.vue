@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { focusComposer } from './chat/focus.ts';
 import { isLineToggle } from './chat/folds.ts';
 import Chat from './chat/Chat.vue';
@@ -16,19 +16,29 @@ import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import { openLaunchProposal } from './desk/actions.ts';
 import { createSeries } from './item/store.ts';
+import JobDoneDialog from './desk/JobDoneDialog.vue';
 import JobsPanel from './desk/JobsPanel.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
+import SpecEntry from './specs/SpecEntry.vue';
+import SpecsPanel from './specs/Specs.vue';
+import { createSpecs } from './specs/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
+import ContextMenu from './ui/ContextMenu.vue';
 import VersionGate from './shell/VersionGate.vue';
+import DataBand from './shell/DataBand.vue';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
 import { followOpening } from './shell/opening.ts';
+import { createSaveUnsent } from './shell/save-unsent.ts';
+import { createPresets, launchPreset, presetsOf } from './shell/presets.ts';
 import Tree from './tree/Tree.vue';
+import { OPEN_AGENT } from './chat/thread.ts';
+import { OPEN_WINDOWS, openWindows } from './ui/windows.ts';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
@@ -36,29 +46,54 @@ import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
+const presets = createPresets();
+const specs = createSpecs();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
+    presets.attach(client);
+    specs.attach(client);
   },
 });
 const modal = createModal();
 const notice = createNotice();
+const sessionOf = (session: string) =>
+  treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session);
 const series = createSeries({
   desk,
   chat,
-  items: (session) =>
-    treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === session)?.pending ?? [],
+  items: (session) => sessionOf(session)?.pending ?? [],
+  aside: (session) => sessionOf(session)?.aside ?? [],
+  entries: (session) => sessionOf(session)?.entries ?? [],
 });
 const layout = createLayout();
 const state = desk.state;
+const saveUnsent = createSaveUnsent({
+  chat,
+  series,
+  launcher,
+  jobDone: state.jobDone,
+  sessions: () => treeOf(state).flatMap((item) => item.sessions),
+});
 const paletteOpen = ref(false);
 const dormantOnly = ref(false);
 const paletteQuery = ref('');
 const paletteRecents = ref<string[]>([]);
+provide(
+  OPEN_WINDOWS,
+  openWindows(
+    modal,
+    paletteOpen,
+    launcher,
+    () => chatView.value?.referencesOpen === true || specs.state.shown !== null,
+    (at) => specs.state.shown !== null || specsView.value?.takesDrop(at) === true,
+  ),
+);
+provide(OPEN_AGENT, openAgent);
 const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {
@@ -75,6 +110,10 @@ async function findSessions(question: string, all: boolean) {
     ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
   });
   return foundSessions(result);
+}
+
+function unlaunched(session: string, line: string, why: string): void {
+  void chat.unlaunched({ session, agent: null }, line, why);
 }
 
 function openPalette(dormant = false, query = ''): void {
@@ -99,7 +138,9 @@ function openFound(session: string, report?: string): void {
 }
 const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
+const specsView = ref<InstanceType<typeof SpecsPanel> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
+const modalView = ref<InstanceType<typeof Modal> | null>(null);
 
 const selectedSession = computed(() =>
   treeOf(state)
@@ -123,7 +164,7 @@ const unsavedItem = computed(() => {
 });
 watch(
   () => modal.state.saved,
-  (saved) => saved && series.saved(saved.session, saved.agent, saved.version),
+  (saved) => saved && series.saved(saved.session, saved.agent, saved.version, saved.base),
 );
 // What Ctrl+O reads: the open item's detail, else an unsaved plan edit.
 const readable = computed(() => {
@@ -167,10 +208,25 @@ const { host, open } = createHost({
     },
   },
   chatView: () => chatView.value,
+  specs: () => specsView.value,
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
-const registry = { commands: recording(COMMANDS, recents), host };
+const offeredPresets = computed(() =>
+  presetsOf(presets.state.listed, COMMANDS, served.value !== null),
+);
+const registry = {
+  commands: recording(COMMANDS, recents),
+  host,
+  presets: {
+    get list() {
+      return offeredPresets.value;
+    },
+    ready: () => presets.ready(),
+    launch: (name: string, mission: string, message?: string) =>
+      launchPreset(desk, notice, served.value!.session, name, mission, message),
+  },
+};
 
 function goToJob(key: string): void {
   layout.hidden.right = false;
@@ -219,7 +275,7 @@ function editProposal(item: PendingItem): void {
 }
 
 watch(
-  () => JSON.stringify(selectedSession.value?.pending),
+  () => JSON.stringify([selectedSession.value?.pending, selectedSession.value?.aside]),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
   },
@@ -246,6 +302,11 @@ function openAgent(name: string): void {
   if (session) modal.open({ type: 'thread', session, agent: name });
 }
 
+function openPlan(agent: string): void {
+  const session = selectedSession.value?.id;
+  if (session) modal.open({ type: 'plan', session, agent });
+}
+
 // The button goes once the gauge drops.
 function compactFromStatus(): void {
   host.compact();
@@ -258,6 +319,12 @@ function returnFocus(): void {
   else void focusComposer();
 }
 
+function returnFromJobDone(job: number | undefined): void {
+  if (modal.state.view) return modalView.value?.focus();
+  if (job === undefined) returnFocus();
+  else goToJob(String(job));
+}
+
 // A command that moves the focus keeps it: it may take some ticks to do so.
 watch(paletteOpen, (open) => {
   if (open) return;
@@ -267,14 +334,17 @@ watch(paletteOpen, (open) => {
 });
 
 watch(
-  () => selectedSession.value?.name,
-  (name) => desk.platform.setTitle?.(name ?? 'Rucher'),
+  () => [selectedSession.value?.name, state.testData?.folder] as const,
+  ([name, folder]) =>
+    desk.platform.setTitle?.([name ?? 'Rucher', folder].filter(Boolean).join(' · ')),
 );
 
 watch(
   () => [state.connection, workspace.value] as const,
   ([connection, name]) => {
-    if (connection === 'open') void launcher.load(name || null);
+    if (connection !== 'open') return;
+    void launcher.load(name || null);
+    void presets.load(name || null);
   },
   { immediate: true },
 );
@@ -322,6 +392,7 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
+    <DataBand :notice="state.testData?.notice" />
     <TopBar :connection="state.connection">
       <template #tabs>
         <WorkspaceTabs :workspaces="workspaces" />
@@ -330,7 +401,7 @@ onUnmounted(() => {
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
-    <VersionGate :desk="desk" />
+    <VersionGate :desk="desk" :save-unsent="saveUnsent" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
@@ -359,16 +430,29 @@ onUnmounted(() => {
     <div v-show="workspaces.active.value" class="panels">
       <div
         v-show="!layout.hidden.left"
-        class="panel"
+        class="panel column"
         :style="{ width: `${layout.widths.left}px` }"
         data-testid="panel-left"
       >
-        <Tree
-          ref="treeView"
-          :desk="desk"
-          :chat="chat"
-          :workspace="workspaces.active.value ?? ''"
-          @palette="openPalette"
+        <div class="sessions">
+          <Tree
+            ref="treeView"
+            :desk="desk"
+            :chat="chat"
+            :workspace="workspaces.active.value ?? ''"
+            @palette="openPalette"
+          />
+        </div>
+        <SpecsPanel
+          ref="specsView"
+          :specs="specs"
+          :layout="layout"
+          :workspace="workspace"
+          :away="!workspaces.active.value"
+          :offline="state.connection !== 'open'"
+          :can-launch="selectedSession?.can.message === true"
+          :session="selectedSession?.id ?? null"
+          :platform="desk.platform"
         />
       </div>
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
@@ -447,10 +531,21 @@ onUnmounted(() => {
           :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
           @open="(item) => open(item.id)"
           @agent="openAgent"
+          @plan="openPlan"
         />
       </div>
     </div>
-    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
+    <SpecEntry :specs="specs" />
+    <ContextMenu :platform="desk.platform" @error="fail" />
+    <Modal
+      ref="modalView"
+      :desk="desk"
+      :chat="chat"
+      :modal="modal"
+      @returned="returnFocus"
+      @item="open"
+    />
+    <JobDoneDialog :desk="desk" @returned="returnFromJobDone" />
     <Palette
       :open="paletteOpen"
       :registry="registry"
@@ -464,6 +559,7 @@ onUnmounted(() => {
       @open="openFound"
       @resume="resumeFound"
       @refused="notice.show"
+      @unlaunched="unlaunched"
     />
   </div>
 </template>
@@ -594,11 +690,20 @@ dialog::backdrop {
   max-width: max(180px, 28vw);
   overflow: hidden;
 }
+.column {
+  display: flex;
+  flex-direction: column;
+}
+.sessions {
+  flex: 1 1 0;
+  min-height: 260px;
+}
 .center {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-width: 320px;
+  /* With both panels at their narrowest, a window 640px wide still fits. */
+  min-width: 280px;
 }
 .stage {
   flex: 1;

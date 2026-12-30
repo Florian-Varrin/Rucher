@@ -11,6 +11,7 @@ function follow() {
     connection: 'open',
     snapshot: null,
     unviewed: {},
+    unviewedEntries: {},
     sessions: [] as unknown[],
   }) as unknown as DeskState;
   const shown = reactive({ modal: null as string | null, item: null as string | null });

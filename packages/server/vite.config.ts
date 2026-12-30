@@ -11,6 +11,9 @@ export default defineConfig({
   },
   test: {
     globalSetup: ['../system/tests/temp-root.ts'],
-    setupFiles: ['tests/setup.ts'],
+    setupFiles: ['tests/setup.ts', 'tests/mocks.ts'],
+    // Real servers and Git runs: many seconds under load.
+    testTimeout: 60_000,
+    expect: { poll: { timeout: 15_000 } },
   },
 });

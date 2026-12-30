@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { TranscriptUsage } from '@rucher/core';
+import type { CompactionRecord, SubagentTail, TranscriptUsage } from '@rucher/core';
 
 const TAIL_BYTES = 512 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
@@ -24,7 +24,9 @@ function parsed(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function assistantUsage(line: string): { id: string; usage: Usage } | undefined {
+function assistantUsage(
+  line: string,
+): { id: string; usage: Usage; model?: string | undefined } | undefined {
   const record = parsed(line);
   if (record?.type !== 'assistant') return undefined;
   const message = record.message as Record<string, unknown> | undefined;
@@ -38,6 +40,7 @@ function assistantUsage(line: string): { id: string; usage: Usage } | undefined 
         : '';
   return {
     id,
+    model: typeof message?.model === 'string' ? message.model : undefined,
     usage: {
       input: count(usage.input_tokens),
       cacheRead: count(usage.cache_read_input_tokens),
@@ -108,33 +111,96 @@ export function claudeTranscriptUsage(path: string): TranscriptUsage | undefined
   return total.turns ? total : undefined;
 }
 
-// Only the tail is read: a main transcript can hold megabytes.
-export function claudeLastContext(path: string): number | undefined {
-  let descriptor: number;
-  try {
-    descriptor = openSync(path, 'r');
-  } catch {
-    return undefined;
-  }
+// Only the agent's own boundaries count: a transcript may carry copied ones.
+function compactionRow(line: string, agentId: string): CompactionRecord | undefined {
+  if (!line.includes('compact_boundary')) return undefined;
+  const record = parsed(line);
+  if (record?.type !== 'system' || record.subtype !== 'compact_boundary') return undefined;
+  if (record.agentId !== agentId || typeof record.uuid !== 'string') return undefined;
+  const metadata = (record.compactMetadata ?? {}) as Record<string, unknown>;
+  const { trigger, preTokens, postTokens } = metadata;
+  const at = Date.parse(String(record.timestamp));
+  return {
+    uuid: record.uuid,
+    ...(trigger === 'manual' || trigger === 'auto' ? { trigger } : {}),
+    ...(typeof preTokens === 'number' ? { preTokens } : {}),
+    ...(typeof postTokens === 'number' ? { postTokens } : {}),
+    ...(Number.isNaN(at) ? {} : { at: new Date(at).toISOString() }),
+  };
+}
+
+// Only the tail is read: a transcript can hold megabytes.
+function tailLines(path: string): string[] {
+  const descriptor = openSync(path, 'r');
   try {
     const size = fstatSync(descriptor).size;
     const length = Math.min(TAIL_BYTES, size);
     const buffer = Buffer.alloc(length);
     readSync(descriptor, buffer, 0, length, size - length);
-    const lines = buffer.toString('utf8').split('\n');
-    for (let index = lines.length - 1; index >= 0; index -= 1) {
-      const line = lines[index] ?? '';
-      const found = assistantUsage(line);
-      if (found) return contextOf(found.usage);
-      // What came before a compaction is no longer in the context.
-      const record = line.includes('compact_boundary') ? parsed(line) : undefined;
-      if (record?.type === 'system' && record.subtype === 'compact_boundary') {
-        const metadata = record.compactMetadata as { postTokens?: unknown } | undefined;
-        return typeof metadata?.postTokens === 'number' ? metadata.postTokens : undefined;
-      }
-    }
-    return undefined;
+    return buffer.toString('utf8').split('\n');
   } finally {
     closeSync(descriptor);
+  }
+}
+
+function compactionRows(lines: Iterable<string>, agentId: string): CompactionRecord[] {
+  const found: CompactionRecord[] = [];
+  for (const line of lines) {
+    const compaction = compactionRow(line, agentId);
+    if (compaction) found.push(compaction);
+  }
+  return found;
+}
+
+function contextIn(lines: string[]): number | undefined {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? '';
+    const found = assistantUsage(line);
+    if (found) return contextOf(found.usage);
+    // What came before a compaction is no longer in the context.
+    const record = line.includes('compact_boundary') ? parsed(line) : undefined;
+    if (record?.type === 'system' && record.subtype === 'compact_boundary') {
+      const metadata = record.compactMetadata as { postTokens?: unknown } | undefined;
+      return typeof metadata?.postTokens === 'number' ? metadata.postTokens : undefined;
+    }
+  }
+  return undefined;
+}
+
+export function claudeCompactions(path: string, agentId: string): CompactionRecord[] {
+  try {
+    return compactionRows(fileLines(path), agentId);
+  } catch {
+    return [];
+  }
+}
+
+// Error messages Claude Code writes itself are not under a real model's name.
+function modelIn(lines: string[]): string | undefined {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const model = assistantUsage(lines[index] ?? '')?.model;
+    if (model && model !== '<synthetic>') return model;
+  }
+  return undefined;
+}
+
+export function claudeSubagentTail(path: string, agentId: string): SubagentTail {
+  try {
+    const lines = tailLines(path);
+    return {
+      compactions: compactionRows(lines, agentId),
+      context: contextIn(lines),
+      model: modelIn(lines),
+    };
+  } catch {
+    return { compactions: [] };
+  }
+}
+
+export function claudeLastContext(path: string): number | undefined {
+  try {
+    return contextIn(tailLines(path));
+  } catch {
+    return undefined;
   }
 }

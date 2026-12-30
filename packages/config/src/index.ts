@@ -5,8 +5,8 @@ export {
   SERVER_RULES,
 } from './generated/core-rules.ts';
 export { BUILT_IN_KINDS } from './generated/kinds.ts';
+export { BUILT_IN_PRESETS } from './generated/presets.ts';
 export { NEXT_ACTIONS } from './generated/next-actions.ts';
-export { BUILT_IN_WORKFLOWS } from './generated/workflows.ts';
 export {
   HARNESSES,
   type Harness,
@@ -53,16 +53,24 @@ export {
   requireKind,
 } from './kind-registry.ts';
 export {
-  type BuiltInWorkflow,
-  findWorkflow,
-  loadWorkflows,
-  requireWorkflow,
-  type WorkflowRegistry,
-  WORKFLOWS_DIRECTORY,
-  workflowMerged,
-  workflowSnapshot,
-  workflowStepProblems,
-} from './workflow-registry.ts';
+  type BuiltInPreset,
+  loadPresets,
+  type PresetCommandNames,
+  PRESET_VALUES,
+  type PresetRegistry,
+  PRESETS_DIRECTORY,
+  mergeRun,
+  presetText,
+  type PresetValue,
+  presetValues,
+} from './preset-registry.ts';
+export {
+  type OldWorkflows,
+  oldWorkflows,
+  oldWorkflowsWarning,
+  removedWorkflowSentence,
+  WORKFLOWS_REMOVED,
+} from './removed-workflows.ts';
 export {
   type Definition,
   type DefinitionOwner,
@@ -76,6 +84,19 @@ export {
   loadLayered,
   type Resolved,
 } from './layers.ts';
+export { SPEC_SKILL } from './generated/spec-skill.ts';
+export * from './machine.ts';
+export {
+  loadSpecIndex,
+  type LooseSpecEntry,
+  type LooseSpecIndex,
+  parseSpecIndex,
+  readSpecIndexLoosely,
+  SPEC_INDEX_FILE,
+  specIndexComments,
+  specIndexLines,
+} from './spec-index.ts';
+export * from './spec-sections.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,
@@ -95,12 +116,17 @@ export {
   type ProfileLookup,
   type ResolvedConfig,
   type ResolvedDeliver,
-  type ResolvedRun,
   resolveConfig,
   resolveDeliver,
   type ResolveDeliverInput,
-  resolveRun,
-  type ResolveRunInput,
-  type RunContext,
   sourceLabel,
 } from './resolve.ts';
+export {
+  chooseRun,
+  type ChooseRunInput,
+  requireRun,
+  type RunChoice,
+  type RunContext,
+  type RunIssue,
+  type RunIssueType,
+} from './run-choice.ts';

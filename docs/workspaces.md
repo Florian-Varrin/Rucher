@@ -26,14 +26,14 @@ rucher ws merge store shop           # merge store into shop, then remove store
 rucher ws drop store                 # archive its sessions, remove the definition
 ```
 
-`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
+`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. `specs` lists its [spec folders](specs.md#spec-folders). It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
 
 ## Renaming a workspace
 
 `rucher ws rename <old> <new>` moves, in this order:
 
 1. the definition, with the `name` in `workspace.json`;
-2. the run directory, with the reports, sandboxes and git worktrees inside it; each worktree is repaired (`git worktree repair`) so its repo finds it at the new path;
+2. the run directory, with the reports, notes, sandboxes and git worktrees inside it; each worktree is repaired (`git worktree repair`) so its repo finds it at the new path;
 3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
 4. the Carnet rows: sessions, and every stored path under the run directory, agents' worktrees included.
 
@@ -57,7 +57,7 @@ The rename is refused while a session of the workspace runs, and when the new na
   - generated files are rendered again for `into`.
 - **Claude Code:** `from`'s conversations join `into`'s project folder. Its memory files join `into`'s, with a `<from>-` prefix on a taken name, and its `MEMORY.md` lines are appended under `## Ex-workspace <from>`. `from`'s trust entry is dropped.
 - **Definition:**
-  - the repos are united;
+  - the repos are united, and so are the `specs` folders;
   - every other setting of `workspace.json` is merged, `into`'s value winning;
   - `from`'s instructions are appended to `into`'s `AGENTS.md` under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that);
   - `from`'s `repos/<repo>.md` are appended the same way to `into`'s, under `into`'s name for a repo both hold.
@@ -82,12 +82,12 @@ A repo never picks the workspace, since one repo can belong to several. Without 
 
 At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Rucher renders the run directory:
 
-- creates it and its `reports/` folder;
+- creates it and its `reports/` and `notes/` folders;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
 - renames a `CLAUDE.md` left in the definition to `AGENTS.md`, and says so;
 - generates a `CLAUDE.md` importing `@AGENTS.md`, `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
-- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
-- touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
+- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, a `permissions.allow` `Edit(/notes/**)` rule (the guard narrows it to each agent's own notes), then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
+- touches nothing else: reports, notes, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 
 A definition with both `AGENTS.md` and `CLAUDE.md` fails to render with `WORKSPACE_INSTRUCTIONS_CONFLICT`, naming the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.
 

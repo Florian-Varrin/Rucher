@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   createWorkspace,
@@ -143,6 +143,52 @@ test('a rename rewrites a reference when the data directory is a symlink', () =>
     join(store.runDirectory, 'reports', 'spike.md'),
   ]);
   expect(existsSync(join(store.runDirectory, 'reports', 'spike.md'))).toBe(true);
+});
+
+test('a rename keeps what was read of a spec when the data directory is a symlink', () => {
+  const root = tempDirectory('ws-rename-spec-');
+  const realHome = join(root, 'real');
+  const linkHome = join(root, 'link');
+  mkdirSync(realHome);
+  symlinkSync(realHome, linkHome);
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: linkHome,
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    HOME: join(root, 'home'),
+  };
+  const workspace = createWorkspace('shop', { env });
+  const before = openWorkspaceCarnet(workspace, { env });
+  before.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  const folder = join(workspace.runDirectory, 'specs');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    "version: 1\nrevision: 1\nentries:\n  - { path: a.md, description: 'A', type: feature }\n",
+  );
+  writeFileSync(join(folder, 'a.md'), '# A\n');
+  before.specs.add(SESSION, { path: folder });
+  before.specs.piece(SESSION, 'a');
+
+  renameWorkspace(before.db, 'shop', 'store', { env, isAlive: notAlive });
+  const carnet = openWorkspaceCarnet(loadWorkspace('store', env), { env });
+
+  expect(carnet.specs.stale(SESSION)).toEqual([]);
+  expect(carnet.specs.changes(SESSION, { revision: '1' })[0]!.entries).toEqual([]);
+});
+
+test('a rename replaces the spec index a dropped workspace left in the way', () => {
+  const { env, workspace, carnet } = shop();
+  const target = join(dirname(workspace.runDirectory), 'store');
+  const insert = carnet.db.prepare("INSERT INTO spec_indexes VALUES (?, 'i.yaml', ?)");
+  insert.run(join(workspace.runDirectory, 'specs'), 'moved');
+  insert.run(join(target, 'specs'), 'left');
+
+  renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+
+  const rows = openWorkspaceCarnet(loadWorkspace('store', env), { env })
+    .db.prepare('SELECT folder, content FROM spec_indexes')
+    .all();
+  expect(rows).toEqual([{ folder: join(target, 'specs'), content: 'moved' }]);
 });
 
 test('a dry run writes nothing and still runs while a session runs', () => {

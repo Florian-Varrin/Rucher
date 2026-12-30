@@ -12,9 +12,13 @@ afterEach(async () => {
 });
 
 const IMPLEMENTED = '## Done\n\n- carts expire\n\n## Commit message\n\nExpire carts\n';
+// What the server does not apply: its Apply stays a turn of the session.
+const OWN_BRANCH = { deliver: { level: 'commit', target: 'own' } } as const;
+// The session leads its jobs: by default its hand-ins would not be the user's.
+const USERS_OWN = { autonomy: { gestures: { question: 'human', triage: 'human' } } };
 
 async function boot() {
-  const host = await bootHost();
+  const host = await bootHost(USERS_OWN);
   cleanups.push(() => host.stop());
   const client = await connectOrSpawn({
     socketPath: host.socketPath,
@@ -50,7 +54,11 @@ async function boot() {
   const turns = () =>
     host.harness.runners.filter((runner) => !runner.opts.agent).flatMap((runner) => runner.sent)
       .length;
-  const launch = async (name: string, kind: string, extra: { target?: string } = {}) => {
+  const launch = async (
+    name: string,
+    kind: string,
+    extra: { target?: string; deliver?: (typeof OWN_BRANCH)['deliver'] } = {},
+  ) => {
     await client.request('agent.create', {
       session: id,
       name,
@@ -142,8 +150,8 @@ test('four kinds of items are answered in a row by following next, with no turn 
   expect(denied.line).toMatchObject({ sent: 'use the lockfile', state: 'done' });
   expect(denied.next).toBe(first[1]!.id);
 
-  const answered = await reply(denied.next!, { text: 'node-redis' });
-  expect(answered.line!.text).toBe('node-redis → ttl · all answered');
+  const answered = await reply(denied.next!, { text: 'ioredis' });
+  expect(answered.line!.text).toBe('ioredis → ttl · all answered');
   expect(answered.next).toBe(first[2]!.id);
 
   const resumed = await reply(answered.next!, { text: 'redis is back' });
@@ -231,7 +239,7 @@ test('a finding is dismissed, discussed or put off, and an option not offered is
 test('Apply turns the session and leaves held messages held; a text asks for changes', async () => {
   const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf, lineState } =
     await boot();
-  await launch('cart', 'implement');
+  await launch('cart', 'implement', OWN_BRANCH);
   writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
   await handIn('cart', IMPLEMENTED);
 
@@ -258,6 +266,32 @@ test('Apply turns the session and leaves held messages held; a text asks for cha
   expect(turns()).toBe(before + 1);
   await handIn('cart', IMPLEMENTED);
   await expect.poll(() => lineState(changed.line)).toBe('done');
+});
+
+test('a turn the server starts leaves the queue held until a message releases it', async () => {
+  const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf } = await boot();
+  await launch('cart', 'implement', OWN_BRANCH);
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  const held = async () => {
+    const { runners } = await client.request('state.snapshot', {});
+    const runner = runners.find((each) => each.session === id && !each.agent)!;
+    return [runner.activity, runner.held ?? false];
+  };
+
+  await say('ask go');
+  main().holding = true;
+  await say('later on');
+  await client.request('chat.interrupt', { session: id, target: { to: 'main' } });
+
+  const item = await of('cart', 'apply');
+  const before = turns();
+  await reply(item.id, { option: byLabel(item, 'Apply') });
+  await expect.poll(turns).toBe(before + 1);
+  expect(await held()).toEqual(['working', true]);
+
+  await say('go on');
+  expect(await held()).toEqual(['working', false]);
 });
 
 test('a proposal is put off, talked about with the session, or dismissed', async () => {
@@ -470,7 +504,7 @@ test('Allow for the session is handed to the runner as such', async () => {
 test('an item the session is applying waits again once its turn or its text is gone', async () => {
   const booted = await boot();
   const { client, id, list, find, reply, say, main, turns } = booted;
-  await implemented(booted);
+  await implemented(booted, OWN_BRANCH);
   const item = await booted.of('cart', 'apply');
   const apply = { option: byLabel(item, 'Apply') };
   const listed = async () => (await list()).some((entry) => entry.id === item.id);
@@ -654,7 +688,7 @@ test('a denial with a reason is delivered, whatever its agent does next', async 
   });
 });
 
-test('a proposal keeps a job that closed since, and no new one may name it', async () => {
+test('a closed job is kept by its proposals, and may be named by a new one', async () => {
   const booted = await boot();
   const { client, id, launch, handIn, reply, find } = booted;
   await launch('first', 'research');
@@ -678,13 +712,55 @@ test('a proposal keeps a job that closed since, and no new one may name it', asy
   await handIn('first', '## For the main\n\nDone.\n');
   await client.request('agent.close', { session: id, agent: 'first' });
 
-  await expect(propose('late')).rejects.toThrow(/No open job/);
+  await propose('late');
   await expect(
-    client.request('agent.create', { session: id, proposal: second, job }),
+    client.request('agent.create', { session: id, proposal: second, job: job + 100 }),
   ).rejects.toMatchObject({ data: { code: 'JOB_NOT_FOUND' } });
   const item = await find((entry) => entry.id === `proposal:${second}`);
   await reply(item.id, { option: 'launch' });
   await client.request('agent.close', { session: id, agent: 'second' });
   const { agent } = await client.request('agent.create', { session: id, proposal: third });
   expect(agent.job).toBe(job);
+});
+
+test("an agent's findings are one entry and one call to the user, each answered by its id", async () => {
+  const { id, client, list, reply, launch, handIn, runnerOf } = await boot();
+  const called: string[] = [];
+  client.on('attention', (payload) => called.push(payload.agent ?? ''));
+  const told: number[] = [];
+  client.on('pending.changed', (payload) => told.push(payload.entries!.length));
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nTwo gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'key never removed' },
+    ],
+  });
+  await expect.poll(async () => (await list()).length).toBe(2);
+  const { items, entries } = await client.request('pending.list', { session: id });
+  expect(entries).toEqual([
+    expect.objectContaining({
+      items: items.map((item) => item.id),
+      count: 2,
+      what: '2 findings, 1 blocking',
+    }),
+  ]);
+  const view = (await client.request('state.snapshot', {})).workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((session) => session.id === id)!;
+  expect(view.entries).toEqual(entries);
+  expect(view.waitingCount).toBe(1);
+  const { sessions } = await client.request('session.list', {});
+  expect(sessions[0]!.waitingCount).toBe(1);
+  await expect.poll(() => told.at(-1)).toBe(1);
+  await expect.poll(() => called.filter((agent) => agent === 'cart-check')).toHaveLength(1);
+
+  await reply(items[0]!.id, { option: byLabel(items[0]!, 'Dismiss') });
+  const after = await client.request('pending.list', { session: id });
+  expect(after.entries).toEqual([
+    expect.objectContaining({ id: entries![0]!.id, items: [items[1]!.id], count: 1 }),
+  ]);
 });

@@ -5,6 +5,7 @@ import { isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import ThreadPane from '../chat/ThreadPane.vue';
+import { isMine, itemOf } from '../desk/jobs.ts';
 import type { Desk } from '../desk/store.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { createRead, onChanged } from './read.ts';
@@ -19,12 +20,25 @@ const props = defineProps<{
   session: TreeSession;
   name: string;
 }>();
-const emit = defineEmits<{ plan: []; report: []; close: [] }>();
+const emit = defineEmits<{ plan: []; report: []; item: [id: string]; close: [] }>();
 const state = props.desk.state;
 const target = { session: props.session.id, agent: props.name };
 
 const agent = computed(() => props.session.view?.agents.find((item) => item.name === props.name));
+// A finished agent is listed by name only; its report stays readable.
+const finished = computed(() =>
+  props.session.view?.jobs.some((job) => job.finished.some((done) => done.name === props.name)),
+);
 const served = computed(() => props.session.served === true);
+// The item the agent waits on, else what one that asks nothing still takes.
+const actions = computed(
+  () =>
+    itemOf(props.session.pending, props.name) ??
+    props.session.aside?.find((item) => item.agent === props.name),
+);
+const leftTo = computed(() =>
+  actions.value && !isMine(actions.value) ? (agent.value?.expected ?? 'job’s owner') : null,
+);
 const thread = computed(() => props.chat.threads[threadKey(target)]);
 const runner = computed(() => runnerOf(state, target.session, target.agent));
 const running = computed(() => targetRuns(state, target.session, target.agent));
@@ -45,6 +59,12 @@ const hasPlan = computed(() => plans.state.plan !== null);
 const confirmDrop = ref(false);
 const error = ref<string | null>(null);
 const root = ref<HTMLElement | null>(null);
+
+const doing = computed(() => {
+  const told = agent.value;
+  if (!told) return '';
+  return told.stopped ? `${told.state}: ${told.stopped.cause}` : (told.actionText ?? told.status);
+});
 
 function focus(): void {
   root.value?.querySelector<HTMLElement>('[data-testid="thread"]')?.focus();
@@ -162,10 +182,10 @@ defineExpose({
       <div class="tools">
         <span class="meta">
           <template v-if="agent">
-            {{ agent.kind }} · {{ agent.actionText ?? agent.status }}
+            {{ agent.kind }} · {{ doing }}
             <template v-if="agent.runTag"> · {{ agent.runLabel ?? agent.runTag }}</template>
           </template>
-          <template v-else>No longer listed</template>
+          <template v-else>{{ finished ? 'Finished' : 'No longer listed' }}</template>
         </span>
         <button
           type="button"
@@ -175,11 +195,19 @@ defineExpose({
         >
           Brief
         </button>
+        <button
+          v-if="actions"
+          type="button"
+          data-testid="agent-actions"
+          @click="emit('item', actions.id)"
+        >
+          Actions<template v-if="leftTo"> · left to the {{ leftTo }}</template>
+        </button>
         <button v-if="hasPlan" type="button" data-testid="agent-plan" @click="emit('plan')">
           Plan
         </button>
         <button
-          v-if="agent?.reportPath"
+          v-if="agent?.reportPath || finished"
           type="button"
           data-testid="agent-report"
           @click="emit('report')"
@@ -277,5 +305,9 @@ defineExpose({
   background: transparent;
   padding: 0;
   outline: none;
+}
+.view :deep(.thread:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 </style>

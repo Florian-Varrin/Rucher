@@ -23,6 +23,20 @@ test('prints the plan with each question beside its answer', () => {
   expect(text).toContain('1. Where?\n   Recommended: Redis\n   Answered: open\n');
 });
 
+test('a compacted agent says so on a first line, only when printing', () => {
+  const { carnet, path } = planAgent();
+  const printed = (options = {}) => {
+    const io = makeIo();
+    reportOnce(carnet, io, 'cache', options);
+    return io.output.join('');
+  };
+  expect(printed()).not.toContain('compacted');
+  carnet.events.compacted(carnet.agents.require(SESSION, 'cache'), [{ uuid: 'a' }]);
+  expect(printed().split('\n')[0]).toBe('compacted once');
+  expect(printed({ path: true })).toBe(`${path}\n`);
+  expect(printed({ prBody: true })).not.toContain('compacted');
+});
+
 test('--path prints the report path alone', () => {
   const { carnet, path } = planAgent();
   const io = makeIo();

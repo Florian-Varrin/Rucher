@@ -1,3 +1,4 @@
+import { removedWorkflowSentence } from '@rucher/config';
 import { type LaunchProposalFields, type LaunchRequest, RucherError } from '@rucher/protocol';
 import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
 import { launchRequestText } from '@rucher/render';
@@ -31,13 +32,14 @@ export function requestLaunchProposal(
 ): LaunchRequested {
   const row = requireLive(carnet, session);
   const problems: string[] = [];
-  let pick: { name: string; workflow: boolean } | undefined;
-  if (request.kind) {
+  const { kind } = request;
+  if (kind) {
     const kinds = carnet.kinds();
-    if (kinds.top.has(request.kind)) pick = { name: request.kind, workflow: false };
-    else if (carnet.workflows(kinds).resolved.has(request.kind)) {
-      pick = { name: request.kind, workflow: true };
-    } else problems.push(`No kind or workflow named ${request.kind}`);
+    if (!kinds.top.has(kind)) {
+      problems.push(
+        kinds.removed?.().has(kind) ? removedWorkflowSentence(kind) : `No kind named ${kind}`,
+      );
+    }
   }
   const attachments = missionAttachments(carnet, row, request.attachments ?? [], problems);
   if (problems.length > 0) throw problemsError(problems);
@@ -47,7 +49,7 @@ export function requestLaunchProposal(
     text: launchRequestText({
       proposal: proposal.id,
       instruction: request.instruction,
-      pick,
+      kind,
       attachments,
       attachmentInputs: request.attachments,
     }),
@@ -66,12 +68,13 @@ function checkProposal(
     session,
     {
       kind: fields.kind,
-      workflowRun: fields.workflowRun,
+      preset: fields.preset,
       then: fields.then,
       mode: fields.mode,
       harness: fields.harness,
       model: fields.model,
       effort: fields.effort,
+      level: fields.level,
       repo: fields.repo,
       target: fields.target,
       task: fields.task,
@@ -81,8 +84,8 @@ function checkProposal(
   );
   const found = [...problems, ...suggestion.problems];
   const number = jobNumber(fields.job);
-  if (number !== undefined && !carnet.jobs.list(session, 'open').some((job) => job.id === number)) {
-    found.push(`No open job ${number} in this session`);
+  if (number !== undefined && !carnet.jobs.list(session).some((job) => job.id === number)) {
+    found.push(`No job ${number} in this session`);
   }
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
     found.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);

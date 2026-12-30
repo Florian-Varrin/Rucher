@@ -1,5 +1,5 @@
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import { homedir } from '@rucher/system';
 
 // A reading of Bash just deep enough to find real git calls and where they run: quotes, comments
 // and heredoc bodies are text, not commands.

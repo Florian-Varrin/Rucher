@@ -46,6 +46,8 @@ export interface ScriptOptions {
   stepMs?: number;
   // The turn to play for a text, instead of the default ones.
   script?: (said: string, stage: Stage) => Step[] | undefined;
+  // The models it lists, the first the default.
+  models?: string[];
 }
 
 export type Step =
@@ -142,8 +144,9 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
 // first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
-// AskUserQuestion; an agent told "hand in", "hand in questions" or "hand in findings" calls
-// agent_done. The server's `<rucher-context>` lines are information: never echoed.
+// AskUserQuestion; a session told "suggest <text>" then proposes that next message; an agent told
+// "hand in", "hand in questions" or "hand in findings" calls agent_done. The server's
+// `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -212,7 +215,7 @@ class ScriptedRunner implements Runner {
     if (input.id) this.output.push({ type: 'delivered', id: input.id });
   }
 
-  private turnEnds(reason: 'done' | 'interrupted'): void {
+  private turnEnds(reason: 'done' | 'interrupted' | 'failed'): void {
     this.output.push({ type: 'turn-end', reason });
     this.busy = false;
     const next = this.waiting.shift();
@@ -228,6 +231,34 @@ class ScriptedRunner implements Runner {
     const scripted = this.script?.(said, this.stage());
     if (scripted) {
       this.play(scripted);
+      return Promise.resolve();
+    }
+    // `limit`, `limit 2h`, `limit 30h opus`: out of tokens.
+    const limit = /^limit(?: (\d+)h)?(?: (\w+))?$/.exec(said);
+    if (limit) {
+      const [, hours, model] = limit;
+      this.play([
+        {
+          wait: this.stepMs,
+          event: {
+            type: 'out-of-tokens',
+            ...(hours
+              ? { until: new Date(Date.now() + Number(hours) * 3_600_000).toISOString() }
+              : {}),
+            ...(model ? { models: [model] } : {}),
+          },
+        },
+        { wait: 0, event: { type: 'error', message: "You've hit your limit" } },
+        { wait: 0, event: { type: 'turn-end', reason: 'failed' } },
+      ]);
+      return Promise.resolve();
+    }
+    const proposed = /^suggest (.+)$/s.exec(said)?.[1];
+    if (proposed && this.opts.suggest) {
+      this.play([
+        ...this.reply(messageId, 'Noted.'),
+        { wait: this.stepMs, event: { type: 'suggestion', text: proposed } },
+      ]);
       return Promise.resolve();
     }
     const question = /^question (.+)$/s.exec(said)?.[1];
@@ -550,11 +581,16 @@ class ScriptedRunner implements Runner {
     ];
   }
 
+  private tell(event: RunnerEvent): void {
+    if (event.type === 'turn-end') this.turnEnds(event.reason);
+    else this.output.push(event);
+  }
+
   private play(steps: Step[]): void {
     const [step, ...rest] = steps;
     if (!step) return;
     const next = () => {
-      const running = 'event' in step ? this.output.push(step.event) : step.run();
+      const running = 'event' in step ? this.tell(step.event) : step.run();
       if (running instanceof Promise) void running.then(() => this.play(rest));
       else this.play(rest);
     };
@@ -640,6 +676,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       writeFence: true,
       subagents: false,
       images: true,
+      promptSuggestions: true,
       cost: false,
       compact: true,
       reasoning: true,
@@ -648,7 +685,10 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       effort: () => [],
     },
     clearCommands: ['clear'],
-    models: () => Promise.resolve([{ id: 'scripted', default: true }]),
+    models: () =>
+      Promise.resolve(
+        (options.models ?? ['scripted']).map((id, at) => ({ id, default: at === 0 })),
+      ),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
     ...(options.script ? { fork: (_parent: string, opts: StartOpts) => make(opts) } : {}),

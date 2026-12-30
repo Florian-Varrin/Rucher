@@ -14,7 +14,10 @@ import {
   PROTOCOL_VERSION,
   RucherError,
   success,
+  type SpecFolderView,
+  type SpecHolder,
   type Transport,
+  type SendTiming,
 } from '@rucher/protocol';
 import { numbersOf } from '../chat/marks.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
@@ -23,16 +26,17 @@ import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { typ
 import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
+import presetsList from '@rucher/protocol/fixtures/presets.list.json' with { type: 'json' };
 import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
 import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
 import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
-import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
-import { withPending } from './pending.ts';
-import { longConversation, pageHistory, mockCall } from './history.ts';
+import { mockLiveJob } from './live-job.ts';
+import { entriesOf, withPending } from './pending.ts';
+import { longConversation, pageHistory, withActions, mockCall } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
@@ -115,7 +119,16 @@ function withCan(session: Session): Session {
     resume: served && !held && live,
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
+    detach: held && live,
     archive: live && (session.activity === 'idle' || !held),
+    done: session.activity === 'idle' && session.age === 'recent',
+    ...(session.activity !== 'idle' &&
+      live && {
+        doneBlocked: `the session is ${session.activity === 'running' ? 'working' : 'waiting on you'}`,
+      }),
+    hide: session.activity === 'idle' && session.age === 'past',
+    pin: live && !session.pinned,
+    unpin: live && session.pinned === true,
     message: served && live,
     compact: false,
     rename: live && (served || !held),
@@ -169,40 +182,62 @@ const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, t
 
 // The served session's main reads a long conversation, paged as the server does, ending with the
 // fixture's entries; its agents a shorter one.
-const MAIN_HISTORY = longConversation(
-  120,
-  'h',
-  chatHistory.response.result.messages as MethodResult<'chat.history'>['messages'],
+const FIXTURE_HISTORY = chatHistory.response.result
+  .messages as MethodResult<'chat.history'>['messages'];
+const { entries: MAIN_HISTORY, actions: MAIN_ACTIONS } = withActions(
+  longConversation(120, 'h', FIXTURE_HISTORY),
+  FIXTURE_HISTORY.length,
 );
 const AGENT_HISTORY = longConversation(20, 'a');
 
 const CANNED: Partial<Record<MethodName, unknown>> = {
   'kinds.list': kindsList.response.result,
+  'presets.list': presetsList.response.result,
   'server.status': serverStatus.response.result,
-  'workflows.list': workflowsList.response.result,
   'workspace.list': {
     workspaces: [...workspaceList.response.result.workspaces, DOCS_WORKSPACE],
   },
 };
 
-// The fixture's proposal, resolved again for the kind or workflow and the mode asked.
+// A preset sets the kind and mode a launch leaves out, and says where each value came from.
+function presetLaunch(params: Record<string, unknown>): Record<string, unknown> {
+  if (typeof params.preset !== 'string') return params;
+  const name = params.preset;
+  const preset = presetsList.response.result.presets.find((row) => row.name === name);
+  if (!preset?.valid) throw new Error(`No preset named ${name}: see rucher presets list`);
+  const mission = typeof params.mission === 'string' ? params.mission.trim() : '';
+  if (!mission && !params.task) throw new Error(`Preset ${name} needs a mission`);
+  const slug = mission
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join('-');
+  return {
+    ...params,
+    name: params.name ?? (slug || name),
+    task: params.task ?? mission,
+    kind: params.kind ?? preset.kind,
+    mode: params.mode ?? preset.mode,
+  };
+}
+
+// The fixture's proposal, resolved again for the kind and the mode asked.
 function suggest(params: Record<string, unknown>): Suggestion {
   const base = structuredClone(launchSuggest.response.result) as Suggestion;
-  const pick = typeof params.kind === 'string' ? params.kind : 'implement';
-  const workflow = workflowsList.response.result.workflows.find((row) => row.name === pick);
-  const kind = workflow?.steps[0] ?? pick;
+  const kind = typeof params.kind === 'string' ? params.kind : 'implement';
   const row = kindsList.response.result.kinds.find((item) => item.name === kind);
   if (!row?.valid) throw new Error(`No kind ${kind}`);
   const mode: Suggestion['mode'] =
     (params.mode as Suggestion['mode'] | undefined) ?? (row.mode === 'cold' ? 'cold' : 'fork');
   const task = typeof params.task === 'string' ? params.task : undefined;
   const cold = mode === 'cold';
-  const repos = row.access?.[0] === 'worktree' ? base.repos : [];
+  const repos = row.access?.[0] === 'isolated' ? base.repos : [];
   return {
     ...base,
     kind,
-    workflow: workflow?.name ?? null,
-    stepIndex: workflow ? 0 : null,
+    chain: null,
+    stepIndex: null,
     mode,
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
@@ -238,32 +273,36 @@ type Played = [method: string, params: Record<string, unknown>];
 function turn(from: Record<string, string>, text: string, n: number): Played[] {
   const id = `mock-${n}`;
   const reply = `Mocked reply to: ${text}`;
-  const call = (
-    tool: string,
+  type Outcome = { status: 'done' } | { status: 'failed'; output: string };
+  const tool = (key: string, name: string, input: Record<string, string>) => ({
+    ...from,
+    id: `${id}-${key}`,
+    ...mockCall(name, input),
+  });
+  const started = (key: string, name: string, input: Record<string, string>): Played => [
+    'chat.tool',
+    { ...tool(key, name, input), raw: input, status: 'started' },
+  ];
+  const ended = (
+    key: string,
     name: string,
     input: Record<string, string>,
-    outcome: { status: 'done' } | { status: 'failed'; output: string } = { status: 'done' },
-  ): Played[] => [
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-${tool}`,
-        ...mockCall(name, input),
-        raw: input,
-        status: 'started',
-      },
-    ],
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-${tool}`,
-        ...mockCall(name, input),
-        raw: null,
-        ...outcome,
-      },
-    ],
+    outcome: Outcome = { status: 'done' },
+  ): Played => ['chat.tool', { ...tool(key, name, input), raw: null, ...outcome }];
+  const call = (
+    key: string,
+    name: string,
+    input: Record<string, string>,
+    outcome?: Outcome,
+  ): Played[] => [started(key, name, input), ended(key, name, input, outcome)];
+  const progress = (doing: string | null, category?: string): Played => [
+    'chat.progress',
+    { ...from, doing, ...(category ? { category } : {}) },
+  ];
+  const writing = (category: string, ...played: Played[]): Played[] => [
+    progress('call', category),
+    progress(null),
+    ...played,
   ];
   const thought = (messageId: string, thinking: string, durationMs: number): Played => [
     'chat.reasoning',
@@ -271,19 +310,39 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
   ];
   const note = 'Two tests fail, fixing them.';
   return [
+    progress('thinking'),
     thought(`${id}-a`, 'Read the cache first.', 2400),
-    ...call('t1', 'Read', { file_path: 'src/cache.ts' }),
-    ...call('t2', 'Grep', { pattern: 'createClient' }),
+    progress(null),
+    ...writing('read', started('t1', 'Read', { file_path: 'src/cache.ts' })),
+    ...writing('search', started('t2', 'Grep', { pattern: 'createClient' })),
+    ended('t1', 'Read', { file_path: 'src/cache.ts' }),
+    ended('t2', 'Grep', { pattern: 'createClient' }),
+    progress('thinking'),
     thought(`${id}-n`, 'The search found the client: run the tests.', 1800),
+    progress(null),
+    progress('writing'),
     ['chat.message', { ...from, messageId: `${id}-n`, role: 'assistant', text: note }],
-    ...call('t3', 'Bash', { command: 'pnpm test' }, { status: 'failed', output: '2 tests failed' }),
+    progress(null),
+    ...writing(
+      'run',
+      ...call(
+        't3',
+        'Bash',
+        { command: 'pnpm test' },
+        { status: 'failed', output: '2 tests failed' },
+      ),
+    ),
+    progress('thinking'),
     thought(`${id}-b`, 'Fix the client, then run the tests again.', 3100),
-    ...call('t4', 'Edit', { file_path: 'src/cache.ts' }),
-    ...call('t5', 'Bash', { command: 'pnpm test' }),
+    progress(null),
+    ...writing('edit', ...call('t4', 'Edit', { file_path: 'src/cache.ts' })),
+    ...writing('run', ...call('t5', 'Bash', { command: 'pnpm test' })),
+    progress('writing'),
     ...reply
       .split(/(?<= )/)
       .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
     ['chat.message', { ...from, messageId: `${id}-r`, role: 'assistant', text: reply }],
+    progress(null),
     [
       'context',
       {
@@ -298,10 +357,50 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
   ];
 }
 
+const SPEC_FOLDERS: SpecFolderView[] = [
+  {
+    level: 'workspace',
+    holders: [{ level: 'workspace' }],
+    path: '/home/dev/src/shop-api/specs',
+    indexFile: 'rucher-index.yaml',
+    revision: '45',
+    entries: [
+      { id: 'overview', path: 'overview.md', description: 'Framing of the shop' },
+      { id: 'checkout', path: 'checkout.md', description: 'Checkout in the web shop' },
+    ],
+    changed: [
+      {
+        ref: 'checkout#9.2',
+        entry: 'checkout',
+        change: 'modified',
+        readers: [
+          {
+            session: 'shop-cache',
+            agent: 'cache',
+            job: 'cache layer',
+            revision: '44',
+            readAt: '2026-12-20T09:00:00.000Z',
+          },
+        ],
+      },
+    ],
+    outdated: ['checkout'],
+    unlisted: ['draft.md'],
+    problems: [],
+    regen: { folder: '/home/dev/src/shop-api/specs', entries: ['checkout'] },
+  },
+];
+
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
-export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150): void {
+export function serveMock(
+  transport: Transport,
+  given?: Snapshot,
+  stepMs = 150,
+  // Plays a job whose steps go through their states.
+  { liveJob = false } = {},
+): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
     transport.send(encodeLine(notification(method, params)));
@@ -319,8 +418,34 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     (reference) => reference.scope === 'session',
   );
 
+  const specFolders = structuredClone(SPEC_FOLDERS);
+
+  function moveSpec(path: string, from?: SpecHolder, to?: SpecHolder): void {
+    let folder = specFolders.find((item) => item.path === path);
+    const same = (one: SpecHolder) => (other: SpecHolder) =>
+      one.level === other.level && one.session === other.session && one.agent === other.agent;
+    if (to) {
+      if (!folder) {
+        folder = { ...structuredClone(SPEC_FOLDERS[0]!), path, level: to.level, holders: [] };
+        specFolders.push(folder);
+      }
+      if (!folder.holders.some(same(to))) folder.holders.push(to);
+    }
+    if (folder && from && !(to && same(from)(to))) {
+      folder.holders = folder.holders.filter((holder) => !same(from)(holder));
+    }
+    if (folder?.holders.length === 0) specFolders.splice(specFolders.indexOf(folder), 1);
+    else if (folder) folder.level = folder.holders[0]!.level;
+    const sessions = new Set([from, to].flatMap((holder) => holder?.session ?? []));
+    for (const session of sessions) queueMicrotask(() => changed(session, 'spec_folder'));
+    // A workspace's folder is told of no session.
+    if ([from, to].some((holder) => holder?.level === 'workspace')) {
+      queueMicrotask(() => changed(null, 'spec_folder', 'shop'));
+    }
+  }
+
   // The desk follows Carnet through the feed: a session change makes it read the state again.
-  function changed(session: string, entity = 'session', id = session): void {
+  function changed(session: string | null, entity = 'session', id = session!): void {
     state.seq += 1;
     const change = {
       seq: state.seq,
@@ -336,6 +461,11 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   }
 
   const gestures = mockGestures(state, changed);
+  const job = liveJob
+    ? mockLiveJob(state.workspaces[0]!.sessions[0]!, changed, stepMs * 20, (line) =>
+        emit('job.changed', { session: sessions[0]!.id, line }),
+      )
+    : undefined;
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
 
@@ -370,6 +500,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     images?: number;
     firstImage?: number;
     forced?: boolean;
+    now?: boolean;
+    at?: string;
   };
   // By conversation: the last image number given.
   const lastImages = new Map<string, number>();
@@ -394,11 +526,29 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     emit('chat.message', { ...from, messageId, role: 'user', text, ...pictures(sent) });
   }
 
+  // Images do not join a running turn here, so that one moment shows as unavailable.
+  function timing(sent: Sent): SendTiming {
+    const chosen = sent.now ? 'now' : sent.forced ? 'call' : 'turn';
+    const reason = sent.images ? 'This harness cannot add images to a running turn' : undefined;
+    const call = chosen === 'turn' ? reason : undefined;
+    const next = chosen === 'call' || call ? 'now' : 'call';
+    return {
+      chosen,
+      next,
+      options: [
+        { moment: 'turn', label: 'After turn' },
+        { moment: 'call', label: 'After this call', ...(call ? { unavailable: call } : {}) },
+        { moment: 'now', label: 'Now' },
+      ],
+    };
+  }
+
   function announce(from: Record<string, string>, sent: Sent): void {
     const state = sent.forced ? 'forced' : 'queued';
-    const at = new Date().toISOString();
+    const at = (sent.at ??= new Date().toISOString());
     const { id: messageId, shown: text } = sent;
-    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent) });
+    const choice = from.agent ? {} : { timing: timing(sent) };
+    emit('chat.queued', { ...from, messageId, text, at, state, ...pictures(sent), ...choice });
   }
 
   // During a turn, a message to the session waits for its end unless steered into it; one to an
@@ -472,19 +622,47 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     return 'forced';
   }
 
+  function moment(session: string, id: unknown, to: unknown): { refused?: string } {
+    const key = `${session}/`;
+    const waiting = unread.get(key) ?? [];
+    const sent = waiting.find((item) => item.id === id);
+    if (!sent) return { refused: 'That message no longer waits in the queue' };
+    const option = timing(sent).options.find((item) => item.moment === to)!;
+    if (option.unavailable) return { refused: option.unavailable };
+    if (to !== 'now') {
+      sent.forced = to === 'call';
+      announce({ session }, sent);
+      return {};
+    }
+    held.delete(key);
+    for (const other of waiting.filter((item) => item !== sent && item.forced)) {
+      other.forced = false;
+      announce({ session }, other);
+    }
+    sent.now = true;
+    announce({ session }, sent);
+    unread.set(key, [sent, ...waiting.filter((item) => item !== sent)]);
+    stopTurns();
+    dispatch(session, null);
+    return {};
+  }
+
   function play(session: string, agent: string | null, text: string): void {
     const key = `${session}/${agent ?? ''}`;
     playing.add(key);
     if (agent) setAgentActivity(session, agent, 'working');
     else setTurn(session, 'working');
     const steps = turn(agent ? { session, agent } : { session }, text, ++turns);
-    steps.forEach(([method, params], index) => {
+    // Late timers of different delays can fire out of order: each plays the next step.
+    let played = 0;
+    steps.forEach((_, index) => {
       const timer = setTimeout(
         () => {
           timers.delete(timer);
+          const [method, params] = steps[played++]!;
           emit(method, params);
           if (method === 'chat.tool' && params.status !== 'started') readWaiting(session, agent);
-          if (index < steps.length - 1) return;
+          if (played < steps.length) return;
           playing.delete(key);
           if (dispatch(session, agent)) return;
           if (agent) setAgentActivity(session, agent, 'idle');
@@ -537,6 +715,9 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   }
 
   const jobTitles = new Map<string, string>();
+  // By `session/job`: how many times its end was asked, and those ended.
+  const endAsks = new Map<string, number>();
+  const endedJobs = new Set<string>();
   const atWork = (session: string, agents: readonly string[]) =>
     state.runners.flatMap((runner) =>
       runner.session === session &&
@@ -548,6 +729,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
     );
 
   function handle(method: string, params: Record<string, unknown>): unknown {
+    const played = job ? job.handle(method, params) : NOT_HANDLED;
+    if (played !== NOT_HANDLED) return played;
     switch (method) {
       case 'initialize':
         return { protocolVersion: PROTOCOL_VERSION, server: { name: 'rucher', version: 'mock' } };
@@ -560,18 +743,26 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
               const shown = { ...view, attachable: attachableOf(view.agents) };
               // A state a caller gives is served as it is.
               if (given) return shown;
-              const listed = withPending(shown, state.runners);
+              const pended = withPending(shown, state.runners);
+              const listed = job ? job.listed(pended) : pended;
               const pending = listed.pending.filter((item) => !replied.has(item.id));
               return {
                 ...listed,
                 jobs: listed.jobs.map((job) => ({
                   ...job,
                   title: jobTitles.get(view.id) ?? job.title,
-                  can: { rename: true, stop: atWork(view.id, job.agents).length > 0 },
+                  can: {
+                    rename: true,
+                    stop: atWork(view.id, job.agents).length > 0,
+                    ...(job.progress && !endedJobs.has(`${view.id}/${job.id}`)
+                      ? { done: MOCK_DONE }
+                      : {}),
+                  },
                 })),
                 can: { ...listed.can, rename: listed.mode === 'server' },
                 pending,
-                waitingCount: pending.length,
+                entries: entriesOf(pending, view.agents),
+                waitingCount: entriesOf(pending, view.agents).length,
               };
             }),
           })),
@@ -583,7 +774,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         const listed = withPending(view, state.runners).pending.filter(
           (item) => !replied.has(item.id),
         );
-        return { items: listed };
+        return { items: listed, entries: entriesOf(listed, view.agents) };
       }
       case 'pending.reply': {
         const view = sessionView(params.session);
@@ -677,6 +868,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         announce({ session }, sent);
         return { edited: true };
       }
+      case 'chat.moment':
+        return moment(String(params.session), params.messageId, params.moment);
       case 'chat.force':
         return { state: force(String(params.session), params.messageId) };
       case 'chat.withdraw': {
@@ -698,12 +891,29 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         if (params.session !== sessions[0]!.id) {
           return { messages: [], start: 0, total: 0, nextImage: 1 };
         }
-        const page = pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
+        const played = params.agent === undefined ? job?.line() : undefined;
+        const main = played
+          ? [
+              ...MAIN_HISTORY,
+              {
+                id: played.id,
+                at: played.at,
+                text: played.text,
+                role: 'assistant' as const,
+                kind: 'job' as const,
+                context: [],
+              },
+            ]
+          : MAIN_HISTORY;
+        const page = pageHistory(params.agent === undefined ? main : AGENT_HISTORY, {
           ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
           ...(typeof params.before === 'string' ? { before: params.before } : {}),
           ...(typeof params.after === 'string' ? { after: params.after } : {}),
         });
-        if (params.before !== undefined || params.after !== undefined) return page;
+        const actions = params.agent === undefined ? { actions: MAIN_ACTIONS } : {};
+        if (params.before !== undefined || params.after !== undefined) {
+          return { ...page, ...actions };
+        }
         const agent = typeof params.agent === 'string' ? params.agent : '';
         const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
           messageId: sent.id,
@@ -711,9 +921,11 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
           ...pictures(sent),
           at: new Date().toISOString(),
           state: sent.forced ? ('forced' as const) : ('queued' as const),
+          ...(agent ? {} : { timing: timing(sent) }),
         }));
         const nextImage = (lastImages.get(`${String(params.session)}/${agent}`) ?? 0) + 1;
-        return { ...page, queued, nextImage };
+        const jobs = played ? { jobs: [played] } : {};
+        return { ...page, ...actions, ...jobs, queued, nextImage };
       }
       case 'session.list': {
         const views = new Map(
@@ -734,7 +946,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
               if (given) return { ...session, waitingCount: view.waitingCount, mode: view.mode };
               const listed = withPending(view, state.runners);
               const pending = listed.pending.filter((item) => !replied.has(item.id));
-              return { ...session, waitingCount: pending.length, mode: view.mode };
+              const waitingCount = entriesOf(pending, view.agents).length;
+              return { ...session, waitingCount, mode: view.mode };
             }),
         };
       }
@@ -770,7 +983,32 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         if (session.activity !== 'idle') throw new Error(`Session ${session.name} is not idle`);
         session.age = 'archived';
         session.archivedAt = new Date().toISOString();
+        session.pinned = false;
         session.attachedTo = null;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.done':
+      case 'session.hide': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        const done = method === 'session.done';
+        if (withCan(session).can[done ? 'done' : 'hide'] !== true) {
+          throw new Error(`Session ${session.name} is not ${done ? 'recent' : 'past'} and idle`);
+        }
+        session.age = done ? 'past' : 'dormant';
+        session.pinned = false;
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.pin':
+      case 'session.unpin': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.pinned = method === 'session.pin';
+        session.age = 'recent';
         withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };
@@ -797,6 +1035,47 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };
+      }
+      case 'session.detach': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.activity !== 'idle' && params.confirmed !== true) {
+          return {
+            session,
+            confirm: `Detaching ${session.name} interrupts the running turn.`,
+          };
+        }
+        session.mode = 'interactive';
+        session.interface = 'claude-code';
+        session.attachedTo = null;
+        session.activity = 'idle';
+        withCan(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'agent.resume': {
+        const only = params.agents as string[] | undefined;
+        const down = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .filter((view) => params.session === undefined || view.id === params.session)
+          .flatMap((view) =>
+            view.agents
+              .filter((agent) => agent.state === 'down' && (!only || only.includes(agent.name)))
+              .map((agent) => ({ session: view.id, agent })),
+          );
+        const taken = down.map(({ session, agent }) => ({
+          session,
+          agent: agent.name,
+          started: !params.preview,
+        }));
+        if (!params.preview) {
+          for (const { session, agent } of down) {
+            agent.state = 'working';
+            delete agent.stopped;
+            queueMicrotask(() => changed(session));
+          }
+        }
+        return { agents: taken, leftOut: [] };
       }
       case 'chat.compact':
         compact(
@@ -833,6 +1112,35 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(session.id));
         return { session };
       }
+      // Refused with what is missing, then with the commit question, then done.
+      case 'job.done': {
+        const key = `${String(params.session)}/${Number(params.job)}`;
+        const times = (endAsks.get(key) ?? 0) + 1;
+        endAsks.set(key, times);
+        if (times === 1) {
+          const view = sessionView(params.session);
+          const shown = job ? job.listed(view) : view;
+          const agent = shown.jobs.find((one) => one.id === params.job)?.agents.at(-1);
+          throw new RucherError('INVALID_STATUS', 'The job is not done', undefined, {
+            stamp: MOCK_DONE.stamp,
+            missing: [
+              { text: 'Step docs has not started.' },
+              ...(agent ? [{ text: `${agent} is still at work.`, agent }] : []),
+            ],
+          });
+        }
+        if (params.commit === undefined) {
+          throw new RucherError('INVALID_STATUS', 'commit is not said', undefined, {
+            stamp: MOCK_DONE.stamp,
+            ask: MOCK_ASK,
+          });
+        }
+        endedJobs.add(key);
+        queueMicrotask(() => changed(String(params.session)));
+        return {
+          summary: typeof params.summary === 'string' ? params.summary : 'Closed by the user',
+        };
+      }
       case 'job.rename': {
         const session = String(params.session);
         const title = String(params.title);
@@ -868,8 +1176,13 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(session.id));
         return { session };
       }
-      case 'launch.suggest':
-        return suggest(params);
+      case 'launch.suggest': {
+        const suggestion = suggest(presetLaunch(params));
+        if (typeof params.preset !== 'string') return suggestion;
+        const source = `preset ${params.preset} (built-in)`;
+        const sources = { mode: source, harness: "the session's", model: null, effort: null };
+        return { ...suggestion, sources };
+      }
       case 'launch.request': {
         const view = sessionView(params.session);
         const id =
@@ -910,8 +1223,12 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
             mode: prepared.mode,
             ...(request.target ? { target: request.target } : {}),
             ...(prepared.mission ? { mission: prepared.mission } : {}),
+            why: 'The supervisor decides from the findings whether the change is worth making.',
+            done: 'A report names each place to change, with the file and the reason.',
+            budget: { tokens: 600_000, timeout: 7200 },
             ...(request.attachments ? { attachments: request.attachments } : {}),
           };
+          proposal.budgetText = '600k tokens · 2 h';
           view.activity = 'waiting';
           const listed = sessions.find((session) => session.id === view.id);
           if (listed) listed.activity = 'waiting';
@@ -954,22 +1271,18 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
           throw new Error(`Launch proposal ${Number(params.proposal)} is not ready`);
         }
         const fields = held?.fields;
-        const suggestion = suggest({
+        const launched = presetLaunch({
           ...params,
           name: params.name ?? fields?.name,
           task: params.task ?? fields?.task,
           kind: params.kind ?? fields?.kind,
           mode: params.mode ?? fields?.mode,
         });
+        const suggestion = suggest(launched);
         const agent: AgentView = {
           ...structuredClone(agentCreate.response.result.agent),
           id: 100 + view.agents.length,
-          name:
-            typeof params.name === 'string'
-              ? params.name
-              : typeof fields?.name === 'string'
-                ? fields.name
-                : '',
+          name: typeof launched.name === 'string' ? launched.name : '',
           kind: suggestion.kind,
         };
         view.agents.push(agent);
@@ -978,6 +1291,28 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
+      case 'spec.list':
+        return { folders: structuredClone(specFolders) };
+      case 'spec.attach':
+      case 'spec.detach':
+      case 'spec.move': {
+        const { folder, holder, from, to } = params as {
+          folder: string;
+          holder?: SpecHolder;
+          from?: SpecHolder;
+          to?: SpecHolder;
+        };
+        if (method === 'spec.attach') moveSpec(folder, undefined, holder);
+        else if (method === 'spec.detach') moveSpec(folder, holder);
+        else moveSpec(folder, from, to);
+        return { folder };
+      }
+      case 'spec.read':
+        return {
+          file: `${String(params.folder)}/${String(params.entry)}.md`,
+          text: `# ${String(params.entry)}\n\n## 9.2 Cart or order\n\nAn open cart is not an order.\n`,
+          revision: '45',
+        };
       case 'ref.list':
         return { references: references.filter((reference) => !reference.removedAt) };
       case 'ref.add': {
@@ -1059,6 +1394,20 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   });
 }
 
+const MOCK_DONE = {
+  hint: 'Left empty, the summary reads "Closed by the user".',
+  busy: 'Marking as done…',
+  stamp: 'mock',
+};
+
+const MOCK_ASK = {
+  text: 'Applied work of schema, api is not committed.',
+  choices: [
+    { commit: true, label: 'Commit it', busy: 'Committing…' },
+    { commit: false, label: 'Leave it applied', busy: 'Marking as done…' },
+  ],
+};
+
 function withAgent(state: Snapshot): Snapshot {
   const view = state.workspaces[0]!.sessions[0]!;
   view.agents.push(RUNNING_AGENT);
@@ -1076,7 +1425,7 @@ function withAgent(state: Snapshot): Snapshot {
   return state;
 }
 
-// A second workspace with an idle session and one agent waiting on the supervisor.
+// A second workspace with an idle session and one agent waiting on the user.
 function withDocs(state: Snapshot): Snapshot {
   const [template] = agentList.response.result.agents;
   const waiting = {

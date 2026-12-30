@@ -1,82 +1,203 @@
-import { type ChainStep, type DeliverInput, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import {
+  type AgentMode,
+  type ChainStep,
+  type LaunchBrief,
+  type LaunchBriefInput,
+  LaunchBriefSchema,
+  type DeliverInput,
+  type Effort,
+  type LaunchSources,
+  type Level,
+  type ModelInfo,
+  type PresetSnapshot,
+  type RunSources,
+  RucherError,
+  type SpecLaunch,
+  type MethodParams,
+} from '@rucher/protocol';
 import type { KindDefinition } from '@rucher/protocol';
-import type { Attachment, AttachmentInput } from '@rucher/carnet';
+import { type Attachment, type AttachmentInput, type ProviderData, kindWord } from '@rucher/carnet';
 import {
   type Agent,
   type AgentOrigin,
   agentAccess,
   agentMode,
+  agentTarget,
+  deliverablesOf,
+  keptLevel,
   KIND_REQUIRED,
   mayProduce,
   type PromoteAgentInput,
+  type StartAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { reviewTargetRepos, reviewTargetText } from '../review-target.ts';
+import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
 import { approvePlan } from '../plans.ts';
+import type { StepRunHost } from '../step-run.ts';
+import {
+  type LaunchPreset,
+  launchPreset,
+  presetMode,
+  presetSnapshot,
+  runPreset,
+} from '../launch-preset.ts';
+import { launchDocument, suggestAgentName } from '../launch-suggest.ts';
 import { configLevels } from '../config.ts';
-import { type ResolvedRun, resolveRun } from '@rucher/config';
+import { chooseRun, requireRun, type RunChoice } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
-import { reportPath, reportsDirectory } from '@rucher/system';
+import {
+  copyFile,
+  exists,
+  mkdir,
+  notesDirectory,
+  reportPath,
+  reportsDirectory,
+} from '@rucher/system';
+import { withMission } from '../brief.ts';
+import { proposalVersion } from '../proposal-version.ts';
 import { keptReportPath } from '../report.ts';
-import { type WorkflowRun } from '@rucher/carnet';
+import { freeSandbox } from '../sandbox.ts';
+import { type StepChain } from '@rucher/carnet';
 import {
   handedOn,
   loopSpent,
-  planRunStart,
+  planChainStart,
   requireNotHeld,
   type RunStep,
   runStepOf,
-} from '../workflow-steps.ts';
+} from '../chain-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
-import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { providerData } from '../code/provider-data.ts';
+import { type AgentEffect, promotionMessage, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { promotedMessage, taskLabel } from '@rucher/render';
+import { baseCommitOf, type EffortReport, planWorkMission, taskLabel } from '@rucher/render';
+import { refuseWithoutRepo } from '../no-repo.ts';
+import {
+  keepSpecJob,
+  SPEC_KIND,
+  specJob,
+  type SpecJob,
+  specMission,
+  specName,
+  refuseSecondSpecAgent,
+} from '../spec-job.ts';
 
 export interface CreateAgentInput {
   name?: string | undefined;
   task?: string | undefined;
-  // A kind or a workflow.
   kind?: string | undefined;
-  from?: string | undefined;
-  workflowRun?: number | undefined;
-  // The steps after `kind`, an inline workflow.
+  // Sets the kind, run, mode and way of working that the launch leaves out.
+  preset?: string | undefined;
+  // Set when the launch is cold because the session cannot fork: why, and the mode asked for.
+  noFork?: { reason: string; asked?: AgentMode | undefined } | undefined;
+  // The models the harness offers, to tell an alias from another model.
+  models?: readonly ModelInfo[] | undefined;
+  // Why the session cannot fork, whatever the mode asked here: a plan approved by this launch.
+  forkUnavailable?: string | null | undefined;
+  // The steps after `kind`.
   then?: readonly ChainStep[] | undefined;
-  // An open job's number or name, or the name of a new one.
+  // A job's number, an open one's name, or the name of a new one.
   job?: number | string | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
-  // False: a worktree kind the human allows to run without one.
-  worktree?: string | false | undefined;
-  sandbox?: string | undefined;
+  // The path of the isolated space, or false: an isolated kind the human allows to run without one.
+  isolated?: string | false | undefined;
+  // True: a folder made for this agent.
+  sandbox?: string | true | undefined;
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   model?: string | undefined;
   harness?: Harness | undefined;
   effort?: string | undefined;
+  level?: Level | undefined;
+  // The efforts a model takes, when the harness lists them.
+  efforts?: ((model: string) => readonly string[]) | undefined;
   mission?: string | undefined;
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
-  // The workspace repo a worktree the server makes branches from, when there are several.
+  // The workspace repo the server makes the isolated space from, when there are several.
   repo?: string | undefined;
-  // The agent a cold promotion replaces.
+  // The agent this new one takes over from.
   origin?: AgentOrigin | undefined;
   // The ready launch proposal this launch carries out.
   proposal?: number | undefined;
+  proposalVersion?: string | undefined;
+  // Not taken from the proposal.
+  cleared?: MethodParams<'agent.create'>['cleared'];
+  // The spec folder a spec-index agent writes the index of.
+  spec?: SpecLaunch | undefined;
 }
 
 export interface CreateResult {
   agent: Agent;
   cold: boolean;
-  run: ResolvedRun;
+  run: RunChoice;
+  // An effort set aside because the model does not take it.
+  ignoredEffort?: Effort | undefined;
+  // An effort asked for a fork the interface cannot set it on.
+  unappliedEffort?: { effort: Effort; source: string } | undefined;
+  // Why the agent runs on what it does.
+  sources: RunSources;
   step?: RunStep | undefined;
+  // Set for a preset launch.
+  preset?: { name: string; sources: LaunchSources } | undefined;
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
   effects: AgentEffect[];
+}
+
+// The budget's words are read here, for every way in.
+function givenBrief(input: {
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
+}): LaunchBrief | undefined {
+  const parsed = LaunchBriefSchema.safeParse({
+    why: input.why?.trim() || undefined,
+    done: input.done?.trim() || undefined,
+    budget: input.budget,
+  });
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((issue) => `budget: ${issue.message}`);
+    throw new RucherError('INVALID_INPUT', problems.join('; '));
+  }
+  const { why, done, budget } = parsed.data;
+  const limits = budget?.tokens !== undefined || budget?.timeout !== undefined;
+  if (!why && !done && !limits) return undefined;
+  return { why, done, ...(limits ? { budget } : {}) };
+}
+
+// A document that names a piece of a spec is one of the brief's refs.
+function splitSpecRefs(
+  carnet: Carnet,
+  session: string,
+  inputs: CreateAgentInput['attachments'],
+): { attachments: CreateAgentInput['attachments']; specRefs: string[] } {
+  const specRefs: string[] = [];
+  const problems: string[] = [];
+  const specs = carnet.specs.open(session);
+  const attachments = inputs?.flatMap((input): NonNullable<typeof inputs> => {
+    if (input.type !== 'doc') return [input];
+    const { ref, file } = launchDocument(specs, input.path);
+    if (ref === undefined) return [{ ...input, path: file }];
+    const problem = input.lines
+      ? `${ref} is a piece of a spec, which takes no lines`
+      : specs.problem(ref);
+    if (problem) problems.push(problem);
+    else specRefs.push(ref);
+    return [];
+  });
+  if (problems.length > 0) throw new RucherError('SPEC_NOT_FOUND', problems.join('\n'));
+  return { attachments, specRefs };
 }
 
 // A workspace the server made for a launch that then failed goes with it.
@@ -91,8 +212,19 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
 
 function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
   if (input.proposal === undefined) return input;
-  const stored = carnet.launchProposals.requireReady(session, input.proposal).fields;
-  if (!stored) return input;
+  const { fields: kept, problem } = carnet.launchProposals.requireReady(session, input.proposal);
+  if (!kept) return input;
+  if (!(input.kind ?? input.preset ?? kept.kind ?? kept.preset) && problem) {
+    throw new RucherError('INVALID_INPUT', problem);
+  }
+  if (input.proposalVersion !== undefined && input.proposalVersion !== proposalVersion(kept)) {
+    throw new RucherError(
+      'LAUNCH_PROPOSAL_CHANGED',
+      `The session changed launch proposal ${input.proposal} since it was read: check it, then launch again`,
+    );
+  }
+  const stored = { ...kept };
+  for (const field of input.cleared ?? []) delete stored[field];
   requireUntakenFindings(carnet, session, input.proposal, stored);
   const mode = input.cold || input.fork ? undefined : stored.mode;
   return {
@@ -100,7 +232,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     name: input.name || stored.name,
     task: input.task || stored.task,
     kind: input.kind ?? stored.kind,
-    workflowRun: input.workflowRun ?? stored.workflowRun,
+    preset: input.preset ?? stored.preset,
     then: input.then ?? stored.then,
     job: input.job ?? stored.job,
     target: input.target ?? stored.target,
@@ -108,35 +240,87 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     model: input.model ?? stored.model,
     effort: input.effort ?? stored.effort,
     mission: input.mission ?? stored.mission,
+    why: input.why ?? stored.why,
+    done: input.done ?? stored.done,
+    budget: input.budget ?? stored.budget,
     attachments: input.attachments ?? stored.attachments,
     deliver: input.deliver ?? stored.deliver,
+    level: input.level ?? stored.level,
     repo: input.repo ?? stored.repo,
     cold: input.cold ?? (mode === 'cold' ? true : undefined),
     fork: input.fork ?? (mode === 'fork' ? true : undefined),
   };
 }
 
+// What a preset launch leaves to the server: the kind, and a name and label from the mission.
+function withPreset(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  preset: LaunchPreset,
+): CreateAgentInput {
+  if (!runsAgents(carnet, session)) {
+    throw new RucherError('INVALID_INPUT', 'A preset launches in a server session only');
+  }
+  const mission = input.mission?.trim();
+  if (!mission && !input.task) {
+    throw new RucherError('MISSION_REQUIRED', `Preset ${preset.name} needs a mission`);
+  }
+  const taken = new Set([
+    ...carnet.agents.list(session).map((agent) => agent.name),
+    ...carnet.launchProposals.open(session).flatMap((proposal) => proposal.fields?.name ?? []),
+  ]);
+  const name =
+    input.name ||
+    suggestAgentName(mission ?? input.task!, carnet.kinds(), taken) ||
+    carnet.agents.successorName(session, preset.name);
+  return { ...input, name, kind: input.kind ?? preset.kind };
+}
+
+function refuseSpaceOutsideCopy(
+  carnet: Carnet,
+  name: string,
+  space: string | null | undefined,
+): void {
+  if (space) refuseOutsideCopy(outsideCopy(carnet, `the worktree of ${name}`, space));
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
-  const reopenJob = input.proposal !== undefined && input.job === undefined;
   input = fromProposal(carnet, session, input);
+  const preset = input.preset ? launchPreset(carnet, input.preset) : undefined;
+  if (preset) input = withPreset(carnet, session, input, preset);
+  if (input.spec) {
+    const { folder } = input.spec;
+    input = {
+      ...input,
+      name: input.name || specName(carnet, session, folder),
+      task: input.task || `Index ${folder}`,
+    };
+  }
   const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
   if (!input.name || !task) {
     throw new RucherError('INVALID_INPUT', 'name and a task or a mission are required');
   }
   input = { ...input, task };
   const named = input as CreateAgentInput & { name: string; task: string };
-  const runStart = planRunStart(carnet, session, named);
-  const step = runStart?.workflow.steps[runStart.index];
-  const kind = step?.kind ?? named.kind;
+  const chainStart = planChainStart(carnet, session, named);
+  const step = chainStart?.links[chainStart.index];
+  const kind = step?.kind ?? named.kind ?? (named.spec ? SPEC_KIND : undefined);
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
   let made: ProvidedWorkspace | undefined;
-  if (named.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
-    const place = { name: named.name, kind, base: named.baseCommit, repo: named.repo };
+  if (named.isolated === undefined && WORKSPACE_PROVIDER.needed(definition)) {
+    const place = {
+      name: named.name,
+      kind,
+      base: named.baseCommit,
+      repo: named.repo,
+      deliver: named.deliver,
+    };
     if (!server) {
       throw new RucherError(
-        'WORKTREE_REQUIRED',
+        'ISOLATION_REQUIRED',
         WORKSPACE_PROVIDER.required(carnet, session, place),
       );
     }
@@ -146,11 +330,11 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     const created = createAgent(carnet, session, named, {
       kind,
       definition,
-      runStart,
-      worktree: made?.path ?? (named.worktree || undefined),
-      baseCommit: named.baseCommit ?? made?.base,
+      chainStart,
+      preset,
+      isolatedSpace: made?.path ?? (named.isolated || undefined),
+      providerData: providerData(made?.data, named.baseCommit),
       server,
-      reopenJob,
     });
     // Its own findings attachment may have marked it already.
     if (
@@ -162,6 +346,31 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   });
 }
 
+// The server writes the brief from the folder as it is, ahead of anything the launch adds.
+function specLaunch(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  definition: KindDefinition,
+): { job: SpecJob; mission: string } | undefined {
+  if (definition.root !== SPEC_KIND) {
+    if (input.spec) {
+      throw new RucherError('INVALID_INPUT', `spec only goes with the kind ${SPEC_KIND}`);
+    }
+    return undefined;
+  }
+  if (!input.spec) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      `${SPEC_KIND} needs spec: { folder }, the folder to index`,
+    );
+  }
+  if (input.fork) throw new RucherError('INVALID_INPUT', `${SPEC_KIND} runs cold`);
+  const job = specJob(carnet, input.spec);
+  refuseSecondSpecAgent(carnet, job);
+  return { job, mission: [specMission(job), input.mission?.trim()].filter(Boolean).join('\n\n') };
+}
+
 function createAgent(
   carnet: Carnet,
   session: string,
@@ -169,54 +378,98 @@ function createAgent(
   resolved: {
     kind: string;
     definition: KindDefinition;
-    runStart: ReturnType<typeof planRunStart>;
-    worktree: string | undefined;
-    baseCommit: string | undefined;
+    chainStart: ReturnType<typeof planChainStart>;
+    isolatedSpace: string | undefined;
+    providerData: ProviderData | undefined;
     server: boolean;
-    reopenJob?: boolean;
+    preset?: LaunchPreset | undefined;
+    // The one a new agent takes over with its predecessor's work.
+    carried?: PresetSnapshot | undefined;
+    refs?: readonly string[] | undefined;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
-  const { kind, definition, runStart } = resolved;
-  const step = runStart?.workflow.steps[runStart.index];
-  const kindDef = withDeliver(carnet, input.name, definition, resolved.worktree, input.deliver);
-  const target =
-    input.target ??
-    (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+  const { kind, definition, chainStart, preset } = resolved;
+  const spec = specLaunch(carnet, session, input, definition);
+  if (spec) input = { ...input, mission: spec.mission };
+  const { attachments, specRefs } = splitSpecRefs(carnet, session, input.attachments);
+  const refs = [...(resolved.refs ?? []), ...specRefs];
+  refuseSpaceOutsideCopy(carnet, input.name, resolved.isolatedSpace);
+  const step = chainStart?.links[chainStart.index];
+  const kindDef = withDeliver(
+    carnet,
+    input.name,
+    definition,
+    resolved.isolatedSpace,
+    input.deliver,
+  );
+  // A step's loop sends back to its target, whatever the kind asks of one.
+  const targeted = kindDef.target === 'required' || (!!chainStart && !!step?.loop);
+  const target = input.target ?? (targeted ? chainStart?.previous?.name : undefined);
   if (target) requireNotHeld(carnet, session, target, `a new agent targeting it`);
   const launched = input.cold || input.fork;
+  const written = step?.mode ?? preset?.mode;
   const cold =
     agentMode(kindDef, {
-      cold: launched ? input.cold : step?.mode === 'cold',
-      fork: launched ? input.fork : step?.mode === 'fork',
+      cold: launched ? input.cold : written === 'cold',
+      fork: launched ? input.fork : written === 'fork',
     }) === 'cold';
-  const given = input.harness !== undefined || input.model !== undefined;
-  const bases = kindBases(carnet.kinds(), kind);
   const main = carnet.sessions.require(session);
   const parent = {
     harness: (main.harness ?? undefined) as Harness | undefined,
     model: main.model ?? undefined,
+    effort: (main.effort ?? undefined) as Effort | undefined,
   };
-  // A step's fork is a fork of the main: its run may only name the main's own.
-  if (!cold && !given && step?.run) {
-    resolveRun({
+  const said = {
+    harness: input.harness,
+    model: input.model,
+    effort: input.effort as Effort | undefined,
+  };
+  // The claude-code interface starts a fork with the Agent call, which takes no effort.
+  const asked = said.effort ?? step?.run?.effort;
+  const noEffort = !cold && !resolved.server && !!asked && asked !== parent.effort;
+  const run = requireRun(
+    chooseRun({
       kind,
-      bases,
-      context: 'fork',
-      override: step.run,
-      parent,
+      bases: kindBases(carnet.kinds(), kind),
+      context: cold ? 'cold' : 'fork',
+      said,
+      step: step?.run,
+      preset: preset && runPreset(preset),
+      parent: cold ? undefined : parent,
       interface: 'claude-code',
-    });
-  }
-  const run = resolveRun({
-    kind,
-    bases,
-    context: cold ? 'cold' : 'fork',
-    override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
-    parent: cold ? undefined : parent,
-    interface: 'claude-code',
-    config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
-  });
+      config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
+      catalogue: { models: input.models, efforts: noEffort ? undefined : input.efforts },
+    }),
+  );
+  const unapplied = noEffort ? { effort: asked, source: run.sources.effort! } : undefined;
+  const untaken = run.issues.find((issue) => issue.type === 'untaken-effort');
+  // Only what was said at this launch is refused: the rest is set aside.
+  if (untaken && said.effort) throw new RucherError(untaken.code, untaken.message);
+  const effort = unapplied ? parent.effort : untaken ? undefined : run.effort;
+  // An effort that was not passed leaves a fork the session's, and another agent none.
+  const sources: RunSources = {
+    ...run.sources,
+    effort: unapplied
+      ? parent.effort
+        ? "the session's"
+        : null
+      : untaken
+        ? null
+        : run.sources.effort,
+  };
+  const askedMode = input.cold ? 'cold' : input.fork ? 'fork' : undefined;
+  const presetSources = preset && {
+    mode: presetMode({
+      preset,
+      kind,
+      kindMode: kindDef.mode,
+      asked: input.noFork ? input.noFork.asked : askedMode,
+      step: step?.mode,
+      noFork: input.noFork?.reason,
+    }),
+    ...sources,
+  };
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
       'MISSION_REQUIRED',
@@ -226,13 +479,13 @@ function createAgent(
   const job = jobOf(carnet, session, {
     job: input.job,
     name: input.name,
-    reopen: resolved.reopenJob,
     task: input.task,
-    run: runStart?.run,
-    previous: runStart?.previous,
+    previous: chainStart?.previous,
     origin: input.origin,
     target,
-    attachments: input.attachments,
+    // The step's job, whatever the launch says.
+    ...(chainStart && 'job' in chainStart.chain ? { job: chainStart.chain.job } : {}),
+    attachments,
   });
   const agent = carnet.agents.startWith(
     session,
@@ -243,79 +496,155 @@ function createAgent(
       kind,
       kindDef,
       target,
-      baseCommit: resolved.baseCommit,
-      worktree: resolved.worktree,
-      sandbox: input.sandbox,
+      isolatedSpace: resolved.isolatedSpace,
+      providerData: resolved.providerData,
+      sandbox: input.sandbox === true ? freeSandbox(workspace, input.name) : input.sandbox,
       harness: run.harness,
       model: run.model,
-      // A fork runs at its main's effort.
-      effort: input.effort ?? (cold ? undefined : (main.effort ?? undefined)),
+      effort,
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
+      brief: refs.length ? { ...givenBrief(input), refs } : givenBrief(input),
       origin: input.origin,
+      preset: presetSources ? presetSnapshot(preset, presetSources) : resolved.carried,
+      sources: presetSources || sources,
+      level: input.level ?? preset?.level,
     },
-    input.attachments,
-    runStart,
+    attachments,
+    chainStart,
   );
-  approveSources(carnet, session, agent);
-  if (workspace) mkdirSync(reportsDirectory(workspace), { recursive: true });
+  if (spec) keepSpecJob(carnet, agent, spec.job);
+  approveSources(carnet, session, agent, stepHost(input));
+  if (workspace) {
+    for (const folder of [reportsDirectory(workspace), notesDirectory(workspace)]) {
+      mkdir(folder, { recursive: true });
+    }
+  }
   return {
     agent,
     cold,
     run,
+    ...(untaken ? { ignoredEffort: run.effort } : {}),
+    sources,
+    ...(unapplied ? { unappliedEffort: unapplied } : {}),
     step: runStepOf(carnet, agent),
+    ...(presetSources ? { preset: { name: preset.name, sources: presetSources } } : {}),
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };
 }
 
+function stepHost({
+  models,
+  efforts,
+  forkUnavailable,
+}: Pick<CreateAgentInput, 'models' | 'efforts' | 'forkUnavailable'>): StepRunHost {
+  return { models, efforts: efforts as StepRunHost['efforts'], forkUnavailable };
+}
+
 // Work on a plan approves it; reading it does not.
-function approveSources(carnet: Carnet, session: string, agent: Agent): void {
-  if (agentAccess(agent) !== 'worktree') return;
-  const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
+function approveSources(carnet: Carnet, session: string, agent: Agent, host: StepRunHost): void {
+  if (agentAccess(agent) !== 'isolated') return;
+  const named = agentTarget(agent.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   const sources = (agent.attachments ?? []).flatMap((attachment) =>
     attachment.type === 'deliverable' && attachment.section === 'plan'
       ? (carnet.agents.byId(attachment.agent) ?? [])
       : [],
   );
-  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source);
+  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source, host);
 }
 
 export type PromoteInput = Omit<
   PromoteAgentInput,
-  'kindDef' | 'kinds' | 'stepIndex' | 'worktree'
+  'kindDef' | 'kinds' | 'isolatedSpace' | 'isolationRequired' | 'brief'
 > & {
-  // False: a worktree kind the human allows to run without one.
-  worktree?: string | false | undefined;
+  why?: string | undefined;
+  done?: string | undefined;
+  budget?: LaunchBriefInput['budget'];
+  // As at launch.
+  isolated?: string | false | undefined;
+  baseCommit?: string | undefined;
   deliver?: DeliverInput | undefined;
   repo?: string | undefined;
-  // The name of the new agent a cold promotion starts.
+  // The name of the new agent, when the promotion starts one.
   newName?: string | undefined;
+  // The efforts a model takes, when the harness lists them.
+  efforts?: CreateAgentInput['efforts'];
+  models?: CreateAgentInput['models'];
+  forkUnavailable?: CreateAgentInput['forkUnavailable'];
+  // The definition a plan's step froze, in place of today's.
+  frozen?: KindDefinition | undefined;
 };
 
+/**
+ * Starts an agent of a server session on a definition already chosen, in the space it asks for.
+ * `discard` takes that space back when what follows fails.
+ */
+export function startInSpace(
+  carnet: Carnet,
+  session: string,
+  input: {
+    name: string;
+    definition: KindDefinition;
+    deliver: DeliverInput | undefined;
+    // Asked only when a space is made.
+    repo: () => string | undefined;
+    agent: Omit<StartAgentInput, 'name' | 'kindDef' | 'isolatedSpace' | 'providerData'>;
+  },
+): { agent: Agent; discard: () => void } {
+  const { name, definition, deliver } = input;
+  const made = WORKSPACE_PROVIDER.needed(definition)
+    ? WORKSPACE_PROVIDER.provide(carnet, session, {
+        name,
+        kind: definition.name,
+        definition,
+        repo: input.repo(),
+        deliver,
+      })
+    : undefined;
+  const agent = withWorkspace(made, () =>
+    carnet.agents.start(session, {
+      ...input.agent,
+      name,
+      kindDef: withDeliver(carnet, name, definition, made?.path, deliver),
+      isolatedSpace: made?.path,
+      providerData: providerData(made?.data, undefined),
+    }),
+  );
+  return { agent, discard: () => made?.discard() };
+}
+
 export interface PromoteResult {
-  // The agent that continues: the same one, or the new one a cold promotion starts.
+  // The agent that continues: the same one, or a new one.
   agent: ClosedAgent;
-  // Cold: the agent it replaced, closed.
+  // The agent a new one replaced, closed.
   replaced?: string | undefined;
   from: string;
+  // Whether the agent that continues runs cold.
   cold: boolean;
-  // The run the agent held a current step of: moved to the promoted step, or left.
-  run?: { run: WorkflowRun; left: boolean } | undefined;
+  // The chain the agent held a current step of: gone on to the promoted step, or left.
+  run?: { run: StepChain; left: boolean } | undefined;
   // The report of the former kind, copied aside.
   kept?: string | undefined;
-  // The reviewed agent dropped, its worktree taken over by the promoted reviewer.
+  // What became of the effort the promotion asked for.
+  effort?: EffortReport | undefined;
+  sources: RunSources;
+  // The reviewed agent dropped, its isolated space taken over by the promoted reviewer.
   handedOver?: string | undefined;
   effects: AgentEffect[];
 }
 
-// A cold agent has no conversation to resume as a fork.
-export function promotionIsCold(
+// Only a server resumes a cold agent's own conversation: elsewhere a new agent takes over.
+export function promotionStartsNew(
+  carnet: Carnet,
+  session: string,
   current: Agent,
   input: PromoteInput,
   kindDef: KindDefinition | undefined,
 ): boolean {
-  if (current.context === 'cold') {
+  const resumable = !!current.harnessRef && runsAgents(carnet, session);
+  if (current.context === 'cold' && !resumable) {
     if (input.fork) {
       throw new RucherError(
         'INVALID_KIND',
@@ -325,7 +654,9 @@ export function promotionIsCold(
     return true;
   }
   if (!kindDef) return false;
-  return agentMode(kindDef, { cold: input.cold, fork: input.fork }) === 'cold';
+  // A resumed cold agent continues unless cold is asked, whatever its new kind's default.
+  const fork = input.fork || (current.context === 'cold' && !input.cold);
+  return agentMode(kindDef, { cold: input.cold, fork }) === 'cold';
 }
 
 export function promote(
@@ -336,46 +667,68 @@ export function promote(
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
   requireNotHeld(carnet, session, name, 'its promotion');
-  const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
+  const definition = given.frozen ?? (given.kind ? carnet.kindDefinition(given.kind) : undefined);
+  if (definition?.root === SPEC_KIND) {
+    throw new RucherError(
+      'INVALID_KIND',
+      `${SPEC_KIND} is launched with its folder, not promoted to`,
+    );
+  }
   const server = runsAgents(carnet, session);
+  if (server && definition && !given.isolated && !current.isolatedSpace) {
+    refuseWithoutRepo(carnet, definition);
+  }
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${given.kind}`;
-  const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
-  const cold = promotionIsCold(
+  const nextStep = onPath ? step.run.steps[step.index + 1] : undefined;
+  const startsNew = promotionStartsNew(
+    carnet,
+    session,
     current,
     given.cold || given.fork ? given : { ...given, cold: nextStep?.mode === 'cold' },
     definition,
   );
-  if (given.newName && !cold) {
+  if (given.newName && !startsNew) {
     throw new RucherError(
       'INVALID_NAME',
-      `${name} continues as itself: new_name only names the new agent of a cold promotion`,
+      `${name} continues as itself: new_name only names a new agent`,
     );
   }
-  if (cold)
+  if (startsNew)
     carnet.agents.checkPromotion(session, name, {
       kind: given.kind,
-      worktree: given.worktree || undefined,
+      isolatedSpace: given.isolated || undefined,
       target: given.target,
     });
-  const newName = cold ? given.newName?.trim() || carnet.agents.successorName(session, name) : name;
-  if (cold && !given.mission?.trim() && !current.mission) {
+  const newName = startsNew
+    ? given.newName?.trim() || carnet.agents.successorName(session, name)
+    : name;
+  const givesPlan = givesPlanAway(current, definition);
+  const asked = carnet.agents.taskBrief(current);
+  if (
+    startsNew &&
+    !given.mission?.trim() &&
+    !current.mission &&
+    !(asked.goal ?? asked.formerGoal)
+  ) {
     throw new RucherError(
       'MISSION_REQUIRED',
       `${newName} starts cold and will not see the conversation: pass a mission`,
     );
   }
-  const reviewed = reviewedWorktree(carnet, session, current, definition, given);
+  const reviewed = reviewedSpace(carnet, session, current, definition, given);
+  const space = reviewed?.isolatedSpace ?? (given.isolated || current.isolatedSpace);
+  refuseSpaceOutsideCopy(carnet, name, space);
   const input = reviewed
-    ? { ...given, worktree: reviewed.worktree, baseCommit: reviewed.baseCommit }
+    ? { ...given, isolated: reviewed.isolatedSpace, providerData: reviewed.providerData }
     : given;
-  const needsWorktree =
-    definition && input.worktree === undefined && !current.worktree
+  const needsSpace =
+    definition && input.isolated === undefined && !current.isolatedSpace
       ? WORKSPACE_PROVIDER.needed(definition)
       : false;
-  if (cold && needsWorktree && !server) {
+  if (startsNew && needsSpace && !server) {
     throw new RucherError(
-      'WORKTREE_REQUIRED',
+      'ISOLATION_REQUIRED',
       WORKSPACE_PROVIDER.required(carnet, session, {
         name: newName,
         kind: definition!.name,
@@ -384,32 +737,25 @@ export function promote(
     );
   }
   const made =
-    server && needsWorktree
+    server && needsSpace
       ? WORKSPACE_PROVIDER.provide(carnet, session, {
           name: newName,
           kind: definition!.name,
+          definition,
           base: input.baseCommit,
-          repo: input.repo,
+          deliver: input.deliver,
+          ...fromReviewed(carnet, current, input.repo),
         })
       : undefined;
   return withWorkspace(made, () => {
-    const placed = made
-      ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base }
-      : input;
-    const result = cold
-      ? promoteCold(
-          carnet,
-          session,
-          current,
-          newName,
-          placed,
-          definition!,
-          { step, onPath },
-          server,
-        )
+    if (givesPlan) carnet.steps.dropPlan(current.id);
+    const placed = made ? { ...input, isolated: made.path, providerData: made.data } : input;
+    const result = startsNew
+      ? promoteAsNew(carnet, session, current, newName, placed, definition!, step, server)
       : promoteAgent(carnet, session, current, placed, definition, server);
     if (!reviewed) return result;
-    // One agent carries a worktree to its apply: the reviewed one hands it over.
+    carnet.steps.hand(reviewed.reviewed.id, result.agent.id);
+    // One agent carries an isolated space to its apply: the reviewed one hands it over.
     const dropped = carnet.agents.drop(
       session,
       reviewed.reviewed.name,
@@ -420,31 +766,51 @@ export function promote(
   });
 }
 
-// A reviewer promoted to a worktree kind fixes its findings where the reviewed agent's work is.
-export function reviewedWorktree(
+// An agent that reviewed the job or a range goes on from what the checkout holds, in the repo it
+// read when there is only one.
+function fromReviewed(carnet: Carnet, current: Agent, repo: string | undefined) {
+  const workspace = carnet.workspace;
+  if (!workspace || reviewTargetText(workspace, current.id) === undefined) return { repo };
+  const read = reviewTargetRepos(workspace, current.id);
+  return { repo: repo ?? (read.length === 1 ? read[0] : undefined), integrated: true };
+}
+
+/** Whether a promotion gives the agent's whole plan to one agent that writes code. */
+export function givesPlanAway(current: Agent, definition: KindDefinition | undefined): boolean {
+  return !!definition?.access.includes('isolated') && deliverablesOf(current).includes('plan');
+}
+
+// A reviewer promoted to an isolated kind fixes its findings where the reviewed agent's work is.
+export function reviewedSpace(
   carnet: Carnet,
   session: string,
   current: Agent,
   definition: KindDefinition | undefined,
   input: PromoteInput,
-): { worktree: string; baseCommit: string | undefined; reviewed: Agent } | undefined {
-  if (input.worktree !== undefined || current.worktree || !current.target) return undefined;
-  if (!definition?.access.includes('worktree') || !mayProduce(current, 'findings')) {
+): { isolatedSpace: string; providerData: ProviderData | undefined; reviewed: Agent } | undefined {
+  if (input.isolated !== undefined || current.isolatedSpace || !current.target) return undefined;
+  if (!definition?.access.includes('isolated') || !mayProduce(current, 'findings')) {
     return undefined;
   }
-  const reviewed = carnet.agents.get(session, current.target);
-  if (!reviewed?.worktree || reviewed.status === 'closed') return undefined;
+  const named = agentTarget(current.target);
+  const reviewed = named ? carnet.agents.get(session, named) : undefined;
+  if (!reviewed?.isolatedSpace || reviewed.status === 'closed') return undefined;
   if (reviewed.status === 'running') {
     throw new RucherError(
       'INVALID_KIND',
-      `${reviewed.name} still works in the worktree ${current.name} would take: wait for it to finish`,
+      `${reviewed.name} still works in the isolated space ${current.name} would take: wait for it to finish`,
     );
   }
   return {
-    worktree: reviewed.worktree,
-    baseCommit: input.baseCommit ?? reviewed.baseCommit ?? undefined,
+    isolatedSpace: reviewed.isolatedSpace,
+    providerData: reviewed.providerData ?? undefined,
     reviewed,
   };
+}
+
+// What was kept about the former space, its branch included, does not describe the new one.
+function movesSpace(current: Agent, input: PromoteInput): boolean {
+  return !!current.isolatedSpace && !!input.isolated && input.isolated !== current.isolatedSpace;
 }
 
 function promoteAgent(
@@ -456,40 +822,46 @@ function promoteAgent(
   server: boolean,
 ): PromoteResult {
   const { name } = current;
-  // A promotion keeps the worktree it had: false only spares asking for a new one.
-  const worktree = input.worktree || current.worktree || undefined;
+  // A promotion keeps the isolated space it had: false only spares asking for a new one.
+  const isolatedSpace = input.isolated || current.isolatedSpace || undefined;
   const kindDef =
     definition &&
     withDeliver(
       carnet,
       name,
       definition,
-      definition.access.includes('worktree') ? worktree : undefined,
+      definition.access.includes('isolated') ? isolatedSpace : undefined,
       input.deliver,
     );
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
-  const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
-  if (nextStep?.run && input.kind) {
-    resolveRun({
-      kind: input.kind,
-      bases: kindBases(carnet.kinds(), input.kind),
-      context: 'promote',
-      override: nextStep.run,
-      parent: {
-        harness: (current.harness ?? undefined) as Harness | undefined,
-        model: current.model ?? undefined,
-      },
-      interface: carnet.sessions.require(session).interface,
-    });
-  }
-  const stepIndex = onPath ? step.index + 1 : undefined;
+  const nextStep = onPath ? step.run.steps[step.index + 1] : undefined;
+  const asked = nextStep?.run;
+  const choice = chooseRun({
+    kind: input.kind ?? kindWord(current),
+    context: 'promote',
+    // A cold agent's pair was its own choice at launch: nothing to hold against the step's.
+    step: current.context === 'cold' ? { effort: asked?.effort } : asked,
+    parent: {
+      harness: (current.harness ?? undefined) as Harness | undefined,
+      model: current.model ?? undefined,
+      effort: (current.effort ?? undefined) as Effort | undefined,
+    },
+    interface: carnet.sessions.require(session).interface,
+    catalogue: { models: input.models, efforts: server ? input.efforts : undefined },
+  });
+  if (asked && input.kind) requireRun(choice);
   const kept = promotedFindings(carnet, session, name);
-  const agent = carnet.agents.promote(session, name, {
+  let agent: ClosedAgent = carnet.agents.promote(session, name, {
     ...input,
-    worktree: input.worktree || undefined,
-    worktreeRequired:
-      input.worktree === undefined && kindDef
+    brief: givenBrief(input),
+    isolatedSpace: input.isolated || undefined,
+    providerData: providerData(
+      input.providerData,
+      input.baseCommit ?? (movesSpace(current, input) ? baseCommitOf(current) : undefined),
+    ),
+    isolationRequired:
+      input.isolated === undefined && kindDef
         ? WORKSPACE_PROVIDER.required(carnet, session, {
             name,
             kind: kindDef.name,
@@ -497,25 +869,51 @@ function promoteAgent(
           })
         : undefined,
     kindDef,
-    stepIndex,
+    untold: server && !!current.harnessRef,
   });
-  if (agentAccess(agent) === 'worktree') approvePlan(carnet, current);
+  const effort = stepEffort(choice, asked?.effort, current.model, server);
+  const passed = !effort || (!effort.untakenBy && !effort.unapplied);
+  if (effort && passed) {
+    agent = { ...agent, ...carnet.agents.setEffort(agent.id, effort.effort) };
+  }
+  // A step's effort that was not passed leaves the agent its own.
+  const sources = {
+    ...choice.sources,
+    effort: passed ? choice.sources.effort : current.effort ? "the agent's" : null,
+  };
+  if (agentAccess(agent) === 'isolated') approvePlan(carnet, current, stepHost(input));
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
-  const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
+  const run = leaveRun(carnet, step, input.kind, agent);
   let keptReport: string | undefined;
-  if (current.reportPath && existsSync(current.reportPath)) {
-    keptReport = keptReportPath(current.reportPath, current.kind);
-    copyFileSync(current.reportPath, keptReport);
+  if (current.reportPath && exists(current.reportPath)) {
+    keptReport = keptReportPath(current.reportPath, kindWord(current));
+    copyFile(current.reportPath, keptReport);
   }
   return {
     agent,
-    from: current.kind,
-    cold: false,
+    from: kindWord(current),
+    cold: agent.context === 'cold',
     run,
     kept: keptReport,
-    effects: server ? promoteEffects(current, agent) : [],
+    ...(effort ? { effort } : {}),
+    sources,
+    effects: server ? promoteEffects(carnet, current, agent) : [],
   };
+}
+
+// What became of a step's effort on the agent that continues, checked against its own model.
+function stepEffort(
+  choice: RunChoice,
+  effort: Effort | undefined,
+  model: string | null,
+  server: boolean,
+): (EffortReport & { effort: Effort }) | undefined {
+  if (!effort) return undefined;
+  const said = { effort, source: 'step' };
+  if (!server) return { ...said, unapplied: true };
+  const untaken = choice.issues.some((issue) => issue.type === 'untaken-effort');
+  return untaken ? { ...said, untakenBy: model! } : said;
 }
 
 function promotedFindings(carnet: Carnet, session: string, name: string): number[] {
@@ -525,50 +923,69 @@ function promotedFindings(carnet: Carnet, session: string, name: string): number
     .map((finding) => finding.n);
 }
 
-// Where the agent's run goes: to the step it is promoted to, or it ends or is left.
+// Where the agent's chain goes: to the step it is promoted to, or it ends or is left.
 function leaveRun(
   carnet: Carnet,
   step: RunStep | undefined,
   kind: string | undefined,
-  stepIndex: number | undefined,
-  agentId: number,
+  agent: Agent,
 ): PromoteResult['run'] {
   if (!step?.current) return undefined;
-  if (stepIndex !== undefined) {
-    return { run: carnet.runs.move(step.run.id, stepIndex, agentId), left: false };
+  // The steps moved with the agent: on the path, it now does the next one.
+  if (step.transition === `promote ${kind}`) {
+    const place = carnet.steps.placeOf(agent);
+    return place && { run: place.run, left: false };
   }
-  // The loop's exhausted step ends the run when there is no step after it.
+  // The loop's exhausted step ends the chain when there is no step after it.
   const ends =
     loopSpent(step) &&
     step.loop?.exhausted === `promote ${kind}` &&
-    !step.run.workflow.steps[step.index + 1];
-  return ends
-    ? { run: carnet.runs.setStatus(step.run.id, 'done'), left: false }
-    : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true };
+    !step.run.steps[step.index + 1];
+  return { run: { ...step.run, status: ends ? 'done' : 'left' }, left: !ends };
 }
 
-// A cold promotion is a new agent: it starts from what the old one produced, which closes.
-function promoteCold(
+function successorBrief(former: LaunchBrief, input: PromoteInput) {
+  return {
+    why: input.why?.trim() || former.why,
+    done: input.done,
+    budget: input.budget ?? former.budget,
+  };
+}
+
+// The new agent starts from what the old one produced, which closes.
+function promoteAsNew(
   carnet: Carnet,
   session: string,
   current: Agent,
   newName: string,
   input: PromoteInput,
   definition: KindDefinition,
-  position: { step: RunStep | undefined; onPath: boolean },
+  step: RunStep | undefined,
   server: boolean,
 ): PromoteResult {
-  const { step, onPath } = position;
-  const worktree = input.worktree || current.worktree || undefined;
-  const mission = input.mission?.trim() || current.mission || undefined;
-  const baseCommit = input.baseCommit ?? current.baseCommit ?? undefined;
+  const isolatedSpace = input.isolated || current.isolatedSpace || undefined;
+  const asked = carnet.agents.taskBrief(current);
+  const goal = asked.goal ?? asked.formerGoal;
+  // A plan's own mission holds limits its implementer must not take: the plan is its work.
+  const mission =
+    input.mission?.trim() ||
+    (givesPlanAway(current, definition)
+      ? planWorkMission(current.name)
+      : goal
+        ? withMission(goal, current.mission)
+        : (current.mission ?? undefined));
+  const moved = movesSpace(current, input);
+  const keptData = providerData(
+    moved ? input.providerData : { ...current.providerData, ...input.providerData },
+    input.baseCommit ?? (moved ? baseCommitOf(current) : undefined),
+  );
   const handed = handedOn(carnet, current);
   const open = handed.filter((attachment) => attachment.type === 'findings');
   const kept = promotedFindings(carnet, session, current.name);
   const attachments: AttachmentInput[] = handed.filter(
     (attachment) => attachment.type !== 'findings',
   );
-  if (!handed.length && current.reportPath && existsSync(current.reportPath)) {
+  if (!handed.length && current.reportPath && exists(current.reportPath)) {
     attachments.push({ type: 'deliverable', agent: current.id, section: 'report' });
   }
   const created = createAgent(
@@ -581,26 +998,30 @@ function promoteCold(
       job: current.job ?? undefined,
       cold: true,
       mission,
+      ...successorBrief(asked, input),
       target: input.target,
-      baseCommit,
-      worktree,
+      isolated: isolatedSpace,
+      baseCommit: input.baseCommit,
       deliver: input.deliver,
+      efforts: input.efforts,
+      models: input.models,
+      forkUnavailable: input.forkUnavailable,
+      level: input.level ?? keptLevel(current, definition.access, definition.level),
       attachments,
-      origin: { kind: current.kind, agent: current.name },
+      origin: { kind: kindWord(current), agent: current.name },
     },
     {
       kind: definition.name,
       definition,
-      runStart:
-        onPath && step
-          ? { workflow: step.run.workflow, index: step.index + 1, run: step.run }
-          : undefined,
-      worktree,
-      baseCommit,
+      chainStart: undefined,
+      isolatedSpace,
+      providerData: keptData,
       server,
+      carried: carnet.agents.preset(current.id),
+      refs: asked.refs,
     },
   );
-  // A read-only kind goes on in the same sandbox; a worktree kind has its worktree instead.
+  // A read-only kind goes on in the same sandbox; an isolated kind has its isolated space instead.
   if (current.sandbox && agentAccess(created.agent) === 'read-only') {
     carnet.agents.moveSandbox(current.id, created.agent.id);
   }
@@ -609,19 +1030,21 @@ function promoteCold(
     ? [{ type: 'findings', review: current.id, n: kept }]
     : open;
   if (findings.length) carnet.agents.attach(created.agent.id, findings);
+  // Before the close, which would take the work for abandoned.
+  carnet.steps.move(current.id, created.agent.id, definition.name);
   const closed = carnet.agents.close(session, current.name, {
     type: 'promoted',
     note: `${current.kind} to ${definition.name}, as ${newName}`,
     payload: { from: current.kind, to: definition.name, successor: newName },
   });
-  const run = onPath
-    ? created.step && { run: created.step.run, left: false }
-    : leaveRun(carnet, step, definition.name, undefined, created.agent.id);
+  const run = leaveRun(carnet, step, definition.name, created.agent);
   return {
     agent: { ...carnet.agents.require(session, newName), sandboxRemoved: false },
     replaced: current.name,
-    from: current.kind,
+    from: kindWord(current),
     cold: true,
+    ...effortOf(created),
+    sources: created.sources,
     run,
     effects: server
       ? [
@@ -632,10 +1055,16 @@ function promoteCold(
   };
 }
 
-// A new worktree moves where the agent runs, so its runner restarts there.
-function promoteEffects(current: Agent, agent: Agent): AgentEffect[] {
-  const message = promotedMessage(agent.kind);
-  return agent.worktree !== current.worktree
+function effortOf({ run, ignoredEffort }: CreateResult): Pick<PromoteResult, 'effort'> {
+  if (!run.effort) return {};
+  const untakenBy = ignoredEffort ? run.model : undefined;
+  return { effort: { effort: run.effort, source: run.sources.effort!, untakenBy } };
+}
+
+// A runner is fenced where it started, and a cold one's prompt holds its contract: both restart it.
+function promoteEffects(carnet: Carnet, current: Agent, agent: Agent): AgentEffect[] {
+  const message = promotionMessage(carnet, agent);
+  return agent.context === 'cold' || agent.isolatedSpace !== current.isolatedSpace
     ? [{ type: 'restart', agent: agent.id, message }]
     : [{ type: 'wake', agent: agent.id, message }];
 }

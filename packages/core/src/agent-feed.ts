@@ -1,61 +1,34 @@
-import {
-  type AgentLine,
-  type AgentView,
-  type Change,
-  type Session,
-  type SessionView,
-} from '@rucher/carnet';
-import { agentLogLines, attentionNotice } from '@rucher/render';
+import { type AgentLine, type AgentView, type Change, type Session } from '@rucher/carnet';
+import { agentLogLines } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import type { CarnetStore } from './store.ts';
 import { listWorkspaces } from './workspace/workspace.ts';
 
-export interface FeedAttention {
-  session: string;
-  agent: string;
-  reason: 'waiting' | 'recalled';
-  title: string;
-  body: string;
-}
-
 export interface FeedOutput {
   lines: AgentLine[];
-  attention: FeedAttention[];
 }
 
-// What moves an agent's state or what waits on the supervisor; session, journal and reference
-// changes do not.
+// What moves an agent's state; session, journal and reference changes do not.
 const WATCHED = new Set([
   'agent',
   'table',
-  'workflow_run',
   'question',
   'finding',
   'discussion',
   'launch_proposal',
+  'passed_up',
 ]);
 
 export const QUIET_MILLISECONDS = 100;
 const MAX_FAILURES = 5;
 
-interface Seen {
-  agents: readonly AgentView[];
-  waiting: ReadonlySet<string>;
-}
-
-function seenOf(view: SessionView): Seen {
-  return { agents: view.agents, waiting: new Set(view.waiting.map((agent) => agent.name)) };
-}
-
-const NOTHING: Seen = { agents: [], waiting: new Set() };
-
 /**
  * Tells what changed on the agents of the server's sessions: the lines of the main's chat, kept
- * in Carnet, and what the supervisor must be called to. A session seen for the first time is the
- * baseline, unless it was created after the feed started: then everything in it is new.
+ * in Carnet. A session seen for the first time is the baseline, unless it was created after the
+ * feed started: then everything in it is new.
  */
 export class AgentFeed {
-  private readonly seen = new Map<string, Seen>();
+  private readonly seen = new Map<string, readonly AgentView[]>();
   private readonly pending = new Map<
     string,
     { workspace: string; at: number; since: string; changedAt: string; failures: number }
@@ -98,7 +71,7 @@ export class AgentFeed {
         });
       }
     }
-    const output: FeedOutput = { lines: [], attention: [] };
+    const output: FeedOutput = { lines: [] };
     if (this.store.db.isTransaction) return output;
     for (const [id, pending] of this.pending) {
       if (nowMs - pending.at >= QUIET_MILLISECONDS) this.read(id, output);
@@ -108,9 +81,24 @@ export class AgentFeed {
 
   /** Reads a session without waiting for it to be quiet. */
   flush(session: string): FeedOutput {
-    const output: FeedOutput = { lines: [], attention: [] };
+    const output: FeedOutput = { lines: [] };
     if (!this.store.db.isTransaction) this.read(session, output);
     return output;
+  }
+
+  /** Reads every session still waiting to be quiet. */
+  flushAll(): FeedOutput {
+    const output: FeedOutput = { lines: [] };
+    if (this.store.db.isTransaction) return output;
+    for (const id of this.pending.keys()) this.read(id, output);
+    return output;
+  }
+
+  /** Reads a session again though nothing was written, as after a setting changed. */
+  reread(session: string, workspace: string): FeedOutput {
+    const at = new Date().toISOString();
+    this.pending.set(session, { workspace, at: 0, since: at, changedAt: at, failures: 0 });
+    return this.flush(session);
   }
 
   private read(id: string, output: FeedOutput): void {
@@ -127,10 +115,9 @@ export class AgentFeed {
     }
   }
 
-  private baseline(carnet: Carnet, session: Session): Seen {
-    const seen = seenOf(carnet.status.session(session));
+  private baseline(carnet: Carnet, session: Session): void {
+    const seen = carnet.status.session(session).agents;
     this.seen.set(session.id, seen);
-    return seen;
   }
 
   private observeSession(
@@ -146,27 +133,16 @@ export class AgentFeed {
       this.baseline(carnet, session);
       return;
     }
-    const before = known ?? NOTHING;
     const view = carnet.status.session(session);
-    const texts = agentLogLines(before.agents, view.agents);
+    const texts = agentLogLines(known ?? [], view.agents);
     // A line not kept leaves the baseline where it was: the next read tells it again.
     const lines = texts.length > 0 ? carnet.agentLines.add(id, changedAt, texts) : [];
-    this.seen.set(id, seenOf(view));
+    this.seen.set(id, view.agents);
     carnet.mainContext.link(
       id,
       lines.map((line) => line.id),
       since,
     );
     output.lines.push(...lines);
-    for (const agent of view.waiting) {
-      if (before.waiting.has(agent.name)) continue;
-      const reason = agent.recalled ? 'recalled' : 'waiting';
-      output.attention.push({
-        session: id,
-        agent: agent.name,
-        reason,
-        ...attentionNotice(reason, agent.name),
-      });
-    }
   }
 }

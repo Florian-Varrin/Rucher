@@ -6,9 +6,11 @@ export interface Chord {
   mod?: boolean;
   alt?: boolean;
   shift?: boolean | 'any';
+  // Two presses in a row.
+  twice?: boolean;
 }
 
-// An entry with a namespace is an action, named `namespace name` in the palette and after `/`; the
+// An entry with a namespace is an action, named `namespace:name` in the palette and after `/`; the
 // others are places and keys.
 export interface Command<Host> {
   id: string;
@@ -30,6 +32,8 @@ export interface Command<Host> {
   unlisted?: boolean;
   // Stays live while a dialog or the palette is open.
   modal?: boolean;
+  // Left to any field that holds the focus, modifier or not.
+  outsideFields?: boolean;
   when?: (host: Host) => boolean;
   // Why it could not, or nothing. `args` is the text after the name.
   run: (host: Host, args: string, event?: KeyboardEvent) => Ran;
@@ -78,7 +82,7 @@ export function formatChord(chord: Chord): string {
   const key = chord.code.startsWith('Key')
     ? chord.code.slice(3)
     : (SYMBOLS[chord.code] ?? chord.code);
-  return [
+  const pressed = [
     chord.mod ? 'Ctrl' : null,
     chord.alt ? 'Alt' : null,
     chord.shift === true ? 'Shift' : null,
@@ -86,6 +90,7 @@ export function formatChord(chord: Chord): string {
   ]
     .filter(Boolean)
     .join('+');
+  return chord.twice ? `${pressed} ${pressed}` : pressed;
 }
 
 export function keysOf(command: Pick<Command<unknown>, 'keys'>): string | undefined {
@@ -127,7 +132,12 @@ export function direction(
 
 export const stepOf = (way: Direction): -1 | 1 => (way === 'up' || way === 'left' ? -1 : 1);
 
-const plain = (chord: Chord): boolean => !chord.mod && !chord.alt && chord.shift !== true;
+// Shift alone still types text.
+const plain = (chord: Chord): boolean => !chord.mod && !chord.alt;
+
+const TWICE_MS = 500;
+// The first press of a two-press chord, until another key.
+let first: { chord: Chord; at: number } | null = null;
 
 // Ctrl+S, O and R would save, open and reload the page wherever no field takes them. It must run
 // after the fields: CodeMirror skips a key already prevented.
@@ -144,14 +154,26 @@ export function dispatch<Host>(
   host: Host,
   context: KeyContext,
 ): Command<Host> | null {
+  const before = first;
+  first = null;
   if (event.defaultPrevented || event.isComposing) return null;
   for (const command of commands) {
     const chord = command.keys?.find((candidate) => matchKey(candidate, event));
     if (!chord) continue;
     if (context.typing && plain(chord)) continue;
+    if (command.outsideFields && isTyping(event.target)) continue;
     if (context.modal && !command.modal) continue;
     if (command.when && !command.when(host)) continue;
     event.preventDefault();
+    if (chord.twice) {
+      // A held key is one press.
+      if (event.repeat) return command;
+      const at = Date.now();
+      if (before?.chord !== chord || at - before.at > TWICE_MS) {
+        first = { chord, at };
+        return command;
+      }
+    }
     void command.run(host, '', event);
     return command;
   }
@@ -171,9 +193,14 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
   return list[(at + delta + list.length) % list.length];
 }
 
+// Where the Specs panel is shown from: on its path field, or on the first button of a kind.
+export type SpecsAt = { to: 'attach'; path: string } | { to: 'detach' | 'move' };
+
 // What the commands need from the app: state they test and effects they run.
 export interface CommandHost {
   readonly canLaunch: boolean;
+  readonly canShowSpecs: boolean;
+  showSpecs(at?: SpecsAt): void;
   readonly canMessage: boolean;
   // The message field holds the focus.
   readonly composing: boolean;
@@ -182,13 +209,21 @@ export interface CommandHost {
   readonly canOpenDetail: boolean;
   readonly modalOpen: boolean;
   readonly canSelectLine: boolean;
+  readonly hasThread: boolean;
+  jumpInThread(to: 'start' | 'end'): void;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
   readonly canCompact: boolean;
   readonly canResume: boolean;
   readonly canArchive: boolean;
+  readonly canDone: boolean;
+  readonly canHide: boolean;
+  readonly canPin: boolean;
+  readonly canUnpin: boolean;
   readonly canCreateSession: boolean;
+  // The sessions panel is on screen, or can be shown.
+  readonly canSearch: boolean;
   readonly canRenameSession: boolean;
   readonly canReference: boolean;
   // Without a path, opens the list; why the path was not attached, or null.
@@ -207,6 +242,7 @@ export interface CommandHost {
   focusComposer(): void;
   sendMessage(): void;
   focusTree(): void;
+  focusSearch(): void;
   focusDesk(): void;
   toggleSessions(): void;
   toggleJobs(): void;
@@ -234,14 +270,22 @@ export interface CommandHost {
   renameJob(args: string): Ran;
   stoppableJobs(): Value[];
   stopJob(job: string): Ran;
+  doableJobs(): Value[];
+  declareJobDone(job: string): Ran;
   toggleStream(): void;
   toggleVim(): void;
+  toggleTimes(): void;
   stop(): void;
   compact(focus?: string): void;
   resume(): void;
   archive(): void;
+  done(): void;
+  hide(): void;
+  pin(): void;
+  unpin(): void;
   // Without a name, opens the field to write it.
   createSession(name: string): Ran;
+  createTempSession(name: string): Ran;
   renameSession(name: string): Ran;
 }
 
@@ -293,9 +337,34 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host) => host.focusTree(),
   },
   {
+    id: 'search',
+    label: 'Search sessions',
+    keys: [{ code: 'KeyF', mod: true }],
+    // vim pages down on Ctrl+F.
+    outsideFields: true,
+    when: (host) => host.canSearch,
+    run: (host) => host.focusSearch(),
+  },
+  {
     id: 'desk',
     label: 'Focus the jobs panel',
     run: (host) => host.focusDesk(),
+  },
+  {
+    id: 'thread-start',
+    label: 'Go to the start of the conversation',
+    keys: [{ code: 'KeyG', twice: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('start'),
+  },
+  {
+    id: 'thread-end',
+    label: 'Go to the end of the conversation',
+    keys: [{ code: 'KeyG', shift: true }],
+    modal: true,
+    when: (host) => host.hasThread,
+    run: (host) => host.jumpInThread('end'),
   },
   {
     id: 'detail',
@@ -371,6 +440,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     run: (host) => host.toggleJobs(),
   },
   {
+    id: 'gui-times',
+    namespace: 'gui',
+    name: 'times',
+    explain: 'show or hide the time of every item',
+    keys: [alt('KeyH')],
+    modal: true,
+    run: (host) => host.toggleTimes(),
+  },
+  {
     id: 'session-new',
     namespace: 'session',
     name: 'new',
@@ -378,6 +456,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     params: [{ name: 'name' }],
     when: (host) => host.canCreateSession,
     run: (host, args) => host.createSession(args),
+  },
+  {
+    id: 'session-tmp',
+    namespace: 'session',
+    name: 'tmp',
+    explain: 'create a temporary session',
+    params: [{ name: 'name' }],
+    when: (host) => host.canCreateSession,
+    run: (host, args) => host.createTempSession(args),
   },
   {
     id: 'session-rename',
@@ -421,8 +508,8 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'session-attach',
     namespace: 'session',
     name: 'attach',
-    explain: 'move the session from its terminal to the server',
-    confirm: 'Confirm: attach to the server, for good',
+    explain: 'move the detached session to the server',
+    confirm: 'Confirm: attach to the server',
     when: (host) => host.canTakeOver,
     run: (host) => host.takeOver(),
   },
@@ -434,6 +521,38 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     confirm: 'Confirm: close and stop its agents',
     when: (host) => host.canCloseSession,
     run: (host) => host.closeSession(),
+  },
+  {
+    id: 'session-done',
+    namespace: 'session',
+    name: 'done',
+    explain: 'move the session to the past ones',
+    when: (host) => host.canDone,
+    run: (host) => host.done(),
+  },
+  {
+    id: 'session-hide',
+    namespace: 'session',
+    name: 'hide',
+    explain: 'take the past session out of the list',
+    when: (host) => host.canHide,
+    run: (host) => host.hide(),
+  },
+  {
+    id: 'session-pin',
+    namespace: 'session',
+    name: 'pin',
+    explain: 'keep the session with the current ones',
+    when: (host) => host.canPin,
+    run: (host) => host.pin(),
+  },
+  {
+    id: 'session-unpin',
+    namespace: 'session',
+    name: 'unpin',
+    explain: 'let the session age again',
+    when: (host) => host.canUnpin,
+    run: (host) => host.unpin(),
   },
   {
     id: 'session-archive',
@@ -448,7 +567,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'agent-launch',
     namespace: 'agent',
     name: 'launch',
-    explain: 'launch an agent or a workflow',
+    explain: 'launch an agent',
     params: [
       { name: 'type', values: (host) => host.launchTypes(), searched: true },
       { name: 'instruction' },
@@ -546,6 +665,49 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     why: 'No job has an agent at work.',
     when: (host) => host.stoppableJobs().length > 0,
     run: (host, args) => host.stopJob(args),
+  },
+  {
+    id: 'job-done',
+    namespace: 'job',
+    name: 'done',
+    explain: 'declare it done',
+    params: [{ name: 'job', required: true, values: (host) => host.doableJobs() }],
+    why: 'No job can be declared done.',
+    when: (host) => host.doableJobs().length > 0,
+    run: (host, args) => host.declareJobDone(args),
+  },
+  {
+    id: 'specs',
+    namespace: 'gui',
+    name: 'specs',
+    explain: 'show the specs of the workspace',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs(),
+  },
+  {
+    id: 'spec-attach',
+    namespace: 'gui',
+    name: 'spec-attach',
+    explain: 'attach a spec folder',
+    params: [{ name: 'path' }],
+    when: (host) => host.canShowSpecs,
+    run: (host, args) => host.showSpecs({ to: 'attach', path: args.trim() }),
+  },
+  {
+    id: 'spec-detach',
+    namespace: 'gui',
+    name: 'spec-detach',
+    explain: 'detach a spec folder',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs({ to: 'detach' }),
+  },
+  {
+    id: 'spec-move',
+    namespace: 'gui',
+    name: 'spec-move',
+    explain: 'move a spec folder to the session or workspace',
+    when: (host) => host.canShowSpecs,
+    run: (host) => host.showSpecs({ to: 'move' }),
   },
   {
     id: 'ref-add',

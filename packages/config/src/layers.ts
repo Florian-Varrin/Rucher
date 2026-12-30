@@ -112,7 +112,11 @@ function fileDefinition<T>(
     const { meta, body } = parseFrontmatter(text);
     const { name = fallbackName, extends: base, ...rest } = meta;
     if (typeof name !== 'string' || !NAME.test(name)) {
-      throw new Error(`name ${JSON.stringify(name)}: lowercase letters, digits and dashes`);
+      const namespace = typeof name === 'string' && name.includes(':');
+      throw new Error(
+        `name ${JSON.stringify(name)}: lowercase letters, digits and dashes` +
+          (namespace ? ', ":" marks a namespace' : ''),
+      );
     }
     declaredName = name;
     readable = rest;

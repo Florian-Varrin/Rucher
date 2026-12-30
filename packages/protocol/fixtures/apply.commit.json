@@ -1,0 +1,33 @@
+{
+  "method": "apply.commit",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 114,
+    "method": "apply.commit",
+    "params": {
+      "session": "cache",
+      "message": "Cache the cart in Redis"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 114,
+    "result": {
+      "entries": [
+        {
+          "id": 1,
+          "request": 1,
+          "session": "cache",
+          "agent": "redis-client",
+          "state": "committed",
+          "repos": [
+            {
+              "repo": "/home/me/shop/shop-api",
+              "files": ["src/cache.ts", "package.json"]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

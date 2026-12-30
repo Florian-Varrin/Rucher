@@ -6,7 +6,7 @@ import {
   profileLookup,
   profileSource,
   resolveConfig,
-  resolveRun,
+  chooseRun,
 } from '../src/index.ts';
 import { type RucherError } from '@rucher/protocol';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -84,7 +84,7 @@ test('a user file may replace a built-in profile', () => {
   expect(profileSource('off', undefined, env).get('waves.launch')).toBe('auto');
 });
 
-test('profile checks: known keys, no profile in a profile, no commit on the main branch', () => {
+test('profile checks: known keys, no profile in a profile, no push of the main branch', () => {
   const { env, write } = setup();
   write('user', 'typo', '---\nextends: off\ngestrues: { commit: human }\n---\n');
   write('user', 'nested', '---\nautonomy: { profile: bot }\n---\n');
@@ -94,7 +94,8 @@ test('profile checks: known keys, no profile in a profile, no commit on the main
     'twice',
     '---\ngestures: { read: auto }\nautonomy: { gestures: { read: auto } }\n---\n',
   );
-  write('user', 'risky', '---\nextends: auto\ngestures: { commit: auto }\n---\n');
+  write('user', 'risky', '---\nextends: auto\ngestures: { commit: auto, push: auto }\n---\n');
+  write('user', 'local', '---\nextends: auto\ngestures: { commit: auto }\n---\n');
   write('user', 'loop-a', '---\nextends: loop-b\n---\n');
   write('user', 'loop-b', '---\nextends: loop-a\n---\n');
   write('user', 'orphan', '---\nextends: nobody\n---\n');
@@ -106,9 +107,8 @@ test('profile checks: known keys, no profile in a profile, no commit on the main
     nested: expect.stringContaining('cannot choose another profile'),
     chooser: expect.stringContaining('cannot choose another profile'),
     twice: 'gestures is set both at the top and under autonomy',
-    risky: expect.stringContaining(
-      'autonomy.gestures.commit: auto needs deliver target task or own',
-    ),
+    risky:
+      'autonomy.gestures.push: auto needs deliver target task or own, nothing pushes the main branch',
     'loop-a': 'extends cycle through loop-a',
     'loop-b': 'extends cycle through loop-a',
     orphan: 'extends nobody, which is not defined',
@@ -153,11 +153,22 @@ test('the resolver applies a custom profile chosen at a level', () => {
     origin: 'profile bot-prudent',
   });
   expect(
-    resolveRun({
+    chooseRun({
       kind: 'review',
       context: 'cold',
       interface: 'rucher',
       config: { workspace: parseConfig({ autonomy: 'bot-prudent' }, 'workspace'), profiles },
     }),
   ).toMatchObject({ harness: 'grok-build', model: 'grok-4.7' });
+});
+
+test('a profile cannot set the machine', () => {
+  const { env, workspace, write } = setup();
+  write('user', 'quiet', '---\nname: quiet\nmachine: { points: 2 }\n---\n');
+  expect(loadProfiles(env, workspace).problems).toMatchObject([
+    {
+      name: 'quiet',
+      message: 'machine is a setting of this computer: set it in the global config',
+    },
+  ]);
 });

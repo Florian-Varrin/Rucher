@@ -1,13 +1,21 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Workspace } from '../workspace/workspace.ts';
-import { corePromptPath, promptsDirectory } from '@rucher/system';
+import {
+  corePromptPath,
+  exists,
+  mkdir,
+  promptsDirectory,
+  readFile,
+  writeFile,
+} from '@rucher/system';
 import { shortId, type SessionKind } from '@rucher/carnet';
 import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { withDomainRules } from '../domains.ts';
 import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
+import { levelsRule } from '../levels.ts';
+import { BRIEF_WRITING_RULE } from '@rucher/render';
 
 export const PROMPT_FILE = 'prompt.md';
 
@@ -29,8 +37,8 @@ export interface AppendPromptFile {
 }
 
 function readIfPresent(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const content = readFileSync(path, 'utf8').trim();
+  if (!exists(path)) return undefined;
+  const content = readFile(path).trim();
   return content || undefined;
 }
 
@@ -53,7 +61,8 @@ export function rulesText(
   mode: Mode = 'interactive',
 ): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${baseRules(env, mode)}`;
+  const levels = mode === 'server' ? `\n\n${levelsRule(env)}` : '';
+  const base = `Rucher rules:\n${baseRules(env, mode)}\n\n${BRIEF_WRITING_RULE}${levels}`;
   return extra && workspace
     ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}`
     : base;
@@ -118,9 +127,9 @@ export function appendPromptFile(
 ): AppendPromptFile {
   const { text, version } = assemblePrompt(workspace, session, env);
   const directory = promptsDirectory(env);
-  mkdirSync(directory, { recursive: true });
+  mkdir(directory, { recursive: true });
   const path = join(directory, `${session.id}.md`);
-  writeFileSync(path, text);
+  writeFile(path, text);
   return { path, version };
 }
 

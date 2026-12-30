@@ -1,10 +1,12 @@
 import {
   agentTag,
+  kindWord,
   type Carnet,
   type CarnetEvent,
   eventUsage,
   formatClock,
   formatUsage,
+  launchReason,
   workspaceLabel,
   type Session,
 } from '@rucher/core';
@@ -48,6 +50,7 @@ export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = 
         event.agent ?? '',
         event.link ?? event.note ?? '',
         event.commit ? colors.cyan(event.commit.slice(0, 7)) : '',
+        colors.dim(launchReason(event)),
         usageText(event, (text) => colors.dim(text)),
       ];
       return parts.filter(Boolean).join('  ');
@@ -75,6 +78,7 @@ function markdownEvent(event: CarnetEvent, kinds: AgentKinds): string {
     event.note,
     event.link ? `[${event.type === 'pr' ? 'PR' : 'report'}](${event.link})` : null,
     event.commit ? `\`${event.commit.slice(0, 7)}\`` : null,
+    launchReason(event) || null,
     usageText(event) || null,
   ]
     .filter(Boolean)
@@ -111,7 +115,7 @@ export function logOnce(carnet: Carnet, io: Io, options: LogOptions): void {
   const kinds: AgentKinds = new Map(
     carnet.agents
       .list(session.id, { includeClosed: true })
-      .map((agent) => [agent.id, { name: agent.kind, tag: agentTag(agent) }]),
+      .map((agent) => [agent.id, { name: kindWord(agent), tag: agentTag(agent) }]),
   );
   io.stdout(
     `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session), kinds) : formatEvents(events, io, kinds)}\n`,

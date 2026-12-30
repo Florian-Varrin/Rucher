@@ -1,0 +1,23 @@
+{
+  "method": "spec.attach",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "method": "spec.attach",
+    "params": {
+      "workspace": "shop",
+      "folder": "/home/dev/specs",
+      "holder": {
+        "level": "session",
+        "session": "s1"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 141,
+    "result": {
+      "folder": "/home/dev/specs"
+    }
+  }
+}

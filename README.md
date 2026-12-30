@@ -1,6 +1,6 @@
 # Rucher
 
-Components and workflows for multi-agent development with coding agents. Claude Code is the supported harness today.
+Components for multi-agent development with coding agents. Claude Code is the supported harness today.
 
 > _Rucher_ is French for apiary: a set of hives, each with its queen and its workers.
 > Rucher is a set of sessions, each with its main agent and its sub-agents.

@@ -1,4 +1,5 @@
 import { git } from '@rucher/system';
+import { SNAPSHOT_EMAIL } from './apply-git.ts';
 
 export function currentBranch(path: string): string | undefined {
   try {
@@ -20,5 +21,23 @@ export function mainBranch(worktree: string): string | undefined {
     return mainCheckoutBranch(git(worktree, ['worktree', 'list', '--porcelain']));
   } catch {
     return undefined;
+  }
+}
+
+/** Whether the worktree's branch holds a snapshot of a checkout's uncommitted work. */
+export function holdsSnapshot(worktree: string): boolean {
+  try {
+    const main = mainBranch(worktree);
+    const range = main ? [`refs/heads/${main}..HEAD`] : ['HEAD'];
+    const found = git(worktree, [
+      'log',
+      '-1',
+      '--format=%H',
+      `--committer=${SNAPSHOT_EMAIL}`,
+      ...range,
+    ]);
+    return found.trim() !== '';
+  } catch {
+    return false;
   }
 }

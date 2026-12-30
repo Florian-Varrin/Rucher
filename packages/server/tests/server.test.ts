@@ -15,12 +15,12 @@ import {
   type EventPayload,
   KIND_DEFAULTS,
   ProtocolError,
-  WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { serverLockPath } from '@rucher/system';
+import { rucherPaths, serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -69,6 +69,7 @@ function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
   };
 }
 
@@ -86,6 +87,14 @@ async function boot(idleMinutes = 0, pollMs = 20, closeTimeoutMs?: number) {
   });
   stops.push(() => server.stop());
   return { env, server, harness, repo };
+}
+
+// By default the session that leads a job judges its hand-ins first.
+function leaveToUser(env: NodeJS.ProcessEnv): void {
+  writeFileSync(
+    join(rucherPaths(env).config, 'config.json'),
+    JSON.stringify({ autonomy: { gestures: { question: 'human', triage: 'human' } } }),
+  );
 }
 
 async function connect(server: RunningServer): Promise<Client> {
@@ -399,7 +408,7 @@ test('agents, reports, questions and findings read through the socket, and answe
     reportPath: report('cache', '## Plan\n\n1. x\n'),
     questions: [{ text: 'Where?', recommendation: 'Redis' }],
   });
-  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', isolated: '/wt/cart' });
   carnet.agents.finishWith(id, 'cart', { reportPath: report('cart', '## Done\n\n- cart\n') });
   carnet.agents.start(id, { name: 'cart-check', task: 't', kind: 'review', target: 'cart' });
   carnet.agents.finishWith(id, 'cart-check', {
@@ -439,8 +448,8 @@ test('agents, reports, questions and findings read through the socket, and answe
   });
 });
 
-test('the editors check, save and customize kinds and workflows in their layers', async () => {
-  const { server, env } = await boot();
+test('the editors check, save and customize kinds in their layers', async () => {
+  const { server } = await boot();
   const client = await connect(server);
   const draft = {
     layer: 'workspace' as const,
@@ -494,31 +503,9 @@ test('the editors check, save and customize kinds and workflows in their layers'
     mode: 'cold',
     contract: 'Review the worktree for security.',
   });
-  const flowDraft = {
-    layer: 'workspace' as const,
-    name: 'two-reviews',
-    fields: { steps: [{ kind: 'review' }, { kind: 'review' }] },
-    body: '',
-  };
-  const flowCheck = await client.request('workflows.check', {
-    workspace: 'shop',
-    draft: flowDraft,
-  });
-  expect(flowCheck.problems).not.toEqual([]);
-  expect(flowCheck.resolved).toMatchObject({ name: 'two-reviews', steps: flowDraft.fields.steps });
-  expect(await client.request('workflows.check', { workspace: 'shop' })).toEqual({
-    problems: [],
-    resolved: null,
-  });
   expect((await client.request('kinds.list', { workspace: 'shop' })).defaults).toEqual(
     KIND_DEFAULTS,
   );
-  expect((await client.request('workflows.list', { workspace: 'shop' })).defaults).toEqual(
-    WORKFLOW_STEP_DEFAULTS,
-  );
-
-  const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
-  expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));
   const builtIn = await client
     .request('kinds.save', { layer: 'built-in', name: 'review', fields: {}, body: '' } as never)
     .catch((error: unknown) => error);
@@ -783,15 +770,77 @@ test('a session whose harness fails to start leaves its name free', async () => 
     kind: 'active',
   });
   expect(session).toMatchObject({ name: 'retry', activity: 'idle' });
-  harness.streamError = new Error('claude died');
-  await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
-  await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
-  delete harness.streamError;
-  expect(
-    (await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' }))
-      .session.name,
-  ).toBe('died');
+  // A death is reported as an error and a failed turn, or thrown by the event stream.
+  for (const [name, reported] of [
+    ['died', true],
+    ['thrown', false],
+  ] as const) {
+    harness.streamError = new Error('claude died');
+    harness.deathReported = reported;
+    await client.request('session.create', { workspace: 'shop', name, kind: 'active' });
+    await vi.waitFor(async () =>
+      expect((await client.request('server.status', {})).runners).toBe(1),
+    );
+    delete harness.streamError;
+    expect(
+      (await client.request('session.create', { workspace: 'shop', name, kind: 'active' })).session
+        .name,
+    ).toBe(name);
+    await client.request('session.close', { session: name });
+  }
 });
+
+test.each(['nothing', 'a message', 'an agent', 'a closed agent', 'a reference'])(
+  'a new session that dies after %s is removed only if it got nothing',
+  async (got) => {
+    const { server, harness, env } = await boot();
+    const client = await connect(server);
+    const { session } = await client.request('session.create', {
+      workspace: 'shop',
+      name: 'early',
+      kind: 'active',
+    });
+    const main = harness.runners[0]!;
+    if (got === 'a message') {
+      // The harness keeps them unread: it has shown no sign of life.
+      main.holding = true;
+      for (const text of ['sent', 'queued']) {
+        await client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+      }
+    }
+    if (got === 'a reference') {
+      const path = join(env.RUCHER_HOME!, 'notes.md');
+      writeFileSync(path, '# Notes\n');
+      await client.request('ref.add', { session: session.id, path });
+    }
+    if (got === 'an agent' || got === 'a closed agent') {
+      await client.request('agent.create', {
+        session: session.id,
+        name: 'look',
+        task: 'look',
+        kind: 'research',
+        mode: 'cold',
+        mission: 'Look.',
+      });
+    }
+    if (got === 'a closed agent') {
+      const store = openCarnetStore({ env });
+      store.workspace('shop').agents.drop(session.id, 'look');
+      store.close();
+    }
+    main.report({ type: 'error', message: 'claude died' });
+    main.report({ type: 'turn-end', reason: 'failed' });
+    await main.close();
+    await vi.waitFor(async () => {
+      const { sessions } = await client.request('session.list', { workspace: 'shop' });
+      expect(sessions.filter((item) => item.holder === 'server')).toEqual([]);
+      expect(sessions.map((item) => item.name)).toEqual(got === 'nothing' ? [] : ['early']);
+    });
+    const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
+    expect(log.includes('never started: removed')).toBe(got === 'nothing');
+    expect(log).not.toContain('not removed');
+  },
+);
 
 test('a failed reopen keeps an existing session that has no conversation yet', async () => {
   const { server, harness, env } = await boot();
@@ -944,6 +993,7 @@ test('chat.compact reaches the main, an agent and all, and refuses a thread', as
 
 test('agent.later puts a waiting agent off, and refuses an agent that is not running', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -981,8 +1031,9 @@ test('agent.later puts a waiting agent off, and refuses an agent that is not run
   ).rejects.toBeInstanceOf(ProtocolError);
 });
 
-test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
+test('queue.reorder, kinds.delete and agent.context answer a client', async () => {
   const { server, env } = await boot();
+  leaveToUser(env);
   const client = await connect(server);
   const { session } = await client.request('session.create', {
     workspace: 'shop',
@@ -1035,17 +1086,6 @@ test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a c
   });
   expect(await client.request('kinds.delete', { name: 'checker' })).toMatchObject({
     name: 'checker',
-    layer: 'user',
-  });
-  await client.request('workflows.save', {
-    layer: 'user',
-    name: 'short',
-    extends: 'feature',
-    fields: {},
-    body: '',
-  });
-  expect(await client.request('workflows.delete', { name: 'short' })).toMatchObject({
-    name: 'short',
     layer: 'user',
   });
 });
@@ -1226,7 +1266,8 @@ test("a message sent during the main's turn is queued, and told where the main r
   await send('ask again', randomUUID());
   await send('unread', randomUUID());
   await client.request('session.close', { session: 'queue' });
-  expect(await waiting()).toEqual(['unread']);
+  // The runner holds both: neither was read.
+  await vi.waitFor(async () => expect(await waiting()).toEqual(['ask again', 'unread']));
 });
 
 test('a turn that waits on a message taken back ends with it', async () => {
@@ -1248,6 +1289,42 @@ test('a turn that waits on a message taken back ends with it', async () => {
   await client.request('chat.withdraw', { session: 'back', messageId });
   const { runners } = await client.request('state.snapshot', {});
   expect(runners.map((item) => item.activity)).toEqual(['idle']);
+});
+
+test('what the model writes is told for the main and an agent, and ends with the turn', async () => {
+  const { client, main, agent } = await compactions('typed');
+  const events: { name: string }[] = [];
+  client.on('chat.progress', ({ session: _session, agent: name = 'main', ...progress }) =>
+    events.push({ name, ...progress }),
+  );
+  main.report({ type: 'progress', doing: 'thinking' });
+  main.report({ type: 'progress', doing: null });
+  main.report({ type: 'progress', doing: null });
+  agent.report({ type: 'progress', doing: 'call', category: 'run' });
+  agent.report({ type: 'turn-end', reason: 'failed' });
+  main.report({ type: 'progress', doing: 'writing' });
+  main.report({ type: 'turn-end', reason: 'interrupted' });
+  await vi.waitFor(() => expect(events).toHaveLength(6));
+  expect(events.filter((event) => event.name === 'main')).toEqual([
+    { name: 'main', doing: 'thinking' },
+    { name: 'main', doing: null },
+    { name: 'main', doing: 'writing' },
+    { name: 'main', doing: null },
+  ]);
+  expect(events.filter((event) => event.name === 'look')).toEqual([
+    { name: 'look', doing: 'call', category: 'run' },
+    { name: 'look', doing: null },
+  ]);
+});
+
+test('a runner that stops mid-block ends what it was writing', async () => {
+  const { client, session, main } = await compactions('halted');
+  const events: unknown[] = [];
+  client.on('chat.progress', (event) => events.push(event.doing));
+  main.report({ type: 'progress', doing: 'writing' });
+  await vi.waitFor(() => expect(events).toEqual(['writing']));
+  await client.request('session.close', { session: session.id });
+  await vi.waitFor(() => expect(events).toEqual(['writing', null]));
 });
 
 // A server session with an agent at work, and what clients hear of its compactions.
@@ -1370,4 +1447,67 @@ test('/clear is refused for every target, unless it names a command of the user'
   await send('/new cart');
   await send('/clearance');
   expect(main.sent.map((input) => input.text)).toEqual(['/new cart', '/clearance']);
+});
+
+test('pin and unpin say which a session is and what can be done with it', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'cache', kind: 'active' });
+  await client.request('session.done', { session: 'cache' });
+
+  const pinned = await client.request('session.pin', { session: 'cache' });
+  expect(pinned.session).toMatchObject({
+    age: 'recent',
+    pinned: true,
+    can: { pin: false, unpin: true, done: true },
+  });
+  const unpinned = await client.request('session.unpin', { session: 'cache' });
+  expect(unpinned.session).toMatchObject({
+    age: 'recent',
+    pinned: false,
+    can: { pin: true, unpin: false },
+  });
+});
+
+test('done and hide age a session by hand, kept over a restart until a resume or a message', async () => {
+  const { server, env, harness } = await boot();
+  const client = await connect(server);
+  const listed = async (from: Client) => {
+    const { sessions } = await from.request('session.list', { workspace: 'shop' });
+    return sessions.find((entry) => entry.name === 'cache')!;
+  };
+  const created = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cache',
+    kind: 'active',
+  });
+  expect(created.session.can).toMatchObject({ done: true, hide: false });
+  await expect(client.request('session.hide', { session: 'cache' })).rejects.toMatchObject({
+    data: { code: 'SESSION_AGE_INVALID' },
+  });
+
+  const done = await client.request('session.done', { session: 'cache' });
+  expect(done.session).toMatchObject({ age: 'past', can: { done: false, hide: true } });
+  const hidden = await client.request('session.hide', { session: 'cache' });
+  expect(hidden.session).toMatchObject({ age: 'dormant', can: { done: false, hide: false } });
+  const found = await client.request('find', { question: 'cache', workspace: 'shop' });
+  expect(found.sessions.map((match) => match.session.id)).toContain(created.session.id);
+
+  await server.stop();
+  const again = await startServer(options(env, harness));
+  stops.push(() => again.stop());
+  const other = await connect(again);
+  expect((await listed(other)).age).toBe('dormant');
+  const resumed = await other.request('session.resume', { session: 'cache' });
+  expect(resumed.session.age).toBe('recent');
+
+  for (const hide of [false, true]) {
+    await other.request('session.done', { session: 'cache' });
+    if (hide) await other.request('session.hide', { session: 'cache' });
+    const reply = next(other, 'chat.message', (payload) => payload.role === 'assistant');
+    await other.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' });
+    await reply;
+    await vi.waitFor(async () => expect((await listed(other)).activity).toBe('idle'));
+    expect((await listed(other)).age).toBe('recent');
+  }
 });

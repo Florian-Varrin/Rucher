@@ -1,3 +1,5 @@
+import { SpecLaunchSchema } from './spec-index.ts';
+import { LaunchSourcesSchema, PresetSnapshotSchema, RunSourcesSchema } from './preset.ts';
 import * as z from 'zod/v4';
 import {
   AgentModeSchema,
@@ -5,11 +7,13 @@ import {
   DeliverableSchema,
   DeliverInputSchema,
   ThenSchema,
-  WORKFLOW_VIAS,
+  STEP_VIAS,
 } from './kinds.ts';
+import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
 import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
+import { launchBriefShape } from './step.ts';
 import {
   AgentViewSchema,
   LaunchProposalFieldsSchema,
@@ -144,16 +148,17 @@ export const FindingSchema = z.object({
 });
 export type FindingData = z.infer<typeof FindingSchema>;
 
-// An agent's place in its workflow run.
+// An agent's place in its job's chain.
 export const RunStepSchema = z.object({
   run: z.object({
+    // The job's number.
     id: z.number().int().positive(),
     name: z.string(),
     status: z.string(),
-    steps: z.array(z.object({ kind: z.string(), via: z.enum(WORKFLOW_VIAS).optional() })),
+    steps: z.array(z.object({ kind: z.string(), via: z.enum(STEP_VIAS).optional() })),
   }),
   index: count,
-  // The agent holds the run's step and the run waits on its gesture.
+  // The agent holds the chain's step and the chain waits on its gesture.
   current: z.boolean(),
   transition: z.string().optional(),
   taken: z.string().optional(),
@@ -192,14 +197,14 @@ export const NextOptionSchema = z.object({
   recommended: z.boolean(),
   // promote, spawn: the kind it continues as or starts.
   kind: z.string().optional(),
-  // spawn: the workflow run whose next step it takes.
-  workflowRun: z.number().int().positive().optional(),
   // send-back: the agent the work goes back to; back: the agent the loop resumes.
   target: z.string().optional(),
   // later-after: the running agent the item waits on.
   after: z.string().optional(),
   // send-back, back: the round of the loop this gesture is, out of its rounds.
   round: z.object({ used: count, rounds: count }).optional(),
+  // What the supervisor confirms before it starts.
+  confirm: z.string().optional(),
 });
 export type NextOptionData = z.infer<typeof NextOptionSchema>;
 
@@ -229,7 +234,7 @@ export const ReportSummarySchema = z.object({
       notVerified: lines,
     })
     .optional(),
-  worktree: z
+  changes: z
     .object({
       done: lines,
       deviations: lines,
@@ -259,33 +264,55 @@ const launchFields = {
   mode: AgentModeSchema.optional(),
   target: z.string().optional(),
   baseCommit: z.string().optional(),
-  // false: no worktree, for a kind that would get one.
-  worktree: z.literal(false).optional(),
+  // false: no isolated space, for a kind that would get one.
+  isolated: z.literal(false).optional(),
   mission: z.string().optional(),
   deliver: DeliverInputSchema.optional(),
-  // The workspace repo the server makes a worktree from, by name; needed when it has several.
+  // The workspace repo the server makes the isolated space from, by name; needed when it has several.
   repo: z.string().min(1).optional(),
+  ...launchBriefShape,
 };
+
+// The proposal's fields a launch can take none of, which leaving them out would not say.
+export const CLEARABLE_LAUNCH_FIELDS = [
+  'target',
+  'then',
+  'harness',
+  'model',
+  'effort',
+  'mission',
+  'attachments',
+] as const;
 
 export const AgentCreateParamsSchema = z.object({
   session,
   name: z.string().min(1).optional(),
   task: z.string().min(1).optional(),
-  // A kind or a workflow.
   kind: z.string().min(1).optional(),
-  from: z.string().min(1).optional(),
+  // Sets what the launch leaves out; with a mission, name and task may be left out.
+  preset: z.string().min(1).optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
-  // The workflow run whose next step this agent takes; its kind and mode come from the step.
-  workflowRun: z.number().int().positive().optional(),
-  // The steps that follow `kind`, fixed now: an inline workflow. Not with a workflow or a run.
+  // Launches a spec-index agent: name, task and kind may be left out.
+  spec: SpecLaunchSchema.optional(),
+  // The steps that follow `kind`, fixed now.
   then: z.array(ChainStepSchema).optional(),
-  // An open job's number or name, or the name of a new one.
+  // A job's number, an open one's name, or the name of a new one.
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
+  // The proposal's `version` as read; the launch is refused when it has changed since.
+  proposalVersion: z.string().optional(),
+  // Text the person typed or edited, never one a model wrote: it becomes the words of a job this
+  // launch opens. Not read under a proposal.
+  typed: z.string().optional(),
+  // The whole line as typed in a message field: kept in the conversation.
+  message: z.string().optional(),
+  // Not taken from the proposal; one also given here wins.
+  cleared: z.array(z.enum(CLEARABLE_LAUNCH_FIELDS)).optional(),
   ...launchFields,
 });
 export const AgentCreateResultSchema = z.object({
@@ -294,8 +321,12 @@ export const AgentCreateResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
+  // Why harness, model and effort.
+  sources: RunSourcesSchema,
   reportPath: z.string().nullable(),
   step: RunStepSchema.optional(),
+  // For a preset launch: where each value came from.
+  preset: z.object({ name: z.string(), sources: LaunchSourcesSchema }).optional(),
 });
 
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });
@@ -308,6 +339,8 @@ export const AgentContextResultSchema = z.object({
   context: AgentModeSchema.nullable(),
   task: z.string().nullable(),
   mission: z.string().nullable(),
+  // The preset as the agent was launched with it.
+  preset: PresetSnapshotSchema.optional(),
   attachments: z.array(
     z.object({
       type: z.string(),
@@ -326,14 +359,15 @@ export const AgentPromoteParamsSchema = z.object({
   session,
   agent,
   kind: z.string().min(1),
-  // A cold promotion starts a new agent: its name, else the old one's with a number.
+  // The name of a new agent, when one starts: else the old one's with a number.
   newName: z.string().min(1).optional(),
   ...launchFields,
 });
 export const AgentPromoteResultSchema = z.object({
   agent: AgentViewSchema,
   mode: AgentModeSchema,
-  // The agent a cold promotion closed: the new one carries on.
+  sources: RunSourcesSchema,
+  // The agent a new one replaced, closed.
   replaced: agent.optional(),
 });
 
@@ -358,6 +392,45 @@ export const AgentCloseResultSchema = z.object({
   agent: AgentViewSchema,
   sandboxRemoved: z.boolean(),
 });
+
+// Continues agents that nothing runs: the named ones of a session, or else all those down that can
+// come back and were not stopped on purpose, of one session or of every one.
+export const AgentResumeParamsSchema = z
+  .object({
+    session: session.optional(),
+    agents: z.array(agent).min(1).optional(),
+    // Starts nothing: says what resuming all would take.
+    preview: z.boolean().optional(),
+    // Starts the agents named even without room, but never in an emergency.
+    force: z.boolean().optional(),
+  })
+  .refine((params) => params.agents === undefined || params.session !== undefined, {
+    message: 'agents are named within a session',
+  })
+  .refine((params) => !params.preview || params.agents === undefined, {
+    message: 'a preview is of resuming all',
+  })
+  .refine((params) => !params.force || params.agents !== undefined, {
+    message: 'only agents named can be forced',
+  });
+export const AgentResumeResultSchema = z.object({
+  agents: z.array(
+    z.object({
+      session: z.string(),
+      agent: z.string(),
+      started: z.boolean(),
+      // Why it did not start.
+      reason: z.string().optional(),
+      // It starts by itself once there is room.
+      waiting: z.boolean().optional(),
+      // Why forcing it was a risk.
+      warning: z.string().optional(),
+    }),
+  ),
+  // Resuming all: the other agents down, counted by why they are left out.
+  leftOut: z.array(z.object({ reason: z.string(), count: z.number().int().positive() })).optional(),
+});
+export type AgentResumeData = z.infer<typeof AgentResumeResultSchema>['agents'][number];
 
 // Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed.
 export const AgentLaterParamsSchema = z.object({
@@ -483,7 +556,7 @@ export const FindingsListResultSchema = z.object({
   discussing,
   // The routes a finding can take now, in its then's order.
   routes: z.array(z.string()),
-  // A workflow keeps its own route; the reviewer's other one only shows.
+  // A chain keeps its own route; the reviewer's other one only shows.
   inRun: z.boolean(),
 });
 export type FindingsListData = z.infer<typeof FindingsListResultSchema>;
@@ -523,6 +596,8 @@ export const DecideResultSchema = z.object({
   // Delivered to the target by this call.
   sent: z.array(itemNumber),
   outcome: z.enum(DECIDE_OUTCOMES),
+  // Triaged, and it stays open for its own changes to be applied: told with outcome `deferred`.
+  applies: z.boolean().optional(),
   round: z.object({ used: count, rounds: count }).optional(),
   // The closing note, when the reviewer closed.
   note: z.string().optional(),
@@ -569,14 +644,16 @@ export const MainContextEventSchema = z.object({
 // The launch proposal's defaults, resolved as agent.create would, without starting anything.
 export const LaunchSuggestParamsSchema = z.object({
   session,
-  // A kind or a workflow; a workflow suggests its first step.
   kind: z.string().min(1).optional(),
-  workflowRun: z.number().int().positive().optional(),
+  preset: z.string().min(1).optional(),
   then: z.array(ChainStepSchema).optional(),
+  // Its next step of this kind is what the launch takes.
+  job: z.number().int().positive().optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   repo: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   // What the cold mission is pre-filled from.
@@ -587,8 +664,8 @@ export const LaunchSuggestParamsSchema = z.object({
 });
 export const LaunchSuggestResultSchema = z.object({
   kind: z.string(),
-  workflow: z.string().nullable(),
-  // The run's step this launch takes.
+  // The job's chain and the step of it this launch takes.
+  chain: z.string().nullable(),
   stepIndex: count.nullable(),
   mode: AgentModeSchema,
   // Null when a fork can be taken; else why not (no main conversation, a harness without fork).
@@ -596,12 +673,23 @@ export const LaunchSuggestResultSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
-  // Where harness and model come from: the main's for a fork, else the config key and its level.
+  // Why the model, or the harness when none is named.
   runSource: z.string(),
+  // The efforts the model takes, under any of its names; absent when the harness does not say.
+  modelEfforts: z.array(EffortSchema).optional(),
+  // Where the effort comes from; null without one.
+  effortSource: z.string().nullable().optional(),
+  level: LevelSchema.optional(),
+  // The levels to choose from, as this computer's config words them.
+  levels: z.array(LevelDescriptionSchema).optional(),
+  // Why each value, the mode for a preset only; absent when the run cannot be resolved.
+  sources: RunSourcesSchema.extend({ mode: z.string().optional() }).optional(),
+  // What the human should know of the run, which refuses nothing.
+  notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.
   thenLabel: z.string().nullable(),
-  // Chains the kind's then offers, to launch as `then`. None for a workflow or a run, which have
-  // their steps.
+  // Chains the kind's then offers, to launch as `then`. None for a launch that takes a step of a
+  // job, which has its steps.
   chains: z.array(z.object({ label: z.string(), then: z.array(ChainStepSchema) })),
   // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),
@@ -614,12 +702,18 @@ export const LaunchSuggestResultSchema = z.object({
   name: z.string().nullable(),
   // The one-line label of the agent, from the first sentence of the task, else of the mission.
   label: z.string().nullable(),
-  // What this kind can target: main, and the open worktree agents that are not running; empty when
+  // What this kind can target: main, and the open isolated agents that are not running; empty when
   // the kind takes no target.
   targets: z.array(z.string()),
   // What the harness the agent would run on offers; empty when it lists none.
   models: z.array(
-    z.object({ id: z.string(), label: z.string().optional(), default: z.boolean().optional() }),
+    z.object({
+      id: z.string(),
+      label: z.string().optional(),
+      default: z.boolean().optional(),
+      // Empty: the model takes none. Absent: not known.
+      efforts: z.array(EffortSchema).optional(),
+    }),
   ),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),
@@ -656,7 +750,7 @@ export const ReferenceSchema = z.object({
 });
 export type ReferenceData = z.infer<typeof ReferenceSchema>;
 
-// A markdown file, by absolute path. With an agent, it goes into that open agent's brief only.
+// A text file, by absolute path. With an agent, it goes into that open agent's brief only.
 export const RefAddParamsSchema = z.object({
   session,
   path: z.string().min(1),

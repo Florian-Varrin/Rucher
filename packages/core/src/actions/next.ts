@@ -2,6 +2,7 @@ import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protoc
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
   answersMessage,
+  recheckMessage,
   applyLabel,
   applyMessage,
   commitLabel,
@@ -24,16 +25,24 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { answeredSinceEnd, nextOptions } from '../next-options.ts';
-import { promotionIsCold, reviewedWorktree } from './launch.ts';
+import { runStepOf } from '../chain-steps.ts';
+import { serverTakes } from '../apply-choices.ts';
+import { promotionStartsNew, reviewedSpace } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
 export type NextPick = Pick<NextOptionData, 'type'> &
-  Partial<Pick<NextOptionData, 'kind' | 'workflowRun' | 'target' | 'after'>> & {
+  Partial<Pick<NextOptionData, 'kind' | 'target' | 'after'>> & {
     mode?: AgentMode | undefined;
     mission?: string | undefined;
     repo?: string | undefined;
   };
+
+// What the server carries out on an agent, its message being the commit's.
+export interface ServerGesture {
+  gesture: 'apply' | 'commit';
+  message?: string | undefined;
+}
 
 export interface NextOutcome {
   done: string;
@@ -46,6 +55,7 @@ export interface NextOutcome {
   // A message for the main to act on, and the line that stands for it.
   toMain?: string | undefined;
   toMainLabel?: string | undefined;
+  server?: ServerGesture | undefined;
 }
 
 const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome => ({
@@ -61,8 +71,7 @@ function offered(options: readonly NextOptionData[], pick: NextPick): NextOption
       item.type === pick.type &&
       item.kind === pick.kind &&
       item.after === pick.after &&
-      (pick.target === undefined || item.target === pick.target) &&
-      (pick.workflowRun === undefined || item.workflowRun === pick.workflowRun),
+      (pick.target === undefined || item.target === pick.target),
   );
   if (!found) {
     throw new RucherError(
@@ -83,14 +92,17 @@ function spawnProposal(
 ): NextOutcome {
   const task = `${option.kind![0]!.toUpperCase()}${option.kind!.slice(1)} the work of ${agent.name}`;
   const targeted =
-    agentAccess(agent) === 'worktree' && carnet.kindDefinition(option.kind!).target !== 'none';
+    agentAccess(agent) === 'isolated' && carnet.kindDefinition(option.kind!).target !== 'none';
   const target = targeted ? { target: agent.name } : {};
+  const step = runStepOf(carnet, agent);
+  const next = step?.current && step.transition === `spawn ${option.kind}`;
+  const job = next ? { job: step.run.id } : {};
   const suggestion = carnet.suggestLaunch(
     session,
     {
       kind: option.kind!,
-      ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
       ...target,
+      ...job,
       task,
     },
     host,
@@ -107,12 +119,11 @@ function spawnProposal(
     name,
     task: suggestion.label ?? taskLabel(task),
     kind: suggestion.kind,
-    ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
     ...target,
+    ...job,
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),
-    ...(suggestion.effort ? { effort: suggestion.effort } : {}),
     ...(cold && suggestion.mission ? { mission: suggestion.mission } : {}),
   };
   carnet.launchProposals.ready(
@@ -140,12 +151,16 @@ export function promotionNeeds(
   const pickRepo =
     suggestion.repos.length > 1 &&
     !pick.repo &&
-    !agent.worktree &&
-    !reviewedWorktree(carnet, session, agent, carnet.kindDefinition(kind), { kind });
+    !agent.isolatedSpace &&
+    !reviewedSpace(carnet, session, agent, carnet.kindDefinition(kind), { kind });
+  const startsNew = () =>
+    promotionStartsNew(carnet, session, agent, { kind }, carnet.kindDefinition(kind));
+  // A cold agent that continues needs no fork of the main, and keeps its mission.
   const cold = pick.mode
     ? pick.mode === 'cold'
-    : suggestion.forkUnavailable !== null ||
-      promotionIsCold(agent, { kind }, carnet.kindDefinition(kind));
+    : agent.context === 'cold'
+      ? startsNew()
+      : suggestion.forkUnavailable !== null || startsNew();
   return {
     repos: pickRepo ? suggestion.repos : null,
     mission: cold && !pick.mission?.trim() && !agent.mission,
@@ -171,6 +186,9 @@ function promoteOutcome(
   }
   const result = carnet.agents.promoteWith(session, agent.name, {
     kind,
+    efforts: host.efforts,
+    models: host.models,
+    forkUnavailable: host.forkUnavailable,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),
@@ -187,12 +205,25 @@ function promoteOutcome(
   );
 }
 
-function resumeOutcome(carnet: Carnet, session: string, agent: Agent): NextOutcome {
+function resumeOutcome(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  added: string | undefined,
+): NextOutcome {
   if (agent.status === 'blocked') {
-    const resumed = carnet.agents.step(session, { name: agent.name, step: 'answered' });
-    return outcome(`${agent.name} resumes.`, { effects: resumed.effects });
+    const resumed = carnet.agents.step(session, {
+      name: agent.name,
+      step: 'answered',
+      note: added,
+    });
+    return outcome(`${agent.name} resumes.`, {
+      effects: resumed.effects,
+      contexts: added ? [modifiedContext(agent, added)] : [],
+    });
   }
-  const text = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const answers = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const text = [answers, added].filter(Boolean).join('\n\n');
   const result = carnet.agents.modify(session, agent.name, text);
   return outcome(`${agent.name} resumes.`, {
     effects: result.effects,
@@ -256,7 +287,29 @@ function sendBackOutcome(
   });
 }
 
-/** Carries out one of the options offered on an agent waiting on the supervisor. */
+function backOutcome(
+  carnet: Carnet,
+  session: string,
+  looper: string,
+  text: string | undefined,
+): NextOutcome {
+  const done = `${looper} checks it again.`;
+  if (!text) {
+    const resumed = carnet.agents.step(session, {
+      name: looper,
+      step: 'answered',
+      next: 'running',
+    });
+    return outcome(done, { effects: resumed.effects });
+  }
+  const result = carnet.agents.modify(session, looper, text);
+  return outcome(done, {
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, text)],
+  });
+}
+
+/** Carries out one of the options offered on an agent waiting on the user. */
 export function nextAction(
   carnet: Carnet,
   session: string,
@@ -288,25 +341,35 @@ export function nextAction(
         agent.status === 'blocked' ? (agent.blockedCause ?? undefined) : undefined,
       );
     case 'resume':
-      return resumeOutcome(carnet, session, agent);
-    case 'back': {
-      const looper = option.target!;
-      const resumed = carnet.agents.step(session, {
-        name: looper,
-        step: 'answered',
-        next: 'running',
-      });
-      return outcome(`${looper} checks it again.`, { effects: resumed.effects });
-    }
+      return resumeOutcome(carnet, session, agent, text?.trim() || undefined);
+    case 'back':
+      return backOutcome(
+        carnet,
+        session,
+        option.target!,
+        // Itself with no blocker: it is told what to check.
+        text?.trim() ||
+          (option.target === agent.name && !agent.blockedOn && agent.target
+            ? recheckMessage(agent.target)
+            : undefined),
+      );
     case 'inject':
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
+      if (serverTakes(carnet, session, agent, 'apply')) {
+        return outcome(`${name}: queued to be applied.`, { server: { gesture: 'apply' } });
+      }
       return outcome(`${name}: the session applies it.`, {
         toMain: applyMessage(name),
         toMainLabel: applyLabel(name),
       });
     case 'commit':
+      if (serverTakes(carnet, session, agent, 'commit')) {
+        return outcome(`${name}: committed.`, {
+          server: { gesture: 'commit', message: text?.trim() || undefined },
+        });
+      }
       return outcome(`${name}: the session commits it.`, {
         toMain: commitMessage(name),
         toMainLabel: commitLabel(name),

@@ -16,6 +16,7 @@ const READY: Record<string, string> = {
   validate: 'waits for validation',
   answer: 'waits for an answer',
   discuss: 'is in discussion',
+  resume: 'has answers to work on',
   triage: 'waits for triage',
   apply: 'is ready to apply',
   commit: 'is ready to commit',
@@ -36,7 +37,8 @@ function stateText(agent: AgentView, finished = false): string {
   if (agent.status === 'blocked') return `is blocked: ${agent.blockedCause ?? '?'}`;
   if (agent.blocked) return agent.blockedOn ? `is waiting for ${agent.blockedOn}` : 'is blocked';
   if (agent.status === 'running') {
-    const reviewed = agent.kind === 'review' && !/^main($|:)/.test(agent.target ?? 'main');
+    const reviewed =
+      agent.kind === 'review' && !agent.stopped && !/^main($|:)/.test(agent.target ?? 'main');
     return `is ${agentDoing(agent)}${reviewed ? ` ${agent.target}` : ''}`;
   }
   const questions = agent.detail.questions ?? 0;
@@ -55,7 +57,8 @@ function sameState(before: AgentView, after: AgentView): boolean {
   return (
     before.status === after.status &&
     before.blocked === after.blocked &&
-    before.blockedOn === after.blockedOn
+    before.blockedOn === after.blockedOn &&
+    (before.state === 'down') === (after.state === 'down')
   );
 }
 
@@ -113,6 +116,11 @@ export function agentLogLines(
   }
   for (const agent of old.values()) lines.push(logLine(agent, 'closed'));
   return lines;
+}
+
+/** Whether a line only says that an agent is at work. */
+export function tellsStart(text: string): boolean {
+  return /^is (?!blocked|waiting|ready|at |in |down|paused)(?!.* · report )/.test(text);
 }
 
 const REPORT = /(^| · )report \S.*$/;

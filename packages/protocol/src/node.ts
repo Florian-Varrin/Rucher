@@ -40,7 +40,8 @@ export function socketTransport(socket: Socket): Transport {
       closeListeners.push(listener);
     },
     close() {
-      socket.end();
+      // Once flushed, not only ended: a stuck peer never ends its side, which keeps the process alive.
+      socket.end(() => socket.destroy());
     },
   };
 }
@@ -76,7 +77,8 @@ export async function connectOrSpawn(options: ConnectOrSpawnOptions): Promise<Cl
   try {
     await handshake(client, options.clientInfo);
   } catch (error) {
-    client.close();
+    // Not only ended: a stuck server never ends its side, which would keep this process alive.
+    socket.destroy();
     throw error;
   }
   return client;

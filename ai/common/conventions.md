@@ -21,7 +21,7 @@
 
 - Any breaking protocol change (a removed or renamed field, a field made required, a changed shape or meaning) bumps `PROTOCOL_VERSION` (`packages/protocol/src/version.ts`). The handshake is the only guard: an unbumped change reaches clients as schema errors.
 - Server-side code (protocol, server, core, carnet, render, config, mcp, harness) never names a client (no "GUI", "app", "Desk", "on screen"): a client is a client. What the main prepares for a launch is a launch proposal, never a "card" (`protocol/tests/vocabulary.test.ts` greps for both).
-- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server.md`).
+- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server/protocol.md`).
 
 ## GUI
 
@@ -33,18 +33,19 @@
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/presets/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in presets), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests
 
 - `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
-- Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/carnet/tests/helpers.ts`.
+- Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/core/tests/helpers.ts`, `packages/carnet/tests/jobs-helpers.ts`.
 - Tests clean up their temporary folders: they create them under `tmpdir()`, never at a fixed path, and the shared `globalSetup` removes them (pitfall in `pitfalls.md`, "CLI and tests"). A new package's `vite.config.ts` lists `../system/tests/temp-root.ts` in `test.globalSetup`.
+- Every method and tool that writes has a scenario in `packages/gui/tests/mirror.test.ts`, or a written reason in its `NO_SCENARIO`: the test reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
 
 ## Local data
 
-- A development build must run with a temporary `RUCHER_HOME`: it would otherwise migrate the user's real database ahead of the installed CLI.
+- A development build must run with a temporary `RUCHER_HOME`. It refuses to migrate the user's real database (`CARNET_REFUSED`); only the human sets `RUCHER_MIGRATE_REAL`, never an agent.
 - The user's real Carnet database, Rucher config, state and Claude Code config are shared by sessions running in parallel. Never change them without telling the human first and waiting for their go. Read-only copies (`VACUUM INTO` a temporary file) are fine.
 
 ## Scope

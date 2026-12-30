@@ -57,7 +57,7 @@ test('session documents: added once, listed live with title and size, removed so
   expect(added).toMatchObject({ scope: 'session', path: spec, title: 'Cache spec', bytes: 19 });
   expect(carnet.references.add(SESSION, spec).id).toBe(added.id);
   expect(() => carnet.references.add(SESSION, join(root, 'nope.md'))).toThrow('No file');
-  expect(() => carnet.references.add(SESSION, doc(root, 'a.txt', 'x'))).toThrow('markdown');
+  expect(() => carnet.references.add(SESSION, doc(root, 'a.bin', '\0x'))).toThrow(/binary/);
   writeFileSync(spec, '# Cache spec v2\n');
   expect(carnet.references.list(SESSION)[0]).toMatchObject({ title: 'Cache spec v2', bytes: 16 });
   rmSync(spec);

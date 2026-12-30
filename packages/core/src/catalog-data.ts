@@ -3,25 +3,22 @@ import {
   type KindFields,
   type KindsListResultSchema,
   type KindsShowResultSchema,
-  type WorkflowsListResultSchema,
-  type WorkflowsShowResultSchema,
-  WORKFLOW_STEP_DEFAULTS,
+  type PresetsListResultSchema,
 } from '@rucher/protocol';
 import {
   type KindRegistry,
   kindSnapshot,
+  type PresetRegistry,
+  presetText,
   requireKind,
-  requireWorkflow,
   type Resolved,
-  type WorkflowRegistry,
-  workflowSnapshot,
 } from '@rucher/config';
 import { readFile } from '@rucher/system';
 import type * as z from 'zod/v4';
 
-// The kinds and workflows a workspace resolves, as the protocol's reads return them.
+// The kinds a workspace resolves, as the protocol's reads return them.
 
-type Registry = KindRegistry | WorkflowRegistry;
+type Registry = KindRegistry;
 
 function definitionRow(registry: Registry, name: string) {
   const definition = registry.top.get(name)!;
@@ -64,6 +61,34 @@ function rawOf(path: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+export function presetsListData(registry: PresetRegistry): z.infer<typeof PresetsListResultSchema> {
+  const refused = new Set(registry.problems.map((problem) => problem.name));
+  const problem = (found: PresetRegistry['problems'][number]) => ({
+    ...(found.name ? { name: found.name } : {}),
+    layer: found.layer,
+    path: found.path ?? null,
+    message: found.message,
+  });
+  return {
+    presets: [...registry.top.keys()].sort().map((name) => {
+      const resolved = registry.resolved.get(name);
+      const definition = registry.top.get(name)!;
+      return {
+        name,
+        layer: resolved?.layer ?? definition.layer,
+        path: (resolved ? resolved.path : definition.path) ?? null,
+        valid: !!resolved && !refused.has(name),
+        kind: resolved?.value.kind ?? null,
+        mode: resolved?.value.mode ?? null,
+        run: typeof resolved?.value.run === 'object' ? resolved.value.run : null,
+        text: resolved ? presetText(resolved) : '',
+      };
+    }),
+    problems: registry.problems.map(problem),
+    warnings: registry.warnings.map(problem),
+  };
 }
 
 export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResultSchema> {
@@ -142,49 +167,6 @@ export function kindsShowData(
     path: resolved.path ?? null,
     chain: chainOf(resolved),
     sources: kindSources(resolved),
-    file: fileOf(resolved.chain[0]!),
-    raw: rawOf(resolved.path),
-    valid: true,
-  };
-}
-
-export function workflowsListData(
-  workflows: WorkflowRegistry,
-): z.infer<typeof WorkflowsListResultSchema> {
-  return {
-    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
-    workflows: [...workflows.top.keys()].map((name) => {
-      const resolved = workflows.resolved.get(name);
-      return {
-        ...definitionRow(workflows, name),
-        steps: resolved ? workflowSnapshot(resolved).steps.map((step) => step.kind) : null,
-      };
-    }),
-  };
-}
-
-export function workflowsShowData(
-  workflows: WorkflowRegistry,
-  name: string,
-): z.infer<typeof WorkflowsShowResultSchema> {
-  const resolved = workflows.resolved.get(name);
-  if (!resolved) {
-    const top = workflows.top.get(name);
-    if (!top) requireWorkflow(workflows, name);
-    return {
-      workflow: null,
-      path: top?.path ?? null,
-      chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
-      file: top ? fileOf(top) : null,
-      raw: rawOf(top?.path),
-      valid: false,
-    };
-  }
-  const workflow = requireWorkflow(workflows, name);
-  return {
-    workflow,
-    path: resolved.path ?? null,
-    chain: chainOf(resolved),
     file: fileOf(resolved.chain[0]!),
     raw: rawOf(resolved.path),
     valid: true,

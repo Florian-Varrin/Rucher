@@ -1,10 +1,12 @@
 mod desktop;
-mod editor;
+mod links;
 mod relay;
 mod server;
+mod update;
 
 use desktop::{Allowed, ImageData, OpenTarget, DROP_EVENT, OPEN_EVENT};
 use relay::{Relay, RelayEvent};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{
     ipc::Channel, webview::PageLoadEvent, AppHandle, DragDropEvent, Emitter, Manager, State,
@@ -18,11 +20,67 @@ struct AppState {
     allowed: Allowed,
     // The launch argv, kept until the webview asks: it is not listening yet when the app starts.
     pending_open: Mutex<Option<OpenTarget>>,
+    // Two starts at once would both find no update running.
+    starting_update: tokio::sync::Mutex<()>,
+}
+
+fn update_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("update"))
+}
+
+// An update stops the server and replaces its files: none is started meanwhile.
+async fn start_server(app: &AppHandle) -> Result<String, String> {
+    if update::holds(&update_folder(app)?) {
+        return Err(update::BEING_UPDATED.to_string());
+    }
+    server::start_server().await
 }
 
 #[tauri::command]
-async fn rucher_start_server() -> Result<String, String> {
-    server::start_server().await
+async fn rucher_start_server(app: AppHandle) -> Result<String, String> {
+    start_server(&app).await
+}
+
+#[tauri::command]
+async fn rucher_update_check() -> Result<update::Report, String> {
+    server::check_update().await
+}
+
+#[tauri::command]
+async fn rucher_update_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    yes: bool,
+) -> Result<(), String> {
+    let _starting = state.starting_update.lock().await;
+    server::start_update(&update_folder(&app)?, yes).await
+}
+
+#[tauri::command]
+fn rucher_update_status(app: AppHandle) -> Result<Option<update::Report>, String> {
+    Ok(update::report(&update_folder(&app)?))
+}
+
+#[tauri::command]
+fn rucher_update_cancel(app: AppHandle) -> Result<(), String> {
+    update::cancel(&update_folder(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rucher_update_release(app: AppHandle) -> Result<(), String> {
+    update::release(&update_folder(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rucher_update_dismiss(app: AppHandle) -> Result<(), String> {
+    update::dismiss(&update_folder(&app)?);
+    Ok(())
+}
+
+#[tauri::command]
+async fn rucher_restart_app(app: AppHandle) {
+    app.restart()
 }
 
 #[tauri::command]
@@ -32,11 +90,12 @@ async fn rucher_cli_version() -> Result<String, String> {
 
 #[tauri::command]
 async fn rucher_connect(
+    app: AppHandle,
     state: State<'_, AppState>,
     on_event: Channel<RelayEvent>,
 ) -> Result<u32, String> {
     let generation = state.relay.generation();
-    let path = server::start_server().await?;
+    let path = start_server(&app).await?;
     connect(&state.relay, &path, generation, on_event).await
 }
 
@@ -78,11 +137,6 @@ fn rucher_close(state: State<'_, AppState>, id: u32) {
 }
 
 #[tauri::command]
-async fn edit_text(text: String) -> Result<Option<String>, String> {
-    editor::edit_text(text).await
-}
-
-#[tauri::command]
 fn take_pending_open(state: State<'_, AppState>) -> Option<OpenTarget> {
     state.pending_open.lock().unwrap().take()
 }
@@ -112,6 +166,18 @@ async fn pick_files(
 }
 
 #[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    let picked = app.dialog().file().blocking_pick_folder()?;
+    let path = picked.into_path().ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_spec_page(path: String) -> Result<(), String> {
+    links::open_page(std::path::Path::new(&path))
+}
+
+#[tauri::command]
 async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageData, String> {
     desktop::read_image(&state.allowed, &path).await
 }
@@ -119,6 +185,11 @@ async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageDat
 #[tauri::command]
 async fn clipboard_image() -> Result<Option<ImageData>, String> {
     desktop::clipboard_image().await
+}
+
+#[tauri::command]
+async fn clipboard_text() -> Result<Option<String>, String> {
+    desktop::clipboard_text().await
 }
 
 fn focus_window(app: &AppHandle) {
@@ -173,15 +244,33 @@ fn notify(
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+struct Dropped {
+    paths: Vec<String>,
+    x: f64,
+    y: f64,
+}
+
 fn on_window_event(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
         let app = window.app_handle();
         app.state::<AppState>().allowed.add(paths.iter().cloned());
         let paths: Vec<String> = paths
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        let _ = app.emit(DROP_EVENT, paths);
+        // Only Windows gives physical pixels, whatever the type says.
+        let scale = if cfg!(windows) {
+            window.scale_factor().unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        let dropped = Dropped {
+            paths,
+            x: position.x / scale,
+            y: position.y / scale,
+        };
+        let _ = app.emit(DROP_EVENT, dropped);
     }
 }
 
@@ -200,6 +289,15 @@ pub fn run() {
             let state = app.state::<AppState>();
             let args: Vec<String> = std::env::args().skip(1).collect();
             *state.pending_open.lock().unwrap() = desktop::parse_open_args(&args);
+            // Built here, not from the config: only the builder takes a new-window handler,
+            // and without one the webview drops every link.
+            let handle = app.handle().clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+                .on_new_window(move |url, _| {
+                    links::open_outside(&handle, url);
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
             Ok(())
         })
         .on_window_event(on_window_event)
@@ -212,14 +310,23 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             rucher_start_server,
             rucher_cli_version,
+            rucher_update_check,
+            rucher_update_start,
+            rucher_update_status,
+            rucher_update_cancel,
+            rucher_update_release,
+            rucher_update_dismiss,
+            rucher_restart_app,
             rucher_connect,
             rucher_send,
             rucher_close,
-            edit_text,
             take_pending_open,
             pick_files,
+            pick_folder,
+            open_spec_page,
             read_image,
             clipboard_image,
+            clipboard_text,
             notify
         ])
         .run(tauri::generate_context!())

@@ -2,11 +2,11 @@ import {
   KindsListResultSchema,
   KindsShowResultSchema,
   LaunchSuggestResultSchema,
-  WorkflowsListResultSchema,
-  WorkflowsShowResultSchema,
 } from '@rucher/protocol';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import * as z from 'zod/v4';
 import {
@@ -15,8 +15,6 @@ import {
   kindsListData,
   kindsShowData,
   type LaunchHost,
-  workflowsListData,
-  workflowsShowData,
 } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
@@ -38,8 +36,6 @@ test("a fork takes the main's run and needs no mission", () => {
   const { carnet } = withSession();
   expect(suggest(carnet, { kind: 'plan', task: 'Cache the reads' })).toMatchObject({
     kind: 'plan',
-    workflow: null,
-    stepIndex: null,
     mode: 'fork',
     forkUnavailable: null,
     harness: 'claude-code',
@@ -103,41 +99,35 @@ test('choices agent.create would refuse come back as problems', () => {
   expect(result.problems).toEqual([
     'No fork: the main has not started',
     expect.stringMatching(/^A fork keeps the session's harness and model/),
-    'opus does not take effort max',
+    'opus does not take effort max: it takes only low, high',
     'No agent ghost in this session',
     'A document is given by absolute path, not docs/cache.md',
     'No reference 9 in this session',
   ]);
   expect(() => carnet.suggestLaunch(SESSION, {}, FORK)).toThrow(/kind is required/);
-  expect(() => carnet.suggestLaunch(SESSION, { kind: 'nope' }, FORK)).toThrow(
-    /No kind or workflow named nope/,
-  );
+  expect(() => carnet.suggestLaunch(SESSION, { kind: 'nope' }, FORK)).toThrow(/No kind named nope/);
 });
 
-test('a workflow suggests its first step; a run its next spawn with what the step before hands on', () => {
+test('a job suggests its next step with what the step before hands on', () => {
   const { carnet, root } = withSession();
-  expect(suggest(carnet, { kind: 'feature' })).toMatchObject({
-    kind: 'plan',
-    workflow: 'feature',
-    stepIndex: 0,
+  carnet.agents.create(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'implement',
+    isolated: '/wt/cart',
+    then: [{ kind: 'review', via: 'spawn' }],
   });
-  const finish = (body: string) => {
-    const path = join(root, `cart-${Math.random().toString(36).slice(2)}.md`);
-    writeFileSync(path, body);
-    carnet.agents.finishWith(SESSION, 'cart', { reportPath: path });
-  };
-  carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
-  finish('## Plan\n\n1. Add the table\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
-  finish('## Done\n\n- cart\n');
-  const result = suggest(carnet, { workflowRun: 1, mode: 'cold', task: 'Review the cart' });
-  expect(result).toMatchObject({
+  const path = join(root, 'cart.md');
+  writeFileSync(path, '## Done\n\n- cart\n');
+  carnet.agents.finishWith(SESSION, 'cart', { reportPath: path });
+  const result = suggest(carnet, {
     kind: 'review',
-    workflow: 'feature',
-    stepIndex: 2,
-    problems: [],
+    job: 1,
+    mode: 'cold',
+    task: 'Review the cart',
   });
-  expect(result.mission).toMatch(/^Review the cart\.\n\nStep 3 of the feature workflow\./);
+  expect(result).toMatchObject({ kind: 'review', problems: [] });
+  expect(result.mission).toMatch(/^Review the cart\./);
 });
 
 test('a main above context.coldAbove suggests cold', () => {
@@ -152,7 +142,7 @@ test('a main above context.coldAbove suggests cold', () => {
   );
 });
 
-test('the kinds and workflows reads match the protocol', () => {
+test('the kinds reads match the protocol', () => {
   const { carnet } = withSession();
   const kinds = kindsListData(carnet.kinds());
   parses(KindsListResultSchema, kinds);
@@ -176,17 +166,6 @@ test('the kinds and workflows reads match the protocol', () => {
     sources: { abbr: 'plan', contract: 'plan' },
   });
   expect(() => kindsShowData(carnet.kinds(), 'nope')).toThrow(/No kind named nope/);
-  const workflows = workflowsListData(carnet.workflows());
-  parses(WorkflowsListResultSchema, workflows);
-  expect(workflows.workflows.find((workflow) => workflow.name === 'feature')?.steps).toEqual([
-    'plan',
-    'implement',
-    'review',
-  ]);
-  const feature = workflowsShowData(carnet.workflows(), 'feature');
-  parses(WorkflowsShowResultSchema, feature);
-  expect(feature.workflow?.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
-  expect(() => workflowsShowData(carnet.workflows(), 'nope')).toThrow(/No workflow named nope/);
 });
 
 test('targets are main and the open worktree agents at rest; none for a kind with no target', () => {
@@ -197,7 +176,7 @@ test('targets are main and the open worktree agents at rest; none for a kind wit
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree: '/wt/cart',
+    isolated: '/wt/cart',
   });
   expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
   const path = join(root, 'cart.md');
@@ -263,4 +242,15 @@ test('name and label come from the task, else from the mission', () => {
     suggest(carnet, { kind: 'plan', mission: 'Index the orders table. Then report.' }),
   ).toMatchObject({ name: 'index-orders-table', label: 'Index the orders table.' });
   expect(suggest(carnet, { kind: 'plan' })).toMatchObject({ name: null, label: null });
+});
+
+test('a broken config is a problem of the suggestion, not its failure', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: { modle: 'opus' } } }));
+  expect(suggest(carnet, { kind: 'research', mode: 'cold' })).toMatchObject({
+    runSource: 'unresolved',
+    problems: [expect.stringContaining('modle')],
+  });
 });

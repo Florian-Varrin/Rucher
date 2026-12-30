@@ -31,6 +31,11 @@ export class FakeRunner implements Runner {
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
   died: Error | undefined;
+  // Set while its process starts: a message is queued and reported at work, as the Claude adapter
+  // does, and nothing else is said until boot().
+  booting: RunnerInput[] | undefined;
+  // As the Claude adapter tells it: an error, then a failed turn.
+  deathReported = false;
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
   // The answers each allowed permission handed back, by permission id.
@@ -54,6 +59,21 @@ export class FakeRunner implements Runner {
     this.effort = opts.effort;
   }
 
+  // As the Claude adapter tells a limit that refused the turn under way.
+  outOfTokens(limit: { until?: string; models?: string[] } = {}): void {
+    // The refusal comes as a message the harness writes itself.
+    this.output.push({
+      type: 'message',
+      messageId: randomUUID(),
+      role: 'assistant',
+      text: "You've hit your limit",
+      synthetic: true,
+    });
+    this.output.push({ type: 'out-of-tokens', ...limit });
+    this.output.push({ type: 'error', message: "You've hit your limit" });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+  }
+
   // An event the harness sends on its own, outside any turn.
   report(event: RunnerEvent): void {
     this.output.push(event);
@@ -69,8 +89,12 @@ export class FakeRunner implements Runner {
   // What the harness lists; undefined when it does not answer.
   listed: HarnessCommand[] | undefined;
 
-  commands(): Promise<HarnessCommand[] | undefined> {
-    return Promise.resolve(this.listed);
+  // What the listing waits for, as a process not yet up does.
+  up: Promise<void> | undefined;
+
+  async commands(): Promise<HarnessCommand[] | undefined> {
+    await this.up;
+    return this.listed;
   }
 
   // What steer() answers; requeue keeps the message out of the turn.
@@ -89,6 +113,16 @@ export class FakeRunner implements Runner {
 
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
+    if (this.booting) {
+      this.booting.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
+    if (this.compaction === 'running') {
+      this.after.push(input);
+      this.output.push({ type: 'activity', activity: 'working' });
+      return;
+    }
     if (this.holding && input.id !== undefined) {
       this.unread.push(input);
       return;
@@ -96,7 +130,24 @@ export class FakeRunner implements Runner {
     return this.take(input);
   }
 
+  // A first message opens a turn that reports nothing yet, its `activity` event included.
+  mute = false;
+
+  // The process answers, or dies with `failure`.
+  async boot(failure?: string): Promise<void> {
+    const queued = this.booting ?? [];
+    this.booting = undefined;
+    if (failure === undefined) {
+      for (const input of queued) await this.take(input);
+      return;
+    }
+    this.output.push({ type: 'error', message: failure });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+    this.output.close();
+  }
+
   private async take(input: RunnerInput): Promise<void> {
+    if (this.mute && input.id === undefined) return;
     this.output.push({ type: 'activity', activity: 'working' });
     if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
@@ -139,15 +190,20 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
+    // A turn that stays under way until the test ends it.
+    if (text === 'open') return;
     // What a wake quotes is no script either.
     const script = text.startsWith('<rucher-wake') ? '' : text;
     const calls = script.split('\n').filter((line) => line.startsWith('call '));
     if (calls.length > 0) {
-      this.script = this.script.then(() => this.run(calls));
+      // A line `stay` leaves the turn under way after its calls.
+      const stay = script.split('\n').includes('stay');
+      this.script = this.script.then(() => this.run(calls, stay));
       return this.script;
     }
     if (text.startsWith('fail ')) {
       this.output.push({ type: 'turn-end', reason: 'failed' });
+      this.compaction = undefined;
       return;
     }
     this.reply(`echo: ${input.text}`);
@@ -166,7 +222,7 @@ export class FakeRunner implements Runner {
     return this.mcp;
   }
 
-  private async run(calls: string[]): Promise<void> {
+  private async run(calls: string[], stay = false): Promise<void> {
     const results: string[] = [];
     for (const line of calls) {
       const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
@@ -182,7 +238,9 @@ export class FakeRunner implements Runner {
         status: 'started',
       });
       try {
-        const result = await (await this.connect()).callTool({ name, arguments: args });
+        const result = await (
+          await this.connect()
+        ).callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': id } });
         const text = (result.content as { type: string; text?: string }[])
           .map((block) => block.text ?? '')
           .join('');
@@ -213,7 +271,7 @@ export class FakeRunner implements Runner {
         results.push(`${name} failed: ${message}`);
       }
     }
-    this.reply(results.join('\n'));
+    if (!stay) this.reply(results.join('\n'));
   }
 
   private reply(text: string): void {
@@ -222,8 +280,9 @@ export class FakeRunner implements Runner {
     this.output.push({ type: 'delta', messageId, text });
     this.output.push({ type: 'message', messageId, role: 'assistant', text });
     if (this.gauge) this.output.push({ type: 'context', ...this.gauge });
-    this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1 });
+    this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1, ...this.turnUsage });
     this.output.push({ type: 'turn-end', reason: 'done' });
+    if (this.compaction === 'asked') this.compaction = 'running';
   }
 
   resolvePermission(
@@ -252,7 +311,35 @@ export class FakeRunner implements Runner {
     return Promise.resolve();
   }
 
+  // Takes a compaction as Claude Code does one asked during a turn: it starts as that turn ends and
+  // runs until compactDone(), and what is sent meanwhile is read after it.
+  compactHeld = false;
+  compactions = 0;
+  private compaction: 'asked' | 'running' | undefined;
+  private readonly after: RunnerInput[] = [];
+
+  // Its process ends by itself.
+  die(): void {
+    this.output.close();
+  }
+
+  // Unreported as Claude Code may leave one it refused: its turn ends and nothing else.
+  async compactDone(reported: 'compacted' | 'unreported' = 'compacted'): Promise<void> {
+    this.compaction = undefined;
+    if (reported === 'compacted') {
+      this.output.push({ type: 'compacted', id: randomUUID(), trigger: 'manual' });
+    }
+    this.output.push({ type: 'turn-end', reason: 'done' });
+    for (const input of this.after.splice(0)) await this.take(input);
+  }
+
   compact(focus?: string): Promise<void> {
+    this.compactions++;
+    if (this.compactHeld) {
+      this.compaction = 'asked';
+      this.output.push({ type: 'activity', activity: 'working' });
+      return Promise.resolve();
+    }
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
   }
 
@@ -274,6 +361,12 @@ export class FakeRunner implements Runner {
 
   // Holds readUsage() open.
   usageGate: Promise<void> | undefined;
+  // What the turns' usage says beyond their counts.
+  turnUsage: {
+    cacheReadTokens?: number;
+    firstContextTokens?: number;
+    lastContextTokens?: number;
+  } = {};
 
   async readUsage(): Promise<LiveUsage> {
     await this.usageGate;
@@ -283,22 +376,36 @@ export class FakeRunner implements Runner {
   events(): AsyncIterable<RunnerEvent> {
     const died = this.died;
     if (!died) return this.output;
+    const reported = this.deathReported;
     return (async function* () {
-      yield* [];
-      throw died;
+      if (!reported) throw died;
+      yield { type: 'error', message: died.message } as const;
+      yield { type: 'turn-end', reason: 'failed' } as const;
     })();
   }
 }
 
 type FakeHarness = Harness & {
   runners: FakeRunner[];
-  startError?: Error;
-  streamError?: Error;
+  startError?: Error | undefined;
+  streamError?: Error | undefined;
+  deathReported?: boolean;
+  mute?: boolean;
+  // Each new agent runner waits for boot().
+  slowBoot?: boolean;
+  // Each new agent runner keeps its messages until read().
+  holdAgents?: boolean;
+  // The same for each new main.
+  holdMains?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
   // The highest image number each conversation's record holds.
   recordedImages?: Record<string, number>;
+  // Mains still starting: what they are sent is held, unread.
+  bootsSlowly?: boolean;
+  // What each new main waits for before it answers.
+  mainsUp?: Promise<void>;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -307,7 +414,13 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
+    if (harness.slowBoot && opts.agent) runner.booting = [];
+    if (harness.bootsSlowly && !opts.agent) runner.booting = [];
+    if (opts.agent ? harness.holdAgents : harness.holdMains) runner.holding = true;
+    if (!opts.agent) runner.up = harness.mainsUp;
+    runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
+    runner.mute = harness.mute ?? false;
     runner.usageGate = harness.usageGate;
     runners.push(runner);
     return runner;
@@ -332,6 +445,7 @@ export function fakeHarness(): FakeHarness {
       reasoning: true,
       delivery: true,
       setCompactAt: false,
+      promptSuggestions: true,
       effort: () => ['low', 'medium', 'high'],
     },
     clearCommands: ['clear', 'new'],

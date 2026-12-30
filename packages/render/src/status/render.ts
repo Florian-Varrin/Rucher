@@ -13,11 +13,37 @@ import {
 } from './symbols.ts';
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
 import { runTag } from './run-tag.ts';
+import { CONTEXT_HINT, contextHint } from '../agents/compaction.ts';
+import { PAUSED_NOTE, WAITING_NOTE } from '../agents/machine.ts';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
   const name = session.name ?? session.id.slice(0, 8);
   return session.interface === DEFAULT_INTERFACE ? name : `${name} [${session.interface}]`;
+}
+
+export interface DoneBlockers {
+  // Agents waiting on the user, in a turn, and left unfinished with none.
+  waiting: number;
+  working: number;
+  unfinished: number;
+  // Whether the main's turn runs.
+  main: boolean;
+}
+
+const counted = (count: number) => (count === 1 ? '1 agent is' : `${count} agents are`);
+
+// Why a session that is not idle cannot be marked done.
+export function doneBlockedText(
+  activity: 'running' | 'waiting',
+  { waiting, working, unfinished, main }: DoneBlockers,
+): string {
+  if (activity === 'waiting') {
+    return waiting > 0 ? `${counted(waiting)} waiting on you` : 'the session is waiting on you';
+  }
+  if (working > 0) return `${counted(working)} working`;
+  if (main || unfinished === 0) return 'the session is working';
+  return unfinished === 1 ? '1 agent has not finished' : `${unfinished} agents have not finished`;
 }
 
 export const MAIN_HEADER = 'Main';
@@ -27,12 +53,13 @@ export const JOB_HEADER_PATTERN = new RegExp(`^(?:Job \\d+ · |${NO_JOB_HEADER}$
 export const WAITING_HEADER = 'Waiting on you';
 export const MAIN_WAITING_SUFFIX = '(waiting on you)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
+export const CONTEXT_HINT_SUFFIX = ` · ${CONTEXT_HINT}`;
 
 export function renderTableLine(item: TableItem): string {
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
 }
 
-// A model reads "you" as itself, so what one reads names the supervisor.
+// A model reads "you" as itself, so what one reads names the user.
 export type Reader = 'human' | 'model';
 
 const TURN_MARKS = {
@@ -41,7 +68,7 @@ const TURN_MARKS = {
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
-const forModel = (text: string) => text.replace('waiting on you', 'waiting on supervisor');
+const forModel = (text: string) => text.replace('waiting on you', 'waiting on the user');
 
 export const MAIN_IDLE = 'idle';
 
@@ -72,6 +99,19 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+export const APPROVED_MARK = '✅';
+
+/** An agent's open findings in a word or two. */
+export function findingsCount(pending: number, deferred: number, blocking = 0): string | null {
+  const allDeferred = deferred > 0 && deferred === pending;
+  const counted = allDeferred
+    ? `${deferred} deferred`
+    : pending > 0
+      ? plural(pending, 'finding')
+      : null;
+  return counted && blocking > 0 ? `${counted}, ${blocking} blocking` : counted;
+}
+
 function actionDetail(agent: AgentView): string | null {
   const { questions = 0, findings } = agent.detail;
   if (agent.action === 'validate' || agent.action === 'answer') {
@@ -84,20 +124,35 @@ function actionDetail(agent: AgentView): string | null {
   const pending = findings?.pending ?? 0;
   const deferred = findings?.deferred ?? 0;
   const blocking = findings?.blocking ?? 0;
-  const onlyDeferred = deferred > 0 && deferred === pending;
   const parts = [
-    onlyDeferred ? `${deferred} deferred` : null,
-    !onlyDeferred && pending > 0 ? plural(pending, 'finding') : null,
-    blocking > 0 ? `(${blocking} blocking)` : null,
+    findingsCount(pending, deferred, blocking),
     agent.target ? `→ ${agent.target}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
+/** The wait of a running agent the machine has no room for. */
+function roomWait(agent: AgentView): string | null {
+  if (agent.stopped || agent.status !== 'running' || !agent.waitingForRoom) return null;
+  return `${WAITING_NOTE} (level ${agent.level})`;
+}
+
+// A note that tells the wait or the pause again keeps only what it adds.
+function noteBeside(agent: AgentView): string | null {
+  if (!agent.note) return null;
+  if (agent.state === 'paused' && agent.note.startsWith(PAUSED_NOTE)) return null;
+  const prefix = `${WAITING_NOTE}: `;
+  const told = roomWait(agent) !== null && agent.note.startsWith(prefix);
+  return told ? agent.note.slice(prefix.length) : agent.note;
+}
+
 /** What the human does next on a waiting agent, what a blocked one waits on, what a running one is. */
 export function agentAction(agent: AgentView): string | null {
   if (agent.blocked) return `→ ${agent.blockedOn}`;
+  if (agent.expected) return `→ ${agent.expected}`;
   if (agent.status === 'running') {
+    const wait = roomWait(agent);
+    if (wait) return wait;
     if (agent.promotedFrom) return `promoted from ${agent.promotedFrom}`;
     return agent.origin ? `from ${agent.origin}` : null;
   }
@@ -113,10 +168,25 @@ const RUNNING_VERBS: Record<string, string> = {
   research: 'researching',
 };
 
+export const STOPPED_EMOJI = '⏹';
+
+/** Agents at work counted by whether something runs them. */
+export function atWorkCounts(agents: readonly AgentView[]) {
+  const stopped = (kind: 'down' | 'paused') =>
+    agents.filter((agent) => agent.state === kind).length;
+  const down = stopped('down');
+  const paused = stopped('paused');
+  return { running: agents.length - down - paused, down, paused };
+}
+
 /** An agent's state for a client with no room for the next action: `2 questions`, `planning`. */
 export function agentDoing(agent: AgentView): string {
   if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
-  if (agent.status === 'running') return RUNNING_VERBS[agent.kind] ?? 'working';
+  if (agent.expected) return `→ ${agent.expected}`;
+  if (agent.status === 'running') {
+    if (agent.stopped) return agent.state!;
+    return roomWait(agent) ?? RUNNING_VERBS[agent.kind] ?? 'working';
+  }
   const { questions = 0, findings } = agent.detail;
   if (agent.action === 'validate' || agent.action === 'answer') {
     if (questions > 0) return plural(questions, 'question');
@@ -124,15 +194,25 @@ export function agentDoing(agent: AgentView): string {
   }
   if (agent.action === 'unblock') return 'blocked';
   if (agent.action === 'triage' && findings && findings.pending > 0) {
-    return findings.deferred === findings.pending
-      ? `${findings.deferred} deferred`
-      : plural(findings.pending, 'finding');
+    return findingsCount(findings.pending, findings.deferred)!;
   }
   return agent.action;
 }
 
+function agentEmoji(agent: AgentView): string {
+  return agent.stopped ? STOPPED_EMOJI : statusEmoji(agent.status);
+}
+
+function stopText(agent: AgentView): string | null {
+  return agent.stopped ? `${agent.state}: ${agent.stopped.cause}` : null;
+}
+
 function labelOf(agent: AgentView, tag: string | null): string {
   return tag ? `${agent.name} ${tag}` : agent.name;
+}
+
+export function agentMark(agent: AgentView): string {
+  return agent.planApproved && !agent.stopped ? APPROVED_MARK : agentEmoji(agent);
 }
 
 export function renderAgentLine(
@@ -142,15 +222,21 @@ export function renderAgentLine(
   tag: string | null = null,
 ): string {
   const label = labelOf(agent, tag);
-  const head = `${statusEmoji(agent.status)} ${kindTag(agent.abbr)} ${label}`;
-  const action = text ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${text}` : '';
-  return agent.note ? `${head}${action} — ${agent.note}` : `${head}${action}`;
+  const head = `${agentMark(agent)} ${kindTag(agent.abbr)} ${label}`;
+  const shown = [stopText(agent), text].filter(Boolean).join(' · ');
+  const action = shown ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${shown}` : '';
+  const note = noteBeside(agent);
+  return note ? `${head}${action} — ${note}` : `${head}${action}`;
 }
 
 export interface SectionOptions {
   // Each agent's and the main's harness, model and effort: for the human's pane only.
   runTags?: boolean | undefined;
   reader?: Reader | undefined;
+  // What waits, when more than the view's agents; a title stands for what has no agent row.
+  waiting?: readonly (AgentView | string)[] | undefined;
+  // For the supervisor only: an agent cannot narrow its own scope.
+  contextHints?: boolean | undefined;
 }
 
 export function renderSections(view: SessionView, options: SectionOptions = {}): string {
@@ -158,8 +244,10 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Aligns the actions of one section, so the eye reads them as a column.
   const widthOf = (agents: readonly AgentView[]) =>
     Math.max(0, ...agents.map((agent) => labelOf(agent, tagOf(agent)).length));
-  const line = (agent: AgentView, width: number) =>
-    renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
+  const line = (agent: AgentView, width: number) => {
+    const text = renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
+    return options.contextHints && contextHint(agent) ? `${text}${CONTEXT_HINT_SUFFIX}` : text;
+  };
   const out: string[] = [];
   const mainTag = tagOf(view);
   // Always shown, so the sections below never jump when a turn starts or ends.
@@ -168,11 +256,14 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
     `  ${renderMainLine(view.main, view.turn, options.reader)}`,
     '',
   );
-  out.push(options.reader === 'model' ? 'Waiting on supervisor' : WAITING_HEADER);
-  if (view.waiting.length === 0) out.push('  nothing');
-  const waitingWidth = widthOf(view.waiting);
-  view.waiting.forEach((agent, index) => {
-    out.push(`  ${index + 1}.${agent.pinned ? '📌' : ''} ${line(agent, waitingWidth)}`);
+  out.push(options.reader === 'model' ? 'Waiting on the user' : WAITING_HEADER);
+  const waiting = options.waiting ?? view.waiting;
+  if (waiting.length === 0) out.push('  nothing');
+  const waitingWidth = widthOf(waiting.filter((row) => typeof row !== 'string'));
+  waiting.forEach((row, index) => {
+    const text =
+      typeof row === 'string' ? ` ${row}` : `${row.pinned ? '📌' : ''} ${line(row, waitingWidth)}`;
+    out.push(`  ${index + 1}.${text}`);
   });
   const jobIds = new Set(view.jobs.map((job) => job.id));
   const blocks = [
@@ -205,6 +296,9 @@ export function renderStatus(view: StatusView): string {
     '',
     ...(kinds ? [kinds] : []),
     forModel(LEGEND),
+    ...(view.sessions.some((session) => session.agents.some((agent) => agent.stopped))
+      ? [`${STOPPED_EMOJI} down or paused`]
+      : []),
   ].join('\n');
 }
 
@@ -214,17 +308,22 @@ export function renderReportHeader(agent: AgentView): string {
   return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 
-export function renderAgentListLine(agent: AgentView): string {
-  const action = agent.status === 'running' ? '' : ` → ${agent.gesture}`;
+export function renderAgentListLine(agent: AgentView, failure?: string): string {
+  const next = agent.planApproved ? agent.action : `→ ${agent.gesture}`;
+  const action = agent.status === 'running' ? '' : ` ${next}`;
   const target = agent.target ? ` on ${agent.target}` : '';
   const blocked = agent.blockedOn
     ? ` blocked on ${agent.blockedOn}`
     : agent.blockedCause
       ? ` blocked by environment: ${agent.blockedCause}`
       : '';
-  const note = agent.note ? ` — ${agent.note}` : '';
+  const beside = noteBeside(agent);
+  const note = beside ? ` — ${beside}` : '';
+  const wait = roomWait(agent);
+  const held = wait ? ` [${wait}]` : '';
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}${job}`;
+  const state = failure === undefined ? (stopText(agent) ?? agent.status) : `failed: ${failure}`;
+  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

@@ -1,5 +1,15 @@
 import type { HarnessCommands } from './store.ts';
-import { matchActions, namespacesOf, ranked, type ActionRow, actionsOf } from '../shell/actions.ts';
+import {
+  type ActionRow,
+  actionsOf,
+  fullName,
+  listedPresets,
+  matchActions,
+  namespacesOf,
+  parseAction,
+  type Preset,
+  ranked,
+} from '../shell/actions.ts';
 import type { Command } from '../shell/commands.ts';
 import type { AgentView } from '../desk/status.ts';
 import { statusEmoji } from '../desk/status.ts';
@@ -27,11 +37,15 @@ export function asTyped(row: Row, from: number, text: string): boolean {
   return row.insert === text.slice(from);
 }
 
-export type AgentChoice = Pick<AgentView, 'name' | 'kind' | 'status' | 'actionText'>;
+export type AgentChoice = Pick<AgentView, 'name' | 'kind' | 'status' | 'actionText'> & {
+  // The title of the job it is the orchestrator of.
+  leads?: string | undefined;
+};
 
 export interface CompletionData<Host = unknown> {
   commands: readonly Command<Host>[];
   host: Host;
+  presets?: readonly Preset[];
   // Empty where a message only reaches the main.
   agents: readonly AgentChoice[];
   // The harness's own commands, under its name; null where none can be sent.
@@ -39,11 +53,19 @@ export interface CompletionData<Host = unknown> {
 }
 
 export function agentDetail(agent: AgentChoice): string {
-  return [agent.kind, statusEmoji(agent.status), agent.actionText].filter(Boolean).join(' · ');
+  const kind = agent.leads === undefined ? agent.kind : `${agent.kind} of ${agent.leads}`;
+  return [kind, statusEmoji(agent.status), agent.actionText].filter(Boolean).join(' · ');
 }
 
 function agentRows(agents: readonly AgentChoice[], word: string): Row[] {
-  return ranked(agents, (agent) => agent.name, word).map((agent) => ({
+  const leadersFirst = agents.toSorted(
+    (left, right) => Number(right.leads !== undefined) - Number(left.leads !== undefined),
+  );
+  // Also found by its job's title.
+  const names = (agent: AgentChoice) => ranked([agent], () => agent.leads ?? '', word).length > 0;
+  const byName = ranked(leadersFirst, (agent) => agent.name, word);
+  const byJob = word ? leadersFirst.filter((agent) => agent.leads && names(agent)) : [];
+  return [...new Set([...byName, ...byJob])].map((agent) => ({
     insert: `@${agent.name} `,
     label: `@${agent.name}`,
     detail: agentDetail(agent),
@@ -97,10 +119,24 @@ async function actionSuggestions<Host>(
   data: CompletionData<Host>,
 ): Promise<Suggested | null> {
   const line = text.slice(1);
+  const [head = ''] = line.split(/\s/);
+  // `/gui …` is the harness's own line when it has a `gui` command.
+  if (head !== line && data.harness && namespacesOf(data.commands).includes(head)) {
+    const listed = await data.harness.commands();
+    if (listed.some(({ name, aliases }) => name === head || aliases?.includes(head))) return null;
+  }
   const found: ActionRow<Host>[] = await matchActions(line, data.commands, data.host);
   const first = found[0];
-  // An argument: only its word is replaced.
+  // An argument: only its word is replaced, unless the whole line has to be written anew.
   if (first?.word !== undefined) {
+    if (parseAction(line, data.commands)?.type === 'namespace') {
+      const rows = found.map((row) => ({
+        insert: `/${row.text}`,
+        label: row.label,
+        detail: row.detail,
+      }));
+      return { from: 0, rows, complete: false };
+    }
     const word = line.split(/\s+/).at(-1)!;
     const rows = found.map((row) => ({ insert: row.word!, label: row.label, detail: row.detail }));
     return suggested(text.length - word.length, word, rows);
@@ -111,21 +147,43 @@ async function actionSuggestions<Host>(
     detail: [row.detail, row.keys].filter(Boolean).join(' · '),
   }));
   const groups: Group[] = [{ name: 'Rucher', rows: own }];
+  let typedWhole = false;
   const word = line.toLowerCase();
-  if (!/\s/.test(line) && data.harness) {
+  const oneWord = !/\s/.test(line);
+  const presets = oneWord ? listedPresets(data.presets ?? [], word) : [];
+  const usable = presets.filter((preset) => !preset.refusal).map((preset) => preset.name);
+  const presetGroup: Group = {
+    name: 'Presets',
+    rows: presets.map(({ name, detail, refusal }) => ({
+      insert: `/${name}${refusal ? '' : ' '}`,
+      label: `/${name}`,
+      detail,
+    })),
+  };
+  groups.push(presetGroup);
+  if (oneWord && data.harness) {
     const hidden = new Set([
-      ...namespacesOf(data.commands),
-      ...actionsOf(data.commands).flatMap((action) => action.replaces ?? []),
+      ...actionsOf(data.commands).flatMap((action) => [
+        fullName(action),
+        ...(action.replaces ?? []),
+      ]),
+      ...usable,
     ]);
     const listed = (await data.harness.commands()).filter((command) => !hidden.has(command.name));
     const harness = { name: data.harness.name, rows: harnessRows(listed, word) };
     // Enter takes the first row: a harness command typed whole keeps it.
-    const exact =
+    typedWhole =
       !first?.action?.replaces?.includes(word) &&
       first?.label !== word &&
       listed.some((command) => harnessNames(command).includes(word));
-    if (exact) groups.unshift(harness);
+    if (typedWhole) groups.unshift(harness);
     else groups.push(harness);
+  }
+  // Enter takes a preset typed whole, or else one no action nor harness command goes by the name of.
+  const unclaimed = !typedWhole && found.every((row) => row.kind === 'value');
+  if (usable.includes(word) || (word && usable.length && unclaimed)) {
+    groups.splice(groups.indexOf(presetGroup), 1);
+    groups.unshift(presetGroup);
   }
   const filled = groups.filter((group) => group.rows.length > 0);
   const headed = filled.some((group) => group.name !== 'Rucher');

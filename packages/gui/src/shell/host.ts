@@ -2,10 +2,17 @@ import type { JobView, PendingItem } from '@rucher/protocol';
 import { nextTick } from 'vue';
 import { agentWorks, isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
 import { agentDetail } from '../chat/complete.ts';
-import { composerFocused, focusComposer, submitComposer } from '../chat/focus.ts';
+import {
+  composerFocused,
+  focusComposer,
+  jumpInThread,
+  shownThread,
+  submitComposer,
+} from '../chat/focus.ts';
 import { hasFoldLines, selectLine } from '../chat/folds.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { openMadeProposal, spawnAgent } from '../desk/actions.ts';
+import { isMine } from '../desk/jobs.ts';
 import type { AgentView } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Series } from '../item/store.ts';
@@ -18,9 +25,10 @@ import { createReport } from '../report/store.ts';
 import { typedForm, typedOption } from '../report/typed.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
+import { times } from '../chat/times.ts';
 import type { Workspaces } from '../workspaces/store.ts';
 import type { Value } from './actions.ts';
-import { type CommandHost, step } from './commands.ts';
+import { type CommandHost, step, type SpecsAt } from './commands.ts';
 import type { Notice } from './notice.ts';
 
 export interface HostContext {
@@ -49,7 +57,8 @@ export interface HostContext {
     pickImages(): unknown;
     attach(): unknown;
   } | null;
-  tree: () => { focus(): void; openNew(): void } | null;
+  specs: () => { readonly reading: boolean; open(at?: SpecsAt): unknown } | null;
+  tree: () => { focus(): void; focusSearch(): void; openNew(): void } | null;
   jobs: () => { focus(): void } | null;
 }
 
@@ -90,11 +99,19 @@ export function createHost(context: HostContext) {
     void nextTick(() => context.chatView()?.focusItem());
   }
 
+  // Those waiting, and those of an approved plan or left to their job's owner, which still take
+  // actions.
+  function actionable(): AgentView[] {
+    const view = context.session()?.view;
+    const others = view?.agents.filter((agent) => agent.planApproved || agent.expected) ?? [];
+    return [...(view?.waiting ?? []), ...others];
+  }
+
   // The agent a typed name means, `@` or not, or why it cannot be acted on.
   function waitingAgent(typed: string): { session: string; agent: AgentView } | string {
     const name = bare(typed);
     const session = context.session();
-    const agent = session?.view?.waiting.find((item) => item.name === name);
+    const agent = actionable().find((item) => item.name === name);
     return session && agent ? { session: session.id, agent } : `${name} does not wait on you.`;
   }
 
@@ -148,6 +165,8 @@ export function createHost(context: HostContext) {
         job.can !== undefined && job.agents.some((agent) => agentWorks(state, session, agent)),
     );
 
+  const doable = () => jobsWhere((_, job) => job.can?.done !== undefined);
+
   const host: CommandHost = {
     get canLaunch() {
       return served() !== null;
@@ -157,14 +176,29 @@ export function createHost(context: HostContext) {
       return can?.message === true || can?.takeOver === true;
     },
     get canOpenPending() {
-      return context.openedItem() !== undefined || (context.session()?.pending.length ?? 0) > 0;
+      return (
+        context.openedItem() !== undefined || (context.session()?.pending.some(isMine) ?? false)
+      );
     },
     get canOpenDetail() {
       return context.readable() !== undefined;
     },
     get modalOpen() {
-      return modal.state.view !== null || context.chatView()?.referencesOpen === true;
+      return (
+        modal.state.view !== null ||
+        desk.state.jobDone.open !== null ||
+        context.chatView()?.referencesOpen === true ||
+        context.specs()?.reading === true
+      );
     },
+    get hasThread() {
+      return shownThread() !== null;
+    },
+    jumpInThread,
+    get canShowSpecs() {
+      return Boolean(workspaces.active.value);
+    },
+    showSpecs: (at) => void context.specs()?.open(at),
     get canReference() {
       return context.session() !== undefined;
     },
@@ -233,11 +267,26 @@ export function createHost(context: HostContext) {
     get canArchive() {
       return context.session()?.can.archive === true;
     },
+    get canDone() {
+      return context.session()?.can.done === true && connected();
+    },
+    get canHide() {
+      return context.session()?.can.hide === true && connected();
+    },
+    get canPin() {
+      return context.session()?.can.pin === true && connected();
+    },
+    get canUnpin() {
+      return context.session()?.can.unpin === true && connected();
+    },
     get canCloseSession() {
       return context.session()?.can.close === true;
     },
     get canCreateSession() {
       return Boolean(context.workspace()) && connected();
+    },
+    get canSearch() {
+      return Boolean(workspaces.active.value);
     },
     get canRenameSession() {
       return context.session()?.can.rename === true && connected();
@@ -254,10 +303,7 @@ export function createHost(context: HostContext) {
       await spawnAgent(desk, launcher, target.session, args ? { pick, task } : {});
       return null;
     },
-    launchTypes: () => [
-      ...launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
-      ...launcher.state.workflows.map((row) => ({ value: row.name, detail: 'workflow' })),
-    ],
+    launchTypes: () => launcher.state.kinds.map((row) => ({ value: row.name, detail: 'agent' })),
     focusComposer() {
       series.leave();
       void focusComposer();
@@ -269,6 +315,10 @@ export function createHost(context: HostContext) {
     focusTree() {
       layout.hidden.left = false;
       void nextTick(() => context.tree()?.focus());
+    },
+    focusSearch() {
+      layout.hidden.left = false;
+      void nextTick(() => context.tree()?.focusSearch());
     },
     focusDesk() {
       layout.hidden.right = false;
@@ -302,11 +352,14 @@ export function createHost(context: HostContext) {
         host.openPending();
         return null;
       }
-      if (rest.length > 0) return 'One action at a time: /agent next [agent] [action].';
+      if (rest.length > 0) return 'One action at a time: /agent:next [agent] [action].';
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       const { session, agent } = found;
-      const item = context.session()?.pending.find((one) => one.agent === agent.name);
+      const current = context.session();
+      const item = [...(current?.pending ?? []), ...(current?.view?.aside ?? [])].find(
+        (one) => one.agent === agent.name,
+      );
       if (!action) {
         if (!item) return `${agent.name} has nothing to answer.`;
         open(item.id);
@@ -316,13 +369,13 @@ export function createHost(context: HostContext) {
     },
     async modify(args) {
       const [, name, text] = /^(\S+)\s+([\s\S]+)$/.exec(args) ?? [];
-      if (!name || !text) return 'Say who and what: /agent modify <agent> <changes>.';
+      if (!name || !text) return 'Say who and what: /agent:modify <agent> <changes>.';
       const found = waitingAgent(name);
       if (typeof found === 'string') return found;
       notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
       return null;
     },
-    waitingAgents: () => (context.session()?.view?.waiting ?? []).map(agentValue),
+    waitingAgents: () => actionable().map(agentValue),
     async nextOptions(typed) {
       const found = waitingAgent(typed);
       if (typeof found === 'string') return [];
@@ -377,12 +430,22 @@ export function createHost(context: HostContext) {
       const session = context.session();
       const found = jobIn(renamable(), args);
       if (!session || !found) return 'No such job can be renamed.';
-      if (!found.rest) return 'Say the new name: /job rename <job> <name>.';
+      if (!found.rest) return 'Say the new name: /job:rename <job> <name>.';
       await desk.request('job.rename', {
         session: session.id,
         job: found.job.id,
         title: found.rest,
       });
+      return null;
+    },
+    doableJobs: () => doable().map(jobValue),
+    declareJobDone(args) {
+      const session = context.session();
+      const found = jobIn(doable(), args);
+      if (!session || !found || found.rest) return `Job ${args} cannot be declared done now.`;
+      // Where a refusal is listed.
+      layout.hidden.right = false;
+      desk.jobDone.start({ session: session.id, job: found.job.id });
       return null;
     },
     stoppableJobs: () => stoppable().map(jobValue),
@@ -408,6 +471,7 @@ export function createHost(context: HostContext) {
       if (target && current) chat.setMode(target, current.mode === 'full' ? 'messages' : 'full');
     },
     toggleVim: () => vimStore.toggle(),
+    toggleTimes: () => times.toggle(),
     stop() {
       if (state.selected) void chat.interrupt(state.selected);
     },
@@ -420,12 +484,29 @@ export function createHost(context: HostContext) {
     archive() {
       if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
     },
+    done() {
+      if (state.selected) desk.doneSession(state.selected.session).catch(fail);
+    },
+    hide() {
+      if (state.selected) desk.hideSession(state.selected.session).catch(fail);
+    },
+    pin() {
+      if (state.selected) desk.pinSession(state.selected.session).catch(fail);
+    },
+    unpin() {
+      if (state.selected) desk.unpinSession(state.selected.session).catch(fail);
+    },
     async createSession(name) {
       const workspace = context.workspace();
       if (!name) {
         layout.hidden.left = false;
         void nextTick(() => context.tree()?.openNew());
       } else if (workspace) await desk.createSession(workspace, name);
+      return null;
+    },
+    async createTempSession(name) {
+      const workspace = context.workspace();
+      if (workspace) await desk.createSession(workspace, name, true);
       return null;
     },
     async renameSession(name) {

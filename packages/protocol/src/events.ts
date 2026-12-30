@@ -1,12 +1,16 @@
 import type * as z from 'zod/v4';
 import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
+import { ApplyBlockedEventSchema, ApplyChangedEventSchema } from './apply.ts';
+import { JobEventSchema } from './orchestrator.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
+  ActionsChangedEventSchema,
   AttentionEventSchema,
   ChangesEventSchema,
   ChatCompactingEventSchema,
   ChatDeltaEventSchema,
   ChatMessageEventSchema,
+  ChatProgressEventSchema,
   ChatQueuedEventSchema,
   ChatReasoningEventSchema,
   ChatToolEventSchema,
@@ -15,14 +19,17 @@ import {
   JobChangedEventSchema,
   JournalAppendedEventSchema,
   LineReceivedEventSchema,
+  MachineChangedEventSchema,
   PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
+  PromptSuggestionEventSchema,
   ReplyChangedEventSchema,
   SessionChangedEventSchema,
   TurnChangedEventSchema,
   UsageEventSchema,
 } from './server.ts';
+import { PresetsChangedEventSchema } from './catalog.ts';
 
 // Payloads of events caused by a command carry the command's `actor`. Carnet state (agents, questions,
 // findings, discussions, the Main line) reaches clients only through `changes`: an event names only
@@ -38,12 +45,14 @@ export const EVENTS = {
   attention: finalEvent(AttentionEventSchema),
 
   'chat.delta': finalEvent(ChatDeltaEventSchema),
+  'chat.progress': finalEvent(ChatProgressEventSchema),
   'chat.message': finalEvent(ChatMessageEventSchema),
   'chat.queued': finalEvent(ChatQueuedEventSchema),
   'chat.withdrawn': finalEvent(ChatWithdrawnEventSchema),
   'chat.compacting': finalEvent(ChatCompactingEventSchema),
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
+  'prompt.suggestion': finalEvent(PromptSuggestionEventSchema),
   usage: finalEvent(UsageEventSchema),
   context: finalEvent(ContextEventSchema),
 
@@ -54,6 +63,12 @@ export const EVENTS = {
   'reply.changed': finalEvent(ReplyChangedEventSchema),
   'line.received': finalEvent(LineReceivedEventSchema),
   'job.changed': finalEvent(JobChangedEventSchema),
+  'actions.changed': finalEvent(ActionsChangedEventSchema),
+  'job.event': finalEvent(JobEventSchema),
+  'apply.changed': finalEvent(ApplyChangedEventSchema),
+  'apply.blocked': finalEvent(ApplyBlockedEventSchema),
+  'presets.changed': finalEvent(PresetsChangedEventSchema),
+  'machine.changed': finalEvent(MachineChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

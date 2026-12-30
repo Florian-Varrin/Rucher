@@ -4,6 +4,7 @@ import {
   AGENT_WORKSPACE,
   V22_CHANGE_SOURCES,
 } from './v22-change-sources.ts';
+import { V68_CHANGE_SOURCES } from './v68-change-sources.ts';
 
 // Every state change reaches the feed through triggers, so no write site has to remember it.
 // No trigger names a column list: an ADD COLUMN leaves them as they are. A migration that rebuilds
@@ -16,12 +17,18 @@ export const CHANGE_ENTITIES = [
   'table',
   'event',
   'reference',
-  'workflow_run',
   'question',
   'finding',
   'discussion',
   'launch_proposal',
   'job',
+  'passed_up',
+  'step',
+  'plan_version',
+  'apply',
+  'permission',
+  'token_limit',
+  'spec_folder',
 ] as const;
 
 export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
@@ -38,6 +45,8 @@ export interface ChangeSource {
   asUpdate?: boolean;
   // A row deleted with its parent: the parent's own delete is the change.
   parent?: string;
+  // One change per row of it, as for a row that several sessions hold.
+  from?: string;
 }
 
 // An open or settled discussion moves the feed even when its agent's status does not.
@@ -70,11 +79,41 @@ export const JOB_CHANGE_SOURCE: ChangeSource = {
   payload: "json_object('state', {r}.state)",
 };
 
+export const PASSED_UP_CHANGE_SOURCE: ChangeSource = {
+  table: 'passed_up',
+  entity: 'passed_up',
+  id: '{r}.item',
+  session: '{r}.session',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
+  payload: 'NULL',
+};
+
+// Why each other table needs no trigger of its own.
+export const UNFED_TABLES: Readonly<Record<string, string>> = {
+  agent_lines: 'written by the feed from the changes it reads, and told with them',
+  agent_messages: 'held until an agent reads it, and told by the chat events',
+  changes: 'the feed itself',
+  decisions: 'a journal of judgements, read when asked for',
+  discussion_turns: 'marks a place in a transcript, written with its discussion',
+  main_context: 'what the session is yet to be told, which no view holds',
+  message_queue: 'told by the chat events',
+  reply_lines: 'told by reply.changed',
+  room_queue: 'written with the row of its agent',
+  search_docs: 'an index of rows that tell themselves',
+  search_sources: 'an index of rows that tell themselves',
+  spec_given: 'what a session was last told of its specs',
+  spec_indexes: 'a copy of files, read with them',
+  spec_reads: 'what a reader was given, read when asked for',
+  spec_snapshots: 'a copy of files, read with them',
+};
+
 const CHANGE_SOURCES: readonly ChangeSource[] = [
-  ...V22_CHANGE_SOURCES.filter((source) => source.entity !== 'note'),
+  ...V22_CHANGE_SOURCES.filter((source) => !['note', 'workflow_run'].includes(source.entity)),
   DISCUSSION_CHANGE_SOURCE,
   LAUNCH_PROPOSAL_CHANGE_SOURCE,
   JOB_CHANGE_SOURCE,
+  PASSED_UP_CHANGE_SOURCE,
+  ...V68_CHANGE_SOURCES,
 ];
 
 const OPS = [
@@ -90,12 +129,13 @@ function sourceTriggers(source: ChangeSource): string {
     const name = `${source.table}_changes_${op}`;
     const fill = (expression: string) => expression.replaceAll('{r}', row);
     const payload = op === 'delete' ? 'NULL' : fill(source.payload);
+    const from = source.from ? ` FROM ${fill(source.from)}` : '';
     return `
 DROP TRIGGER IF EXISTS ${name};
 CREATE TRIGGER ${name} AFTER ${event} ON ${source.table} BEGIN
   INSERT INTO changes (at, workspace, session, entity, id, op, payload)
   SELECT ${NOW}, ${fill(source.workspace)}, ${fill(source.session)}, '${source.entity}',
-    CAST(${fill(source.id)} AS TEXT), '${source.asUpdate ? 'update' : op}', ${payload}
+    CAST(${fill(source.id)} AS TEXT), '${source.asUpdate ? 'update' : op}', ${payload}${from}
   WHERE ${fill(source.parent ?? '1')};
 END;`;
   }).join('\n');

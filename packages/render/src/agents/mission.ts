@@ -7,7 +7,7 @@ export type MissionAttachment =
 
 export interface ColdMissionInput {
   task: string | undefined;
-  step?: { workflow: string; index: number } | undefined;
+  step?: { chain: string; index: number } | undefined;
   attachments: readonly MissionAttachment[];
 }
 
@@ -49,7 +49,7 @@ export function coldMissionText(input: ColdMissionInput): string {
   const task = input.task?.trim();
   const lines = task ? [sentence(task)] : [];
   const context = [
-    input.step ? `Step ${input.step.index + 1} of the ${input.step.workflow} workflow.` : '',
+    input.step ? `Step ${input.step.index + 1} of the ${input.step.chain} chain.` : '',
     input.attachments.length ? `Attached: ${joined(input.attachments.map(attachmentLabel))}.` : '',
   ].filter(Boolean);
   if (context.length > 0) lines.push('', context.join(' '));
@@ -60,7 +60,7 @@ export interface LaunchRequestInput {
   proposal: number;
   instruction: string;
   // What the human chose, kept as chosen; none when the main decides.
-  pick?: { name: string; workflow: boolean } | undefined;
+  kind?: string | undefined;
   attachments: readonly MissionAttachment[];
   // The attachments as launch_prepare takes them.
   attachmentInputs?: readonly unknown[] | undefined;
@@ -68,11 +68,9 @@ export interface LaunchRequestInput {
 
 /** What the main receives when the human asks it to prepare a launch. */
 export function launchRequestText(input: LaunchRequestInput): string {
-  const pick = !input.pick
-    ? 'Kind or workflow: not chosen, pick it.'
-    : input.pick.workflow
-      ? `Workflow: ${input.pick.name}, chosen by the human, keep it. Write the first step's brief only.`
-      : `Kind: ${input.pick.name}, chosen by the human, keep it.`;
+  const pick = input.kind
+    ? `Kind: ${input.kind}, chosen by the human, keep it.`
+    : 'Kind: not chosen, pick it.';
   const lines = [`Launch request ${input.proposal}.`, '', input.instruction.trim(), '', pick];
   if (input.attachments.length > 0) {
     lines.push(
@@ -81,7 +79,7 @@ export function launchRequestText(input: LaunchRequestInput): string {
   }
   lines.push(
     'A fork needs no mission.',
-    `Call \`launch_prepare\` with proposal ${input.proposal}: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the supervisor does.`,
+    `Call \`launch_prepare\` with proposal ${input.proposal}: a name, a one-line task label, the mode, and for a cold agent a mission, \`why\` and \`done\` written from the conversation. Do not launch it: the supervisor does.`,
   );
   return lines.join('\n');
 }

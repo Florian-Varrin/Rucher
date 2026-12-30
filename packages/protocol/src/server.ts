@@ -1,10 +1,12 @@
 import * as z from 'zod/v4';
-import { PendingItemSchema, ReplyLineSchema } from './pending.ts';
+import { JobStepViewSchema, StepProblemSchema, UndrawnStepSchema } from './step.ts';
+import { PendingEntrySchema, PendingItemSchema, ReplyLineSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
   ContextGaugeSchema,
   HarnessInfoSchema,
+  MachineStateSchema,
   ToolFields,
   PermissionCauseSchema,
   PermissionQuestionSchema,
@@ -14,6 +16,7 @@ import {
   SessionKindSchema,
   SessionSummarySchema,
   StatusViewSchema,
+  ToolCategorySchema,
 } from './state.ts';
 
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
@@ -21,7 +24,7 @@ import {
 
 import { EffortSchema } from './effort.ts';
 
-export { EFFORTS, EffortSchema, isEffort } from './effort.ts';
+export { EFFORTS, EffortSchema, isEffort, modelNamed } from './effort.ts';
 
 const session = z.string().min(1);
 
@@ -33,7 +36,12 @@ export const StateSnapshotResultSchema = z.object({
   workspaces: z.array(StatusViewSchema),
   runners: z.array(RunnerInfoSchema),
   harnesses: z.array(HarnessInfoSchema),
+  // Absent while the machine is calm, and on an older server.
+  machine: MachineStateSchema.optional(),
 });
+
+// Without `machine` once calm again.
+export const MachineChangedEventSchema = z.object({ machine: MachineStateSchema.optional() });
 
 export const StateSubscribeParamsSchema = z.object({
   since: z.number().int().nonnegative().optional(),
@@ -67,6 +75,11 @@ export const SessionCreateParamsSchema = z.object({
 
 export const SessionRefParamsSchema = z.object({ session });
 
+// confirmed: go on although a turn or agents are running.
+export const SessionDetachParamsSchema = SessionRefParamsSchema.extend({
+  confirmed: z.boolean().optional(),
+});
+
 export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
   purge: z.boolean().optional(),
 });
@@ -81,6 +94,15 @@ export const JobRenameResultSchema = z.object({
   job: z.object({ id: z.number().int().positive(), title: z.string() }),
 });
 export const JobStopParamsSchema = z.object(jobRef);
+export const JobDoneParamsSchema = z.object({
+  ...jobRef,
+  summary: z.string().optional(),
+  commit: z.boolean().optional(),
+  // Of what the user was shown: a commit of anything else asks again.
+  stamp: z.string().optional(),
+});
+// Refused with what is missing; this is the end as recorded.
+export const JobDoneResultSchema = z.object({ summary: z.string() });
 export const JobStopResultSchema = z.object({
   // The agents whose turn was interrupted: they stay open.
   interrupted: z.array(z.string()),
@@ -89,6 +111,17 @@ export const JobStopResultSchema = z.object({
   // Interrupted agents a queued message puts back to work.
   goesOn: z.array(z.string()).optional(),
 });
+
+/** Starts again a step that is blocked, or sets a step aside so those waiting for it go on. */
+export const JobStepParamsSchema = z.object({
+  ...jobRef,
+  step: z.string().min(1),
+  action: z.enum(['start', 'skip']),
+});
+export const JobStepResultSchema = z.object({});
+/** Lets the steps of a job stopped by hand start again. */
+export const JobResumeParamsSchema = z.object(jobRef);
+export const JobResumeResultSchema = z.object({});
 
 export const FindParamsSchema = z
   .object({
@@ -202,6 +235,33 @@ export const ChatEditParamsSchema = z
 // False once the message no longer waits in the queue.
 export const ChatEditResultSchema = z.object({ edited: z.boolean() });
 
+// When a waiting message of the session is sent: once the turn ends, after the running call
+// without cutting it, or at once by cutting the turn.
+export const SendMomentSchema = z.enum(['turn', 'call', 'now']);
+export type SendMoment = z.infer<typeof SendMomentSchema>;
+export const ChatMomentParamsSchema = z.object({
+  session,
+  messageId: z.string().min(1),
+  moment: SendMomentSchema,
+});
+// Why the message keeps the moment it had, as a sentence; absent once it has the one asked.
+export const ChatMomentResultSchema = z.object({ refused: z.string().optional() });
+
+export const SendTimingSchema = z.object({
+  chosen: SendMomentSchema,
+  // The one a single gesture moves to; absent when no other is possible.
+  next: SendMomentSchema.optional(),
+  options: z.array(
+    z.object({
+      moment: SendMomentSchema,
+      label: z.string(),
+      // Why it cannot be chosen.
+      unavailable: z.string().optional(),
+    }),
+  ),
+});
+export type SendTiming = z.infer<typeof SendTimingSchema>;
+
 // Without a message, the first queued one.
 export const ChatForceParamsSchema = z.object({ session, messageId: z.string().min(1).optional() });
 export const ChatForceResultSchema = z.object({
@@ -234,6 +294,8 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
+  // When it was sent, for one that waited in the session's queue: `at` is when it was read.
+  sentAt: z.string().optional(),
   // `event`: a line the harness injected. `job`: the place of a job's line, told whole in `jobs`
   // under the same id. `reply`: what a reply of the supervisor did, in `reply`. The last two are
   // merged in by time on the main's history.
@@ -267,6 +329,8 @@ export const QueuedMessageSchema = z.object({
   state: z.enum(['queued', 'forced']),
   // The line of a text the server sent on its own; such a message cannot be edited.
   label: z.string().optional(),
+  // The session's queue only.
+  timing: SendTimingSchema.optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 
@@ -290,6 +354,25 @@ export const ChatHistoryParamsSchema = z
     message: 'agent and thread are exclusive',
     path: ['thread'],
   });
+// A job of several steps or with an orchestrator, as its line shows it: worded by the server.
+export const JobBlockSchema = z.object({
+  // The folded line.
+  head: z.string(),
+  // What happened, by step, oldest first.
+  groups: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      lines: z.array(z.object({ id: z.string(), text: z.string(), at: z.string() })),
+    }),
+  ),
+  // Says how many lines before those of `groups` are left out.
+  earlier: z.string().optional(),
+  // What the job gave back once finished.
+  summary: z.string().optional(),
+});
+export type JobBlock = z.infer<typeof JobBlockSchema>;
+
 // What happened to the agents of one job, as one line of the main's chat. An agent without a job
 // has its own.
 export const JobLineSchema = z.object({
@@ -300,6 +383,9 @@ export const JobLineSchema = z.object({
   text: z.string(),
   // When its job was opened, else its first event's: the line's place.
   at: z.string(),
+  // It only says what an action line already says: nothing to show.
+  quiet: z.literal(true).optional(),
+  block: JobBlockSchema.optional(),
   // Oldest first. `received`: what the session read about one; `pending`: it goes to the session
   // with the next message. Most events have neither: they are never sent.
   events: z.array(
@@ -315,6 +401,28 @@ export const JobLineSchema = z.object({
 });
 export type JobLine = z.infer<typeof JobLineSchema>;
 
+// A gesture on one or several agents, as its own line of a thread.
+export const ActionLineSchema = z.object({
+  // `act-<id>`: the place of the line in `messages` carries the same.
+  id: z.string(),
+  at: z.string(),
+  // Who did what, such as `Session started` or `You could not resume`.
+  text: z.string(),
+  // What the human typed to ask for it, shown as their message above the line.
+  message: z.string().optional(),
+  // `known`: an agent of that name exists, closed or not, so it can be opened.
+  agents: z.array(z.object({ name: z.string().min(1), known: z.boolean() })),
+  by: z.enum(['session', 'orchestrator', 'user', 'rucher']).optional(),
+  // Why it failed, or what still holds it back.
+  reason: z.string().optional(),
+  failed: z.literal(true).optional(),
+  // The orchestrator that made it: the line is in its thread too.
+  lead: z.string().optional(),
+  // The tool calls it stands for, which a client leaves out of its list.
+  calls: z.array(z.string()),
+});
+export type ActionLine = z.infer<typeof ActionLineSchema>;
+
 export const ChatHistoryResultSchema = z.object({
   messages: z.array(ChatMessageSchema),
   // Entries of the whole conversation before the first one returned, and in all.
@@ -326,6 +434,8 @@ export const ChatHistoryResultSchema = z.object({
   restarted: z.literal(true).optional(),
   // The main's only: every job line of the session as it stands, in the page or not.
   jobs: z.array(JobLineSchema).optional(),
+  // Every action line of the session for the main, an orchestrator's own for its thread.
+  actions: z.array(ActionLineSchema).optional(),
   // The number the conversation's next image takes.
   nextImage: z.number().int().positive().optional(),
 });
@@ -373,7 +483,13 @@ export const PermissionResolveParamsSchema = z.object({
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
 
 export const PendingListParamsSchema = z.object({ session });
-export const PendingListResultSchema = z.object({ items: z.array(PendingItemSchema) });
+export const PendingListResultSchema = z.object({
+  items: z.array(PendingItemSchema),
+  // Absent on an older server.
+  entries: z.array(PendingEntrySchema).optional(),
+  // What can still be answered on agents that ask nothing.
+  aside: z.array(PendingItemSchema).optional(),
+});
 
 export const PendingReplyParamsSchema = z.object({
   session,
@@ -408,6 +524,19 @@ export const PlanShowResultSchema = z.object({
   content: z.string(),
   frozen: z.boolean(),
   versions: z.array(z.object({ n: planVersion, author: planAuthor, at: z.string() })),
+  // The `steps` block of this content, none started; `problems` instead when one is refused.
+  steps: z.array(JobStepViewSchema).optional(),
+  problems: z.array(StepProblemSchema).optional(),
+  // What could not be checked or will be set aside: blocks nothing.
+  warnings: z.array(StepProblemSchema).optional(),
+  // With `problems`: what can still be shown of the refused block.
+  draft: z.array(JobStepViewSchema).optional(),
+  // With `problems`: the written steps `draft` does not hold.
+  undrawn: z.array(UndrawnStepSchema).optional(),
+  // A step's run can be changed with `plan.setStep`, unless `refused` says why not.
+  stepEdit: z.object({ refused: z.string().optional() }).optional(),
+  // While a version waits beside the approved steps: what it changes.
+  amendment: z.string().optional(),
 });
 
 export const PlanSaveParamsSchema = z.object({
@@ -417,7 +546,43 @@ export const PlanSaveParamsSchema = z.object({
   // The version the content was edited from.
   base: planVersion,
 });
-export const PlanSaveResultSchema = z.object({ version: planVersion });
+export const PlanSaveResultSchema = z.object({
+  version: planVersion,
+  // Of the saved content, as in `plan.show`.
+  problems: z.array(StepProblemSchema).optional(),
+  warnings: z.array(StepProblemSchema).optional(),
+});
+
+const planRunField = z.enum(['harness', 'model', 'effort']);
+// Null: the step names nothing.
+const planRunValue = z.string().min(1).nullable();
+
+export const PlanStepChoicesParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  step: z.string().min(1),
+});
+export const PlanStepChoicesResultSchema = z.object({
+  fields: z.array(
+    z.object({
+      field: planRunField,
+      label: z.string(),
+      // What the step writes.
+      value: planRunValue,
+      choices: z.array(z.object({ value: planRunValue, label: z.string() })),
+    }),
+  ),
+});
+
+export const PlanSetStepParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  // The version the step was read from.
+  base: planVersion,
+  step: z.string().min(1),
+  field: planRunField,
+  value: planRunValue,
+});
 
 export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });
 
@@ -473,6 +638,8 @@ export const ChatWithdrawnEventSchema = z.object({
 // A compaction starts or ends, whether or not a turn runs. A finished one is told by a
 // `chat.message` of kind `event`, under the id its entry has in `chat.history`.
 export const ChatCompactingEventSchema = z.object({ ...fromRunner, active: z.boolean() });
+// The next message the harness proposes to the session; `null` withdraws it.
+export const PromptSuggestionEventSchema = z.object({ session, text: z.string().nullable() });
 export const ChatMessageEventSchema = ChatTextMessageEventSchema;
 export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
 export const ChatReasoningEventSchema = z.object({
@@ -481,6 +648,14 @@ export const ChatReasoningEventSchema = z.object({
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
+export const PROGRESS = ['thinking', 'writing', 'call'] as const;
+// What the model has begun to write; `null` once that ends. `category` comes with a `call`.
+export const ChatProgressEventSchema = z.object({
+  ...fromChat,
+  doing: z.enum(PROGRESS).nullable(),
+  category: ToolCategorySchema.optional(),
+});
+export type ChatProgressEvent = z.infer<typeof ChatProgressEventSchema>;
 export const ChatToolEventSchema = z.object({
   ...fromChat,
   ...ToolCallSchema.omit({ error: true }).shape,
@@ -490,6 +665,8 @@ export const UsageEventSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative().optional(),
+  firstContextTokens: z.number().int().nonnegative().optional(),
+  lastContextTokens: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
 });
 export const ContextEventSchema = z.object({ ...fromRunner, ...ContextGaugeSchema.shape });
@@ -522,11 +699,18 @@ export const PermissionResolvedEventSchema = z.object({
 export const PendingChangedEventSchema = z.object({
   ...fromSession,
   items: z.array(PendingItemSchema),
+  entries: z.array(PendingEntrySchema).optional(),
+  aside: z.array(PendingItemSchema).optional(),
 });
 // A new or updated line, under the same `id`.
 export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });
 // A new or changed job line, whole, under the same `id`.
 export const JobChangedEventSchema = z.object({ ...fromSession, line: JobLineSchema });
+// Every action line of the session as it stands: lines group and split as they come.
+export const ActionsChangedEventSchema = z.object({
+  ...fromSession,
+  lines: z.array(ActionLineSchema),
+});
 // What the session read, as it read it.
 export const LineReceivedEventSchema = z.object({
   ...fromSession,
@@ -537,7 +721,7 @@ export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question
 export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
 export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
 
-// The server decides the supervisor must be told: an item entered Waiting on supervisor, or a
+// The server decides the supervisor must be told: an item entered Waiting on the user, or a
 // permission or a question is held. Clients notify from it and do not diff the state themselves.
 export const AttentionEventSchema = z.object({
   ...fromRunner,

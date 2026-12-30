@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID, type UUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CanUseTool,
@@ -15,8 +15,10 @@ import {
   type Query,
   type SDKControlGetContextUsageResponse,
   type SDKMessage,
+  type SDKRateLimitInfo,
   type SDKUserMessage,
   type SlashCommand,
+  type ModelInfo as SdkModel,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
@@ -26,7 +28,6 @@ import type {
   Harness,
   HarnessCommand,
   LiveUsage,
-  ModelInfo,
   PermissionCause,
   Runner,
   RunnerEvent,
@@ -35,9 +36,13 @@ import type {
 } from '@rucher/protocol';
 import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+import { PROCESS_MARK } from '@rucher/system';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
-import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { ModelCatalogue } from './models.ts';
+import { spawnReporting } from './spawn.ts';
+import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
+import { wireUuid } from './wire-uuid.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -88,6 +93,8 @@ export interface ClaudeCodeHooks {
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
   // A reason keeps the agent going instead of stopping; its main is never held.
   stop(session: string, agent: number | undefined): string | undefined;
+  // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
+  processStarted?(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -99,9 +106,7 @@ export interface ClaudeCodeHarnessOptions {
   writeFence?: boolean;
 }
 
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-const CAPABILITIES: Capabilities = {
+const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   fork: true,
   resume: true,
   steer: 'full',
@@ -118,19 +123,24 @@ const CAPABILITIES: Capabilities = {
   reasoning: true,
   delivery: true,
   setCompactAt: true,
-  effort: () => EFFORTS,
+  promptSuggestions: true,
 };
 
 const READ_TIMEOUT_MS = 2000;
+// The catalogue is read from a process started for it.
+const CATALOGUE_TIMEOUT_MS = 15_000;
 
 // `/clear` starts another conversation, which the session would not follow.
 const CLEAR_COMMANDS = ['clear', 'reset', 'new'];
 
 // Undefined when the harness does not answer in time or fails: such a read is informative.
-async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
+async function readInTime<T>(
+  read: () => Promise<T>,
+  limit = READ_TIMEOUT_MS,
+): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<undefined>((resolve) => {
-    timer = setTimeout(resolve, READ_TIMEOUT_MS, undefined);
+    timer = setTimeout(resolve, limit, undefined);
   });
   try {
     return await Promise.race([read(), timeout]);
@@ -325,7 +335,8 @@ export function sessionOptions(
     return verdict === undefined ? {} : deny(verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'SessionStart') return {};
+    // A subagent's start or compaction is not the conversation's.
+    if (input.hook_event_name !== 'SessionStart' || input.agent_id !== undefined) return {};
     const context = harness.hooks.sessionStart(session, input.source, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }
@@ -333,6 +344,8 @@ export function sessionOptions(
   };
   const postToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {};
+    // An agent's subagent must not take what is meant for the agent.
+    if (agent !== undefined && input.agent_id !== undefined) return {};
     const context = harness.hooks.postToolUse(session, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
@@ -358,6 +371,8 @@ export function sessionOptions(
       enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
       // The 5.5 models send their thinking omitted unless asked for a summary.
       showThinkingSummaries: true,
+      // The server resumes after a usage limit, never the two of them.
+      autoContinueAtUsageLimit: false,
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
       permissions: {
         allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
@@ -384,6 +399,7 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    ...(opts.suggest ? { promptSuggestions: true } : {}),
     // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
     extraArgs: { 'replay-user-messages': null },
     env: {
@@ -393,6 +409,57 @@ export function sessionOptions(
       CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
     },
   };
+}
+
+type OutOfTokens = Extract<RunnerEvent, { type: 'out-of-tokens' }>;
+
+// A limit that blocks: neither a warning, nor a request that paid extra usage serves.
+function blocks(info: SDKRateLimitInfo): boolean {
+  if (info.status !== 'rejected') return false;
+  return !(info.isUsingOverage || (info.overageStatus && info.overageStatus !== 'rejected'));
+}
+
+const LIMIT_MODELS: Partial<Record<NonNullable<SDKRateLimitInfo['rateLimitType']>, string>> = {
+  seven_day_opus: 'opus',
+  seven_day_sonnet: 'sonnet',
+};
+
+// The unit is not typed: one that makes no sense is unknown.
+function resetTime(resetsAt: number | undefined, now: number): string | undefined {
+  if (resetsAt === undefined) return undefined;
+  const at = resetsAt < 1e11 ? resetsAt * 1000 : resetsAt;
+  const sensible = at > now && at - now <= 32 * 24 * 3_600_000;
+  return sensible ? new Date(at).toISOString() : undefined;
+}
+
+function outOfTokens(info: SDKRateLimitInfo, now: number): OutOfTokens {
+  const until = resetTime(info.resetsAt, now);
+  const model = info.rateLimitType && LIMIT_MODELS[info.rateLimitType];
+  return {
+    type: 'out-of-tokens',
+    ...(until ? { until } : {}),
+    ...(model ? { models: [model] } : {}),
+  };
+}
+
+type Progress = Extract<RunnerEvent, { type: 'progress' }>;
+type StreamedBlock = Extract<
+  Extract<SDKMessage, { type: 'stream_event' }>['event'],
+  { type: 'content_block_start' }
+>['content_block'];
+
+function progressOf(block: StreamedBlock): Progress | undefined {
+  switch (block.type) {
+    case 'thinking':
+    case 'redacted_thinking':
+      return { type: 'progress', doing: 'thinking' };
+    case 'text':
+      return { type: 'progress', doing: 'writing' };
+    case 'tool_use':
+      return { type: 'progress', doing: 'call', category: categoryOf(block.name) };
+    default:
+      return undefined;
+  }
 }
 
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
@@ -405,27 +472,59 @@ export function createTranslator(
   const thoughts: number[] = [];
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
+  let writing = false;
+  let context: { first: number; last: number } | undefined;
+  // The last limit that blocks, and whether this turn was refused for one.
+  let limit: SDKRateLimitInfo | undefined;
+  let refused = false;
+  const written = (): RunnerEvent[] => {
+    if (!writing) return [];
+    writing = false;
+    return [{ type: 'progress', doing: null }];
+  };
   return (message) => {
     switch (message.type) {
       case 'stream_event': {
         if (message.parent_tool_use_id) return [];
         const event = message.event;
-        if (event.type === 'message_start') streaming = event.message.id;
-        if (event.type === 'content_block_start' && event.content_block.type === 'thinking') {
-          thinkingSince = now();
+        if (event.type === 'message_start') {
+          streaming = event.message.id;
+          // A retried call leaves its block unfinished.
+          return written();
         }
-        if (event.type === 'content_block_stop' && thinkingSince !== undefined) {
-          thoughts.push(now() - thinkingSince);
-          thinkingSince = undefined;
+        if (event.type === 'content_block_start') {
+          if (event.content_block.type === 'thinking') thinkingSince = now();
+          const progress = progressOf(event.content_block);
+          if (!progress) return [];
+          writing = true;
+          return [progress];
+        }
+        if (event.type === 'content_block_stop') {
+          if (thinkingSince !== undefined) {
+            thoughts.push(now() - thinkingSince);
+            thinkingSince = undefined;
+          }
+          return written();
         }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
         }
         return [];
       }
+      case 'rate_limit_event':
+        limit = blocks(message.rate_limit_info) ? message.rate_limit_info : undefined;
+        return [];
       case 'assistant': {
         if (message.parent_tool_use_id) return [];
+        if (message.error === 'rate_limit') refused = true;
         const messageId = message.message.id ?? message.uuid;
+        const { usage } = message.message;
+        const read =
+          (usage?.input_tokens ?? 0) +
+          (usage?.cache_read_input_tokens ?? 0) +
+          (usage?.cache_creation_input_tokens ?? 0);
+        // A message Claude Code writes itself reads nothing.
+        if (read > 0) context = { first: context?.first ?? read, last: read };
         const events: RunnerEvent[] = [];
         for (const block of message.message.content) {
           if (block.type === 'thinking') {
@@ -452,7 +551,16 @@ export function createTranslator(
           });
         }
         const text = textOf(message.message.content);
-        if (text) events.push({ type: 'message', messageId, role: 'assistant', text });
+        const synthetic = message.error !== undefined || message.message.model === '<synthetic>';
+        if (text) {
+          events.push({
+            type: 'message',
+            messageId,
+            role: 'assistant',
+            text,
+            ...(synthetic ? { synthetic } : {}),
+          });
+        }
         return events;
       }
       case 'user': {
@@ -475,7 +583,10 @@ export function createTranslator(
         }
         return events;
       }
+      case 'prompt_suggestion':
+        return [{ type: 'suggestion', text: message.suggestion }];
       case 'system':
+        if (message.subtype === 'api_retry') return written();
         if (message.subtype === 'init') {
           return [
             {
@@ -511,23 +622,36 @@ export function createTranslator(
           ];
         }
         return [];
-      case 'result':
+      case 'result': {
         streaming = undefined;
+        writing = false;
         thinkingSince = undefined;
         thoughts.length = 0;
+        const turn = context;
+        context = undefined;
+        const failed = message.subtype !== 'success' || message.is_error;
+        // An API error comes as the text of the turn.
+        const cause = message.subtype === 'success' ? message.result : message.errors?.join('; ');
+        const limited =
+          failed &&
+          (refused ||
+            message.terminal_reason === 'blocking_limit' ||
+            (message.subtype === 'success' && message.api_error_status === 429));
+        refused = false;
         return [
           {
             type: 'usage',
             inputTokens: message.usage.input_tokens,
             outputTokens: message.usage.output_tokens,
             cacheReadTokens: message.usage.cache_read_input_tokens,
+            ...(turn ? { firstContextTokens: turn.first, lastContextTokens: turn.last } : {}),
             costUsd: message.total_cost_usd,
           },
-          {
-            type: 'turn-end',
-            reason: message.subtype === 'success' && !message.is_error ? 'done' : 'failed',
-          },
+          ...(limited && limit ? [outOfTokens(limit, now())] : []),
+          ...(failed && cause ? [{ type: 'error' as const, message: cause }] : []),
+          { type: 'turn-end', reason: failed ? 'failed' : 'done' },
         ];
+      }
       default:
         return [];
     }
@@ -644,19 +768,28 @@ export class ClaudeCodeRunner implements Runner {
     }
   >();
   // Messages sent with an id, until the model reads them.
-  private readonly unread = new Set<string>();
+  // By the uuid Claude Code was given: the message's own id.
+  private readonly unread = new Map<string, string>();
+  private readonly takenBack = new Map<string, number>();
   private readonly translate = createTranslator();
   // The commands Claude Code ties to a terminal, as each turn's init message names them.
   private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
+  private explain: ((message: string) => Promise<string>) | undefined;
+  private exited: () => Promise<void> = () => Promise.resolve();
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
   private effort: string | undefined;
   // The turn's API calls by message id: a message comes once per content block.
   private readonly turnUsage = new Map<string, number>();
 
-  constructor(harness: ClaudeCodeHarnessOptions, opts: StartOpts, start: Start) {
+  constructor(
+    harness: ClaudeCodeHarnessOptions,
+    opts: StartOpts,
+    start: Start,
+    catalogue: ModelCatalogue,
+  ) {
     // A fork without a chosen id learns it from the harness.
     const known = start.kind === 'resume' ? start.id : opts.sessionId;
     this.id = known ?? randomUUID();
@@ -677,9 +810,32 @@ export class ClaudeCodeRunner implements Runner {
     });
     this.query = query({
       prompt: this.input,
-      options: { ...options, ...conversationOptions(start, opts) },
+      options: {
+        ...options,
+        ...this.reported(harness.hooks, opts, options.env),
+        ...conversationOptions(start, opts),
+      },
     });
     void this.pump();
+    if (!catalogue.known) void this.readModels(catalogue);
+  }
+
+  private reported(hooks: ClaudeCodeHooks, opts: StartOpts, env: Options['env']): Partial<Options> {
+    const mark = randomUUID();
+    const spawner = spawnReporting((pid) =>
+      hooks.processStarted?.(opts.agent?.session ?? this.id, opts.agent?.id, pid, mark),
+    );
+    this.explain = spawner.explain;
+    this.exited = spawner.exited;
+    return {
+      ...(hooks.processStarted ? { env: { ...env, [PROCESS_MARK]: mark } } : {}),
+      spawnClaudeCodeProcess: spawner.spawn,
+    };
+  }
+
+  private async readModels(catalogue: ModelCatalogue): Promise<void> {
+    const rows = await readInTime(() => this.query.supportedModels(), CATALOGUE_TIMEOUT_MS);
+    if (rows) catalogue.keep(rows);
   }
 
   private ask(
@@ -764,12 +920,15 @@ export class ClaudeCodeRunner implements Runner {
         if (message.type === 'system' && message.subtype === 'init') {
           this.terminalCommands = new Set(message.terminal_slash_commands);
         }
-        for (const id of readIds(message)) {
-          if (!this.unread.delete(id)) continue;
+        for (const uuid of readIds(message)) {
+          const id = this.unread.get(uuid);
+          if (id === undefined) continue;
+          this.unread.delete(uuid);
           this.output.push({ type: 'activity', activity: 'working' });
           this.output.push({ type: 'delivered', id });
         }
         for (const event of this.translate(message)) {
+          if (event.type === 'error' && this.interrupted) continue;
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
             this.output.push({ type: 'turn-end', reason: 'interrupted' });
@@ -780,7 +939,8 @@ export class ClaudeCodeRunner implements Runner {
         }
       }
     } catch (error) {
-      this.output.push({ type: 'error', message: (error as Error).message });
+      const { message } = error as Error;
+      this.output.push({ type: 'error', message: (await this.explain?.(message)) ?? message });
       this.output.push({ type: 'turn-end', reason: 'failed' });
     } finally {
       this.output.close();
@@ -822,23 +982,27 @@ export class ClaudeCodeRunner implements Runner {
   private push(input: RunnerInput, priority?: 'next'): Promise<void> {
     const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    if (input.id) this.unread.add(input.id);
+    const uuid = input.id && wireUuid(input.id, this.takenBack.get(input.id) ?? 0);
+    if (uuid) this.unread.set(uuid, input.id!);
     this.input.push({
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
-      ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(uuid ? { uuid: uuid as UUID } : {}),
       ...(priority ? { priority } : {}),
     });
     return Promise.resolve();
   }
 
   async withdraw(id: string): Promise<boolean> {
-    if (!this.unread.has(id)) return false;
+    const uuid = [...this.unread].find(([, held]) => held === id)?.[0];
+    if (uuid === undefined) return false;
     // The SDK has it without typing it.
     const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
-    if (!(await query.cancelAsyncMessage(id))) return false;
-    return this.unread.delete(id);
+    if (!(await query.cancelAsyncMessage(uuid))) return false;
+    if (!this.unread.delete(uuid)) return false;
+    this.takenBack.set(id, (this.takenBack.get(id) ?? 0) + 1);
+    return true;
   }
 
   async interrupt(): Promise<void> {
@@ -867,7 +1031,7 @@ export class ClaudeCodeRunner implements Runner {
     }
     this.input.close();
     this.query.close();
-    return Promise.resolve();
+    return this.exited();
   }
 
   events(): AsyncIterable<RunnerEvent> {
@@ -875,22 +1039,53 @@ export class ClaudeCodeRunner implements Runner {
   }
 }
 
+// A query that is sent nothing: it costs a process and no tokens.
+async function readModels(harness: ClaudeCodeHarnessOptions): Promise<SdkModel[]> {
+  const input = new AsyncQueue<SDKUserMessage>();
+  const cwd = tmpdir();
+  const probe = query({
+    prompt: input,
+    options: {
+      pathToClaudeCodeExecutable: harness.path,
+      cwd,
+      persistSession: false,
+      settingSources: ['user'],
+      settings: { enabledPlugins: rucherPluginsOff(harness.env, [cwd]) },
+      env: withoutSessionEnv(harness.env),
+    },
+  });
+  try {
+    const rows = await readInTime(() => probe.supportedModels(), CATALOGUE_TIMEOUT_MS);
+    if (!rows?.length) throw new Error("Claude Code did not list the account's models");
+    return rows;
+  } finally {
+    input.close();
+    probe.close();
+  }
+}
+
 export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
   const writeFence = given.writeFence ?? sandboxAvailable();
   const options = { ...given, writeFence };
+  const catalogue = new ModelCatalogue();
+  const runner = (opts: StartOpts, start: Start) =>
+    new ClaudeCodeRunner(options, opts, start, catalogue);
   return {
     id: 'claude-code',
-    capabilities: { ...CAPABILITIES, writeFence },
+    capabilities: {
+      ...CAPABILITIES,
+      writeFence,
+      effort: (model) => catalogue.efforts(model),
+    },
     clearCommands: CLEAR_COMMANDS,
     lastImage: (id, cwd) => {
       const path = transcriptPath(id, cwd);
       return path === undefined ? 0 : lastImageNumber(path);
     },
-    models: (): Promise<ModelInfo[]> =>
-      Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
-    start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),
-    resume: (id, opts) => new ClaudeCodeRunner(options, opts, { kind: 'resume', id }),
-    fork: (parent, opts) => new ClaudeCodeRunner(options, opts, { kind: 'fork', parent }),
+    models: () => catalogue.read(() => readModels(options)),
+    start: (opts) => runner(opts, { kind: 'start' }),
+    resume: (id, opts) => runner(opts, { kind: 'resume', id }),
+    fork: (parent, opts) => runner(opts, { kind: 'fork', parent }),
   };
 }
 

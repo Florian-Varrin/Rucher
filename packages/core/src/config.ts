@@ -4,17 +4,18 @@ import {
   type Layered,
   loadGlobalConfig,
   loadKinds,
+  loadPresets,
   loadProfiles,
-  loadWorkflows,
+  type PresetRegistry,
   profileLookup,
   resolveConfig,
   type ResolvedConfig,
   type Source,
   usableWorkspaceConfig,
-  type WorkflowRegistry,
   type WorkspaceConfigOwner,
 } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
+import { type CommandDirectories, takenCommandNames } from './preset-commands.ts';
 
 export interface ConfigLevelsOptions {
   // False: a broken workspace config is used as read instead of throwing CONFIG_INVALID.
@@ -53,22 +54,28 @@ export function resolvedConfig(
 
 export interface Definitions {
   kinds(): KindRegistry;
-  workflows(): WorkflowRegistry;
   profiles(): Layered<Source>;
+  presets(): PresetRegistry;
 }
 
 export function definitions(
   env: NodeJS.ProcessEnv,
-  workspace?: WorkspaceConfigOwner | null,
+  workspace?: (WorkspaceConfigOwner & CommandDirectories) | null,
 ): Definitions {
   const folder = rucherPaths(env).config;
   let kinds: KindRegistry | undefined;
-  let workflows: WorkflowRegistry | undefined;
   let profiles: Layered<Source> | undefined;
+  let presets: PresetRegistry | undefined;
   const kindRegistry = () => (kinds ??= loadKinds(folder, workspace));
   return {
     kinds: kindRegistry,
-    workflows: () => (workflows ??= loadWorkflows(kindRegistry(), folder, workspace)),
     profiles: () => (profiles ??= loadProfiles(folder, workspace)),
+    presets: () =>
+      (presets ??= loadPresets(
+        kindRegistry(),
+        folder,
+        workspace,
+        takenCommandNames(env, workspace),
+      )),
   };
 }

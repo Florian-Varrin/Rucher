@@ -5,6 +5,10 @@ export interface ModalView {
   type: 'plan' | 'report' | 'triage' | 'thread';
   session: string;
   agent: string;
+  // The step a plan's graph opens on.
+  step?: string | null | undefined;
+  // The graph a thread was opened from, where Esc goes back.
+  back?: { agent: string; step: string | null } | undefined;
 }
 
 export const EDIT_PREFIX = 'rucher.gui.plan-edit.';
@@ -67,8 +71,8 @@ export function createModal(
     edits: read(storage),
     // Those another window was heard storing.
     others: {} as Record<string, PlanEdit>,
-    // The last plan version saved from here.
-    saved: null as { session: string; agent: string; version: number } | null,
+    // The last plan version saved from here, and the one it was made from.
+    saved: null as { session: string; agent: string; version: number; base: number } | null,
   });
   const entries = (): [string, string][] =>
     Object.entries(state.edits).map(([key, edit]) => [key, JSON.stringify(edit)]);

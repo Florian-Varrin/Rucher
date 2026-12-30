@@ -19,6 +19,7 @@ import {
 import { logOnce } from '../src/commands/log.ts';
 import { reportOnce } from '../src/commands/report.ts';
 import { statusOnce, statusWatch } from '../src/commands/status.ts';
+import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeCarnet, makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 function totalChanges(carnet: Carnet): number {
@@ -40,12 +41,12 @@ function overdue() {
   return made;
 }
 
-test('status, report and log never write', () => {
+test('status, report and log never write', async () => {
   const { carnet } = overdue();
   const before = totalChanges(carnet);
-  statusOnce(carnet, makeIo(), {});
-  statusOnce(carnet, makeIo(), { all: true });
-  statusOnce(carnet, makeIo(), { kind: 'research' });
+  await statusOnce(carnet, makeIo(), {});
+  await statusOnce(carnet, makeIo(), { all: true });
+  await statusOnce(carnet, makeIo(), { kind: 'research' });
   reportOnce(carnet, makeIo(), 'late', {});
   logOnce(carnet, makeIo(), { count: 20 });
   expect(totalChanges(carnet)).toBe(before);
@@ -74,6 +75,7 @@ function hookedOverdue() {
     ...home,
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+    ...launchVersionEnv,
   };
   const send = (hook: Hook, extra = {}) =>
     hook(JSON.stringify({ session_id: SESSION, cwd: root, ...extra }), makeIo({ env }));

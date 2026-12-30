@@ -121,27 +121,28 @@ test("the main's options text and the supervisor's options offer the same loop a
   const { carnet, options } = setup();
   const config = rucherPaths(carnet.env).config;
   mkdirSync(join(config, 'kinds'), { recursive: true });
-  mkdirSync(join(config, 'workflows'), { recursive: true });
   writeFileSync(
     join(config, 'kinds', 'verify.md'),
     '---\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify.\n',
-  );
-  writeFileSync(
-    join(config, 'workflows', 'gen.md'),
-    '---\nname: gen\nsteps:\n  - kind: implement\n  - kind: verify\n    via: spawn\n    loop: { back: resume source, rounds: 2 }\n---\n',
   );
   const report = join(carnet.env.RUCHER_HOME!, 'loop-report.md');
   writeFileSync(report, '## For the main\n\nNo index.\n');
   carnet.agents.create(SESSION, {
     name: 'ring',
     task: 't',
-    kind: 'gen',
+    kind: 'implement',
+    then: [{ kind: 'verify', via: 'spawn', loop: { rounds: 2 } }],
     cold: true,
     mission: 'm',
-    worktree: false,
+    isolated: false,
   });
   carnet.agents.finishWith(SESSION, 'ring', { reportPath: report });
-  carnet.agents.create(SESSION, { name: 'ring-two', task: 't', workflowRun: 1 });
+  carnet.agents.create(SESSION, {
+    name: 'ring-two',
+    task: 't',
+    kind: 'verify',
+    job: 1,
+  });
   carnet.agents.finishWith(SESSION, 'ring-two', { reportPath: report });
   const text = (name: string) =>
     nextSteps(carnet, SESSION, carnet.agents.require(SESSION, name)) ?? '';
@@ -159,7 +160,7 @@ test('a review spawned outside a run targets the finished agent', () => {
     name: 'cart',
     task: 't',
     kind: 'implement',
-    worktree: '/run/shop/wt/cart',
+    isolatedSpace: '/run/shop/wt/cart',
   });
   carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
   expect(options('cart')).toContainEqual(

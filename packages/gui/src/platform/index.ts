@@ -3,7 +3,15 @@ import type { Platform } from './platform.ts';
 import { tauriPlatform } from './tauri.ts';
 import { webPlatform } from './web.ts';
 
-export type { CliVersion, NativeImage, Notification, OpenTarget, Platform } from './platform.ts';
+export type {
+  CliVersion,
+  NativeImage,
+  Notification,
+  OpenTarget,
+  Platform,
+  Updater,
+  UpdateOutput,
+} from './platform.ts';
 
 export function currentPlatform(): Platform {
   if (isTauri()) return tauriPlatform();

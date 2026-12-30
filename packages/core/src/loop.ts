@@ -1,14 +1,15 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, mayProduce } from '@rucher/carnet';
+import { type Agent, agentTarget, kindWord, mayProduce } from '@rucher/carnet';
 import { loopAgainMessage, loopBackMessage } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { requireOpenAgent } from './actions/agents.ts';
 import { stepAgent } from './steps.ts';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import { FOR_MAIN_SECTIONS } from './brief.ts';
 import { canSendBack } from './next-steps.ts';
 import { extractSection, readReport } from './report.ts';
-import { loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { loopSpent, type RunStep, runStepOf } from './chain-steps.ts';
 
 export interface LoopRound {
   used: number;
@@ -22,9 +23,9 @@ export function openRound(
   looper: Agent,
   step: RunStep,
 ): LoopRound {
-  if (!step.loop) throw new RucherError('INVALID_WORKFLOW', `${looper.name} is on no loop step`);
+  if (!step.loop) throw new RucherError('INVALID_STEP', `${looper.name} is on no loop step`);
   const round = { used: step.loop.used + 1, rounds: step.loop.rounds };
-  carnet.runs.setStatus(step.run.id, 'looping', round.used);
+  carnet.steps.sentBack(session, step.run.id, step.run.step, round.used);
   const status = (carnet.agents.byId(looper.id) ?? looper).status;
   carnet.agents.update(session, looper.name, { status, blockedOn: looper.target });
   return round;
@@ -67,11 +68,11 @@ export function sendBackRound(
   const looper = requireOpenAgent(carnet, session, name);
   const step = runStepOf(carnet, looper);
   if (!step?.current || !step.loop) {
-    throw new RucherError('INVALID_WORKFLOW', `${name} is not on a workflow loop step`);
+    throw new RucherError('INVALID_STEP', `${name} is not on a loop step`);
   }
   if (mayProduce(looper, 'findings')) {
     throw new RucherError(
-      'INVALID_WORKFLOW',
+      'INVALID_STEP',
       `${name} hands in findings: a round is sent back by deciding them as sent`,
     );
   }
@@ -83,21 +84,23 @@ export function sendBackRound(
   }
   if (loopSpent(step)) {
     throw new RucherError(
-      'INVALID_WORKFLOW',
+      'INVALID_STEP',
       `${name} has sent back its ${step.loop.rounds} rounds already`,
     );
   }
-  const target = looper.target ? carnet.agents.get(session, looper.target) : undefined;
+  const named = agentTarget(looper.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   if (!target || !canSendBack(carnet, session, looper.target)) {
     throw new RucherError(
       'INVALID_TARGET',
       `${looper.target ?? 'Its target'} can no longer take the work back`,
     );
   }
+  refuseOutsideCopy(copyRefusal(carnet, target));
   const round = openRound(carnet, session, looper, step);
   const message = loopBackMessage({
     looper: name,
-    kind: looper.kind,
+    kind: kindWord(looper),
     round: round.used,
     rounds: round.rounds,
     ...payloadOf(carnet, session, looper),
@@ -118,7 +121,7 @@ export function sendBackRound(
 /** What a looper is told once the agent it sent work back to handed in again. */
 export function loopAgain(carnet: Carnet, looper: Agent, step: RunStep): string {
   return loopAgainMessage({
-    kind: looper.kind,
+    kind: kindWord(looper),
     target: looper.target,
     round: step.run.reviewRounds,
     findings: mayProduce(looper, 'findings'),

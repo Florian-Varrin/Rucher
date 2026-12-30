@@ -20,7 +20,9 @@ test('a sandboxed agent writes files in its sandbox and the scratchpad only', ()
       guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoots });
     expect(write(`${sandbox}/spike.ts`)).toBeUndefined();
     expect(write(`${scratchRoot}/p/s/scratchpad/report.md`)).toBeUndefined();
-    expect(write('/repo/src/a.ts')).toContain(`limits writes to its sandbox ${sandbox}`);
+    expect(write('/repo/src/a.ts')).toContain(
+      `limits writes to the report in your scratchpad and the sandbox ${sandbox}`,
+    );
   }
 });
 
@@ -79,11 +81,11 @@ test('implement ignores a sandbox and keeps its worktree fence', () => {
       kind: 'implement',
       toolName: 'Write',
       filePath: `${sandbox}/a.ts`,
-      worktree: '/wt/x',
+      isolatedSpace: '/wt/x',
       sandbox,
       scratchRoots,
     }),
-  ).toContain('limits writes to its worktree');
+  ).toContain('limits writes to its isolated space');
 });
 
 function startSandboxed(name: string, kind: 'research' | 'plan' = 'research') {

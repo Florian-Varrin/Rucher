@@ -1,4 +1,4 @@
-import type { MethodParams, MethodResult } from '@rucher/protocol';
+import type { MethodParams, MethodResult, ToolCategory } from '@rucher/protocol';
 
 type Page = MethodResult<'chat.history'>;
 type Entry = Page['messages'][number];
@@ -21,18 +21,27 @@ const WORK: { name: string; input: Record<string, string>; failed?: string }[] =
 export function mockCall(name: string, input: Record<string, unknown>) {
   const file = typeof input.file_path === 'string' ? input.file_path : '';
   const base = file.split('/').at(-1);
-  const acts: Record<string, [text: string, now: string, many: string]> = {
-    Read: [`read ${base}`, `reading ${base}`, 'read {n} files'],
-    Edit: [`edited ${base}`, `editing ${base}`, 'edited {n} files'],
-    Grep: ['searched the code', 'searching the code', 'searched the code'],
-    Bash: ['ran a command', 'running a command', 'ran {n} commands'],
+  type Worded = [ToolCategory, verb: string, text: string, now: string, many: string];
+  const acts: Record<string, Worded> = {
+    Read: ['read', 'reads', `read ${base}`, `reading ${base}`, 'read {n} files'],
+    Edit: ['edit', 'edits', `edited ${base}`, `editing ${base}`, 'edited {n} files'],
+    Grep: ['search', 'searches', 'searched the code', 'searching the code', 'searched the code'],
+    Bash: ['run', 'runs', 'ran a command', 'running a command', 'ran {n} commands'],
   };
-  const [text, now, many] = acts[name] ?? [`used ${name}`, `using ${name}`, `used ${name}`];
+  const unknown: Worded = [
+    'other',
+    `uses ${name}`,
+    `used ${name}`,
+    `using ${name}`,
+    `used ${name}`,
+  ];
+  const [category, verb, text, now, many] = acts[name] ?? unknown;
   const args = file || input.pattern || input.command;
   return {
     name,
-    line: `uses ${name}`,
-    category: 'other' as const,
+    line: typeof args === 'string' ? `${verb} \`${args}\`` : verb,
+    category,
+    ...(typeof args === 'string' ? { target: args } : {}),
     act: { text, now, many, ...(file ? { key: file } : {}) },
     ...(typeof args === 'string' ? { args } : {}),
   };
@@ -98,6 +107,75 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
     }
   }
   return [...entries, ...tail];
+}
+
+type ActionLine = NonNullable<Page['actions']>[number];
+
+// One action line of each kind before the last `keep` entries, the first standing for the calls
+// made just before.
+export function withActions(
+  conversation: readonly Entry[],
+  keep: number,
+): {
+  entries: Entry[];
+  actions: ActionLine[];
+} {
+  const entries = conversation.slice(0, conversation.length - keep);
+  const last = entries.findLast((entry) => entry.tools?.length);
+  const since = Date.parse(entries.findLast((entry) => entry.at !== null)?.at ?? '') || FIRST_AT;
+  const agents = (...names: string[]) => names.map((name) => ({ name, known: true }));
+  const lines: Omit<ActionLine, 'id' | 'at'>[] = [
+    {
+      text: 'Session started',
+      by: 'session' as const,
+      agents: agents('redis-plan', 'api-schema'),
+      calls: (last?.tools ?? []).map((tool) => tool.id),
+    },
+    {
+      text: 'Orchestrator stopped',
+      by: 'orchestrator' as const,
+      agents: agents('redis-plan'),
+      lead: 'conductor',
+      calls: [],
+    },
+    {
+      text: 'Rucher paused',
+      by: 'rucher' as const,
+      agents: agents('api-schema'),
+      reason: 'board 83 °C',
+      calls: [],
+    },
+    { text: 'You resumed', by: 'user' as const, agents: agents('api-schema'), calls: [] },
+    { text: 'You promoted', by: 'user' as const, agents: agents('redis-plan'), calls: [] },
+    {
+      text: 'Session could not start',
+      by: 'session' as const,
+      agents: [{ name: 'cache-warmup', known: false }],
+      reason: 'No kind warmup',
+      failed: true,
+      calls: [],
+    },
+  ];
+  const actions = lines.map((line, index) => ({
+    ...line,
+    id: `act-${index}`,
+    at: new Date(since + (index + 1) * 1000).toISOString(),
+  }));
+  return {
+    actions,
+    entries: [
+      ...entries,
+      ...actions.map(({ id, at, text }): Entry => ({
+        id,
+        at,
+        text,
+        role: 'assistant',
+        kind: 'job',
+        context: [],
+      })),
+      ...conversation.slice(entries.length),
+    ],
+  };
 }
 
 const DEFAULT_LIMIT = 50;

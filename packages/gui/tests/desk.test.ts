@@ -16,7 +16,8 @@ import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
-import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
+import { entriesOf, jobGroups, waitingLines, waitingRows } from '../src/desk/jobs.ts';
+import { agentWorks } from '../src/chat/activity.ts';
 import { createChat } from '../src/chat/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
@@ -31,7 +32,6 @@ function mockPlatform(): Platform {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
 }
 
@@ -51,6 +51,18 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   });
   await desk.refresh();
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
+});
+
+test('a message queued for the session reads the runners again', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const desk = createDesk({ ...mockPlatform(), connect: () => Promise.resolve(client) });
+  await desk.start();
+  const before = desk.state.snapshot;
+  const queued = { messageId: 'm1', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' };
+  server.send(encodeLine(notification('chat.queued', { session: 'cache', ...queued })));
+  await vi.waitFor(() => expect(desk.state.snapshot).not.toBe(before));
+  desk.stop();
 });
 
 test('the mock refuses what its fixtures do not play', async () => {
@@ -108,13 +120,35 @@ test('the desk shows the harness warning from server.status', async () => {
   expect(desk.state.warning).toBe('Claude Code is too old');
 });
 
+test('the desk keeps the notice of a data folder that is not the real one', async () => {
+  const platform = mockPlatform();
+  const data = { folder: '~/shop-try', real: false, notice: 'Test data · ~/shop-try' };
+  const desk = createDesk({
+    ...platform,
+    async connect() {
+      const transport = await platform.connect();
+      return {
+        ...transport,
+        onLine: (listener) =>
+          transport.onLine((line) =>
+            listener(line.replace('"mcp":', `"data":${JSON.stringify(data)},"mcp":`)),
+          ),
+      };
+    },
+  });
+  await desk.start();
+  expect(desk.state.testData).toEqual({ folder: data.folder, notice: data.notice });
+});
+
 interface Connection {
   server: Transport;
   sent: { method: string; params: Record<string, unknown> }[];
 }
 
 // Every connection reaches the same mock state, as a restarted server reads the same Carnet.
-function recordingPlatform(options: { failures?: number } = {}) {
+function recordingPlatform(
+  options: { failures?: number; onSend?: (method: string, server: Transport) => void } = {},
+) {
   const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
   const connections: Connection[] = [];
   const drop = { changes: false };
@@ -135,6 +169,7 @@ function recordingPlatform(options: { failures?: number } = {}) {
         send(line) {
           const { method, params } = JSON.parse(line) as Connection['sent'][number];
           connection.sent.push({ method, params });
+          options.onSend?.(method, server);
           return client.send(line);
         },
         onLine(listener) {
@@ -146,7 +181,6 @@ function recordingPlatform(options: { failures?: number } = {}) {
     },
     startServer: () => Promise.resolve(),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
   return { platform, connections, drop };
 }
@@ -190,6 +224,53 @@ test('a lost connection is opened again, subscribed from the last seq and read a
     'session.list',
   ]);
   expect(connections[1]!.sent[1]!.params).toEqual({ since: seq });
+  desk.stop();
+});
+
+function agentStatus(server: Transport, agent: string, activity: string | null): void {
+  const since = '2026-01-01T00:00:00Z';
+  server.send(
+    encodeLine(notification('agent.status', { session: 'cache', agent, activity, since })),
+  );
+}
+
+test('an activity told while a reconnect reads the state is kept', async () => {
+  useTimers();
+  let reconnecting = false;
+  const { platform, connections } = recordingPlatform({
+    onSend(method, server) {
+      if (reconnecting && method === 'state.snapshot') agentStatus(server, 'late', 'working');
+    },
+  });
+  const desk = createDesk(platform);
+  await desk.start();
+  reconnecting = true;
+  connections[0]!.server.close();
+  await flush();
+  await vi.advanceTimersByTimeAsync(500);
+  await flush();
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.activities).toEqual({ 'cache/late': 'working' });
+  desk.stop();
+});
+
+test('a runner gone does not work, whatever the last snapshot says', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const desk = createDesk({ ...mockPlatform(), connect: () => Promise.resolve(client) });
+  await desk.start();
+  desk.state.snapshot!.runners = [
+    {
+      session: 'cache',
+      agent: 'gone',
+      harness: 'claude-code',
+      activity: 'working',
+      permissions: [],
+    },
+  ];
+  expect(agentWorks(desk.state, 'cache', 'gone')).toBe(true);
+  agentStatus(server, 'gone', null);
+  await vi.waitFor(() => expect(agentWorks(desk.state, 'cache', 'gone')).toBe(false));
   desk.stop();
 });
 
@@ -294,8 +375,10 @@ test('the jobs panel lists what the server says waits, then each open job', asyn
   desk.stop();
   expect(view.pending.length).toBeGreaterThan(0);
   expect(html).toContain('Waiting on you');
-  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.pending.length}<`));
-  for (const item of view.pending) expect(html).toContain(`data-testid="item-${item.id}"`);
+  expect(view.entries!.length).toBeLessThan(view.pending.length);
+  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.entries!.length}<`));
+  for (const entry of view.entries!) expect(html).toContain(`data-testid="item-${entry.items[0]}"`);
+  expect(html).toContain('2 findings, 1 blocking');
   for (const job of view.jobs) expect(html).toContain(`data-testid="job-${job.id}"`);
   for (const agent of view.agents) expect(html).toContain(`data-testid="agent-${agent.name}"`);
 });
@@ -330,7 +413,90 @@ test('an agent row shows the run tag and the context the server says, the effort
   expect(row).toMatch(/class="head"[^>]*>claude·fork·opus<\/span><span class="tail"[^>]*>·medium</);
   expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
   expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
-  expect(html).toContain('data-testid="finished-old-plan"');
+  expect(html).toContain('data-testid="finished-fold"');
+  expect(html).toContain('1 finished');
+});
+
+test('an orchestrator row shows the words of its role where a kind goes', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  Object.assign(agent, { role: 'orchestrator', kind: 'orchestrator', abbr: 'orc' });
+  const html = await renderPanel(desk);
+  desk.stop();
+  const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+  expect(row).toContain('[orc]');
+  expect(html).toContain(`Agent ${agent.name}, orchestrator,`);
+});
+
+test('only the hourglass of an agent whose turn runs turns into a spinner', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = view.agents[0]!;
+  desk.state.snapshot!.runners = [];
+  const key = `${view.id}/${agent.name}`;
+  async function mark(
+    status: typeof agent.status,
+    activity: string | undefined,
+    blocked = false,
+  ): Promise<string> {
+    Object.assign(agent, { status, blocked });
+    if (activity) desk.state.activities[key] = activity;
+    else delete desk.state.activities[key];
+    const html = await renderPanel(desk);
+    const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+    return /<span class="([^"]*mark)"[^>]*><span class="glyph"[^>]*>([^<]*)</
+      .exec(row)!
+      .slice(1)
+      .join(' ');
+  }
+  expect(await mark('running', 'working')).toBe('spins mark ⏳');
+  expect(await mark('running', undefined)).toBe('mark ⏳');
+  expect(await mark('running', 'idle')).toBe('mark ⏳');
+  expect(await mark('running', 'waiting')).toBe('mark ⏳');
+  expect(await mark('review', 'working')).toBe('mark 👀');
+  expect(await mark('review', undefined)).toBe('mark 👀');
+  expect(await mark('running', 'working', true)).toBe('mark 🚧');
+  desk.state.connection = 'reconnecting';
+  expect(await mark('running', 'working')).toBe('mark ⏳');
+  desk.state.connection = 'open';
+  expect(await mark('running', 'working')).toBe('spins mark ⏳');
+  desk.stop();
+});
+
+test("an agent row says how often it was compacted, and nothing when it wasn't", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  Object.assign(agent, { compactions: 3, compactionsText: 'compacted 3 times' });
+  const compacted = await renderPanel(desk);
+  Object.assign(agent, { compactions: 0, compactionsText: null });
+  const never = await renderPanel(desk);
+  desk.stop();
+  const testid = `data-testid="compactions-${agent.name}"`;
+  expect(compacted).toMatch(new RegExp(`${testid}[^>]*>compacted 3 times<`));
+  expect(compacted).toContain(`, ${agent.status}, compacted 3 times`);
+  expect(never).not.toContain(testid);
+});
+
+test('an agent row colours the context and names the hint, outside what waits on the user', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const agent = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents[0]!;
+  const hint = 'Consider splitting redis-client';
+  Object.assign(agent, { contextTokens: 340_000, contextHint: null });
+  const plain = await renderPanel(desk);
+  Object.assign(agent, { contextHint: hint });
+  const warned = await renderPanel(desk);
+  desk.stop();
+  expect(plain).not.toContain(hint);
+  expect(warned).toMatch(
+    new RegExp(`class="warn context"[^>]*data-testid="context-${agent.name}" title="${hint}"`),
+  );
+  expect(warned).toMatch(new RegExp(`aria-label="Agent ${agent.name},[^"]*, ${hint}"`));
+  // The label and the tooltip of its own row, and nowhere else.
+  expect(warned.split(hint)).toHaveLength(3);
 });
 
 test('agents no job lists are kept under their own group', () => {
@@ -366,6 +532,40 @@ test('a held tool call says what it asks, not only who', () => {
     job: { id: 1, title: 'Audit' },
   } as never;
   expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit · permission' });
+});
+
+test('a row joins an entry of the server to its items, never grouping them itself', () => {
+  const item = (id: string) => ({ id, what: 'finding' }) as never;
+  const items = [item('finding:1:1'), item('finding:1:2'), item('finding:1:3')];
+  const entry = {
+    id: 'finding:1',
+    items: ['finding:1:1', 'finding:1:2'],
+    count: 2,
+    blocking: 1,
+    what: '2 findings, 1 blocking',
+  };
+  expect(waitingRows([entry], items)).toEqual([{ entry, items: items.slice(0, 2) }]);
+  // An older server lists none.
+  expect(entriesOf(items, undefined).map((one) => one.items)).toEqual([
+    ['finding:1:1'],
+    ['finding:1:2'],
+    ['finding:1:3'],
+  ]);
+});
+
+test('the panel writes one row per entry, with its words', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const [first, second] = view.pending.filter((item) => item.agent);
+  view.entries = [
+    { id: 'both', items: [first!.id, second!.id], count: 2, blocking: 0, what: '2 questions' },
+  ];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toMatch(/data-testid="waiting-count"[^>]*>1</);
+  expect(html).toContain('2 questions');
+  expect(html).not.toContain(`data-testid="item-${second!.id}"`);
 });
 
 test('nothing waiting says so', async () => {

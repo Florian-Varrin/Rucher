@@ -1,0 +1,38 @@
+{
+  "method": "presets.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "method": "presets.list",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "result": {
+      "presets": [
+        {
+          "name": "feature",
+          "layer": "built-in",
+          "path": null,
+          "valid": true,
+          "kind": "plan",
+          "mode": "fork",
+          "run": null,
+          "text": "How to work from the plan on."
+        }
+      ],
+      "problems": [
+        {
+          "name": "fix",
+          "layer": "user",
+          "path": "/home/dev/.config/rucher/presets/fix.md",
+          "message": "kind is required"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

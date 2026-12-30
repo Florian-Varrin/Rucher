@@ -77,7 +77,7 @@ test('a review with only deferred findings waits after the rest, unless pinned',
     target: 'main',
     detail: { findings: { pending: 2, blocking: 1, deferred: 2 } },
   });
-  expect(agentAction(checked()!)).toBe('triage · 2 deferred (1 blocking) → main');
+  expect(agentAction(checked()!)).toBe('triage · 2 deferred, 1 blocking → main');
   carnet.agents.reorderQueue(SESSION, ['main-check']);
   expect(names()).toEqual(['main-check', 'scout']);
 });

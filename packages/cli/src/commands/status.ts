@@ -1,5 +1,6 @@
 import {
   type Carnet,
+  CONTEXT_HINT_SUFFIX,
   workspaceLabel,
   JOB_HEADER_PATTERN,
   KIND_TAG_PATTERN,
@@ -15,13 +16,17 @@ import {
   formatClock,
   type Session,
   type SessionView,
+  waitingRows,
 } from '@rucher/core';
+import type { Client } from '@rucher/protocol';
+import { runningServer } from '@rucher/system';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
 import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
 import { isQuitKey, type Key } from './watch-keys.ts';
+import { askServer } from './server.ts';
 
 export interface StatusOptions {
   session?: string | undefined;
@@ -29,6 +34,19 @@ export interface StatusOptions {
   kind?: string | undefined;
   rows?: number | undefined;
 }
+
+const ASK_WAIT_MS = 1_000;
+
+// A permission, or a question asked during a turn: only the server that runs the session holds it.
+interface Asked {
+  agent: string | null;
+  title: string;
+}
+
+// By session id.
+type Asks = ReadonlyMap<string, readonly Asked[]>;
+
+const NO_ASKS: Asks = new Map();
 
 const SECTION_HEADERS = new Set([MAIN_HEADER, WAITING_HEADER]);
 
@@ -43,6 +61,20 @@ function truncate(line: string, columns: number): string {
   return chars.length > columns ? `${chars.slice(0, Math.max(columns - 1, 1)).join('')}…` : line;
 }
 
+const SHORT_HINT = `${CONTEXT_HINT_SUFFIX.split(':')[0]}…`;
+
+// The hint ends its line: what comes before it gives way first, unless that would hide the agent.
+function cutBeforeHint(line: string, columns: number): { head: string; hint: string } {
+  if (!line.endsWith(CONTEXT_HINT_SUFFIX)) return { head: truncate(line, columns), hint: '' };
+  const head = line.slice(0, -CONTEXT_HINT_SUFFIX.length);
+  const room = columns - Array.from(SHORT_HINT).length;
+  const whole =
+    Array.from(line).length <= columns || Array.from(head).length <= room || room < columns / 2;
+  const cut = whole ? truncate(line, columns) : `${truncate(head, room)}${SHORT_HINT}`;
+  const at = whole ? head.length : cut.length - SHORT_HINT.length;
+  return { head: cut.slice(0, at), hint: cut.slice(at) };
+}
+
 function colorizeLine(line: string, io: Io): string {
   const colors = paint(io);
   if (line === LEGEND) return colors.dim(line);
@@ -55,9 +87,11 @@ function colorizeLine(line: string, io: Io): string {
   if (line === '  nothing' || line === `  ${MAIN_IDLE}`) return colors.dim(cut);
   // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
   if (!AGENT_LINE.test(cut)) return cut;
-  return cut
+  const { head, hint } = cutBeforeHint(line, io.columns);
+  const colored = head
     .replace(AGENT_RUN_TAG, (_match, before: string, run: string) => `${before}${colors.dim(run)}`)
     .replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
+  return hint ? `${colored}${colors.dim(hint)}` : colored;
 }
 
 export function colorizeStatus(text: string, io: Io): string {
@@ -78,15 +112,31 @@ function sessionHeader(session: Named, io: Io): string {
   return paint(io).cyan(truncate(sessionTitle(session), io.columns));
 }
 
-function sessionLines(view: SessionView, io: Io): string[] {
+function sessionLines(
+  carnet: Carnet,
+  view: SessionView,
+  io: Io,
+  kind: string | undefined,
+  asks: Asks,
+): string[] {
   if (view.age === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
-  return renderSections(view, { runTags: true })
+  const asked = (asks.get(view.id) ?? []).filter(
+    ({ agent }) => !kind || view.agents.some((shown) => shown.name === agent),
+  );
+  const waiting = [...asked.map(({ title }) => title), ...waitingRows(carnet, view, kind)];
+  return renderSections(view, { runTags: true, contextHints: true, waiting })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }
 
-function sessionBlock(view: SessionView, io: Io): string {
-  return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
+function sessionBlock(
+  carnet: Carnet,
+  view: SessionView,
+  io: Io,
+  kind: string | undefined,
+  asks: Asks,
+): string {
+  return [sessionHeader(view, io), ...sessionLines(carnet, view, io, kind, asks)].join('\n');
 }
 
 const CUT_ORDER = [JOB_HEADER_PATTERN, WAITING_HEADER];
@@ -130,10 +180,11 @@ function singleView(
   session: Session,
   io: Io,
   kind: string | undefined,
-  rows?: number,
+  rows: number | undefined,
+  asks: Asks,
 ): string {
   const colors = paint(io);
-  const status = carnet.status.view({ session: session.id, kind });
+  const status = carnet.status.view({ session: session.id, kind, overlays: overlaysOf(asks) });
   const view = status.sessions[0]!;
   const time = formatClock(new Date(status.at));
   const separator = ' - ';
@@ -141,14 +192,74 @@ function singleView(
   const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
   return layout(io, rows, {
     head: [title, ''],
-    body: sessionLines(view, io),
+    body: sessionLines(carnet, view, io, kind, asks),
     cutOrder: CUT_ORDER,
     kinds: status.kinds,
   });
 }
 
-export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
-  const all = options.all ? carnet.status.view({ all: true, kind: options.kind }) : undefined;
+function overlaysOf(asks: Asks) {
+  return new Map([...asks.keys()].map((id) => [id, { permissionPending: true }]));
+}
+
+// The sessions shown that a running server holds.
+function servedSessions(carnet: Carnet, io: Io, options: StatusOptions): string[] {
+  if (!runningServer(io.env)) return [];
+  const rows = options.all
+    ? carnet.sessions.list({ includeTemp: true })
+    : [resolveSession(carnet, options.session)];
+  return rows
+    .filter((row) => row.mode === 'server' && row.attachedTo?.kind === 'server')
+    .map((row) => row.id);
+}
+
+async function askedIn(client: Client, sessions: readonly string[]): Promise<Asks> {
+  const lists = await Promise.all(
+    sessions.map(async (session) => {
+      const { items } = await client.request('pending.list', { session });
+      const asked = items
+        .filter((item) => item.type === 'permission' || item.type === 'session-question')
+        .map(({ agent, title }) => ({ agent, title }));
+      return [session, asked] as const;
+    }),
+  );
+  return new Map(lists.filter(([, asked]) => asked.length > 0));
+}
+
+// A server that does not answer leaves what Carnet holds.
+function asker(io: Io) {
+  let client: Client | undefined;
+  const close = () => {
+    client?.close();
+    client = undefined;
+  };
+  const ask = async (sessions: readonly string[]): Promise<Asks> => {
+    // A connected client keeps an idle server from stopping.
+    if (sessions.length === 0) {
+      close();
+      return NO_ASKS;
+    }
+    try {
+      client ??= await askServer(io, ASK_WAIT_MS);
+      return await askedIn(client, sessions);
+    } catch {
+      close();
+      return NO_ASKS;
+    }
+  };
+  return { ask, close };
+}
+
+export function renderStatusView(
+  carnet: Carnet,
+  io: Io,
+  options: StatusOptions,
+  asks: Asks = NO_ASKS,
+): string {
+  carnet.serverGone = !runningServer(io.env);
+  const all = options.all
+    ? carnet.status.view({ all: true, kind: options.kind, overlays: overlaysOf(asks) })
+    : undefined;
   if (!all || all.sessions.length === 0) {
     return singleView(
       carnet,
@@ -156,10 +267,11 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
       io,
       options.kind,
       options.rows,
+      asks,
     );
   }
   const time = formatClock(new Date(all.at));
-  const blocks = all.sessions.map((view) => sessionBlock(view, io));
+  const blocks = all.sessions.map((view) => sessionBlock(carnet, view, io, options.kind, asks));
   const colors = paint(io);
   const separator = ' - ';
   const workspace = truncate(
@@ -175,8 +287,11 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
   });
 }
 
-export function statusOnce(carnet: Carnet, io: Io, options: StatusOptions): void {
-  io.stdout(`${renderStatusView(carnet, io, options)}\n`);
+export async function statusOnce(carnet: Carnet, io: Io, options: StatusOptions): Promise<void> {
+  const server = asker(io);
+  const asks = await server.ask(servedSessions(carnet, io, options));
+  server.close();
+  io.stdout(`${renderStatusView(carnet, io, options, asks)}\n`);
 }
 
 export interface KeySource {
@@ -198,7 +313,11 @@ const SHOW_CURSOR = '\x1b[?25h';
 export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Promise<void> {
   return new Promise((resolve) => {
     let last = '';
-    let painted = { seq: -1, minute: '' };
+    let painted = { seq: -1, minute: '', served: false };
+    const server = asker(io);
+    let asks = NO_ASKS;
+    let asking = false;
+    let stopped = false;
     const moment = () => {
       let seq = Number.NaN;
       try {
@@ -206,13 +325,13 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       } catch {
         // NaN never equals itself: a failing read repaints on every tick.
       }
-      return { seq, minute: formatClock(carnet.now()) };
+      return { seq, minute: formatClock(carnet.now()), served: !!runningServer(io.env) };
     };
     const repaint = () => {
       painted = moment();
       let text: string;
       try {
-        text = renderStatusView(carnet, io, { ...options, rows: io.rows });
+        text = renderStatusView(carnet, io, { ...options, rows: io.rows }, asks);
       } catch (error) {
         text = paint(io).dim(error instanceof Error ? error.message : String(error));
       }
@@ -220,6 +339,23 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       last = text;
       // A full-height frame ends on its last row: a trailing newline would scroll the top line away.
       io.stdout(`${CLEAR}${text}${io.rows === undefined ? '\n' : ''}`);
+    };
+    // Nothing in Carnet says that the server's asks changed.
+    const poll = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        const next = await server.ask(servedSessions(carnet, io, options));
+        if (stopped) server.close();
+        else if (JSON.stringify([...next]) !== JSON.stringify([...asks])) {
+          asks = next;
+          repaint();
+        }
+      } catch {
+        // The repaint says why Carnet cannot be read.
+      } finally {
+        asking = false;
+      }
     };
     const sweep = () => {
       try {
@@ -235,15 +371,22 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
     const timer = setInterval(() => {
       sweep();
       const now = moment();
-      if (now.seq !== painted.seq || now.minute !== painted.minute) repaint();
+      if (
+        now.seq !== painted.seq ||
+        now.minute !== painted.minute ||
+        now.served !== painted.served
+      ) {
+        repaint();
+      }
+      void poll();
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);
-    let stopped = false;
     const stop = () => {
       if (stopped) return;
       stopped = true;
       clearInterval(timer);
       offResize?.();
+      server.close();
       options.keys?.close();
       io.stdout(SHOW_CURSOR);
       resolve();
@@ -254,5 +397,6 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
     options.signal?.addEventListener('abort', stop, { once: true });
     io.stdout(HIDE_CURSOR);
     repaint();
+    void poll();
   });
 }

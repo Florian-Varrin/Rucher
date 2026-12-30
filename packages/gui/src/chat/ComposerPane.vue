@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
-import { parseChatInput } from '@rucher/protocol';
+import { computed, inject, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
+import { parseChatInput, type SendMoment } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
@@ -19,12 +20,14 @@ import {
 import type { CommandHost } from '../shell/commands.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
-import { capabilitiesOf, harnessIdOf } from './activity.ts';
+import { capabilitiesOf, harnessIdOf, runnerOf } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
+import { createPresetSend } from './preset-send.ts';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
 import {
   type Draft,
+  type DraftContent,
   draftLabel,
   landsHere,
   PUSH_NOTICE,
@@ -40,9 +43,9 @@ import {
   readImage,
   toChatImages,
 } from './images.ts';
-import { placeMarks, remarked, stripMarks, stripUnheld } from './marks.ts';
+import { placeMarks, stripMarks, stripUnheld } from './marks.ts';
 import QueuedMessages from './QueuedMessages.vue';
-import { type Chat, type Check, type SendMode, threadKey } from './store.ts';
+import { type Chat, type Check, type SendMode, threadKey, type ThreadTarget } from './store.ts';
 import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
 
 const props = defineProps<{
@@ -59,6 +62,8 @@ const props = defineProps<{
   interactive: boolean;
   served: boolean;
   running: boolean;
+  // An item holds the composer's place.
+  itemOpen?: boolean;
   // Moves a terminal's session to the server; it throws when it cannot.
   attach: (written: Target) => Promise<void>;
 }>();
@@ -78,6 +83,19 @@ const canWrite = computed(
   () => session.value?.can.message === true || session.value?.can.takeOver === true,
 );
 const failed = computed(() => session.value?.view?.turn === 'failed' && !running.value);
+const failureSeen = ref(false);
+watch([failed, () => session.value?.id], () => (failureSeen.value = false));
+// An orchestrator goes with its job's title: two jobs are not mixed up.
+const choices = computed(() => {
+  const view = session.value?.view;
+  return (view?.agents ?? []).map((agent) => ({
+    ...agent,
+    leads:
+      agent.role === 'orchestrator'
+        ? view!.jobs.find((job) => job.agents.includes(agent.name))?.title
+        : undefined,
+  }));
+});
 const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
 const working = computed(() =>
   (state.snapshot?.runners ?? []).flatMap((item) =>
@@ -107,11 +125,9 @@ const imageNotice = ref<string | null>(null);
 // Bumped when the pending images are emptied: a read begun before it is dropped.
 let epoch = 0;
 const reading: { bytes: number }[] = [];
-const editorNotice = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 // The line whose action waits for a second Enter.
 const armed = ref<string | null>(null);
-let editorChord = false;
 const placeholder = computed(() =>
   interactive.value ? 'Message the session' : 'Message the session, or @agent',
 );
@@ -236,9 +252,11 @@ const canPickImages = computed(
 );
 defineExpose({ pickImages, canPickImages });
 
+const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
-    (() => {}),
+  props.desk.platform.onDrop?.((paths, at) => {
+    if (!windows?.takesDrops(at)) void addNativeImages(routeDrop(paths, false).images);
+  }) ?? (() => {}),
 );
 
 // An edit left unsaved goes to the drafts of its conversation.
@@ -305,12 +323,44 @@ function toggleDrafts(): void {
   pickedId.value = undefined;
 }
 
-// False when another conversation opened since the draft was taken: it is not shown there.
-async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
+// A take back and a draft coming back both fill an empty field: neither starts during the other.
+let taking = false;
+let reopening = 0;
+async function reopens<T>(work: () => Promise<T>): Promise<T> {
+  reopening++;
+  try {
+    return await work();
+  } finally {
+    reopening--;
+  }
+}
+
+function fieldNow() {
+  return {
+    key: target.value ? threadKey(target.value) : '',
+    text: draft.value,
+    images: images.value.map((image) => image.id),
+  };
+}
+
+const DRAFT_KEPT = 'The draft stays in your drafts: the field was written in meanwhile.';
+
+// False when the draft stays in its stack: another conversation opened since it was taken, or the
+// field no longer holds what it did then.
+async function restoreDraft(
+  key: string,
+  restored: Draft,
+  was: ReturnType<typeof fieldNow>,
+): Promise<boolean> {
   const shown = target.value ? threadKey(target.value) : null;
   const { here, problem } = await landsHere(props.chat.drafts, key, shown, restored);
   if (!here) {
     if (problem) imageNotice.value = problem;
+    return false;
+  }
+  if (!stillWritten(was, fieldNow())) {
+    const result = await props.chat.drafts.putBack(key, restored);
+    imageNotice.value = result === 'failed' ? PUSH_NOTICE.failed : DRAFT_KEPT;
     return false;
   }
   first.value = restored.first ?? 1;
@@ -323,7 +373,7 @@ async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
 
 // Sets what is being written aside, or brings the last draft back when nothing is written.
 async function keepDraft(): Promise<void> {
-  if (!target.value) return;
+  if (!target.value || taking) return;
   const key = threadKey(target.value);
   const written = { text: ownText(), images: images.value, first: first.value };
   const typed = draft.value;
@@ -348,29 +398,32 @@ async function keepDraft(): Promise<void> {
     draftsOpen.value = false;
     return;
   }
-  const last = await props.chat.drafts.reopen(key);
-  if (last === 'several') return toggleDrafts();
-  if (!last) return;
-  if ('problem' in last) imageNotice.value = last.problem;
-  else await restoreDraft(key, last.draft);
+  const was = fieldNow();
+  await reopens(async () => {
+    const last = await props.chat.drafts.reopen(key);
+    if (last === 'several') return toggleDrafts();
+    if (!last) return;
+    if ('problem' in last) imageNotice.value = last.problem;
+    else await restoreDraft(key, last.draft, was);
+  });
 }
 
 async function pickDraft(picked: Draft): Promise<boolean> {
-  if (!target.value) return false;
+  if (!target.value || taking) return false;
   const key = threadKey(target.value);
-  const result = await props.chat.drafts.swap(key, picked.id, {
-    text: ownText(),
-    images: images.value,
-    first: first.value,
+  const was = fieldNow();
+  const current = { text: ownText(), images: images.value, first: first.value };
+  return reopens(async () => {
+    const result = await props.chat.drafts.swap(key, picked.id, current);
+    if ('draft' in result) {
+      if (!(await restoreDraft(key, result.draft, was))) return false;
+      draftsOpen.value = false;
+      if (result.problem) imageNotice.value = result.problem;
+      return !result.problem;
+    }
+    imageNotice.value = result.problem;
+    return false;
   });
-  if ('draft' in result) {
-    if (!(await restoreDraft(key, result.draft))) return false;
-    draftsOpen.value = false;
-    if (result.problem) imageNotice.value = result.problem;
-    return !result.problem;
-  }
-  imageNotice.value = result.problem;
-  return false;
 }
 
 async function removeDraft(picked: Draft): Promise<void> {
@@ -396,7 +449,8 @@ const suggestFor = (text: string) =>
     },
     commands: props.actions?.commands ?? [],
     host: props.actions?.host as CommandHost,
-    agents: served.value ? (session.value?.view?.agents ?? []) : [],
+    presets: props.actions?.presets?.list ?? [],
+    agents: served.value ? choices.value : [],
   });
 
 const queued = computed(() => thread.value?.queued ?? []);
@@ -438,23 +492,111 @@ watch(empty, (now) => {
   if (!now) pickedId.value = undefined;
 });
 
+// Shown in grey, never part of the field until taken. Only the session's own thread has one.
+const suggested = computed(() => {
+  const shown = target.value;
+  if (!shown || shown.agent !== null || state.connection !== 'open') return null;
+  if (!canWrite.value || props.itemOpen || !empty.value) return null;
+  if (editing.value || picked.value || draftsOpen.value) return null;
+  const text = runnerOf(state, shown.session, null)?.suggestion;
+  return !text || state.ignoredSuggestions[shown.session] === text ? null : text;
+});
+watch([empty, () => target.value?.session], ([now, session], [, before]) => {
+  if (!now && session !== undefined && session === before) ignoreSuggestion(session);
+});
+
+function ignoreSuggestion(session: string): void {
+  const text = runnerOf(state, session, null)?.suggestion;
+  if (text) state.ignoredSuggestions[session] = text;
+}
+
+function takeSuggestion(): void {
+  if (suggested.value === null) return;
+  draft.value = suggested.value;
+}
+
+async function clickSuggestion(): Promise<void> {
+  takeSuggestion();
+  await nextTick();
+  composer.value?.focus();
+}
+
 function editable(row: QueuedMessage): boolean {
   return ownQueue.value && row.label === undefined && row.state === 'queued';
+}
+
+// A queued message as the field holds it.
+function contentOf(row: QueuedMessage): { text: string; images: PendingImage[]; first: number } {
+  const number = row.firstImage ?? 1;
+  return {
+    // Without the images, the text may still end with the server's line for each.
+    text: row.images ? placeMarks(row.text, row.images.length, number) : unmarked(row.text),
+    images: (row.images ?? []).map((image) => ({
+      ...image,
+      id: crypto.randomUUID(),
+      bytes: byteSize(image.data),
+    })),
+    first: number,
+  };
+}
+
+function fill(content: DraftContent): void {
+  first.value = content.first ?? 1;
+  draft.value = content.text;
+  images.value = content.images;
+}
+
+// Withdrawing a message whose images this client does not hold would lose them.
+function unheldImages(row: QueuedMessage): boolean {
+  return !row.images && Boolean(row.imageCount);
+}
+
+function takeable(row: QueuedMessage): boolean {
+  return row.label === undefined && (!unheldImages(row) || editable(row));
+}
+
+// Whether the server took it back, and whether its conversation is still the one shown.
+const ASIDE = {
+  taken: {
+    here: 'The message taken back is in your drafts.',
+    left: 'The message taken back is in the drafts of the conversation you left.',
+  },
+  unanswered: {
+    here: 'The message is in your drafts and may still be queued.',
+    left: 'The message is in the drafts of the conversation you left and may still be queued.',
+  },
+};
+
+const NOT_TAKEN = 'The message could not be taken back: it may already be read.';
+
+async function takeBack(row: QueuedMessage): Promise<void> {
+  const shown = target.value;
+  if (!shown || taking || reopening > 0 || !takeable(row) || offline()) return;
+  if (unheldImages(row)) return edit(row);
+  pickedId.value = undefined;
+  const key = threadKey(shown);
+  const content = contentOf(row);
+  taking = true;
+  const outcome = await props.chat.withdraw(shown, row.id).finally(() => (taking = false));
+  const shows = () => !unmounted && target.value !== null && threadKey(target.value) === key;
+  if (outcome === 'kept') {
+    if (shows()) imageNotice.value = NOT_TAKEN;
+    return;
+  }
+  if (outcome === 'taken' && shows() && empty.value) {
+    editing.value = null;
+    fill(content);
+    return;
+  }
+  const result = await props.chat.drafts.putBack(key, content);
+  const saved = ASIDE[outcome][shows() ? 'here' : 'left'];
+  imageNotice.value = result === 'failed' ? PUSH_NOTICE.failed : saved;
 }
 
 function edit(row: QueuedMessage): void {
   if (!editable(row)) return;
   pickedId.value = undefined;
-  // Without the images, the text may still end with the server's line for each.
-  first.value = row.firstImage ?? 1;
-  draft.value = row.images
-    ? placeMarks(row.text, row.images.length, first.value)
-    : unmarked(row.text);
-  images.value = (row.images ?? []).map((image) => ({
-    ...image,
-    id: crypto.randomUUID(),
-    bytes: byteSize(image.data),
-  }));
+  fill(contentOf(row));
   editing.value = {
     id: row.id,
     first: row.firstImage,
@@ -484,13 +626,26 @@ async function save(): Promise<string | undefined> {
   if (!shown || !current || sending) return;
   const text = draft.value.trim();
   if (!text && images.value.length === 0 && !current.hadImages) return;
-  if (
-    parseAction(stripMarks(text, images.value.length, first.value), props.actions?.commands ?? [])
-  ) {
-    if (text.startsWith('/')) {
+  const parsed = parseAction(
+    stripMarks(text, images.value.length, first.value),
+    props.actions?.commands ?? [],
+  );
+  if (parsed && text.startsWith('/')) {
+    const written = draft.value;
+    let theirs = false;
+    if (parsed.type === 'namespace') {
+      sending = true;
+      theirs = await harnessHas(parsed.word).finally(() => (sending = false));
+      if (editing.value !== current || draft.value !== written) return;
+    }
+    if (!theirs) {
       routeNotice.value = 'An action does not go in the queue: send it as a new message.';
       return;
     }
+  }
+  if (!parsed && presetSend.launches(text)) {
+    routeNotice.value = 'A preset does not go in the queue: send it as a new message.';
+    return;
   }
   const replaced = current.hadImages || images.value.length > 0;
   const sent = {
@@ -539,7 +694,27 @@ function withdraw(id: string): void {
   if (target.value) void props.chat.withdraw(target.value, id);
 }
 
-// Ctrl+Enter: into the running turn, whatever it is pointed at.
+async function choose(shown: ThreadTarget, id: string, moment: SendMoment): Promise<void> {
+  const refused = await props.chat.moment(shown, id, moment);
+  if (refused) routeNotice.value = refused;
+}
+
+// Leaves the field, an edit and the drafts as they are.
+function chooseQueued(id: string, moment: SendMoment): void {
+  if (!target.value || offline()) return;
+  void choose(target.value, id, moment);
+  // Its row, and the button that had the focus, leave the list.
+  if (moment === 'now') composer.value?.focus();
+}
+
+// To the moment the server names next; a server that names none only knows how to force.
+async function advance(shown: ThreadTarget, id: string): Promise<void> {
+  const timing = queued.value.find((each) => each.id === id)?.timing;
+  if (!timing) await props.chat.force(shown, id);
+  else if (timing.next) await choose(shown, id, timing.next);
+}
+
+// Ctrl+Enter: what is written goes into the running turn; a queued message changes moment.
 async function steer(): Promise<void> {
   const shown = target.value;
   if (!shown || offline()) return;
@@ -550,16 +725,15 @@ async function steer(): Promise<void> {
   }
   if (picked.value) {
     const { id, label } = picked.value;
-    pickedId.value = undefined;
-    if (ownQueue.value && label === undefined) await props.chat.force(shown, id);
+    if (ownQueue.value && label === undefined) await advance(shown, id);
   } else if (editing.value) {
     const id = await save();
-    if (id) await props.chat.force(shown, id);
+    if (id) await advance(shown, id);
   } else if (!empty.value) {
     await send('steer');
   } else if (ownQueue.value && queued.value.length > 0) {
-    // One already on its way goes first: forcing it again interrupts the turn.
-    await props.chat.force(shown, queued.value.find((each) => each.state === 'forced')?.id);
+    const first = queued.value.find((each) => each.state === 'forced') ?? queued.value[0]!;
+    await advance(shown, first.id);
   }
 }
 
@@ -572,11 +746,14 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     queued: queued.value.length,
     picking: drafting || picked.value !== undefined,
     editing: editing.value !== null,
+    suggested: suggested.value !== null,
   });
   if (!action || action === 'newline') return action;
   // A letter that left the list would be followed by ones typed into the field.
   const letter = event.key.length === 1;
-  if (action === 'type') {
+  if (action === 'take') {
+    takeSuggestion();
+  } else if (action === 'type') {
     pickedId.value = undefined;
     draftsOpen.value = false;
   } else if (action === 'submit') {
@@ -584,6 +761,14 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     if (!event.repeat) void send();
   } else if (drafting) {
     void draftKey(action, letter);
+  } else if (
+    action === 'previous' &&
+    !picked.value &&
+    !editing.value &&
+    queued.value.length === 1 &&
+    takeable(queued.value[0]!)
+  ) {
+    void takeBack(queued.value[0]!);
   } else if (action === 'previous' || action === 'next') {
     pickedId.value =
       neighbour(
@@ -596,7 +781,7 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     if (picked.value) pickedId.value = undefined;
     else clearField();
   } else if (picked.value) {
-    if (action === 'open') edit(picked.value);
+    if (action === 'open') void takeBack(picked.value);
     else withdraw(picked.value.id);
   }
   return action;
@@ -636,7 +821,12 @@ const checks = computed(() => {
   const key = target.value && threadKey(target.value);
   return Object.entries(props.chat.checks)
     .filter(([, check]) => check.key === key)
-    .map(([id, { state: at, text }]) => ({ id, note: CHECK_NOTES[at], text: text || '[image]' }));
+    .map(([id, { state: at, text }]) => ({
+      id,
+      note: CHECK_NOTES[at],
+      text: text || '[image]',
+      settling: at === 'checking',
+    }));
 });
 
 watch(draft, (text) => {
@@ -645,18 +835,34 @@ watch(draft, (text) => {
   routeNotice.value = null;
 });
 
+// A confirmation taken away no longer waits for its Enter.
+function dismissRoute(): void {
+  routeNotice.value = null;
+  armed.value = null;
+}
+
 async function harnessHas(name: string): Promise<boolean> {
   if (!harness.value) return false;
   const listed = await props.chat.commands(harness.value.target, true);
   return listed.some((command) => command.name === name || command.aliases?.includes(name));
 }
 
+const presetSend = createPresetSend({
+  presets: () => props.actions?.presets,
+  field: props.chat.field,
+  key: () => (target.value ? threadKey(target.value) : null),
+  launched: (key, text) => props.chat.unsent.drop(key, text),
+  say: (why) => (routeNotice.value = why),
+});
+
 // Runs what the line calls, or says why not; false: it is a message.
 async function act(call: ActionCall<CommandHost>, key: string): Promise<boolean> {
   const { host } = props.actions!;
   const typed = draft.value;
   const here = () => target.value !== null && threadKey(target.value) === key;
-  if (call.type === 'replaced') {
+  if (call.type === 'preset') {
+    await presetSend.launch(call, key);
+  } else if (call.type === 'replaced') {
     if (await harnessHas(call.name)) return false;
     if (here()) routeNotice.value = call.text;
   } else if (call.type === 'notice') {
@@ -697,13 +903,15 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   if (editing.value) return void save();
   const key = threadKey(shown);
   const here = () => target.value !== null && threadKey(target.value) === key;
+  const line = stripMarks(draft.value, images.value.length, first.value);
+  if (served.value && line.startsWith('/') && !parseAction(line, props.actions?.commands ?? [])) {
+    sending = true;
+    const goes = await presetSend.ready(line, key, harnessHas).finally(() => (sending = false));
+    if (!goes) return;
+  }
   const call =
     props.actions &&
-    actionCall(
-      stripMarks(draft.value, images.value.length, first.value),
-      props.actions.commands,
-      props.actions.host,
-    );
+    actionCall(line, props.actions.commands, props.actions.host, props.actions.presets?.list ?? []);
   if (call) {
     sending = true;
     if (await act(call, key).finally(() => (sending = false))) return;
@@ -729,6 +937,8 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       beforeSend() {
         left = true;
         sending = false;
+        // One that came while typing is outdated before the server withdraws it.
+        if (from.agent === null) ignoreSuggestion(from.session);
         props.chat.unsent.drop(key, text, sent, numbered);
         if (!here()) return;
         emit('sent');
@@ -763,31 +973,6 @@ function key(event: KeyboardEvent): void {
   if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     void keepDraft();
-  } else if (event.key === 'x' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = true;
-  } else if (editorChord && event.key === 'e' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = false;
-    if (props.desk.platform.id === 'web') {
-      editorNotice.value = 'The editor opens in the desktop app.';
-    } else {
-      const written = target.value && threadKey(target.value);
-      const numbered = first.value;
-      void props.desk.platform
-        .editText(draft.value)
-        .then((edited) => {
-          const held = written ? props.chat.unsent.of(written) : undefined;
-          if (edited !== null && held) {
-            Object.assign(held, remarked(edited, held.images, numbered), { first: numbered });
-          }
-        })
-        .catch((error: unknown) => {
-          editorNotice.value = String((error as Error)?.message ?? error);
-        });
-    }
-  } else {
-    editorChord = false;
   }
 }
 
@@ -818,31 +1003,58 @@ const addressee = computed(() => {
 </script>
 
 <template>
-  <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
-    {{ editorNotice }}
-  </p>
   <p
     v-if="heldBack && state.connection !== 'open'"
     class="notice"
     role="status"
+    title="Click to dismiss"
     data-testid="offline"
+    @click="heldBack = false"
   >
     Not connected to a Rucher server: what you wrote is kept, send it once it is back.
   </p>
-  <p v-for="check in checks" :key="check.id" class="notice check" role="status" data-testid="check">
+  <p
+    v-for="check in checks"
+    :key="check.id"
+    class="notice check"
+    :class="{ settling: check.settling }"
+    role="status"
+    :title="check.settling ? undefined : 'Click to dismiss'"
+    data-testid="check"
+    @click="chat.dismissCheck(check.id)"
+  >
     {{ check.note }}: {{ check.text }}
   </p>
-  <p v-if="routeNotice" class="notice" role="status" data-testid="route-notice">
+  <p
+    v-if="routeNotice"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="route-notice"
+    @click="dismissRoute"
+  >
     {{ routeNotice }}
   </p>
-  <p v-if="canWrite && failed" class="notice" role="status" data-testid="activity">⚠ turn failed</p>
+  <p
+    v-if="canWrite && failed && !failureSeen"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="activity"
+    @click="failureSeen = true"
+  >
+    ⚠ turn failed
+  </p>
   <QueuedMessages
     :messages="queued"
     :name="targetName"
     :session="ownQueue"
     :running="running"
+    :held="target ? runnerOf(desk.state, target.session, null)?.held : undefined"
     :picked="picked?.id"
+    :editing="editing?.id"
     @withdraw="withdraw"
+    @choose="chooseQueued"
   />
   <button
     v-if="canWrite && draftList.length > 0"
@@ -891,22 +1103,32 @@ const addressee = computed(() => {
   <p v-if="editing" class="editing" role="status" data-testid="editing">
     Editing a queued message · Enter saves · Esc cancels
   </p>
-  <p v-if="imageNotice" class="notice" role="status" data-testid="image-notice">
+  <p
+    v-if="imageNotice"
+    class="notice"
+    role="status"
+    title="Click to dismiss"
+    data-testid="image-notice"
+    @click="imageNotice = null"
+  >
     {{ imageNotice }}
   </p>
   <p v-if="canWrite && addressee" class="addressee" role="status" data-testid="addressee">
     → <strong>{{ addressee }}</strong>
   </p>
+  <p class="sr" aria-live="polite" data-testid="suggestion-announced">
+    {{ suggested === null ? '' : `Suggested message: ${suggested} Tab takes it.` }}
+  </p>
   <form
     v-if="canWrite"
     class="composer"
+    :class="{ suggested: suggested !== null }"
     data-testid="composer-form"
     @submit.prevent
     @steer="steer"
     @dragover="over"
     @drop="drop"
     @paste.capture="paste"
-    @cut="editorChord = false"
   >
     <Composer
       ref="composer"
@@ -917,11 +1139,21 @@ const addressee = computed(() => {
       :vim="vimStore.on"
       :conversation="target ? threadKey(target) : undefined"
       :label="`Message to ${recipient}`"
-      :placeholder="placeholder"
+      :placeholder="suggested ?? placeholder"
       :suggest="suggestFor"
       :claim="claim"
       @keydown="key"
     />
+    <button
+      v-if="suggested !== null"
+      type="button"
+      class="take"
+      aria-label="Take the suggested message (Tab)"
+      data-testid="take-suggestion"
+      @click="clickSuggestion"
+    >
+      Tab to take
+    </button>
   </form>
 </template>
 
@@ -938,6 +1170,10 @@ p {
 }
 .notice {
   color: var(--danger);
+  cursor: pointer;
+}
+.notice.settling {
+  cursor: default;
 }
 .editing,
 .drafts-hint {
@@ -956,9 +1192,32 @@ p {
   white-space: nowrap;
 }
 .composer {
+  position: relative;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   background: var(--panel-2);
+}
+.composer.suggested :deep(.cm-content) {
+  padding-right: 120px;
+}
+/* A solid block cursor would hide the first letter. */
+.composer.suggested :deep(.cm-fat-cursor) {
+  background: none !important;
+  outline: 1px solid var(--focus);
+}
+.take {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: none;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.take:hover {
+  color: var(--fg-strong);
 }
 .draft-line {
   display: flex;

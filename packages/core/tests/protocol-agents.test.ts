@@ -56,11 +56,26 @@ test("the agent, questions and findings results match the protocol's schemas", (
     discussing: [2],
   });
 
-  carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
+  const { agent: cart } = carnet.agents.create(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'plan',
+    then: [
+      { kind: 'implement', via: 'promote' },
+      { kind: 'review', via: 'spawn', loop: {} },
+    ],
+    baseCommit: 'abc',
+  });
   finish(carnet, root, 'cart', '## Plan\n\n1. Add the table\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', isolated: '/wt/cart' });
   finish(carnet, root, 'cart', '## Done\n\n- cart\n');
-  carnet.agents.create(SESSION, { name: 'cart-check', task: 't', workflowRun: 1, mission: 'm' });
+  carnet.agents.create(SESSION, {
+    name: 'cart-check',
+    task: 't',
+    kind: 'review',
+    job: cart.job!,
+    mission: 'm',
+  });
   finish(carnet, root, 'cart-check', '## Verdict\n\nOK with remarks\n', {
     findings: [
       { severity: 'blocking', text: 'no index', location: 'db.ts:3', route: 'in main' },
@@ -70,7 +85,7 @@ test("the agent, questions and findings results match the protocol's schemas", (
 
   const report = agentReportData(carnet, SESSION, 'cart-check');
   parses(AgentReportResultSchema, { summary: report });
-  expect(report?.step).toMatchObject({ run: { id: 1, name: 'feature' }, index: 2, current: true });
+  expect(report?.step).toMatchObject({ run: { id: cart.job }, index: 2, current: true });
   const findings = findingsData(carnet, SESSION, 'cart-check');
   parses(FindingsListResultSchema, findings);
   expect(findings).toMatchObject({ inRun: true, routes: expect.arrayContaining(['send back']) });

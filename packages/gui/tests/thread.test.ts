@@ -1,9 +1,19 @@
-import { expect, test } from 'vite-plus/test';
-import { activityLine, canRun, isCompacting, turnRuns, workingRow } from '../src/chat/activity.ts';
+import { expect, test, vi } from 'vite-plus/test';
+import {
+  activityLine,
+  canRun,
+  currentStep,
+  isCompacting,
+  turnRuns,
+  workingRow,
+} from '../src/chat/activity.ts';
 import {
   addContext,
   addUserMessage,
+  answeredPermission,
   appendHistory,
+  applyActions,
+  askedPermission,
   appendHistoryEvents,
   applyEvent,
   applyJob,
@@ -13,7 +23,7 @@ import {
   newThread,
   prependHistory,
   restartThread,
-  runningTool,
+  runningCalls,
   thoughtLabel,
   visibleItems,
   workItems,
@@ -91,9 +101,9 @@ test('consecutive tool calls group, and a result keeps the started input', () =>
   tool('t1', 'started', { file_path: '/repo/src/cache.ts' });
   tool('t1', 'done', null, 'text');
   tool('t2', 'started', { command: 'pnpm test' });
-  expect(runningTool(thread)?.id).toBe('t2');
+  expect(runningCalls(thread).map((call) => call.id)).toEqual(['t2']);
   tool('t2', 'failed', null, '2 tests failed\nmore');
-  expect(runningTool(thread)).toBeUndefined();
+  expect(runningCalls(thread)).toEqual([]);
   applyEvent(thread, { type: 'delta', session, messageId: 'm2', text: 'Fixed' });
   tool('t3', 'started', { command: 'ls' });
   expect(thread.items.map((item) => item.kind)).toEqual(['tools', 'message', 'tools']);
@@ -222,6 +232,34 @@ test("a job's line is updated where it stands, and a page read before the change
     total: 1,
   });
   expect(thread.items[0]).toMatchObject({ line: { text: 'a has 2 questions' } });
+});
+
+test('a typed launch stands before what it started, live and after a reload', () => {
+  const at = '2026-12-02T00:00:00.000Z';
+  const line = {
+    id: 'act-1',
+    at,
+    text: 'You started',
+    message: '/feature dark theme',
+    by: 'user' as const,
+    agents: [{ name: 'a', known: true }],
+    calls: [],
+  };
+  const live = newThread('messages');
+  applyJob(live, jobLine('job-1', at, 'waiting for room'));
+  applyActions(live, [line]);
+  const reloaded = newThread('messages');
+  loadHistory(reloaded, {
+    messages: [jobEntry('act-1', at), jobEntry('job-1', at)],
+    jobs: [jobLine('job-1', at, 'waiting for room')],
+    actions: [line],
+    start: 0,
+    total: 2,
+  });
+  for (const thread of [live, reloaded]) {
+    expect(visibleItems(thread).map((item) => item.id)).toEqual(['act-1', 'job-1']);
+  }
+  expect(reloaded.items[0]).toMatchObject({ line: { message: '/feature dark theme' } });
 });
 
 test('a job line told late goes where its time puts it, as a reload would', () => {
@@ -434,7 +472,7 @@ test('the activity line reads the runner: its permission, its running call, its 
     raw: { command: 'pnpm test' },
     status: 'started',
   });
-  expect(activityLine(thread, true, undefined)).toBe('⏳ runs pnpm test');
+  expect(activityLine(thread, true, undefined)).toBe('⏳ running pnpm test');
   expect(
     activityLine(thread, true, {
       id: 'p1',
@@ -1176,7 +1214,9 @@ test('history joins the live thread by the ids of the messages, read together or
     queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' }],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
-  expect(thread.queued).toEqual([{ id: 'u5', text: 'later', state: 'queued' }]);
+  expect(thread.queued).toEqual([
+    { id: 'u5', text: 'later', state: 'queued', at: '2026-01-01T00:00:00Z' },
+  ]);
 });
 
 test('a compaction is said whether or not a turn runs; a permission still comes first', () => {
@@ -1196,3 +1236,212 @@ test('the snapshot tells a compaction begun before the client came, until an eve
   expect(isCompacting({ snapshot, compactions: {} }, 's1', null)).toBe(false);
   expect(isCompacting({ snapshot, compactions: { 's1/a': false } }, 's1', 'a')).toBe(false);
 });
+
+const step = (doing: 'thinking' | 'writing' | 'call' | null, category?: 'edit' | 'run' | 'read') =>
+  ({ type: 'progress', session: 's', doing, ...(category ? { category } : {}) }) as const;
+
+const started = (id: string, category: 'run' | 'read', target: string, now: string) =>
+  ({
+    type: 'tool',
+    session: 's',
+    id,
+    name: 'Any',
+    line: `does \`${target}\``,
+    category,
+    target,
+    act: { text: now, now },
+    raw: {},
+    status: 'started',
+  }) as const;
+
+const finished = (id: string) =>
+  ({ ...started(id, 'run', 'x', 'x'), raw: null, status: 'done' }) as const;
+
+const rowText = (thread: ReturnType<typeof newThread>) =>
+  workingRow(true, undefined, false, thread)!.text;
+
+test('the working row says what is being written', () => {
+  const thread = newThread('full');
+  expect(rowText(thread)).toBe('Working…');
+  const texts = [
+    step('thinking'),
+    step('writing'),
+    step('call', 'edit'),
+    step('call', 'run'),
+    step('call', 'read'),
+    step(null),
+  ].map((event) => {
+    applyEvent(thread, event);
+    return rowText(thread);
+  });
+  expect(texts).toEqual([
+    'Thinking',
+    'Writing the answer',
+    'Writing a file',
+    'Writing a command',
+    'Preparing a call',
+    'Working…',
+  ]);
+});
+
+test('the time of a step runs from when this client saw it begin', () => {
+  vi.useFakeTimers({ now: 1000 });
+  const thread = newThread('full');
+  applyEvent(thread, step('thinking'));
+  expect(currentStep(thread)).toEqual({ text: 'Thinking', since: 1000 });
+  applyEvent(thread, step('writing'));
+  expect(currentStep(thread)).toEqual({ text: 'Writing the answer' });
+
+  vi.setSystemTime(3000);
+  applyEvent(thread, started('c1', 'run', 'pnpm  test\n--run', 'running a command'));
+  expect(currentStep(thread)).toEqual({ text: 'Running pnpm test --run', since: 3000 });
+  vi.useRealTimers();
+});
+
+test('running calls come before what is written, and are counted until each finishes', () => {
+  vi.useFakeTimers({ now: 1000 });
+  const thread = newThread('messages');
+  applyEvent(thread, started('c1', 'read', 'a.ts', 'reading a.ts'));
+  vi.setSystemTime(2000);
+  applyEvent(thread, started('c2', 'run', 'pnpm test', 'running a command'));
+  applyEvent(thread, step('call', 'edit'));
+  expect(currentStep(thread)).toEqual({ text: 'Running 2 calls', since: 1000 });
+  applyEvent(thread, finished('c1'));
+  expect(currentStep(thread)).toEqual({ text: 'Running pnpm test', since: 2000 });
+  applyEvent(thread, finished('c2'));
+  expect(rowText(thread)).toBe('Writing a file');
+  vi.useRealTimers();
+});
+
+test('a permission and a compaction come before the running call', () => {
+  const thread = newThread('full');
+  applyEvent(thread, started('c1', 'read', 'a.ts', 'reading a.ts'));
+  expect(rowText(thread)).toBe('Reading a.ts');
+  expect(workingRow(true, undefined, true, thread)!.text).toBe('Compacting…');
+  expect(workingRow(true, { line: 'runs `ls`' } as never, true, thread)!.waiting).toBe(true);
+});
+
+test('nothing is left of a turn that is over, and a lost connection forgets the time', () => {
+  const thread = newThread('full');
+  applyEvent(thread, started('c1', 'read', 'a.ts', 'reading a.ts'));
+  applyEvent(thread, step('thinking'));
+  cutCalls(thread);
+  expect(currentStep(thread)).toBeNull();
+
+  const lost = newThread('full');
+  applyEvent(lost, step('thinking'));
+  applyEvent(lost, started('c2', 'read', 'b.ts', 'reading b.ts'));
+  forgetLive(lost);
+  expect(currentStep(lost)).toEqual({ text: 'Reading b.ts' });
+});
+
+test('a call read from the history shows no time', () => {
+  const thread = newThread('full');
+  loadHistory(thread, {
+    messages: [
+      {
+        id: 'h1',
+        role: 'assistant',
+        text: '',
+        context: [],
+        at: '2026-01-01T00:00:00Z',
+        tools: [
+          {
+            id: 'c1',
+            name: 'Bash',
+            line: 'runs `ls`',
+            category: 'run',
+            target: 'ls',
+            raw: {},
+            status: 'started',
+          },
+        ],
+      },
+    ],
+  });
+  expect(currentStep(thread)).toEqual({ text: 'Running ls' });
+});
+
+test('a call the row says leaves the line of its group, which can still be opened', () => {
+  const ran = { line: 'runs `ls`', act: { text: 'ran a command', now: 'running a command' } };
+  const call = (id: string, state: 'running' | 'done') => ({
+    tool: {
+      id,
+      name: 'Bash',
+      category: 'run' as const,
+      raw: {},
+      status: 'started' as const,
+      ...ran,
+    },
+    state,
+  });
+  expect(toolSummary([call('1', 'running')], true)).toEqual({
+    first: '1 call',
+    rest: '',
+    statuses: [],
+  });
+  expect(toolSummary([call('1', 'running'), call('2', 'running')], true).first).toBe('2 calls');
+  expect(toolSummary([call('1', 'done'), call('2', 'running')], true)).toEqual({
+    first: 'Ran a command',
+    rest: '',
+    statuses: [],
+  });
+  expect(toolSummary([call('1', 'running')]).statuses).toHaveLength(1);
+});
+
+test('a call left unfinished by an earlier turn is not running once a new message opens one', () => {
+  const thread = newThread('full');
+  loadHistory(thread, {
+    messages: [
+      {
+        id: 'h1',
+        role: 'assistant',
+        text: '',
+        context: [],
+        at: '2026-01-01T00:00:00Z',
+        tools: [
+          {
+            id: 'dead',
+            name: 'Bash',
+            line: 'runs `pnpm test`',
+            category: 'run',
+            target: 'pnpm test',
+            raw: {},
+            status: 'started',
+          },
+        ],
+      },
+    ],
+  });
+  addUserMessage(thread, 'u1', 'again');
+  applyEvent(thread, step('thinking'));
+  expect(rowText(thread)).toBe('Thinking');
+  expect(openCalls(thread).has('dead')).toBe(false);
+
+  applyEvent(thread, started('c1', 'read', 'a.ts', 'reading a.ts'));
+  expect(rowText(thread)).toBe('Reading a.ts');
+});
+
+test('a call seen live stays running past a message that opened no turn of its own', () => {
+  const thread = newThread('full');
+  applyEvent(thread, started('c1', 'read', 'a.ts', 'reading a.ts'));
+  addUserMessage(thread, 'u1', 'also this');
+  expect(rowText(thread)).toBe('Reading a.ts');
+});
+
+test.each(['before', 'after'])(
+  "a call's time starts when its permission is given, asked %s the call shows",
+  (order) => {
+    vi.useFakeTimers({ now: 1000 });
+    const thread = newThread('full');
+    const begin = () => applyEvent(thread, started('c1', 'run', 'pnpm test', 'running a command'));
+    if (order === 'after') begin();
+    askedPermission(thread, 'c1', 'p1');
+    if (order === 'before') begin();
+    expect(currentStep(thread)).toEqual({ text: 'Running pnpm test' });
+    vi.setSystemTime(301_000);
+    answeredPermission(thread, 'p1');
+    expect(currentStep(thread)).toEqual({ text: 'Running pnpm test', since: 301_000 });
+    vi.useRealTimers();
+  },
+);

@@ -50,10 +50,12 @@ test('render copies the instructions with the marker, generates CLAUDE.md and th
   expect(runDirectoryFile(workspace, 'glossary.md')).toBe(`${MARKDOWN_MARKER}Cart: a basket\n`);
   expect(existsSync(join(workspace.runDirectory, 'prompt.md'))).toBe(false);
   expect(existsSync(join(workspace.runDirectory, 'reports'))).toBe(true);
+  expect(existsSync(join(workspace.runDirectory, 'notes'))).toBe(true);
   expect(settings(workspace)).toEqual({
     '//': GENERATED_MARKER,
     permissions: {
       additionalDirectories: [api],
+      allow: ['Edit(/notes/**)'],
       deny: ['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)', 'Edit(/glossary.md)'],
     },
     enabledPlugins: { 'rucher@rucher': false, 'rucher-beta@rucher': false },
@@ -112,7 +114,7 @@ test('harness settings merge over the generated ones', () => {
   expect(settings(workspace).permissions).toEqual({
     additionalDirectories: [api, '/srv/shared'],
     deny: ['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)'],
-    allow: ['Bash(pnpm test:*)'],
+    allow: ['Edit(/notes/**)', 'Bash(pnpm test:*)'],
   });
 });
 

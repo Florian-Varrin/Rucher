@@ -1,7 +1,14 @@
 import { RucherError } from '@rucher/protocol';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { obsoleteKeys, obsoleteMessage, parseConfig, type Source } from './schema.ts';
+import { machineProblems } from './machine.ts';
+import {
+  MACHINE_ELSEWHERE,
+  obsoleteKeys,
+  obsoleteMessage,
+  parseConfig,
+  type Source,
+} from './schema.ts';
 
 export const CONFIG_FILE = 'config.json';
 
@@ -22,16 +29,25 @@ export function readJson(path: string): unknown {
 
 export function loadGlobalConfig(userFolder: string): Source {
   const path = globalConfigPath(userFolder);
-  return existsSync(path) ? parseConfig(readJson(path), path) : new Map();
+  if (!existsSync(path)) return new Map();
+  const source = parseConfig(readJson(path), path);
+  const problems = machineProblems(source);
+  if (problems.length) {
+    throw new RucherError('CONFIG_INVALID', `${path}: ${problems.join('; ')}`);
+  }
+  return source;
 }
 
-const WORKSPACE_KEYS = ['name', 'repos', 'harnesses'];
+const WORKSPACE_KEYS = ['name', 'repos', 'harnesses', 'specs'];
 
 /** The config keys of a workspace.json; any other key besides the workspace's own is refused. */
 export function workspaceConfig(file: Record<string, unknown>, origin: string): Source {
   const picked = Object.fromEntries(
     Object.entries(file).filter(([key]) => !WORKSPACE_KEYS.includes(key)),
   );
+  if ('machine' in picked) {
+    throw new RucherError('CONFIG_INVALID', `${origin}: ${MACHINE_ELSEWHERE}`);
+  }
   return parseConfig(picked, origin);
 }
 

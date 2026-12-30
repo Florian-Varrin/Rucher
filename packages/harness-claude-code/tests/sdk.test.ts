@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -5,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { StartOpts } from '@rucher/protocol';
-import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  HookInput,
+  SDKRateLimitEvent,
+  SDKRateLimitInfo,
+  SDKResultSuccess,
+} from '@anthropic-ai/claude-agent-sdk';
 import {
   BLOCKED_TOOLS,
   CLAUDE_CODE_FLOOR,
@@ -181,6 +187,8 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
     hookSpecificOutput: { additionalContext: 'digest' },
   });
+  const subagent = { ...compact, agent_id: 'a1', agent_type: 'Explore' };
+  expect(await start(subagent as unknown as HookInput, undefined, { signal })).toEqual({});
 });
 
 const NO_HOOKS = {
@@ -196,7 +204,7 @@ function startOpts(over: Partial<StartOpts>): StartOpts {
     dirs: [],
     systemAppend: '',
     mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
-    access: 'worktree',
+    access: 'isolated',
     roots: ['/wt/fix', '/reports/fix.md'],
     permissionMode: 'default',
     ...over,
@@ -223,8 +231,26 @@ test('thinking is asked as a summary through the flag settings', () => {
   const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
   expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
     showThinkingSummaries: true,
+    autoContinueAtUsageLimit: false,
   });
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
+});
+
+test('prompt suggestions are asked only on request, and come as their event', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('promptSuggestions');
+  expect(sessionOptions(harness, startOpts({ suggest: true }), runner)).toMatchObject({
+    promptSuggestions: true,
+  });
+  const translate = createTranslator();
+  expect(
+    translate({
+      type: 'prompt_suggestion',
+      suggestion: 'Run the tests',
+      uuid: randomUUID(),
+      session_id: 's1',
+    }),
+  ).toEqual([{ type: 'suggestion', text: 'Run the tests' }]);
 });
 
 test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
@@ -323,7 +349,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       dirs: [],
       systemAppend: 'contract',
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
-      access: 'worktree',
+      access: 'isolated',
       roots: ['/wt/fix'],
       permissionMode: 'default',
       agent: { session: 's1', id: 7 },
@@ -363,7 +389,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     },
   );
   expect(seen).toEqual([
-    ['pre', 's1', 7, 'worktree', false],
+    ['pre', 's1', 7, 'isolated', false],
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);
@@ -573,6 +599,8 @@ test('the translator keys streamed text and its message by the API message id', 
   const translate = createTranslator(() => (clock += 700));
   const events = recorded.flatMap((message) => translate(message as never));
   expect(events).toEqual([
+    { type: 'progress', doing: 'thinking' },
+    { type: 'progress', doing: null },
     { type: 'delta', messageId: 'msg_1', text: 'Po' },
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
     { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
@@ -606,6 +634,47 @@ test('the translator keys streamed text and its message by the API message id', 
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
   ]);
+});
+
+const streamed = (event: object, parent: string | null = null) =>
+  ({ type: 'stream_event', parent_tool_use_id: parent, uuid: 'u', event }) as never;
+const opens = (block: object, parent: string | null = null) =>
+  streamed({ type: 'content_block_start', index: 0, content_block: block }, parent);
+const closes = (parent: string | null = null) =>
+  streamed({ type: 'content_block_stop', index: 0 }, parent);
+
+test('the translator says when a thought, a text or a call begins and ends', () => {
+  const translate = createTranslator();
+  const block = (content: object) => [...translate(opens(content)), ...translate(closes())];
+  const around = (doing: string, category?: string) => [
+    { type: 'progress', doing, ...(category ? { category } : {}) },
+    { type: 'progress', doing: null },
+  ];
+  expect(block({ type: 'thinking', thinking: '' })).toEqual(around('thinking'));
+  expect(block({ type: 'redacted_thinking', data: 'x' })).toEqual(around('thinking'));
+  expect(block({ type: 'text', text: '' })).toEqual(around('writing'));
+  expect(block({ type: 'tool_use', id: 't1', name: 'Edit', input: {} })).toEqual(
+    around('call', 'edit'),
+  );
+  expect(block({ type: 'tool_use', id: 't2', name: 'mcp__db__query', input: {} })).toEqual(
+    around('call', 'other'),
+  );
+  expect(block({ type: 'server_tool_use', id: 's1', name: 'web_search', input: {} })).toEqual([]);
+});
+
+test('a subagent block is left out, and a retried call ends the block it cut', () => {
+  const translate = createTranslator();
+  const starts = streamed({ type: 'message_start', message: { id: 'msg_1' } });
+  expect(translate(opens({ type: 'text', text: '' }, 't9'))).toEqual([]);
+  expect(translate(starts)).toEqual([]);
+  translate(opens({ type: 'text', text: '' }));
+  expect(translate(closes('t9'))).toEqual([]);
+  expect(translate(starts)).toEqual([{ type: 'progress', doing: null }]);
+  expect(translate(closes())).toEqual([]);
+  translate(opens({ type: 'thinking', thinking: '' }));
+  const retry = { type: 'system', subtype: 'api_retry', retry_delay_ms: 1000 } as never;
+  expect(translate(retry)).toEqual([{ type: 'progress', doing: null }]);
+  expect(translate(retry)).toEqual([]);
 });
 
 test('the init message names the model the runner runs', () => {
@@ -738,4 +807,129 @@ test("the hooks report the conversation's effort, not a subagent's", async () =>
   await fire('Stop', { stop_hook_active: true, effort: { level: 'medium' } });
   await fire('Stop', {});
   expect(efforts).toEqual(['high', 'medium']);
+});
+
+test("a turn's usage says what its first and last calls read, not their sum", () => {
+  const translate = createTranslator();
+  const call = (id: string, read: number) =>
+    translate({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      uuid: id,
+      message: {
+        id,
+        content: [],
+        usage: { input_tokens: 1, cache_read_input_tokens: read, output_tokens: 1 },
+      },
+    } as never);
+  const result = () =>
+    translate({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      total_cost_usd: 0,
+      usage: { input_tokens: 2, output_tokens: 2, cache_read_input_tokens: 87_000 },
+    } as never)[0];
+  call('a', 20_000);
+  call('b', 67_000);
+  expect(result()).toMatchObject({ firstContextTokens: 20_001, lastContextTokens: 67_001 });
+  expect(result()).not.toHaveProperty('firstContextTokens');
+});
+
+test.each([
+  [{ subtype: 'success', is_error: true, result: 'API Error: 529 Overloaded' }, '529 Overloaded'],
+  [
+    { subtype: 'error_max_turns', is_error: true, errors: ['too many', 'turns'] },
+    'too many; turns',
+  ],
+])('a turn that failed says why before it ends', (result, why) => {
+  const events = createTranslator()({
+    type: 'result',
+    ...result,
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+  } as never);
+  expect(events.slice(1)).toEqual([
+    { type: 'error', message: expect.stringContaining(why) },
+    { type: 'turn-end', reason: 'failed' },
+  ]);
+});
+
+const NOW = Date.parse('2027-03-02T12:00:00.000Z');
+const HOUR = 3_600_000;
+
+function limitEvent(info: SDKRateLimitInfo): SDKRateLimitEvent {
+  return { type: 'rate_limit_event', rate_limit_info: info, uuid: randomUUID(), session_id: 's' };
+}
+
+function refusal(extra: Partial<SDKResultSuccess> = {}): SDKResultSuccess {
+  return {
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 429,
+    result: "You've hit your limit",
+    usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 },
+    total_cost_usd: 0,
+    ...extra,
+  } as SDKResultSuccess;
+}
+
+const tokens = (info: SDKRateLimitInfo | undefined, result = refusal()) => {
+  const translate = createTranslator(() => NOW);
+  if (info) expect(translate(limitEvent(info))).toEqual([]);
+  return translate(result).find((event) => event.type === 'out-of-tokens');
+};
+
+test('a rejected limit that fails the turn is out of tokens, with its time and model', () => {
+  const resetsAt = (NOW + 2 * HOUR) / 1000;
+  const until = new Date(NOW + 2 * HOUR).toISOString();
+  expect(tokens({ status: 'rejected', rateLimitType: 'seven_day', resetsAt })).toEqual({
+    type: 'out-of-tokens',
+    until,
+  });
+  expect(tokens({ status: 'rejected', rateLimitType: 'seven_day_opus', resetsAt })).toEqual({
+    type: 'out-of-tokens',
+    until,
+    models: ['opus'],
+  });
+  // Milliseconds are read too; a time that makes no sense is unknown.
+  expect(tokens({ status: 'rejected', resetsAt: NOW + 2 * HOUR })).toEqual({
+    type: 'out-of-tokens',
+    until,
+  });
+  for (const odd of [1, NOW / 1000 - 60, NOW * 10]) {
+    expect(tokens({ status: 'rejected', resetsAt: odd })).toEqual({ type: 'out-of-tokens' });
+  }
+  expect(tokens({ status: 'rejected' })).toEqual({ type: 'out-of-tokens' });
+});
+
+test('neither a warning, paid extra usage nor another failure is out of tokens', () => {
+  expect(tokens({ status: 'allowed_warning' })).toBeUndefined();
+  expect(tokens({ status: 'rejected', isUsingOverage: true })).toBeUndefined();
+  expect(tokens({ status: 'rejected', overageStatus: 'allowed' })).toBeUndefined();
+  expect(tokens({ status: 'rejected', overageStatus: 'rejected' })).toBeDefined();
+  // A turn that went well, or failed for something else.
+  expect(tokens({ status: 'rejected' }, refusal({ is_error: false }))).toBeUndefined();
+  expect(tokens({ status: 'rejected' }, refusal({ api_error_status: 500 }))).toBeUndefined();
+  // A refusal with no limit told is a passing one.
+  expect(tokens(undefined)).toBeUndefined();
+});
+
+test('a message Claude Code writes itself, such as a refusal, is marked as such', () => {
+  const said = (extra: object) =>
+    createTranslator()({
+      type: 'assistant',
+      message: {
+        id: 'm',
+        model: 'claude-opus',
+        content: [{ type: 'text', text: "You've hit your limit" }],
+      },
+      parent_tool_use_id: null,
+      uuid: randomUUID(),
+      session_id: 's',
+      ...extra,
+    } as never).find((event) => event.type === 'message');
+  expect(said({ error: 'rate_limit' })).toMatchObject({ synthetic: true });
+  expect(said({})).not.toHaveProperty('synthetic');
 });

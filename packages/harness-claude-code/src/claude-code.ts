@@ -29,6 +29,7 @@ import { RucherError, THEN_PRIMITIVES } from '@rucher/protocol';
 import type { Interface, RunDirectoryRender, ProjectRelocation } from '@rucher/core';
 import { shellQuote, type UndoStep } from '@rucher/core';
 import { claudeConfigFile, claudeProjectFolder } from './claude-code-store.ts';
+import { claudeCommandNames } from './claude-code-commands.ts';
 import { claudeCodeHooks } from './claude-code-hooks.ts';
 import { claudeCodeLaunch } from './claude-code-launch.ts';
 
@@ -77,6 +78,8 @@ export function workspaceSettings(workspace: Workspace): Record<string, unknown>
       '//': GENERATED_MARKER,
       permissions: {
         additionalDirectories: workspace.repos.map((repo) => repo.path),
+        // The guard narrows this to each agent's own file.
+        allow: ['Edit(/notes/**)'],
         // The copies are rewritten on every render: instructions are edited in the definition.
         deny: [...runDirectoryCopies(workspace).keys()].sort().map((name) => `Edit(/${name})`),
       },
@@ -241,6 +244,7 @@ export const claudeCode: Interface = {
   // Waves need the server's scheduler.
   thenPrimitives: THEN_PRIMITIVES.filter((primitive) => primitive !== 'waves'),
   renderRunDirectory: renderClaudeRunDirectory,
+  commandNames: claudeCommandNames,
   relocateProject,
   moveTrust,
   hooks: claudeCodeHooks,

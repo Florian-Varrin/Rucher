@@ -49,7 +49,7 @@ function worktree(api: string, workspace: Workspace, leaf: string, label = 'main
 }
 
 function start(carnet: Carnet, name: string, path: string, session = SESSION): void {
-  carnet.agents.start(session, { name, task: 't', kind: 'implement', worktree: path });
+  carnet.agents.start(session, { name, task: 't', kind: 'implement', isolatedSpace: path });
 }
 
 // Committed and closed with its worktree left behind, as a release that could not run leaves it.
@@ -107,7 +107,7 @@ test('the committed step keeps a branch with commits of its own, and an own bran
     name: 'feat',
     task: 't',
     kind: 'implement',
-    worktree: own,
+    isolated: own,
     deliver: { level: 'commit', target: 'own' },
   });
   writeFileSync(join(ahead, 'b.txt'), 'b\n');
@@ -156,14 +156,14 @@ test('a branch committed by its own agent stays until a PR holds it', () => {
     name: 'fix',
     task: 't',
     kind: 'implement',
-    worktree: own,
+    isolated: own,
     deliver: { level: 'commit', target: 'own' },
   });
   carnet.agents.create(SESSION, {
     name: 'feat',
     task: 't',
     kind: 'implement',
-    worktree: shipped,
+    isolated: shipped,
     deliver: { level: 'pr', target: 'own' },
   });
   carnet.agents.step(SESSION, { name: 'fix', step: 'committed', commit: 'abc1234' });
@@ -286,7 +286,7 @@ test('a worktree under the run directory still works after ws rename, and clean 
   expect(git(after, 'status', '--porcelain')).toBe('');
   expect(git(after, 'branch', '--show-current').trim()).toBe('rucher/main/fix-ab12');
   const renamed = openWorkspaceCarnet(store, { env });
-  expect(renamed.agents.list(SESSION)[0]?.worktree).toBe(after);
+  expect(renamed.agents.list(SESSION)[0]?.isolatedSpace).toBe(after);
   expect(clean(renamed, env)).toBe('');
   committed(renamed, 'fix');
   expect(clean(renamed, env)).toBe(`removed rucher/main/fix-ab12 and its worktree ${after}\n`);

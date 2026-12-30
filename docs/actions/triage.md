@@ -50,7 +50,7 @@ The round ends once nothing is left to decide or route. The result lists the fin
 
 <!-- next:promote -->
 
-The triage kept findings for {{agent}} to fix itself: `agent_promote` {{agent}} with `kind: {{kind}}`, then see "Promoting an agent" in the workflow. It works in {{target}}'s worktree, and its brief lists the findings it kept.
+The triage kept findings for {{agent}} to fix itself: `agent_promote` {{agent}} with `kind: {{kind}}`, then see "Promoting an agent" in the rucher skill. It works in {{target}}'s worktree, and its brief lists the findings it kept.
 
 <!-- next:promote_server -->
 

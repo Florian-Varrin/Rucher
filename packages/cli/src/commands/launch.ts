@@ -21,6 +21,7 @@ import { INTERFACES, type InterfaceId } from '@rucher/protocol';
 import { rucherInjection } from '../injection.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
+import { launchVersionEnv } from '../update-notice.ts';
 
 export interface CliLaunch {
   command: string;
@@ -60,7 +61,7 @@ function harnessCommand(plan: LaunchPlan, passthrough: readonly string[] = []): 
     command: command.command,
     args: command.args,
     cwd: plan.cwd,
-    env: { ...plan.env, ...command.env },
+    env: { ...plan.env, ...launchVersionEnv, ...command.env },
     plan,
   };
 }

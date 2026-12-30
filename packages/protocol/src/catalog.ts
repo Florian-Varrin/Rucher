@@ -7,13 +7,11 @@ import {
   KindDefinitionSchema,
   KindDefaultsSchema,
   KindDraftDefinitionSchema,
-  WorkflowDefaultsSchema,
-  WorkflowDraftDefinitionSchema,
   KindTargetSchema,
-  WorkflowDefinitionSchema,
 } from './kinds.ts';
+import { PresetRunObjectSchema } from './preset.ts';
 
-// The kinds and workflows a workspace resolves, as `rucher kinds` and `rucher workflows` list them.
+// The kinds a workspace resolves, as `rucher kinds` lists them.
 // Without a workspace, the built-in and user layers only.
 
 const workspace = z.string().min(1).optional();
@@ -84,24 +82,6 @@ export const KindsShowResultSchema = z.object({
   valid: z.boolean().optional(),
 });
 
-export const WorkflowRowSchema = z.object({
-  ...definitionRow,
-  steps: z.array(z.string()).nullable(),
-});
-export const WorkflowsListResultSchema = z.object({
-  defaults: WorkflowDefaultsSchema,
-  workflows: z.array(WorkflowRowSchema),
-});
-
-export const WorkflowsShowResultSchema = z.object({
-  workflow: WorkflowDefinitionSchema.nullable(),
-  path,
-  chain: z.array(ChainLinkSchema),
-  file: DefinitionFileSchema,
-  raw: z.string().nullable().optional(),
-  valid: z.boolean().optional(),
-});
-
 // The editors write the user or the workspace layer; built-ins are read-only.
 export const EditableLayerSchema = z.enum(['user', 'workspace']);
 
@@ -142,11 +122,6 @@ export const KindsCheckResultSchema = z.object({
   resolved: KindDraftDefinitionSchema.nullable(),
   sources: KindSourcesSchema.nullable(),
 });
-export const WorkflowsCheckResultSchema = z.object({
-  problems: z.array(DefinitionProblemSchema),
-  resolved: WorkflowDraftDefinitionSchema.nullable(),
-});
-
 // Refused with the problems when the draft does not check. `raw` writes the file as typed, so an
 // unparsable definition can be fixed in the editor.
 export const DefinitionSaveParamsSchema = DefinitionDraftSchema.extend({
@@ -174,3 +149,31 @@ export const DefinitionDeleteResultSchema = z.object({
   layer: EditableLayerSchema,
   path: z.string(),
 });
+
+// The presets a workspace resolves, read afresh; without a workspace, the built-in and user layers.
+export const PresetRowSchema = z.object({
+  name,
+  layer: DefinitionLayerSchema,
+  path,
+  // False when a definition of this name is wrong: a launch of it is refused.
+  valid: z.boolean(),
+  kind: z.string().nullable(),
+  mode: AgentModeSchema.nullable(),
+  run: PresetRunObjectSchema.nullable(),
+  text: z.string(),
+});
+const PresetProblemSchema = z.object({
+  name: z.string().optional(),
+  layer: DefinitionLayerSchema,
+  path,
+  message: z.string(),
+});
+export const PresetsListResultSchema = z.object({
+  presets: z.array(PresetRowSchema),
+  problems: z.array(PresetProblemSchema),
+  // Names a command or skill file has too.
+  warnings: z.array(PresetProblemSchema),
+});
+
+// What presets.list would now answer differs, for a workspace a client has listed.
+export const PresetsChangedEventSchema = z.object({ workspace });

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AttachedTo } from './sessions.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { transaction } from './db/transaction.ts';
+import { skipStepsWhere } from './step-records.ts';
 
 export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): string | undefined {
   const row = db.prepare('SELECT workspace FROM sessions WHERE id = ?').get(sessionId) as
@@ -13,6 +14,7 @@ export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): strin
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
   return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
+    skipStepsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     db.prepare(
       `UPDATE launch_proposals SET status = 'dismissed', updated_at = ?
        WHERE session IN (SELECT id FROM sessions WHERE workspace = ?)
@@ -21,7 +23,7 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
     return Number(
       db
         .prepare(
-          `UPDATE sessions SET archived_at = ?, last_active_at = ?
+          `UPDATE sessions SET archived_at = ?, last_active_at = ?, pinned_at = NULL
            WHERE workspace = ? AND archived_at IS NULL`,
         )
         .run(at, at, name).changes,
@@ -57,7 +59,8 @@ function rewritePrefix(
   return Number(
     db
       .prepare(
-        `UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1)
+        // An index is rebuilt at its next valid read, so the row in the way gives place.
+        `UPDATE ${table === 'spec_indexes' ? 'OR REPLACE ' : ''}${table} SET ${column} = ? || substr(${column}, length(?) + 1)
          WHERE ${column} = ? OR substr(${column}, 1, length(?) + 1) = ? || '/'`,
       )
       .run(to, from, from, from, from).changes,
@@ -68,9 +71,15 @@ const RUN_PATH_COLUMNS = [
   ['sessions', 'cwd'],
   ['agents', 'report_path'],
   ['agents', 'sandbox'],
-  ['agents', 'worktree'],
+  ['agents', 'isolated_space'],
   ['events', 'link'],
   ['reference_docs', 'path'],
+  ['apply_repos', 'repo'],
+  ['apply_locks', 'repo'],
+  ['spec_folders', 'path'],
+  ['spec_snapshots', 'folder'],
+  ['spec_reads', 'folder'],
+  ['spec_indexes', 'folder'],
 ] as const;
 
 // realFrom is realpath(from) taken before the directory moves. After the move, from is gone,

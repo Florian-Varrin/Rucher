@@ -1,23 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { direction, stepOf } from '../shell/commands.ts';
-import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
+import type { AttachmentInput } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
+import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
-import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
+import { clickOutside } from '../ui/outside.ts';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
   attachmentKey,
-  LAUNCH_GROUPS,
-  type LaunchGroup,
   launchOptions,
+  effortChoices,
   modelChoices,
   moveActive,
   sameChain,
+  sourcesLine,
   summaryLine,
   targetLabel,
   targetOptions,
@@ -36,6 +38,8 @@ const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
 const list = ref<HTMLElement | null>(null);
+const errorLine = ref<HTMLElement | null>(null);
+const outside = clickOutside(() => dialog.value?.close());
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
@@ -47,11 +51,10 @@ const thenIndex = computed(() =>
   chains.value.findIndex((chain) => sameChain(chain.then, form.then)),
 );
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
+const sources = computed(() => (suggestion.value ? sourcesLine(suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
-const canBack = computed(
-  () => state.proposal === null && form.workflowRun === null && form.target === null,
-);
+const canBack = computed(() => state.proposal === null && form.target === null);
 const sessionTitle = computed(
   () =>
     treeOf(props.desk.state)
@@ -59,9 +62,14 @@ const sessionTitle = computed(
       .find((session) => session.id === state.session)?.title ?? '',
 );
 
-const choices = computed(() => launchOptions(state.kinds, state.workflows, state.group));
+const choices = computed(() => launchOptions(state.kinds));
 const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
 const models = computed(() => modelChoices(suggestion.value, form.model));
+const efforts = computed(() => effortChoices(suggestion.value, form.effort));
+const defaultEffort = computed(() => {
+  const { effort, effortSource } = suggestion.value ?? {};
+  return !form.effort && effort ? ` (${effort}, ${effortSource})` : '';
+});
 
 const options = computed(() => {
   const view = treeOf(props.desk.state)
@@ -78,6 +86,13 @@ const docs = computed(() =>
 const attachedLabels = computed(() =>
   form.attachments.map((attachment) => attachmentKey(attachment)),
 );
+
+function closed(): void {
+  props.launcher.close();
+  // What held the focus before may be gone, as the palette is.
+  const active = document.activeElement;
+  if (active === document.body || dialog.value?.contains(active)) void focusComposer();
+}
 
 async function focusStep(): Promise<void> {
   await nextTick();
@@ -98,6 +113,12 @@ watch(
   },
 );
 watch(() => state.step, focusStep);
+// A long form would else leave the reason a launch failed out of view.
+watch(
+  () => state.error,
+  () => errorLine.value?.scrollIntoView({ block: 'nearest' }),
+  { flush: 'post' },
+);
 watch(
   () => state.suggestion,
   () => {
@@ -133,8 +154,10 @@ function addDoc(): void {
 }
 
 // The desktop shell gives a drop's paths itself; an open proposal takes them, not the session.
+const windows = inject(OPEN_WINDOWS, null);
 onUnmounted(
-  props.desk.platform.onDrop?.((paths) => {
+  props.desk.platform.onDrop?.((paths, at) => {
+    if (windows?.takesDrops(at)) return;
     const added = newDocAttachments(routeDrop(paths, !!state.session).proposal, form.attachments);
     if (added.length === 0) return;
     form.attachments = [...form.attachments, ...added];
@@ -247,10 +270,12 @@ function key(event: KeyboardEvent): void {
     tabindex="-1"
     aria-labelledby="launch-title"
     data-testid="launch-proposal"
-    @close="launcher.close()"
+    @close="closed"
     @dragover="over"
     @drop="drop"
     @keydown="key"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <form v-if="state.session" @submit.prevent="submit">
       <h2 id="launch-title">
@@ -269,22 +294,16 @@ function key(event: KeyboardEvent): void {
           testid="launch-task"
           placeholder="What to launch: the session prepares the proposal"
           :rows="5"
+          cursor-at-end
           @submit="submit"
         />
 
         <div class="selector" data-testid="launch-selector">
-          <Pills
-            :options="LAUNCH_GROUPS"
-            :model-value="state.group"
-            label="Agent or workflow"
-            testid="launch-group"
-            @update:model-value="launcher.setGroup($event as LaunchGroup)"
-          />
           <div
             ref="list"
             role="listbox"
             tabindex="0"
-            :aria-label="state.group"
+            aria-label="Agents"
             :aria-activedescendant="active >= 0 ? `launch-option-${active}` : undefined"
             class="list"
             data-testid="launch-list"
@@ -306,7 +325,6 @@ function key(event: KeyboardEvent): void {
               }}<small v-if="option.layer && option.layer !== 'built-in'" class="layer">{{
                 layerMark(option.layer)
               }}</small>
-              <small v-if="option.hint" class="muted hint-steps">{{ option.hint }}</small>
             </div>
           </div>
         </div>
@@ -354,6 +372,7 @@ function key(event: KeyboardEvent): void {
         <p v-if="summary" class="summary" data-testid="launch-summary">
           <code>{{ summary }}</code>
         </p>
+        <p v-if="sources" class="muted" data-testid="launch-sources">From {{ sources }}</p>
         <p class="label-line" data-testid="launch-label">{{ form.label }}</p>
         <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
           The session's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
@@ -369,6 +388,17 @@ function key(event: KeyboardEvent): void {
         <pre v-if="cold && !state.editing" class="mission-view" data-testid="launch-mission-view">{{
           form.mission
         }}</pre>
+        <dl
+          v-if="state.brief.length > 0"
+          class="brief"
+          aria-label="What the agent is held to"
+          data-testid="launch-brief"
+        >
+          <template v-for="row in state.brief" :key="row.label">
+            <dt>{{ row.label }}</dt>
+            <dd>{{ row.text }}</dd>
+          </template>
+        </dl>
 
         <button
           type="button"
@@ -441,8 +471,8 @@ function key(event: KeyboardEvent): void {
           <label class="field">
             <span>Effort</span>
             <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
-              <option :value="null">default</option>
-              <option v-for="effort in EFFORTS" :key="effort" :value="effort">{{ effort }}</option>
+              <option :value="null">default{{ defaultEffort }}</option>
+              <option v-for="effort in efforts" :key="effort" :value="effort">{{ effort }}</option>
             </select>
           </label>
           <div v-if="cold" class="field mission">
@@ -509,7 +539,7 @@ function key(event: KeyboardEvent): void {
         </div>
       </fieldset>
 
-      <p v-if="state.error" class="error" role="alert" data-testid="launch-error">
+      <p v-if="state.error" ref="errorLine" class="error" role="alert" data-testid="launch-error">
         {{ state.error }}
       </p>
       <p
@@ -519,6 +549,9 @@ function key(event: KeyboardEvent): void {
         data-testid="launch-problem"
       >
         {{ problem }}
+      </p>
+      <p v-for="note in suggestion?.notes ?? []" :key="note" class="hint" data-testid="launch-note">
+        {{ note }}
       </p>
 
       <div class="buttons">
@@ -531,9 +564,7 @@ function key(event: KeyboardEvent): void {
             data-testid="launch-direct"
             :disabled="!form.pick || !form.task.trim() || state.busy"
             :title="
-              form.pick
-                ? 'Show the proposal now, without asking the session'
-                : 'Pick an agent or a workflow'
+              form.pick ? 'Show the proposal now, without asking the session' : 'Pick an agent'
             "
             @click="launcher.direct()"
           >
@@ -636,9 +667,6 @@ h2 {
   background: var(--panel-2, #1c1d21);
   color: var(--accent, #f59e0b);
 }
-.hint-steps {
-  margin-left: 0.5rem;
-}
 .label-line {
   margin: 0;
   font-size: var(--fs-l, 13px);
@@ -654,6 +682,20 @@ h2 {
   border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
   padding: 0.4rem 0.6rem;
+}
+.brief {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 0.3rem 0.6rem;
+  margin: 0;
+}
+.brief dt {
+  color: var(--muted-2, #9c9c96);
+}
+.brief dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .fold {
   align-self: flex-start;

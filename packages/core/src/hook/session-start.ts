@@ -4,6 +4,9 @@ import { RULES_UPDATED_NOTICE, rulesVersion } from '../prompt/prompt.ts';
 import { interfaceById } from '../harnesses/registry.ts';
 import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
+import { takeOldWorkflowsWarning, takeRemovedRunsNotice } from '../removed-workflows.ts';
+import { specMap } from '../spec-map.ts';
+import { HOOK_CONTEXT_MAX_CHARS } from './limits.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import type { HookEnv, HookSessionPayload, Session } from '@rucher/carnet';
@@ -69,7 +72,13 @@ function referencesContext(carnet: Carnet, session: string): string | undefined 
 }
 
 // The session state a conversation lacks after a start, a resume, a compaction or a clear.
-export function sessionContext(carnet: Carnet, session: Session, source: string): string[] {
+// `reserved` is the length of what the caller adds to these parts.
+export function sessionContext(
+  carnet: Carnet,
+  session: Session,
+  source: string,
+  reserved = 0,
+): string[] {
   const parts: string[] = [];
   if (source === 'resume') parts.push(resumeSummary(carnet, session));
   if (source === 'compact' || source === 'clear') {
@@ -78,6 +87,15 @@ export function sessionContext(carnet: Carnet, session: Session, source: string)
   }
   const references = referencesContext(carnet, session.id);
   if (references) parts.push(references);
+  // Each part, and what is added, takes a blank line.
+  const used = parts.reduce((sum, part) => sum + part.length + 2, reserved ? reserved + 2 : 0);
+  const specs = specMap(carnet, session.id, undefined, HOOK_CONTEXT_MAX_CHARS - used);
+  if (specs) parts.push(specs);
+  try {
+    carnet.specs.noteMapGiven(session.id);
+  } catch {
+    // A workspace's folders badly written: the map said so.
+  }
   return parts;
 }
 
@@ -99,6 +117,7 @@ export function handleSessionStart(
   }
   const event = SOURCE_EVENTS[source];
   if (event) carnet.events.log(session.id, { type: event });
+  if (source === 'resume') carnet.sessions.clearChosenAge(session.id);
   session = carnet.sessions.setStatus(session.id, 'running');
   // A start or a resume may switch the model (`--model`); a compaction or a clear keeps it.
   if (payload.model) {
@@ -121,6 +140,8 @@ export function handleSessionStart(
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
   contextParts.push(...sessionContext(carnet, session, source));
+  const left = takeRemovedRunsNotice(carnet, session.id);
+  if (left) contextParts.push(left);
   if (
     session.promptVersion &&
     session.promptVersion !== rulesVersion(carnet.workspace, promptEnv)
@@ -129,6 +150,15 @@ export function handleSessionStart(
   }
   const configProblem = carnet.workspace?.configProblem;
   if (configProblem) notices.push(invalidConfigNotice(configProblem));
+  const oldFiles = takeOldWorkflowsWarning(
+    carnet.env,
+    'session',
+    carnet.workspace ? [carnet.workspace] : [],
+  );
+  if (oldFiles) {
+    notices.push(oldFiles);
+    contextParts.push(oldFiles);
+  }
   const additionalContext = contextParts.length ? contextParts.join('\n\n') : undefined;
   return { session, contextParts, notices, ...(additionalContext ? { additionalContext } : {}) };
 }

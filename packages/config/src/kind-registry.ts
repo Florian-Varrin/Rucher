@@ -21,7 +21,9 @@ import {
   loadLayered,
   type Resolved,
 } from './layers.ts';
+import { removedWorkflowNames, removedWorkflowSentence } from './removed-workflows.ts';
 import { BUILT_IN_KINDS } from './generated/kinds.ts';
+import { renamedInKind } from './renamed.ts';
 
 export const KINDS_DIRECTORY = 'kinds';
 
@@ -31,7 +33,13 @@ export interface BuiltInKind {
   contract: string;
 }
 
-export type KindRegistry = Layered<KindFields>;
+export type KindRegistry = Layered<KindFields> & {
+  /** Names that were workflows, told apart from a mistyped kind; read when one is asked for. */
+  removed?: () => ReadonlySet<string>;
+};
+
+// One registry per load kept in the cache: a caller compares them to know that nothing changed.
+const registries = new WeakMap<Layered<KindFields>, KindRegistry>();
 
 export function kindDirectories(
   userFolder: string,
@@ -45,6 +53,8 @@ export function builtInKind(name: string): BuiltInKind | undefined {
 }
 
 function kindFields(meta: Record<string, unknown>): KindFields {
+  const renamed = renamedInKind(meta);
+  if (renamed.length) throw new Error(renamed.join('; '));
   const parsed = KindFieldsSchema.safeParse(meta);
   if (parsed.success) return parsed.data;
   throw new Error(
@@ -85,10 +95,14 @@ function isDeclaredAll(fields: KindFields | undefined): boolean {
   return produces !== undefined && !Array.isArray(produces) && produces.declared === 'all';
 }
 
+// Built-in names a user's kind may have had first: it is the built-in one only by extending it.
+const ADDED_LATER: ReadonlySet<string> = new Set(['verify', 'spec-index']);
+
 /** The built-in whose cold agent runs this kind: the end of its extends chain, when it names one. */
 export function kindRoot(resolved: Resolved<KindFields>): string | undefined {
-  const last = resolved.chain.at(-1)?.name;
-  return last && builtInKind(last) ? last : undefined;
+  const last = resolved.chain.at(-1);
+  if (!last || !builtInKind(last.name)) return undefined;
+  return last.layer === 'built-in' || !ADDED_LATER.has(last.name) ? last.name : undefined;
 }
 
 function kindProblemsOf(
@@ -108,17 +122,17 @@ function kindProblemsOf(
     problems.push(`extends ${base.name}, whose open deliverable is no base for another kind`);
   }
   const access = accessList(fields);
-  if (fixed?.includes('worktree') && access.includes('read-only')) {
-    problems.push('produces worktree needs access worktree only');
+  if (fixed?.includes('changes') && access.includes('read-only')) {
+    problems.push('produces changes needs access isolated only');
   }
   const possible = possibleDeliverables(fields.produces);
   if (
     !fixed &&
     Array.isArray(possible) &&
-    possible.includes('worktree') &&
-    !access.includes('worktree')
+    possible.includes('changes') &&
+    !access.includes('isolated')
   ) {
-    problems.push('declares a worktree its read-only access never allows');
+    problems.push('declares changes its read-only access never allows');
   }
   for (const gesture of fields.supervisor ?? []) {
     const deliverable = GESTURE_DELIVERABLE[gesture];
@@ -128,8 +142,8 @@ function kindProblemsOf(
   }
   for (const text of fields.then ?? []) {
     const step = parseThen(text);
-    if (step?.primitive === 'apply' && !mayProduce(fields.produces, 'worktree')) {
-      problems.push('then apply needs produces worktree');
+    if (step?.primitive === 'apply' && !mayProduce(fields.produces, 'changes')) {
+      problems.push('then apply needs produces changes');
     }
     if (step?.primitive === 'waves' && !mayProduce(fields.produces, 'plan')) {
       problems.push('then waves needs produces plan');
@@ -142,7 +156,7 @@ function kindProblemsOf(
     }
   }
   if (fields.deliver) {
-    if (!mayProduce(fields.produces, 'worktree')) problems.push('deliver needs produces worktree');
+    if (!mayProduce(fields.produces, 'changes')) problems.push('deliver needs produces changes');
     const problem = deliverProblem(fields.deliver);
     if (problem) problems.push(`deliver: ${problem}`);
   }
@@ -221,7 +235,7 @@ export function loadKinds(
   workspace?: DefinitionOwner | null,
   draft?: DraftFile,
 ): KindRegistry {
-  return loadLayered<KindFields>({
+  const layered = loadLayered<KindFields>({
     builtIns: BUILT_IN_KINDS.map((kind) => ({
       name: kind.name,
       value: kind.fields,
@@ -236,6 +250,12 @@ export function loadKinds(
     fallback: true,
     draft,
   });
+  let registry = registries.get(layered);
+  if (!registry) {
+    registry = { ...layered, removed: () => removedWorkflowNames(userFolder, workspace) };
+    registries.set(layered, registry);
+  }
+  return registry;
 }
 
 /** The kinds a kind extends, nearest first, without itself. */
@@ -260,6 +280,7 @@ export function kindSnapshot(resolved: Resolved<KindFields>): KindDefinition {
     ...(fields.supervisor ? { supervisor: fields.supervisor } : {}),
     ...(fields.then ? { then: fields.then } : {}),
     ...(fields.deliver ? { deliver: fields.deliver } : {}),
+    ...(fields.level ? { level: fields.level } : {}),
     contract: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
 }
@@ -277,6 +298,7 @@ export function kindMerged(resolved: Resolved<KindFields>): KindDraftDefinition 
     supervisor: fields.supervisor,
     then: fields.then,
     deliver: fields.deliver,
+    level: fields.level,
   };
   return {
     name: resolved.name,
@@ -295,6 +317,8 @@ export function requireKind(kinds: KindRegistry, name: string): KindDefinition {
     'INVALID_KIND',
     problem
       ? `kind ${name} (${problem.path ?? problem.layer}): ${problem.message}`
-      : `No kind named ${name}: ${[...kinds.resolved.keys()].join(', ')}`,
+      : kinds.removed?.().has(name)
+        ? removedWorkflowSentence(name)
+        : `No kind named ${name}: ${[...kinds.resolved.keys()].join(', ')}`,
   );
 }

@@ -17,8 +17,8 @@ Rucher keeps no notes in Carnet: what is worth keeping lives in files you can re
 
 Every report ends with a `## Learnings` section: candidate learnings, one per line, with the repos they hold for when they hold for some (`[shop-api] the e2e tests need the api on port 4000`), or `none`. Agents never write them anywhere else.
 
-The main agent sorts them once per step, at its end: the Learnings of an agent when its work is applied, injected, closed or dropped (a dropped agent is the best source of dead ends), and what it learned itself. For each one it proposes the line and the file from the table above; you decide. The rules are in the [workflow](workflow.md#memory).
+The main agent sorts them once per step, at its end: the Learnings of an agent when its work is applied, injected, closed or dropped (a dropped agent is the best source of dead ends), and what it learned itself. For each one it proposes the line and the file from the table above; you decide. The rules are in the [rules](workflow.md#memory).
 
-Keeping these files up to date is configuration, not a mechanism: a kind of your own, a step at the end of a workflow, or a task you launch when they have drifted.
+Keeping these files up to date is configuration, not a mechanism: a kind of your own, a step at the end of a plan, or a task you launch when they have drifted.
 
 A database from before 0.6.0 loses its notes at the migration, without export: copy what you want to keep into these files first (`rucher notes --md` with the previous version).

@@ -17,8 +17,7 @@ test('a broken workspace config throws where it decides, and is shown as is wher
   expect(resolvedConfig(env, broken(), { strict: false }).values.get('interface')).toBe('rucher');
 });
 
-test('definitions reads the built-in kinds and workflows', () => {
+test('definitions reads the built-in kinds', () => {
   const found = definitions(testHome());
   expect(found.kinds().resolved.has('implement')).toBe(true);
-  expect(found.workflows().resolved.size).toBeGreaterThan(0);
 });

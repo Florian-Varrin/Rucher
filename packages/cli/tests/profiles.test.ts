@@ -67,15 +67,15 @@ test('profiles check and config check report invalid profiles', () => {
   const ok = makeIo({ env });
   expect(profilesCheck(ok)).toBe(0);
   expect(ok.output.join('')).toBe('profiles ok\n');
-  write('workspace', 'risky', '---\nextends: auto\ngestures: { commit: auto }\n---\n');
+  write('workspace', 'risky', '---\nextends: auto\ngestures: { push: auto }\n---\n');
   const io = makeIo({ env });
   expect(profilesCheck(io)).toBe(1);
   expect(io.errors.join('')).toContain(
-    'risky.md: autonomy.gestures.commit: auto needs deliver target task or own',
+    'risky.md: autonomy.gestures.push: auto needs deliver target task or own',
   );
   const config = makeIo({ env });
   expect(configCheck(config)).toBe(1);
-  expect(config.errors.join('')).toContain('risky.md: autonomy.gestures.commit');
+  expect(config.errors.join('')).toContain('risky.md: autonomy.gestures.push');
 });
 
 test('config resolves a workspace that chooses a custom profile', () => {

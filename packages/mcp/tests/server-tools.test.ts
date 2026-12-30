@@ -66,7 +66,9 @@ function served(options: { failing?: string } = {}) {
     interrupt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
     passOn: () => Promise.resolve(),
+    blocked: () => Promise.resolve(),
     enqueueMain: () => undefined,
+    held: () => Promise.resolve(),
   };
   const tokens = new Map<string, CallerIdentity>([
     ['main-token', { session, agent: null }],
@@ -133,11 +135,22 @@ test('a server main gets the server tools and instructions, and no launch call t
   await client.close();
 });
 
+test('agent_create makes the sandbox it is asked for', async () => {
+  const { carnet, session, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const args = { name: 'spike', task: 't', kind: 'research', fork: true, sandbox: true };
+  const created = await call('agent_create', args);
+  const sandbox = carnet.agents.require(session, 'spike').sandbox!;
+  expect(sandbox).toMatch(/sandboxes[\\/]spike$/);
+  expect(created).toContain(`Sandbox: ${sandbox}`);
+  await client.close();
+});
+
 test('agent_create makes a worktree in the repo it names', async () => {
   const { carnet, session, fetch } = served();
   const { client, call } = await connect(fetch, 'main-token');
   expect(await call('agent_create', { name: 'cache', task: 't', kind: 'implement' })).toMatch(
-    /^WORKTREE_REQUIRED: .*2 repos \(shop-api, shop-web\): name the repo/,
+    /^ISOLATION_REQUIRED: .*2 repos \(shop-api, shop-web\): name the repo/,
   );
   const created = await call('agent_create', {
     name: 'cache',
@@ -145,7 +158,7 @@ test('agent_create makes a worktree in the repo it names', async () => {
     kind: 'implement',
     repo: 'shop-web',
   });
-  const worktree = carnet.agents.require(session, 'cache').worktree!;
+  const worktree = carnet.agents.require(session, 'cache').isolatedSpace!;
   expect(created).toContain(`Works in: ${worktree}`);
   expect(git(worktree, 'show', 'HEAD:README.md')).toBe('shop-web');
   await client.close();
@@ -172,6 +185,7 @@ test('the gestures of a server main hand their effects to the runtime', async ()
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
   const promoted = await call('agent_promote', { name: 'expiry', kind: 'plan' });
+  const kept = carnet.agents.require(session, 'expiry').reportPath!;
   expect(promoted).toContain('The server tells it it is now a plan agent');
   carnet.agents.finishWith(session, 'expiry', { reportPath: report });
   carnet.agents.turnEnded(expiry.id);
@@ -183,7 +197,11 @@ test('the gestures of a server main hand their effects to the runtime', async ()
     {
       type: 'wake',
       agent: expiry.id,
-      message: 'You are now a plan agent: read your contract with `agent_brief`.',
+      message: [
+        'You are now a plan agent: read your contract with `agent_brief`.',
+        `Your report: ${kept}`,
+        `Your earlier report is kept in ${kept.replace(/md$/, 'research.md')}`,
+      ].join('\n'),
     },
     { type: 'close', agent: expiry.id },
   ]);
@@ -254,7 +272,7 @@ test('launch_propose readies a launch the human did not ask for and never launch
   const { client, call } = await connect(fetch, 'main-token');
   const listed = (await client.listTools()).tools.find((tool) => tool.name === 'launch_propose');
   expect(listed?.inputSchema.properties?.kind).toMatchObject({
-    description: expect.stringContaining('required unless workflow_run'),
+    description: expect.stringContaining('Required unless preset'),
   });
   const fields = { name: 'expiry', task: 'Find where carts expire', kind: 'research' };
   expect(await call('launch_propose', { ...fields, mode: 'cold' })).toMatch(/mission/);
@@ -303,4 +321,16 @@ test("a runtime failure after the write is told in the tool's text, not as an er
     carnet.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a server main still passing worktree is refused and nothing is made', async () => {
+  const { carnet, session, effects, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const args = { name: 'cache', task: 't', kind: 'implement', repo: 'shop-web', worktree: false };
+  for (const tool of ['agent_create', 'agent_promote']) {
+    expect(await call(tool, args)).toBe('INVALID_INPUT: worktree is now isolated');
+  }
+  expect(carnet.agents.get(session, 'cache')).toBeUndefined();
+  expect(effects).toEqual([]);
+  await client.close();
 });

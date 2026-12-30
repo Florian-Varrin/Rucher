@@ -40,7 +40,9 @@
           "actionText": null,
           "runTag": null,
           "job": null,
-          "contextTokens": null
+          "contextTokens": null,
+          "compactions": 3,
+          "compactionsText": "compacted 3 times"
         },
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
         "plan": {

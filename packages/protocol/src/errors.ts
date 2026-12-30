@@ -60,6 +60,15 @@ export function protocolMismatch(error: unknown): ProtocolMismatchData | null {
   return data as ProtocolMismatchData;
 }
 
+export const TIMED_OUT = 'timed-out';
+
+export function isTimeout(error: unknown): boolean {
+  return (
+    error instanceof ProtocolError &&
+    (error.data as { kind?: string } | undefined)?.kind === TIMED_OUT
+  );
+}
+
 export const INVALID_RESULT = 'invalid-result';
 
 // The result of `method` did not match its schema: the server and the client differ.

@@ -81,7 +81,7 @@ test('Later is refused on itself, on an agent that is not running or blocked, an
   finish('two');
   expect(() => carnet.agents.later(SESSION, 'one', 'one')).toThrow(/itself/);
   expect(() => carnet.agents.later(SESSION, 'one', 'two')).toThrow(/not running or blocked/);
-  expect(() => carnet.agents.later(SESSION, 'gone')).toThrow(/not waiting on the supervisor/);
+  expect(() => carnet.agents.later(SESSION, 'gone')).toThrow(/not waiting on the user/);
   carnet.agents.drop(SESSION, 'gone');
   expect(() => carnet.agents.later(SESSION, 'gone')).toThrow();
   expect(() => carnet.agents.step(SESSION, { name: 'one', step: 'later_after' })).toThrow(

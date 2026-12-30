@@ -1,8 +1,11 @@
 import {
+  CountSchema,
   DELIVER_LEVELS,
   DELIVER_TARGETS,
   type Deliver,
   DeliverSchema,
+  DurationSchema,
+  EffortSchema,
   GESTURES,
   HARNESS_IDS,
   type HarnessId,
@@ -12,6 +15,8 @@ import {
   RunPairSchema,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
+import { renamedInConfig } from './renamed.ts';
+import { hasWorkflowsKey } from './removed-workflows.ts';
 
 export const HARNESSES = HARNESS_IDS;
 export type Harness = HarnessId;
@@ -35,27 +40,6 @@ export const DECISION_USAGES = [
 
 const pairSchema = RunPairSchema;
 
-const COUNT_UNITS: Record<string, number> = { k: 1e3, m: 1e6 };
-const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
-
-const count = z.union([
-  z.number().int().nonnegative(),
-  z
-    .string()
-    .regex(/^\d+(\.\d+)?[kKmM]$/, 'a number, or a count like 80k or 2M')
-    .transform((value) =>
-      Math.round(Number(value.slice(0, -1)) * (COUNT_UNITS[value.at(-1)!.toLowerCase()] ?? 1)),
-    ),
-]);
-
-const duration = z.union([
-  z.number().int().nonnegative(),
-  z
-    .string()
-    .regex(/^\d+[smhd]$/, 'seconds, or a duration like 30m, 4h or 2d')
-    .transform((value) => Number(value.slice(0, -1)) * (DURATION_UNITS[value.at(-1)!] ?? 1)),
-]);
-
 const providerModel = z
   .string()
   .regex(/^[a-z0-9-]+\/.+$/, 'provider/model, e.g. cloudflare/clef-flash');
@@ -75,9 +59,9 @@ const autonomySchema = z.union([
       .optional(),
     budget: z
       .strictObject({
-        tokens: count.optional(),
+        tokens: CountSchema.optional(),
         waves: z.number().int().positive().optional(),
-        timeout: duration.optional(),
+        timeout: DurationSchema.optional(),
         reviewRounds: z.number().int().nonnegative().optional(),
       })
       .optional(),
@@ -140,6 +124,43 @@ const deliverSchema = z.union([
     }),
 ]);
 
+const within = (min: number, max: number, unit: string) => {
+  const error = `${unit}, from ${min} to ${max}`;
+  return z.number({ error }).min(min, { error }).max(max, { error });
+};
+const availableMemory = z
+  .number()
+  .refine(
+    (value) => value === 0 || (value >= 1 && value <= 50),
+    'percent of the memory, from 1 to 50, or 0 for no limit',
+  );
+const limitShape = {
+  margin: within(0, 30, '°C under the critical point').optional(),
+  // The server keeps ten minutes of readings: a much longer time could never be reached.
+  seconds: within(0, 300, 'seconds').int('whole seconds').optional(),
+  availableMemory: availableMemory.optional(),
+};
+const description = z.string().trim().min(1).optional();
+
+const sensorDegrees = within(20, 150, '°C').optional();
+const sensorSchema = z.strictObject({ close: sensorDegrees, brake: sensorDegrees });
+
+const machineSchema = z.strictObject({
+  points: z.number().int().positive().optional(),
+  levels: z
+    .strictObject({ '1': description, '2': description, '3': description, '4': description })
+    .optional(),
+  close: z
+    .strictObject({
+      ...limitShape,
+      cpu: within(10, 100, 'percent of the processors').optional(),
+    })
+    .optional(),
+  brake: z.strictObject(limitShape).optional(),
+  ignoredSensors: z.array(z.string().trim().min(1)).optional(),
+  sensors: z.record(z.string().trim().min(1), sensorSchema).optional(),
+});
+
 const ageThresholds = z.strictObject({
   past: z.number().int().positive().optional(),
   dormant: z.number().int().positive().optional(),
@@ -150,9 +171,21 @@ const ageSchema = z.strictObject({
   tmp: ageThresholds.optional(),
 });
 
+export const MACHINE_ELSEWHERE =
+  'machine is a setting of this computer: set it in the global config';
+
+const harnessModel = z
+  .string()
+  .regex(new RegExp(`^(${HARNESS_IDS.join('|')})(/.+)?$`), 'harness or harness/model');
+
 export const configSchema = z.strictObject({
   run: z
-    .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
+    .object({
+      default: pairSchema.optional(),
+      // The effort of an agent whose pair names none.
+      effort: EffortSchema.optional(),
+      kinds: z.record(z.string(), pairSchema).optional(),
+    })
     .catchall(pairSchema)
     .optional(),
   // The interface rucher new and tmp start a session in.
@@ -172,11 +205,20 @@ export const configSchema = z.strictObject({
     .optional(),
   context: z
     .strictObject({
-      coldAbove: count.optional(),
+      coldAbove: CountSchema.optional(),
       // A share of the harness's effective compaction threshold, in percent.
       compactAbove: z.number().int().min(1).max(100).optional(),
       // Claude Code refuses an auto-compact window under 100k.
-      compactAt: count.pipe(z.number().min(100_000)).optional(),
+      compactAt: CountSchema.pipe(z.number().min(100_000)).optional(),
+    })
+    .optional(),
+  machine: machineSchema.optional(),
+  tokens: z
+    .strictObject({
+      // A token limit that ends within this long is near.
+      nearHours: z.number().positive().optional(),
+      // What goes on in place of an agent whose model is out of tokens.
+      equivalents: z.record(harnessModel, harnessModel).optional(),
     })
     .optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
@@ -186,7 +228,9 @@ export const configSchema = z.strictObject({
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
   // 0 keeps the server up.
   server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),
-  sessions: z.strictObject({ age: ageSchema.optional() }).optional(),
+  sessions: z
+    .strictObject({ promptSuggestions: z.boolean().optional(), age: ageSchema.optional() })
+    .optional(),
 });
 
 type PairInput = z.input<typeof pairSchema>;
@@ -240,7 +284,7 @@ export function obsoleteMessage(origin: string, key: string): string {
 }
 
 function withoutObsolete(value: unknown): unknown {
-  const found = obsoleteKeys(value);
+  const found = [...obsoleteKeys(value), ...(hasWorkflowsKey(value) ? ['workflows'] : [])];
   if (!found.length) return value;
   const copy = structuredClone(value) as Record<string, unknown>;
   for (const key of found) {
@@ -253,6 +297,8 @@ function withoutObsolete(value: unknown): unknown {
 }
 
 export function parseConfig(value: unknown, origin: string): Source {
+  const renamed = renamedInConfig(value);
+  if (renamed.length) throw new RucherError('CONFIG_INVALID', `${origin}: ${renamed.join('; ')}`);
   const result = configSchema.safeParse(withoutObsolete(value));
   if (!result.success) {
     throw new RucherError(
@@ -269,8 +315,13 @@ export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
+    // A sensor's name may hold dots, as a model's may.
+    key === 'machine.sensors' ||
+    key === 'tokens.equivalents' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
-    (path.length === 2 && path[0] === 'run' && path[1] !== 'default' && path[1] !== 'kinds') ||
+    (path.length === 2 &&
+      path[0] === 'run' &&
+      !['default', 'effort', 'kinds'].includes(path[1]!)) ||
     (path.length === 3 && key.startsWith('deliver.kinds.'))
   );
 }
@@ -305,7 +356,8 @@ function flatten(file: z.output<typeof configSchema>): Source {
   const source: Source = new Map();
   if (deliver !== undefined) flattenDeliver(deliver, source);
   if (run) {
-    const { default: fallbackPair, kinds, ...shorthand } = run;
+    const { default: fallbackPair, effort, kinds, ...shorthand } = run;
+    walk(effort, ['run', 'effort'], source);
     walk(fallbackPair, ['run', 'default'], source);
     for (const [kind, pair] of Object.entries({ ...shorthand, ...kinds })) {
       walk(pair, ['run', 'kinds', kind], source);

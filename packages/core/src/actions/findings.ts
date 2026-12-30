@@ -1,15 +1,26 @@
 import { RucherError } from '@rucher/protocol';
-import { type Agent, mainTargetRange } from '@rucher/carnet';
+import { type Agent, agentTarget, JOB_TARGET, kindWord } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
-import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
-import { DISCUSS, type Discussion } from '@rucher/carnet';
+import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
+import {
+  gesturesOf,
+  isVerify,
+  mayProduce,
+  promotionsOf,
+  statusAfterAnswers,
+  statusWhenDone,
+  verifyHolding,
+} from '@rucher/carnet';
+import { DISCUSS, type Discussion, VERIFY_ROUNDS } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
-import { type RunStep, runStepOf } from '../workflow-steps.ts';
+import { type RunStep, runStepOf } from '../chain-steps.ts';
 import { requireOpenAgent, step as stepAgent } from './agents.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { findingsSentMessage } from '@rucher/render';
 import { syncDiscussionStatus } from './discussions.ts';
 import { openRound } from '../loop.ts';
+import { verifyDecisions, verifyStepOf, fixesIn } from '../verify-rounds.ts';
+import type { Decider } from '../gestures.ts';
 
 export type TriageInput = Omit<DecisionInput, 'decision'> & {
   decision: FindingDecision | typeof DISCUSS;
@@ -40,11 +51,17 @@ export interface DecideResult {
   sent: Finding[];
   outcome: DecideOutcome;
   round?: { used: number; rounds: number } | undefined;
+  // The steps a verify's round goes back to.
+  sentTo?: string | undefined;
   // Promoting: the kind it continues as, to fix the findings it kept.
   promoteTo?: string | undefined;
   // The closing note, when the reviewer closed.
   note?: string | undefined;
+  // Triaged, and it stays open for its own changes to be applied.
+  applies?: boolean | undefined;
   step?: RunStep | undefined;
+  // A verify's findings that keep what follows it waiting.
+  holding?: number[] | undefined;
   effects: AgentEffect[];
 }
 
@@ -56,12 +73,18 @@ function sendBack(
   review: Agent,
   sent: readonly Finding[],
 ): AgentEffect[] {
-  const target = review.target ? carnet.agents.get(session, review.target) : undefined;
+  const named = agentTarget(review.target);
+  const target = named ? carnet.agents.get(session, named) : undefined;
   if (!sent.length || !target || target.status === 'closed') return [];
   if (target.status !== 'running') {
     stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
   }
   return [{ type: 'wake', agent: target.id, message: findingsSentMessage(review.name, sent) }];
+}
+
+function hasChangesLeft(carnet: Carnet, id: number): boolean {
+  const agent = carnet.agents.byId(id)!;
+  return isVerify(agent) && agent.status !== 'test' && gesturesOf(agent).includes('apply');
 }
 
 export function decideAndClose(
@@ -70,21 +93,30 @@ export function decideAndClose(
   name: string,
   input: readonly TriageInput[],
   override = false,
+  // The user, unless a tool call says otherwise.
+  by: Decider = { maker: 'human' },
 ): DecideResult {
   const agent = requireOpenAgent(carnet, session, name);
   if (!mayProduce(agent, 'findings')) {
-    throw new RucherError('INVALID_KIND', `${name} is ${agent.kind}, which hands in no findings`);
+    throw new RucherError(
+      'INVALID_KIND',
+      `${name} is ${kindWord(agent)}, which hands in no findings`,
+    );
   }
-  const decisions = input.filter((item): item is DecisionInput => item.decision !== DISCUSS);
+  let decisions = input.filter((item): item is DecisionInput => item.decision !== DISCUSS);
   const discussed = input.filter((item) => item.decision === DISCUSS).map((item) => item.n);
   if (
     decisions.some((item) => item.decision === 'sent') &&
     agent.target &&
-    mainTargetRange(agent.target) !== undefined
+    !agentTarget(agent.target)
   ) {
+    const reviews = agent.target === JOB_TARGET ? 'the whole job' : 'main';
+    const fix = promotionsOf(agent, carnet.kinds()).length
+      ? 'promote, fix or ignore'
+      : 'fix or ignore';
     throw new RucherError(
       'INVALID_TARGET',
-      `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
+      `${name} reviews ${reviews}: there is no agent to send findings to; ${fix} them`,
     );
   }
   if (
@@ -93,9 +125,22 @@ export function decideAndClose(
   ) {
     throw new RucherError(
       'INVALID_DECISION',
-      `${name} is ${agent.kind}, which is never promoted: it cannot keep findings to fix`,
+      `${name} is ${kindWord(agent)}, which is never promoted: it cannot keep findings to fix`,
     );
   }
+  const verify = verifyStepOf(carnet, agent);
+  if (verify) decisions = verifyDecisions(carnet, agent, verify, decisions);
+  else if (decisions.some((item) => item.decision === 'sent' && item.agent !== undefined)) {
+    throw new RucherError('INVALID_DECISION', 'An agent goes with spawned only');
+  }
+  const sends =
+    decisions.some((item) => item.decision === 'sent') ||
+    carnet.findings
+      .list(session, name)
+      .some((finding) => finding.decision === 'sent' && finding.deliveredAt === null);
+  const named = agentTarget(agent.target);
+  const target = sends && named ? carnet.agents.get(session, named) : undefined;
+  if (target && target.status !== 'closed') refuseOutsideCopy(copyRefusal(carnet, target));
   const findings = decisions.length
     ? carnet.findings.decide(session, name, decisions, override)
     : carnet.findings.list(session, name);
@@ -143,7 +188,11 @@ export function decideAndClose(
   }
   // The end of a round: what was sent goes to the target now, even while deferred findings keep
   // the review open.
-  const sent = carnet.findings.deliverSent(session, name);
+  // A verify's own go out as one round, which the scheduler sends.
+  const sent = verify ? [] : carnet.findings.deliverSent(session, name);
+  const waiting = verify
+    ? findings.filter((one) => one.decision === 'sent' && one.deliveredAt === null)
+    : [];
   carnet.findings.endRound(session, name);
   const step = runStepOf(carnet, agent);
   // A loop round keeps the reviewer to resume once the target has fixed what it was sent.
@@ -153,7 +202,16 @@ export function decideAndClose(
   let note: string | undefined;
   let round: DecideResult['round'];
   let promoteTo: string | undefined;
-  if (sendsBack && step?.loop && agent.status !== 'closed') {
+  let applies = false;
+  let sentTo: string | undefined;
+  if (verify && waiting.length && base.deferred === 0 && agent.status !== 'closed') {
+    round = { used: verify.round + 1, rounds: VERIFY_ROUNDS };
+    outcome = 'looping';
+    sentTo = [...new Set(waiting.map((one) => one.spawnName))].join(', ');
+    if (hasChangesLeft(carnet, agent.id)) {
+      carnet.agents.moveStatus(agent.id, statusAfterAnswers(carnet.agents.byId(agent.id)!), null);
+    }
+  } else if (sendsBack && step?.loop && agent.status !== 'closed') {
     round = openRound(carnet, session, agent, step);
     outcome = 'looping';
   } else if (count('promoted') > 0 && agent.status !== 'closed') {
@@ -163,6 +221,12 @@ export function decideAndClose(
     outcome = 'deferred';
   } else if (agent.status === 'closed') {
     outcome = 'corrected';
+  } else if (hasChangesLeft(carnet, agent.id)) {
+    // Its own changes still wait: deciding its findings does not close it.
+    outcome = 'deferred';
+    applies = true;
+    carnet.agents.moveStatus(agent.id, statusAfterAnswers(carnet.agents.byId(agent.id)!), null);
+    carnet.events.log(session, { type: 'triaged', agent: name, agentId: agent.id });
   } else {
     const spawned = count('spawned');
     note = `${count('sent')} sent, ${count('fixed')} fixed, ${spawned > 0 ? `${spawned} spawned, ` : ''}${count('ignored')} ignored`;
@@ -174,6 +238,18 @@ export function decideAndClose(
     outcome = 'closed';
   }
   const discussing = discuss();
+  // Whoever decided, the server launches what waits for the fixes of the verify.
+  const spawned = decisions.filter((item) => item.decision === 'spawned').map((item) => item.n);
+  if (verify && spawned.length && !fixesIn(carnet, agent)) {
+    carnet.events.log(session, {
+      type: 'spawn_held',
+      agent: name,
+      agentId: agent.id,
+      payload: { findings: spawned, by },
+    });
+  }
+  const holding =
+    verify && !sentTo ? verifyHolding(carnet.findings.list(session, name), agent.doneAt) : [];
   const effects: AgentEffect[] = runsAgents(carnet, session)
     ? [
         ...sendBack(carnet, session, agent, sent),
@@ -189,7 +265,11 @@ export function decideAndClose(
     round,
     promoteTo,
     note,
-    step: step?.current && !sendsBack && !promoteTo ? step : undefined,
+    ...(sentTo ? { sentTo } : {}),
+    ...(applies ? { applies } : {}),
+    ...(holding.length ? { holding } : {}),
+    step:
+      step?.current && !sendsBack && !promoteTo && !sentTo && !holding.length ? step : undefined,
     effects,
   };
 }

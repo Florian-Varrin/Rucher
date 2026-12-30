@@ -71,7 +71,7 @@ function workspaceWithTree(
     source: 'startup',
   });
   carnet.sessions.rename(session, `${name}-main`);
-  carnet.agents.start(session, { name: 'fix', task: 't', kind: 'implement', worktree: tree });
+  carnet.agents.start(session, { name: 'fix', task: 't', kind: 'implement', isolatedSpace: tree });
   carnet.close();
   return { workspace, tree };
 }
@@ -86,7 +86,7 @@ function registered(repoPath: string): string[] {
 function agentWorktree(env: NodeJS.ProcessEnv, workspace: string, session: string): string | null {
   const carnet = openWorkspaceCarnet(loadWorkspace(workspace, env), { env });
   try {
-    return carnet.agents.get(session, 'fix')?.worktree ?? null;
+    return carnet.agents.get(session, 'fix')?.isolatedSpace ?? null;
   } finally {
     carnet.close();
   }

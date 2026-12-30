@@ -1,6 +1,6 @@
 # apply
 
-The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers.
+The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers. An implement agent with changes leads with Resume too, Apply right below it, when one of those answers is not its recommendation (case, outer spaces and a final `(Recommended)` aside): its work does not follow that answer. In a job's chain, the chain's own step is the one right below Resume. Once committed, the answers no longer count.
 
 <!-- next:ask -->
 
@@ -30,7 +30,7 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
 3. Run typecheck and tests in the main repo, and audit the comments.
 4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on the user". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then `SendMessage` the fork the new base: it rebases and finishes again.
 
@@ -38,13 +38,10 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 
 **Apply:** the work lands uncommitted in the main repo, where the human tests it.
 
-1. `agent_step applying`. It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
-2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
-3. Run typecheck and tests in the main repo, and audit the comments.
-4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+1. `agent_apply` with the agents, in the order to apply. The server applies them, runs `apply.check` and moves each to 🧪 test, and answers one line per agent.
+2. Tell the human what each line says, how to test, the open questions with recommendations and the one-line commit message.
 
-**A conflict you can't resolve:** revert the partial apply, then `agent_step answered` with `next: running` and the conflict and the new base as `note`: the server sends the note to the agent, which rebases and finishes again.
+A blocked apply waits for the human's choice in their waiting list: give them the choices, never resolve it by hand.
 
 <!-- next:now -->
 
@@ -52,6 +49,13 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 
 - **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Test first:** `agent_step applied`: it moves to 🧪 test, and Commit comes once tested.
+
+<!-- next:now_server -->
+
+**Deliver commit:** this agent goes up to the commit. Once applied, ask with `AskUserQuestion`:
+
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
+- **Test first:** it stays on 🧪 test, and Commit comes once tested.
 
 <!-- next:commit -->
 

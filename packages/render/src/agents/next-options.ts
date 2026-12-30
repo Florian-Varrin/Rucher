@@ -1,7 +1,10 @@
-import type { NextType } from '@rucher/protocol';
+import type { NextType, StepProblem } from '@rucher/protocol';
+import { problemLine } from './plan-steps.ts';
 
 // The wording of what a waiting agent offers the supervisor, and of what the server then says on
 // the supervisor's behalf to the main.
+
+export const WHOLE_PLAN_LABEL = 'Implement the whole plan with one agent';
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -12,6 +15,10 @@ export interface OptionLabelInput {
   round?: { used: number; rounds: number } | undefined;
   // Resume on an agent whose questions were answered.
   answers?: boolean | undefined;
+  // Promotion to implement of a plan with several steps.
+  wholePlan?: boolean | undefined;
+  // Back to a looper whose findings were all sent.
+  again?: boolean | undefined;
   // Later on an applied agent that is only waiting for a commit.
   notYet?: boolean | undefined;
 }
@@ -34,12 +41,13 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
     case 'summarize':
       return 'Inject and summarize';
     case 'promote':
-      return `${capitalized(input.kind ?? '')} next`;
+      return input.wholePlan ? WHOLE_PLAN_LABEL : `${capitalized(input.kind ?? '')} next`;
     case 'spawn':
       return `Spawn ${input.kind ?? ''}`;
     case 'send-back':
       return `Send back to ${input.target}${round}`;
     case 'back':
+      if (input.again) return 'Check again';
       return `Back to ${input.target}${input.round ? ` (round ${input.round.used} of ${input.round.rounds})` : ''}`;
     case 'close':
       return 'Close';
@@ -48,6 +56,65 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
     case 'later-after':
       return `Later, after ${input.after}`;
   }
+}
+
+/** What the supervisor confirms before one agent gets a plan of several steps. */
+export function wholePlanConfirm(steps: number): string {
+  return `One agent gets all ${steps} steps of the plan, not one agent per step.`;
+}
+
+/** The mission of the agent that takes over to carry out a plan. */
+export function planWorkMission(agent: string): string {
+  return `Carry out the plan of ${agent}, attached below.`;
+}
+
+export const approveStepsLabel = (steps: number): string =>
+  `Approve the ${steps === 1 ? 'step' : `${steps} steps`}`;
+
+export const SPLIT_LABEL = 'Split it into steps, one agent each';
+export const splitUnavailableLabel = (agent: string): string =>
+  `Cannot split it into steps: ${agent} cannot be resumed`;
+
+export const splitNote = (problems: readonly unknown[]): string =>
+  problems.length
+    ? 'Its steps block has errors: it cannot be approved step by step.'
+    : 'It has no steps block: it cannot be approved step by step.';
+
+/** What a plan agent is told so that each step of its plan can have an agent. */
+export function splitMessage(problems: readonly StepProblem[]): string {
+  const ask = problems.length
+    ? 'Fix the `steps` block of your plan, so that it can be approved step by step.'
+    : 'Split your plan into steps, one agent each: add the `steps` block your instructions describe to its `## Plan` section.';
+  return [
+    `${ask} A plan that is really one step gets a block of one step. Then hand in the plan again. The questions already answered stay answered: do not ask them again.`,
+    // Their lines are those of the saved plan, not of the report to edit.
+    ...problems.map(({ line: _line, ...problem }) => problemLine(problem)),
+  ].join('\n');
+}
+
+export function planApprovedText(steps: number): string {
+  return `Plan approved: ${steps === 1 ? '1 step' : `${steps} steps`} in the job.`;
+}
+
+export function loopLimitLine(loop: { step: string; back: string; rounds: number }): string {
+  return `${loop.step} sends back to ${loop.back} at most ${loop.rounds} times.`;
+}
+
+export function overlapLine(overlap: { first: string; second: string; repos: string[] }): string {
+  return `${overlap.first} and ${overlap.second} can run at the same time on ${overlap.repos.join(', ')}.`;
+}
+
+export function chainLeavesLine(kinds: readonly string[]): string {
+  return `Not started, leaving the job with the launch's chain: ${kinds.join(', ')}.`;
+}
+
+export function leftLockText(repo: string, operation: 'apply' | 'unapply' | 'commit'): string {
+  const what = operation === 'unapply' ? 'revert' : operation;
+  return `${repo} was left locked by a ${what} that did not end: the server keeps trying to recover it.`;
+}
+
+export function recheckMessage(target: string): string {
+  return `Your findings were sent to ${target}: check its work again.`;
 }
 
 export function applyMessage(agent: string): string {

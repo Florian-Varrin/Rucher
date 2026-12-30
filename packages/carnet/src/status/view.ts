@@ -1,11 +1,37 @@
-import { type AgentRunStep, type JobView, kindDefOf, type Mode } from '@rucher/protocol';
-import { type Agent, listAgents, originOf } from '../agents.ts';
-import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
-import { hasAgentEvent } from '../events.ts';
+import { listPermissions, type Permission } from '../permissions.ts';
+import { verifyHolds } from '../step-journal.ts';
+import {
+  type AgentRole,
+  type AgentRunStep,
+  type AgentState,
+  type JobView,
+  type PermissionView,
+  kindDefOf,
+  ORCHESTRATOR_ABBR,
+  type Level,
+  type Mode,
+  parseThen,
+  type Step,
+} from '@rucher/protocol';
+import { type Agent, getAgentById, kindWord, listAgents, originOf } from '../agents.ts';
+import { agentApplies, applyAhead, type ApplyLock, applyLocks } from '../applies.ts';
+import {
+  actionWord,
+  deliverablesOf,
+  deliverOf,
+  gesturesOf,
+  gestureWord,
+  mayProduce,
+} from '../end-steps.ts';
+import { compactionCounts, hasAgentEvent, heldGestures, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { listJobSteps, listPlanSteps, listPlannedIds } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
+import { stepHolds, stepPlaceOf } from '../step-runs.ts';
+import { stepViews } from '../step-state.ts';
 import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
+import { latestPlan } from '../plan-versions.ts';
 import { listQuestions } from '../questions.ts';
 import {
   type AttachedTo,
@@ -26,7 +52,6 @@ import {
 } from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
-import { getRun, listRuns, loopHolds, type WorkflowRun } from '../workflow-runs.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface FindingCounts {
@@ -45,9 +70,16 @@ export interface AgentDetail {
 export interface AgentView {
   id: number;
   name: string;
+  // Set for an orchestrator, whose `kind` and `abbr` are the words of its role.
+  role?: AgentRole;
   kind: string;
   abbr: string;
   status: AgentStatus;
+  // Absent once closed.
+  state?: AgentState;
+  stopped?: { cause: string; since: string };
+  level?: Level;
+  waitingForRoom?: { since: string };
   // The open review whose triage comes before this agent's own next action.
   awaiting: string | null;
   // The gesture the agent ends on, whatever its status.
@@ -68,7 +100,7 @@ export interface AgentView {
   // Its Later after an agent is over: it heads the queue.
   recalled: boolean;
   promotedFrom: string | null;
-  // The agent a cold promotion replaced, as "plan sso".
+  // The agent a new one replaced, as "plan sso".
   origin?: string;
   reportPath: string | null;
   sandbox: string | null;
@@ -77,8 +109,15 @@ export interface AgentView {
   model: string | null;
   effort: string | null;
   context: string | null;
+  // Set while its plan is approved and nothing else is asked of the human.
+  planApproved?: true;
   step: AgentRunStep | null;
+  // Set while its job's owner is to settle it: it then does not wait for the user.
+  expected?: 'orchestrator' | 'session';
   job: number | null;
+  compactions: number;
+  // Warned that its context is nearly full, and not compacted since.
+  contextWarned: boolean;
 }
 
 export interface LaunchProposalView {
@@ -97,6 +136,7 @@ export interface SessionView {
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
+  pinned: boolean;
   interface: string;
   // The server or terminal process that runs it.
   status: SessionStatus;
@@ -112,6 +152,7 @@ export interface SessionView {
   main: TableItem | null;
   // The open jobs, oldest first.
   jobs: JobView[];
+  permissions?: PermissionView[] | undefined;
   agents: AgentView[];
   waiting: AgentView[];
   blocked: AgentView[];
@@ -149,6 +190,7 @@ const ACTION_RANK: Record<string, number> = {
   validate: 2,
   triage: 3,
   apply: 4,
+  'apply: repo left locked': 4,
   commit: 4,
   pr: 4,
   keep: 4,
@@ -181,9 +223,21 @@ interface OpenAgents {
   names: ReadonlySet<string>;
   // Target name → the open review of it, until its triage closes it.
   reviews: ReadonlyMap<string, string>;
-  // Target name → the agent whose workflow loop holds it.
+  // Target name → the agent whose loop holds it.
   held: ReadonlyMap<string, Agent>;
-  runs: Map<number, WorkflowRun | undefined>;
+  compactions: ReadonlyMap<number, number>;
+  warned: ReadonlySet<number>;
+}
+
+// Its latest version's steps are in the job, and nothing else was asked since.
+function hasApprovedPlan(ctx: Ctx, agent: Agent): boolean {
+  return (
+    (agent.status === 'review' || agent.status === 'answer') &&
+    deliverablesOf(agent).includes('plan') &&
+    !!latestPlan(ctx, agent.id)?.frozenAt &&
+    listPlanSteps(ctx, agent.id).length > 0 &&
+    listQuestions(ctx, agent.session, agent.name, true).length === 0
+  );
 }
 
 // Deferring every finding is the human's choice to move on.
@@ -193,20 +247,19 @@ function allDeferred(ctx: Ctx, agent: Agent): boolean {
 }
 
 function loopHeld(ctx: Ctx, agents: readonly Agent[]): Map<string, Agent> {
-  if (!agents.some((agent) => agent.workflowRun !== null)) return new Map();
-  const held = loopHolds(agents, listRuns(ctx, agents[0]!.session));
+  const held = stepHolds(ctx, agents);
   for (const [target, looper] of held) {
     if (gesturesOf(looper).includes('triage') && allDeferred(ctx, looper)) held.delete(target);
   }
   return held;
 }
 
-/** The agents a workflow loop holds in a session, by name: the looper the run's step is on. */
+/** The agents a loop holds in a session, by name: the looper of the step. */
 export function heldTargets(ctx: Ctx, session: string): Map<string, Agent> {
   return loopHeld(ctx, listAgents(ctx, session));
 }
 
-function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
+function openAgents(ctx: Ctx, session: string, agents: readonly Agent[]): OpenAgents {
   const reviews = new Map<string, string>();
   for (const agent of agents) {
     // A review sent back to its target waits on it: the target's next action is its own again.
@@ -225,22 +278,71 @@ function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
     names: new Set(agents.map((agent) => agent.name)),
     reviews,
     held: loopHeld(ctx, agents),
-    runs: new Map(),
+    compactions: compactionCounts(ctx, session),
+    warned: warnedAgents(ctx, session),
   };
 }
 
-function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
-  if (agent.workflowRun === null || agent.stepIndex === null) return null;
-  if (!open.runs.has(agent.workflowRun))
-    open.runs.set(agent.workflowRun, getRun(ctx, agent.workflowRun));
-  const run = open.runs.get(agent.workflowRun);
-  if (!run) return null;
-  return {
-    run: run.id,
-    index: agent.stepIndex,
-    of: run.workflow.steps.length,
-    workflow: run.name,
-  };
+function stepOf(ctx: Ctx, agent: Agent): AgentRunStep | null {
+  const place = stepPlaceOf(ctx, agent);
+  return place
+    ? {
+        job: place.run.id,
+        index: place.index,
+        of: place.run.steps.length,
+        name: place.run.name,
+      }
+    : null;
+}
+
+function abbrOf(agent: Agent): string {
+  return agent.role === 'orchestrator' ? ORCHESTRATOR_ABBR : kindDefOf(agent).abbr;
+}
+
+function stateOf(agent: Agent): Pick<AgentView, 'state' | 'stopped'> {
+  if (agent.status === 'closed') return {};
+  if (isUserActionStatus(agent.status)) return { state: 'waiting' };
+  if (!agent.stopped) return { state: 'working' };
+  const { kind, cause, since } = agent.stopped;
+  return { state: kind, stopped: { cause, since } };
+}
+
+const APPLYING_ACTION = 'being applied';
+const LOCKED_ACTION = 'apply: repo left locked';
+const APPLY_WAITING: readonly string[] = ['queued', 'applying', 'blocked', 'sent-back'];
+
+function waitingApplyOf(ctx: Ctx, agent: Agent) {
+  return agentApplies(ctx, agent.id).findLast(({ state }) => APPLY_WAITING.includes(state));
+}
+
+/** The lock, left by an operation that did not end, that keeps an agent's apply from going. */
+export function applyLeftLock(ctx: Ctx, agent: Agent): ApplyLock | undefined {
+  if (agent.status !== 'apply') return undefined;
+  const entry = waitingApplyOf(ctx, agent);
+  if (entry?.state !== 'queued' && entry?.state !== 'applying') return undefined;
+  return applyLocks(ctx).find(
+    (lock) => lock.left && entry.repos.some(({ repo }) => repo === lock.repo),
+  );
+}
+
+/** Whether an agent's apply goes by itself, as does the one it may wait behind. */
+export function applyUnderWay(ctx: Ctx, agent: Agent): boolean {
+  if (agent.status !== 'apply' || ctx.serverGone?.()) return false;
+  if (getSession(ctx, agent.session)?.mode !== 'server') return false;
+  const entry = waitingApplyOf(ctx, agent);
+  if (entry?.state !== 'queued' && entry?.state !== 'applying') return false;
+  if (applyLeftLock(ctx, agent)) return false;
+  if (!entry.waitsFor) return true;
+  // Behind a failed check or an earlier entry of its request, so never back to itself.
+  const id = applyAhead(ctx, entry.id);
+  const ahead = id === undefined ? undefined : getAgentById(ctx, id);
+  return !!ahead && applyUnderWay(ctx, ahead);
+}
+
+function expectedOf(ctx: Ctx, agent: Agent): AgentView['expected'] {
+  return agent.job !== null && isUserActionStatus(agent.status)
+    ? ctx.expectedOn?.(agent)
+    : undefined;
 }
 
 function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
@@ -255,14 +357,32 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
   const loopAwaited = isUserActionStatus(agent.status) ? loopHeld : undefined;
   const awaited = blocker ? undefined : (reviewed ?? loopAwaited);
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
-  const action = actionWord(agent, committed);
+  const blocked = blocker || awaited !== undefined || laterWaiting;
+  const approved = !blocked && hasApprovedPlan(ctx, agent);
+  const applying = applyUnderWay(ctx, agent);
+  const action = approved
+    ? 'plan approved'
+    : applying
+      ? APPLYING_ACTION
+      : applyLeftLock(ctx, agent)
+        ? LOCKED_ACTION
+        : actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
+  const expected = blocked || approved || applying ? undefined : expectedOf(ctx, agent);
   return {
     id: agent.id,
     name: agent.name,
-    kind: agent.kind,
-    abbr: kindDefOf(agent).abbr,
+    ...(agent.role === 'orchestrator' ? { role: agent.role } : {}),
+    kind: kindWord(agent),
+    abbr: abbrOf(agent),
     status: agent.status,
+    ...(approved
+      ? { planApproved: true as const }
+      : applying
+        ? { state: 'working' as const }
+        : stateOf(agent)),
+    level: agent.level,
+    ...(agent.waitingForRoomSince ? { waitingForRoom: { since: agent.waitingForRoomSince } } : {}),
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),
@@ -270,7 +390,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     blockedOn: awaited ?? (laterWaiting && !blocker ? agent.laterAfter : agent.blockedOn),
     awaiting: awaited ?? null,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
-    blocked: blocker || awaited !== undefined || laterWaiting,
+    blocked,
     blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
@@ -286,14 +406,23 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     model: agent.model,
     effort: agent.effort,
     context: agent.context,
-    step: withStep ? stepOf(ctx, agent, open) : null,
+    step: withStep ? stepOf(ctx, agent) : null,
+    ...(expected ? { expected } : {}),
     job: agent.job,
+    compactions: open.compactions.get(agent.id) ?? 0,
+    contextWarned: open.warned.has(agent.id),
   };
 }
 
 /** One agent, open or closed. */
 export function agentView(ctx: Ctx, agent: Agent): AgentView {
-  return toView(ctx, agent, openAgents(ctx, listAgents(ctx, agent.session)));
+  return agentViews(ctx, agent.session, [agent])[0]!;
+}
+
+/** Agents of one session, open or closed, read together. */
+export function agentViews(ctx: Ctx, session: string, agents: readonly Agent[]): AgentView[] {
+  const open = openAgents(ctx, session, listAgents(ctx, session));
+  return agents.map((agent) => toView(ctx, agent, open));
 }
 
 function rankOf(view: AgentView): number {
@@ -337,13 +466,20 @@ interface Built {
 }
 
 function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean {
-  return isUserActionStatus(view.status) && !view.blocked && !tableIsAbout(main, view.name);
+  return (
+    isUserActionStatus(view.status) &&
+    !view.planApproved &&
+    view.action !== APPLYING_ACTION &&
+    !view.blocked &&
+    !view.expected &&
+    !tableIsAbout(main, view.name)
+  );
 }
 
-// One pass, with no workflow step: only the count is wanted.
+// One pass, with no step: only the count is wanted.
 export function waitingCount(ctx: Ctx, session: Session): number {
   const all = listAgents(ctx, session.id);
-  const open = openAgents(ctx, all);
+  const open = openAgents(ctx, session.id, all);
   const main = getTable(ctx, session.id) ?? null;
   const agents = all.filter((agent) =>
     isWaitingOnSupervisor(toView(ctx, agent, open, false), main),
@@ -370,23 +506,109 @@ export function launchProposalView(proposal: LaunchProposal): LaunchProposalView
   };
 }
 
-function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
+// A then's loop may end on any step; a client reads only a promotion there.
+function shown(step: Step): Step {
+  const { exhausted, ...loop } = step.loop ?? {};
+  if (!exhausted || parseThen(exhausted)?.primitive === 'promote') return step;
+  return { ...step, loop: loop as NonNullable<Step['loop']> };
+}
+
+/** The steps of a job as a client reads them; undefined when it has none. */
+export function jobStepViews(ctx: Ctx, job: number, agents: readonly Agent[]): JobView['steps'] {
+  const rows = listJobSteps(ctx, job);
+  if (rows.length === 0) return undefined;
+  const open = new Set(agents.filter((a) => a.status !== 'closed').map((a) => a.name));
+  return stepViews(
+    rows.map(({ step: written, status, round, agentId }) => {
+      const step = shown(written);
+      const agent = agents.find((entry) => entry.id === agentId);
+      return {
+        step,
+        status,
+        round,
+        holding: verifyHolds(ctx, step, agent),
+        agent: agent && {
+          name: agent.name,
+          status: agent.status,
+          blocked: agent.status === 'blocked' || (!!agent.blockedOn && open.has(agent.blockedOn)),
+          expected: !!expectedOf(ctx, agent),
+        },
+      };
+    }),
+  );
+}
+
+const FINISHED: ReadonlySet<string> = new Set(['applied', 'done', 'skipped']);
+
+// Counted over the steps of the approved plan when there is one, those its graph shows.
+export function countSteps(
+  ctx: Ctx,
+  job: number,
+  steps: NonNullable<JobView['steps']>,
+  agents: readonly Agent[],
+): { done: number; total: number; plan?: string | undefined } {
+  const planned = listPlannedIds(ctx, job);
+  const plan = agents.find((agent) => agent.id === planned.at(-1)?.plan)?.name;
+  const counted = plan
+    ? steps.filter(({ step }) => planned.some((one) => one.id === step.id))
+    : steps;
+  const done = counted.filter(({ state }) => FINISHED.has(state)).length;
+  return { done, total: counted.length, plan };
+}
+
+function progressOf(
+  ctx: Ctx,
+  job: number,
+  steps: NonNullable<JobView['steps']>,
+  agents: readonly Agent[],
+): JobView['progress'] {
+  const { done, total, plan } = countSteps(ctx, job, steps, agents);
+  if (total < 2) return undefined;
+  return { text: `${done} of ${total} steps`, ...(plan ? { plan } : {}) };
+}
+
+function permissionViews(held: readonly Permission[], job: number | null) {
+  const views = held
+    .filter((one) => !one.ended && one.job === job)
+    .map(({ id, acts, words, createdAt }) => ({ id, acts, words, at: createdAt }));
+  return views.length ? { permissions: views } : {};
+}
+
+function jobViews(
+  ctx: Ctx,
+  session: string,
+  kind: string | undefined,
+  held: readonly Permission[],
+): JobView[] {
   const jobs = listJobs(ctx, session, 'open');
   if (jobs.length === 0) return [];
-  const agents = listAgents(ctx, session, { includeClosed: true }).filter(
-    (agent) => !kind || agent.kind === kind,
-  );
-  return jobs.map(({ id, title, owner, state }) => {
+  const all = listAgents(ctx, session, { includeClosed: true });
+  const agents = all.filter((agent) => !kind || agent.kind === kind);
+  return jobs.map(({ id, title, owner, state, summary, deliver }) => {
+    const steps = jobStepViews(ctx, id, all);
+    const progress = steps && progressOf(ctx, id, steps, all);
     const own = agents.filter((agent) => agent.job === id);
     return {
       id,
       title,
-      owner,
+      owner: 'session' as const,
+      ...(owner === 'session' ? {} : { lead: owner }),
       state,
-      agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
+      ...permissionViews(held, id),
+      ...(summary === null ? {} : { summary }),
+      ...(deliver === null ? {} : { deliver }),
+      ...(steps ? { steps } : {}),
+      ...(progress ? { progress } : {}),
+      agents: own
+        .filter((agent) => agent.status !== 'closed')
+        .toSorted(
+          (left, right) =>
+            Number(right.role === 'orchestrator') - Number(left.role === 'orchestrator'),
+        )
+        .map((agent) => agent.name),
       finished: own
         .filter((agent) => agent.status === 'closed')
-        .map((agent) => ({ name: agent.name, abbr: kindDefOf(agent).abbr })),
+        .map((agent) => ({ name: agent.name, abbr: abbrOf(agent) })),
     };
   });
 }
@@ -400,7 +622,7 @@ function buildSession(
   overlay: ActivityOverlay = {},
 ): Built {
   const all = listAgents(ctx, session.id);
-  const open = openAgents(ctx, all);
+  const open = openAgents(ctx, session.id, all);
   const entries = all
     .filter((agent) => !kind || agent.kind === kind)
     .map((agent) => ({ agent, view: toView(ctx, agent, open) }));
@@ -422,6 +644,9 @@ function buildSession(
     days,
   );
   const agents = entries.map(({ view }) => view);
+  const held = listPermissions(ctx, session.id);
+  const jobs = jobViews(ctx, session.id, kind, held);
+  const unclaimed = permissionViews(held, null);
   const waitingIds = new Set(waiting.map((view) => view.id));
   return {
     view: {
@@ -431,6 +656,7 @@ function buildSession(
       activity: state.activity,
       age: state.age,
       archivedAt: session.archivedAt,
+      pinned: session.pinnedAt !== null,
       interface: session.interface,
       status: session.status,
       mode: session.mode,
@@ -441,26 +667,37 @@ function buildSession(
       effort: session.effort,
       turn: getTurn(ctx, session.id),
       main,
-      jobs: jobViews(ctx, session.id, kind),
+      jobs,
+      ...unclaimed,
       agents,
       waiting,
       // Whatever its status, even one registered as running before its launch.
       blocked: agents.filter((view) => view.blocked),
-      // Running also takes any open agent no other section shows, so none drops off the board.
-      running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
+      // Running also takes any open agent no other section shows, so none drops off the board. An
+      // approved plan's agent and one its job's owner is to judge are in no section.
+      running: agents.filter(
+        (view) => !view.blocked && !view.planApproved && !view.expected && !waitingIds.has(view.id),
+      ),
       proposals: proposals.map(launchProposalView),
       reported: all
         .filter((agent) => agent.reportPath)
         .map((agent) => ({ name: agent.name, plan: mayProduce(agent, 'plan') })),
     },
-    shown: all.length > 0 || main !== null || proposals.length > 0,
+    shown:
+      all.length > 0 ||
+      main !== null ||
+      proposals.length > 0 ||
+      jobs.some((job) => job.steps) ||
+      !!unclaimed.permissions ||
+      !!overlay.permissionPending ||
+      heldGestures(ctx, session.id).length > 0,
   };
 }
 
 function kindsOnScreen(sessions: readonly SessionView[]): KindInUse[] {
   const byName = new Map<string, string>();
   for (const session of sessions) {
-    for (const view of [...session.waiting, ...session.blocked, ...session.running]) {
+    for (const view of session.agents) {
       byName.set(view.kind, view.abbr);
     }
   }

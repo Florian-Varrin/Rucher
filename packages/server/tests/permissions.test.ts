@@ -8,6 +8,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -50,6 +51,7 @@ async function boot(options: { autonomy?: string; modes?: string[] } = {}) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: (line: string) => void logs.push(line) },
   });
@@ -104,7 +106,7 @@ test("an agent's edit in its worktree is asked like any other: no rule allows it
     mode: 'cold',
     mission: 'Make carts expire.',
   });
-  const worktree = read((carnet) => carnet.agents.byId(agent.id)?.worktree);
+  const worktree = read((carnet) => carnet.agents.byId(agent.id)?.isolatedSpace);
   const file = join(worktree!, 'src', 'cart.ts');
   const asked = next(client, 'permission.requested');
   await client.request('chat.send', {

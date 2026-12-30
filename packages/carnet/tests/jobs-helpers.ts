@@ -25,9 +25,8 @@ export function addAgent(
 ): number {
   const result = db
     .prepare(
-      `INSERT INTO agents (session, name, task, status, kind, kind_def, target, workflow_run,
-         started_at, updated_at)
-       VALUES (?, ?, ?, ?, 'implement', '{}', ?, ?, ?, ?)`,
+      `INSERT INTO agents (session, name, task, status, kind, kind_def, target, started_at, updated_at)
+       VALUES (?, ?, ?, ?, 'implement', '{}', ?, ?, ?)`,
     )
     .run(
       session,
@@ -35,11 +34,15 @@ export function addAgent(
       fields.task ?? `${name} task`,
       fields.status ?? 'running',
       fields.target ?? null,
-      fields.run ?? null,
       AT,
       AT,
     );
-  return Number(result.lastInsertRowid);
+  const id = Number(result.lastInsertRowid);
+  // The column only exists before schema v58.
+  if (fields.run !== undefined) {
+    db.prepare('UPDATE agents SET workflow_run = ? WHERE id = ?').run(fields.run, id);
+  }
+  return id;
 }
 
 export function addRun(db: DatabaseSync, session: string, status = 'running'): number {

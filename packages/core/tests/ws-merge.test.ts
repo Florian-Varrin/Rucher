@@ -68,6 +68,9 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
     sandbox: 'sandboxes/spike',
   });
   writeFileSync(join(workspace.runDirectory, 'notes.txt'), `${name} notes\n`);
+  const notes = join(workspace.runDirectory, 'notes');
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, `${name}-1.md`), `${name} working notes\n`);
   const project = claudeProjectFolder(workspace.runDirectory, env);
   mkdirSync(join(project, 'memory'), { recursive: true });
   writeFileSync(join(project, `${session}.jsonl`), '{}\n');
@@ -97,10 +100,12 @@ function setup(linked = false) {
   const file = JSON.parse(readFileSync(intoFile, 'utf8'));
   file.repos[0].name = 'api';
   file.harnesses = { 'claude-code': { settings: { model: 'opus' } } };
+  file.specs = ['/shop/specs', '/store/specs'];
   writeFileSync(intoFile, JSON.stringify(file));
   const fromFile = join(shop.definition, 'workspace.json');
   const from = JSON.parse(readFileSync(fromFile, 'utf8'));
   from.harnesses = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
+  from.specs = ['/shop/specs', '/shop/api-specs'];
   writeFileSync(fromFile, JSON.stringify(from));
   const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
   writeFileSync(
@@ -137,6 +142,9 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
     { report_path: null, sandbox: join(store.runDirectory, 'sandboxes', 'shop-spike') },
   ]);
   expect(existsSync(join(store.runDirectory, 'sandboxes', 'shop-spike'))).toBe(true);
+  expect(readFileSync(join(store.runDirectory, 'notes', 'shop-1.md'), 'utf8')).toBe(
+    'shop working notes\n',
+  );
   expect(rows(carnet, `SELECT path FROM reference_docs WHERE session = '${FROM_SESSION}'`)).toEqual(
     [{ path: join(reports, 'shop-cache.md') }],
   );
@@ -155,6 +163,7 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
   expect(definition.repos.map((repo: { name?: string }) => repo.name)).toEqual(['api', 'shop-web']);
   expect(definition.harnesses['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
   expect(result.settingsConflicts).toEqual(['harnesses.claude-code.settings.model']);
+  expect(definition.specs).toEqual(['/shop/specs', '/store/specs', '/shop/api-specs']);
   const instructions = readFileSync(join(store.definition, 'AGENTS.md'), 'utf8');
   expect(instructions).toBe('store instructions\n\n## Ex-workspace shop\n\nshop instructions\n');
   expect(result.instructionsPath).toBe(join(store.definition, 'AGENTS.md'));
@@ -169,6 +178,23 @@ test('ws merge moves sessions, files and conversations into the kept workspace',
   });
   expect(existsSync(join(result.backup, 'carnet.db'))).toBe(true);
   expect(existsSync(join(result.backup, 'definition', 'workspace.json'))).toBe(true);
+});
+
+test('a merge of two workspaces with a spec at the same place keeps one index', () => {
+  const { env } = homes();
+  const shop = populate(env, 'shop', FROM_SESSION, []);
+  const store = populate(env, 'store', INTO_SESSION, []);
+  const carnet = openWorkspaceCarnet(shop, { env });
+  const insert = carnet.db.prepare("INSERT INTO spec_indexes VALUES (?, 'i.yaml', ?)");
+  insert.run(join(shop.runDirectory, 'specs'), 'shop');
+  insert.run(join(store.runDirectory, 'specs'), 'store');
+
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+
+  const rows = openWorkspaceCarnet(loadWorkspace('store', env), { env })
+    .db.prepare('SELECT folder FROM spec_indexes')
+    .all();
+  expect(rows).toEqual([{ folder: join(store.runDirectory, 'specs') }]);
 });
 
 test('a merge follows a renamed report stored under its real path when the data directory is a symlink', () => {

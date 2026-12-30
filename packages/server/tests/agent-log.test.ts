@@ -8,6 +8,7 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -44,6 +45,8 @@ async function boot(history?: Parameters<typeof startServer>[0]['history']) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
+    wakeDelayMs: 200,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -146,6 +149,7 @@ test("the agents' log reaches the main's chat as lines, then the history, and a 
   const main = await client.request('chat.history', { session: session.id });
   expect(main.messages.map((entry) => [entry.kind, entry.id])).toEqual([
     ['job', first.id],
+    ['job', expect.stringMatching(/^act-/)],
     ['reply', expect.any(String)],
     ['reply', expect.any(String)],
   ]);
@@ -245,10 +249,10 @@ test('the main history merges the lines into the conversation by time, and takes
   });
   await launched;
   const page = await client.request('chat.history', { session: session.id });
-  expect(page.messages.map((entry) => entry.kind ?? entry.id)).toEqual(['u1', 'job', 'a1']);
+  expect(page.messages.map((entry) => entry.kind ?? entry.id)).toEqual(['u1', 'job', 'job', 'a1']);
   const id = page.messages[1]!.id;
   const after = await client.request('chat.history', { session: session.id, after: id });
-  expect(after.messages.map((entry) => entry.id)).toEqual(['a1']);
+  expect(after.messages.map((entry) => entry.id)).toEqual([page.messages[2]!.id, 'a1']);
 });
 
 test("a job's line keeps its title once its agent has closed, live and in the history", async () => {
@@ -303,7 +307,8 @@ test("a job's line stays where its job was opened once its first events are purg
     (await client.request('chat.history', { session: session.id })).messages.map(
       (entry) => entry.id,
     );
-  expect(await order()).toEqual(['launch-call', first.id, 'answer']);
+  const act = expect.stringMatching(/^act-/);
+  expect(await order()).toEqual(['launch-call', first.id, act, 'answer']);
 
   const store = openCarnetStore({ env: { RUCHER_HOME: root, HOME: root } });
   cleanups.unshift(() => store.close());
@@ -311,5 +316,5 @@ test("a job's line stays where its job was opened once its first events are purg
   const closed = lineOf(client, /^closed/);
   await client.request('agent.close', { session: session.id, agent: 'ttl' });
   expect(await closed).toMatchObject({ id: first.id, at: first.at, events: [{ text: 'closed' }] });
-  expect(await order()).toEqual(['launch-call', first.id, 'answer', expect.any(String)]);
+  expect(await order()).toEqual(['launch-call', first.id, act, 'answer', expect.any(String)]);
 });

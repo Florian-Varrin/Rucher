@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { OPEN_WINDOWS } from '../ui/windows.ts';
 import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { routeDrop } from '../platform/native-files.ts';
+import { clickOutside } from '../ui/outside.ts';
 import { carriesFiles, droppedPaths } from './paths.ts';
 import type { References } from './store.ts';
 
@@ -17,6 +19,7 @@ watch(session, (id) => void props.references.show(id), { immediate: true });
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
 const shown = ref(false);
+const outside = clickOutside(() => dialog.value?.close());
 
 function open(): void {
   if (!session.value || !dialog.value || dialog.value.open) return;
@@ -78,7 +81,9 @@ function drop(event: DragEvent): void {
 
 // The desktop shell gives the paths of a drop itself; images go to the composer, and an open launch
 // proposal takes the documents.
-const stopNativeDrop = props.desk.platform.onDrop?.((paths) => {
+const windows = inject(OPEN_WINDOWS, null);
+const stopNativeDrop = props.desk.platform.onDrop?.((paths, at) => {
+  if (windows?.takesDrops(at)) return;
   const { references } = routeDrop(paths, !!props.launcher.state.session);
   if (session.value && references.length > 0) void props.references.drop(references);
 });
@@ -106,7 +111,8 @@ onBeforeUnmount(() => {
     aria-labelledby="references-title"
     data-testid="references-window"
     @close="closed"
-    @click.self="dialog?.close()"
+    @mousedown="outside.press"
+    @mouseup="outside.release"
   >
     <section
       v-if="session"

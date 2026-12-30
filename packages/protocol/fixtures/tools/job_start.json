@@ -1,0 +1,47 @@
+{
+  "params": {
+    "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+    "title": "Cache layer",
+    "steps": [
+      {
+        "id": "s1",
+        "title": "Redis client",
+        "kind": "implement",
+        "brief": { "goal": "Add the client", "why": "Nothing caches yet", "done": "Tests pass" }
+      },
+      {
+        "id": "r1",
+        "title": "Review the client",
+        "kind": "review",
+        "target": "s1",
+        "brief": { "goal": "Review it", "why": "It holds every read", "done": "Findings triaged" }
+      }
+    ],
+    "handover": { "words": "Go, apply when the review is clean", "source": "message" }
+  },
+  "opened": {
+    "job": 3,
+    "title": "Cache layer",
+    "lead": "orchestrator",
+    "steps": [
+      {
+        "step": {
+          "id": "s1",
+          "title": "Redis client",
+          "kind": "implement",
+          "brief": { "goal": "Add the client", "why": "Nothing caches yet", "done": "Tests pass" }
+        },
+        "wave": 1,
+        "column": 0,
+        "state": "ready",
+        "waitsOn": [],
+        "move": "server",
+        "agent": null,
+        "round": 0
+      }
+    ]
+  },
+  "refused": {
+    "problems": [{ "step": "s1", "field": "brief.done", "message": "is required" }]
+  }
+}

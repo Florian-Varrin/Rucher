@@ -16,22 +16,22 @@ test('a request is stored, worded for the main, and shown as requested', () => {
   const { carnet } = withSession();
   const { proposal, text } = carnet.launchProposals.request(SESSION, {
     instruction: 'Look at the cache.\nTwo lines.',
-    kind: 'feature',
+    kind: 'research',
   });
   expect(proposal).toMatchObject({ id: 1, status: 'requested', fields: null });
   expect(text).toContain('Launch request 1.');
   expect(text).toContain('Look at the cache.\nTwo lines.');
-  expect(text).toContain('Workflow: feature, chosen by the human, keep it.');
+  expect(text).toContain('Kind: research, chosen by the human, keep it.');
   expect(text).toContain('`launch_prepare` with proposal 1');
   expect(carnet.status.session(carnet.sessions.require(SESSION)).proposals).toMatchObject([
     { id: 1, status: 'requested', fields: null },
   ]);
 });
 
-test('a request names a kind or a workflow that exists, and attachments it can resolve', () => {
+test('a request names a kind that exists, and attachments it can resolve', () => {
   const { carnet } = withSession();
   expect(() => carnet.launchProposals.request(SESSION, { instruction: 'x', kind: 'nope' })).toThrow(
-    /No kind or workflow named nope/,
+    /No kind named nope/,
   );
   expect(() =>
     carnet.launchProposals.request(SESSION, {
@@ -41,7 +41,7 @@ test('a request names a kind or a workflow that exists, and attachments it can r
   ).toThrow(/No agent ghost/);
   expect(carnet.launchProposals.open(SESSION)).toEqual([]);
   expect(carnet.launchProposals.request(SESSION, { instruction: 'x' }).text).toContain(
-    'Kind or workflow: not chosen',
+    'Kind: not chosen',
   );
 });
 
@@ -54,7 +54,7 @@ test('a prepared proposal is checked, then makes the session wait on the human',
     carnet.launchProposals.prepare(SESSION, 1, { ...PREPARED, mission: undefined }),
   ).toThrow(/runs cold.*pass a mission/s);
   expect(() => carnet.launchProposals.prepare(SESSION, 1, { ...PREPARED, kind: 'nope' })).toThrow(
-    /No kind or workflow named nope/,
+    /No kind named nope/,
   );
   expect(() => carnet.launchProposals.prepare(SESSION, 9, PREPARED)).toThrow(
     /No launch proposal 9/,

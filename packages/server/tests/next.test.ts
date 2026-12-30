@@ -10,6 +10,8 @@ import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -51,6 +53,7 @@ async function boot() {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -80,14 +83,6 @@ function next<E extends EventName>(
       resolve(payload);
     });
   });
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 const IMPLEMENTED = `## Done
@@ -160,7 +155,7 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
     .flatMap((workspace) => workspace.sessions)
     .flatMap((item) => item.proposals)
     .find((item) => item.id === spawned.proposal)!;
-  expect(proposal.fields).toMatchObject({ kind: 'verify', workflowRun: created.step!.run.id });
+  expect(proposal.fields).toMatchObject({ kind: 'verify', job: created.step!.run.id });
   const launched = await client.request('agent.create', {
     session: session.id,
     proposal: proposal.id,
@@ -170,6 +165,14 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
   const check = launched.agent.name;
   const checker = launched.agent.id;
   await until(() => runnerOf(checker)?.sent.length === 1, 'the verify brief');
+  // A woken turn left open: ended, it would close the verifier the test closes.
+  const asked = next(client, 'permission.requested', () => true);
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'ask hold on',
+  });
+  await asked;
 
   for (const round of [1, 2]) {
     await finish(check, CHECKED);
@@ -455,6 +458,7 @@ test('a findings loop runs through agent.next and findings.decide, the spent rou
   await finish('ttl', IMPLEMENTED);
   const launched = await launchSpawn('ttl');
   const review = launched.agent.name;
+  const reviewerId = launched.agent.id;
   await until(() => harness.runners.length >= 3, 'the review agent');
 
   await finish(review, '## Verdict\n\nOne gap.\n', {
@@ -476,7 +480,12 @@ test('a findings loop runs through agent.next and findings.decide, the spent rou
     target: review,
     label: `Back to ${review} (round 1 of 1)`,
   });
-  await pick('ttl', 'back');
+  await pick('ttl', 'back', { text: 'look at the expiry first' });
+  const reviewer = () =>
+    harness.runners.findLast((runner) => runner.opts.agent?.id === reviewerId)!;
+  await expect
+    .poll(() => reviewer().sent.at(-1)?.text)
+    .toMatch(/what changed since your findings[\s\S]*look at the expiry first$/);
 
   await finish(review, '## Verdict\n\nFixed.\n');
   const spent = await options(review);
@@ -503,7 +512,7 @@ test('a looper whose target closed offers the loop back on itself', async () => 
   });
   await until(() => harness.runners.some((runner) => runner.opts.agent), 'the implement agent');
   await finish('ttl', IMPLEMENTED);
-  const check = (await launchSpawn('ttl')).agent.name;
+  const { name: check, id: checkId } = (await launchSpawn('ttl')).agent;
   await until(() => harness.runners.length >= 3, 'the verify agent');
   await finish(check, CHECKED);
   await pick(check, 'send-back', { text: 'set the expiry' });
@@ -514,7 +523,9 @@ test('a looper whose target closed offers the loop back on itself', async () => 
     target: check,
     label: `Back to ${check} (round 1 of 2)`,
   });
-  await pick(check, 'back');
+  await pick(check, 'back', { text: 'finish without it' });
+  const checker = () => harness.runners.findLast((runner) => runner.opts.agent?.id === checkId)!;
+  await expect.poll(() => checker().sent.at(-1)?.text).toContain('finish without it');
 });
 
 test('a session that does not run agents names them for its main, with no proposal', async () => {

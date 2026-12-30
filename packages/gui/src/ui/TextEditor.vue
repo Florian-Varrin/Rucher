@@ -19,6 +19,7 @@ const props = defineProps<{
   enterOnly?: boolean;
   // Never vim: a single Esc belongs to what holds the field.
   plain?: boolean;
+  cursorAtEnd?: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -101,6 +102,7 @@ onMounted(() => {
     parent: host.value!,
     state: EditorState.create({
       doc: props.modelValue,
+      ...(props.cursorAtEnd ? { selection: { anchor: props.modelValue.length } } : {}),
       extensions: [
         escape,
         vimSlot.of(vimExtension(vimStore.on && !props.plain)),

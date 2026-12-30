@@ -100,14 +100,14 @@ test('config check reports invalid files, unsafe autonomy and unknown kinds', ()
   expect(configCheck(ok)).toBe(0);
   expect(ok.output.join('')).toContain('config ok');
   writeGlobal({ run: { reveiw: 'claude-code/opus' } });
-  writeWorkspace({ autonomy: { gestures: { commit: 'auto' } } });
+  writeWorkspace({ autonomy: { gestures: { push: 'auto' } } });
   const io = makeIo({ env });
   expect(configCheck(io)).toBe(1);
   const errors = io.errors.join('');
   expect(errors).toContain('warning: ');
   expect(errors).toContain('run.reveiw names no known kind');
   expect(errors).toContain(
-    'error: workspace shop: autonomy.gestures.commit: auto needs deliver target task or own',
+    'error: workspace shop: autonomy.gestures.push: auto needs deliver target task or own',
   );
   writeWorkspace({ waves: { launch: 'soon' } });
   const invalid = makeIo({ env });
@@ -123,7 +123,7 @@ test('config check refuses apply.target and a pr on main, and names deliver per 
   expect(replaced.errors.join('')).toContain(
     'apply.target was replaced by deliver: { level, target }',
   );
-  writeGlobal({ deliver: { kinds: { implment: 'worktree' } } });
+  writeGlobal({ deliver: { kinds: { implment: 'isolated' } } });
   writeWorkspace({ deliver: 'pr' });
   const io = makeIo({ env });
   expect(configCheck(io)).toBe(1);

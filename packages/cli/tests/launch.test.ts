@@ -17,6 +17,7 @@ import {
   startLaunch,
 } from '../src/commands/launch.ts';
 import { pickerLines, pickerSessions } from '../src/commands/picker.ts';
+import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeIo, tempDirectory, withoutInjection, writeConversation } from './helpers.ts';
 
 function shopWorkspace() {
@@ -78,6 +79,7 @@ test("rucher new starts a named active session from the workspace's run director
     RUCHER_PROMPT_VERSION: expect.stringMatching(/^[0-9a-f]{12}$/),
     RUCHER_SESSION_NAME: 'shop-auth',
     RUCHER_WS: 'shop',
+    ...launchVersionEnv,
   });
   expect(carnet.sessions.require(plan.plan.sessionId)).toMatchObject({
     name: 'shop-auth',

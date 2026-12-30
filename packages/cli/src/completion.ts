@@ -113,10 +113,10 @@ export function suggestKinds(context: CompletionContext, complete: Complete): vo
   });
 }
 
-export function suggestWorkflows(context: CompletionContext, complete: Complete): void {
+export function suggestPresets(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const definition of definitions(context.env, workspace).workflows().top.values()) {
+    for (const definition of definitions(context.env, workspace).presets().top.values()) {
       complete(definition.name, definition.layer);
     }
   });
@@ -180,7 +180,7 @@ const agentKinds: Handler = (complete) => suggestAgentKinds(processContext(), co
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
 const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
-const workflows: Handler = (complete) => suggestWorkflows(processContext(), complete);
+const presets: Handler = (complete) => suggestPresets(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 const interfaces: Handler = (complete) => {
@@ -197,6 +197,7 @@ export const completionConfig = {
     new: { options: { interface: interfaces, ...workspace } },
     tmp: { options: { interface: interfaces, ...workspace } },
     resume: { args: { session: sessions }, options: workspace },
+    detach: { args: { session: sessions }, options: workspace },
     fork: { args: { session: sessions }, options: workspace },
     sessions: {
       options: workspace,
@@ -207,6 +208,8 @@ export const completionConfig = {
         rename: { args: { session: sessions }, options: workspace },
         promote: { args: { session: sessions }, options: workspace },
         demote: { args: { session: sessions }, options: workspace },
+        pin: { args: { session: sessions }, options: workspace },
+        unpin: { args: { session: sessions }, options: workspace },
         archive: { args: { session: sessions }, options: workspace },
         clean: { options: workspace },
       },
@@ -217,6 +220,28 @@ export const completionConfig = {
         list: { options: { agent: agents, session: sessions, ...workspace } },
         add: { options: { agent: agents, session: sessions, ...workspace } },
         remove: { options: { session: sessions, ...workspace } },
+      },
+    },
+    spec: {
+      options: workspace,
+      subCommands: {
+        import: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        remove: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        index: {
+          args: { folder: directories },
+          options: { agent: agents, session: sessions, ...workspace },
+        },
+        diff: { options: { agent: agents, session: sessions, ...workspace } },
+        regen: {
+          options: { folder: directories, agent: agents, session: sessions, ...workspace },
+        },
+        skill: { args: { folder: directories } },
       },
     },
     ws: {
@@ -254,10 +279,10 @@ export const completionConfig = {
         check: { options: workspace },
       },
     },
-    workflows: {
+    presets: {
       subCommands: {
         list: { options: workspace },
-        show: { args: { name: workflows }, options: workspace },
+        show: { args: { name: presets }, options: workspace },
         check: { options: workspace },
       },
     },
@@ -274,6 +299,12 @@ export const uncompletedArguments = [
   'fork name',
   'ref add paths',
   'ref remove ref',
+  'spec import --index',
+  'spec remove --index',
+  'spec index --index',
+  'spec diff --since',
+  'spec regen ids',
+  'spec regen --index',
   'sessions rename name',
   'sessions promote name',
   'ws create name',

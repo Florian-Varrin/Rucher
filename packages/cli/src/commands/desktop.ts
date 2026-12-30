@@ -1,15 +1,15 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import type { Io } from '../io.ts';
 import { type ChatTarget, connectServer, serverChat } from './server.ts';
 
 const DESKTOP_BINARY = 'rucher-desktop';
 
-export function findDesktop(env: NodeJS.ProcessEnv): string | null {
+export function findOnPath(env: NodeJS.ProcessEnv, name: string): string | null {
   for (const directory of (env.PATH ?? '').split(delimiter)) {
-    if (!directory) continue;
-    const candidate = join(directory, DESKTOP_BINARY);
+    if (!isAbsolute(directory)) continue;
+    const candidate = join(directory, name);
     try {
       accessSync(candidate, constants.X_OK);
       return candidate;
@@ -18,6 +18,10 @@ export function findDesktop(env: NodeJS.ProcessEnv): string | null {
     }
   }
   return null;
+}
+
+export function findDesktop(env: NodeJS.ProcessEnv): string | null {
+  return findOnPath(env, DESKTOP_BINARY);
 }
 
 export interface DesktopDeps {

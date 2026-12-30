@@ -1,6 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import { Carnet, type CarnetOptions } from './carnet.ts';
+import { leftInTerminal } from './detach.ts';
 import {
   type Change,
   type Ctx,
@@ -54,10 +55,30 @@ export class CarnetStore {
     return readChanges(this.db, null, seq, limit);
   }
 
-  /** Detaches every session held by a server: at start, the previous one is gone. */
+  serverSessionsMidTurn(): string[] {
+    return serverSessionIds(this.db).filter((id) => {
+      const turn = this.carnetOf(id).turn.get(id);
+      return turn === 'working' || turn === 'waiting';
+    });
+  }
+
+  /**
+   * Detaches every session held by a server: at start, the previous one is gone. One it was asked to
+   * detach is left to the terminal.
+   */
   releaseServerSessions(): string[] {
     const ids = serverSessionIds(this.db);
-    for (const id of ids) this.carnetOf(id).sessions.detachServer(id);
+    for (const id of ids) {
+      const { sessions } = this.carnetOf(id);
+      let to: ReturnType<typeof leftInTerminal> | undefined;
+      try {
+        to = sessions.detachAsked(id) ? leftInTerminal(sessions.require(id)) : undefined;
+      } catch (error) {
+        // No terminal can resume it any more: it stays a server session.
+        if (!(error instanceof RucherError)) throw error;
+      }
+      sessions.detachServer(id, to);
+    }
     return ids;
   }
 

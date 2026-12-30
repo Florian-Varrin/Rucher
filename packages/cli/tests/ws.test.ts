@@ -368,7 +368,7 @@ test('a merge plan lists each git tree on one line, with its repo and holder', a
     cwd: shop.runDirectory,
     source: 'startup',
   });
-  carnet.agents.start(SESSION, { name: 'fix', task: 't', kind: 'implement', worktree: tree });
+  carnet.agents.start(SESSION, { name: 'fix', task: 't', kind: 'implement', isolatedSpace: tree });
   carnet.close();
   createWorkspace('store', { env });
   const io = makeIo({ env });

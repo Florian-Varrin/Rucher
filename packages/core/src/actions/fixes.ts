@@ -4,6 +4,7 @@ import type { Carnet } from '../carnet.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import type { LaunchHost } from '../launch-suggest.ts';
 import { launchedContext } from '../main-context.ts';
+import { fixesIn, launchWaits, verifyStepOf } from '../verify-rounds.ts';
 import { settleFixProposals } from './fix-proposals.ts';
 import type { DecideResult, TriageInput } from './findings.ts';
 
@@ -55,6 +56,8 @@ function launchOne(
   review: string,
   agent: Planned,
   host: LaunchHost,
+  // Why the user is to allow it.
+  asks?: string,
 ): { launched: string; effects: AgentEffect[]; context: EnqueueMainContextInput } | number {
   const task = fixTask(review, agent.n);
   const attachments = [{ type: 'findings' as const, review, n: agent.n }];
@@ -76,12 +79,12 @@ function launchOne(
     ...(mission ? { mission } : {}),
   };
   const proposal = (): number => {
-    const reason = failure ?? suggestion?.problems.join('; ');
+    const reason = failure ?? (suggestion?.problems.join('; ') || asks);
     const added = carnet.launchProposals.add(session, { instruction: task, kind: agent.kind });
     carnet.launchProposals.ready(session, added.id, fields, reason || undefined);
     return added.id;
   };
-  if (!suggestion || suggestion.problems.length > 0) return proposal();
+  if (!suggestion || suggestion.problems.length > 0 || asks) return proposal();
   try {
     const created = carnet.agents.create(session, {
       name: agent.name,
@@ -91,6 +94,8 @@ function launchOne(
       cold: cold || undefined,
       fork: !cold || undefined,
       mission,
+      models: host.models,
+      forkUnavailable: host.forkUnavailable,
     });
     return {
       launched: created.agent.name,
@@ -111,9 +116,10 @@ function launchOne(
 export function launchFixes(
   carnet: Carnet,
   session: string,
-  result: DecideResult,
+  result: Pick<DecideResult, 'agent' | 'findings' | 'outcome'>,
   decisions: readonly TriageInput[],
   host: LaunchHost,
+  asks: (findings: readonly number[]) => string | undefined = () => undefined,
 ): FixOutcome {
   const review = result.agent.name;
   const fixed = result.findings.filter((finding) =>
@@ -125,8 +131,14 @@ export function launchFixes(
   if (result.outcome === 'pending') return { ...NO_FIXES, ...asked };
   const findings = carnet.findings.list(session, review);
   if (!runs) return { ...NO_FIXES, planned: plannedAgents(findings) };
+  // A new agent starts from the checkout: it waits for the fixes of the verify to be there.
+  if (verifyStepOf(carnet, result.agent) && !fixesIn(carnet, result.agent)) {
+    return { ...NO_FIXES, ...asked };
+  }
   const held = settleFixProposals(carnet, session, result.agent);
-  const agents = plannedAgents(findings.filter((finding) => !held.has(finding.n)));
+  const agents = plannedAgents(findings.filter((finding) => !held.has(finding.n))).filter(
+    ({ name }) => !launchWaits(carnet, session, name),
+  );
   const outcome: FixOutcome = {
     launched: [],
     proposals: [],
@@ -136,7 +148,7 @@ export function launchFixes(
     ...asked,
   };
   for (const agent of agents) {
-    const made = launchOne(carnet, session, review, agent, host);
+    const made = launchOne(carnet, session, review, agent, host, asks(agent.n));
     if (typeof made === 'number') outcome.proposals.push(made);
     else {
       outcome.launched.push(made.launched);

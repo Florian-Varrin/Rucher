@@ -1,3 +1,4 @@
+import type { InjectionKey } from 'vue';
 import type { PendingPermission, ReplyLine, ToolAct, ToolCategory } from '@rucher/protocol';
 
 export type ToolStatus = 'started' | 'done' | 'failed';
@@ -18,7 +19,12 @@ export interface ToolCall {
   live?: boolean;
   // Its turn ended with no result.
   cut?: boolean;
+  // When this client saw it start.
+  since?: number;
 }
+
+// Whether a row below the thread's lines says which calls run.
+export const SAID_BELOW: InjectionKey<() => boolean> = Symbol('said-below');
 
 const MAX_LINE = 80;
 
@@ -98,7 +104,7 @@ export function toolState(tool: ToolCall, waiting: boolean, cut: boolean): ToolS
 
 type Call = { tool: ToolCall; state: ToolState; ask?: Ask | undefined };
 
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 // What the calls done did: those of one `many` joined, those of one `key` counting once.
 function didSegments(tools: ToolCall[]): string[] {
@@ -116,6 +122,8 @@ function didSegments(tools: ToolCall[]): string[] {
 }
 
 const STATUSES = ['waiting', 'failed', 'running', 'cut'] as const;
+
+const counted = (count: number): string => (count === 1 ? '1 call' : `${count} calls`);
 
 export function askText({ line, question }: Ask): string {
   const asked = question?.questions[0]?.text;
@@ -151,7 +159,10 @@ function statusText(state: (typeof STATUSES)[number], calls: Call[]): string {
 }
 
 // A stretch of calls in a sentence: what was done, its first part apart, then every call not done.
-export function toolSummary(calls: Call[]): {
+export function toolSummary(
+  calls: Call[],
+  saidBelow = false,
+): {
   first: string;
   rest: string;
   statuses: { state: ToolState; text: string }[];
@@ -159,12 +170,15 @@ export function toolSummary(calls: Call[]): {
   const of = (state: ToolState) => calls.filter((call) => call.state === state);
   const [first = '', ...others] = didSegments(of('done').map((call) => call.tool));
   const statuses = STATUSES.flatMap((state) => {
+    if (state === 'running' && saidBelow) return [];
     const held = of(state);
     return held.length > 0 ? [{ state, text: statusText(state, held) }] : [];
   });
   if (!first && statuses[0]) {
     statuses[0].text = statuses[0].text.replace(/[a-z]/, (letter) => letter.toUpperCase());
   }
+  // A group with nothing to say yet can still be opened.
+  if (!first && statuses.length === 0) return { first: counted(calls.length), rest: '', statuses };
   return { first: capital(first), rest: others.map((each) => `, ${each}`).join(''), statuses };
 }
 

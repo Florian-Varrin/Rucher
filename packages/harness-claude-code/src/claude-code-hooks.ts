@@ -10,6 +10,8 @@ import type {
   HarnessToolPayload,
 } from '@rucher/core';
 import { transcriptTitle } from './claude-code-store.ts';
+import { claudeAutoCompactOff, claudeEstimatedCompactAt } from './claude-code-compaction.ts';
+import { claudeCompactions, claudeSubagentTail } from './claude-code-usage.ts';
 
 const FORK_NAME_PATTERN = /You are (?:agent|fork) `([^`]+)`/;
 const RENDERING_SOURCES = new Set(['startup', 'clear', 'compact', 'fork']);
@@ -57,6 +59,11 @@ function effortLevel(value: unknown): string | undefined {
   return typeof value === 'object' && value !== null
     ? text(value as Record<string, unknown>, 'level')
     : undefined;
+}
+
+function windowSize(value: unknown): number | undefined {
+  const size = (value as { context_window_size?: unknown } | null | undefined)?.context_window_size;
+  return typeof size === 'number' && size > 0 ? size : undefined;
 }
 
 const PROMPT_LINE_BYTES = 64 * 1024;
@@ -135,6 +142,9 @@ export const claudeCodeHooks: HarnessHooks = {
       source: text(data, 'source'),
       session_title: text(data, 'session_title'),
       model: text(data, 'model'),
+      agent_id: text(data, 'agent_id'),
+      agent_type: text(data, 'agent_type'),
+      transcript_path: text(data, 'transcript_path'),
     };
   },
   parseStopPayload(json): HarnessStopPayload {
@@ -202,6 +212,7 @@ export const claudeCodeHooks: HarnessHooks = {
       effort: effortLevel(data.effort),
       launch_model: text(toolInput, 'model'),
       launch_effort: text(toolInput, 'effort'),
+      context_window: windowSize(data.context_window),
     };
   },
   subagentInheritsContext(payload) {
@@ -220,6 +231,16 @@ export const claudeCodeHooks: HarnessHooks = {
     ];
     return [...new Set(candidates.filter((name): name is string => Boolean(name)))];
   },
+  subagentCompactions(payload) {
+    const transcript = subagentTranscript(payload);
+    return transcript ? claudeCompactions(transcript, payload.agent_id) : [];
+  },
+  subagentTail(payload) {
+    const transcript = subagentTranscript(payload);
+    return transcript ? claudeSubagentTail(transcript, payload.agent_id) : { compactions: [] };
+  },
+  estimatedCompactAt: claudeEstimatedCompactAt,
+  autoCompactOff: claudeAutoCompactOff,
   // `/rename` fires no hook of its own; the next prompt carries the new title.
   promptTitle(payload) {
     return (

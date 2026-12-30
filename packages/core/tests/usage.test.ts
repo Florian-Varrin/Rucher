@@ -2,7 +2,12 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { Carnet, eventUsage, formatUsage, MEMORY_DB, openDatabase } from '../src/index.ts';
-import { claudeLastContext, claudeTranscriptUsage } from '../../harness-claude-code/src/index.ts';
+import {
+  claudeCompactions,
+  claudeSubagentTail,
+  claudeLastContext,
+  claudeTranscriptUsage,
+} from '../../harness-claude-code/src/index.ts';
 import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
 
 function assistant(id: string, input: number, cacheRead: number, output: number): string {
@@ -58,6 +63,30 @@ test('a compaction since the last message gives the context, when it says its si
   expect(claudeLastContext(transcript([before, sized, assistant('m2', 0, 31_000, 9)]))).toBe(
     31_000,
   );
+});
+
+test('compactions are those of the agent itself, with what its boundary says', () => {
+  const boundary = (uuid: string, agentId: string | undefined, compactMetadata?: object) =>
+    JSON.stringify({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid,
+      agentId,
+      compactMetadata,
+    });
+  const path = transcript([
+    boundary('main', undefined),
+    boundary('u1', 'a1', { trigger: 'manual', preTokens: 180_000, postTokens: 25_000 }),
+    JSON.stringify({ type: 'user', message: { content: 'compact_boundary' } }),
+    boundary('u2', 'a1'),
+  ]);
+  const expected = [
+    { uuid: 'u1', trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+    { uuid: 'u2' },
+  ];
+  expect(claudeSubagentTail(path, 'a1').compactions).toEqual(expected);
+  expect(claudeCompactions(path, 'a1')).toEqual(expected);
+  expect(claudeCompactions(join(tempDirectory(), 'none.jsonl'), 'a1')).toEqual([]);
 });
 
 test('the stop of a paired agent records its token use on the finished event', () => {

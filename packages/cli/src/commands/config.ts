@@ -8,7 +8,9 @@ import {
   globalConfigPath,
   kindBases,
   loadWorkspace,
+  findOldWorkflows,
   obsoleteFileWarnings,
+  oldWorkflowsWarning,
   workspaceFilePath,
   resolvedConfig,
   resolveWorkspace,
@@ -20,7 +22,6 @@ import {
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { kindProblems } from './kinds.ts';
-import { workflowProblems } from './workflows.ts';
 import { profileObsolete, profileProblems } from './profiles.ts';
 
 export interface ConfigShowOptions {
@@ -42,9 +43,13 @@ function carnetErrors(io: Io, run: () => number): number {
   }
 }
 
+function placeText({ harness, model }: RunPair): string {
+  if (!harness) return model ? `${model} (harness from the level below)` : '';
+  return model ? `${harness}/${model}` : `${harness} (its default model)`;
+}
+
 function pairText(pair: RunPair): string {
-  if (!pair.harness) return `${pair.model} (harness from the level below)`;
-  return pair.model ? `${pair.harness}/${pair.model}` : `${pair.harness} (its default model)`;
+  return [placeText(pair), pair.effort && `effort ${pair.effort}`].filter(Boolean).join(' ');
 }
 
 function valueText(key: string, value: unknown): string {
@@ -83,7 +88,12 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
             workspace: workspace?.name ?? null,
             values: Object.fromEntries(resolved.values),
             sources: Object.fromEntries(resolved.sources),
-            run: Object.fromEntries(runs.map(({ kind, pair, key }) => [kind, { ...pair, key }])),
+            run: Object.fromEntries(
+              runs.map(({ kind, pair, key, effort }) => [
+                kind,
+                { ...pair, ...(effort ? { effort: effort.value } : {}), key },
+              ]),
+            ),
             problems,
           },
           null,
@@ -103,11 +113,15 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     }
     lines.push(colors.bold('run, cold agents'));
     const width = Math.max(...kinds.map((kind) => kind.length));
-    for (const { kind, pair, key, source } of runs) {
+    for (const { kind, pair, key, source, effort } of runs) {
       const unavailable =
         pair.harness === 'claude-code' ? '' : colors.yellow('  not in claude-code');
+      const from =
+        effort && effort.key !== key
+          ? `, effort ${effort.key} · ${sourceLabel(effort.source)}`
+          : '';
       lines.push(
-        `  ${kind.padEnd(width)}  ${pairText(pair)}  ${colors.dim(`${key} · ${sourceLabel(source)}`)}${unavailable}`,
+        `  ${kind.padEnd(width)}  ${pairText({ ...pair, effort: effort?.value })}  ${colors.dim(`${key} · ${sourceLabel(source)}${from}`)}${unavailable}`,
       );
     }
     lines.push(
@@ -194,8 +208,7 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
   }
   errors.push(...profileProblems(io.env, workspaces));
   errors.push(...kindProblems(io.env, workspaces));
-  errors.push(...workflowProblems(io.env, workspaces));
-  checked.push('profiles', 'kinds', 'workflows');
+  checked.push('profiles', 'kinds');
   warnings.push(
     ...obsoleteFileWarnings([
       globalPath,
@@ -203,6 +216,8 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
     ]),
     ...profileObsolete(io.env, workspaces),
   );
+  const old = findOldWorkflows(io.env, workspaces);
+  if (old.length) warnings.push(oldWorkflowsWarning(old));
   for (const warning of warnings) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;

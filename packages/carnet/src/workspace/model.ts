@@ -12,6 +12,8 @@ export interface Workspace {
   repos: WorkspaceRepo[];
   harnesses: Record<string, { settings?: Record<string, unknown> }>;
   config: Map<string, unknown>;
+  /** `specs` of workspace.json as written, checked by whoever reads the specs. */
+  specs?: unknown;
   /** Why the config keys of workspace.json were ignored; they are then empty. */
   configProblem?: string | undefined;
 }

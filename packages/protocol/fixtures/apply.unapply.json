@@ -1,0 +1,31 @@
+{
+  "method": "apply.unapply",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 113,
+    "method": "apply.unapply",
+    "params": {
+      "session": "cache",
+      "agent": "redis-client"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 113,
+    "result": {
+      "entry": {
+        "id": 1,
+        "request": 1,
+        "session": "cache",
+        "agent": "redis-client",
+        "state": "unapplied",
+        "repos": [
+          {
+            "repo": "/home/me/shop/shop-api",
+            "files": ["src/cache.ts", "package.json"]
+          }
+        ]
+      }
+    }
+  }
+}

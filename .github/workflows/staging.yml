@@ -144,6 +144,11 @@ jobs:
           GUI_BUMPED: ${{ needs.detect-changes.outputs.gui }}
         run: bash .github/scripts/version.sh
 
+      # An app released earlier is checked before anything is pushed; a new one only exists at publish.
+      - name: The app the CLI names can be downloaded
+        if: needs.detect-changes.outputs.gui != 'true' && needs.detect-changes.outputs.cli == 'true'
+        run: jq '{appVersion}' packages/cli/package.json | bash .github/scripts/app-guard.sh packages/gui
+
       - name: Upload bump patch
         uses: actions/upload-artifact@v7
         with:
@@ -385,13 +390,15 @@ jobs:
   # After carnet: the cli depends on the carnet beta published there.
   publish-cli:
     name: Publish CLI to npm
-    needs: [detect-changes, commit-tag, publish-protocol, publish-carnet]
+    needs: [detect-changes, commit-tag, publish-protocol, publish-carnet, github-release]
     if: |
       always() &&
       needs.detect-changes.outputs.cli == 'true' &&
       needs.commit-tag.result == 'success' &&
       (needs.publish-protocol.result == 'success' || needs.publish-protocol.result == 'skipped') &&
-      (needs.publish-carnet.result == 'success' || needs.publish-carnet.result == 'skipped')
+      (needs.publish-carnet.result == 'success' || needs.publish-carnet.result == 'skipped') &&
+      (needs.github-release.result == 'success' ||
+      (needs.detect-changes.outputs.gui != 'true' && needs.github-release.result == 'skipped'))
     runs-on: ubuntu-latest
     env:
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -419,13 +426,24 @@ jobs:
       - name: Build CLI
         run: pnpm --filter @rucher/cli... build
 
-      - name: Packed CLI carries its plugin
+      # Without it the CLI takes itself for a development build and refuses to migrate users' databases.
+      - name: Mark the CLI as published
         working-directory: packages/cli
-        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+        run: jq '{version}' package.json > published.json
+
+      - name: Packed CLI carries its plugin and its mark
+        working-directory: packages/cli
+        run: |
+          pnpm pack --out "$RUNNER_TEMP/rucher-cli.tgz"
+          bash ../../.github/scripts/pack-guard.sh "$RUNNER_TEMP/rucher-cli.tgz"
+
+      - name: The app the CLI names can be downloaded
+        working-directory: packages/cli
+        run: node dist/cli.mjs version --json | bash ../../.github/scripts/app-guard.sh ../gui
 
       - name: Publish
         working-directory: packages/cli
-        run: pnpm publish --tag beta --no-git-checks --access public
+        run: pnpm publish "$RUNNER_TEMP/rucher-cli.tgz" --tag beta --no-git-checks --access public
 
   github-release:
     name: GitHub release for the desktop app

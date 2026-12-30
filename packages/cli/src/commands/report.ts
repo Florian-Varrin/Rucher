@@ -53,6 +53,9 @@ export function reportOnce(carnet: Carnet, io: Io, name: string, options: Report
       document.path,
     );
   }
+  const agent = carnet.agents.require(session.id, name);
+  const { compactionsText } = carnet.status.agent(agent);
+  if (compactionsText) io.stdout(`${paint(io).dim(compactionsText)}\n\n`);
   io.stdout(`${colorHeadings(document.text, io)}\n`);
   return 0;
 }

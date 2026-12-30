@@ -19,14 +19,14 @@ Main cc
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
-  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
   3. 👀 [rs] auth cc             inject
 
 Job 1 · Checkout flow
   📥 [im] webhook cc          → webhook-qa
   ⏳ [im] billing cc — migrating the schema
   ⏳ [pl] waiter cc           → billing
-  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
 
 No job
   👀 [rs] auth cc   inject
@@ -73,14 +73,14 @@ Main cc
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
-  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
   3. 👀 [rs] auth cc             inject
 
 Job 1 · Checkout flow
   📥 [im] webhook cc          → webhook-qa
   ⏳ [im] billing cc — migrating the schema
   ⏳ [pl] waiter cc           → billing
-  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
 
 No job
   👀 [rs] auth cc   inject
@@ -118,14 +118,14 @@ exports[`rucher status snapshot, once > color 1`] = `
 
 [1mWaiting on you[22m
   1.📌 ❓ [pl] cache cc            validate · 1 question
-  2. 👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
+  2. 👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding, 1 blocking → webhook
   3. 👀 [2m[rs][22m auth [2mcc[22m             inject
 
 [1mJob 1 · Checkout flow[22m
   📥 [2m[im][22m webhook [2mcc[22m          → webhook-qa
   ⏳ [2m[im][22m billing [2mcc[22m — migrating the schema
   ⏳ [2m[pl][22m waiter [2mcc[22m           → billing
-  👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
+  👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding, 1 blocking → webhook
 
 [1mNo job[22m
   👀 [2m[rs][22m auth [2mcc[22m   inject
@@ -143,14 +143,14 @@ Main cc
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
-  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
   3. 👀 [rs] auth cc             inject
 
 Job 1 · Checkout flow
   📥 [im] webhook cc          → webhook-qa
   ⏳ [im] billing cc — migrating the schema
   ⏳ [pl] waiter cc           → billing
-  👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
 
 No job
   👀 [rs] auth cc   inject
@@ -228,7 +228,7 @@ Main cc
 
 Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
-  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding, 1 blocking → webhook
   3. 👀 [rs] auth cc             inject
 
   … 6 more

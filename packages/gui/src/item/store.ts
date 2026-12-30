@@ -1,8 +1,9 @@
 import { reactive } from 'vue';
-import type { MethodParams, PendingItem } from '@rucher/protocol';
+import type { MethodParams, PendingEntry, PendingItem } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { ARM_MS, recommendedRow, sameChoice, skipped } from './series.ts';
+import { isMine } from '../desk/jobs.ts';
 
 export type ReplyInput = Pick<
   MethodParams<'pending.reply'>,
@@ -46,6 +47,10 @@ export interface SeriesOptions {
   chat: Pick<Chat, 'keepUnsent'>;
   // What waits in a session, as the server lists it.
   items: (session: string) => readonly PendingItem[];
+  // What opens by id but waits on nobody, so no series walks into it.
+  aside?: (session: string) => readonly PendingItem[];
+  // Which of them are one gesture; without it, each is its own.
+  entries?: (session: string) => readonly PendingEntry[];
   now?: () => number;
 }
 
@@ -54,7 +59,14 @@ const goneError = (error: unknown): boolean =>
 
 // The items answered one after the other in place of the composer. Only the person changes the one
 // on screen: a key meant for an item never lands on another.
-export function createSeries({ desk, chat, items, now = Date.now }: SeriesOptions) {
+export function createSeries({
+  desk,
+  chat,
+  items,
+  aside = () => [],
+  entries = () => [],
+  now = Date.now,
+}: SeriesOptions) {
   const state = reactive<SeriesState>({
     session: null,
     item: null,
@@ -68,33 +80,53 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     typed: {},
   });
   const answered = new Set<string>();
+  // The entry of each item of the series, kept past its answer.
+  const rows = new Map<string, string>();
+  const remember = (): void => {
+    for (const entry of entries(state.session!)) {
+      for (const id of entry.items) rows.set(id, entry.id);
+    }
+  };
+  const rowOf = (id: string): string => rows.get(id) ?? id;
   const visited = new Set<string>();
-  // The plan versions the person saved, by session and agent.
-  const saves = new Map<string, number>();
+  // The plan versions the person saved, by session and agent, each with the one it was made from.
+  const saves = new Map<string, Map<number, number>>();
 
   const key = (item: string): string => `${state.session}/${item}`;
-  const listed = (): Map<string, PendingItem> =>
-    new Map(items(state.session!).map((item) => [item.id, item]));
+  const listed = (session = state.session!): Map<string, PendingItem> =>
+    new Map([...items(session), ...aside(session)].map((item) => [item.id, item]));
   const typedFor = (item: string): Typed =>
     (state.typed[key(item)] ??= { text: '', fields: {}, picks: {}, free: {} });
 
   // What was typed for items that left without it goes to the drafts.
-  function keep(): void {
-    const waiting = listed();
-    const prefix = key('');
+  async function keep(session = state.session!): Promise<void> {
+    const waiting = listed(session);
+    const prefix = `${session}/`;
+    const kept: Promise<void>[] = [];
     for (const [at, typed] of Object.entries(state.typed)) {
       if (!at.startsWith(prefix)) continue;
       const item = at.slice(prefix.length);
       // The one on screen is still being written.
-      if (waiting.has(item) || item === state.item?.id) continue;
+      if (waiting.has(item) || at === key(state.item?.id ?? '')) continue;
       delete state.typed[at];
       const text = [typed.text, ...Object.values(typed.fields), ...Object.values(typed.free)]
         .map((part) => part.trim())
         .filter(Boolean)
         .join('\n\n');
-      if (text)
-        void chat.keepUnsent({ session: state.session!, agent: null }, { text, images: [] });
+      if (text) kept.push(chat.keepUnsent({ session, agent: null }, { text, images: [] }));
     }
+    await Promise.all(kept);
+  }
+
+  // Whether an item that still waits holds an answer begun; what the others hold goes to the drafts.
+  async function holdsAnswer(): Promise<boolean> {
+    const sessions = new Set(Object.keys(state.typed).map((at) => at.slice(0, at.indexOf('/'))));
+    await Promise.all([...sessions].map((session) => keep(session)));
+    return Object.values(state.typed).some(
+      ({ text, fields, picks, free }) =>
+        [text, ...Object.values(fields), ...Object.values(free)].some((part) => part.trim()) ||
+        Object.values(picks).some((labels) => labels.length > 0),
+    );
   }
 
   function put(item: PendingItem): void {
@@ -107,12 +139,23 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
 
   function show(item: PendingItem): void {
     put(item);
-    if (visited.has(item.id)) return;
-    // Numbered in the order they are shown, whichever one the server names next.
-    const shown = state.ids.filter((id) => visited.has(id)).length;
-    state.ids.splice(state.ids.indexOf(item.id), 1);
-    state.ids.splice(shown, 0, item.id);
-    visited.add(item.id);
+    if (!visited.has(item.id)) {
+      // Numbered in the order they are shown, whichever one the server names next.
+      const shown = state.ids.findIndex((id) => !visited.has(id));
+      state.ids.splice(state.ids.indexOf(item.id), 1);
+      state.ids.splice(shown, 0, item.id);
+      visited.add(item.id);
+    }
+    // The rest of its row comes next, so that skipping goes through the row first.
+    const next = state.ids.indexOf(item.id) + 1;
+    const rest = state.ids.slice(next);
+    const sameRow = (id: string) => rowOf(id) === rowOf(item.id);
+    state.ids.splice(
+      next,
+      rest.length,
+      ...rest.filter(sameRow),
+      ...rest.filter((id) => !sameRow(id)),
+    );
   }
 
   function leave(): void {
@@ -121,11 +164,15 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     state.frozen = null;
     state.error = null;
     state.ids = [];
-    keep();
+    void keep();
   }
 
-  function collect(waiting: ReadonlyMap<string, PendingItem>): void {
-    state.ids.push(...[...waiting.keys()].filter((id) => !state.ids.includes(id)));
+  function collect(): void {
+    remember();
+    const waiting = items(state.session!)
+      .filter(isMine)
+      .map((item) => item.id);
+    state.ids.push(...waiting.filter((id) => !state.ids.includes(id)));
   }
 
   // Moves on from the item on screen, which leaves the series when it no longer waits.
@@ -137,13 +184,13 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     const item = target ? waiting.get(target) : undefined;
     if (!item) return leave();
     show(item);
-    keep();
+    void keep();
   }
 
   // Goes on to `next`, else to what arrived meanwhile; with neither, the composer comes back.
   function advance(next: string | null): void {
     const waiting = listed();
-    collect(waiting);
+    collect();
     const open = (id: string) => waiting.has(id) && !answered.has(id);
     moveTo(next && open(next) ? next : state.ids.find((id) => open(id) && !visited.has(id)));
     state.armedAt = now() + ARM_MS;
@@ -154,30 +201,51 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
 
   // Changed by nothing but the plan the person just saved.
   function ownSave(item: PendingItem): boolean {
-    if (item.version === undefined) return false;
-    if (saves.get(`${state.session}/${item.agent}`) !== item.version) return false;
-    const rest = (of: PendingItem): PendingItem => ({ ...of, text: '', version: undefined });
+    const { version: shown } = state.item!;
+    if (item.version === undefined || item.version === shown) return false;
+    const own = saves.get(`${state.session}/${item.agent}`);
+    let from = own?.get(item.version);
+    while (from !== undefined && from !== shown) from = own!.get(from);
+    if (from === undefined) return false;
+    const rest = (of: PendingItem): PendingItem => ({
+      ...of,
+      text: '',
+      note: null,
+      version: undefined,
+      options: of.options.map((each) => unversioned(each, of)),
+    });
     return sameChoice(rest(state.item!), rest(item));
   }
+
+  // An option that names the plan's version keeps its place under the next one, however many steps
+  // its label counts.
+  const unversioned = (option: PendingItem['options'][number], of: PendingItem) =>
+    option.id.endsWith(`:${of.version}`)
+      ? { ...option, id: option.id.slice(0, -`${of.version}`.length), label: '' }
+      : option;
 
   // Follows the list, without ever putting other options under the person's keys.
   function sync(): void {
     if (state.session === null || state.busy) return;
     const waiting = listed();
     if (state.item) {
-      collect(waiting);
+      collect();
       const current = state.item.id;
       const item = waiting.get(current);
       if (!item) state.frozen = 'gone';
-      else if (lost(item) || (!sameChoice(state.item, item) && !ownSave(item)))
-        state.frozen = 'changed';
+      else if (ownSave(item)) {
+        const at = state.item.options.findIndex((option) => option.id === state.option);
+        state.option = item.options[at]?.id ?? null;
+        state.item = item;
+        state.frozen = null;
+      } else if (lost(item) || !sameChoice(state.item, item)) state.frozen = 'changed';
       else {
         state.item = item;
         state.frozen = null;
       }
       state.ids = state.ids.filter((id) => waiting.has(id) || answered.has(id) || id === current);
     }
-    keep();
+    void keep();
   }
 
   async function run(action: (session: string, item: string) => Promise<void>): Promise<void> {
@@ -220,17 +288,19 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
       typedFor(item).free[question] = text;
     },
     open(session: string, id?: string): void {
-      const waiting = items(session);
-      const target = waiting.find((each) => each.id === id) ?? waiting[0];
+      const all = items(session);
+      const waiting = all.filter(isMine);
+      const target = [...all, ...aside(session)].find((each) => each.id === id) ?? waiting[0];
       if (!target) return;
       if (!state.item || state.session !== session) {
         leave();
         state.session = session;
-        state.ids = waiting.map((each) => each.id);
+        remember();
+        state.ids = [...new Set([...waiting.map((each) => each.id), target.id])];
         answered.clear();
         visited.clear();
         show(target);
-        keep();
+        void keep();
       } else moveTo(target.id);
       state.armedAt = 0;
     },
@@ -239,7 +309,7 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
       if (!state.item) return;
       if (state.frozen === 'changed') return moveTo(state.item.id);
       const waiting = listed();
-      collect(waiting);
+      collect();
       const current = state.item.id;
       const next = skipped(state.ids, current, new Set(waiting.keys()));
       if (next) moveTo(next);
@@ -247,14 +317,27 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     },
     leave,
     sync,
-    saved(session: string, agent: string, version: number): void {
-      saves.set(`${session}/${agent}`, version);
+    holdsAnswer,
+    // Where the item on screen stands in the series.
+    position(): { at: number; of: number } {
+      return { at: state.ids.indexOf(state.item?.id ?? '') + 1, of: state.ids.length };
+    },
+    saved(session: string, agent: string, version: number, base: number): void {
+      const at = `${session}/${agent}`;
+      const own = saves.get(at) ?? new Map<number, number>();
+      saves.set(at, own);
+      if (version !== base) own.set(version, base);
       sync();
     },
     reply(input: ReplyInput): Promise<void> {
       return run(async (session, item) => {
         const written = state.typed[key(item)]?.text;
-        const result = await desk.request('pending.reply', { session, item, ...input });
+        // A reply may commit, which runs a check and the user's hooks.
+        const result = await desk.request(
+          'pending.reply',
+          { session, item, ...input },
+          { timeoutMs: 10 * 60_000 },
+        );
         const typed = state.typed[key(item)];
         if (typed) {
           if (input.text !== undefined && typed.text === written) typed.text = '';

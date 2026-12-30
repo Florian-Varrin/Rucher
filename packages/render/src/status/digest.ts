@@ -1,13 +1,16 @@
 import { type Discussion } from '@rucher/carnet';
 import { discussionLabel } from '../agents/items.ts';
-import { formatClock, renderAgentLine } from './render.ts';
+import { atWorkCounts, formatClock, renderAgentLine } from './render.ts';
 import type { SessionView } from '@rucher/carnet';
 
 export const DIGEST_MAX_CHARACTERS = 2000;
 
 function counts(view: SessionView): string | undefined {
+  const { running, down, paused } = atWorkCounts(view.running);
   const parts = [
-    view.running.length ? `${view.running.length} running` : undefined,
+    running ? `${running} running` : undefined,
+    down ? `${down} down` : undefined,
+    paused ? `${paused} paused` : undefined,
     view.blocked.length ? `${view.blocked.length} blocked` : undefined,
   ].filter(Boolean);
   return parts.length ? `Agents: ${parts.join(', ')}` : undefined;
@@ -44,7 +47,7 @@ export function sessionDigest(
     [
       `Rucher session ${view.name ?? view.id}, current state:`,
       ...(main ? [main] : []),
-      ...section('Waiting on supervisor', waiting, shownWaiting),
+      ...section('Waiting on the user', waiting, shownWaiting),
       ...section('Open discussions', discussing, shownDiscussing),
       ...(agents ? [agents] : []),
     ].join('\n');

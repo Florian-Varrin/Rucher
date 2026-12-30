@@ -1,5 +1,5 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { EFFORTS } from './server.ts';
+import type { ChatProgressEvent, EFFORTS } from './server.ts';
 import type {
   HarnessCapabilities,
   PermissionCause,
@@ -20,6 +20,10 @@ export interface ModelInfo {
   label?: string;
   contextWindow?: number;
   default?: boolean;
+  // The full id an alias stands for.
+  resolved?: string;
+  // Empty: the model takes none. Absent: not known.
+  efforts?: Effort[];
 }
 
 // What the harness declares, as the schema says it, plus what depends on the model.
@@ -27,7 +31,7 @@ export interface Capabilities extends HarnessCapabilities {
   effort(model: string): Effort[];
 }
 
-export type Access = 'read-only' | 'worktree' | 'main';
+export type Access = 'read-only' | 'isolated' | 'main';
 
 export interface StartOpts {
   cwd: string;
@@ -52,6 +56,8 @@ export interface StartOpts {
   permissionMode: string;
   // A request: the harness's own config may override it, the effective value comes back in `context`.
   compactAt?: number;
+  // Ask for `suggestion` events; only set when the harness has `capabilities.promptSuggestions`.
+  suggest?: boolean;
 }
 
 // The conversation's context against its compaction threshold; compactAt is absent when
@@ -131,7 +137,16 @@ export interface Runner {
 
 export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
-  | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
+  // A turn's end ends it too.
+  | { type: 'progress'; doing: ChatProgressEvent['doing']; category?: ToolCategory }
+  // `synthetic`: written by the harness itself, such as an API error, not by the model.
+  | {
+      type: 'message';
+      messageId: string;
+      role: 'assistant' | 'user';
+      text: string;
+      synthetic?: boolean;
+    }
   // The model reads this message now: the events before it came first, the ones after it next.
   | { type: 'delivered'; id: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
@@ -173,10 +188,16 @@ export type RunnerEvent =
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens?: number;
+      // What the turn's first and last model calls read; the counts above add up every call.
+      firstContextTokens?: number;
+      lastContextTokens?: number;
       costUsd?: number;
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
+  // The account is out of tokens and the turn under way failed for it, sent before its end.
+  // `until`: when they are back, if known. `models`: a word of the ids it covers; absent for all.
+  | { type: 'out-of-tokens'; until?: string; models?: string[] }
   // A compaction starts or ends, in a turn or between two; `error` when it failed.
   | { type: 'compacting'; active: boolean; error?: string }
   // The conversation was compacted; `id` is its entry's in the harness's transcript.
@@ -188,6 +209,8 @@ export type RunnerEvent =
       postTokens?: number;
     }
   | ({ type: 'context' } & ContextGauge)
+  // The next message the human might send, after the turn it follows ended.
+  | { type: 'suggestion'; text: string }
   // What the harness runs, once it says.
   | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.

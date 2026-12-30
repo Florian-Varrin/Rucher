@@ -7,8 +7,11 @@ import {
   type MethodParams,
   type MethodResult,
   ProtocolError,
+  isTimeout,
+  invalidResultMethod,
   renumberImages,
   shownMessage,
+  type SendMoment,
 } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
@@ -23,6 +26,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyActions,
   applyJob,
   applyReply,
   type ChatEvent,
@@ -40,8 +44,10 @@ import {
   type StreamMode,
   type Thread,
   unmarked,
+  answeredPermission,
+  askedPermission,
 } from './thread.ts';
-import { createUnsent, type Field, type Unsent } from './unsent.ts';
+import { createUnsent, type Field, keepAsDrafts, type Unsent } from './unsent.ts';
 
 // The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
 export const HISTORY_CHUNK = 100;
@@ -51,6 +57,10 @@ export const CHECK_WAIT_MS = 60_000;
 // A runner that starts records its message some time after it took it.
 export const CHECK_READS = 4;
 export const CHECK_RETRY_MS = 1000;
+// Pieces wait for the next frame, or this long when none comes.
+export const HELD_MS = 100;
+
+type Delta = Extract<ChatEvent, { type: 'delta' }>;
 
 // A discussion thread is the chat of the agent about one item, apart from its own conversation.
 export interface ThreadTarget extends Target {
@@ -77,6 +87,7 @@ export interface Submission {
 
 // steer: into the running turn rather than after it.
 export type SendMode = 'queue' | 'steer';
+export type Withdrawal = 'taken' | 'kept' | 'unanswered';
 
 // A message whose send was cut. checking: whether the server has it is being read; missing: it
 // shows no trace of it; unknown: nothing tells.
@@ -98,10 +109,16 @@ export interface Chat {
   // What is being written, one per conversation: `field` is the shown one.
   field: Field;
   unsent: Unsent;
+  // Saves what is written and not sent, before the app restarts.
+  saveUnsent(): Promise<boolean>;
   // By message id; one not found stays until the next send from its conversation.
   checks: Record<string, Check>;
+  // One still being checked stays.
+  dismissCheck(id: string): void;
   // Sets a message that did not go among the drafts of its conversation, and says so there.
   keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void>;
+  // A preset line refused away from the field: back in it when empty, else among the drafts.
+  unlaunched(target: ThreadTarget, line: string, why: string): Promise<void>;
   // What the human has seen of each thread, by thread key.
   seen: Seen;
   attach: (client: Client) => void;
@@ -138,8 +155,11 @@ export interface Chat {
   // Puts a queued message of the session, the first one without an id, into the running turn;
   // one already there interrupts it.
   force(target: ThreadTarget, id?: string): Promise<void>;
+  // Chooses when a queued message of the session is sent; the server's sentence when it refuses.
+  moment(target: ThreadTarget, id: string, moment: SendMoment): Promise<string | undefined>;
   // Takes back a message the model has not read; one it is about to read stays.
-  withdraw(target: ThreadTarget, id: string): Promise<void>;
+  // unanswered: the server may or may not have carried it out.
+  withdraw(target: ThreadTarget, id: string): Promise<Withdrawal>;
   interrupt(target: ThreadTarget): Promise<void>;
   // running: the harness takes it after what runs, so nothing says it is asked meanwhile.
   compact(target: ThreadTarget, focus?: string, running?: boolean): Promise<void>;
@@ -192,9 +212,53 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   // By message id: the line a thread keeps of a message sent to another.
   const pictureTraces = new Map<string, { from: ThreadTarget; id: string; to: string }>();
 
+  // By threadKey: the pieces received and not applied yet.
+  const held = new Map<string, Delta[]>();
+  let scheduled: { frame: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+  // Whatever else changes a thread applies its pieces first, so that nothing passes them.
+  function settle(key: string): void {
+    const events = held.get(key);
+    if (!events) return;
+    held.delete(key);
+    for (const event of events) applyEvent(threads[key]!, event);
+  }
+
+  function settleAll(): void {
+    if (scheduled) {
+      cancelAnimationFrame(scheduled.frame);
+      clearTimeout(scheduled.timer);
+      scheduled = undefined;
+    }
+    for (const key of held.keys()) settle(key);
+  }
+
+  function hold(key: string, event: Delta): void {
+    const events = held.get(key) ?? [];
+    held.set(key, events);
+    const last = events.at(-1);
+    if (last?.messageId === event.messageId) last.text += event.text;
+    else events.push({ ...event });
+    scheduled ??= {
+      frame: requestAnimationFrame(settleAll),
+      timer: setTimeout(settleAll, HELD_MS),
+    };
+  }
+
+  // A hidden window gets no frame.
+  const framed = () =>
+    typeof requestAnimationFrame === 'function' && document.visibilityState === 'visible';
+
+  // What the reader leaves behind, and finds again, is what had arrived.
+  globalThis.window?.addEventListener('blur', settleAll);
+  globalThis.window?.addEventListener('focus', settleAll);
+  globalThis.document?.addEventListener('visibilitychange', settleAll);
+
   function thread(target: ThreadTarget): Thread {
-    threads[threadKey(target)] ??= newThread('full');
-    return threads[threadKey(target)]!;
+    const key = threadKey(target);
+    threads[key] ??= newThread('full');
+    settle(key);
+    return threads[key]!;
   }
 
   function feed(
@@ -204,6 +268,12 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     discussion?: number,
   ): void {
     const target = { session, agent: agent ?? null, thread: discussion };
+    if (event.type === 'delta' && framed()) {
+      const key = threadKey(target);
+      threads[key] ??= newThread('full');
+      hold(key, event);
+      return;
+    }
     const shown = thread(target);
     const at = new Date().toISOString();
     // A message can go ahead of those already waiting, which its event does not say.
@@ -259,6 +329,17 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     );
     const what = doubtful ? 'Maybe not sent' : 'Not sent';
     addNotice(thread(target), `unsent-${++counter}`, `${what}, ${where}: ${content.text}`);
+  }
+
+  async function unlaunched(target: ThreadTarget, line: string, why: string): Promise<void> {
+    const held = unsent.of(threadKey(target));
+    let where = '';
+    if (held && !held.text && held.images.length === 0) held.text = line;
+    else {
+      const result = await drafts.putBack(threadKey(target), { text: line, images: [], first: 1 });
+      where = result === 'saved' ? ` Kept in the drafts: ${line}` : ` Not kept: ${line}`;
+    }
+    addNotice(thread(target), `unsent-${++counter}`, `${why}${where}`);
   }
 
   // A refused message has no request left to fail. Its sender keeps it; another client only tells,
@@ -435,6 +516,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
               break;
             }
             if (current.newest !== after || current.history !== 'loaded') continue;
+            settle(key);
             if (page.restarted) restartThread(current, page);
             else if (follows) appendHistory(current, page);
             else appendHistoryEvents(current, page);
@@ -455,6 +537,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
 
   function resetThreads(): void {
     traces.length = 0;
+    settleAll();
     for (const each of Object.values(threads)) {
       endTurn(each);
       forgetLive(each);
@@ -470,7 +553,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     if (!used || current.history !== 'none') return;
     current.history = 'loading';
     try {
-      loadHistory(current, await load(used, target, { limit: HISTORY_CHUNK }));
+      const page = await load(used, target, { limit: HISTORY_CHUNK });
+      settle(threadKey(target));
+      loadHistory(current, page);
     } catch (error) {
       current.history = 'none';
       if (client !== used) {
@@ -485,8 +570,10 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     drafts,
     field: unsent.field,
     unsent,
+    saveUnsent: () => keepAsDrafts(unsent, drafts),
     checks,
     keepUnsent,
+    unlaunched,
     seen,
     attach: (connected) => {
       const reconnected = client !== undefined;
@@ -510,12 +597,25 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       client.on('chat.withdrawn', (event) =>
         feed(event.session, event.agent, { type: 'withdrawn', ...event }, event.thread),
       );
+      client.on('chat.progress', (event) =>
+        feed(event.session, event.agent, { type: 'progress', ...event }, event.thread),
+      );
       client.on('chat.reasoning', (event) =>
         feed(event.session, event.agent, { type: 'reasoning', ...event }, event.thread),
       );
       client.on('chat.tool', (event) =>
         feed(event.session, event.agent, { type: 'tool', ...event }, event.thread),
       );
+      client.on('permission.requested', (event) => {
+        const target = { session: event.session, agent: event.agent ?? null };
+        askedPermission(thread(target), event.toolCallId, event.id);
+      });
+      client.on('permission.resolved', (event) => {
+        answeredPermission(
+          thread({ session: event.session, agent: event.agent ?? null }),
+          event.id,
+        );
+      });
       client.on('turn.changed', (event) => {
         if (event.turn !== 'working') {
           const target = { session: event.session, agent: event.agent ?? null };
@@ -553,6 +653,15 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       client.on('job.changed', ({ session, line }) => {
         applyJob(thread({ session, agent: null }), line);
       });
+      client.on('actions.changed', ({ session, lines }) => {
+        applyActions(thread({ session, agent: null }), lines);
+        for (const agent of new Set(lines.flatMap((line) => line.lead ?? []))) {
+          applyActions(
+            thread({ session, agent }),
+            lines.filter((line) => line.lead === agent),
+          );
+        }
+      });
       client.on('line.received', ({ session, lines }) => {
         const { receipts } = thread({ session, agent: null });
         for (const { id, at, text } of lines) receipts[id] = { at, text };
@@ -564,6 +673,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           event.lines,
           event.via,
           event.messageId ?? event.at,
+          event.at,
         );
       });
       if (reconnected) for (const each of [shown, above]) if (each) void chatOpen(each);
@@ -596,6 +706,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const page = await load(used, target, { limit, before });
         if (current.history === 'loaded' && current.oldest === before) {
           beforeApply?.();
+          settle(key);
           if (page.restarted) restartThread(current, page);
           else prependHistory(current, page);
         }
@@ -607,6 +718,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           current.older = 'idle';
         }
       }
+    },
+    dismissCheck(id) {
+      if (checks[id]?.state !== 'checking') delete checks[id];
     },
     async send(from, target, text, recipients, images = [], mode = 'queue') {
       const used = client;
@@ -730,15 +844,36 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         failed(target, error);
       }
     },
-    async withdraw(target, id) {
+    async moment(target, id, moment) {
       try {
-        await client?.request('chat.withdraw', {
+        const result = await client?.request('chat.moment', {
+          session: target.session,
+          messageId: id,
+          moment,
+        });
+        return result?.refused;
+      } catch (error) {
+        failed(target, error);
+        return undefined;
+      }
+    },
+    async withdraw(target, id) {
+      const used = client;
+      try {
+        const result = await used?.request('chat.withdraw', {
           session: target.session,
           ...(target.agent === null ? {} : { agent: target.agent }),
           messageId: id,
         });
+        return result?.withdrawn ? 'taken' : 'kept';
       } catch (error) {
         failed(target, error);
+        const unanswered =
+          used?.isClosed ||
+          isTimeout(error) ||
+          invalidResultMethod(error) !== null ||
+          (error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE);
+        return unanswered ? 'unanswered' : 'kept';
       }
     },
     async interrupt(target) {

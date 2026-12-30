@@ -1,5 +1,5 @@
 import { kindDefOf } from '@rucher/protocol';
-import type { Agent } from '@rucher/carnet';
+import { type Agent, kindWord } from '@rucher/carnet';
 import type { Verdict } from './guard.ts';
 
 export const LAUNCH_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task', 'EnterPlanMode']);
@@ -9,7 +9,7 @@ export const BUILT_IN_PLAN_DENIED =
 
 // A custom kind runs cold as the cold agent of the built-in it extends; with none, only as a fork.
 function coldType(agent: Agent): string | undefined {
-  return kindDefOf(agent).root;
+  return agent.role === 'orchestrator' ? undefined : kindDefOf(agent).root;
 }
 
 // The mode chosen at agent_start must be the one launched: a cold agent has its brief, not the
@@ -25,7 +25,8 @@ function fitsKind(agent: Agent, subagentType: string | undefined): boolean {
 
 function expectedType(agent: Agent): string {
   const root = coldType(agent);
-  if (agent.context === 'cold') return `the rucher ${root ?? agent.kind} agent (it started cold)`;
+  if (agent.context === 'cold')
+    return `the rucher ${root ?? kindWord(agent)} agent (it started cold)`;
   if (agent.context === 'fork' || !root) return 'fork';
   return `fork, or the rucher ${root} agent with --cold`;
 }
@@ -56,6 +57,6 @@ export function launchVerdict(call: LaunchCall): Verdict {
   return {
     allow: false,
     rule: 'launch-type',
-    reason: `${named.name} is a Rucher ${named.kind} agent: launch it with subagent_type ${expectedType(named)}, not ${call.subagentType ?? 'no subagent_type'}.`,
+    reason: `${named.name} is a Rucher ${kindWord(named)} agent: launch it with subagent_type ${expectedType(named)}, not ${call.subagentType ?? 'no subagent_type'}.`,
   };
 }

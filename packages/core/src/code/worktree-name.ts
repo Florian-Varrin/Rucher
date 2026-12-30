@@ -86,6 +86,10 @@ export function worktreePlaceFor(carnet: Carnet, session: string, name: string):
   return worktreePlace(worktreeNameFor(carnet, session, name));
 }
 
+export function integratedRequired(kind: string, command: string, base: string): string {
+  return `${kind} works in a worktree that starts from what the checkout holds, uncommitted work included. When the human allows one, create it from the repo (${command}) and call again with isolated: its path and base_commit: ${base}`;
+}
+
 export function worktreeRequired(kind: string, command: string): string {
-  return `${kind} works in a worktree. When the human allows one, create it from the repo (${command}) and call again with worktree: its path; otherwise worktree: false`;
+  return `${kind} works in a worktree. When the human allows one, create it from the repo (${command}) and call again with isolated: its path; otherwise isolated: false`;
 }

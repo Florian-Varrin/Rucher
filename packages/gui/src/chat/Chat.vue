@@ -58,7 +58,7 @@ const item = computed(() => {
   const current = props.series?.state;
   return current && current.session === session.value?.id ? current.item : null;
 });
-const waiting = computed(() => session.value?.pending.length ?? 0);
+const waiting = computed(() => session.value?.entries.length ?? 0);
 const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
@@ -196,14 +196,16 @@ defineExpose({
         v-if="interactive && takeOverError"
         class="hint"
         role="alert"
+        title="Click to dismiss"
         data-testid="take-over-error"
+        @click="takeOverError = null"
       >
         {{ takeOverError }}
       </p>
       <p v-if="interactive" class="detached" data-testid="chat-interactive">
         <template v-if="!session.can.takeOver">In a terminal · read-only</template>
         <template v-else>
-          Detached from its terminal · a message moves it here for good
+          Detached · a message moves it here
           <template v-if="state.connection === 'open'">
             ·
             <button
@@ -273,6 +275,7 @@ defineExpose({
           :interactive="interactive"
           :served="served"
           :running="running"
+          :item-open="item !== null"
           :attach="attachToServer"
           @sent="threadPane?.followBottom()"
         />

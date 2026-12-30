@@ -44,6 +44,10 @@ set_json() {
 }
 set_json plugins/claude-code/.claude-plugin/plugin.json '.version = $version'
 
+# The app that goes with this CLI, readable from the registry before installing it.
+jq --arg app "$gui_version" '.appVersion = $app' packages/cli/package.json > cli.next
+mv cli.next packages/cli/package.json
+
 # Tauri takes the bundle version from its config, not from package.json.
 jq --arg version "$gui_version" '.version = $version' packages/gui/src-tauri/tauri.conf.json > tauri.conf.next
 mv tauri.conf.next packages/gui/src-tauri/tauri.conf.json

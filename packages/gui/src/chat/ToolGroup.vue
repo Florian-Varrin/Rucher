@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import FoldLine from './FoldLine.vue';
 import { useFold } from './folds.ts';
 import ToolRow from './ToolRow.vue';
-import { type Ask, type ToolCall, toolState, toolSummary } from './tools.ts';
+import { type Ask, SAID_BELOW, type ToolCall, toolState, toolSummary } from './tools.ts';
 
 const props = defineProps<{
   tools: ToolCall[];
@@ -23,7 +23,8 @@ const calls = computed(() =>
     };
   }),
 );
-const summary = computed(() => toolSummary(calls.value));
+const saidBelow = inject(SAID_BELOW, () => false);
+const summary = computed(() => toolSummary(calls.value, saidBelow()));
 </script>
 
 <template>

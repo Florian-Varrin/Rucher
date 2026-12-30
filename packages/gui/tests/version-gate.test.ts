@@ -84,7 +84,6 @@ function setup(
     },
     version: () => Promise.resolve(options.version ?? '0.1.0-beta.1'),
     notify: () => {},
-    editText: () => Promise.resolve(null),
   };
   if (options.cli !== undefined) {
     platform.cliVersion = () => {

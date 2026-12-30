@@ -36,7 +36,7 @@ function row(carnet: Carnet, session: Session, state: SessionState, now: Date): 
   const open = carnet.agents.list(session.id).length;
   return [
     session.name ?? session.id.slice(0, 8),
-    session.kind,
+    session.pinnedAt === null ? session.kind : `${session.kind}, pinned`,
     state.activity,
     state.age,
     repoPathFor(carnet.workspace, session.cwd) ?? session.repo ?? '',
@@ -50,10 +50,12 @@ export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = 
   const colors = paint(io);
   const listed = carnet.sessions.list({ includeTemp: true, includeArchived: options.all });
   const states = carnet.sessions.states(listed);
-  const sessions = listed.filter((session) => {
-    const age = states.get(session.id)?.age;
-    return options.all || (age !== 'dormant' && age !== 'archived');
-  });
+  const sessions = listed
+    .filter((session) => {
+      const age = states.get(session.id)?.age;
+      return options.all || (age !== 'dormant' && age !== 'archived');
+    })
+    .toSorted((a, b) => Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null));
   if (sessions.length === 0) {
     const hint = options.all ? '' : ' (dormant and archived ones are hidden, use --all)';
     io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
@@ -156,6 +158,18 @@ export function sessionsPromote(
   io.stdout(`${label(session)} is now active\n`);
 }
 
+export function sessionsPin(carnet: Carnet, reference: string, io: Io): void {
+  const session = carnet.sessions.pin(findSession(carnet, reference).id);
+  refreshStatusLine(carnet, session.id, io.env);
+  io.stdout(`pinned ${label(session)}\n`);
+}
+
+export function sessionsUnpin(carnet: Carnet, reference: string, io: Io): void {
+  const session = carnet.sessions.unpin(findSession(carnet, reference).id);
+  refreshStatusLine(carnet, session.id, io.env);
+  io.stdout(`unpinned ${label(session)}\n`);
+}
+
 export function sessionsDemote(carnet: Carnet, reference: string, io: Io): void {
   const session = carnet.sessions.demote(findSession(carnet, reference).id);
   io.stdout(`${label(session)} is now temp, cleaned by rucher sessions clean once idle\n`);
@@ -215,20 +229,34 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
       );
       continue;
     }
+    // Pinned since the list was read.
+    if (carnet.sessions.require(session.id).pinnedAt !== null) {
+      io.stdout(`skipped ${label(session)}: pinned\n`);
+      continue;
+    }
     try {
       const archived = carnet.sessions.drop(session.id, { purge: options.purge });
       io.stdout(`archived ${label(session)}\n${droppedLines(archived, options.purge)}`);
     } catch (error) {
-      if (!(error instanceof RucherError) || error.code !== 'SESSION_NOT_IDLE') throw error;
-      io.stdout(`skipped ${label(session)}: not idle\n`);
+      if (!(error instanceof RucherError)) throw error;
+      if (error.code === 'OUTSIDE_COPY') {
+        io.stdout(`kept ${label(session)}: ${error.message}\n`);
+      } else if (error.code === 'SESSION_NOT_IDLE') {
+        io.stdout(`skipped ${label(session)}: not idle\n`);
+      } else throw error;
     }
   }
   if (options.purge && !options.dryRun) {
     const archived = carnet.sessions.list({ includeTemp: true, includeArchived: true });
     for (const session of archived.filter((listed) => listed.archivedAt !== null)) {
-      const transcripts = carnet.sessions.purgeTranscripts(session.id);
-      if (transcripts.length === 0) continue;
-      io.stdout(`purged ${label(session)}\n${droppedLines({ transcripts }, true)}`);
+      try {
+        const transcripts = carnet.sessions.purgeTranscripts(session.id);
+        if (transcripts.length === 0) continue;
+        io.stdout(`purged ${label(session)}\n${droppedLines({ transcripts }, true)}`);
+      } catch (error) {
+        if (!(error instanceof RucherError) || error.code !== 'OUTSIDE_COPY') throw error;
+        io.stdout(`kept ${label(session)}: ${error.message}\n`);
+      }
     }
   }
   gitCleanup(carnet, (line) => io.stdout(`${line}\n`), {

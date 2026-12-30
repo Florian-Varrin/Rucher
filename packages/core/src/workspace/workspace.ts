@@ -1,14 +1,4 @@
 import { DEFAULT_HARNESS, RucherError } from '@rucher/protocol';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CLAUDE_CODE_HARNESS_NOTES } from '../context-files.ts';
 import { workspaceConfig } from '@rucher/config';
@@ -17,15 +7,27 @@ import type { Workspace, WorkspaceRepo } from '@rucher/carnet';
 import { type Interface, interfacesOfHarness } from '../harnesses/registry.ts';
 import {
   defaultRunDirectory,
+  exists,
   expandHome,
+  mkdir,
+  readdir,
+  readdirEntries,
+  readFile,
+  realPath,
+  rename,
+  rm,
+  stat as statPath,
   workspacesDirectory,
   workspaceDefinition,
+  writeFile,
+  writeFileAtomic,
 } from '@rucher/system';
 
 export interface WorkspaceFile extends ConfigFile {
   name?: string | undefined;
   repos?: { path: string; name?: string | undefined }[] | undefined;
   harnesses?: Workspace['harnesses'] | undefined;
+  specs?: unknown;
 }
 
 export type { Workspace, WorkspaceRepo } from '@rucher/carnet';
@@ -54,7 +56,7 @@ export function workspaceFilePath(name: string, env?: NodeJS.ProcessEnv): string
 }
 
 export function workspaceExists(name: string, env?: NodeJS.ProcessEnv): boolean {
-  return isWorkspaceName(name) && existsSync(workspaceFilePath(name, env));
+  return isWorkspaceName(name) && exists(workspaceFilePath(name, env));
 }
 
 function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile {
@@ -65,12 +67,12 @@ function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile
     );
   }
   const path = workspaceFilePath(name, env);
-  const file = JSON.parse(readFileSync(path, 'utf8')) as WorkspaceFile & OlderKeys;
+  const file = JSON.parse(readFile(path)) as WorkspaceFile & OlderKeys;
   // Checked on every load, so a load stopped between the two moves still finishes the notes.
   migrateHarnessNotes(workspaceDefinition(name, env), defaultRunDirectory(name, env));
   if (!('hosts' in file) && !('backends' in file)) return file;
   const migrated = migrateWorkspaceFile(file);
-  writeFileSync(path, serializeWorkspaceFile(migrated));
+  writeFile(path, serializeWorkspaceFile(migrated));
   return migrated;
 }
 
@@ -99,16 +101,15 @@ const OLDER_NOTES = join('backends', 'claude.md');
 function migrateHarnessNotes(definition: string, runDirectory: string): void {
   const older = join(definition, OLDER_NOTES);
   const current = join(definition, CLAUDE_CODE_HARNESS_NOTES);
-  if (existsSync(older) && !existsSync(current)) {
-    mkdirSync(dirname(current), { recursive: true });
-    renameSync(older, current);
+  if (exists(older) && !exists(current)) {
+    mkdir(dirname(current), { recursive: true });
+    rename(older, current);
   }
   // The run directory's copy is rendered again under its new name.
   for (const folder of [definition, runDirectory]) {
-    rmSync(join(folder, OLDER_NOTES), { force: true });
+    rm(join(folder, OLDER_NOTES), { force: true });
     const directory = join(folder, dirname(OLDER_NOTES));
-    if (existsSync(directory) && readdirSync(directory).length === 0)
-      rmSync(directory, { recursive: true });
+    if (exists(directory) && readdir(directory).length === 0) rm(directory, { recursive: true });
   }
 }
 
@@ -122,8 +123,49 @@ export function serializeWorkspaceFile(file: WorkspaceFile): string {
 
 function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.ProcessEnv): void {
   const path = workspaceFilePath(name, env);
-  writeFileSync(path, serializeWorkspaceFile(file));
+  writeFile(path, serializeWorkspaceFile(file));
   for (const key of loaded.keys()) if (key.startsWith(`${path}\n`)) loaded.delete(key);
+}
+
+// Replaces or adds one top-level value in the text, so that every other byte stays.
+function withKey(source: string, key: string, value: unknown): string {
+  const indent = /\n([ \t]+)/.exec(source)?.[1] ?? '';
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const written = JSON.stringify(value, null, indent).replaceAll('\n', `${eol}${indent}`);
+  let depth = 0;
+  let from: number | undefined;
+  let to: number | undefined;
+  let name: string | undefined;
+  let inside = false;
+  for (const { 0: token, index } of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],:]/g)) {
+    if (depth === 1 && inside && (token === ',' || token === '}')) {
+      to = index;
+      inside = false;
+    }
+    if (token === '{' || token === '[') depth++;
+    else if (token === '}' || token === ']') depth--;
+    else if (depth === 1 && token === ':' && name === key) {
+      from = index + 1;
+      inside = true;
+    } else if (depth === 1 && token.startsWith('"')) name = JSON.parse(token) as string;
+  }
+  if (from !== undefined && to !== undefined) {
+    const tail = /\s*$/.exec(source.slice(from, to))![0];
+    return `${source.slice(0, from)} ${written}${tail}${source.slice(to)}`;
+  }
+  const end = source.lastIndexOf('}');
+  const body = source.slice(0, end).trimEnd();
+  const comma = body.endsWith('{') ? '' : ',';
+  const line = indent && eol;
+  const added = `${comma}${line}${indent}${JSON.stringify(key)}: ${written}${line}`;
+  return `${body}${added}${source.slice(end)}`;
+}
+
+/** Writes the `specs` key of a workspace.json alone. */
+export function writeWorkspaceSpecs(definition: string, specs: readonly unknown[]): void {
+  // A linked file is written where it points to, and stays a link.
+  const path = realPath(join(definition, WORKSPACE_FILE));
+  writeFileAtomic(path, withKey(readFile(path), 'specs', specs));
 }
 
 // Hooks of every session load workspaces, so a bad config key must not take the workspace down.
@@ -145,7 +187,7 @@ const loaded = new Map<string, { stamp: string; workspace: Workspace }>();
 /** Kept until workspace.json changes. */
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
   const path = workspaceFilePath(name, env);
-  const stat = isWorkspaceName(name) ? statSync(path, { throwIfNoEntry: false }) : undefined;
+  const stat = isWorkspaceName(name) ? statPath(path) : undefined;
   const key = [path, defaultRunDirectory(name, env), env.HOME ?? ''].join('\n');
   const stamp = stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : '';
   const cached = loaded.get(key);
@@ -171,6 +213,7 @@ function readWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace {
       return { path, name: repo.name ?? basename(path) };
     }),
     harnesses: workspaceFileHarnesses(file),
+    specs: file.specs,
     ...tolerantConfig(file, workspaceFilePath(name, env)),
   };
 }
@@ -186,8 +229,8 @@ export function loadableWorkspace(name: string, env: NodeJS.ProcessEnv): Workspa
 
 export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[] {
   const directory = workspacesDirectory(env);
-  if (!existsSync(directory)) return [];
-  return readdirSync(directory)
+  if (!exists(directory)) return [];
+  return readdir(directory)
     .filter((name) => workspaceExists(name, env))
     .sort()
     .map((name) => loadableWorkspace(name, env))
@@ -206,7 +249,7 @@ export function workspaceInterfaces(workspace: Workspace): Interface[] {
 
 function checkedRepo(path: string, env?: NodeJS.ProcessEnv): string {
   const absolute = resolve(expandHome(path, env));
-  if (!existsSync(absolute))
+  if (!exists(absolute))
     throw new RucherError('REPO_NOT_FOUND', `Repo path does not exist: ${absolute}`);
   return absolute;
 }
@@ -238,18 +281,18 @@ export function createWorkspace(name: string, options: CreateWorkspaceOptions = 
   requireDistinctNames(name, repos);
   const definition = workspaceDefinition(name, env);
   const runDirectory = defaultRunDirectory(name, env);
-  mkdirSync(definition, { recursive: true });
-  mkdirSync(runDirectory, { recursive: true });
+  mkdir(definition, { recursive: true });
+  mkdir(runDirectory, { recursive: true });
   writeWorkspaceFile(name, { name, repos, harnesses: {} }, env);
   const instructions = join(definition, AGENTS_FILE);
-  if (!existsSync(instructions)) writeFileSync(instructions, '');
+  if (!exists(instructions)) writeFile(instructions, '');
   return loadWorkspace(name, env);
 }
 
 // CLAUDE.md is the legacy name, kept until migrateInstructions renames it.
 export function definitionInstructions(workspace: Workspace): string {
-  const legacy = existsSync(join(workspace.definition, INSTRUCTIONS_FILE));
-  if (legacy && existsSync(join(workspace.definition, AGENTS_FILE))) {
+  const legacy = exists(join(workspace.definition, INSTRUCTIONS_FILE));
+  if (legacy && exists(join(workspace.definition, AGENTS_FILE))) {
     throw new RucherError(
       'WORKSPACE_INSTRUCTIONS_CONFLICT',
       `Workspace ${workspace.name} has both ${AGENTS_FILE} and ${INSTRUCTIONS_FILE} in ${workspace.definition}: remove ${INSTRUCTIONS_FILE}`,
@@ -260,10 +303,7 @@ export function definitionInstructions(workspace: Workspace): string {
 
 export function migrateInstructions(workspace: Workspace): boolean {
   if (definitionInstructions(workspace) !== INSTRUCTIONS_FILE) return false;
-  renameSync(
-    join(workspace.definition, INSTRUCTIONS_FILE),
-    join(workspace.definition, AGENTS_FILE),
-  );
+  rename(join(workspace.definition, INSTRUCTIONS_FILE), join(workspace.definition, AGENTS_FILE));
   return true;
 }
 
@@ -280,9 +320,9 @@ export interface RepoInstructionsFile {
 
 export function repoInstructionFiles(workspace: Workspace): RepoInstructionsFile[] {
   const directory = join(workspace.definition, REPO_INSTRUCTIONS_DIRECTORY);
-  if (!existsSync(directory)) return [];
+  if (!exists(directory)) return [];
   const names = new Set(workspace.repos.map((repo) => repo.name));
-  return readdirSync(directory, { withFileTypes: true })
+  return readdirEntries(directory)
     .filter((item) => item.isFile() && item.name.endsWith('.md'))
     .map((item) => {
       const repo = item.name.slice(0, -'.md'.length);
@@ -332,7 +372,7 @@ export interface DropWorkspaceOptions {
 
 export function dropWorkspace(name: string, options: DropWorkspaceOptions = {}): Workspace {
   const workspace = loadWorkspace(name, options.env);
-  rmSync(workspace.definition, { recursive: true, force: true });
-  if (options.purge) rmSync(workspace.runDirectory, { recursive: true, force: true });
+  rm(workspace.definition, { recursive: true, force: true });
+  if (options.purge) rm(workspace.runDirectory, { recursive: true, force: true });
   return workspace;
 }

@@ -14,7 +14,7 @@ import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { workItems } from '../chat/thread.ts';
+import { keepRows, type ViewItem, workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
@@ -67,7 +67,7 @@ const writing = ref(false);
 const freeKey = ref<HTMLButtonElement | null>(null);
 const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
-const position = computed(() => state.ids.indexOf(props.item.id) + 1);
+const position = computed(() => props.series.position());
 const locked = computed(() => state.busy || state.frozen !== null);
 const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
 const written = computed({
@@ -90,7 +90,9 @@ const target = computed(() =>
     : null,
 );
 const thread = computed(() => (target.value ? props.chat.thread(target.value) : null));
-const messages = computed(() => (thread.value ? workItems(thread.value.items) : []));
+const messages = computed<ViewItem[]>((before) =>
+  keepRows(thread.value ? workItems(thread.value.items) : [], before),
+);
 provide(FOLDS, () => threadFolds(target.value ? threadKey(target.value) : ''));
 useKeptSelection(() => root.value);
 watch(
@@ -126,12 +128,12 @@ const waits = (option: PendingOption): boolean =>
 
 function pick(index: number): void {
   const row = rows.value[index];
-  if (!row || locked.value || Date.now() < state.armedAt) return;
+  if (!row || row.option.unavailable || locked.value || Date.now() < state.armedAt) return;
   onFree.value = false;
   active.value = index;
   if (waits(row.option)) return;
   if (row.option.role === 'edit') emit('edit', props.item);
-  else if (row.option.ask.length > 0) {
+  else if (row.option.ask.length > 0 || row.option.confirm) {
     asking.value = row.option;
     void nextTick(() => {
       const first = root.value?.querySelector<HTMLElement>('[data-ask]');
@@ -211,16 +213,24 @@ function measure(): void {
 }
 
 let resized: ResizeObserver | null = null;
+let frame = 0;
 onMounted(() => {
+  // A frame later: measuring resizes what is observed.
   resized = new ResizeObserver(() => {
-    measure();
-    options.value?.reveal();
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      measure();
+      options.value?.reveal();
+    });
   });
   resized.observe(about.value!);
   resized.observe(choices.value!);
 });
 onUpdated(() => void nextTick(measure));
-onBeforeUnmount(() => resized?.disconnect());
+onBeforeUnmount(() => {
+  resized?.disconnect();
+  cancelAnimationFrame(frame);
+});
 
 // Before the field, which would move its cursor with them.
 function page(event: KeyboardEvent): void {
@@ -332,7 +342,7 @@ defineExpose({ focus });
         ><span v-if="item.job" class="job">{{ item.job.title }} · </span>{{ item.title }}</span
       >
       <span class="position" data-testid="item-position"
-        >{{ position }} of {{ state.ids.length }}</span
+        >{{ position.at }} of {{ position.of }}</span
       >
     </header>
     <div ref="about" class="about" @scroll="measure">
@@ -395,6 +405,7 @@ defineExpose({ focus });
       />
       <form v-else-if="asking" class="ask" data-testid="item-ask" @submit.prevent="sendAsked">
         <p>{{ asking.label }}</p>
+        <p v-if="asking.confirm" data-testid="item-confirm">{{ asking.confirm }}</p>
         <label v-for="ask in asking.ask" :key="ask.field">
           <span>{{ ask.label }}</span>
           <select
@@ -423,7 +434,14 @@ defineExpose({ focus });
           </div>
         </label>
         <div class="buttons">
-          <button type="submit" data-testid="ask-send" :disabled="locked || !asked">Send</button>
+          <button
+            type="submit"
+            data-testid="ask-send"
+            :data-ask="asking.ask.length === 0 || undefined"
+            :disabled="locked || !asked"
+          >
+            Send
+          </button>
           <button type="button" data-testid="ask-back" @click="back">Back</button>
         </div>
       </form>
@@ -496,7 +514,7 @@ defineExpose({ focus });
       <template v-else-if="writing">Enter to send · Shift+Enter for a new line ·</template>
       <template v-else-if="onFree">Enter to write ·</template>
       <template v-else-if="hasFree">Enter to select · i to write ·</template>
-      <template v-else>Enter to select ·</template>
+      <template v-else-if="item.options.length > 0">Enter to select ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
         {{ ' ' }}
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">
@@ -557,6 +575,10 @@ defineExpose({ focus });
 }
 .dock:focus {
   outline: none;
+}
+.dock:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 header {
   display: flex;

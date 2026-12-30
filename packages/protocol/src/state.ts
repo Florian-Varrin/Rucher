@@ -1,9 +1,17 @@
 import * as z from 'zod/v4';
 import { AttachmentInputSchema } from './attachments.ts';
+import { launchBriefShape } from './step.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
-import { JobViewSchema, PendingItemSchema, PermissionQuestionSchema } from './pending.ts';
+import {
+  PendingEntrySchema,
+  JobViewSchema,
+  PendingItemSchema,
+  PermissionQuestionSchema,
+} from './pending.ts';
+import { LevelSchema } from './level.ts';
+import { AgentRoleSchema, PermissionViewSchema } from './orchestrator.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -11,6 +19,22 @@ import { HARNESS_IDS } from './run.ts';
 const count = z.number().int().nonnegative();
 
 export { type PermissionQuestion, PermissionQuestionSchema } from './pending.ts';
+
+// Why an agent whose work is not finished has nothing running it.
+export const AGENT_STOP_KINDS = ['down', 'paused'] as const;
+export type AgentStopKind = (typeof AGENT_STOP_KINDS)[number];
+
+export const AGENT_STATES = ['working', 'waiting', ...AGENT_STOP_KINDS] as const;
+export type AgentState = (typeof AGENT_STATES)[number];
+
+// What the machine does while a limit is close, in words. `text` is empty when the machine is
+// calm and only a warning is left.
+export const MachineStateSchema = z.object({
+  text: z.string(),
+  // A sensor that holds the agents back, and what to do about it.
+  warning: z.string().optional(),
+});
+export type MachineState = z.infer<typeof MachineStateSchema>;
 
 export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
 
@@ -21,22 +45,34 @@ export const TableItemSchema = z.object({
   updatedAt: z.string(),
 });
 
-// An agent's place in its workflow run.
+// An agent's place in its job's chain.
 export const AgentRunStepSchema = z.object({
-  run: z.number().int().positive(),
+  job: z.number().int().positive(),
   // Zero-based.
   index: count,
   of: count,
-  workflow: z.string(),
+  name: z.string(),
 });
 export type AgentRunStep = z.infer<typeof AgentRunStepSchema>;
 
 export const AgentViewSchema = z.object({
   id: z.number().int().positive(),
   name: z.string(),
+  // Absent for an ordinary agent, and on an older server. An orchestrator has no kind: `kind` and
+  // `abbr` then hold the words of its role.
+  role: AgentRoleSchema.optional(),
   kind: z.string(),
   abbr: z.string(),
   status: z.string(),
+  // What it is doing now, whatever its status; absent once closed or its plan approved.
+  state: z.enum(AGENT_STATES).optional(),
+  // Set while it is down or paused.
+  stopped: z.object({ cause: z.string(), since: z.string() }).optional(),
+  level: LevelSchema.optional(),
+  // Set while it waits for the machine to have room for it.
+  waitingForRoom: z.object({ since: z.string() }).optional(),
+  // Set while it may be started without room: what to confirm first.
+  forceStart: z.object({ question: z.string() }).optional(),
   gesture: z.string(),
   action: z.string(),
   detail: z.object({
@@ -53,8 +89,10 @@ export const AgentViewSchema = z.object({
   later: z.enum(['plain', 'after', 'recalled']).nullable(),
   // The agent a Later waits on; the item comes back first once it has handed in or closed.
   laterAfter: z.string().nullable(),
-  // Back from a Later after an agent: at the head of waiting on the supervisor.
+  // Back from a Later after an agent: at the head of waiting on the user.
   recalled: z.boolean(),
+  // Its plan is approved and nothing else is asked: in none of waiting, blocked and running.
+  planApproved: z.boolean().optional(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
   reportPath: z.string().nullable(),
@@ -64,7 +102,7 @@ export const AgentViewSchema = z.object({
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
   context: z.string().nullable().optional(),
-  // The workflow run it belongs to.
+  // Its place in its job's chain.
   step: AgentRunStepSchema.nullable(),
   // What the supervisor does next on it, or what it waits on, as a line.
   actionText: z.string().nullable(),
@@ -75,7 +113,14 @@ export const AgentViewSchema = z.object({
   // What it does or waits for, in a few words.
   doing: z.string().nullable().optional(),
   job: z.number().int().positive().nullable(),
+  // Set while its job's owner is to settle it: it does not wait for the user.
+  expected: z.enum(['orchestrator', 'session']).optional(),
   contextTokens: count.nullable(),
+  // How often its conversation was compacted, and the same as a line; null at zero.
+  compactions: count.optional(),
+  compactionsText: z.string().nullable().optional(),
+  // Set while a running agent's context is nearly full.
+  contextHint: z.string().nullable().optional(),
 });
 
 export const AttachableSchema = z.object({
@@ -89,27 +134,28 @@ export const LaunchProposalFieldsSchema = z.object({
   name: z.string().min(1),
   // The one-line label of the task, shown wherever the agent is listed.
   task: z.string().min(1),
-  // A kind or a workflow.
   kind: z.string().min(1).optional(),
-  workflowRun: z.number().int().positive().optional(),
+  preset: z.string().min(1).optional(),
   then: z.array(ChainStepSchema).optional(),
   job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  level: LevelSchema.optional(),
   repo: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   // Required when cold.
   mission: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
   deliver: DeliverInputSchema.optional(),
+  ...launchBriefShape,
 });
 export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
 
 export const LaunchRequestSchema = z.object({
   instruction: z.string().min(1),
-  // The kind or the workflow the human chose; the main does not re-decide it.
+  // The kind the human chose; the main does not re-decide it.
   kind: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
@@ -124,6 +170,10 @@ export const LaunchProposalViewSchema = z.object({
   // The request's instruction as one line, for a client to list it.
   label: z.string(),
   fields: LaunchProposalFieldsSchema.nullable(),
+  // The budget in words, when the fields give one.
+  budgetText: z.string().optional(),
+  // Differs once the fields do; a launch may send it back.
+  version: z.string().optional(),
   // Why the server did not launch it itself; for the supervisor to read, never part of the task.
   problem: z.string().nullable(),
   createdAt: z.string(),
@@ -157,11 +207,22 @@ export type SessionHolder = z.infer<typeof SessionHolderSchema>;
 export const SessionCanSchema = z.object({
   // A server session no process holds.
   resume: z.boolean(),
-  // A detached terminal session the server can take over for good.
+  // A detached terminal session the server can take over.
   takeOver: z.boolean(),
   // The server holds it and its runners can close.
   close: z.boolean(),
+  // A process holds it and can be asked to let go. Absent on an older server.
+  detach: z.boolean().optional(),
   archive: z.boolean(),
+  // An idle recent session becomes past. Absent on an older server.
+  done: z.boolean().optional(),
+  // Why a recent session cannot be marked done now. Absent on an older server.
+  doneBlocked: z.string().optional(),
+  // A past session becomes dormant. Absent on an older server.
+  hide: z.boolean().optional(),
+  // A pinned session never ages. Both absent on an older server.
+  pin: z.boolean().optional(),
+  unpin: z.boolean().optional(),
   // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
@@ -177,6 +238,8 @@ export const SessionViewSchema = z.object({
   activity: SessionActivitySchema,
   age: SessionAgeSchema,
   archivedAt: z.string().nullable(),
+  // Absent on an older server.
+  pinned: z.boolean().optional(),
   interface: z.string(),
   // Whether its process runs.
   status: z.enum(['running', 'idle']),
@@ -190,11 +253,17 @@ export const SessionViewSchema = z.object({
   runLabel: z.string().nullable().optional(),
   // The context the main last held.
   contextTokens: count.nullable().optional(),
-  // The agents waiting on the supervisor and the launch proposals ready for it.
+  // How many gestures wait on the user: from a server that lists them, one per entry.
   waitingCount: count,
   // What waits on the supervisor, in order.
   pending: z.array(PendingItemSchema),
+  // What can still be answered on agents that ask nothing; neither listed nor counted as waiting.
+  aside: z.array(PendingItemSchema).optional(),
+  // Absent on an older server.
+  entries: z.array(PendingEntrySchema).optional(),
   jobs: z.array(JobViewSchema),
+  // Given before a job existed, waiting for the next one.
+  permissions: z.array(PermissionViewSchema).optional(),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -227,6 +296,8 @@ export const SessionSummarySchema = z.object({
   activity: SessionActivitySchema,
   age: SessionAgeSchema,
   archivedAt: z.string().nullable(),
+  // Absent on an older server.
+  pinned: z.boolean().optional(),
   interface: InterfaceSchema,
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),
@@ -333,6 +404,8 @@ export const HarnessCapabilitiesSchema = z.object({
   delivery: z.boolean(),
   // Honours `StartOpts.compactAt`.
   setCompactAt: z.boolean(),
+  // Proposes the human's next message. Absent on an older server.
+  promptSuggestions: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 
@@ -357,6 +430,10 @@ export const RunnerInfoSchema = z.object({
   images: z.boolean().optional(),
   // Its conversation is being compacted now.
   compacting: z.boolean().optional(),
+  // The session's queue waits for the supervisor's next message, even once a turn ends.
+  held: z.boolean().optional(),
+  // The next message the harness proposes, until a newer message or turn starts.
+  suggestion: z.string().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

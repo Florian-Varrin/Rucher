@@ -1,0 +1,71 @@
+{
+  "method": "apply.status",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 112,
+    "method": "apply.status",
+    "params": {
+      "session": "cache"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 112,
+    "result": {
+      "repos": [
+        {
+          "repo": "/home/me/shop/shop-api",
+          "lock": {
+            "operation": "apply",
+            "writing": true,
+            "since": "2026-12-06T10:00:00.000Z",
+            "apply": 2
+          },
+          "queue": [
+            {
+              "id": 2,
+              "request": 2,
+              "session": "cache",
+              "agent": "ttl",
+              "state": "applying",
+              "repos": [
+                {
+                  "repo": "/home/me/shop/shop-api",
+                  "files": []
+                }
+              ]
+            },
+            {
+              "id": 3,
+              "request": 2,
+              "session": "cache",
+              "agent": "cart",
+              "state": "queued",
+              "repos": [
+                {
+                  "repo": "/home/me/shop/shop-api",
+                  "files": []
+                }
+              ]
+            }
+          ],
+          "stack": [
+            {
+              "id": 1,
+              "request": 1,
+              "session": "cache",
+              "agent": "redis-client",
+              "state": "applied",
+              "repos": [
+                {
+                  "repo": "/home/me/shop/shop-api",
+                  "files": ["src/cache.ts", "package.json"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

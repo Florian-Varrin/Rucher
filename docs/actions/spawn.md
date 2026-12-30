@@ -14,10 +14,10 @@ A new agent of another kind starts from this one. The spawning agent keeps waiti
 
 - **{{Kind}} agent:** a new {{kind}} agent takes the finding;
 
-<!-- next:workflow -->
+<!-- next:job -->
 
-- **Spawn {{kind}}:** the workflow's next step: `agent_start` with `workflow_run: {{run}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its `Launch:` line says.
+- **Spawn {{kind}}:** the job's next step: `agent_start` with `job: {{run}}`, `kind: {{kind}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its `Launch:` line says.
 
-<!-- next:workflow_server -->
+<!-- next:job_server -->
 
-- **Spawn {{kind}}:** the workflow's next step: `agent_create` with `workflow_run: {{run}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.
+- **Spawn {{kind}}:** the job's next step: `agent_create` with `job: {{run}}`, `kind: {{kind}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.

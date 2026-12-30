@@ -1,15 +1,37 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
-import { agentFence, createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import { dirname, join } from 'node:path';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import {
+  agentFence,
+  type Carnet,
+  createWorkspace,
+  dataSuffix,
+  eventUsage,
+  guardServerCall,
+  openCarnetStore,
+  prepareServerNew,
+  globalConfigPath,
+} from '@rucher/core';
 import { claudeProjectFolder } from '@rucher/harness-claude-code';
-import type { Client, EventName, EventPayload } from '@rucher/protocol';
+import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { rucherPaths } from '@rucher/system';
-import { startServer } from '../src/index.ts';
+import { createMachineMonitor, PROCESS_MARK, rucherPaths } from '@rucher/system';
+import { type MainChannel, startServer } from '../src/index.ts';
+import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
+import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { roomy } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -40,12 +62,21 @@ function home() {
   return { root, env };
 }
 
-async function serve(root: string, env: NodeJS.ProcessEnv) {
+async function serve(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  compactTimeoutMs?: number,
+  idleAgent?: { quietMs: number; busyMs: number },
+) {
   const harness = fakeHarness();
+  let channel!: MainChannel;
   const server = await startServer({
     env,
     version: '0.0.0-test',
-    harness: () => harness,
+    harness: (_store, main) => {
+      channel = main;
+      return harness;
+    },
     history: (ref: string, cwd: string) =>
       Promise.resolve({
         messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}`, context: [] }],
@@ -55,17 +86,28 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider: roomy,
     closeTimeoutMs: 1_000,
+    ...(compactTimeoutMs ? { compactTimeoutMs } : {}),
+    aliveMs: 30,
+    resumeCut: false,
+    ...(idleAgent ? { idleAgent } : {}),
+    machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     // In memory: a line logged as a client leaves must not land in a removed folder.
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
-  return { harness, server };
+  return { harness, server, channel };
 }
 
-async function boot() {
+async function boot(
+  extra: (root: string) => NodeJS.ProcessEnv = () => ({}),
+  compactTimeoutMs?: number,
+  idleAgent?: { quietMs: number; busyMs: number },
+) {
   const { root, env } = home();
-  const { harness, server } = await serve(root, env);
+  Object.assign(env, extra(root));
+  const { harness, server, channel } = await serve(root, env, compactTimeoutMs, idleAgent);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -81,7 +123,8 @@ async function boot() {
     writeFileSync(path, body);
     return path;
   };
-  return { env, root, server, harness, client, session, main: harness.runners[0]!, report };
+  const main = harness.runners[0]!;
+  return { env, root, server, channel, harness, client, session, main, report };
 }
 
 function next<E extends EventName>(
@@ -98,20 +141,62 @@ function next<E extends EventName>(
   });
 }
 
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
 const call = (tool: string, args: Record<string, unknown>) =>
   `call ${tool} ${JSON.stringify(args)}`;
 
 function runnerOf(harness: ReturnType<typeof fakeHarness>, agent: number): FakeRunner | undefined {
   return harness.runners.findLast((runner) => runner.opts.agent?.id === agent);
 }
+
+test('a resume, which sends no brief, notes no spec piece as read', async () => {
+  const { client, session, harness, report, env, root } = await boot();
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const write = (name: string, text: string) => writeFileSync(join(folder, name), text);
+  write('cart.md', '# Cart\n\n## 1 Rules\nOld rules.\n');
+  write(
+    'rucher-index.yaml',
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  const specs = <T>(run: (carnet: Carnet) => T): T => {
+    const store = openCarnetStore({ env });
+    try {
+      return run(store.workspace('shop'));
+    } finally {
+      store.close();
+    }
+  };
+  specs((carnet) => carnet.specs.add(session.id, { path: folder }));
+  const stale = () =>
+    specs((carnet) => carnet.specs.stale(session.id, { agent: 'look' }).map((read) => read.ref));
+
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    attachments: [{ type: 'doc', path: 'cart#1' }],
+  });
+  const first = runnerOf(harness, agent.id)!;
+  await until(() => first.sent.length > 0, 'the brief');
+  expect(first.sent[0]!.text).toContain('Old rules.');
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look'), has_questions: true }),
+  });
+  await done;
+  await until(() => first.closed, 'the runner to close');
+  expect(stale()).toEqual([]);
+
+  write('cart.md', '# Cart\n\n## 1 Rules\nNew rules.\n');
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Go on' });
+  expect(runnerOf(harness, agent.id)!.resumed).toBe(first.id);
+  expect(stale()).toEqual(['cart#1']);
+});
 
 test('a cold agent from a client starts with its brief, ends with agent_done, and its runner closes', async () => {
   const { client, session, harness, report } = await boot();
@@ -149,6 +234,93 @@ test('a cold agent from a client starts with its brief, ends with agent_done, an
   await until(() => runner.closed, 'the runner to close');
   const { runners: after } = await client.request('state.snapshot', { workspace: 'shop' });
   expect(after.some((info) => info.agent === 'look')).toBe(false);
+});
+
+test('done and hide are refused while an agent of a session whose main is gone runs or asks', async () => {
+  const { client, session, harness, main } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  await main.close();
+  const listed = async () => {
+    const { sessions } = await client.request('session.list', { workspace: 'shop' });
+    return sessions.find((entry) => entry.id === session.id)!;
+  };
+  const refused = async (activity: 'running' | 'waiting', doneBlocked: string) => {
+    const can = { done: false, hide: false, doneBlocked };
+    expect(await listed()).toMatchObject({ activity, can });
+    const snapshot = await client.request('state.snapshot', { workspace: 'shop' });
+    expect(snapshot.workspaces[0]!.sessions[0]).toMatchObject({
+      activity,
+      can,
+    });
+    for (const method of ['session.done', 'session.hide'] as const) {
+      await expect(client.request(method, { session: session.id })).rejects.toMatchObject({
+        data: { code: 'SESSION_NOT_IDLE' },
+      });
+    }
+  };
+  await until(() => main.closed, 'the main to close');
+  expect((await listed()).attachedTo).toBeNull();
+  await refused('running', '1 agent has not finished');
+  runner.report({ type: 'activity', activity: 'working' });
+  await refused('running', '1 agent is working');
+
+  const asked = next(client, 'permission.requested');
+  await runner.send({ text: 'ask ls' });
+  await asked;
+  await refused('waiting', '1 agent is waiting on you');
+});
+
+test('a fork waiting for the turn of the main to end is not told as working', async () => {
+  const { client, session, main } = await boot();
+  main.holding = true;
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'wait' });
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'fork',
+  });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions.find((entry) => entry.id === session.id)!.can.doneBlocked).toBe(
+    'the session is working',
+  );
+});
+
+test('an agent started in a held, hidden session makes it recent again', async () => {
+  const { client, session, report } = await boot();
+  await client.request('session.done', { session: session.id });
+  await client.request('session.hide', { session: session.id });
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions.find((entry) => entry.id === session.id)).toMatchObject({
+    activity: 'idle',
+    age: 'recent',
+  });
 });
 
 const GAUGE = { tokens: 300_000, compactAt: 367_000, window: 400_000, autoCompact: true };
@@ -357,7 +529,7 @@ test('an answer, a triage and a close from a client settle what the main last re
   await finish('check', {
     findings: [{ severity: 'to_fix', location: 'cart.ts:3', text: 'never expires' }],
   });
-  expect(await toMain('hi')).toContain('ended · answer · 1 question · waits on the human');
+  expect(await toMain('hi')).toContain('ended · answer · 1 question · waits on you');
 
   await client.request('questions.answer', {
     session: session.id,
@@ -404,7 +576,7 @@ test('findings sent back wake their target with the list, and close the review',
     mode: 'cold',
     mission: 'Cache carts.',
   });
-  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('worktree');
+  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('isolated');
   await finish('cache');
   await until(() => runnerOf(harness, target.agent.id)!.closed, 'the target to stop');
   const review = await client.request('agent.create', {
@@ -451,18 +623,32 @@ test('a harness that fails keeps the write and notes why; a closed session stops
   } finally {
     store.close();
   }
+  const marking = openCarnetStore({ env });
+  marking
+    .forSession(session.id)
+    .agents.markStopped(created.agent.id, { kind: 'down', cause: 'its process died' });
+  marking.close();
   delete harness.startError;
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Retry' });
   const runner = runnerOf(harness, created.agent.id)!;
   await until(() => runner.sent.length === 2, 'the brief and the retry');
+  const started = openCarnetStore({ env });
+  try {
+    await until(
+      () => started.forSession(session.id).agents.require(session.id, 'look').stopped === null,
+      'the stop to clear',
+    );
+  } finally {
+    started.close();
+  }
 
   await client.request('session.close', { session: session.id });
   expect(runner.closed).toBe(true);
   const reopened = openCarnetStore({ env });
   try {
-    expect(reopened.forSession(session.id).agents.require(session.id, 'look').note).toBe(
-      'stopped: session closed',
-    );
+    expect(
+      reopened.forSession(session.id).agents.require(session.id, 'look').stopped,
+    ).toMatchObject({ kind: 'down', cause: 'session closed' });
   } finally {
     reopened.close();
   }
@@ -499,7 +685,7 @@ test('a deferred fork kept across a restart starts when its session is resumed',
     expect(held.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
       status: 'running',
       deferred: true,
-      note: 'stopped: server restarted',
+      stopped: { kind: 'down', cause: 'server restarted' },
     });
   } finally {
     held.close();
@@ -550,7 +736,7 @@ test('an explicit effort is kept when the agent resumes after a restart', async 
   expect(runnerOf(harness, agent.id)?.opts.effort).toBe('high');
 });
 
-test('agents a dead server left running wait with a note until Modify resumes them', async () => {
+test('agents a dead server left running are marked down until a gesture resumes them', async () => {
   const { root, env } = home();
   const store = openCarnetStore({ env });
   const carnet = store.workspace('shop');
@@ -569,16 +755,24 @@ test('agents a dead server left running wait with a note until Modify resumes th
     mission: 'Look.',
   });
   store.close();
-  await serve(root, env);
+  const { server } = await serve(root, env);
   const reopened = openCarnetStore({ env });
   try {
     expect(reopened.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
       status: 'running',
-      note: 'stopped: server restarted',
+      stopped: { kind: 'down', cause: 'server restarted' },
     });
   } finally {
     reopened.close();
   }
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('session.resume', { session: session.id });
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions[0]!.can).toMatchObject({ done: true });
 });
 
 test("a fork launched with no effort runs at the main's, which survives the main's resume", async () => {
@@ -613,6 +807,145 @@ test("a fork launched with no effort runs at the main's, which survives the main
   await client.request('session.close', { session: session.id });
   await client.request('session.resume', { session: session.id });
   expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main', effort: 'high' });
+});
+
+test("a config's model and effort reach a cold agent's runner, a main's agent_create too", async () => {
+  const { client, session, harness, env } = await boot();
+  const path = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: { model: 'opus', effort: 'low' } } }));
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'audit',
+    task: 'Review the cart',
+    kind: 'review',
+    mode: 'cold',
+    mission: 'Review the cart.',
+    target: 'main',
+  });
+  expect(review).toMatchObject({ model: 'opus', effort: 'low' });
+  await until(() => runnerOf(harness, review.agent.id) !== undefined, 'the review');
+  expect(runnerOf(harness, review.agent.id)!.opts).toMatchObject({ model: 'opus', effort: 'low' });
+
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_create', {
+      name: 'ttl',
+      task: 'Find the ttl',
+      kind: 'research',
+      cold: true,
+      mission: 'Find the ttl.',
+      effort: 'medium',
+    }),
+  });
+  await until(() => harness.runners.length === 3, 'the research');
+  expect(harness.runners[2]!.opts.effort).toBe('medium');
+  await expect(
+    client.request('agent.create', {
+      session: session.id,
+      name: 'far',
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+      model: 'opus',
+      effort: 'max',
+    }),
+  ).rejects.toThrow('does not take effort max');
+});
+
+test('a message waits for a changed effort, in order, whether the runner stops or refuses', async () => {
+  const { client, session, harness, env } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    effort: 'low',
+  });
+  const id = created.agent.id;
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const asks: { effort: string; done: () => void; refuse: () => void }[] = [];
+  const runner = () => runnerOf(harness, id)!;
+  const slow = (target: FakeRunner) =>
+    Object.assign(target, {
+      setEffort: (effort: string) =>
+        new Promise<void>((done, reject) => {
+          asks.push({ effort, done, refuse: () => reject(new Error('refused')) });
+        }),
+    });
+  const change = (effort: string) => store.forSession(session.id).agents.setEffort(id, effort);
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  const read = (target: FakeRunner) => target.sent.map((input) => input.text.split('\n').at(-1));
+  await until(() => runner() !== undefined && runner().sent.length === 1, 'the brief');
+  const first = slow(runner());
+
+  change('medium');
+  const one = send('one');
+  await until(() => asks.length === 1, 'the change');
+  const two = send('two');
+  expect(first.sent).toHaveLength(1);
+  asks[0]!.done();
+  await Promise.all([one, two]);
+  await until(() => first.sent.length === 3, 'both messages');
+  expect(read(first).slice(1)).toEqual(['one', 'two']);
+  expect(asks).toHaveLength(1);
+
+  change('high');
+  const three = send('three');
+  await until(() => asks.length === 2, 'the change');
+  asks[1]!.refuse();
+  await three;
+  await until(() => first.sent.length === 4, 'the message');
+  const four = send('four');
+  await until(() => asks.length === 3, 'the retry');
+
+  await first.close();
+  asks[2]!.done();
+  await four;
+  await until(() => runner() !== first, 'the resumed runner');
+  await until(() => read(runner()).includes('four'), 'the message');
+  expect(runner().opts.effort).toBe('high');
+  expect(read(first)).not.toContain('four');
+});
+
+test('a session closing by the time the catalogue is read gets no agent', async () => {
+  const { client, session, harness, main } = await boot();
+  let closed!: () => void;
+  main.closeGate = new Promise((resolve) => (closed = resolve));
+  let release!: () => void;
+  let reading = false;
+  harness.models = () =>
+    new Promise((resolve) => {
+      reading = true;
+      release = () => resolve([]);
+    });
+  const created = client.request('agent.create', {
+    session: session.id,
+    name: 'late',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const refused = expect(created).rejects.toThrow();
+  await until(() => reading, 'the read');
+  const closing = client.request('session.close', { session: session.id });
+  await until(() => main.closed, 'the close');
+  release();
+  await refused;
+  closed();
+  await closing;
+  expect(harness.runners).toHaveLength(1);
 });
 
 test('the model a runner reports fills an unknown model, never one already known', async () => {
@@ -1003,7 +1336,7 @@ test('the context an agent held is still told after a restart, read once from it
     const { agents } = await client.request('agent.list', { session: session.id });
     return agents[0];
   };
-  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'researching' });
+  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'down' });
   rmSync(transcript);
   expect(await told()).toMatchObject({ contextTokens: 42_000 });
 });
@@ -1168,18 +1501,873 @@ test("a Modify sent during an agent's turn holds its runner, and clients see not
   expect(await activity()).toBe('working');
   await runner.read('prompt');
   await until(() => runner.unread.length === 0, 'the read');
-  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(await activity()).toBe('idle');
+  await until(async () => (await activity()) === 'idle', 'the end of the turn');
   expect(events).toEqual(['user ask first']);
 
   // Taken while idle, it opens the turn: that turn's end is the runner's, read or not.
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Deeper.' });
   runner.report({ type: 'turn-end', reason: 'done' });
-  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(await activity()).toBe('idle');
+  await until(async () => (await activity()) === 'idle', 'the end of the turn');
   expect(events).toEqual(['user ask first']);
+});
+
+test("an agent's compactions are counted once, across a restart and a session merge", async () => {
+  const { env, server, client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  for (const id of ['u1', 'u1', 'u2']) {
+    runner.report({ type: 'compacted', id, trigger: 'auto', preTokens: 300_000 });
+  }
+  const { session: other } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'checkout',
+    kind: 'active',
+  });
+  const counted = () => {
+    const store = openCarnetStore({ env });
+    try {
+      return store.workspace('shop').events.compactions(agent.id);
+    } finally {
+      store.close();
+    }
+  };
+  await until(() => counted() === 2, 'both compactions');
+  client.close();
+  await server.stop();
+  const store = openCarnetStore({ env });
+  try {
+    store.workspace('shop').sessions.merge(session.id, other.id);
+  } finally {
+    store.close();
+  }
+  expect(counted()).toBe(2);
+});
+
+const NEAR = { ...GAUGE, tokens: 300_000 };
+const WARNING = 'Your context is close to being compacted.';
+
+// The PostToolUse hook as the server wires it, for one agent.
+function toolHook(env: NodeJS.ProcessEnv, channel: MainChannel, session: string, agent: number) {
+  return () => {
+    const store = openCarnetStore({ env });
+    try {
+      return hooks(store, channel).postToolUse(session, agent);
+    } finally {
+      store.close();
+    }
+  };
+}
+
+function inCarnet<T>(env: NodeJS.ProcessEnv, read: (carnet: Carnet) => T): T {
+  const store = openCarnetStore({ env });
+  try {
+    return read(store.workspace('shop'));
+  } finally {
+    store.close();
+  }
+}
+
+async function agentAt(
+  booted: Awaited<ReturnType<typeof boot>>,
+  gauge: ContextGauge,
+  kind = 'research',
+) {
+  const { env, client, channel, session, harness } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind,
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  runner.report({ type: 'context', ...gauge });
+  await context;
+  return { agent, runner, hook: toolHook(env, channel, session.id, agent.id) };
+}
+
+const warned = (env: NodeJS.ProcessEnv, id: number) =>
+  inCarnet(env, (carnet) => carnet.events.hasAgentEvent(id, 'context_warned'));
+
+test('an agent near a compaction is warned once, across a restart, and again after one', async () => {
+  const booted = await boot();
+  const { env, root, server, client, session } = booted;
+  const { agent, runner, hook } = await agentAt(booted, NEAR);
+  const sent = runner.sent.length;
+
+  const warning = hook();
+  expect(warning).toContain(WARNING);
+  expect(warning).toContain(`look-${agent.id}.md`);
+  for (let i = 0; i < 5; i++) expect(hook()).toBeUndefined();
+  expect(runner.sent).toHaveLength(sent);
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'look')?.activity).toBe('idle');
+
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const other = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => other.close());
+  await other.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  const resumed = runnerOf(again.harness, agent.id)!;
+  const report = async (gauge: ContextGauge) => {
+    const context = next(other, 'context', (payload) => payload.agent === 'look');
+    resumed.report({ type: 'context', ...gauge });
+    await context;
+  };
+  const after = toolHook(env, again.channel, session.id, agent.id);
+  await report(NEAR);
+  expect(after()).toBeUndefined();
+
+  resumed.report({ type: 'compacted', id: 'u1', trigger: 'auto', preTokens: 300_000 });
+  await until(
+    () => inCarnet(env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  // The gauge still holds what came before.
+  expect(after()).toBeUndefined();
+  await report(NEAR);
+  expect(after()).toContain(WARNING);
+  expect(after()).toBeUndefined();
+  const types = inCarnet(env, (carnet) => carnet.events.read(session.id, 100)).map(
+    (event) => event.type,
+  );
+  expect(types).not.toContain('context_warned');
+});
+
+test('no warning while auto-compaction is off', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, {
+    tokens: 390_000,
+    window: 400_000,
+    autoCompact: false,
+  });
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('a worktree agent near a compaction is told nothing, and it is recorded', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, NEAR, 'implement');
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(true);
+});
+
+test('a tool call reads the gauge again at most every 30 seconds', async () => {
+  const booted = await boot();
+  const { runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  cleanups.push(() => clock.mockRestore());
+  const read = vi.spyOn(runner, 'readUsage');
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+
+  expect(hook()).toBeUndefined();
+  now += 60_000;
+  // One read at a time.
+  expect(hook()).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  const context = next(booted.client, 'context', (payload) => payload.tokens === NEAR.tokens);
+  release();
+  await context;
+  expect(hook()).toContain(WARNING);
+  expect(read).toHaveBeenCalledTimes(2);
+  now += 29_000;
+  hook();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('a gauge read across a compaction is dropped', async () => {
+  const booted = await boot();
+  const { agent, runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+  expect(hook()).toBeUndefined();
+  runner.report({ type: 'compacted', id: 'u1', trigger: 'auto' });
+  await until(
+    () => inCarnet(booted.env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('the usage a finished agent is logged with starts at what its first call read', async () => {
+  const { env, client, session, harness, report } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  runnerOf(harness, agent.id)!.turnUsage = {
+    cacheReadTokens: 1_200_000,
+    firstContextTokens: 21_000,
+    lastContextTokens: 67_000,
+  };
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const logged = () => {
+    const events = store.workspace('shop').events.read(session.id);
+    const finished = events.find((event) => event.type === 'finished');
+    return finished && eventUsage(finished);
+  };
+  await until(() => logged() !== undefined, 'the usage in the journal');
+  expect(logged()).toMatchObject({ firstContext: 21_000, lastContext: 67_000 });
+});
+
+test("a read-only agent's temporary folder is added for Claude Code, and nothing else is opened", async () => {
+  const { env, root, client, session, harness } = await boot((root) => ({
+    CLAUDE_CODE_TMPDIR: join(root, 'claude-tmp'),
+  }));
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const { opts } = runnerOf(harness, agent.id)!;
+  const temporary = join(
+    env.CLAUDE_CODE_TMPDIR!,
+    `claude-${process.getuid?.() ?? 0}`,
+    `look-${agent.id}${dataSuffix(env)}`,
+  );
+  // The data this one may be a copy of holds an agent of the same name and number.
+  const original = join(dirname(temporary), `look-${agent.id}`);
+  mkdirSync(original, { recursive: true });
+  expect(temporary).not.toBe(original);
+  expect(existsSync(temporary)).toBe(true);
+  expect(opts.dirs).toContain(temporary);
+  expect(opts.roots).toContain(temporary);
+
+  const store = openCarnetStore({ env });
+  cleanups.push(() => store.close());
+  const verdict = (path: string) =>
+    guardServerCall(store.workspace('shop'), {
+      session: session.id,
+      agent: agent.id,
+      tool: 'Write',
+      input: { file_path: path },
+      cwd: opts.cwd,
+      access: 'read-only',
+      fenced: false,
+    });
+  expect(verdict(join(temporary, 'script.sh'))).toBeUndefined();
+  for (const path of [
+    join(root, 'repos', 'shop-api', 'README.md'),
+    join(opts.cwd, 'script.sh'),
+    join(env.CLAUDE_CODE_TMPDIR!, 'script.sh'),
+    join(temporary, '..', '..', 'script.sh'),
+  ]) {
+    expect(verdict(path), path).toMatchObject({ decision: 'deny' });
+  }
+
+  // Left full, with a link to a repo: the folder goes, what the link points to stays.
+  const readme = join(root, 'repos', 'shop-api', 'README.md');
+  writeFileSync(readme, 'kept');
+  mkdirSync(join(temporary, 'clone'));
+  writeFileSync(join(temporary, 'clone', 'a.ts'), '');
+  symlinkSync(dirname(readme), join(temporary, 'clone', 'repo'));
+
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  await until(() => !existsSync(temporary), 'the temporary folder to go');
+  expect(readFileSync(readme, 'utf8')).toBe('kept');
+  expect(existsSync(original)).toBe(true);
+});
+
+test('a copy tells what it is, and resumes no agent whose worktree is outside it', async () => {
+  const { env, root, client, session, harness, report } = await boot();
+  const { data } = await client.request('server.status', {});
+  expect(data).toMatchObject({ real: false, notice: `Test data · ${root}` });
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the runner to close');
+
+  writeFileSync(join(root, 'copy.json'), JSON.stringify({ copiedAt: '2026-12-23T10:00:00.000Z' }));
+  const elsewhere = mkdtempSync(join(tmpdir(), 'rucher-elsewhere-'));
+  cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
+  const carnet = openCarnetStore({ env });
+  carnet
+    .workspace('shop')
+    .db.prepare('UPDATE agents SET isolated_space = ? WHERE id = ?')
+    .run(elsewhere, agent.id);
+  carnet.close();
+
+  expect((await client.request('server.status', {})).data?.notice).toBe(
+    `Test data · ${root} · copied on 23 Dec`,
+  );
+  const started = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(started);
+
+  await client.request('session.close', { session: session.id });
+  const closed = harness.runners.length;
+  await expect(
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'go on',
+    }),
+  ).rejects.toThrow('Outside this copy: the worktree of look');
+  expect(harness.runners).toHaveLength(closed);
+});
+
+test.runIf(process.platform === 'linux')(
+  'a process the harness reports is measured for its owner',
+  async () => {
+    const { root, env } = home();
+    const { server, channel } = await serve(root, env);
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      env: { ...process.env, [PROCESS_MARK]: 'server-test' },
+      stdio: 'ignore',
+    });
+    cleanups.push(() => void child.kill());
+    channel.processStarted('s1', 4, child.pid!, 'server-test');
+    await vi.waitFor(async () => {
+      await server.machine.sample();
+      expect(server.machine.usage()).toMatchObject([
+        { owner: { session: 's1', agent: 4 }, processes: [{ pid: child.pid }] },
+      ]);
+    });
+  },
+);
+
+test('a message sent before the runner says it works is not lost when its turn ends', async () => {
+  const { client, session, harness, report } = await boot();
+  harness.mute = true;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  runner.holding = true;
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'one more thing',
+  });
+  const done = next(client, 'agent.done');
+  // The brief's turn hands in and ends, the message still unread.
+  await runner['run']([call('agent_done', { name: 'look', report_path: report('look') })]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(runner.closed).toBe(false);
+  // Its hand-in is told once the message's own turn ends.
+  await runner.read('prompt');
+  await done;
+});
+
+test('an agent whose message fails or whose process dies is not left at work', async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  const activity = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === 'look')
+      ?.activity;
+  await until(() => runner.sent.length === 1, 'the brief');
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  const send = runner.send.bind(runner);
+  runner.send = () => Promise.reject(new Error('pipe closed'));
+  const say = () =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text: 'again',
+    });
+  await expect(say()).rejects.toThrow(/pipe closed/);
+  expect(await activity()).toBe('idle');
+  runner.send = send;
+  runner.mute = true;
+  runner.send = (input) => send({ text: input.text });
+  await say();
+  expect(await activity()).toBe('working');
+  await runner.close();
+  await vi.waitFor(async () => expect(await activity()).toBeUndefined());
+});
+
+test('a verification with nothing to triage or apply closes itself, and its end is told', async () => {
+  const { client, session, harness, report } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'check',
+    task: 't',
+    kind: 'verify',
+    mode: 'cold',
+    mission: 'Check the cart.',
+  });
+  expect(created.agent).toMatchObject({ kind: 'verify', abbr: 'vf' });
+  const runner = runnerOf(harness, created.agent.id)!;
+
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'check' },
+    text: call('agent_done', { name: 'check', report_path: report('check') }),
+  });
+
+  expect(await done).toMatchObject({ agent: 'check', status: 'closed' });
+  await until(() => runner.closed, 'the runner to close');
+});
+
+// A research agent whose first turn is over, its runner up.
+async function resting(compactTimeoutMs?: number, kind: 'research' | 'plan' = 'research') {
+  const booted = await boot(undefined, compactTimeoutMs);
+  const { client, session, harness, report } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind,
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.length, 'the brief');
+  const runner = runnerOf(harness, agent.id)!;
+  const target = { to: 'agent' as const, name: 'look' };
+  const say = (text: string, timeoutMs?: number) =>
+    client.request(
+      'chat.send',
+      { session: session.id, target, text },
+      timeoutMs ? { timeoutMs } : undefined,
+    );
+  const handIn = (extra: Record<string, unknown> = {}) =>
+    say(call('agent_done', { name: 'look', report_path: report('look'), ...extra }));
+  const status = async () =>
+    (await client.request('agent.list', { session: session.id })).agents[0]!.status;
+  const compact = () => client.request('chat.compact', { session: session.id, target });
+  const runners = () => booted.harness.runners.filter((one) => one.opts.agent?.id === agent.id);
+  return { ...booted, agent, runner, runners, say, handIn, status, compact };
+}
+
+// Compacted during its turn, then handed in: its runner waits for the compaction.
+async function compacting(extra: Record<string, unknown> = {}, limit?: number) {
+  const booted = await resting(limit, extra.questions ? 'plan' : 'research');
+  const { runner, say, compact, handIn, status } = booted;
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  await handIn(extra);
+  await vi.waitFor(async () => expect(await status()).not.toBe('running'));
+  expect(runner.closed).toBe(false);
+  return booted;
+}
+
+const QUESTION = { questions: [{ text: 'Which?', recommendation: 'a' }] };
+const texts = (runner: FakeRunner) => runner.sent.map((input) => input.text).join('\n');
+const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+test('a compaction asked of an agent keeps its runner after the hand-in, until it ran', async () => {
+  const { runner, compact } = await compacting();
+  expect(await compact()).toEqual({ compacted: true });
+  expect(runner.compactions).toBe(1);
+  await runner.compactDone();
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a compaction that never comes back does not keep the runner', async () => {
+  const { runner } = await compacting({}, 300);
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a thread message sent during the compaction stays in its thread', async () => {
+  const { client, session, runner, runners } = await compacting(QUESTION);
+  const withdrawn: unknown[] = [];
+  client.on('chat.withdrawn', (event) => withdrawn.push(event));
+  const { thread } = await client.request('discussion.open', {
+    session: session.id,
+    agent: 'look',
+    item: 'question',
+    n: 1,
+  });
+  const answer = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'thread', id: thread.id },
+    text: 'WHY',
+  });
+  await runner.compactDone();
+  expect((await answer).thread).toBe(thread.id);
+  expect(withdrawn).toEqual([]);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a Modify made during the compaction is in the conversation at once', async () => {
+  const { client, session, runner, runners, status } = await compacting();
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  expect(await status()).toBe('running');
+  await runner.compactDone();
+  await pause();
+  expect(runner.closed).toBe(false);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a message sent during the compaction is not held, and is read once', async () => {
+  const { client, runner, runners, say } = await compacting();
+  const answer = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await say('HELLO', 1_000);
+  await runner.compactDone();
+  expect((await answer).text).toContain('HELLO');
+  await until(() => runner.closed, 'the runner to close');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a message queued behind the compaction before the hand-in is read after it', async () => {
+  const { client, runner, runners, say, compact, handIn, status } = await resting();
+  const withdrawn: unknown[] = [];
+  client.on('chat.withdrawn', (event) => withdrawn.push(event));
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  runner.holding = true;
+  await say('MORE');
+  runner.holding = false;
+  await handIn();
+  await runner.compactDone();
+  await pause();
+  expect(runner.closed).toBe(false);
+  await runner.read('prompt');
+  await until(() => runner.closed, 'the runner to close');
+  expect(await status()).not.toBe('running');
+  expect(withdrawn).toEqual([]);
+  expect(runners()).toHaveLength(1);
+});
+
+test('a turn cut short or a compaction that says nothing leaves none pending', async () => {
+  const { runner, say, compact, handIn } = await resting();
+  runner.compactHeld = true;
+  await say('open');
+  await compact();
+  runner.report({ type: 'turn-end', reason: 'interrupted' });
+  await pause();
+  await say('open');
+  await compact();
+  expect(runner.compactions).toBe(2);
+  await say('done');
+  await runner.compactDone('unreported');
+  await pause();
+  await compact();
+  expect(runner.compactions).toBe(3);
+  await say('done');
+  await runner.compactDone('unreported');
+  await pause();
+  await handIn();
+  await until(() => runner.closed, 'the runner to close');
+});
+
+test('a message to all leaves an agent resting for its compaction alone', async () => {
+  const { client, session, runner, runners } = await compacting();
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'all' },
+    text: 'EVERYONE',
+  });
+  await pause();
+  expect(texts(runner)).not.toContain('EVERYONE');
+  await runner.compactDone();
+  await until(() => runner.closed, 'the runner to close');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a process that dies at rest is only released', async () => {
+  const { env, client, session, runner, runners, status } = await compacting();
+  runner.die();
+  await pause();
+  expect(await status()).toBe('review');
+  expect(
+    (await client.request('agent.list', { session: session.id })).agents[0],
+  ).not.toHaveProperty('stopped.kind');
+  expect(
+    inCarnet(env, (carnet) => carnet.mainContext.list(session.id).map((line) => line.kind)),
+  ).not.toContain('agent.failed');
+  expect(runners()).toHaveLength(1);
+});
+
+test('a process that dies with a Modify given during the compaction starts no other', async () => {
+  const { client, session, runner, runners } = await compacting();
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  runner.die();
+  await pause();
+  expect(runners()).toHaveLength(1);
+});
+
+test('a server that stops during the compaction closes the runner', async () => {
+  const { server, runner, runners } = await compacting();
+  await server.stop();
+  expect(runner.closed).toBe(true);
+  expect(runners()).toHaveLength(1);
+});
+
+test('compacting an agent that handed in is refused by its name', async () => {
+  const { runner, handIn, compact } = await resting();
+  await handIn();
+  await until(() => runner.closed, 'the runner to close');
+  await expect(compact()).rejects.toThrow('Agent look has handed in');
+});
+
+test('resuming a paused agent goes on in its own runner', async () => {
+  const { client, session, harness, agent, runner, say } = await resting();
+  const target = { session: session.id, agents: ['look'] };
+  expect((await client.request('agent.resume', target)).agents).toMatchObject([
+    { started: false, reason: 'already running' },
+  ]);
+  const asked = next(client, 'permission.requested');
+  await say('ask look');
+  await asked;
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  const before = runner.sent.length;
+  await vi.waitFor(async () =>
+    expect((await client.request('agent.resume', target)).agents).toMatchObject([
+      { agent: 'look', started: true },
+    ]),
+  );
+  await until(() => runner.sent.length > before, 'the message');
+  expect(harness.runners.filter((one) => one.opts.agent?.id === agent.id)).toHaveLength(1);
+});
+
+test('agent_list shows an agent whose turn failed as failed', async () => {
+  const { client, session, main, runner, status } = await resting();
+  runner.report({ type: 'error', message: 'No such model' });
+  runner.report({ type: 'turn-end', reason: 'failed' });
+  await vi.waitFor(async () => {
+    const { items } = await client.request('pending.list', { session: session.id });
+    expect(items.map((item) => item.type)).toContain('failed');
+  });
+  expect(await status()).toBe('running');
+  const reply = next(client, 'chat.message', (message) => message.role === 'assistant');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_list', {}),
+  });
+  expect((await reply).text).toContain('look research [failed: No such model]');
+  expect(main.closed).toBe(false);
+});
+
+test('a spec that changed is told by the tool hook, the next message and to the main, once', async () => {
+  const booted = await boot();
+  const { env, root, client, session, main, server } = booted;
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  inCarnet(env, (carnet) => carnet.specs.add(session.id, { path: folder }));
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  expect(main.sent.at(-1)?.text).toContain('- cart (feature): Cart');
+
+  const { agent, runner, hook } = await agentAt(booted, NEAR);
+  hook();
+  inCarnet(env, (carnet) => carnet.specs.piece(session.id, 'cart', { agent: 'look' }));
+  expect(hook()).toBeUndefined();
+  cart('New rules.');
+  expect(hook()).toContain('Changed in the spec since you read it: cart.');
+  expect(hook()).toBeUndefined();
+
+  cart('Newer rules.');
+  const sent = runner.sent.length;
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const other = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => other.close());
+  expect(runner.sent).toHaveLength(sent);
+  const message = (text: string) =>
+    other.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  await message('go on');
+  const resumed = runnerOf(again.harness, agent.id)!;
+  await until(() => resumed.sent.length === 1, 'the message');
+  expect(resumed.sent[0]!.text).toContain('since you read it: cart.');
+  expect(resumed.sent[0]!.text).toContain('go on');
+  expect(toolHook(env, again.channel, session.id, agent.id)()).toBeUndefined();
+  await message('and then');
+  await until(() => resumed.sent.length === 2, 'the next message');
+  expect(resumed.sent[1]!.text).toBe('and then');
+});
+
+test('a spec change in a message taken back is told again', async () => {
+  const booted = await boot();
+  const { env, root, client, session } = booted;
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  inCarnet(env, (carnet) => carnet.specs.add(session.id, { path: folder }));
+  const { runner, hook } = await agentAt(booted, NEAR);
+  hook();
+  inCarnet(env, (carnet) => carnet.specs.piece(session.id, 'cart', { agent: 'look' }));
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  // A turn under way, so that the next message waits and can be taken back.
+  await send('ask first');
+  cart('New rules.');
+  runner.holding = true;
+  const sent = runner.sent.length;
+  await send('go on');
+  await until(() => runner.sent.length > sent, 'the message');
+  const message = runner.sent.at(-1)!;
+  expect(message.text).toContain('since you read it: cart.');
+  expect(hook()).toBeUndefined();
+  expect(
+    await client.request('chat.withdraw', {
+      session: session.id,
+      agent: 'look',
+      messageId: message.id!,
+    }),
+  ).toEqual({ withdrawn: true });
+  expect(hook()).toContain('since you read it: cart.');
+});
+
+async function idleAgent(quietMs: number, busyMs: number) {
+  const booted = await boot(undefined, undefined, { quietMs, busyMs });
+  const { client, session, harness } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => !!runnerOf(harness, agent.id)?.sent.length, 'the brief');
+  const stopped = () => {
+    const store = openCarnetStore({ env: booted.env });
+    try {
+      return store.workspace('shop').agents.byId(agent.id)!.stopped;
+    } finally {
+      store.close();
+    }
+  };
+  const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  return { ...booted, agent, stopped, rest };
+}
+
+test('an agent idle with no hand-in and nothing running is marked down', async () => {
+  const { harness, agent, stopped, rest } = await idleAgent(400, 60_000);
+  await rest(150);
+  expect(stopped()).toBeNull();
+  await until(() => stopped() !== null, 'the mark');
+  expect(stopped()).toMatchObject({ kind: 'down', cause: 'ended its turn without handing in' });
+  await until(() => runnerOf(harness, agent.id)!.closed, 'the runner to close');
+});
+
+test('one whose command still runs is given the longer delay', async () => {
+  const { session, channel, agent, stopped, rest } = await idleAgent(100, 1_200);
+  const mark = 'idle-busy';
+  const child = spawn('sleep', ['30'], { env: { ...process.env, [PROCESS_MARK]: mark } });
+  cleanups.push(() => void child.kill('SIGKILL'));
+  channel.processStarted(session.id, agent.id, child.pid!, mark);
+  await rest(600);
+  expect(stopped()).toBeNull();
+  await until(() => stopped() !== null, 'the mark');
+});
+
+test('an agent a person stopped is never told as idle', async () => {
+  const { client, session, stopped, rest } = await idleAgent(300, 300);
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await rest(700);
+  expect(stopped()).toBeNull();
+});
+
+test('sending an interrupted agent work lifts the stop', async () => {
+  const { client, session, env, agent } = await idleAgent(60_000, 60_000);
+  const note = () => inCarnet(env, (carnet) => carnet.agents.byId(agent.id)!.note);
+  await client.request('chat.interrupt', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+  });
+  await until(() => note() === INTERRUPTED_NOTE, 'the note');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(() => note() !== INTERRUPTED_NOTE, 'the lift');
 });

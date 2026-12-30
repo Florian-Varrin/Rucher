@@ -9,8 +9,7 @@
       "agent": "redis-client",
       "option": {
         "type": "spawn",
-        "kind": "review",
-        "workflowRun": 4
+        "kind": "review"
       }
     }
   },

@@ -1,22 +1,39 @@
 import { RucherError } from '@rucher/protocol';
 import type { DocumentFiles } from '@rucher/carnet';
-import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { exists, readStart, readStartBytes, realPathStrict, stat } from '@rucher/system';
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
+
+// A binary file shows early.
+const SNIFF_BYTES = 65536;
+
+function isMarkdown(path: string): boolean {
+  return extname(path).toLowerCase() === '.md';
+}
+
+/** Why a file cannot be a reference; markdown is taken in any encoding. */
+export function textProblem(path: string): string | undefined {
+  try {
+    const bytes = readStartBytes(path, SNIFF_BYTES);
+    if (isMarkdown(path)) return undefined;
+    if (!bytes.includes(0)) {
+      // Streaming leaves a character cut at the end alone.
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+      return undefined;
+    }
+  } catch (error) {
+    if (!(error instanceof TypeError)) return `Cannot read ${path}`;
+  }
+  return `A reference is a UTF-8 text file, and ${path} is binary or in another encoding`;
+}
 
 // The heading sits near the top; documents can be large and are read at every session start.
 const HEADING_BYTES = 8192;
 
-function firstHeading(path: string): string | null {
+function title(path: string): string | null {
+  if (!isMarkdown(path)) return basename(path);
   try {
-    const fd = openSync(path, 'r');
-    try {
-      const buffer = Buffer.alloc(HEADING_BYTES);
-      const read = readSync(fd, buffer, 0, HEADING_BYTES, 0);
-      const heading = /^#\s+(.+)$/m.exec(buffer.subarray(0, read).toString('utf8'));
-      return heading?.[1]?.trim() || null;
-    } finally {
-      closeSync(fd);
-    }
+    const heading = /^#\s+(.+)$/m.exec(readStart(path, HEADING_BYTES));
+    return heading?.[1]?.trim() || null;
   } catch {
     return null;
   }
@@ -24,22 +41,21 @@ function firstHeading(path: string): string | null {
 
 function documentPath(path: string, cwd = process.cwd(), runDirectory?: string): string {
   const absolute = resolve(cwd, path);
-  if (!existsSync(absolute) || !statSync(absolute).isFile()) {
+  if (!exists(absolute) || !stat(absolute)?.isFile()) {
     throw new RucherError('INVALID_REFERENCE', `No file ${absolute}`);
   }
-  if (extname(absolute).toLowerCase() !== '.md') {
-    throw new RucherError('INVALID_REFERENCE', `A reference is a markdown file, not ${absolute}`);
-  }
+  const problem = textProblem(absolute);
+  if (problem) throw new RucherError('INVALID_REFERENCE', problem);
   // One spelling per file, so adding it again finds its row. Under the run directory it is that
   // directory's spelling, the string a rename or merge rewrites.
-  return runDirectory ? underRunDirectory(absolute, runDirectory) : realpathSync(absolute);
+  return runDirectory ? underRunDirectory(absolute, runDirectory) : realPathStrict(absolute);
 }
 
 function pathKeys(idOrPath: string, runDirectory?: string): string[] {
   const absolute = resolve(idOrPath);
   const keys = [absolute];
   try {
-    const real = realpathSync(absolute);
+    const real = realPathStrict(absolute);
     if (real !== absolute) keys.push(real);
     if (runDirectory) keys.push(underRunDirectory(absolute, runDirectory));
   } catch {
@@ -48,10 +64,10 @@ function pathKeys(idOrPath: string, runDirectory?: string): string[] {
   return [...new Set(keys)];
 }
 
-function underRunDirectory(absolute: string, runDirectory: string): string {
+export function underRunDirectory(absolute: string, runDirectory: string): string {
   try {
-    const real = realpathSync(absolute);
-    const rest = relative(realpathSync(runDirectory), real);
+    const real = realPathStrict(absolute);
+    const rest = relative(realPathStrict(runDirectory), real);
     if (rest.startsWith('..') || isAbsolute(rest)) return real;
     return rest === '' ? runDirectory : join(runDirectory, rest);
   } catch {
@@ -61,7 +77,7 @@ function underRunDirectory(absolute: string, runDirectory: string): string {
 
 export function realPathOf(path: string): string | undefined {
   try {
-    return realpathSync(path);
+    return realPathStrict(path);
   } catch {
     return undefined;
   }
@@ -70,6 +86,6 @@ export function realPathOf(path: string): string | undefined {
 export const DISK_DOCUMENTS: DocumentFiles = {
   documentPath,
   pathKeys,
-  size: (path) => statSync(path, { throwIfNoEntry: false })?.size,
-  heading: firstHeading,
+  size: (path) => stat(path)?.size,
+  heading: title,
 };

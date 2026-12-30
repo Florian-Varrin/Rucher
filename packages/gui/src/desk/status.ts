@@ -20,10 +20,10 @@ export function statusEmoji(status: string): string {
   return STATUS_EMOJI[status] ?? '';
 }
 
-// The workflow step of an agent, as the supervisor reads it: "ship 2/5".
+// The chain step of an agent, as the supervisor reads it: "plan-implement 2/2".
 export function stepLabel(agent: Pick<AgentView, 'step'>): string | null {
   const { step } = agent;
-  return step ? `${step.workflow} ${step.index + 1}/${step.of}` : null;
+  return step ? `${step.name} ${step.index + 1}/${step.of}` : null;
 }
 
 // A session's activity, and its age once it is neither running nor recent.

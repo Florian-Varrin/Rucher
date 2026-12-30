@@ -1,11 +1,14 @@
+import type { CommitInput, ResolveInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
-import { type ContextGaugeView, type Effort, RucherError } from '@rucher/protocol';
+import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
+  type AgentGesture,
   agentAccess,
   type EnqueueMainContextInput,
   type Session,
+  kindWord,
 } from '@rucher/carnet';
 import { kindDefOf } from '@rucher/protocol';
 import { SERVER_AGENT_RULES } from '@rucher/config';
@@ -13,18 +16,49 @@ import {
   coldLaunchMessage,
   coldSystemAppend,
   forkLaunchMessage,
+  leadFirstMessage,
+  ORCHESTRATOR_CONTRACT,
+  promotedMessage,
+  type ResumedInput,
   resourcesText,
 } from '@rucher/render';
-import { reportPath } from '@rucher/system';
+import { lstat, mkdir, realPathStrict, reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
+import { leadBriefText } from './orchestrator.ts';
+import { takeover } from './takeover.ts';
+import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
+import { agentNotes, writePlaces, promotedReport } from './notes.ts';
 import { agentResources } from './resources.ts';
+import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
+import type { HeldPush } from './push.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
+
+export interface PendingAnswer {
+  text: string;
+  // Called when the caller still waits for the answer.
+  answered?: (() => void) | undefined;
+}
+
+export interface JobDoneRequest {
+  job: number;
+  summary: string;
+  commit?: boolean | undefined;
+  stamp?: string | undefined;
+  // The commit rests on a permission of the job, which must still hold when it is made.
+  permitted?: boolean | undefined;
+  // It rests on `gestures.commit` being `auto`, which must still be when it is made.
+  bySetting?: boolean | undefined;
+  // The user's, when an agent quotes them.
+  words?: string | undefined;
+  // Who asked, when an agent did.
+  caller?: number | undefined;
+}
 
 export interface PassOn {
   session: string;
@@ -46,28 +80,64 @@ export type AgentEffect =
   | { type: 'wake'; agent: number; message: string }
   | { type: 'restart'; agent: number; message: string }
   | { type: 'close'; agent: number }
-  | { type: 'interrupt'; agent: number }
+  // Untold: whoever asked knows, so nothing says the agent stopped short.
+  | { type: 'interrupt'; agent: number; untold?: boolean | undefined }
   | { type: 'compact'; agent: number; focus?: string | undefined }
+  // An agent set its own status: its session hears of a block.
+  | { type: 'blocked'; agent: number; blocked: boolean }
+  // A verify nothing moves any more: the session that leads its job is to hear of it.
+  | { type: 'held'; agent: number; line: number }
   // An agent hands its session a reply of the supervisor; `line` is the reply it was.
   | ({ type: 'pass-on' } & PassOn);
 
 /** The port a server implements so core gestures move the agents it runs. */
 export interface AgentRuntime {
+  // Whether the session's turn under way is one that no message of the user opened.
+  woken?: ((session: string) => boolean) | undefined;
+  // Whether a message of the user opened or joined the turn an agent is in.
+  heard?: ((agent: number) => boolean) | undefined;
+  // What `agent_commit` answers.
+  commit?:
+    | ((
+        session: string,
+        agent: string,
+        waits: NonNullable<CommitInput['waits']>,
+      ) => Promise<PendingAnswer>)
+    | undefined;
   launch(agent: number): Promise<void>;
   wake(agent: number, message: string): Promise<void>;
+  held(agent: number, line: number): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
-  interrupt(agent: number): Promise<unknown>;
+  // Applies the agents' work in order and answers one line for each.
+  apply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  // Takes their applied work back out of the checkout.
+  unapply?(session: string, agents: readonly string[]): Promise<PendingAnswer>;
+  resolveApply?(session: string, input: ResolveInput): Promise<PendingAnswer>;
+  endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
+  push?(session: string, held: HeldPush): Promise<PendingAnswer>;
+  interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  // An orchestrator's answer on who the machine takes first; throws when it is refused.
+  pick?(lead: number, names: readonly string[]): string;
+  blocked(agent: number, blocked: boolean): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
+  // Starts the named agents again, or every one down, and says what became of each.
+  resume?(session: string, names?: readonly string[]): Promise<ResumedInput>;
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
   efforts?(model: string): readonly Effort[];
+  // The models last read from the harness; empty before a read succeeds.
+  models?(): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
+  // Records a gesture as a line of its thread; the returned function turns it into a failure.
+  noted?: (session: string, note: ActionNote) => (reason: string) => void;
   atWork?(agent: number): boolean;
+  // Why a message waits for the agent to be let start; absent when nothing holds it.
+  waits?(agent: number): string | undefined;
   // Whether a turn of the agent runs that an interrupt would stop.
   inTurn?(agent: number): boolean;
   // Whether a message it has not read opens another turn after this one.
@@ -84,9 +154,16 @@ export interface AgentLiveResources {
   context?: ContextGaugeView | undefined;
 }
 
+// A gesture on agents as whoever made it tells it.
+export interface ActionNote extends AgentGesture {
+  agents: readonly string[];
+}
+
 export async function applyEffects(
   runtime: AgentRuntime,
   effects: readonly AgentEffect[],
+  // What came of each interrupt: whether a turn was cut, or why it could not be.
+  interrupted?: (agent: number, outcome: boolean | Error) => void,
 ): Promise<void> {
   const failures: unknown[] = [];
   for (const effect of effects) {
@@ -105,10 +182,22 @@ export async function applyEffects(
         break;
       case 'interrupt':
         // One agent that fails to stop must not leave the next ones running.
-        await runtime.interrupt(effect.agent).catch((error: unknown) => failures.push(error));
+        await runtime.interrupt(effect.agent, { untold: effect.untold }).then(
+          (cut) => interrupted?.(effect.agent, cut !== false),
+          (error: unknown) => {
+            failures.push(error);
+            interrupted?.(effect.agent, error as Error);
+          },
+        );
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);
+        break;
+      case 'blocked':
+        await runtime.blocked(effect.agent, effect.blocked);
+        break;
+      case 'held':
+        await runtime.held(effect.agent, effect.line);
         break;
       case 'pass-on':
         await runtime.passOn(effect);
@@ -141,11 +230,12 @@ export interface AgentFence {
 export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
   const report = reportPath(workspace, agent.name, agent.id);
-  const place = agent.worktree ?? agent.sandbox;
+  const place = agent.isolatedSpace ?? agent.sandbox;
+  const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
     cwd: place ?? workspace.runDirectory,
-    roots: [...(place ? [place] : []), report],
+    roots: [...(place ? [place] : []), report, ...(notes ? [notes] : [])],
     reportPath: report,
   };
 }
@@ -158,16 +248,35 @@ export function agentCallContext(
   const agent = carnet.agents.byId(agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const fence = agentFence(carnet, agent);
+  const temporaryRoots = scratchRoots(carnet.env);
   return {
     access: fence.access,
     context: {
-      label: `the ${agent.kind} contract`,
-      worktree: agent.worktree,
-      sandbox: agent.sandbox,
-      scratchRoots: [fence.reportPath, ...scratchRoots(carnet.env)],
+      label: `the ${kindWord(agent)} contract`,
+      isolatedSpace: agent.isolatedSpace,
+      ...writePlaces(carnet.workspace, agent, { temporaryRoots, server: true, env: carnet.env }),
+      // Every root but the isolated space and sandbox is a file of the agent's own.
+      scratchRoots: [
+        ...fence.roots.filter((root) => root !== agent.isolatedSpace && root !== agent.sandbox),
+        ...temporaryRoots,
+      ],
       roots: fence.roots,
     },
   };
+}
+
+/** What its conversation has yet to read of a promotion. */
+export function untoldPromotion(carnet: Carnet, agent: Agent): string | undefined {
+  return carnet.agents.untold(agent.id) ? untoldMessage(carnet, agent) : undefined;
+}
+
+/** What an agent has yet to read: a round a verify sent it, else its promotion. */
+export function untoldMessage(carnet: Carnet, agent: Agent): string {
+  return roundMessage(carnet, agent) || promotionMessage(carnet, agent);
+}
+
+export function promotionMessage(carnet: Carnet, agent: Agent): string {
+  return promotedMessage(kindWord(agent), promotedReport(requireWorkspace(carnet), agent));
 }
 
 /** What a harness adapter needs to run an agent of a server session. */
@@ -181,7 +290,11 @@ export interface AgentStart {
   systemAppend: string;
   // A cold brief shows the resources the agent starts with.
   firstMessage(live?: AgentLiveResources): string;
+  // To call once that message has gone to the agent.
+  delivered?(): void;
   reportPath: string;
+  // The throwaway folder made for this start, to remove once it is empty.
+  temporary?: string | undefined;
   // A fork's parent: the main's conversation on the harness.
   forkOf?: string | undefined;
 }
@@ -190,6 +303,38 @@ function agentRules(workspace: Workspace): string {
   const extra = workspaceRules(workspace);
   const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}`;
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
+}
+
+/** Where the server puts an agent's throwaway folder, and the folder that holds it. */
+export function temporaryPlace(
+  carnet: Carnet,
+  agent: Agent,
+): { root: string; path: string } | undefined {
+  const temporaryRoots = scratchRoots(carnet.env);
+  const { temporary } = writePlaces(carnet.workspace, agent, {
+    temporaryRoots,
+    server: true,
+    env: carnet.env,
+  });
+  return temporary ? { root: temporaryRoots[0]!, path: temporary } : undefined;
+}
+
+// Claude Code skips an added directory that is missing. A link standing there is not followed.
+function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
+  if (agentAccess(agent) !== 'read-only') return undefined;
+  const temporary = temporaryPlace(carnet, agent)?.path;
+  if (!temporary) return undefined;
+  try {
+    mkdir(temporary, { recursive: true, mode: 0o700 });
+    return lstat(temporary).isDirectory() ? temporary : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function contractText(agent: Agent): string | undefined {
+  if (agent.role === 'orchestrator') return ORCHESTRATOR_CONTRACT;
+  return kindDefOf(agent).contract || undefined;
 }
 
 // cold: a fork the server cannot make, such as from a main with no conversation yet. A cold start's
@@ -201,14 +346,18 @@ export function prepareAgentStart(
   options: { cold?: boolean } = {},
 ): AgentStart {
   const workspace = requireWorkspace(carnet);
+  refuseOutsideCopy(copyRefusal(carnet, agent));
   const fence = agentFence(carnet, agent);
+  const temporary = temporaryFolder(carnet, agent);
+  // Both spellings where a parent is a link, as /tmp is on macOS.
+  const own = temporary ? [...new Set([temporary, realPathStrict(temporary)])] : [];
   const dirs = [
-    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path)]),
+    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path), ...own]),
   ].filter((dir) => dir !== fence.cwd);
   const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
   const launch = {
     name: agent.name,
-    kind: agent.kind,
+    kind: kindWord(agent),
     task: agent.task,
     reportPath: fence.reportPath,
   };
@@ -217,24 +366,43 @@ export function prepareAgentStart(
     mode,
     cwd: fence.cwd,
     dirs,
-    roots: fence.roots,
+    roots: [...fence.roots, ...own],
     access: fence.access,
     reportPath: fence.reportPath,
+    temporary,
   };
+  if (agent.role === 'orchestrator') {
+    const firstMessage = () =>
+      leadFirstMessage(leadBriefText(carnet, agent), mode === 'cold') + takeover(carnet, agent);
+    return mode === 'cold'
+      ? {
+          ...base,
+          systemAppend: coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+          firstMessage,
+        }
+      : {
+          ...base,
+          systemAppend: assemblePrompt(workspace, main, carnet.env).text,
+          firstMessage,
+          forkOf: main.harnessRef ?? main.id,
+        };
+  }
   if (mode === 'cold') {
-    const brief = { ...carnet.brief(agent.session, agent.name), contract: undefined };
+    const toSend = carnet.briefToSend(agent.session, agent.name);
+    const brief = { ...toSend.brief, contract: undefined };
     return {
       ...base,
+      delivered: toSend.delivered,
       systemAppend: coldSystemAppend({
-        kind: agent.kind,
-        contract: kindDefOf(agent).contract || undefined,
+        kind: kindWord(agent),
+        contract: contractText(agent),
         rules: agentRules(workspace),
       }),
       firstMessage: (live) =>
         coldLaunchMessage(
           launch,
           renderBrief(brief, resourcesText(agentResources(carnet, agent, live))),
-        ),
+        ) + takeover(carnet, agent),
     };
   }
   return {

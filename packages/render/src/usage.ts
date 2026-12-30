@@ -20,5 +20,6 @@ export function formatTokens(count: number): string {
 // conversation multiplies.
 export function formatUsage(usage: TranscriptUsage): string {
   const input = usage.input + usage.cacheRead + usage.cacheCreation;
-  return `${formatTokens(input)} in · ${formatTokens(usage.output)} out · starts at ${formatTokens(usage.firstContext)} · ${usage.turns} turns`;
+  const start = usage.firstContext ? ` · starts at ${formatTokens(usage.firstContext)}` : '';
+  return `${formatTokens(input)} in · ${formatTokens(usage.output)} out${start} · ${usage.turns} turns`;
 }

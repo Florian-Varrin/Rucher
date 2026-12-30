@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { KindDefinition } from '@rucher/protocol';
-import { Carnet, type Workspace, MEMORY_DB, openDatabase } from '../src/index.ts';
+import { Carnet, type Workspace } from '../src/index.ts';
+import { memoryDatabase } from './migrated-database.ts';
 
 export function tempDirectory(prefix = 'carnet-'): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -42,7 +43,7 @@ export function makeCarnet(): { carnet: Carnet; root: string } {
   const root = tempDirectory();
   mkdirSync(join(root, 'api'));
   return {
-    carnet: new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), {
+    carnet: new Carnet(memoryDatabase(), testWorkspace(root), {
       now: makeClock(),
       env: testHome(),
     }),

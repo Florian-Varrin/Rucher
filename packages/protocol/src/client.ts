@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 import type { ClientInfo } from './actor.ts';
-import { ERROR_CODES, INVALID_RESULT, ProtocolError } from './errors.ts';
+import { ERROR_CODES, INVALID_RESULT, ProtocolError, TIMED_OUT } from './errors.ts';
 import { type EventName, type EventPayload } from './events.ts';
 import { encodeLine } from './framing.ts';
 import { failure, type Id, parseLine, type Request, request, type Response } from './jsonrpc.ts';
@@ -141,6 +141,7 @@ export function createClient(transport: Transport, options: ClientOptions = {}):
             new ProtocolError(
               ERROR_CODES.INTERNAL_ERROR,
               `${method} timed out after ${timeoutMs} ms`,
+              { kind: TIMED_OUT, method },
             ),
           );
         }, timeoutMs);

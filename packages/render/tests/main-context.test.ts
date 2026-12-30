@@ -129,3 +129,23 @@ test('a triage still pending waits on the human; a sent-back round stays open', 
     ]).lines,
   ).toEqual(['agent check triaged · round 1 of 3 sent back, stays open · 1 finding sent to cache']);
 });
+
+test('an agent that closed as it ended waits on nobody', () => {
+  const rendered = renderMainContext([
+    item('agent.ended', 1, { name: 'check', status: 'closed', produced: ['report'] }),
+  ]);
+  expect(rendered.text).toContain('agent check ended, nothing to triage or apply, closed · report');
+  expect(rendered.text).not.toContain('waits on');
+});
+
+test('a removed workflow names the reviewers that sent all their findings', () => {
+  const run = { id: 3, name: 'feature', agents: ['cart', 'check'], next: [] };
+  const line = (recheck: [string, string][]) =>
+    renderMainContext([
+      item('workflows.removed', null, { runs: [{ ...run, recheck }] }),
+    ])!.lines.join('\n');
+  expect(line([['check', 'cart']])).toContain(
+    'check sent all its findings to cart: once cart has handed in, message it to check again, or close it to free cart',
+  );
+  expect(line([])).not.toContain('findings');
+});

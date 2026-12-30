@@ -26,6 +26,7 @@
   "files": [
     "dist",
     "plugin",
+    "published.json",
     "README.md",
     "LICENSE"
   ],
@@ -48,6 +49,7 @@
     "@rucher/carnet": "workspace:*",
     "@rucher/protocol": "workspace:*",
     "citty": "catalog:",
+    "markdown-it": "catalog:",
     "yaml": "catalog:",
     "zod": "catalog:"
   },
@@ -65,5 +67,6 @@
   },
   "engines": {
     "node": ">=24"
-  }
+  },
+  "appVersion": "0.1.0"
 }

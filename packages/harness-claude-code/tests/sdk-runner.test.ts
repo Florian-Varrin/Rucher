@@ -8,6 +8,7 @@ let prompted: AsyncIterable<unknown> | undefined;
 let contextUsage: unknown;
 let supported: () => Promise<unknown[]> = () => Promise.resolve([]);
 const cancellable = new Set<string>();
+let catalogue: () => Promise<unknown[]> = () => Promise.resolve([]);
 const queries: { options: Record<string, unknown> }[] = [];
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -21,6 +22,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
           type: 'result',
           subtype: 'error_during_execution',
           is_error: true,
+          errors: ['aborted'],
           total_cost_usd: 0,
           usage: { input_tokens: 0, output_tokens: 0 },
         });
@@ -30,25 +32,24 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
       cancelAsyncMessage: (id: string) => Promise.resolve(cancellable.has(id)),
       getContextUsage: () => Promise.resolve(contextUsage),
       supportedCommands: () => supported(),
+      supportedModels: () => catalogue(),
     };
   },
   getSessionMessages: () => Promise.resolve([]),
 }));
 
 const { claudeCodeHarness } = await import('../src/sdk/index.ts');
+const { ModelCatalogue } = await import('../src/sdk/models.ts');
+
+const hooks = {
+  preToolUse: () => undefined,
+  postToolUse: () => undefined,
+  sessionStart: () => undefined,
+  stop: () => undefined,
+};
 
 test('an interrupt ends the turn as interrupted, not failed', async () => {
-  const harness = claudeCodeHarness({
-    path: '/opt/claude',
-    env: {},
-    writeFence: false,
-    hooks: {
-      preToolUse: () => undefined,
-      postToolUse: () => undefined,
-      sessionStart: () => undefined,
-      stop: () => undefined,
-    },
-  });
+  const harness = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
   const runner = harness.start({
     cwd: '/run',
     dirs: [],
@@ -62,6 +63,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
   await runner.interrupt();
   const ends: RunnerEvent[] = [];
   for await (const event of runner.events()) {
+    if (event.type === 'error') ends.push(event);
     if (event.type !== 'turn-end') continue;
     ends.push(event);
     break;
@@ -539,4 +541,154 @@ test('a steered message goes in with priority next, a sent one with none', async
   expect((await sent.next()).value).not.toHaveProperty('priority');
   expect((await sent.next()).value).toMatchObject({ priority: 'next' });
   await runner.close();
+});
+
+test('the catalogue is the one Claude Code lists, with the efforts each model takes', async () => {
+  const harness = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
+  catalogue = () => Promise.resolve([]);
+  await expect(harness.models()).rejects.toThrow('did not list');
+  // Unread, no effort is refused.
+  expect(harness.capabilities.effort('haiku')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  const read = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
+
+  catalogue = () =>
+    Promise.resolve([
+      {
+        value: 'fable',
+        displayName: 'Fable',
+        resolvedModel: 'claude-fable-5-2',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'high'],
+      },
+      { value: 'haiku', displayName: 'Haiku' },
+    ]);
+  expect(await read.models()).toEqual([
+    { id: 'fable', label: 'Fable', resolved: 'claude-fable-5-2', efforts: ['low', 'high'] },
+    { id: 'haiku', label: 'Haiku', efforts: [] },
+  ]);
+  expect(read.capabilities.effort('claude-fable-5-2[1m]')).toEqual(['low', 'high']);
+  expect(read.capabilities.effort('haiku')).toEqual([]);
+  expect(read.capabilities.effort('claude-next')).toHaveLength(5);
+});
+
+test('a dated model takes the same efforts under its short name', () => {
+  const catalogue = new ModelCatalogue();
+  const haiku = { value: 'haiku', displayName: 'Haiku', description: '' };
+  catalogue.keep([{ ...haiku, resolvedModel: 'claude-haiku-4-5-20251001' }]);
+  expect(catalogue.efforts('claude-haiku-4-5')).toEqual([]);
+  expect(catalogue.efforts('claude-haiku-4-5[1m]')).toEqual([]);
+  expect(catalogue.efforts('claude-haiku-4')).toHaveLength(5);
+});
+
+test('a catalogue that hangs or fails is waited for once, then tried again behind', async () => {
+  let reads = 0;
+  const hangs = new ModelCatalogue(20, 0);
+  const never = () => {
+    reads += 1;
+    return new Promise<never>(() => {});
+  };
+  await expect(hangs.read(never)).rejects.toThrow('not read yet');
+  const started = Date.now();
+  await expect(hangs.read(never)).rejects.toThrow('not read yet');
+  expect(Date.now() - started).toBeLessThan(20);
+  expect(reads).toBe(1);
+
+  const fails = () => {
+    reads += 1;
+    return Promise.reject(new Error('no claude'));
+  };
+  const failing = new ModelCatalogue(1000, 60_000);
+  await expect(failing.read(fails)).rejects.toThrow('no claude');
+  await expect(failing.read(fails)).rejects.toThrow('not read yet');
+  expect(reads).toBe(2);
+
+  const again = new ModelCatalogue(1000, 0);
+  await expect(again.read(fails)).rejects.toThrow('no claude');
+  const lists = () => Promise.resolve([{ value: 'opus', displayName: 'Opus', description: '' }]);
+  await expect(again.read(lists)).rejects.toThrow('not read yet');
+  expect(await again.read(lists)).toMatchObject([{ id: 'opus' }]);
+});
+
+test("an agent's subagent is not handed what a tool call gives the agent", async () => {
+  const asked: (number | undefined)[] = [];
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      ...hooks,
+      postToolUse: (_session: string, agent: number | undefined) => {
+        asked.push(agent);
+        return 'note';
+      },
+    },
+  });
+  harness.start({
+    cwd: '/run',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'read-only',
+    roots: ['/run'],
+    permissionMode: 'default',
+    agent: { session: 's1', id: 3 },
+  });
+  const options = queries.at(-1)!.options as {
+    hooks: { PostToolUse: { hooks: ((input: object) => Promise<object>)[] }[] };
+  };
+  const postToolUse = options.hooks.PostToolUse[0]!.hooks[0]!;
+  expect(await postToolUse({ hook_event_name: 'PostToolUse', agent_id: 'sub' })).toEqual({});
+  expect(await postToolUse({ hook_event_name: 'PostToolUse' })).toEqual({
+    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'note' },
+  });
+  expect(asked).toEqual([3]);
+});
+
+test('a message taken back goes under a new uuid, and is delivered under its own', async () => {
+  stream = new AsyncQueue<unknown>();
+  const runner = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  }).start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  const id = '00000000-0000-4000-8000-000000000009';
+  const second = '00000000-0000-8000-0000-000000000009';
+  const third = '00000000-0000-9000-0000-000000000009';
+  await runner.steer!({ id, text: 'x' });
+  cancellable.add(id);
+  expect(await runner.withdraw!(id)).toBe(true);
+  await runner.steer!({ id, text: 'x' });
+  // Only the uuid it went under can be taken back.
+  expect(await runner.withdraw!(id)).toBe(false);
+  cancellable.add(second);
+  expect(await runner.withdraw!(id)).toBe(true);
+  await runner.steer!({ id, text: 'x' });
+  stream.push({
+    type: 'user',
+    uuid: third,
+    isReplay: true,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: 'x' },
+  });
+  stream.close();
+  const seen: string[] = [];
+  for await (const event of runner.events()) {
+    if (event.type === 'delivered') seen.push(event.id);
+  }
+  expect(seen).toEqual([id]);
 });

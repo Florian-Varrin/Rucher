@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -7,16 +7,21 @@ import { registerInterface } from '@rucher/core';
 import { claudeCode } from '@rucher/harness-claude-code';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts';
+import { graphScript, seedGraph } from './graph-path.ts';
 import { startRelay } from './relay.ts';
 import { mockupScript } from './mockup.ts';
 import { seed, seedMockup, seedServerSession } from './seed.ts';
 
 // The Rucher server on a throwaway home, seeded, behind the WebSocket relay. SIGUSR2 restarts the
 // server on the same home; SIGUSR1 cuts every client's connection. --mockup seeds the state of the
-// GUI's mockup instead.
+// GUI's mockup instead, --graph the plan `graph-keys.ts` plays.
 
 const { values } = parseArgs({
-  options: { port: { type: 'string', default: '0' }, mockup: { type: 'boolean', default: false } },
+  options: {
+    port: { type: 'string', default: '0' },
+    mockup: { type: 'boolean', default: false },
+    graph: { type: 'boolean', default: false },
+  },
 });
 
 const root = mkdtempSync(join(tmpdir(), 'rucher-gui-'));
@@ -46,7 +51,13 @@ try {
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
   };
   if (!values.mockup) seed(env, root);
+  mkdirSync(join(root, 'config'), { recursive: true });
+  writeFileSync(
+    join(root, 'config', 'config.json'),
+    JSON.stringify({ sessions: { promptSuggestions: true } }),
+  );
   const transcripts: Transcripts = new Map();
+  const script = values.graph ? graphScript(root) : values.mockup ? mockupScript(root) : undefined;
   const start = () =>
     startServer({
       env,
@@ -55,7 +66,8 @@ try {
         scriptedHarness({
           transcripts,
           stepMs: 250,
-          ...(values.mockup ? { script: mockupScript(root) } : {}),
+          ...(script ? { script } : {}),
+          ...(values.graph ? { models: ['scripted', 'scripted-large'] } : {}),
         }),
       history: scriptedHistory(transcripts),
       idleMinutes: 0,
@@ -74,7 +86,8 @@ try {
       void shutdown(1);
     });
   });
-  await (values.mockup ? seedMockup : seedServerSession)(env, running.socketPath, root);
+  if (values.graph) await seedGraph(running.socketPath, root);
+  else await (values.mockup ? seedMockup : seedServerSession)(env, running.socketPath, root);
 
   const relay = await startRelay(running.socketPath, Number(values.port));
   wss = relay.wss;

@@ -95,3 +95,8 @@ test('a SessionStart payload carries the main model when Claude Code sends it', 
   ).toBe('claude-opus-4-5');
   expect(claudeCodeHooks.parseSessionPayload(JSON.stringify(payload)).model).toBeUndefined();
 });
+
+test('a SessionStart payload names the subagent it fires in', () => {
+  const payload = { session_id: 's', source: 'compact', agent_id: 'a1', agent_type: 'fork' };
+  expect(claudeCodeHooks.parseSessionPayload(JSON.stringify(payload))).toMatchObject(payload);
+});

@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import { type Gesture, GestureSchema } from './autonomy.ts';
-import { RunPairSchema } from './run.ts';
+import { LevelSchema } from './level.ts';
+import { type RunPair, RunPairSchema } from './run.ts';
 import { RucherError } from './rucher-error.ts';
 
 export const DEFINITION_LAYERS = ['built-in', 'user', 'workspace'] as const;
@@ -10,12 +11,21 @@ export type DefinitionLayer = z.infer<typeof DefinitionLayerSchema>;
 export const DEFINITION_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const definitionName = z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes');
 
-export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'worktree'] as const;
-export const DeliverableSchema = z.enum(DELIVERABLES);
+/** The word `isolated` and `changes` replaced: what to say to whoever still writes it. */
+export function renamedWord(input: unknown, now: 'isolated' | 'changes'): string | undefined {
+  return input === 'worktree' ? `"worktree" is now "${now}"` : undefined;
+}
+
+export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'changes'] as const;
+export const DeliverableSchema = z.enum(DELIVERABLES, {
+  error: (issue) => renamedWord(issue.input, 'changes'),
+});
 export type Deliverable = z.infer<typeof DeliverableSchema>;
 
-export const ACCESSES = ['read-only', 'worktree'] as const;
-export const AccessSchema = z.enum(ACCESSES);
+export const ACCESSES = ['read-only', 'isolated'] as const;
+export const AccessSchema = z.enum(ACCESSES, {
+  error: (issue) => renamedWord(issue.input, 'isolated'),
+});
 export type KindAccess = z.infer<typeof AccessSchema>;
 
 export const AGENT_MODES = ['fork', 'cold'] as const;
@@ -41,34 +51,45 @@ export const GESTURE_DELIVERABLE: Readonly<Record<SupervisorGesture, Deliverable
   read: 'report',
   question: 'questions',
   plan: 'plan',
-  apply: 'worktree',
+  apply: 'changes',
   triage: 'findings',
 };
 
-export const DELIVER_LEVELS = ['worktree', 'apply', 'commit', 'pr'] as const;
+export const DELIVER_LEVELS = ['isolated', 'apply', 'commit', 'pr'] as const;
 export type DeliverLevel = (typeof DELIVER_LEVELS)[number];
 export const DELIVER_TARGETS = ['main', 'task', 'own'] as const;
 export type DeliverTarget = (typeof DELIVER_TARGETS)[number];
 
-/** How far an agent's worktree goes, and where it lands. */
+/** How far an agent's changes go, and where they land. */
 export interface Deliver {
   level: DeliverLevel;
   target: DeliverTarget;
-  // On target own: the branch its worktree was cut from, the base of its PR.
+  // On target own: the branch its work was cut from, the base of its PR.
   base?: string | undefined;
 }
 
+export const DeliverLevelSchema = z.enum(DELIVER_LEVELS, {
+  error: (issue) => renamedWord(issue.input, 'isolated'),
+});
+
 export const ResolvedDeliverSchema = z.strictObject({
-  level: z.enum(DELIVER_LEVELS),
+  level: DeliverLevelSchema,
   target: z.enum(DELIVER_TARGETS),
   base: z.string().optional(),
 });
 
 /** A level alone, or `{ level, target }`, as written. */
-export const DeliverInputSchema = z.union([
-  z.enum(DELIVER_LEVELS),
-  z.strictObject({ level: z.enum(DELIVER_LEVELS), target: z.enum(DELIVER_TARGETS).optional() }),
-]);
+export const DeliverInputSchema = z.union(
+  [
+    DeliverLevelSchema,
+    z.strictObject({ level: DeliverLevelSchema, target: z.enum(DELIVER_TARGETS).optional() }),
+  ],
+  {
+    error: (issue) =>
+      renamedWord((issue.input as { level?: unknown } | null)?.level ?? issue.input, 'isolated') ??
+      'isolated, apply, commit or pr, alone or as { level, target: main, task or own }',
+  },
+);
 
 /** The written form normalized; the target defaults to main. */
 export const DeliverSchema = DeliverInputSchema.transform((value): Deliver =>
@@ -170,6 +191,7 @@ export const KindFieldsSchema = z
     supervisor: z.array(SupervisorGestureSchema).refine(unique, noRepeat).optional(),
     then: z.array(ThenSchema).min(1).refine(unique, noRepeat).optional(),
     deliver: DeliverSchema.optional(),
+    level: LevelSchema.optional(),
   })
   .strict();
 export type KindFields = z.infer<typeof KindFieldsSchema>;
@@ -186,8 +208,9 @@ export const KindDefinitionSchema = z.object({
   produces: ProducesSchema,
   supervisor: z.array(SupervisorGestureSchema).optional(),
   then: z.array(ThenSchema).optional(),
-  // Resolved at launch for an agent working in a worktree; absent otherwise.
+  // Resolved at launch for an agent with an isolated space; absent otherwise.
   deliver: ResolvedDeliverSchema.optional(),
+  level: LevelSchema.optional(),
   contract: z.string(),
 });
 export type KindDefinition = z.infer<typeof KindDefinitionSchema>;
@@ -201,7 +224,10 @@ export const KindDraftDefinitionSchema = KindDefinitionSchema.partial({
 });
 export type KindDraftDefinition = z.infer<typeof KindDraftDefinitionSchema>;
 
-export const WORKFLOW_VIAS = ['promote', 'spawn'] as const;
+export const WORKFLOWS_REMOVED =
+  'Rucher 0.8.0 removed workflows: launch a kind with `then`, write the steps in a plan, or use a preset';
+
+export const STEP_VIAS = ['promote', 'spawn'] as const;
 
 // The value an editor starts a field from; only target and deliver are also what a definition
 // resolves to.
@@ -214,12 +240,6 @@ export const KindDefaultsSchema = z.object({
   supervisor: z.array(SupervisorGestureSchema),
   then: z.array(z.string()),
   deliver: ResolvedDeliverSchema,
-});
-
-export const WorkflowDefaultsSchema = z.object({
-  via: z.enum(WORKFLOW_VIAS),
-  // What a step's loop starts as once the step has one.
-  loop: z.object({ back: ThenSchema }),
 });
 
 /**
@@ -237,40 +257,20 @@ export const KIND_DEFAULTS: z.infer<typeof KindDefaultsSchema> = {
   deliver: DEFAULT_DELIVER,
 };
 
-/**
- * The value an editor starts a workflow step field from, and the loop a step starts with once it has
- * one; config requires `via` on every step after the first.
- */
-export const WORKFLOW_STEP_DEFAULTS: z.infer<typeof WorkflowDefaultsSchema> = {
-  via: 'spawn',
-  loop: { back: 'resume source' },
-};
+/** A step of a job's chain, as the loop rules read it. */
+export interface ChainLink {
+  kind: string;
+  via?: (typeof STEP_VIAS)[number] | undefined;
+  mode?: AgentMode | undefined;
+  run?: RunPair | undefined;
+  loop?: { back: string; rounds?: number | undefined; exhausted?: string | undefined } | undefined;
+}
 
-export const WorkflowStepSchema = z
-  .object({
-    kind: definitionName,
-    via: z.enum(WORKFLOW_VIAS).optional(),
-    then: ThenSchema.optional(),
-    run: RunPairSchema.optional(),
-    mode: AgentModeSchema.optional(),
-    loop: z
-      .object({
-        back: ThenSchema,
-        rounds: z.number().int().positive().optional(),
-        // Taken only when the rounds are spent with findings still open.
-        exhausted: ThenSchema.optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
-
-/** One step after the first of an inline chain: a workflow fixed at launch. */
+/** One step after the first of the chain a launch fixes. */
 export const ChainStepSchema = z
   .object({
     kind: definitionName,
-    via: z.enum(WORKFLOW_VIAS),
+    via: z.enum(STEP_VIAS),
     mode: AgentModeSchema.optional(),
     run: RunPairSchema.optional(),
     // Loops with the step before, sending back by resume source.
@@ -281,30 +281,6 @@ export const ChainStepSchema = z
   })
   .strict();
 export type ChainStep = z.infer<typeof ChainStepSchema>;
-
-/** A workflow file's frontmatter without name and extends. Steps are partial: `extends` merges them by index. */
-export const WorkflowFieldsSchema = z
-  .object({ steps: z.array(WorkflowStepSchema.partial()).min(1).optional() })
-  .strict();
-export type WorkflowFields = z.infer<typeof WorkflowFieldsSchema>;
-
-/** A workflow merged with its bases but not yet valid: its steps are as far as they are set. */
-export const WorkflowDraftDefinitionSchema = z.object({
-  name: definitionName,
-  layer: DefinitionLayerSchema,
-  steps: z.array(WorkflowStepSchema.partial()),
-  notes: z.string(),
-});
-export type WorkflowDraftDefinition = z.infer<typeof WorkflowDraftDefinitionSchema>;
-
-export const WorkflowDefinitionSchema = z.object({
-  name: definitionName,
-  // inline: a chain fixed at launch, which no file defines.
-  layer: z.union([DefinitionLayerSchema, z.literal('inline')]),
-  steps: z.array(WorkflowStepSchema).min(1),
-  notes: z.string(),
-});
-export type WorkflowDefinition = z.infer<typeof WorkflowDefinitionSchema>;
 
 /** An agent's kind as snapshotted when it started or was last promoted. */
 export function kindDefOf(agent: { name: string; kindDef: unknown }): KindDefinition {
@@ -318,10 +294,8 @@ export interface KindCatalog {
   resolved: ReadonlyMap<string, { name: string; value: KindFields }>;
 }
 
-/** The then of a workflow step: its own, else the next step's arrival. */
-export function stepTransition(steps: readonly WorkflowStep[], index: number): string | undefined {
-  const step = steps[index];
+/** How a step moves on: the next one's arrival. */
+export function stepTransition(steps: readonly ChainLink[], index: number): string | undefined {
   const next = steps[index + 1];
-  if (step?.then) return step.then;
   return next ? `${next.via ?? 'spawn'} ${next.kind}` : undefined;
 }

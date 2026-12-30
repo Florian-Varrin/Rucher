@@ -2,7 +2,7 @@ import { rucherPaths } from '@rucher/system';
 import type { EnrichedAgentView } from './status/view.ts';
 import { type NextOptionData, RucherError } from '@rucher/protocol';
 import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
-import { deliverablesOf, shortId } from '@rucher/carnet';
+import { agentAccess, deliverablesOf, shortId } from '@rucher/carnet';
 import { agentTag } from '@rucher/render';
 import { lenientSetting } from '@rucher/config';
 import {
@@ -14,6 +14,7 @@ import {
   injectText,
   NOTHING_TO_APPLY,
   openQuestionsText as openQuestionsTextOf,
+  readOnlyPathsText,
   type ReportSummary,
   renderReportSummary,
 } from '@rucher/render';
@@ -22,18 +23,41 @@ import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, answeredPlan, planAsAnswered } from './brief.ts';
+import { absolute, inside } from './guard.ts';
 import { sessionFiles } from './harnesses/registry.ts';
-import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
+import {
+  applicableRoutes,
+  nextSteps,
+  nextThen,
+  planApproval,
+  runAfterClose,
+} from './next-steps.ts';
+import { recommendedThenOf } from './plan-choice.ts';
+import type { StepRunHost } from './step-run.ts';
 import { nextOptions } from './next-options.ts';
-import { runStepOf } from './workflow-steps.ts';
+import { runStepOf } from './chain-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps } from './report.ts';
 import { reportWithPlan } from './plans.ts';
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
-export function numberSetting(carnet: Carnet, key: string): number | undefined {
+export function numberSetting(
+  carnet: Pick<Carnet, 'env' | 'workspace'>,
+  key: string,
+): number | undefined {
   const value = lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, key);
   return typeof value === 'number' ? value : undefined;
+}
+
+const DEFAULT_COMPACT_ABOVE = 80;
+
+/** Whether a context passed `context.compactAbove` percent of its compaction threshold. */
+export function pastCompactAbove(
+  tokens: number,
+  compactAt: number,
+  compactAbove?: number,
+): boolean {
+  return tokens > (compactAt * (compactAbove ?? DEFAULT_COMPACT_ABOVE)) / 100;
 }
 
 export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
@@ -45,11 +69,16 @@ export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
   return value === 'auto' ? 'auto' : 'default';
 }
 
-export function coldAboveSetting(carnet: Carnet): number | undefined {
+export function promptSuggestionsSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): boolean {
+  const config = rucherPaths(carnet.env).config;
+  return lenientSetting(config, carnet.workspace, 'sessions.promptSuggestions') === true;
+}
+
+export function coldAboveSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): number | undefined {
   return numberSetting(carnet, 'context.coldAbove');
 }
 
-export function contextSettings(carnet: Carnet): {
+export function contextSettings(carnet: Pick<Carnet, 'env' | 'workspace'>): {
   coldAbove?: number | undefined;
   compactAbove?: number | undefined;
   compactAt?: number | undefined;
@@ -76,16 +105,35 @@ export function mainContext(
   return { tokens, coldAbove: coldAboveSetting(carnet) };
 }
 
-export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
+// Files a task names that its read-only agent will be refused to write: outside the workspace,
+// where a path is more likely asked for than given to read.
+function refusedPaths(carnet: Carnet, agent: Agent, asked: string): string[] {
+  const workspace = carnet.workspace;
+  if (!workspace || agent.sandbox || agentAccess(agent) !== 'read-only') return [];
+  const own = [workspace.runDirectory, ...workspace.repos.map((repo) => repo.path)];
+  const named = asked.match(/(?<![\w.:/~-])~?(\/[\w.@-]+)+\.\w+/g) ?? [];
+  return [...new Set(named)].filter(
+    (path) => !own.some((folder) => inside(absolute(path, '/'), folder)),
+  );
+}
+
+export function createAgentText(
+  carnet: Carnet,
+  session: string,
+  result: CreateResult,
+  asked = '',
+): string {
   const server = runsAgents(carnet, session);
-  return createText({
+  const refused = server ? refusedPaths(carnet, result.agent, asked) : [];
+  const text = createText({
     ...result,
     job: result.agent.job === null ? undefined : carnet.jobs.require(session, result.agent.job),
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
     server,
-    worksIn: server ? (result.agent.worktree ?? undefined) : undefined,
+    worksIn: server ? (result.agent.isolatedSpace ?? undefined) : undefined,
   });
+  return refused.length ? `${text}\n${readOnlyPathsText(result.agent.name, refused)}` : text;
 }
 
 function requireAgent(carnet: Carnet, session: string, name: string): Agent {
@@ -117,7 +165,7 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
   );
 }
 
-// The named agent (or the only one starting with it), else the first of Waiting on supervisor, so the
+// The named agent (or the only one starting with it), else the first of Waiting on the user, so the
 // model never sorts the queue itself.
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {
@@ -213,6 +261,7 @@ export function summarizeReport(
   carnet: Carnet,
   session: string,
   name: string,
+  host?: StepRunHost,
 ): EnrichedReportSummary {
   const agent = requireAgent(carnet, session, name);
   const report = reportWithPlan(carnet, agent);
@@ -225,10 +274,14 @@ export function summarizeReport(
     agent: carnet.status.agent(agent),
     reportPath: agent.reportPath,
     step: runStepOf(carnet, agent),
-    recommendedThen: agent.recommendedThen ?? undefined,
-    next: nextSteps(carnet, session, agent),
+    recommendedThen: recommendedThenOf(carnet, agent) ?? undefined,
+    next: nextSteps(carnet, session, agent, host),
     options: nextOptions(carnet, session, agent),
   };
+  // One agent is never what to recommend for several steps.
+  if (planApproval(carnet, session, agent, host)) {
+    summary.options = summary.options.map((option) => ({ ...option, recommended: false }));
+  }
   const then = nextThen(carnet, session, agent);
   if (then.length > 0) summary.then = then;
   // Its deliverable was never made: what stopped it is all there is to read.
@@ -271,8 +324,8 @@ export function summarizeReport(
       notVerified: firstLines(section('not verified'), 3),
     };
   }
-  if (handed.includes('worktree')) {
-    summary.worktree = {
+  if (handed.includes('changes')) {
+    summary.changes = {
       done: topLevelItems(section('done'), 8),
       deviations: firstLines(section('deviations'), 6),
       risks: firstLines(section('risks'), 6),

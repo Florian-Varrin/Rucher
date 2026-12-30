@@ -1,11 +1,13 @@
 import {
   type ChatImage,
   type EventPayload,
+  type ActionLine,
   type JobLine,
   type MethodResult,
   type ReplyLine,
   shownMessage,
 } from '@rucher/protocol';
+import type { InjectionKey } from 'vue';
 import { numbersOf } from './marks.ts';
 import type { ToolCall } from './tools.ts';
 
@@ -28,6 +30,10 @@ export interface MessageItem {
   ref?: string;
   // The transcript's time, else when the final live message came.
   at?: string;
+  // When it happened, without that: for showing only, never for order.
+  time?: string;
+  // When it was sent, for one that waited to be read.
+  sentAt?: string;
   // Only on a line sent from this client: history has the marks in the text, not the images.
   images?: ChatImage[];
 }
@@ -37,12 +43,15 @@ export interface ToolsItem {
   kind: 'tools';
   id: string;
   tools: ToolCall[];
+  // When the latest call began.
+  time?: string;
 }
 
 export interface NoticeItem {
   kind: 'notice';
   id: string;
   text: string;
+  time?: string;
 }
 
 // Lines the server gave the main without making it answer (`<rucher-context>`), shown folded.
@@ -53,6 +62,7 @@ export interface ContextItem {
   via: EventPayload<'main.context'>['via'];
   // The message it came with, else when it came.
   ref: string;
+  time?: string;
 }
 
 // What the session read about a line.
@@ -66,6 +76,7 @@ export interface EventItem {
   kind: 'event';
   id: string;
   at?: string;
+  sentAt?: string;
   text: string;
   received?: Received | undefined;
 }
@@ -77,6 +88,16 @@ export interface JobItem {
   at: string;
   line: JobLine;
 }
+
+// A gesture on agents, worded by the server; lines group and split as gestures come.
+export interface ActionItem {
+  kind: 'action';
+  id: string;
+  at: string;
+  line: ActionLine;
+}
+
+export const OPEN_AGENT: InjectionKey<(name: string) => void> = Symbol('open-agent');
 
 // Where a reply of the supervisor went; the server updates it under the same id.
 export interface ReplyItem {
@@ -94,6 +115,7 @@ export type ThreadItem =
   | ContextItem
   | EventItem
   | JobItem
+  | ActionItem
   | ReplyItem;
 
 // A stretch of work between two texts, derived from the items: its thoughts, then its calls.
@@ -104,9 +126,23 @@ export interface WorkItem {
   // The message of each thought.
   refs: string[];
   tools: ToolCall[];
+  // Its latest thought or call.
+  time?: string;
 }
 
 export type ViewItem = ThreadItem | WorkItem;
+
+// When a row happened, in milliseconds: a job line says its latest event.
+export function timeOf(item: ViewItem): number | null {
+  const at =
+    item.kind === 'job'
+      ? lastEventAt(item.line) || item.at
+      : (('sentAt' in item ? item.sentAt : undefined) ??
+        ('at' in item ? item.at : undefined) ??
+        ('time' in item ? item.time : undefined));
+  const time = Date.parse(at ?? '');
+  return Number.isNaN(time) ? null : time;
+}
 
 export type HistoryPage = MethodResult<'chat.history'>;
 type HistoryEntry = HistoryPage['messages'][number];
@@ -124,8 +160,18 @@ export interface QueuedMessage {
   firstImage?: number | undefined;
   // forced: it goes into the running turn.
   state: 'queued' | 'forced';
+  // When it was sent.
+  at?: string;
   // The line of a text the server sent on its own.
   label?: string;
+  timing?: EventPayload<'chat.queued'>['timing'];
+}
+
+// What the model has begun to write, since this client saw it begin.
+export interface Progress {
+  doing: NonNullable<EventPayload<'chat.progress'>['doing']>;
+  category?: EventPayload<'chat.progress'>['category'];
+  since: number;
 }
 
 export interface Thread {
@@ -134,6 +180,9 @@ export interface Thread {
   mode: StreamMode;
   // A compaction was asked of an idle runner, which has not started it yet.
   compactAsked: boolean;
+  progress?: Progress | undefined;
+  // The calls whose permission is asked, with the request's id.
+  asked?: Record<string, string>;
   history: 'none' | 'loading' | 'loaded';
   // Entries before the oldest one loaded, and in the whole conversation: null from a server that
   // does not page.
@@ -153,6 +202,8 @@ export interface Thread {
   fromHistory: Set<string>;
   // The number the next image of the conversation takes, as the server last told.
   nextImage?: number | undefined;
+  // The tool calls the action lines stand for.
+  replaced?: string[] | undefined;
   // What the session said it read, by line id: it can come before the line.
   receipts: Record<string, Received>;
 }
@@ -163,7 +214,8 @@ export type ChatEvent =
   | ({ type: 'queued' } & EventPayload<'chat.queued'>)
   | ({ type: 'withdrawn' } & EventPayload<'chat.withdrawn'>)
   | ({ type: 'reasoning' } & EventPayload<'chat.reasoning'>)
-  | ({ type: 'tool' } & EventPayload<'chat.tool'>);
+  | ({ type: 'tool' } & EventPayload<'chat.tool'>)
+  | ({ type: 'progress' } & EventPayload<'chat.progress'>);
 
 export function newThread(mode: StreamMode): Thread {
   return {
@@ -245,7 +297,7 @@ function findTool(thread: Thread, id: string): ToolCall | undefined {
 }
 
 // A result carries no raw input: the started call keeps its own.
-export function mergeTool(thread: Thread, call: ToolCall): void {
+export function mergeTool(thread: Thread, call: ToolCall, at?: string): void {
   const known = findTool(thread, call.id);
   if (known) {
     if (call.live) known.live = true;
@@ -261,9 +313,13 @@ export function mergeTool(thread: Thread, call: ToolCall): void {
     }
     return;
   }
+  if (thread.asked?.[call.id]) delete call.since;
   const last = thread.items.at(-1);
-  if (last?.kind === 'tools') last.tools.push(call);
-  else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
+  const time = at ? { time: at } : {};
+  if (last?.kind === 'tools') {
+    last.tools.push(call);
+    Object.assign(last, time);
+  } else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call], ...time });
 }
 
 function queuedOf({
@@ -273,12 +329,14 @@ function queuedOf({
   label,
   images,
   firstImage,
+  at,
+  timing,
 }: Pick<
   EventPayload<'chat.queued'>,
-  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage'
+  'messageId' | 'text' | 'state' | 'label' | 'images' | 'firstImage' | 'at' | 'timing'
 >): QueuedMessage {
   // `imageCount` is always set: a rewritten message may have lost its images.
-  const row = { id: messageId, text, state, imageCount: images, firstImage };
+  const row = { id: messageId, text, state, at, imageCount: images, firstImage, timing };
   return label === undefined ? row : { ...row, label };
 }
 
@@ -325,6 +383,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     case 'message': {
       taken(thread, event);
       if (event.kind === 'event') {
+        const waited = thread.queued.find((each) => each.id === event.messageId)?.at;
         thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
         if (thread.items.some((item) => item.id === event.messageId)) break;
         thread.items.push({
@@ -332,6 +391,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
           id: event.messageId,
           text: event.text,
           ...(at ? { at } : {}),
+          ...(waited ? { sentAt: waited } : {}),
         });
         break;
       }
@@ -341,7 +401,9 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       if (at) item.at = at;
       const sent = thread.queued.findIndex((each) => each.id === event.messageId);
       if (sent >= 0) {
-        if (thread.queued[sent]!.state === 'forced') item.during = true;
+        const waited = thread.queued[sent]!;
+        if (waited.state === 'forced') item.during = true;
+        if (waited.at) item.sentAt = waited.at;
         thread.queued.splice(sent, 1);
       }
       break;
@@ -385,24 +447,50 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
                 : (item.reasoning.durationMs ?? 0) + (duration ?? 0),
           }
         : { text: event.text, durationMs: duration };
+      if (at) item.time ??= at;
       break;
     }
     case 'tool':
-      mergeTool(thread, {
-        live: true,
-        id: event.id,
-        name: event.name,
-        line: event.line,
-        category: event.category,
-        ...(event.target === undefined ? {} : { target: event.target }),
-        ...(event.act ? { act: event.act } : {}),
-        ...(event.args === undefined ? {} : { args: event.args }),
-        raw: event.raw,
-        status: event.status,
-        ...(event.output === undefined ? {} : { output: event.output }),
-      });
+      mergeTool(
+        thread,
+        {
+          live: true,
+          ...(event.status === 'started' ? { since: Date.now() } : {}),
+          id: event.id,
+          name: event.name,
+          line: event.line,
+          category: event.category,
+          ...(event.target === undefined ? {} : { target: event.target }),
+          ...(event.act ? { act: event.act } : {}),
+          ...(event.args === undefined ? {} : { args: event.args }),
+          raw: event.raw,
+          status: event.status,
+          ...(event.output === undefined ? {} : { output: event.output }),
+        },
+        at,
+      );
+      break;
+    case 'progress':
+      thread.progress = event.doing
+        ? { doing: event.doing, category: event.category, since: Date.now() }
+        : undefined;
       break;
   }
+}
+
+// A call runs once its permission is given: the wait before is not its time.
+export function askedPermission(thread: Thread, toolCallId: string, id: string): void {
+  (thread.asked ??= {})[toolCallId] = id;
+  const call = findTool(thread, toolCallId);
+  if (call) delete call.since;
+}
+
+export function answeredPermission(thread: Thread, id: string): void {
+  const toolCallId = Object.keys(thread.asked ?? {}).find((key) => thread.asked![key] === id);
+  if (toolCallId === undefined) return;
+  delete thread.asked![toolCallId];
+  const call = findTool(thread, toolCallId);
+  if (call?.status === 'started') call.since = Date.now();
 }
 
 // The turn ended: what was still streaming is final, and calls never answered stay as they were.
@@ -415,26 +503,42 @@ export function endTurn(thread: Thread): void {
 
 // What streamed live may have ended unheard.
 export function forgetLive(thread: Thread): void {
-  for (const call of thread.items.flatMap(callsOf)) delete call.live;
+  delete thread.progress;
+  delete thread.asked;
+  for (const call of thread.items.flatMap(callsOf)) {
+    delete call.live;
+    delete call.since;
+  }
 }
 
+// The turn is over: what it was writing or running is too.
 export function cutCalls(thread: Thread): void {
+  delete thread.progress;
   for (const call of thread.items.flatMap(callsOf)) {
     if (call.status === 'started') call.cut = true;
   }
 }
 
 // The calls no answer or reread message came after: the only ones that can still be running.
-export function openCalls(thread: Thread): Set<string> {
-  const open = new Set<string>();
+// Before a message that opened a turn, only those received live.
+function latestCalls(thread: Thread): ToolCall[] {
+  const calls: ToolCall[] = [];
+  let earlierTurn = false;
   for (let index = thread.items.length - 1; index >= 0; index--) {
     const item = thread.items[index]!;
-    if (item.kind === 'tools') for (const call of item.tools) open.add(call.id);
-    else if (item.kind === 'message' && item.text !== '') {
-      if (item.role === 'assistant' || thread.fromHistory.has(item.id)) break;
+    if (item.kind === 'tools') {
+      calls.push(...item.tools.filter((call) => !earlierTurn || call.live).toReversed());
+    } else if (item.kind === 'message') {
+      const reread = thread.fromHistory.has(item.id);
+      if (item.text !== '' && (item.role === 'assistant' || reread)) break;
+      if (item.role === 'user' && !reread && !item.during) earlierTurn = true;
     }
   }
-  return open;
+  return calls.toReversed();
+}
+
+export function openCalls(thread: Thread): Set<string> {
+  return new Set(latestCalls(thread).map((call) => call.id));
 }
 
 export function applyReply(thread: Thread, line: ReplyLine): void {
@@ -457,7 +561,61 @@ export function applyJob(thread: Thread, line: JobLine): void {
   }
 }
 
-const lastEventAt = (line: JobLine): string => line.events.at(-1)?.at ?? '';
+function lastEventAt(line: JobLine): string {
+  const moves = line.block?.groups.map((group) => group.lines.at(-1)!.at) ?? [];
+  return [line.events.at(-1)?.at ?? '', ...moves].toSorted().at(-1)!;
+}
+
+// What an action line tells is left out: the calls it stands for, a job line that only repeats it.
+export function withoutReplaced(
+  items: ThreadItem[],
+  replaced: readonly string[] = [],
+): ThreadItem[] {
+  const ids = new Set(replaced);
+  return items.flatMap((item): ThreadItem[] => {
+    if (item.kind === 'job' && item.line.quiet) return [];
+    if (item.kind !== 'tools') return [item];
+    const tools = item.tools.filter((call) => !ids.has(call.id));
+    if (tools.length === item.tools.length) return [item];
+    return tools.length ? [{ ...item, tools }] : [];
+  });
+}
+
+// Every line as it stands: the shown ones change or go, a new one takes its place by time.
+export function applyActions(thread: Thread, lines: readonly ActionLine[]): void {
+  thread.replaced = lines.flatMap((line) => line.calls);
+  const read = new Map(lines.map((line) => [line.id, line]));
+  thread.items = thread.items.filter((item) => item.kind !== 'action' || read.has(item.id));
+  const shown = new Set<string>();
+  for (const item of thread.items) {
+    if (item.kind !== 'action') continue;
+    item.line = read.get(item.id)!;
+    shown.add(item.id);
+  }
+  for (const line of lines) {
+    if (shown.has(line.id)) continue;
+    if (thread.oldestAt && line.at < thread.oldestAt && thread.start !== 0) continue;
+    const later = thread.items.findIndex((item) => {
+      if (!('at' in item)) return false;
+      const at = item.at ?? '';
+      return at > line.at || (line.message !== undefined && at === line.at);
+    });
+    const at = later < 0 ? thread.items.length : later;
+    thread.items.splice(at, 0, { kind: 'action', id: line.id, at: line.at, line });
+  }
+}
+
+// A page carries every line, so what it says of them holds as of when it was read.
+function refreshActions(thread: Thread, actions: readonly ActionLine[] | undefined): void {
+  if (!actions) return;
+  thread.replaced = [...new Set([...(thread.replaced ?? []), ...actions.flatMap((l) => l.calls)])];
+  const read = new Map(actions.map((line) => [line.id, line]));
+  for (const item of thread.items) {
+    if (item.kind !== 'action') continue;
+    const line = read.get(item.id);
+    if (line && line.agents.length >= item.line.agents.length) item.line = line;
+  }
+}
 
 // A page can be older than what the live stream told meanwhile: a line only moves forward.
 function refreshJobs(thread: Thread, jobs: readonly JobLine[] = []): void {
@@ -493,6 +651,7 @@ export function addUserMessage(
     text,
     streaming: false,
     reasoning: null,
+    time: new Date().toISOString(),
     ...(images.length > 0 ? { images } : {}),
   });
 }
@@ -504,7 +663,7 @@ export function showSent(thread: Thread, id: string, text: string, images: ChatI
 }
 
 export function addNotice(thread: Thread, id: string, text: string): void {
-  thread.items.push({ kind: 'notice', id, text });
+  thread.items.push({ kind: 'notice', id, text, time: new Date().toISOString() });
 }
 
 export function addContext(
@@ -513,8 +672,9 @@ export function addContext(
   lines: string[],
   via: ContextItem['via'],
   ref: string = id,
+  at?: string,
 ): void {
-  thread.items.push({ kind: 'context', id, lines, via, ref });
+  thread.items.push({ kind: 'context', id, lines, via, ref, ...(at ? { time: at } : {}) });
 }
 
 interface EntryItems {
@@ -527,12 +687,20 @@ interface EntryItems {
 
 function pageEntries(page: HistoryPage): EntryItems[] {
   const jobs = new Map(page.jobs?.map((line) => [line.id, line]));
-  return page.messages.map((entry) => entryItems(entry, jobs));
+  const actions = new Map(page.actions?.map((line) => [line.id, line]));
+  return page.messages.map((entry) => entryItems(entry, jobs, actions));
 }
 
-function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): EntryItems {
+function entryItems(
+  entry: HistoryEntry,
+  jobs: ReadonlyMap<string, JobLine>,
+  actions: ReadonlyMap<string, ActionLine>,
+): EntryItems {
   const text = entry.text;
-  const time = entry.at ? { at: entry.at } : {};
+  const time = {
+    ...(entry.at ? { at: entry.at } : {}),
+    ...(entry.sentAt ? { sentAt: entry.sentAt } : {}),
+  };
   const key = `${entry.role}\n${text}`;
   const received = entry.received ? { received: entry.received } : {};
   if (entry.kind === 'reply') {
@@ -546,6 +714,11 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
     return { entry, key, at: entry.at, items: [item] };
   }
   if (entry.kind === 'job') {
+    const action = actions.get(entry.id);
+    if (action) {
+      const item: ActionItem = { kind: 'action', id: action.id, at: action.at, line: action };
+      return { entry, key, at: entry.at, items: [item] };
+    }
     const line = jobs.get(entry.id);
     const items: JobItem[] = line ? [{ kind: 'job', id: line.id, at: line.at, line }] : [];
     return { entry, key, at: entry.at, items };
@@ -562,6 +735,7 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
       lines: entry.context,
       via: 'prompt',
       ref: entry.id,
+      ...(entry.at ? { time: entry.at } : {}),
     });
   }
   if (text !== '' || entry.reasoning) {
@@ -582,6 +756,7 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
     items.push({
       kind: 'tools',
       id: `tools-${entry.tools[0]!.id}`,
+      ...(entry.at ? { time: entry.at } : {}),
       tools: entry.tools.map((tool): ToolCall => ({
         id: tool.id,
         name: tool.name,
@@ -611,7 +786,7 @@ function merges(text: string, message: MessageItem): boolean {
 
 // A line Carnet keeps: the live stream and the history give it the same id.
 function isLogged(item: ThreadItem): boolean {
-  return item.kind === 'job' || item.kind === 'reply';
+  return item.kind === 'job' || item.kind === 'action' || item.kind === 'reply';
 }
 
 // Whether the live stream already shows the entry: a human's message by its id, any other by its
@@ -697,7 +872,8 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   const from = page.start ? page.messages[0]?.at : null;
   const live = thread.items.filter(
     (item) =>
-      (!isLogged(item) || !placed.has(item.id)) && !(item.kind === 'job' && from && item.at < from),
+      (!isLogged(item) || !placed.has(item.id)) &&
+      !((item.kind === 'job' || item.kind === 'action') && from && item.at < from),
   );
   const added = fresh({ ...thread, items: live }, kept);
   // A live line may be newer than the page's.
@@ -705,10 +881,12 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
     const shown = thread.items.find((one) => one.id === item.id);
     if (item.kind === 'reply' && shown?.kind === 'reply') item.line = shown.line;
     if (item.kind === 'job' && shown?.kind === 'job') item.line = shown.line;
+    if (item.kind === 'action' && shown?.kind === 'action') item.line = shown.line;
   }
   thread.items = [...added.flatMap((each) => each.items), ...live];
   markHistory(thread, added);
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   if (page.queued) {
     const known = new Map(thread.queued.map((each) => [each.id, each]));
     thread.queued = page.queued.map((each) => {
@@ -745,6 +923,7 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
   thread.items = [...added.flatMap((each) => each.items), ...thread.items];
   markHistory(thread, added);
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
   if (page.messages[0]) {
     thread.oldest = page.messages[0].id;
@@ -786,6 +965,7 @@ export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
     seen.add(entry.id);
   }
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   received(thread, page);
 }
 
@@ -805,12 +985,13 @@ export function appendHistory(thread: Thread, page: HistoryPage): void {
   for (const { entry, items } of freshEntries) {
     const following = page.messages.slice(page.messages.indexOf(entry) + 1);
     for (const item of items) {
-      if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call);
+      if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call, item.time);
       else if (entry.kind === undefined) thread.items.push(item);
       else insert(thread, item, following);
     }
   }
   refreshJobs(thread, page.jobs);
+  refreshActions(thread, page.actions);
   received(thread, page);
 }
 
@@ -820,8 +1001,9 @@ function callsOf(item: ThreadItem): ToolCall[] {
 
 // What the messages view keeps: the text of each message.
 export function visibleItems(thread: Thread): ViewItem[] {
-  if (thread.mode === 'full') return [...thread.items];
-  return thread.items.filter(
+  const items = withoutReplaced(thread.items, thread.replaced);
+  if (thread.mode === 'full') return items;
+  return items.filter(
     (item) =>
       item.kind !== 'tools' &&
       (item.kind !== 'event' || thread.receipts[item.id] !== undefined || !!item.received) &&
@@ -847,17 +1029,23 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
     }
     return run;
   };
+  const timed = (work: WorkItem, time: string | undefined): void => {
+    if (time && !(work.time && work.time > time)) work.time = time;
+  };
   const think = (message: MessageItem): void => {
     if (!message.reasoning) return;
     const work = open(message.id);
     const ref = message.ref ?? message.id;
     work.thoughts.push(message.reasoning);
+    timed(work, message.time ?? message.at);
     // Thinking after its message's own text is another line.
     work.refs.push(said.has(ref) ? `${ref}+` : ref);
   };
   for (const item of items) {
     if (item.kind === 'tools') {
-      open(item.id).tools.push(...item.tools);
+      const work = open(item.id);
+      work.tools.push(...item.tools);
+      timed(work, item.time);
     } else if (item.kind === 'message' && item.role === 'assistant' && !hasText(item)) {
       think(item);
     } else {
@@ -872,13 +1060,30 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
   return view;
 }
 
-export function runningTool(thread: Thread): ToolCall | undefined {
-  for (let index = thread.items.length - 1; index >= 0; index--) {
-    const item = thread.items[index]!;
-    if (item.kind !== 'tools') continue;
-    return item.tools.findLast((call) => call.status === 'started');
-  }
-  return undefined;
+const sameList = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((each, index) => each === b[index]);
+
+// Rows that did not change keep their object, and so does a list where none did: what draws them
+// is left alone.
+export function keepRows(rows: ViewItem[], before: ViewItem[] | undefined): ViewItem[] {
+  if (!before) return rows;
+  const works = new Map(before.flatMap((row) => (row.kind === 'work' ? [[row.id, row]] : [])));
+  const kept = rows.map((row) => {
+    if (row.kind !== 'work') return row;
+    const old = works.get(row.id);
+    return old &&
+      old.time === row.time &&
+      sameList(old.thoughts, row.thoughts) &&
+      sameList(old.refs, row.refs) &&
+      sameList(old.tools, row.tools)
+      ? old
+      : row;
+  });
+  return sameList(kept, before) ? before : kept;
+}
+
+export function runningCalls(thread: Thread): ToolCall[] {
+  return latestCalls(thread).filter((call) => call.status === 'started' && !call.cut);
 }
 
 // "Thought 8s": the time of every thought summed, or just "Thought" when none was timed.
@@ -886,8 +1091,9 @@ export function thoughtLabel(thoughts: Reasoning[]): string {
   const timed = thoughts.filter((thought) => thought.durationMs !== null);
   if (timed.length === 0) return 'Thought';
   const seconds = Math.round(timed.reduce((sum, thought) => sum + thought.durationMs!, 0) / 1000);
-  if (seconds < 1) return 'Thought for <1s';
-  return seconds < 60
-    ? `Thought for ${seconds}s`
-    : `Thought for ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return seconds < 1 ? 'Thought for <1s' : `Thought for ${duration(seconds)}`;
+}
+
+export function duration(seconds: number): string {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }

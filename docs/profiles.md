@@ -2,7 +2,7 @@
 
 A profile is a named set of [configuration](config.md) keys: which gestures the supervisor takes, what the decider decides, where applies land. You choose one at any level with `autonomy`, and every key it fixes stays overridable at that level.
 
-In the Rucher server, `autonomy.permissions` sets the Claude Code permission mode of each runner when it starts: `default` asks as Claude Code does, `auto` lets its classifier answer and asks only when it cannot. In the claude-code interface no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server. The one exception is `deliver`: `bot`'s target `task` makes an interactive session refuse a worktree agent until `deliver` is passed at launch or set per kind. Choosing another profile at a higher level drops it, since a profile replaces the one below it whole.
+In the Rucher server, `autonomy.permissions` sets the Claude Code permission mode of each runner when it starts: `default` asks as Claude Code does, `auto` lets its classifier answer and asks only when it cannot. In the claude-code interface no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server. The one exception is `deliver`: `bot`'s target `task` makes an interactive session refuse an isolated agent until `deliver` is passed at launch or set per kind. Choosing another profile at a higher level drops it, since a profile replaces the one below it whole.
 
 ## Built-in profiles
 
@@ -52,7 +52,7 @@ Bot for client repos: it prepares, I keep triage and commits.
 - an unknown key or a wrong value;
 - a profile that chooses another profile (`autonomy: bot` or `autonomy.profile`): use `extends`;
 - an `extends` naming no profile, or a cycle of `extends`;
-- `gestures.commit` or `gestures.push` on `auto` while `deliver` targets `main`, on the profile resolved with its bases: nothing commits or pushes the main branch, and a `deliver` whose level and target don't go together;
+- `gestures.push` on `auto` while `deliver` targets `main`, on the profile resolved with its bases: nothing pushes the main branch by itself (`commit` on `auto` is accepted), and a `deliver` whose level and target don't go together;
 - two files of a layer with the same `name`.
 
 `rucher config check` runs the same checks. A configuration choosing an unknown or invalid profile is refused with `CONFIG_INVALID`.

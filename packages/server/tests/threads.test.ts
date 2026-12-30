@@ -1,14 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace } from '@rucher/core';
+import { createWorkspace, openCarnetStore } from '@rucher/core';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import type { HistoryPage } from '../src/history.ts';
 import { startServer } from '../src/index.ts';
-import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { fakeHarness, FakeRunner } from './fake-harness.ts';
+import { roomy, toggled } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -52,7 +55,7 @@ function transcript(entries: string[]) {
   };
 }
 
-async function boot(entries: string[]) {
+async function boot(entries: string[], decider = roomy) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-threads-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const env: NodeJS.ProcessEnv = {
@@ -81,6 +84,8 @@ async function boot(entries: string[]) {
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    decider,
+    aliveMs: 30,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
@@ -100,7 +105,7 @@ async function boot(entries: string[]) {
     writeFileSync(path, '## For the main\n\n- done\n');
     return path;
   };
-  return { harness, client, session, report };
+  return { harness, client, session, report, env, root };
 }
 
 function next<E extends EventName>(
@@ -117,22 +122,12 @@ function next<E extends EventName>(
   });
 }
 
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
 // The proposal of the session's only thread, once its agent has written it.
 async function proposed(client: Client, session: string) {
-  for (let i = 0; i < 300; i++) {
-    const { threads } = await client.request('discussion.list', { session });
-    if (threads[0]?.proposal) return threads[0].proposal;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error('timed out waiting for the proposal');
+  const written = async () =>
+    (await client.request('discussion.list', { session })).threads[0]?.proposal;
+  await until(async () => !!(await written()), 'the proposal');
+  return (await written())!;
 }
 
 const call = (tool: string, args: Record<string, unknown>) =>
@@ -220,6 +215,13 @@ test('a thread resumes its agent, which stays discussing until the answer settle
     nextImage: 1,
   });
 
+  const progress: unknown[] = [];
+  client.on('chat.progress', (payload) => progress.push(payload));
+  const send = Reflect.get(FakeRunner.prototype, 'send') as FakeRunner['send'];
+  vi.spyOn(FakeRunner.prototype, 'send').mockImplementationOnce(function (this: FakeRunner, input) {
+    this.report({ type: 'progress', doing: 'writing' });
+    return send.call(this, input);
+  });
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'thread', id: thread.id },
@@ -240,6 +242,13 @@ test('a thread resumes its agent, which stays discussing until the answer settle
     agent: 'look',
     thread: thread.id,
   });
+
+  const told = { session: session.id, agent: 'look', thread: thread.id };
+  await until(() => progress.length === 2, 'the progress to end');
+  expect(progress).toEqual([
+    { ...told, doing: 'writing' },
+    { ...told, doing: null },
+  ]);
 
   // The turn ended on a discussing agent: no end is published, its status holds.
   await until(() => runner.closed, 'the idle runner to stop');
@@ -887,4 +896,165 @@ test('two modifies while the runner closes start one runner and arrive in order'
     'the fix, first',
     'the fix, second',
   ]);
+});
+
+// An agent with two questions, and a thread open on the first.
+async function discussed() {
+  const room = toggled();
+  const ctx = await boot([], room.decider);
+  const { client, session } = ctx;
+  const id = await agentWith(ctx, 'plan', QUESTIONS);
+  const open = async (n: number) =>
+    (
+      await client.request('discussion.open', {
+        session: session.id,
+        agent: 'look',
+        item: 'question',
+        n,
+      })
+    ).thread.id;
+  const say = (thread: number, text: string, messageId: string = randomUUID()) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'thread', id: thread },
+      text,
+      messageId,
+    });
+  const look = async () => {
+    const snapshot = await client.request('state.snapshot', {});
+    return snapshot.workspaces[0]!.sessions[0]!.agents.find((agent) => agent.name === 'look')!;
+  };
+  const read = (text: string) =>
+    ctx.harness.runners.some(
+      (runner) =>
+        runner.opts.agent?.id === id && runner.sent.some((sent) => sent.text.includes(text)),
+    );
+  await until(
+    () => !ctx.harness.runners.some((runner) => runner.opts.agent && !runner.closed),
+    'its end',
+  );
+  // Whether that message reached it headed by the opening of its thread.
+  const opened = (text: string) =>
+    ctx.harness.runners.some((runner) =>
+      runner.sent.some(
+        (sent) => sent.text.includes(text) && sent.text.includes('Discuss only: change no file'),
+      ),
+    );
+  return { ...ctx, room, open, say, look, read, opened };
+}
+
+test('a thread message that waits for room shows it, is queued and can be withdrawn', async () => {
+  const { client, session, room, open, say, look, read, opened } = await discussed();
+  const first = await open(1);
+  room.full = true;
+  const messageId = randomUUID();
+  expect(await say(first, 'why ioredis?', messageId)).toMatchObject({ state: 'queued' });
+  expect(await look()).toMatchObject({
+    status: 'discussing',
+    note: 'waiting for room: the room is full',
+    waitingForRoom: { since: expect.any(String) },
+  });
+  expect(
+    await client.request('chat.withdraw', {
+      session: session.id,
+      agent: 'look',
+      messageId,
+    }),
+  ).toMatchObject({ withdrawn: true });
+  expect((await look()).waitingForRoom).toBeUndefined();
+  room.full = false;
+  // It never reached the agent: the thread is still to be opened.
+  await say(first, 'then why?');
+  await until(() => read('then why?'), 'the same thread');
+  expect(opened('then why?')).toBe(true);
+});
+
+test('a thread message is refused while the agent waits for room to do other work', async () => {
+  const { client, session, room, open, say, read } = await discussed();
+  const first = await open(1);
+  room.full = true;
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'use redis' });
+  await expect(say(first, 'why ioredis?')).rejects.toThrow('outside any thread');
+  room.full = false;
+  await until(() => read('use redis'), 'the rework');
+});
+
+test('the opening of a thread passes on when the message carrying it is withdrawn', async () => {
+  const { client, session, room, open, say, read, opened } = await discussed();
+  const first = await open(1);
+  room.full = true;
+  const messageId = randomUUID();
+  await say(first, 'never mind', messageId);
+  await say(first, 'rather this');
+  await client.request('chat.withdraw', { session: session.id, agent: 'look', messageId });
+  room.full = false;
+  await until(() => read('rather this'), 'the second message');
+  expect(opened('rather this')).toBe(true);
+});
+
+test('a thread message that leaves the queue with no runner frees its agent', async () => {
+  const { client, session, harness, room, open, say, read, opened } = await discussed();
+  const first = await open(1);
+  const second = await open(2);
+  const idle = () =>
+    until(() => !harness.runners.some((runner) => runner.opts.agent && !runner.closed), 'its end');
+
+  room.full = true;
+  await say(first, 'lost to the close');
+  await client.request('session.close', { session: session.id });
+  await client.request('session.resume', { session: session.id });
+  room.full = false;
+  await say(first, 'after the close');
+  await until(() => read('after the close'), 'the message after the close');
+  expect(opened('after the close')).toBe(true);
+  await idle();
+
+  room.full = true;
+  await say(second, 'lost to a failed start');
+  harness.startError = new Error('no process');
+  room.full = false;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  harness.startError = undefined;
+  await say(second, 'after the failure');
+  await until(() => read('after the failure'), 'the message after the failure');
+  expect(opened('after the failure')).toBe(true);
+});
+
+test('a spec change goes inside the block a thread message opens with', async () => {
+  const ctx = await boot(['e1']);
+  const { client, session, harness, env, root } = ctx;
+  const id = await agentWith(ctx, 'plan', QUESTIONS);
+  const folder = join(root, 'specs');
+  mkdirSync(folder);
+  const cart = (rules: string) => writeFileSync(join(folder, 'cart.md'), `# Cart\n\n${rules}\n`);
+  cart('Rules.');
+  writeFileSync(
+    join(folder, 'rucher-index.yaml'),
+    'version: 1\nentries:\n  - path: cart.md\n    description: "Cart"\n    type: feature\n',
+  );
+  const store = openCarnetStore({ env });
+  try {
+    const carnet = store.workspace('shop');
+    carnet.specs.add(session.id, { path: folder });
+    carnet.specs.piece(session.id, 'cart', { agent: 'look' });
+  } finally {
+    store.close();
+  }
+  cart('New rules.');
+
+  const { thread } = await client.request('discussion.open', {
+    session: session.id,
+    agent: 'look',
+    item: 'question',
+    n: 1,
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'thread', id: thread.id },
+    text: 'why?',
+  });
+  await until(() => lastRunner(harness, id).sent.at(-1)!.text.includes('why?'), 'the message');
+  const { text } = lastRunner(harness, id).sent.at(-1)!;
+  expect(text.match(/<rucher-context>/g)).toHaveLength(1);
+  expect(text).toContain('what your work relies on.\n</rucher-context>\n\nwhy?');
 });

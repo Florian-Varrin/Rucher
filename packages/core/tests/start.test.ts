@@ -52,7 +52,7 @@ beforeEach(async () => {
 const launchLine = (text: string) => text.split('\n').find((line) => line.startsWith('Launch: '));
 
 async function finishedImplement(name: string): Promise<void> {
-  await call('agent_start', { name, task: 't', kind: 'implement', worktree: `/wt/${name}` });
+  await call('agent_start', { name, task: 't', kind: 'implement', isolated: `/wt/${name}` });
   const path = join(root, `${name}-scratch.md`);
   writeFileSync(path, '## Done\n\nx');
   await call('agent_done', { name, report_path: path });
@@ -63,7 +63,7 @@ test('agent_start gives the exact launch: a fork with what it starts from, or th
     name: 'tidy',
     task: 't',
     kind: 'refactor',
-    worktree: '/wt/tidy',
+    isolated: '/wt/tidy',
     base_commit: 'abc123',
   });
   expect(launchLine(fork.text)).toBe(
@@ -92,7 +92,7 @@ test('agent_start gives the exact launch: a fork with what it starts from, or th
 });
 
 test('a custom fork kind gets its own contract at start and in its brief', async () => {
-  await call('agent_start', { name: 'tidy', task: 't', kind: 'refactor', worktree: '/wt/tidy' });
+  await call('agent_start', { name: 'tidy', task: 't', kind: 'refactor', isolated: '/wt/tidy' });
   const agent = carnet.agents.require(SESSION, 'tidy');
   expect(forkStartContext(agent)).toContain('Refactor without changing behaviour.');
   expect(carnet.brief(SESSION, 'tidy').contract).toBe('Refactor without changing behaviour.');

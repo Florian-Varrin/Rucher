@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,6 +10,7 @@ import {
   createClient,
   ERROR_CODES,
   type EventPayload,
+  isTimeout,
   type MethodResult,
   parseChatInput,
   type PermissionQuestion,
@@ -33,6 +34,9 @@ const CLIENT = { name: 'rucher-cli', version: packageJson.version };
 const serverPackage = () => import('@rucher/server');
 
 async function spawnServer(io: Io): Promise<void> {
+  if (runningServer(io.env)?.updating) {
+    throw new CliError('Rucher is being updated: the server starts again once it is done');
+  }
   const claude = (await serverPackage()).findClaudeCode(io.env);
   if (claude.warning) io.stderr(`warning: ${claude.warning}\n`);
   const self = rucherInjection();
@@ -55,7 +59,11 @@ async function spawnServer(io: Io): Promise<void> {
 const STOP_WAIT_MS = 15_000;
 
 // A server only answers its own protocol; `server.stop` is the same in all of them.
-async function stopSpeaking(io: Io, protocolVersion: number, force: boolean): Promise<StopResult> {
+export async function stopSpeaking(
+  io: Io,
+  protocolVersion: number,
+  force: boolean,
+): Promise<StopResult> {
   const socket = await connectSocket(serverSocketPath(io.env));
   const client = createClient(socketTransport(socket));
   try {
@@ -69,7 +77,7 @@ async function stopSpeaking(io: Io, protocolVersion: number, force: boolean): Pr
 async function serverGone(io: Io): Promise<void> {
   const deadline = Date.now() + STOP_WAIT_MS;
   while (runningServer(io.env)) {
-    if (Date.now() > deadline) throw new CliError('The older Rucher server did not stop in time');
+    if (Date.now() > deadline) throw new CliError('The Rucher server did not stop in time');
     await sleep(50);
   }
 }
@@ -98,6 +106,8 @@ export async function connectServer(
       clientInfo: CLIENT,
       ...(start ? { spawn: spawnNew } : {}),
     });
+  const logPath = serverLogPath(io.env);
+  const logged = sizeOf(logPath);
   try {
     return await open().catch(async (error: unknown) => {
       const mismatch = protocolMismatch(error);
@@ -111,10 +121,40 @@ export async function connectServer(
   } catch (error) {
     if (!start || !isUnavailable(error)) throw error;
     throw new CliError(
-      `The Rucher server did not start: ${(error as Error).message}`,
-      `see its log: ${serverLogPath(io.env)}`,
+      `The Rucher server did not start: ${saidSince(logPath, logged) ?? (error as Error).message}`,
+      `see its log: ${logPath}`,
     );
   }
+}
+
+function sizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+// The refusal a server that died at start wrote, with its hint.
+function saidSince(path: string, offset: number): string | undefined {
+  try {
+    const added = readFileSync(path).subarray(offset).toString();
+    const last = [...added.matchAll(/^error: /gm)].at(-1);
+    return last && added.slice(last.index + last[0].length).trimEnd();
+  } catch {
+    return undefined;
+  }
+}
+
+const ANSWER_WAIT_MS = 5_000;
+
+// Asks the running server, without waiting long for one that is stuck.
+export function askServer(io: Io, timeoutMs = ANSWER_WAIT_MS): Promise<Client> {
+  return connectOrSpawn({
+    socketPath: serverSocketPath(io.env),
+    clientInfo: CLIENT,
+    timeoutMs,
+  });
 }
 
 function isUnavailable(error: unknown): boolean {
@@ -126,7 +166,8 @@ export async function serverRun(io: Io): Promise<number> {
     await serverPackage()
   ).runServer({ env: io.env, version: packageJson.version });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => void server.stop());
+    // Ctrl+C is the user's own stop; a shutting down machine sends SIGTERM.
+    process.once(signal, () => void server.stop({ signal: signal === 'SIGTERM' }));
   }
   await server.stopped;
   return 0;
@@ -165,7 +206,11 @@ export async function serverStart(io: Io, json: boolean): Promise<number> {
 export function versionInfo(io: Io, json: boolean): number {
   io.stdout(
     json
-      ? `${JSON.stringify({ version: packageJson.version, protocolVersion: PROTOCOL_VERSION })}\n`
+      ? `${JSON.stringify({
+          version: packageJson.version,
+          protocolVersion: PROTOCOL_VERSION,
+          appVersion: packageJson.appVersion,
+        })}\n`
       : `${packageJson.version}\n`,
   );
   return 0;
@@ -174,8 +219,19 @@ export function versionInfo(io: Io, json: boolean): number {
 export async function serverStatus(io: Io, json: boolean): Promise<number> {
   let client: Client;
   try {
-    client = await connectServer(io, false);
+    client = await askServer(io);
   } catch (error) {
+    const mismatch = protocolMismatch(error);
+    if (mismatch) return otherProtocolStatus(io, mismatch, json);
+    const server = unanswering(io, error);
+    if (server) {
+      io.stdout(
+        json
+          ? `${JSON.stringify({ running: true, answering: false, pid: server.pid })}\n`
+          : `${unansweringText(server.pid)}\n`,
+      );
+      return 0;
+    }
     if (!isUnavailable(error)) throw error;
     io.stdout(json ? `${JSON.stringify({ running: false })}\n` : 'not running\n');
     return 1;
@@ -193,11 +249,41 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       ...(status.mcp ? [`mcp: ${status.mcp.url}`] : []),
       `log: ${status.logPath}`,
       ...(status.harness ? [harnessLine(status.harness)] : []),
+      ...(status.machine?.text ? [`machine: ${status.machine.text}`] : []),
+      ...(status.machine?.warning ? [status.machine.warning] : []),
       `clients: ${status.clients}, sessions: ${status.runners}`,
       ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',
   );
   if (status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
+  return 0;
+}
+
+// Holds the lock without listening, or listens without answering: starting, stopping or stuck.
+function unanswering(io: Io, error: unknown) {
+  if (!isUnavailable(error) && !isTimeout(error)) return undefined;
+  const lock = runningServer(io.env);
+  return lock?.updating ? undefined : lock;
+}
+
+function unansweringText(pid: number): string {
+  return `running: pid ${pid} does not answer. It may be starting or stopping: wait a minute. If it still does not answer, it is stuck: \`kill -9 ${pid}\` ends it, \`rucher resume\` reopens its sessions`;
+}
+
+// Only what the refusal of its handshake tells: it answers nothing else to this protocol.
+function otherProtocolStatus(io: Io, mismatch: ProtocolMismatchData, json: boolean): number {
+  const { server: protocolVersion, version, runners } = mismatch;
+  const pid = runningServer(io.env)?.pid;
+  const socketPath = serverSocketPath(io.env);
+  io.stdout(
+    json
+      ? `${JSON.stringify({ running: true, pid, version, protocolVersion, runners, socketPath })}\n`
+      : [
+          `running: ${pid ? `pid ${pid}, ` : ''}${version ? `version ${version}, ` : ''}protocol ${protocolVersion} (this CLI speaks ${PROTOCOL_VERSION})`,
+          `socket: ${socketPath}`,
+          ...(runners === undefined ? [] : [`sessions: ${runners}`]),
+        ].join('\n') + '\n',
+  );
   return 0;
 }
 
@@ -208,16 +294,24 @@ function harnessLine(harness: NonNullable<MethodResult<'server.status'>['harness
 export async function serverStop(io: Io, force: boolean): Promise<number> {
   let result: StopResult;
   try {
-    const client = await connectServer(io, false);
+    const client = await askServer(io);
     result = await client.request('server.stop', { force });
     client.close();
+    // A start made right after would find the closing server and leave none.
+    if (result.stopping) await serverGone(io);
   } catch (error) {
     const mismatch = protocolMismatch(error);
     if (mismatch) result = await stopSpeaking(io, mismatch.server, force);
-    else if (isUnavailable(error)) {
+    else {
+      const server = unanswering(io, error);
+      if (server) {
+        io.stderr(`nothing was stopped\n${unansweringText(server.pid)}\n`);
+        return 1;
+      }
+      if (!isUnavailable(error)) throw error;
       io.stdout('not running\n');
       return 0;
-    } else throw error;
+    }
   }
   if (result.stopping) {
     io.stdout(result.runners ? `stopping, closing ${result.runners} session(s)\n` : 'stopping\n');

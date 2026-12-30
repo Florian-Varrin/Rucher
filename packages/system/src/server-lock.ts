@@ -8,6 +8,10 @@ import { SystemError } from './system-error.ts';
 export interface ServerLock {
   pid: number;
   pidStart: string;
+  // Held by an update, so that no server starts while the files are replaced.
+  updating?: boolean;
+  // The Carnet schema the holder was built for.
+  schema?: number;
 }
 
 export function serverLockPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -22,7 +26,12 @@ function readLock(path: string): ServerLock | undefined {
   try {
     const lock = JSON.parse(readFileSync(path, 'utf8')) as Partial<ServerLock>;
     return Number.isInteger(lock.pid) && typeof lock.pidStart === 'string'
-      ? { pid: lock.pid!, pidStart: lock.pidStart }
+      ? {
+          pid: lock.pid!,
+          pidStart: lock.pidStart,
+          ...(lock.updating ? { updating: true } : {}),
+          ...(Number.isInteger(lock.schema) ? { schema: lock.schema! } : {}),
+        }
       : undefined;
   } catch {
     return undefined;
@@ -47,10 +56,18 @@ function errorCode(error: unknown): string | undefined {
 
 // A lock left by a dead process is taken over; a live holder keeps it. Creating by link() and
 // clearing by rename() keep every step atomic, so two takers of a stale lock never both win.
-export function takeServerLock(env: NodeJS.ProcessEnv = process.env): LockAttempt {
+export function takeServerLock(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { updating?: boolean; schema?: number } = {},
+): LockAttempt {
   const path = serverLockPath(env);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const own: ServerLock = { pid: process.pid, pidStart: processStart(process.pid) ?? '' };
+  const own: ServerLock = {
+    pid: process.pid,
+    pidStart: processStart(process.pid) ?? '',
+    ...(options.updating ? { updating: true } : {}),
+    ...(options.schema === undefined ? {} : { schema: options.schema }),
+  };
   const unique = () => `${path}.${process.pid}.${randomBytes(6).toString('hex')}`;
   const draft = unique();
   writeFileSync(draft, JSON.stringify(own), { mode: 0o600 });

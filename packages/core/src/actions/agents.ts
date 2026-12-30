@@ -1,9 +1,9 @@
-import { deliverText, LATER, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { deliverText, LATER, parseThen, RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
-import { type Agent, agentAccess } from '@rucher/carnet';
+import { type Agent, agentAccess, kindWord } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { copyRefusal, refuseOutsideCopy } from '../data-home.ts';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import {
   applicableThen,
@@ -15,21 +15,26 @@ import {
   statusAfterAnswers,
 } from '@rucher/carnet';
 import { type FindingInput } from '@rucher/carnet';
-import { renderFindings } from '@rucher/render';
+import { answersMessage, renderFindings } from '@rucher/render';
+import { answeredSinceEnd } from '../next-options.ts';
 import { thenContext } from '../next-steps.ts';
+import { hasInjectable } from './report.ts';
 import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
-import { reportPath, reportsDirectory } from '@rucher/system';
+import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
-import { requireNotHeld, runStepOf } from '../workflow-steps.ts';
+import { requireNotHeld, runStepOf } from '../chain-steps.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
+import { verifyRoutes } from '../verify-rounds.ts';
 import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
+import { noteTurnRecovered } from '../turn-failure.ts';
+import { checkSpecHandIn, isSpecAgent, rebaseSpecJob, specJobOf } from '../spec-job.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -68,9 +73,9 @@ export interface FinishResult {
 function keepReport(carnet: Carnet, agent: Agent, reportFile: string): string {
   if (!carnet.workspace) return reportFile;
   const destination = reportPath(carnet.workspace, agent.name, agent.id);
-  if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
-  mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
-  copyFileSync(reportFile, destination);
+  if (resolve(reportFile) === destination || !exists(reportFile)) return reportFile;
+  mkdir(reportsDirectory(carnet.workspace), { recursive: true });
+  copyFile(reportFile, destination);
   return destination;
 }
 
@@ -106,7 +111,7 @@ function finishBlocked(
   checkBlocked(agent.name, input);
   const blocked = { ...input.blocked, cause: input.blocked.cause.trim() };
   // A report is still the record of what was tried, even when the agent wrote none.
-  if (!existsSync(input.reportPath)) writeFileSync(input.reportPath, `# ${agent.name}\n`);
+  if (!exists(input.reportPath)) writeFile(input.reportPath, `# ${agent.name}\n`);
   const kept = keepReport(carnet, agent, input.reportPath);
   carnet.discussions.settle(agent.id, null, null);
   const report = readReport(kept);
@@ -124,7 +129,7 @@ function finishBlocked(
 function hasNothingToApply(agent: Agent): boolean {
   return (
     gesturesOf({ ...agent, nothingToApply: false }).includes('apply') &&
-    deliverOf(agent)?.level !== 'worktree' &&
+    deliverOf(agent)?.level !== 'isolated' &&
     WORKSPACE_PROVIDER.unchanged(agent)
   );
 }
@@ -139,6 +144,9 @@ export function finishWith(
   const agent = requireOpenAgent(carnet, session, name);
   if (input.blocked)
     return finishBlocked(carnet, session, agent, { ...input, blocked: input.blocked });
+  if (isSpecAgent(agent)) {
+    checkSpecHandIn(specJobOf(carnet, agent), readReport(input.reportPath));
+  }
   const produced = checkProduced(agent, input.produced, {
     questions: (input.questions?.length ?? 0) > 0,
     findings: (input.findings?.length ?? 0) > 0,
@@ -174,7 +182,10 @@ export function finishWith(
     if (appendable('questions')) sections.push(renderQuestions(open));
   }
   if (input.findings?.length) {
-    const routes = routesOf(handedIn, carnet.kinds());
+    const routes = [
+      ...routesOf(handedIn, carnet.kinds()),
+      ...verifyRoutes(carnet, handedIn, input.findings),
+    ];
     const findings = carnet.findings.replace(session, name, input.findings, routes);
     if (appendable('findings')) sections.push(renderFindings(findings));
   }
@@ -185,8 +196,17 @@ export function finishWith(
       handedIn,
       thenContext(carnet, session, handedIn, undefined, report),
     );
-    if (!applicable.includes(recommendedThen.then)) {
-      ignored = `recommended ${recommendedThen.then} ignored: not a next step of ${name} (${applicable.join(', ') || 'none'})`;
+    const empty =
+      parseThen(recommendedThen.then)?.primitive === 'inject' &&
+      !hasInjectable(carnet, handedIn, report);
+    const offered = empty
+      ? applicable.filter((text) => text !== recommendedThen!.then)
+      : applicable;
+    if (!offered.includes(recommendedThen.then)) {
+      const why = empty
+        ? `the report has no "## For the main" section to inject`
+        : `not a next step of ${name} (${offered.join(', ') || 'none'})`;
+      ignored = `recommended ${recommendedThen.then} ignored: ${why}`;
       recommendedThen = undefined;
     }
   }
@@ -213,6 +233,7 @@ export interface AnswerResult {
   discussing: Discussion[];
   // Set once every question is answered: the agent moved there.
   status: 'apply' | 'review' | null;
+  effects: AgentEffect[];
 }
 
 const keywordOf = (item: AnswerInput) => item.answer.trim().toLowerCase();
@@ -264,7 +285,10 @@ export function answer(
   const open = questions.filter((question) => question.answer === null).length;
   let status: AnswerResult['status'] = null;
   let current = agent;
-  if (!open) {
+  const served = runsAgents(carnet, session);
+  const atWork = served && agent.status === 'running';
+  let effects: AgentEffect[] = [];
+  if (!open && !atWork) {
     status = statusAfterAnswers(agent);
     carnet.events.log(session, { type: 'answered', agent: name });
     current = carnet.agents.update(session, name, { status, note: null });
@@ -276,6 +300,13 @@ export function answer(
       (discussion) =>
         discussion.item === 'question' && discussed.some((item) => item.n === discussion.n),
     );
+  const sent = given.map((item) => ({ n: item.n, answer: item.answer.trim() }));
+  if (atWork && sent.length) {
+    effects = [{ type: 'wake', agent: agent.id, message: answersMessage(sent) }];
+  } else if (served && status !== null && current.answerDiffers && !current.committed) {
+    const back = answersMessage(answeredSinceEnd(carnet, session, current));
+    ({ agent: current, effects } = modify(carnet, session, name, back));
+  }
   const lines = [...given]
     .sort((first, second) => first.n - second.n)
     .map((item) => `${item.n}. ${item.answer.trim()}`);
@@ -291,6 +322,7 @@ export function answer(
     total: questions.length,
     discussing,
     status,
+    effects,
   };
 }
 
@@ -305,17 +337,24 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   if (agent.status === 'closed') {
     throw new RucherError('INVALID_STATUS', `${name} is closed: start a new agent instead`);
   }
-  carnet.events.log(session, { type: 'answered', agent: name, note: text });
+  carnet.events.log(session, {
+    type: 'answered',
+    agent: name,
+    note: text,
+    ...(agent.status === 'running' ? {} : { payload: { resumed: true } }),
+  });
+  // Read before the write: the loop shows in what the agent waits on.
+  const runStep = runStepOf(carnet, agent);
+  const looping = runStep?.current === true && runStep.run.status === 'looping';
   const updated = carnet.agents.update(session, name, {
     status: 'running',
     note: null,
     blockedOn: null,
   });
-  // A loop's reviewer modified is the loop's Back: the round goes on from its side.
-  const runStep = runStepOf(carnet, agent);
-  const looping = runStep?.current === true && runStep.run.status === 'looping';
-  if (looping) carnet.runs.setStatus(runStep.run.id, 'running');
-  const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
+  clearTableOf(carnet, session, name);
+  noteTurnRecovered(carnet, agent.id);
+  const words = isSpecAgent(agent) ? rebaseSpecJob(carnet, agent, text) : text;
+  const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${words}` : words;
   return {
     agent: updated,
     effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],
@@ -357,6 +396,8 @@ export interface StepResult {
   released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
+  // Dropped with changes still applied.
+  applied?: boolean | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
   // Later after an agent: the one it waits on.
@@ -398,7 +439,13 @@ function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr')
   if (deliver?.level !== 'pr' || deliver.target !== 'own') {
     throw new RucherError(
       'DELIVER_INVALID',
-      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no worktree'}: ${step} is a step of a pr on its own branch`,
+      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no changes'}: ${step} is a step of a pr on its own branch`,
+    );
+  }
+  if (WORKSPACE_PROVIDER.unpublishable(agent)) {
+    throw new RucherError(
+      'DELIVER_INVALID',
+      `${agent.name}'s branch holds your uncommitted work: ${step} would publish it`,
     );
   }
   const before = PULL_REQUEST_BEFORE[step];
@@ -426,13 +473,17 @@ function stepEffects(
   return [{ type: 'wake', agent: agent.id, message }];
 }
 
+export function stillApplied(carnet: Carnet, agentId: number): boolean {
+  return carnet.applies.ofAgent(agentId).some((entry) => entry.state === 'applied');
+}
+
 /** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
 export function laterAgent(carnet: Carnet, session: string, name: string, after?: string): Agent {
   const agent = requireOpenAgent(carnet, session, name);
   if (!isUserActionStatus(agent.status)) {
     throw new RucherError(
       'INVALID_STATUS',
-      `${name} is not waiting on the supervisor: only a waiting item is put off`,
+      `${name} is not waiting on the user: only a waiting item is put off`,
     );
   }
   if (after === undefined) return carnet.agents.setLater(agent.id, 'plain');
@@ -449,9 +500,51 @@ export function laterAgent(carnet: Carnet, session: string, name: string, after?
   return carnet.agents.setLater(agent.id, 'after', after);
 }
 
+/** What refuses a step whatever its agent does next. */
+export function requireStep(carnet: Carnet, session: string, input: StepAgentInput): Agent {
+  const { name, commit, link } = input;
+  const agent = requireOpenAgent(carnet, session, name);
+  if (APPLY_STEPS.includes(input.step)) {
+    requireNotHeld(carnet, session, name, `${input.step}: it is applied once its loop ends`);
+  }
+  if (input.step === 'applying') {
+    if (agentAccess(agent) !== 'isolated') {
+      throw new RucherError(
+        'INVALID_KIND',
+        `${name} is ${kindWord(agent)}: only an agent working in an isolated space is applied`,
+      );
+    }
+    if (skipsApply(agent)) {
+      const deliver = deliverOf(agent)!;
+      throw new RucherError(
+        'DELIVER_INVALID',
+        `${name} delivers ${deliverText(deliver)}: its changes are never applied in the main repo`,
+      );
+    }
+  }
+  if (input.step === 'committed' && !commit) {
+    throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
+  }
+  const unapplied =
+    input.step === 'committed' && WORKSPACE_PROVIDER.unapplied(carnet, agent, commit);
+  if (unapplied) {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${name}'s work is not known to be in, so it stays open: ${unapplied}. Apply it with agent_apply, or name the commit that holds it unchanged; dropped gives it up`,
+    );
+  }
+  if (input.step === 'pushed' || input.step === 'pr') {
+    requirePullRequest(carnet, agent, input.step);
+  }
+  if (input.step === 'pr' && !link) {
+    throw new RucherError('LINK_REQUIRED', 'The pr step needs the PR link');
+  }
+  return agent;
+}
+
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
   const { name, commit, link, note } = input;
-  const agent = requireOpenAgent(carnet, session, name);
+  const agent = requireStep(carnet, session, input);
   const server = runsAgents(carnet, session);
   const result = (
     current: Agent | ClosedAgent,
@@ -466,9 +559,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     effects: server ? stepEffects(agent, current, input, looping) : [],
     ...extra,
   });
-  if (APPLY_STEPS.includes(input.step)) {
-    requireNotHeld(carnet, session, name, `${input.step}: it is applied once its loop ends`);
-  }
   switch (input.step) {
     case 'sent_back': {
       const sent = sendBackRound(carnet, session, name, note);
@@ -485,19 +575,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { laterAfter: after });
     }
     case 'applying': {
-      if (agentAccess(agent) !== 'worktree') {
-        throw new RucherError(
-          'INVALID_KIND',
-          `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
-        );
-      }
-      if (skipsApply(agent)) {
-        const deliver = deliverOf(agent)!;
-        throw new RucherError(
-          'DELIVER_INVALID',
-          `${name} delivers ${deliverText(deliver)}: its worktree is never applied in the main repo`,
-        );
-      }
       carnet.table.set(session, { text: `${name} applying` });
       const updated = carnet.agents.update(session, name, {
         status: agent.status,
@@ -511,8 +588,11 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated, { untriaged });
     }
     case 'committed': {
-      if (!commit) throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
+      // Committed by hand: what the server applied leaves its stack.
+      for (const entry of carnet.applies.ofAgent(agent.id)) {
+        if (entry.state === 'applied') carnet.applies.move(entry.id, 'committed');
+      }
       const deliver = deliverOf(agent);
       if (deliver?.level === 'pr' && deliver.target === 'own') {
         const updated = carnet.agents.update(session, name, {
@@ -525,10 +605,12 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       }
       const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return result(closed, { commit, released: WORKSPACE_PROVIDER.release(carnet, closed) });
+      return result(closed, {
+        commit,
+        released: WORKSPACE_PROVIDER.release(carnet, closed, commit),
+      });
     }
     case 'pushed': {
-      requirePullRequest(carnet, agent, 'pushed');
       carnet.events.log(session, { type: 'pushed', agent: name, note });
       const updated = carnet.agents.update(session, name, {
         status: 'apply',
@@ -539,8 +621,6 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       return result(updated);
     }
     case 'pr': {
-      requirePullRequest(carnet, agent, 'pr');
-      if (!link) throw new RucherError('LINK_REQUIRED', 'The pr step needs the PR link');
       carnet.events.log(session, { type: 'pr', agent: name, link, note });
       const closed = carnet.agents.drop(session, name, `pr ${link}`);
       clearTableOf(carnet, session, name);
@@ -549,7 +629,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     case 'dropped': {
       const closed = carnet.agents.drop(session, name, note);
       clearTableOf(carnet, session, name);
-      return result(closed);
+      return result(closed, { applied: stillApplied(carnet, agent.id) });
     }
     default: {
       const next =
@@ -559,18 +639,25 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
             ? 'running'
             : statusAfterAnswers(agent)
           : (DEFAULT_NEXT[input.step] as OpenAgentStatus));
-      carnet.events.log(session, { type: input.step, agent: name, note });
-      // A step means the human is handling the agent, so it no longer waits on another one.
+      if (next === 'running' && agent.status !== 'running') {
+        refuseOutsideCopy(copyRefusal(carnet, agent));
+      }
+      carnet.events.log(session, {
+        type: input.step,
+        agent: name,
+        note,
+        ...(next === 'running' && agent.status !== 'running' ? { payload: { resumed: true } } : {}),
+      });
+      const runStep = runStepOf(carnet, agent);
+      const out = runStep?.current === true && runStep.run.status === 'looping';
+      // A step means the human is handling the agent, so it no longer waits on another one, but
+      // for a looper left waiting: that is what says its round is out.
       const updated = carnet.agents.update(session, name, {
         status: next,
         note: note ?? null,
-        blockedOn: null,
+        ...(out && next !== 'running' ? {} : { blockedOn: null }),
       });
-      // A loop's reviewer resumed: the round goes on from its side.
-      const runStep = runStepOf(carnet, agent);
-      const looping =
-        runStep?.current === true && runStep.run.status === 'looping' && next === 'running';
-      if (runStep && looping) carnet.runs.setStatus(runStep.run.id, 'running');
+      const looping = out && next === 'running';
       const again = runStep && looping ? loopAgain(carnet, agent, runStep) : undefined;
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);

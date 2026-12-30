@@ -181,10 +181,12 @@ test('notify gives the target to the shell and skips the plugin when it shows it
 });
 
 test('onDrop hands the dropped paths and stops listening', async () => {
-  const dropped: string[][] = [];
-  const stop = tauriPlatform().onDrop!((paths) => dropped.push(paths));
-  events.handlers.get('rucher://drop')!({ payload: ['/a/b.md', '/a/c.png'] });
-  expect(dropped).toEqual([['/a/b.md', '/a/c.png']]);
+  const dropped: unknown[] = [];
+  const stop = tauriPlatform().onDrop!((paths, at) => dropped.push([paths, at]));
+  events.handlers.get('rucher://drop')!({
+    payload: { paths: ['/a/b.md', '/a/c.png'], x: 3, y: 4 },
+  });
+  expect(dropped).toEqual([[['/a/b.md', '/a/c.png'], { x: 3, y: 4 }]]);
   stop();
   await vi.waitFor(() => expect(events.stops.at(-1)).toHaveBeenCalled());
 });
@@ -221,12 +223,6 @@ test('clipboardImage asks the shell', async () => {
   expect(invoke).toHaveBeenCalledWith('clipboard_image');
 });
 
-test('editText passes the text', async () => {
-  invoke.mockResolvedValueOnce('edited');
-  expect(await tauriPlatform().editText('draft')).toBe('edited');
-  expect(invoke).toHaveBeenCalledWith('edit_text', { text: 'draft' });
-});
-
 test('currentPlatform picks tauri inside Tauri', () => {
   expect(currentPlatform().id).toBe('tauri');
 });
@@ -240,4 +236,30 @@ test('the app and the CLI tell their versions', async () => {
   const platform = tauriPlatform();
   expect(await platform.version!()).toBe('0.1.0-beta.1');
   expect(await platform.cliVersion!()).toEqual({ version: '0.7.0', protocolVersion: 3 });
+});
+
+test('clipboardText asks the shell', async () => {
+  invoke.mockResolvedValue('copied');
+  expect(await tauriPlatform().clipboardText!()).toBe('copied');
+  expect(invoke).toHaveBeenCalledWith('clipboard_text');
+});
+
+test('the update goes to the shell with nothing but the agreement', async () => {
+  const update = tauriPlatform().update!;
+  await update.check();
+  await update.start(true);
+  await update.status();
+  await update.cancel();
+  await update.release();
+  await update.dismiss();
+  await update.restartApp();
+  expect(invoke.mock.calls).toEqual([
+    ['rucher_update_check'],
+    ['rucher_update_start', { yes: true }],
+    ['rucher_update_status'],
+    ['rucher_update_cancel'],
+    ['rucher_update_release'],
+    ['rucher_update_dismiss'],
+    ['rucher_restart_app'],
+  ]);
 });
