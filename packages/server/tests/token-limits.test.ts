@@ -28,7 +28,7 @@ import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
-// A session woken by a report reads it, which closes its agent.
+// Whether a report wakes its session, which reads it and so closes its agent.
 let woken = false;
 
 afterEach(async () => {
@@ -106,7 +106,7 @@ async function serve(
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
-    ...(woken ? {} : { wakeDelayMs: 600_000 }),
+    ...(woken ? { wakeDelayMs: 200 } : {}),
     closeTimeoutMs: 1_000,
     aliveMs: 30,
     clock: time.now,

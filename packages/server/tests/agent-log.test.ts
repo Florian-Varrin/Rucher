@@ -46,6 +46,7 @@ async function boot(history?: Parameters<typeof startServer>[0]['history']) {
     pollMs: 20,
     idleMinutes: 0,
     decider: roomy,
+    wakeDelayMs: 200,
     closeTimeoutMs: 1_000,
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
