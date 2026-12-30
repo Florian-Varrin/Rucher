@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, join } from 'node:path';
+import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { absolute, AsyncQueue, compactedLabel, withoutSessionEnv } from '@rucher/core';
 import {
@@ -19,8 +19,8 @@ import { startWorker, type Worker, type WorkerHost } from './child.ts';
 import { type Conversations, type HeldInput, Recorder, userEntry } from './conversation.ts';
 import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
 import { passes } from './failure.ts';
-import { refusal, subagentRefusal } from './gate.ts';
-import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing } from './ipc.ts';
+import { owns, refusal, subagentRefusal } from './gate.ts';
+import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing, Update } from './ipc.ts';
 import { describeTool } from './tool-line.ts';
 import { toolId, Translator } from './translate.ts';
 
@@ -61,6 +61,23 @@ export interface GrokBuildHooks {
 
 const NO_SANDBOX =
   'The Grok sandbox cannot run on this computer: Rucher’s guard works alone, and a program that writes outside the worktree by itself is not stopped.';
+
+const UNGUARDED =
+  'Grok made a tool call without running Rucher’s guard, so the agent was stopped: its hooks did not run.';
+
+// The calls, as the stream names them, that the guard's hook always sees first. Todo lists run none.
+const HOOKED = new Set([
+  'shell',
+  'edit',
+  'delete',
+  'read',
+  'grep',
+  'glob',
+  'mcp',
+  'task',
+  'generateImage',
+  'applyAgentDiff',
+]);
 
 const NOT_SENT =
   'Grok refused this message: it was not sent, nor anything that was waiting to go with it, and will not be sent again.';
@@ -119,6 +136,11 @@ interface Pending {
   compaction?: { shown: boolean; done: boolean };
 }
 
+function commandOf(input: unknown): string {
+  const { command } = (input ?? {}) as { command?: unknown };
+  return typeof command === 'string' ? command : '';
+}
+
 // Each image's label is in the text, for the model to tie them.
 function outgoing(input: RunnerInput): Outgoing {
   const images = input.images ?? [];
@@ -173,6 +195,11 @@ export class GrokBuildRunner implements Runner {
   private readonly asked = new Map<string, Asked>();
   // The commands the guard is still looking at before they are asked.
   private readonly judging = new Set<number>();
+  // The calls the hook has shown, by id.
+  private readonly hooked = new Set<string>();
+  // The shell's hook has ids of its own: how many times each command was shown and has not ended.
+  private readonly shown = new Map<string, number>();
+  private readonly ended = new Set<string>();
   // The commands allowed for as long as this runner lives.
   private readonly allowed = new Set<string>();
 
@@ -211,9 +238,14 @@ export class GrokBuildRunner implements Runner {
     // Before the process: a folder that cannot be made must leave none behind.
     this.writeFolder();
     const mark = randomUUID();
+    const env = workerEnv(host, opts.env);
+    // Grok reads the hooks of the git root: a repository around the start folders would hide theirs.
+    env.GIT_CEILING_DIRECTORIES = [this.folders, env.GIT_CEILING_DIRECTORIES]
+      .filter(Boolean)
+      .join(delimiter);
     this.worker = startWorker(
       host,
-      { ...workerEnv(host, opts.env), [PROCESS_MARK]: mark },
+      { ...env, [PROCESS_MARK]: mark },
       { message: (message) => this.receive(message), exit: (reason) => this.exited(reason) },
     );
     if (this.worker.pid !== undefined) {
@@ -418,17 +450,75 @@ export class GrokBuildRunner implements Runner {
   }
 
   private ask(id: number, request: Approval): void {
-    if (request.kind !== 'shell') return this.asks(id, request);
+    if (request.kind === 'mcp' || request.kind === 'read') return this.asks(id, request);
+    const shell = request.kind === 'shell';
+    // The hook comes before the request: without it the guard is not running.
+    if (!shell && !this.hooked.has(request.toolCallId ?? '')) return this.unguarded();
     this.judging.add(id);
-    const input = { command: request.command, cwd: request.workingDirectory };
-    void this.checked({ event: 'preToolUse', tool: 'Shell', input }).then(({ deny }) => {
+    const call: HookCall = shell
+      ? { tool: 'Shell', input: { command: request.command, cwd: request.workingDirectory } }
+      : { tool: request.kind === 'write' ? 'Write' : 'Delete', input: { file_path: request.path } };
+    void this.checked({ ...call, event: 'preToolUse' }).then(({ deny }) => {
       if (!this.judging.delete(id)) return;
       if (deny !== undefined) return this.refuse(id, deny);
+      if (!shell && this.own(request.path)) {
+        this.worker.send({ type: 'approval', id, allow: true });
+        return;
+      }
       if (this.opts.permissionMode === 'auto') {
-        return this.refuse(id, request.reason ?? 'Refused by auto-review');
+        const reason = 'reason' in request ? request.reason : undefined;
+        return this.refuse(id, reason ?? 'Refused by auto-review');
       }
       this.asks(id, request);
     });
+  }
+
+  // Grok takes the folders it is given beside its own for outside its workspace.
+  private own(path: string): boolean {
+    const { agent, access, roots } = this.opts;
+    return agent !== undefined && access !== 'main' && owns(roots, path);
+  }
+
+  private saw(call: HookCall): void {
+    if (call.event !== 'preToolUse') return;
+    if (call.tool !== 'Shell') {
+      if (call.id) this.hooked.add(call.id);
+      return;
+    }
+    const command = commandOf(call.input);
+    this.shown.set(command, (this.shown.get(command) ?? 0) + 1);
+  }
+
+  // Whether this update tells of a call that ran with no hook.
+  private unseen({ type, callId, toolCall }: Update): boolean {
+    const kind = toolCall?.type ?? '';
+    const status = (toolCall?.result as { status?: string } | undefined)?.status;
+    if (type !== 'tool-call-completed' || !HOOKED.has(kind)) return false;
+    const seen =
+      kind === 'shell' ? this.release(callId ?? '', commandOf(toolCall?.args)) : undefined;
+    // One that failed may never have run.
+    return status === 'success' && !(seen ?? this.hooked.has(callId ?? ''));
+  }
+
+  // Whether the hook showed this command. An end told again is not another call.
+  private release(callId: string, command: string): boolean {
+    if (this.ended.has(callId)) return true;
+    this.ended.add(callId);
+    const count = this.shown.get(command);
+    if (!count) return false;
+    if (count === 1) this.shown.delete(command);
+    else this.shown.set(command, count - 1);
+    return true;
+  }
+
+  // The fence is gone: nothing more may run.
+  private unguarded(): void {
+    const [running] = this.pending.keys();
+    if (running !== undefined) this.worker.send({ type: 'cancel', seq: running });
+    this.cancelAsked();
+    this.emit(this.translator.end());
+    this.write({ turn: 'closed' });
+    this.abandon({ kind: 'other', message: UNGUARDED });
   }
 
   private asks(id: number, request: Approval): void {
@@ -539,6 +629,7 @@ export class GrokBuildRunner implements Runner {
         });
         return;
       case 'hook':
+        this.saw(message.call);
         this.answer(message.id, message.call);
         return;
       case 'approve':
@@ -577,7 +668,10 @@ export class GrokBuildRunner implements Runner {
           this.output.push({ type: 'compacting', active: true });
         } else if (update.type === 'summary-completed') {
           this.compacted('auto', update.failed === true);
-        } else this.emit(this.translator.update(update));
+        } else {
+          this.emit(this.translator.update(update));
+          if (this.unseen(update)) this.unguarded();
+        }
         return;
       }
       case 'summary':
@@ -609,7 +703,7 @@ export class GrokBuildRunner implements Runner {
     this.write({ held: [] });
   }
 
-  // The conversation never opened, and never will: the runner ends.
+  // The conversation cannot go on: the runner ends.
   private abandon(failure: Failure): void {
     if (this.pending.size > 0) this.fail(failure);
     else this.output.push({ type: 'error', message: failureReason(failure, this.host.env) });
@@ -663,6 +757,8 @@ export class GrokBuildRunner implements Runner {
     if (!pending) return;
     this.pending.delete(seq);
     this.cancelAsked();
+    // A call with no end by now gets none.
+    this.shown.clear();
     const interrupted = status === 'cancelled' || this.interrupted === seq;
     if (this.interrupted === seq) this.interrupted = undefined;
     const { input, compaction, started, takenUp } = pending;

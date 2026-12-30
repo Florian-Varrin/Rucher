@@ -38,6 +38,7 @@ async function ask(): Promise<void> {
     tool: given.tool_name,
     input: given.tool_input,
     cwd: given.cwd,
+    id: given.tool_use_id,
     server: given.mcp_server_name,
   };
   const socket = connect(socketPath);

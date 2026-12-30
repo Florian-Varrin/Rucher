@@ -212,6 +212,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Options are forgotten between processes**: give MCP servers, disallowed tools and local options again to `Agent.resume`.
 - **The SDK writes in `~/.cursor/projects`** whatever the store: `CURSOR_DATA_DIR` moves it. The login stays in `~/.cursor/sdk/auth.json`.
 - **The sandbox refuses to start where user namespaces are restricted** (Ubuntu's AppArmor).
+- **The SDK takes the git root around its `cwd` as the project** (live, 2026-12-30): in a repository, the hooks of a nested start folder are never read and nothing says so. The worker's `GIT_CEILING_DIRECTORIES` holds the start folders.
+- **A `dirs` folder is outside the SDK's workspace**: a write there asks with `Out of workspace`, and auto-review's mode asks `onToolApproval` too. `/tmp` is writable to anyone, so a trial under it shows none of this.
+- **What runs `preToolUse`** (live, 2026-12-30): `Shell`, file tools, `Grep` (globs too), `ReadLints`, MCP calls, always before the approval request; `updateTodos` runs none. `tool_use_id` is the stream's `callId`, except for `Shell`.
 - **A hook payload carries the account's email**: never log one whole. `failClosed` blocks on a crash and on invalid JSON, and the model reads `user_message`, not `agent_message`.
 - **`JsonlLocalAgentStore` locks within one process only** and rewrites whole files: processes sharing a folder lose each other's records without an error. One folder per conversation.
 - **A turn cut before its first save cannot be resumed**: `resumeTurn()` throws `resume_nothing_saved` and the prompt is not in the conversation (read in the SDK's code, not reproduced).

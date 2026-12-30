@@ -1,6 +1,7 @@
 // What is refused whatever the agent's contract says: Grok's own tools and Rucher's start folders.
-import { basename, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { absolute, inside, shellCommands, shellWrites } from '@rucher/core';
+import { lstat, realPathStrict, strictlyInside } from '@rucher/system';
 import { grokBuildDialect } from './dialect.ts';
 
 // Any other tool is refused: an unknown one may write or run what the guard cannot read.
@@ -99,6 +100,67 @@ function touches(command: string, cwd: string, folders: string): boolean {
 function loosens(command: string, cwd: string): boolean {
   const written = shellWrites(command, cwd).flatMap((write) => write.path ?? []);
   return [...written, ...paths(command, cwd)].some((path) => PERMISSIONS.test(path));
+}
+
+// Where a write really lands, links followed. Undefined when that cannot be told.
+function landing(path: string): string | undefined {
+  // '..' after a link is not where its text says.
+  if (path.split(/[\\/]/).includes('..')) return undefined;
+  const missing: string[] = [];
+  for (let head = resolve(path); ; head = dirname(head)) {
+    try {
+      lstat(head);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== 'ENOENT' || head === dirname(head)) return undefined;
+      missing.unshift(basename(head));
+      continue;
+    }
+    try {
+      // Throws on a link to nothing, which a write would follow.
+      return join(realPathStrict(head), ...missing);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+// What runs code or grants rights later, even in a folder of the agent's own.
+const SENSITIVE = /^\.(git|cursor)$/i;
+
+// A link standing at the root is not followed, or whoever puts it there would move the fence.
+function holds(root: string, target: string): boolean {
+  const parent = landing(dirname(root));
+  if (!parent) return false;
+  const real = join(parent, basename(root));
+  try {
+    if (lstat(real).isSymbolicLink()) return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+  }
+  // A report or notes, maybe not written yet: nothing is ever under one.
+  if (extname(real) === '.md') return target === real;
+  if (!strictlyInside(target, real)) return false;
+  return !relative(real, target)
+    .split(sep)
+    .some((name) => SENSITIVE.test(name));
+}
+
+// A write goes through every name of a file, and the others may be anywhere.
+function hardLinked(path: string): boolean {
+  try {
+    const stats = lstat(path);
+    return !stats.isDirectory() && stats.nlink > 1;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
+// Whether the path is one of these files, or under one of these folders.
+export function owns(roots: string[], path: string): boolean {
+  const target = isAbsolute(path) ? landing(path) : undefined;
+  if (target === undefined || hardLinked(target)) return false;
+  return roots.some((root) => holds(root, target));
 }
 
 export function subagentRefusal(): string {

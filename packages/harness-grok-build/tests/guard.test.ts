@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  symlinkSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,6 +203,190 @@ test('runs a command in the folder it was judged in', async () => {
     { command: 'ls', cwd: join(worktree, 'sub') },
     undefined,
   ]);
+});
+
+test('keeps the guard when the run folder is in a git repository', async () => {
+  const { worktree, outside, runDirectory, opts } = place();
+  execFileSync('git', ['init', '-q', runDirectory]);
+  const steps = [use('Write', { file_path: join(outside, 'a.txt'), content: 'a' })];
+  const { until, calls } = await turn([{ steps }], opts, { preToolUse: guard(worktree) });
+  await until('turn-end');
+  expect(verdicts(calls())).toEqual(['deny']);
+});
+
+const done = (type: string, callId = 'c', command = 'ls', status = 'success') => ({
+  type: 'tool-call-completed',
+  callId,
+  toolCall: { type, args: { command }, result: { status, value: {} } },
+});
+
+const change = (path: string, id = 'w') => [
+  {
+    type: '$hook',
+    payload: {
+      hook_event_name: 'preToolUse',
+      tool_name: 'Write',
+      tool_use_id: id,
+      tool_input: { file_path: path },
+      cwd: '',
+    },
+  },
+  { type: '$ask', request: { kind: 'write', toolCallId: id, path, isNewFile: true, diff: '' } },
+];
+
+describe('a call that ran with no hook', () => {
+  test.each([
+    ['a command', [done('shell')]],
+    ['a command after another one’s hook', [shell('pwd'), done('shell')]],
+    [
+      'a command after a timed out one',
+      [shell('ls'), done('shell', 'a', 'ls', 'error'), done('shell', 'b')],
+    ],
+    ["a file change after another one's hook", [change('/x', 'other')[0]!, done('edit')]],
+    ['an approval of a file change', [change('/x')[1]!, done('edit', 'w')]],
+  ])('stops the agent: %s', async (_name, steps) => {
+    const { opts } = place();
+    const { until, events, calls } = await turn([{ steps }], opts);
+    await until('turn-end');
+    expect(events).toContainEqual({
+      type: 'error',
+      message: expect.stringContaining('without running Rucher’s guard'),
+    });
+    expect(events.at(-1)).toEqual({ type: 'turn-end', reason: 'failed', refused: true });
+    expect(calls().filter((one) => one.call === 'ask' && one.given.kind === 'approved')).toEqual(
+      [],
+    );
+  });
+});
+
+test('takes an end told twice for one call', async () => {
+  const { opts } = place();
+  const steps = [shell('ls'), done('shell'), done('shell')];
+  const { until, events } = await turn([{ steps }], opts);
+  await until('turn-end');
+  expect(events.at(-1)).toEqual({ type: 'turn-end', reason: 'done' });
+});
+
+describe.each(['default', 'auto'])('a file change Grok asks about in %s mode', (permissionMode) => {
+  // The decisions, and how many reached the person.
+  async function asked(
+    paths: string[],
+    opts: StartOpts,
+    preToolUse?: GrokBuildHooks['preToolUse'],
+  ) {
+    const steps = paths.flatMap((path, index) => change(path, `w${index}`));
+    const host = await turn(
+      [{ steps }],
+      { ...opts, permissionMode },
+      preToolUse ? { preToolUse } : {},
+    );
+    let answered = 0;
+    while (!host.events.some((event) => event.type === 'turn-end')) {
+      const next = asks(host.events)[answered];
+      if (next) {
+        answered++;
+        host.runner.resolvePermission(next.id, false);
+      } else await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const decisions = host
+      .calls()
+      .filter((one) => one.call === 'ask')
+      .map((one) => one.given.kind as string);
+    return { decisions, answered };
+  }
+
+  test('is approved in the worktree, the report and the notes only', async () => {
+    const { worktree, outside, runDirectory, opts } = place();
+    const report = join(runDirectory, 'report.md');
+    const notes = join(runDirectory, 'notes.md');
+    symlinkSync(outside, join(worktree, 'out'));
+    symlinkSync(join(outside, 'none'), join(worktree, 'dangling'));
+    const own = [join(worktree, 'a', 'b.txt'), report, notes];
+    const others = [
+      join(outside, 'a.txt'),
+      join(runDirectory, 'other.md'),
+      join(worktree, 'out', 'a.txt'),
+      join(worktree, 'dangling'),
+      `${worktree}/out/../a.txt`,
+      join(worktree, '.git', 'config'),
+      join(worktree, '.cursor', 'hooks.json'),
+      worktree,
+    ];
+    const { decisions, answered } = await asked([...own, ...others], {
+      ...opts,
+      roots: [worktree, report, notes],
+    });
+    expect(decisions).toEqual([...own.map(() => 'approved'), ...others.map(() => 'rejected')]);
+    expect(answered).toBe(permissionMode === 'default' ? others.length : 0);
+  });
+
+  test.each([
+    ['the report linked to an outside file', 'report'],
+    ['the notes linked to an outside folder', 'notes'],
+    ['the worktree replaced by a link', 'worktree'],
+  ])('is not approved through %s', async (_name, linked) => {
+    const { worktree, outside, runDirectory, opts } = place();
+    const report = join(runDirectory, 'report.md');
+    const notes = join(runDirectory, 'notes.md');
+    const file = join(outside, 'file');
+    writeFileSync(file, '');
+    const paths = { report: [report, file], notes: [join(notes, 'key'), join(outside, 'key')] };
+    if (linked === 'report') symlinkSync(file, report);
+    if (linked === 'notes') symlinkSync(outside, notes);
+    if (linked === 'worktree') {
+      rmSync(worktree, { recursive: true });
+      symlinkSync(outside, worktree);
+    }
+    const { decisions } = await asked(
+      paths[linked as keyof typeof paths] ?? [join(worktree, 'a.txt')],
+      { ...opts, roots: [worktree, report, notes] },
+    );
+    expect(new Set(decisions)).toEqual(new Set(['rejected']));
+  });
+
+  test('is not approved through a hard link to an outside file', async () => {
+    const { worktree, outside, runDirectory, opts } = place();
+    const report = join(runDirectory, 'report.md');
+    const inside = join(worktree, 'h');
+    const file = join(outside, 'file');
+    writeFileSync(file, '');
+    linkSync(file, report);
+    linkSync(file, inside);
+    const { decisions } = await asked([report, inside], { ...opts, roots: [worktree, report] });
+    expect(decisions).toEqual(['rejected', 'rejected']);
+  });
+
+  test('is never approved under a report or notes', async () => {
+    const { runDirectory, opts } = place();
+    const notes = join(runDirectory, 'notes.md');
+    mkdirSync(notes);
+    const { decisions } = await asked([join(notes, 'a')], { ...opts, roots: [notes] });
+    expect(decisions).toEqual(['rejected']);
+  });
+
+  test('is never approved over Rucher’s guard', async () => {
+    const { worktree, opts } = place();
+    const { decisions, answered } = await asked([join(worktree, 'a.txt')], opts, () => ({
+      decision: 'deny',
+      reason: 'no',
+    }));
+    expect(decisions).toEqual(['rejected']);
+    expect(answered).toBe(0);
+  });
+
+  test('is not approved in a repo for a read-only agent, nor for a session', async () => {
+    const { worktree, runDirectory, opts } = place();
+    const paths = [join(worktree, 'a.txt')];
+    const readOnly = await asked(paths, {
+      ...opts,
+      access: 'read-only',
+      roots: [join(runDirectory, 'report.md')],
+    });
+    expect(readOnly.decisions).toEqual(['rejected']);
+    const { agent: _agent, ...main } = opts;
+    const session = await asked(paths, { ...main, access: 'main' });
+    expect(session.decisions).toEqual(['rejected']);
+  });
 });
 
 test('removes from the start folder what is not Rucher’s', async () => {

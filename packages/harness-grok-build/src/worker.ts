@@ -136,9 +136,9 @@ function approve(request: ToolApprovalRequest, signal: AbortSignal): Promise<Too
   if (request.kind === 'mcp' && request.serverName === 'rucher') {
     return Promise.resolve({ kind: 'approved' });
   }
-  // Auto-review decided: the agent reads why. A command is still shown to the guard: one of the
-  // SDK's shells runs no hook.
-  if (config.autoReview && request.kind !== 'shell') {
+  // Auto-review decided: the agent reads why. A command is still shown to the guard, since one of
+  // the SDK's shells runs no hook, and a file change may be in what the agent owns.
+  if (config.autoReview && (request.kind === 'mcp' || request.kind === 'read')) {
     const reason = ('reason' in request && request.reason) || 'Refused by auto-review';
     return Promise.resolve({ kind: 'rejected', reason });
   }

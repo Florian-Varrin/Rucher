@@ -1,6 +1,6 @@
 // Stands for @cursor/sdk in the worker: it plays a script and notes what it was asked. No network.
-import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FakeRun {
@@ -67,9 +67,21 @@ interface HookEntry {
   timeout: number;
 }
 
+// The SDK takes the git root around the start folder as the project, whose hooks it reads.
+function project(cwd: string): string {
+  try {
+    const quiet: ['ignore', 'pipe', 'ignore'] = ['ignore', 'pipe', 'ignore'];
+    const options = { cwd, encoding: 'utf8' as const, stdio: quiet };
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim();
+  } catch {
+    return cwd;
+  }
+}
+
 // As the SDK runs a hook: with failClosed, anything but a readable answer refuses.
 function hook(local: Local, payload: Record<string, unknown>): Promise<unknown> {
-  const file = join(local.cwd!, '.cursor', 'hooks.json');
+  const file = join(project(local.cwd!), '.cursor', 'hooks.json');
+  if (!existsSync(file)) return Promise.resolve({ permission: 'allow' });
   const { hooks } = JSON.parse(readFileSync(file, 'utf8')) as {
     hooks: Record<string, HookEntry[]>;
   };

@@ -58,6 +58,8 @@ export interface HookCall {
   tool?: string;
   input?: unknown;
   cwd?: string;
+  // The call's id in the stream, a shell's aside.
+  id?: string;
   // The MCP server of the tool.
   server?: string;
 }

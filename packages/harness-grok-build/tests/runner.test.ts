@@ -23,6 +23,18 @@ const modelCall = (inputTokens: number) => ({
 
 const ok = { status: 'success', value: {} };
 
+// The SDK shows each call to the hook before it runs, a shell's under an id of its own.
+const hooked = (tool: string, id: string) => ({
+  type: '$hook',
+  payload: {
+    hook_event_name: 'preToolUse',
+    tool_name: tool,
+    tool_use_id: id,
+    tool_input: tool === 'Shell' ? { command: 'pnpm test', cwd: '' } : {},
+    cwd: '',
+  },
+});
+
 describe('a turn', () => {
   test('gives thoughts, text, tool calls, usage, context and history', async () => {
     const { harness, given, started, home } = setup({
@@ -34,8 +46,10 @@ describe('a turn', () => {
             { type: 'thinking-completed', thinkingDurationMs: 12 },
             { type: 'text-delta', text: 'Reading' },
             call('a\nb', 'read', { path: '/repo/notes.txt' }),
+            hooked('Read', 'a\nb'),
             call('a\nb', 'read', { path: '/repo/notes.txt' }, ok),
             call('c', 'shell', { command: 'pnpm test' }),
+            hooked('Shell', 'other'),
             call(
               'c',
               'shell',
@@ -43,13 +57,14 @@ describe('a turn', () => {
               { status: 'success', value: { exitCode: 1, stdout: 'nope' } },
             ),
             modelCall(1000),
-            call('d', 'generateImage', { prompt: 'a bee' }),
-            call('d', 'generateImage', { prompt: 'a bee' }, ok),
+            call('d', 'updateTodos', { todos: [] }),
+            call('d', 'updateTodos', { todos: [] }, ok),
             call('e', 'mcp', {
               providerIdentifier: 'rucher',
               toolName: 'agent_update',
               args: { name: 'x', status: 'running' },
             }),
+            hooked('MCP:agent_update', 'e'),
             call('e', 'mcp', {}, ok),
             modelCall(1500),
             { type: 'text-delta', text: 'Done.' },
@@ -76,8 +91,8 @@ describe('a turn', () => {
       ['a_b', 'reads `/repo/notes.txt`', 'done'],
       ['c', 'runs `pnpm test`', 'started'],
       ['c', 'runs `pnpm test`', 'failed'],
-      ['d', 'uses generateImage', 'started'],
-      ['d', 'uses generateImage', 'done'],
+      ['d', 'uses updateTodos', 'started'],
+      ['d', 'uses updateTodos', 'done'],
       ['e', 'uses mcp__rucher__agent_update', 'started'],
       ['e', 'uses mcp__rucher__agent_update', 'done'],
     ]);
