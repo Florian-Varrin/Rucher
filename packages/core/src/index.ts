@@ -271,6 +271,7 @@ export {
   type PrepareNewOptions,
   prepareResume,
   chooseSessionRun,
+  sessionRunChoices,
   prepareServerNew,
   type PrepareServerNewOptions,
   prepareServerResume,

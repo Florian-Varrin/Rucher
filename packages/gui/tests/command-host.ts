@@ -86,6 +86,8 @@ export function host(over: Partial<CommandHost> = {}): CommandHost & { calls: st
     pin: record('pin'),
     unpin: record('unpin'),
     createSession: record('new'),
+    compactTakesFocus: true,
+    agentTakesFocus: () => true,
     createTempSession: record('tmp'),
     ...over,
   };

@@ -37,6 +37,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'state.subscribe',
     'workspace.list',
     'session.list',
+    'session.choices',
     'session.create',
     'session.resume',
     'session.close',

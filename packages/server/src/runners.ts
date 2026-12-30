@@ -33,6 +33,7 @@ import {
   type SessionVia,
   type QueuedMessage as QueuedRow,
   chooseSessionRun,
+  sessionRunChoices,
   type HarnessCatalogue,
   restateDue,
   sessionContext,
@@ -110,12 +111,19 @@ import {
   type RunnerInput,
   type SessionSummary,
   slashName,
+  type MethodParams,
   type MethodResult,
   type ModelInfo,
   type SendMoment,
   type SendTiming,
 } from '@rucher/protocol';
-import { AgentRunners, type MainState, type Resumed, type IdleDelays } from './agent-runners.ts';
+import {
+  AgentRunners,
+  type MainState,
+  type Resumed,
+  type IdleDelays,
+  refuseFocus,
+} from './agent-runners.ts';
 import type { MachineMonitor } from '@rucher/system';
 import type { PausableAgents } from './pauser.ts';
 import type { Room } from './room.ts';
@@ -1226,6 +1234,16 @@ export class Runners {
       }
     }
     throw new RucherError('SESSION_NOT_FOUND', `Unknown session ${reference}`, 'rucher sessions');
+  }
+
+  choices(params: MethodParams<'session.choices'>): MethodResult<'session.choices'> {
+    return sessionRunChoices(this.options.store.workspace(params.workspace), {
+      harness: params.harness,
+      model: params.model,
+      effort: params.effort,
+      env: this.options.env,
+      catalogue: (id) => this.catalogueOf(id),
+    });
   }
 
   create(params: {
@@ -2670,6 +2688,11 @@ export class Runners {
       `The ${harness.id} harness cannot compact`,
     );
     if (target.to === 'main' && !this.compactAvailable(session)) throw refused;
+    // Before anything is resumed or compacted.
+    if (target.to === 'main' || target.to === 'all') refuseFocus(harness, focus);
+    if (target.to === 'all') {
+      for (const agent of this.agents.workingHarnesses(session.id)) refuseFocus(agent, focus);
+    }
     switch (target.to) {
       case 'agent':
         return this.agents.compact(carnet.agents.require(session.id, target.name).id, focus);

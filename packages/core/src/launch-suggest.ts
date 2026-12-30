@@ -8,7 +8,6 @@ import {
   type HarnessId,
   type KindCatalog,
   type ModelInfo,
-  modelNamed,
   type RunPair,
   type LaunchSuggestParamsSchema,
   type LaunchSuggestResultSchema,
@@ -35,7 +34,7 @@ import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import type { OpenSpecs } from './specs.ts';
 import { configLevels } from './config.ts';
-import { harnessCatalogue, servedHarnessIds } from './harnesses/served.ts';
+import { harnessCatalogue, modelOffer, servedHarnessIds } from './harnesses/served.ts';
 import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS, textProblem } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
@@ -314,20 +313,7 @@ export function suggestLaunch(
 
   const catalogue = harnessCatalogue(session, host)(harness);
   const offered = catalogue.models ?? [];
-  const unheldModel =
-    !!input.model && offered.length > 0 && !modelNamed(offered, input.model) ? input.model : null;
-  // A cold agent with no model named runs the account's default one.
-  const runs =
-    (model === unheldModel ? null : model) ??
-    (mode === 'cold' ? offered.find((one) => one.default)?.id : undefined);
-  const taken = runs
-    ? (modelNamed(offered, runs)?.efforts ?? (catalogue.efforts?.(runs) as Effort[] | undefined))
-    : undefined;
-  const unheld = [
-    ...(unheldModel ? ['model' as const] : []),
-    ...(input.effort && taken && !taken.includes(input.effort) ? ['effort' as const] : []),
-  ];
-
+  const { taken, unheld } = modelOffer(catalogue, input, { model, cold: mode === 'cold' });
   return {
     kind,
     chain: chainStart?.name ?? null,

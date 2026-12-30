@@ -1,11 +1,14 @@
-import { createSSRApp } from 'vue';
+import { createSSRApp, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair, type SessionSummary } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createDesk } from '../src/desk/store.ts';
+import { createDesk, type SessionRun } from '../src/desk/store.ts';
+import { followChoices, withRun } from '../src/tree/session-choices.ts';
+import { actionCall, offered } from '../src/shell/actions.ts';
+import { type CommandHost, COMMANDS } from '../src/shell/commands.ts';
 import TreeView from '../src/tree/Tree.vue';
 import {
   groupSessions,
@@ -291,6 +294,47 @@ test('a temporary session, named or not, is selected and marked tmp', async () =
   desk.stop();
 });
 
+test('a session is created on what was picked, and a harness with no terminal keeps Detach', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const choices = await desk.request('session.choices', { workspace: 'shop' });
+  expect(choices.harness).toBe('claude-code');
+  const created = await desk.createSession('shop', 'other', false, { harness: 'grok-build' });
+  expect(created).toMatchObject({ harness: 'grok-build', runLabel: 'grok' });
+  expect(sessionActions(created.can)).toContain('detach');
+  expect(created.can.detach).toBe(false);
+  desk.stop();
+});
+
+test('after a switch of harness, the model and effort it does not take are dropped', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const run = ref<SessionRun>({ model: 'sonnet', effort: 'low' });
+  const { choices, pending } = followChoices(desk, () => 'shop', run);
+  expect(pending.value).toBe(true);
+  await vi.waitFor(() => expect(pending.value).toBe(false));
+  expect(run.value).toEqual({ model: 'sonnet', effort: 'low' });
+
+  run.value = withRun(run.value, { harness: 'grok-build' });
+  expect(pending.value).toBe(true);
+  await vi.waitFor(() => expect(pending.value).toBe(false));
+  expect(run.value).toEqual({ harness: 'grok-build' });
+  expect(choices.value?.efforts).toEqual(['high']);
+  desk.stop();
+});
+
+test('compaction offers a focus only where the harness keeps one', () => {
+  const compact = COMMANDS.filter((command) => command.id === 'session-compact');
+  const offeredTo = (compactTakesFocus: boolean) =>
+    offered(compact, { canCompact: true, compactTakesFocus } as CommandHost);
+  const call = (takes: boolean) =>
+    actionCall('/session:compact the cart', offeredTo(takes), {
+      canCompact: true,
+    } as CommandHost);
+  expect(call(true)).toMatchObject({ type: 'run', args: 'the cart' });
+  expect(call(false)).toEqual({ type: 'notice', text: '/session:compact takes no argument.' });
+});
+
 test('the session row is unread for its main and for its agents', async () => {
   const chat = createChat();
   const desk = createDesk(
@@ -344,4 +388,9 @@ test('a held session offers Detach, which an older server does not', () => {
   const held = { ...can, message: true, compact: false, rename: true };
   expect(sessionActions({ ...held, detach: true })).toEqual(['rename', 'detach', 'archive']);
   expect(sessionActions(held)).toEqual(['rename', 'archive']);
+  expect(sessionActions({ ...held, detach: false, detachBlocked: 'no terminal' })).toEqual([
+    'rename',
+    'detach',
+    'archive',
+  ]);
 });

@@ -398,6 +398,15 @@ function shortNote(text: string): string {
   return line.length > NOTE_LIMIT ? `${line.slice(0, NOTE_LIMIT - 1)}…` : line;
 }
 
+export function refuseFocus(harness: Harness, focus: string | undefined): void {
+  if (focus && harness.capabilities.compactFocus === false) {
+    throw new ProtocolError(
+      ERROR_CODES.NOT_SUPPORTED,
+      `The ${harness.id} harness takes no compaction focus`,
+    );
+  }
+}
+
 /**
  * Agents a runner no longer runs wait for a gesture to resume them: a pending end is published,
  * else they are marked down. A close on purpose replaces the cause of those already down.
@@ -771,6 +780,10 @@ export class AgentRunners {
     return [...this.live.values()]
       .filter((live) => live.session === session && !live.closing && !live.resting)
       .map((live) => live.id);
+  }
+
+  workingHarnesses(session: string): Harness[] {
+    return this.working(session).map((id) => this.live.get(id)!.harness);
   }
 
   private locate(id: number): { carnet: Carnet; agent: Agent } {
@@ -2612,6 +2625,7 @@ export class AgentRunners {
         `The ${live.harness.id} harness cannot compact`,
       );
     }
+    refuseFocus(live.harness, focus);
     if (live.compaction) return true;
     live.compaction = live.activity === 'idle' && !live.briefing ? 'running' : 'queued';
     try {

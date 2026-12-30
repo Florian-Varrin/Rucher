@@ -120,6 +120,7 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   images: true,
   cost: true,
   compact: true,
+  compactFocus: true,
   reasoning: true,
   delivery: true,
   setCompactAt: true,

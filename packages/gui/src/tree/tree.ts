@@ -155,11 +155,14 @@ export function sessionUnread(
 
 export type SessionAction = 'done' | 'hide' | 'pin' | 'unpin' | 'rename' | 'detach' | 'archive';
 
-// What the server offers on a session, in menu order, Done also when it says why not; an older one
-// says nothing of Done and Hide.
+// What the server offers on a session, in menu order, Done and Detach also when it says why not; an
+// older one says nothing of Done and Hide.
 export function sessionActions(can: SessionCan): SessionAction[] {
+  const blocked = { done: can.doneBlocked, detach: can.detachBlocked };
   return (['done', 'hide', 'pin', 'unpin', 'rename', 'detach', 'archive'] as const).filter(
-    (action) => can[action] === true || (action === 'done' && can.doneBlocked !== undefined),
+    (action) =>
+      can[action] === true ||
+      ((action === 'done' || action === 'detach') && blocked[action] !== undefined),
   );
 }
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
-import { isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
+import { isCompacting, runnerOf, targetRuns, capabilitiesOf } from '../chat/activity.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import ThreadPane from '../chat/ThreadPane.vue';
@@ -49,6 +49,9 @@ const canCompact = computed(
   () => served.value && runner.value?.compact === true && !compacting.value,
 );
 const mode = computed(() => thread.value?.mode ?? 'messages');
+const takesFocus = computed(
+  () => capabilitiesOf(state, target.session, target.agent)?.compactFocus !== false,
+);
 
 const brief = createRead<MethodResult<'agent.context'>>(() =>
   props.desk.agentContext(target.session, target.agent),
@@ -233,6 +236,7 @@ defineExpose({
         <template v-if="canCompact">
           <button type="button" data-testid="compact" @click="compact">Compact</button>
           <input
+            v-if="takesFocus"
             v-model="compactFocus"
             class="focus"
             data-testid="agent-compact-focus"

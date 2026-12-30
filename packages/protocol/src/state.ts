@@ -414,6 +414,8 @@ export const HarnessCapabilitiesSchema = z.object({
   cost: z.boolean(),
   // Compaction on demand, with an optional focus.
   compact: z.boolean(),
+  // A compaction on demand keeps the focus it is given. Absent on an older server.
+  compactFocus: z.boolean().optional(),
   // The model's thinking reaches the stream.
   reasoning: z.boolean(),
   // Reports when the model reads each message, and withdraws one it has not read.

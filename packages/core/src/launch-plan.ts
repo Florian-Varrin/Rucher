@@ -1,7 +1,13 @@
-import { chooseRun, requireRun } from '@rucher/config';
-import { DEFAULT_HARNESS, type Effort, type HarnessId, RucherError } from '@rucher/protocol';
+import { type ChooseRunInput, chooseRun, harnessRefusal, requireRun } from '@rucher/config';
+import {
+  DEFAULT_HARNESS,
+  type Effort,
+  type HarnessId,
+  type MethodResult,
+  RucherError,
+} from '@rucher/protocol';
 import { configLevels } from './config.ts';
-import type { HarnessCatalogue } from './harnesses/served.ts';
+import { type HarnessCatalogue, modelOffer, servedHarnessIds } from './harnesses/served.ts';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
@@ -359,29 +365,65 @@ export interface SessionRunInput {
   catalogue: (harness: string) => HarnessCatalogue;
 }
 
+function sessionRunInput(
+  carnet: Carnet,
+  { harness, model, effort, env, catalogue }: SessionRunInput,
+): ChooseRunInput {
+  return {
+    kind: 'session',
+    context: 'cold',
+    said: { harness, model, effort },
+    interface: 'rucher',
+    // A broken config must not keep the user from the session that can fix it.
+    config: configLevels(env, carnet.requireWorkspace(), { strict: false }),
+    catalogue,
+  };
+}
+
 /** A new session's harness, model and effort, chosen as an agent's are. */
 export function chooseSessionRun(
   carnet: Carnet,
-  { harness, model, effort, env, catalogue }: SessionRunInput,
+  input: SessionRunInput,
 ): { harness: string; model?: string | undefined; effort?: Effort | undefined } {
-  const run = requireRun(
-    chooseRun({
-      kind: 'session',
-      context: 'cold',
-      said: { harness, model, effort },
-      interface: 'rucher',
-      // A broken config must not keep the user from the session that can fix it.
-      config: configLevels(env, carnet.requireWorkspace(), { strict: false }),
-      catalogue,
-    }),
-  );
+  const run = requireRun(chooseRun(sessionRunInput(carnet, input)));
   const untaken = run.issues.find((issue) => issue.type === 'untaken-effort');
   // Only what was said is refused: a configured effort is set aside.
-  if (untaken && effort) throw new RucherError(untaken.code, untaken.message);
+  if (untaken && input.effort) throw new RucherError(untaken.code, untaken.message);
   return {
     harness: run.harness ?? DEFAULT_HARNESS,
     model: run.model,
     effort: untaken ? undefined : run.effort,
+  };
+}
+
+/** What a new session would run on, and what it can be given instead. */
+export function sessionRunChoices(
+  carnet: Carnet,
+  input: SessionRunInput,
+): MethodResult<'session.choices'> {
+  const asked = sessionRunInput(carnet, input);
+  const run = chooseRun(asked);
+  const harness = (run.harness ?? DEFAULT_HARNESS) as HarnessId;
+  const catalogue = input.catalogue(harness);
+  const models = catalogue.models ?? [];
+  const { taken, unheld } = modelOffer(catalogue, input, { model: run.model, cold: true });
+  const untaken = run.issues.some((issue) => issue.type === 'untaken-effort');
+  const unsaid = { ...asked, said: {} };
+  return {
+    harness,
+    model: run.model ?? null,
+    effort: untaken ? null : (run.effort ?? null),
+    models: models.map(({ id, label, default: isDefault }) => ({
+      id,
+      ...(label ? { label } : {}),
+      ...(isDefault ? { default: true } : {}),
+    })),
+    efforts: [...(taken ?? [])],
+    ...(unheld.length ? { unheld } : {}),
+    harnesses: servedHarnessIds().map((id) => {
+      const reason = harnessRefusal(unsaid, id);
+      return { id: id as HarnessId, ...(reason ? { unavailable: reason } : {}) };
+    }),
   };
 }
 

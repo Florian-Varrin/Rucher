@@ -1589,6 +1589,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         sessions: found.slice(0, params.limit).map(({ score: _score, ...match }) => match),
       };
     },
+    'session.choices': async (params: MethodParams<'session.choices'>) => {
+      await runners.readModels();
+      return runners.choices(params);
+    },
     'session.create': async (params: Parameters<Runners['create']>[0]) => {
       // What the harness offers, and why it cannot run, is checked against this.
       await runners.readModels();

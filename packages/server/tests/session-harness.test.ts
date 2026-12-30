@@ -96,6 +96,51 @@ test('the config places a session, and a refused choice is not replaced', async 
   expect(session.harness).toBe('grok-build');
 });
 
+test('the choices of a new session are what its creation would take', async () => {
+  const s = await boot({ default: { harness: 'grok-build' } });
+  const choices = await s.client.request('session.choices', { workspace: 'shop' });
+  expect(choices).toMatchObject({
+    harness: 'grok-build',
+    model: null,
+    effort: null,
+    models: [{ id: 'grok-4.7', default: true }],
+    efforts: ['low'],
+    harnesses: [{ id: 'claude-code' }, { id: 'grok-build' }],
+  });
+  const said = await s.client.request('session.choices', {
+    workspace: 'shop',
+    harness: 'claude-code',
+  });
+  expect(said.harness).toBe('claude-code');
+  const carried = await s.client.request('session.choices', {
+    workspace: 'shop',
+    model: 'sonnet',
+    effort: 'max',
+  });
+  expect(carried.unheld).toEqual(['model', 'effort']);
+
+  Object.assign(s.other, { unusable: () => Promise.resolve('no account is connected') });
+  const refused = await s.client.request('session.choices', { workspace: 'shop' });
+  expect(refused.harnesses).toContainEqual({
+    id: 'grok-build',
+    unavailable: 'no account is connected',
+  });
+});
+
+test('a compaction focus is refused on a harness that takes none', async () => {
+  const s = await boot();
+  Object.assign(s.other.capabilities, { compactFocus: false });
+  const { session } = await s.create();
+  await expect(
+    s.client.request('chat.compact', {
+      session: session.id,
+      target: { to: 'main' },
+      focus: 'the cart',
+    }),
+  ).rejects.toThrow('takes no compaction focus');
+  await s.client.request('chat.compact', { session: session.id, target: { to: 'main' } });
+});
+
 test('what the harness cannot do is refused or kept for the next turn', async () => {
   const s = await boot();
   const { session } = await s.create();

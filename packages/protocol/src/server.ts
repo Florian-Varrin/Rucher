@@ -17,6 +17,8 @@ import {
   SessionSummarySchema,
   StatusViewSchema,
   ToolCategorySchema,
+  HarnessChoiceSchema,
+  HarnessModelSchema,
 } from './state.ts';
 
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
@@ -73,6 +75,26 @@ export const SessionCreateParamsSchema = z.object({
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+});
+
+export const SessionChoicesParamsSchema = SessionCreateParamsSchema.pick({
+  workspace: true,
+  harness: true,
+  model: true,
+  effort: true,
+});
+// What a session created with these values would run on, and what it can be given instead.
+export const SessionChoicesResultSchema = z.object({
+  harness: z.enum(HARNESS_IDS),
+  // Null: the harness's own.
+  model: z.string().nullable(),
+  effort: EffortSchema.nullable(),
+  models: z.array(HarnessModelSchema),
+  // Those the model takes; empty when none is known.
+  efforts: z.array(EffortSchema),
+  // The sent values the harness this would run on does not take.
+  unheld: z.array(z.enum(['model', 'effort'])).optional(),
+  harnesses: z.array(HarnessChoiceSchema),
 });
 
 export const SessionRefParamsSchema = z.object({ session });

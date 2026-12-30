@@ -27,6 +27,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'state.subscribe': { action: null, tool: null, reason: CLIENT },
   'workspace.list': { action: null, tool: null, reason: 'A main lives in one workspace' },
   'session.list': { action: 'sessions.list', tool: 'session_list' },
+  'session.choices': { action: 'runners.choices', tool: null, reason: HUMAN },
   'session.create': { action: 'runners.create', tool: null, reason: HUMAN },
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },

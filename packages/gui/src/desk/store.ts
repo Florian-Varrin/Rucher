@@ -83,6 +83,9 @@ export interface DeskOptions {
   attach?: (client: Client) => void;
 }
 
+// What a new session is asked to run on; the server picks what is not said.
+export type SessionRun = Pick<MethodParams<'session.create'>, 'harness' | 'model' | 'effort'>;
+
 export interface Desk {
   readonly state: DeskState;
   readonly platform: Platform;
@@ -93,7 +96,12 @@ export interface Desk {
   select(target: DeskState['selected']): void;
   // A server session, like `rucher new` or `rucher tmp` with `--interface rucher`, then selected; it
   // throws, for the view that asked to show the error.
-  createSession(workspace: string, name: string, temp?: boolean): Promise<SessionSummary>;
+  createSession(
+    workspace: string,
+    name: string,
+    temp?: boolean,
+    run?: SessionRun,
+  ): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
@@ -649,12 +657,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     select(target) {
       state.selected = target;
     },
-    async createSession(workspace, name, temp = false) {
+    async createSession(workspace, name, temp = false, run = {}) {
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
         ...(name ? { name } : {}),
         kind: temp ? 'temp' : 'active',
+        ...run,
       });
       await refreshSessions();
       state.selected = { session: session.id, agent: null };

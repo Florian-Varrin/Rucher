@@ -46,7 +46,7 @@ process.on('SIGTERM', () => void shutdown(0));
 
 registerInterface(claudeCode);
 // It is driven with Claude Code's tool names.
-registerHarness({ ...harnessDialect(), id: 'grok-build' });
+registerHarness({ ...harnessDialect(), id: 'grok-build', displayName: 'Grok Build' });
 
 const SECOND_REFUSALS: Record<string, string | undefined> = {
   missing: 'Grok Build is not installed',
@@ -61,7 +61,7 @@ function secondHarness(transcripts: Transcripts, state: string): Harness {
     ...scripted,
     id: 'grok-build',
     history: scriptedHistory(transcripts),
-    capabilities: { ...scripted.capabilities, effort: () => ['high'] },
+    capabilities: { ...scripted.capabilities, compactFocus: false, effort: () => ['high'] },
     unusable: () => Promise.resolve(SECOND_REFUSALS[state]),
   };
 }

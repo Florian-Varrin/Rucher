@@ -123,6 +123,8 @@ import {
   QueueReorderParamsSchema,
   QueueReorderResultSchema,
   PermissionResolveResultSchema,
+  SessionChoicesParamsSchema,
+  SessionChoicesResultSchema,
   SessionCreateParamsSchema,
   SessionListParamsSchema,
   SessionListResultSchema,
@@ -236,6 +238,7 @@ export const METHODS = {
 
   'workspace.list': finalMethod(empty, WorkspaceListResultSchema),
   'session.list': finalMethod(SessionListParamsSchema, SessionListResultSchema),
+  'session.choices': finalMethod(SessionChoicesParamsSchema, SessionChoicesResultSchema),
   'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
   'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),

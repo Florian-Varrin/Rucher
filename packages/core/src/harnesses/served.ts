@@ -1,4 +1,4 @@
-import { DEFAULT_HARNESS, type Effort, type ModelInfo } from '@rucher/protocol';
+import { DEFAULT_HARNESS, type Effort, type ModelInfo, modelNamed } from '@rucher/protocol';
 import type { Session } from '@rucher/carnet';
 
 /** A harness the running server holds: what it offers, and why it cannot run for now. */
@@ -45,5 +45,33 @@ export function harnessCatalogue(
     if (harness === (session.harness ?? DEFAULT_HARNESS)) return { ...own, unavailable };
     if (!one) return { unavailable: 'the server does not run it' };
     return { models: one.models(), efforts: (model) => one.efforts(model), unavailable };
+  };
+}
+
+/**
+ * The efforts to offer for a run, and which of the said values its harness does not take. An unread
+ * model list refuses no model.
+ */
+export function modelOffer(
+  catalogue: HarnessCatalogue,
+  said: { model?: string | undefined; effort?: Effort | undefined },
+  run: { model: string | null | undefined; cold: boolean },
+): { taken: readonly Effort[] | undefined; unheld: ('model' | 'effort')[] } {
+  const offered = catalogue.models ?? [];
+  const unheldModel =
+    !!said.model && offered.length > 0 && !modelNamed(offered, said.model) ? said.model : null;
+  // A cold run with no model named takes the account's default one.
+  const runs =
+    (run.model === unheldModel ? null : run.model) ??
+    (run.cold ? offered.find((one) => one.default)?.id : undefined);
+  const taken = runs
+    ? (modelNamed(offered, runs)?.efforts ?? (catalogue.efforts?.(runs) as Effort[] | undefined))
+    : undefined;
+  return {
+    taken,
+    unheld: [
+      ...(unheldModel ? ['model' as const] : []),
+      ...(said.effort && taken && !taken.includes(said.effort) ? ['effort' as const] : []),
+    ],
   };
 }

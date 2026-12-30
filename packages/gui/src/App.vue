@@ -28,6 +28,7 @@ import TopBar from './shell/TopBar.vue';
 import ContextMenu from './ui/ContextMenu.vue';
 import VersionGate from './shell/VersionGate.vue';
 import DataBand from './shell/DataBand.vue';
+import { offered } from './shell/actions.ts';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
 import Modal from './modal/Modal.vue';
@@ -215,8 +216,11 @@ const { host, open } = createHost({
 const offeredPresets = computed(() =>
   presetsOf(presets.state.listed, COMMANDS, served.value !== null),
 );
+const recorded = recording(COMMANDS, recents);
 const registry = {
-  commands: recording(COMMANDS, recents),
+  get commands() {
+    return offered(recorded, host);
+  },
   host,
   presets: {
     get list() {
