@@ -461,7 +461,12 @@ test('reports the session leads never wait on the user, before or after a restar
   const store = openCarnetStore({ env: s.env });
   const carnet = store.workspace('shop');
   const printed = carnet.status.sections(carnet.sessions.require(s.id));
+  const digest = carnet.status.digest(carnet.sessions.require(s.id))!;
   store.close();
+  const [, asked] = digest.split('Waiting on the session\n');
+  for (const name of NAMES) expect(asked).toMatch(new RegExp(` ${name} +inject`));
+  expect(digest).not.toContain('→ session');
+  expect(digest).not.toContain('Waiting on the user');
   expect(printed).toContain('Waiting on you\n  nothing');
   expect(printed.match(/→ session/g)).toHaveLength(3);
   // A turn that ends has read the reports, which closes them.

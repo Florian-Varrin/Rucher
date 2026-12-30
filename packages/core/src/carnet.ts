@@ -339,6 +339,7 @@ import {
   type AskedPermission,
   dropGonePassedUp,
   failedExpected,
+  failedTurns,
   waitsBeside,
 } from './pending.ts';
 import { sessionAgents } from './read-cache.ts';
@@ -1914,7 +1915,12 @@ export class Carnet {
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
     digest: (session: Session) =>
-      sessionDigest(sessionView(this.ctx, session), openDiscussionsInSession(this.ctx, session.id)),
+      sessionDigest(
+        sessionView(this.ctx, session),
+        openDiscussionsInSession(this.ctx, session.id),
+        undefined,
+        failedTurns(this, session.id),
+      ),
   };
 
   close(): void {
