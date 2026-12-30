@@ -72,6 +72,8 @@ import {
   localProcesses,
   terminalInterface,
   passUpUndecided,
+  passUpReviewed,
+  type AgentEffect,
   applyEffects,
   pendingItems,
   serveHarnesses,
@@ -2007,22 +2009,21 @@ export class Runners {
   // What it was woken to judge and left waiting becomes the user's.
   private closeTurn(carnet: Carnet, live: Live, failed: boolean): void {
     delete live.origin;
-    if (live.given.size === 0 && !failed) return;
     try {
-      const items = pendingItems(carnet, live.session, []);
+      const { session, given } = live;
       const atWork = (agent: number) => this.agents.atWork(agent);
-      const effects = passUpUndecided(
-        carnet,
-        live.session,
-        items,
-        live.given,
-        'session',
-        failed,
-        atWork,
-      );
-      live.given.clear();
+      const effects: AgentEffect[] = [];
+      if (given.size || failed) {
+        const items = pendingItems(carnet, session, []);
+        effects.push(...passUpUndecided(carnet, session, items, given, 'session', failed, atWork));
+      }
+      if (!failed) {
+        const since = carnet.turn.startedAt(session);
+        effects.push(...passUpReviewed(carnet, session, 'session', given, since, atWork));
+      }
+      given.clear();
       void applyEffects(this.runtime, effects).catch((error: Error) =>
-        this.options.log(`session ${live.session} reports not closed: ${error.message}`),
+        this.options.log(`session ${session} reports not closed: ${error.message}`),
       );
     } catch (error) {
       this.options.log(`session ${live.session} items not passed up: ${(error as Error).message}`);

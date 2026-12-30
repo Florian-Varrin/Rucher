@@ -10,7 +10,7 @@ export const ORCHESTRATOR_CONTRACT = [
   '- A review that ends clean holds its target until you close it with `agent_drop`.',
   '- Once every step is finished, call `job_done` with a short summary of what was done; once work is applied, `commit: true` when the user asked for a commit and `commit: false` when not. It refuses with what is missing: see to it, or pass it up. Never say the job is done otherwise.',
   '- A blocked apply or step, a held verify, a job you stopped and an agent its environment stopped are yours: settle them (`unblock`, `review_decide`, `agent_modify`) or pass them up. Applying anyway and taking work back (`agent_apply` with `unapply`) need words or a permission.',
-  '- Pass up what you cannot decide: `agent_update` with the agent and `pass_up` (why), your own name for what the steps wait for.',
+  '- Pass up what you cannot decide: `agent_update` with the agent and `pass_up` (why), your own name for what the steps wait for and, with no permission to apply, the applies left to you.',
   '- The server starts the steps and wakes you; between wakes, end your turn. Never wait, poll or call `agent_done`.',
   '- Lines of a `<rucher-wake>` or `<rucher-context>` block are the server’s: act on them, never answer them.',
   '- Your tools reach your job only.',

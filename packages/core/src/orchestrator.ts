@@ -1,4 +1,4 @@
-import { type Agent, type MainContextItem, sanitizeNote } from '@rucher/carnet';
+import { type Agent, agentTarget, type MainContextItem, sanitizeNote } from '@rucher/carnet';
 import { sessionAgents } from './read-cache.ts';
 import { DEFAULT_HARNESS, type Handover, isEffort, RucherError } from '@rucher/protocol';
 import {
@@ -8,6 +8,7 @@ import {
   renderMainContext,
   VERIFY_HELD,
   OUT_OF_TOKENS,
+  type Owner,
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import { specMap } from './spec-map.ts';
@@ -15,7 +16,8 @@ import { servedHarness } from './harnesses/served.ts';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
-import { passUpRefusedCommits, passUpUndecided, sessionMayCommit } from './gestures.ts';
+import { permissionFor } from './permissions.ts';
+import { jobOwner, passUpRefusedCommits, passUpUndecided, sessionMayCommit } from './gestures.ts';
 import { isListed, pendingItems } from './pending.ts';
 import type { AgentEffect } from './agent-runtime.ts';
 import { workspaceRules } from './prompt/prompt.ts';
@@ -181,14 +183,19 @@ export function sessionLeaders(carnet: Carnet, session: string): Agent[] {
 
 /**
  * Marks what waits on the human as passed up: an agent's items, or under the orchestrator's own
- * name what the job's steps wait for.
+ * name what the job's steps wait for and, with no permission to apply, the applies left to it.
  */
 export function passUpItems(carnet: Carnet, lead: Agent, name: string, why: string) {
   const { session } = lead;
   const own = sanitizeNote(name) === lead.name;
-  const items = pendingItems(carnet, session, []).filter((item) =>
-    own ? item.agent === null && item.job?.id === lead.job : item.agent === sanitizeNote(name),
-  );
+  const applies = own && !permissionFor(carnet, session, lead.job, 'apply');
+  const items = pendingItems(carnet, session, []).filter((item) => {
+    if (!own) return item.agent === sanitizeNote(name);
+    if (item.job?.id !== lead.job) return false;
+    return (
+      item.agent === null || (applies && item.type === 'apply' && item.expected?.who === 'owner')
+    );
+  });
   let passed = 0;
   let toSession = 0;
   for (const item of items) {
@@ -422,12 +429,49 @@ export function leadWake(carnet: Carnet, lead: Agent): LeadWake | undefined {
   };
 }
 
+/**
+ * Passes up the applies an owner's turn leaves of what was reviewed there: by a reviewer it read
+ * of, or one closed or decided since `since`. None under a permission to apply.
+ */
+export function passUpReviewed(
+  carnet: Carnet,
+  session: string,
+  by: Owner,
+  // By agent, when what was read of it was written.
+  read: ReadonlyMap<string, string>,
+  since: string | undefined,
+  atWork?: (agent: number) => boolean,
+): AgentEffect[] {
+  const targets = new Map<string, string>();
+  for (const reviewer of carnet.agents.list(session, { includeClosed: true })) {
+    const name = reviewer.target ? agentTarget(reviewer.target) : undefined;
+    if (!name) continue;
+    const touched = [
+      read.get(reviewer.name),
+      reviewer.status === 'closed' ? reviewer.statusSince : undefined,
+      carnet.findings.lastDecision(reviewer.id),
+    ].filter((at, index) => !!at && (index === 0 || (since !== undefined && at >= since)));
+    const at = touched.reduce<string>((last, one) => (one! > last ? one! : last), '');
+    if (!at || at <= (targets.get(name) ?? '')) continue;
+    if (jobOwner(carnet, session, reviewer.job) !== by) continue;
+    if (permissionFor(carnet, session, reviewer.job, 'apply')) continue;
+    targets.set(name, at);
+  }
+  if (!targets.size) return [];
+  const applies = pendingItems(carnet, session, []).filter(
+    (item) => item.type === 'apply' && targets.has(item.agent!),
+  );
+  return passUpUndecided(carnet, session, applies, targets, by, false, atWork);
+}
+
 /** A turn of it ended well: what it read is dealt with. Gives what it left for the server to do. */
 export function leadDealtWith(
   carnet: Carnet,
   lead: Agent,
   read: ReadonlyMap<number, string> = new Map(),
   atWork?: (agent: number) => boolean,
+  // From when a close or a decision counts.
+  since?: string,
 ): AgentEffect[] {
   const { unfinished } = leadQueue(carnet, lead.session, lead.job!);
   const given = new Map<string, string>();
@@ -448,6 +492,8 @@ export function leadDealtWith(
       ...passUpUndecided(carnet, lead.session, items, given, 'orchestrator', false, atWork),
     );
   }
+  // Listed again: a report closed just above held its target until then.
+  effects.push(...passUpReviewed(carnet, lead.session, 'orchestrator', given, since, atWork));
   // It names every refused commit, and no later line names those of earlier steps.
   if (unfinished.some(({ kind }) => kind === 'job.ready')) {
     passUpRefusedCommits(carnet, lead, pendingItems(carnet, lead.session, []));

@@ -241,6 +241,7 @@ import {
   heldSpawns,
   untoldRounds,
   findingsDecidedAfter,
+  lastDecision,
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
 import {
@@ -1571,6 +1572,7 @@ export class Carnet {
         return findings;
       }),
     decidedAfter: (reviewId: number, at: string) => findingsDecidedAfter(this.ctx, reviewId, at),
+    lastDecision: (reviewId: number) => lastDecision(this.ctx, reviewId),
     decide: (
       session: string,
       agent: string,
