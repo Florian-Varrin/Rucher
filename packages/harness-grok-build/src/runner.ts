@@ -21,6 +21,7 @@ import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './f
 import { passes } from './failure.ts';
 import { owns, refusal, subagentRefusal } from './gate.ts';
 import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing, Update } from './ipc.ts';
+import { grokBuildDialect } from './dialect.ts';
 import { describeTool } from './tool-line.ts';
 import { toolId, Translator } from './translate.ts';
 
@@ -78,6 +79,9 @@ const HOOKED = new Set([
   'generateImage',
   'applyAgentDiff',
 ]);
+
+const OWN_FILES_ONLY =
+  'A read-only agent changes its report and notes only: give their exact absolute path, and no link.';
 
 const NOT_SENT =
   'Grok refused this message: it was not sent, nor anything that was waiting to go with it, and will not be sent again.';
@@ -430,7 +434,13 @@ export class GrokBuildRunner implements Runner {
       // A sandbox does not replace the redirect check: the guard stays whole.
       fenced: false,
     });
-    return verdict ? { deny: verdict.reason } : rewritten;
+    if (verdict) return { deny: verdict.reason };
+    // The guard also lets a read-only agent write its temporary folders and its sandbox.
+    if (agent && access === 'read-only') {
+      const { action, filePath } = grokBuildDialect.toolCall(tool, input, cwd);
+      if (action === 'write-file' && !this.own(filePath ?? '')) return { deny: OWN_FILES_ONLY };
+    }
+    return rewritten;
   }
 
   private checked(call: HookCall): Promise<HookVerdict> {
@@ -476,7 +486,10 @@ export class GrokBuildRunner implements Runner {
   // Grok takes the folders it is given beside its own for outside its workspace.
   private own(path: string): boolean {
     const { agent, access, roots } = this.opts;
-    return agent !== undefined && access !== 'main' && owns(roots, path);
+    if (agent === undefined || access === 'main') return false;
+    // Of a read-only agent's roots, the report and notes, not the sandbox.
+    const mine = access === 'read-only' ? roots.filter((root) => extname(root) === '.md') : roots;
+    return owns(mine, path);
   }
 
   private saw(call: HookCall): void {

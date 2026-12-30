@@ -181,14 +181,14 @@ const TOOLS = [
 function options(sdk: Sdk): AgentOptions {
   return {
     model: selection.model,
-    tools: config.readOnly ? TOOLS.filter((tool) => tool !== 'edit' && tool !== 'delete') : TOOLS,
+    tools: config.readOnly ? TOOLS.filter((tool) => tool !== 'delete') : TOOLS,
     // The last two write files no hook sees.
     disallowedTools: [
       'task',
       'askQuestion',
       'generateImage',
       'applyAgentDiff',
-      ...(config.readOnly ? ['edit', 'delete'] : []),
+      ...(config.readOnly ? ['delete'] : []),
     ],
     mcpServers: {
       rucher: {

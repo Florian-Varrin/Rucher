@@ -389,6 +389,87 @@ describe.each(['default', 'auto'])('a file change Grok asks about in %s mode', (
   });
 });
 
+describe.each(['default', 'auto'])('a read-only agent in %s mode', (permissionMode) => {
+  function reader() {
+    const { worktree, outside, runDirectory, opts } = place();
+    const sandbox = join(runDirectory, 'sandbox');
+    mkdirSync(sandbox);
+    const report = join(runDirectory, 'report.md');
+    const notes = join(runDirectory, 'notes.md');
+    const roots = [sandbox, report, notes];
+    // The server's guard on a read-only agent with a sandbox, without its Carnet row.
+    const preToolUse: GrokBuildHooks['preToolUse'] = (call) => {
+      const verdict = checkToolCall(
+        'read-only',
+        grokBuildDialect.toolCall(call.tool, call.input, call.cwd),
+        {
+          label: 'the plan contract',
+          sandbox,
+          scratchRoots: [report, notes, ...grokBuildDialect.temporaryRoots({})],
+          roots: call.roots,
+        },
+      );
+      return verdict.allow ? undefined : { decision: 'deny', reason: verdict.reason };
+    };
+    const run = async (steps: Record<string, unknown>[]) => {
+      const host = await turn(
+        [{ steps }],
+        { ...opts, access: 'read-only', roots, permissionMode },
+        { preToolUse },
+      );
+      await host.until('turn-end');
+      const decisions = host
+        .calls()
+        .filter((one) => one.call === 'ask')
+        .map((one) => one.given.kind as string);
+      return { hooks: verdicts(host.calls()), decisions, asked: asks(host.events) };
+    };
+    return { worktree, outside, sandbox, report, notes, run };
+  }
+
+  test('writes its report and notes with nobody asked', async () => {
+    const { report, notes, run } = reader();
+    const { hooks, decisions, asked } = await run(
+      [report, notes].flatMap((path, index) => change(path, `w${index}`)),
+    );
+    expect(hooks).toEqual(['allow', 'allow']);
+    expect(decisions).toEqual(['approved', 'approved']);
+    expect(asked).toEqual([]);
+  });
+
+  test('changes no other file, by writing or deleting', async () => {
+    const { worktree, sandbox, report, run } = reader();
+    const others = [
+      join(worktree, 'a.txt'),
+      join(sandbox, 'a.txt'),
+      join(dirname(report), 'other.md'),
+      join(grokBuildDialect.temporaryRoots({})[0]!, 'a.md'),
+    ];
+    const deletes = others.map((path) => use('Delete', { file_path: path }));
+    const { hooks, decisions, asked } = await run([
+      ...others.flatMap((path, index) => change(path, `w${index}`)),
+      ...deletes,
+    ]);
+    expect(hooks).toEqual([...others, ...deletes].map(() => 'deny'));
+    expect(decisions).toEqual(others.map(() => 'rejected'));
+    expect(asked).toEqual([]);
+  });
+
+  test.each([
+    ['a symbolic', symlinkSync],
+    ['a hard', linkSync],
+  ])('does not write its report through %s link', async (_name, link) => {
+    const { outside, report, run } = reader();
+    const file = join(outside, 'file');
+    writeFileSync(file, '');
+    link(file, report);
+    const { hooks, decisions, asked } = await run(change(report));
+    expect(hooks).toEqual(['deny']);
+    expect(decisions).toEqual(['rejected']);
+    expect(asked).toEqual([]);
+  });
+});
+
 test('removes from the start folder what is not Rucher’s', async () => {
   const { folder, opts } = place();
   const planted = [join(folder, '.cursor', 'mcp.json'), join(folder, '.claude', 'settings.json')];

@@ -401,15 +401,16 @@ describe('a turn', () => {
     expect(harness.lastImage!(await runner.harnessRef, '/run')).toBe(1);
   });
 
-  test('removes the editing tools of a read-only agent, and approves only Rucher', async () => {
+  test('offers a read-only agent the edit tool, not the delete tool', async () => {
     const { harness, given } = setup({});
     const runner = harness.start({ ...options, access: 'read-only', permissionMode: 'auto' });
     const { until } = watch(runner);
     await runner.send({ text: 'go' });
     await until('turn-end');
-    expect(given('create').disallowedTools.slice(-2)).toEqual(['edit', 'delete']);
-    expect(given('create').tools).toContain('shell');
-    expect(given('create').tools).not.toContain('edit');
+    expect(given('create').disallowedTools.at(-1)).toBe('delete');
+    expect(given('create').disallowedTools).not.toContain('edit');
+    expect(given('create').tools).toContain('edit');
+    expect(given('create').tools).not.toContain('delete');
     expect(given('create').local.autoReview).toBe(true);
     expect(() => harness.start({ ...options, permissionMode: 'plan' })).toThrow(/permission mode/);
   });
