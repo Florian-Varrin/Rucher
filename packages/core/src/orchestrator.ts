@@ -11,6 +11,7 @@ import {
 } from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import { specMap } from './spec-map.ts';
+import { servedHarness } from './harnesses/served.ts';
 import type { Carnet } from './carnet.ts';
 import { failedContext, waiterOf } from './main-context.ts';
 import { commitBehind, handToSession } from './applied-commit.ts';
@@ -219,6 +220,7 @@ export function startLeader(
   session: string,
   job: number,
   handover?: Handover,
+  brief?: string,
 ): Agent {
   const row = carnet.sessions.require(session);
   // Closed ones keep theirs: two of a same name could not be told apart.
@@ -227,12 +229,15 @@ export function startLeader(
   );
   let name = `lead-${job}`;
   for (let n = 2; taken.has(name); n++) name = `lead-${job}-${n}`;
+  const harness = row.harness ?? DEFAULT_HARNESS;
+  const forks = servedHarness(harness)?.forks ?? true;
   const agent = carnet.jobs.startOrchestrator(session, {
     name,
     job,
     task: `Lead job ${job}`,
-    context: 'fork',
-    harness: row.harness ?? DEFAULT_HARNESS,
+    context: forks ? 'fork' : 'cold',
+    mission: forks ? undefined : brief,
+    harness,
     model: row.model ?? undefined,
     effort: isEffort(row.effort) ? row.effort : undefined,
     level: 1,
@@ -307,6 +312,7 @@ export function leadBriefText(carnet: Carnet, agent: Agent): string {
     steps,
     reports,
     words: job.handover?.words,
+    brief: agent.mission ?? undefined,
     rules: workspaceRules(carnet.workspace) || undefined,
     specs: specMap(carnet, session, agent.name),
   });
@@ -348,6 +354,22 @@ export function sessionOwed(
 
 const HELD = 'session.held';
 const RELEASED = 'session.released';
+
+const COMPACTED = 'session.compacted';
+const RESTATED = 'session.restated';
+
+/** Whether a compaction left the conversation without the session's state. */
+export function restateDue(carnet: Carnet, session: string): boolean {
+  const [last] = carnet.mainContext.list(session, { kinds: [COMPACTED, RESTATED], limit: 1 });
+  return last?.kind === COMPACTED;
+}
+
+export function setRestateDue(carnet: Carnet, session: string, due: boolean): void {
+  if (restateDue(carnet, session) === due) return;
+  const { id } = carnet.mainContext.enqueue(session, { kind: due ? COMPACTED : RESTATED });
+  // A mark, never read by anyone.
+  carnet.mainContext.deliver(session, 'tool', [id]);
+}
 
 /** Whether the session waits for the user, as after a Stop or a failed turn. */
 export function sessionHeld(carnet: Carnet, session: string): boolean {

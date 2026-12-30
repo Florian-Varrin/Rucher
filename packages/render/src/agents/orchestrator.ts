@@ -26,6 +26,7 @@ export interface LeadStep {
 
 export interface LeadBriefInput {
   words?: string | undefined;
+  brief?: string | undefined;
   name: string;
   job: number;
   title: string;
@@ -49,6 +50,7 @@ export function leadBrief(input: LeadBriefInput): string {
     'Your contract:',
     ORCHESTRATOR_CONTRACT,
     ...(input.rules ? ['', input.rules] : []),
+    ...(input.brief ? ['', `The session's brief to you: ${input.brief}`] : []),
     ...(input.words
       ? [
           '',

@@ -213,6 +213,8 @@ export const SessionCanSchema = z.object({
   close: z.boolean(),
   // A process holds it and can be asked to let go. Absent on an older server.
   detach: z.boolean().optional(),
+  // Why no terminal can take over a session the server holds. Absent on an older server.
+  detachBlocked: z.string().optional(),
   archive: z.boolean(),
   // An idle recent session becomes past. Absent on an older server.
   done: z.boolean().optional(),

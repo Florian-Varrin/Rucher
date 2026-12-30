@@ -69,6 +69,8 @@ export const SessionCreateParamsSchema = z.object({
   workspace: z.string().min(1),
   name: z.string().min(1).optional(),
   kind: SessionKindSchema,
+  // Kept by the session; else the config's default run.
+  harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
 });

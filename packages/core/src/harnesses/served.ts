@@ -8,6 +8,7 @@ export interface ServedHarness {
   models(): readonly ModelInfo[] | undefined;
   efforts(model: string): readonly Effort[];
   unusable(): string | undefined;
+  forks: boolean;
 }
 
 export interface HarnessCatalogue {

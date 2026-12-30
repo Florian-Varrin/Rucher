@@ -1,4 +1,7 @@
-import { RucherError } from '@rucher/protocol';
+import { chooseRun, requireRun } from '@rucher/config';
+import { DEFAULT_HARNESS, type Effort, type HarnessId, RucherError } from '@rucher/protocol';
+import { configLevels } from './config.ts';
+import type { HarnessCatalogue } from './harnesses/served.ts';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
@@ -348,6 +351,40 @@ function serverStart(
   };
 }
 
+export interface SessionRunInput {
+  harness?: HarnessId | undefined;
+  model?: string | undefined;
+  effort?: Effort | undefined;
+  env: NodeJS.ProcessEnv;
+  catalogue: (harness: string) => HarnessCatalogue;
+}
+
+/** A new session's harness, model and effort, chosen as an agent's are. */
+export function chooseSessionRun(
+  carnet: Carnet,
+  { harness, model, effort, env, catalogue }: SessionRunInput,
+): { harness: string; model?: string | undefined; effort?: Effort | undefined } {
+  const run = requireRun(
+    chooseRun({
+      kind: 'session',
+      context: 'cold',
+      said: { harness, model, effort },
+      interface: 'rucher',
+      // A broken config must not keep the user from the session that can fix it.
+      config: configLevels(env, carnet.requireWorkspace(), { strict: false }),
+      catalogue,
+    }),
+  );
+  const untaken = run.issues.find((issue) => issue.type === 'untaken-effort');
+  // Only what was said is refused: a configured effort is set aside.
+  if (untaken && effort) throw new RucherError(untaken.code, untaken.message);
+  return {
+    harness: run.harness ?? DEFAULT_HARNESS,
+    model: run.model,
+    effort: untaken ? undefined : run.effort,
+  };
+}
+
 export function prepareServerNew(carnet: Carnet, options: PrepareServerNewOptions): ServerStart {
   if (options.kind === 'active' && !options.name) {
     throw new RucherError('SESSION_NAME_REQUIRED', 'An active session needs a name');
@@ -386,7 +423,9 @@ export function prepareServerResume(
   }
   sessionDirectory(session);
   const files = sessionFiles(session);
-  return serverStart(workspace, session, env, files?.hasConversation(session, env) ?? false);
+  // A harness with no files to look for has one as soon as it named it.
+  const resume = files ? files.hasConversation(session, env) : session.harnessRef !== null;
+  return serverStart(workspace, session, env, resume);
 }
 
 export interface TakeOverOptions {

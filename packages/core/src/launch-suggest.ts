@@ -231,6 +231,7 @@ export function suggestLaunch(
     parent,
     interface: session.interface,
     config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
+    home: session.harness ?? undefined,
     catalogue: harnessCatalogue(session, host),
   });
   // Undefined when the config cannot be read.

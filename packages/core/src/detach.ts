@@ -1,4 +1,4 @@
-import { harnessDialect } from '@rucher/render';
+import { findHarnessDialect, harnessDialect } from '@rucher/render';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { AttachedTo, Session } from '@rucher/carnet';
 import { type InterfaceId, RucherError } from '@rucher/protocol';
@@ -123,7 +123,14 @@ export function terminalInterface(session: Session): InterfaceId {
     : undefined;
   const otherConversation = session.harnessRef !== null && session.harnessRef !== session.id;
   if (!found || otherConversation) {
-    throw detachRefused(session, 'cannot be resumed in a terminal, so it stays in the server');
+    const runs =
+      found || !session.harness
+        ? ''
+        : `runs on ${findHarnessDialect(session.harness)?.displayName ?? session.harness} and `;
+    throw detachRefused(
+      session,
+      `${runs}cannot be resumed in a terminal, so it stays in the server`,
+    );
   }
   return found.id as InterfaceId;
 }

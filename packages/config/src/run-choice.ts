@@ -41,6 +41,8 @@ export interface ChooseRunInput {
   /** The main's run for a fork, the agent's for a promotion; unknown fields stay undefined. */
   parent?: RunPair | undefined;
   interface: string;
+  /** The session's harness, which a run no config places stays on. */
+  home?: string | undefined;
   config?: Omit<ConfigLevels, 'session'> | undefined;
   /** What each harness offers; what is left out is not checked. */
   catalogue?: Catalogue | ((harness: string) => Catalogue) | undefined;
@@ -279,8 +281,13 @@ function configuredRun(input: ChooseRunInput): RunChoice {
   // An entry that places the model may leave the harness to run.default.
   const holds = (configured.values.get(key) as RunPair).harness ? key : 'run.default';
   const signed = effort && `${effort.key} (${sourceLabel(effort.source)})`;
+  const unplaced = !pair.model && configured.sources.get(holds)?.level === 'default';
+  const home =
+    unplaced && input.home !== pair.harness ? (input.home as Harness | undefined) : undefined;
   const base: Values = {
-    harness: pair.harness && { value: pair.harness, why: at(holds) },
+    harness: home
+      ? { value: home, why: "the session's" }
+      : pair.harness && { value: pair.harness, why: at(holds) },
     model: pair.model ? { value: pair.model, why: at(key) } : undefined,
     effort: effort && { value: effort.value, why: signed! },
   };

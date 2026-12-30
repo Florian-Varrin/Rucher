@@ -440,6 +440,7 @@ function createAgent(
       parent: cold ? undefined : parent,
       interface: main.interface,
       config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
+      home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, {
         models: input.models,
         efforts: noEffort ? undefined : input.efforts,

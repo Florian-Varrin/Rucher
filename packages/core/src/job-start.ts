@@ -11,6 +11,8 @@ import { stringify } from 'yaml';
 import { type AgentEffect, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { jobLeader, startLeader } from './orchestrator.ts';
+import { DEFAULT_HARNESS } from '@rucher/protocol';
+import { servedHarness } from './harnesses/served.ts';
 import { noRepoFor } from './no-repo.ts';
 import { resolvePlan } from './plan-check.ts';
 import { confirmPlan } from './scheduler.ts';
@@ -21,6 +23,8 @@ export interface JobStartRequest {
   steps: readonly unknown[];
   // The words of the person who asked for it, kept as claimed.
   handover: Handover;
+  // What an orchestrator is told when its harness cannot fork the session.
+  brief?: string | undefined;
   host?: StepRunHost | undefined;
 }
 
@@ -101,6 +105,15 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
   if (noRepo) throw new RucherError('ISOLATION_REQUIRED', noRepo);
 
   const known = openedAlready(carnet, session, title, frozen);
+  const brief = request.brief?.trim();
+  const { harness } = carnet.sessions.require(session);
+  const forks = servedHarness(harness ?? DEFAULT_HARNESS)?.forks ?? true;
+  if (known === undefined && frozen.length > 1 && !forks && !brief) {
+    throw new RucherError(
+      'MISSION_REQUIRED',
+      'The orchestrator of this job does not see the conversation: pass a brief',
+    );
+  }
   const job = known?.id ?? carnet.jobs.open(session, title).id;
   const effects: AgentEffect[] = [];
   if (known === undefined) {
@@ -109,7 +122,7 @@ export function startJob(carnet: Carnet, session: string, request: JobStartReque
     carnet.jobs.claim(session, job, request.handover);
     confirmPlan(carnet, session, job);
     if (frozen.length > 1) {
-      const leader = startLeader(carnet, session, job, request.handover);
+      const leader = startLeader(carnet, session, job, request.handover, brief);
       effects.push({ type: 'launch', agent: leader.id });
     }
   }

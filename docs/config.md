@@ -136,6 +136,8 @@ Every way an agent is launched settles the three values the same way, each on it
 
 A level that names another harness keeps neither the model nor the effort written below it; `run.effort`, written for no harness, still applies. Naming the same harness keeps both.
 
+A new server session takes the same three values from what its creation says, else from `run.default`. So `run.default` also sets the model and effort of new server sessions, Claude Code ones included; sessions that already exist keep what they run on.
+
 Each launch says why it runs on each value, in the same words in the app, the server's replies and `rucher log`: `launch`, `step`, `preset <name> (<layer>)`, `the session's`, `the agent's`, or the config key with its level, such as `run.kinds.review (workspace · key)`.
 
 ### Effort
@@ -150,7 +152,7 @@ An entry replaces the ones after it whole: a `run.review` with no effort does no
 
 Each model takes its own levels, some none, as the harness it runs on lists them for your account in the Rucher server. An effort said at launch that the model does not take is refused; one that comes from the config or a step is not passed on, and the launch says so. The launch proposal and the plan check say so before the launch; a cold agent with no model named is checked against the account's default one. Where the server cannot read the list, or in the claude-code interface, nothing is checked.
 
-Rucher's defaults give every kind `claude-code` with the harness's own model.
+Rucher's defaults give every kind `claude-code` with the harness's own model. Where nothing places a kind but that default, a cold agent of a server session stays on the session's harness, with that harness's default model for your account, not the session's model. The built-in `run.kinds.spec-index` (`sonnet`) stays on `claude-code`, whatever the session's harness.
 
 `deliver` resolves the same way, after the kind's own `deliver`: `deliver.kinds.<kind>`, else that of the nearest kind it extends, else `deliver`, else the kind's.
 

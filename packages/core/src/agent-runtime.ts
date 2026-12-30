@@ -131,9 +131,9 @@ export interface AgentRuntime {
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
-  efforts?(model: string): readonly Effort[];
-  // The models last read from the harness; empty before a read succeeds.
-  models?(): readonly ModelInfo[];
+  efforts?(session: string, model: string): readonly Effort[];
+  // The models last read from the session's harness; empty before a read succeeds.
+  models?(session: string): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
   // Records a gesture as a line of its thread; the returned function turns it into a failure.
   noted?: (session: string, note: ActionNote) => (reason: string) => void;

@@ -30,6 +30,7 @@ import {
   type RoomEntry,
   type Session,
   sessionFiles,
+  conversationFiles,
   substituteFor,
   temporaryPlace,
   askedSince,
@@ -673,12 +674,7 @@ export class AgentRunners {
   }
 
   private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
-    if (this.harnessOf(agent.harness) !== this.options.harness) return undefined;
-    const main = carnet.sessions.require(agent.session);
-    const files = sessionFiles(main);
-    const transcript = files
-      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
-      .find((path) => path.endsWith('.jsonl'));
+    const { files, transcript } = this.agentTranscript(carnet, agent, ref);
     return transcript ? files?.lastContext?.(transcript) : undefined;
   }
 
@@ -785,7 +781,7 @@ export class AgentRunners {
   }
 
   private canFork(main: Session): boolean {
-    const { harness } = this.options;
+    const harness = this.harnessOf(main.harness);
     return harness.capabilities.fork && !!harness.fork && this.options.main(main).conversed;
   }
 
@@ -1437,12 +1433,21 @@ export class AgentRunners {
   }
 
   private transcriptOf(carnet: Carnet, agent: Agent): string | undefined {
-    const main = carnet.sessions.require(agent.session);
     const ref = agent.harnessRef;
-    if (!ref || this.harnessOf(agent.harness) !== this.options.harness) return undefined;
-    return sessionFiles(main)
+    return ref ? this.agentTranscript(carnet, agent, ref).transcript : undefined;
+  }
+
+  // In the files of the agent's own harness, which may not be its session's.
+  private agentTranscript(carnet: Carnet, agent: Agent, ref: string) {
+    const main = carnet.sessions.require(agent.session);
+    const files =
+      agent.harness && agent.harness !== main.harness
+        ? conversationFiles(agent.harness)
+        : sessionFiles(main);
+    const transcript = files
       ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
       .find((path) => path.endsWith('.jsonl'));
+    return { files, transcript };
   }
 
   /** Whether one let go on still waits for room. */
@@ -1834,7 +1839,7 @@ export class AgentRunners {
     const main = carnet.sessions.require(agent.session);
     const fork =
       agent.context !== 'cold' &&
-      this.harnessOf(agent.harness) === this.options.harness &&
+      this.harnessOf(agent.harness) === this.harnessOf(main.harness) &&
       this.canFork(main);
     if (fork && this.options.main(main).working) {
       this.deferred.set(agent.id, { session: agent.session, messages });
@@ -1935,10 +1940,9 @@ export class AgentRunners {
     if (!isEffort(effort)) return undefined;
     const harness = this.harnessOf(agent.harness);
     // One on a conversation of its own with no model named runs the account's default one.
-    const own = agent.context === 'cold' || harness !== this.options.harness;
     const runs =
       model ??
-      (own
+      (agent.context === 'cold'
         ? servedHarness(harness.id)
             ?.models()
             ?.find((one) => one.default)?.id

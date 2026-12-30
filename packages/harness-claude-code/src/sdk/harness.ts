@@ -1078,6 +1078,7 @@ export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
       effort: (model) => catalogue.efforts(model),
     },
     clearCommands: CLEAR_COMMANDS,
+    restatesAfterCompaction: true,
     lastImage: (id, cwd) => {
       const path = transcriptPath(id, cwd);
       return path === undefined ? 0 : lastImageNumber(path);

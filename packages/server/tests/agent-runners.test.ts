@@ -1298,48 +1298,52 @@ test("a message queued for an agent keeps its runner at its turn's end, and is t
   expect(events).toEqual(['look ask first', 'look queued second', 'look second']);
 });
 
-test('the context an agent held is still told after a restart, read once from its transcript', async () => {
-  const { root, env } = home();
-  const store = openCarnetStore({ env });
-  const carnet = store.workspace('shop');
-  const { session } = prepareServerNew(carnet, {
-    kind: 'active',
-    name: 'cart',
-    harness: 'claude-code',
-    env,
-  });
-  carnet.sessions.attach(session.id, { kind: 'server' });
-  const { agent } = carnet.agents.create(session.id, {
-    name: 'look',
-    task: 't',
-    kind: 'research',
-    cold: true,
-    mission: 'Look.',
-  });
-  carnet.agents.setHarnessRef(agent.id, 'ref-look');
-  const folder = claudeProjectFolder(agentFence(carnet, agent).cwd, env);
-  store.close();
-  mkdirSync(folder, { recursive: true });
-  const transcript = join(folder, 'ref-look.jsonl');
-  const usage = { input_tokens: 1_000, cache_read_input_tokens: 41_000, output_tokens: 9 };
-  writeFileSync(
-    transcript,
-    `${JSON.stringify({ type: 'assistant', message: { id: 'a', usage } })}\n`,
-  );
-  const { server } = await serve(root, env);
-  const client = await connectOrSpawn({
-    socketPath: server.socketPath,
-    clientInfo: { name: 'test' },
-  });
-  cleanups.unshift(() => client.close());
-  const told = async () => {
-    const { agents } = await client.request('agent.list', { session: session.id });
-    return agents[0];
-  };
-  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'down' });
-  rmSync(transcript);
-  expect(await told()).toMatchObject({ contextTokens: 42_000 });
-});
+test.each(['claude-code', 'grok-build'])(
+  'an agent of a %s session still tells its context after a restart',
+  async (harness) => {
+    const { root, env } = home();
+    const store = openCarnetStore({ env });
+    const carnet = store.workspace('shop');
+    const { session } = prepareServerNew(carnet, {
+      kind: 'active',
+      name: 'cart',
+      harness,
+      env,
+    });
+    carnet.sessions.attach(session.id, { kind: 'server' });
+    const { agent } = carnet.agents.create(session.id, {
+      name: 'look',
+      task: 't',
+      kind: 'research',
+      harness: 'claude-code',
+      cold: true,
+      mission: 'Look.',
+    });
+    carnet.agents.setHarnessRef(agent.id, 'ref-look');
+    const folder = claudeProjectFolder(agentFence(carnet, agent).cwd, env);
+    store.close();
+    mkdirSync(folder, { recursive: true });
+    const transcript = join(folder, 'ref-look.jsonl');
+    const usage = { input_tokens: 1_000, cache_read_input_tokens: 41_000, output_tokens: 9 };
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ type: 'assistant', message: { id: 'a', usage } })}\n`,
+    );
+    const { server } = await serve(root, env);
+    const client = await connectOrSpawn({
+      socketPath: server.socketPath,
+      clientInfo: { name: 'test' },
+    });
+    cleanups.unshift(() => client.close());
+    const told = async () => {
+      const { agents } = await client.request('agent.list', { session: session.id });
+      return agents[0];
+    };
+    expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'down' });
+    rmSync(transcript);
+    expect(await told()).toMatchObject({ contextTokens: 42_000 });
+  },
+);
 
 test('the context and the effort a runner reported outlive it', async () => {
   const { client, session, harness } = await boot();

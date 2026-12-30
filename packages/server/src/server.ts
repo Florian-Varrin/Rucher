@@ -1317,9 +1317,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       params.decisions,
       params.override === true,
     );
+    const { forkUnavailable, efforts } = runners.launchHost(session);
     const fixes = launchFixes(carnet, session.id, result, params.decisions, {
-      forkUnavailable: runners.forkUnavailable(session),
-      efforts: (model) => harness.capabilities.effort(model),
+      forkUnavailable,
+      efforts,
     });
     if (runsAgents(carnet, session.id)) {
       gestureLine(
@@ -1473,6 +1474,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const read = () => {
         const capabilities = {
           compact: runners.compactAvailable(),
+          ofSession: (id: string) => {
+            const session = store!.forSession(id).sessions.require(id);
+            return {
+              compact: runners.compactAvailable(session),
+              detachBlocked: runners.detachBlocked(session),
+            };
+          },
           inTurn: (agent: number) => runners.runtime.inTurn!(agent),
         };
         const workspaces = names.map((name) => {
@@ -1581,7 +1589,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         sessions: found.slice(0, params.limit).map(({ score: _score, ...match }) => match),
       };
     },
-    'session.create': (params: Parameters<Runners['create']>[0]) => {
+    'session.create': async (params: Parameters<Runners['create']>[0]) => {
+      // What the harness offers, and why it cannot run, is checked against this.
+      await runners.readModels();
       sweepAged([params.workspace]);
       return { session: runners.create(params) };
     },
@@ -1835,10 +1845,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           left.at.localeCompare(right.at) || Number('message' in right) - Number('message' in left),
       );
       const ref = session.harnessRef ?? session.id;
+      const history = runners.historyOf(session.harness);
       const { page, messages } = await mainHistory(
         async (extra) => {
           const page: HistoryPage = session.cwd
-            ? await options.history(ref, session.cwd, extra)
+            ? await history(ref, session.cwd, extra)
             : { messages: [], start: 0, total: 0 };
           return { ...page, messages: timed(page) };
         },
@@ -1902,11 +1913,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       refusalNoted(params.session, 'start', startedName(params), async () => {
         const messageAt = new Date().toISOString();
         // Read first: nothing may yield between the checks below and the write.
-        const models = await runners.readModels();
-        const efforts = (model: string) => harness.capabilities.effort(model);
+        await runners.readModels();
         const { carnet, session } = runners.resolve(params.session);
         runners.refuseWhileClosing(session);
-        const forkUnavailable = runners.forkUnavailable(session);
+        const { forkUnavailable, efforts, models } = runners.launchHost(session);
         const stored =
           params.proposal !== undefined
             ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
@@ -1966,7 +1976,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return {
           agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
           mode: result.cold ? 'cold' : 'fork',
-          harness: (result.run.harness ?? harness.id) as HarnessId,
+          harness: (result.run.harness ?? session.harness ?? harness.id) as HarnessId,
           model: result.run.model ?? null,
           effort: isEffort(result.agent.effort) ? result.agent.effort : null,
           sources: result.sources,
@@ -1977,12 +1987,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }),
     'agent.promote': (params: MethodParams<'agent.promote'>, connection) =>
       refusalNoted(params.session, 'promote', [params.agent], async () => {
-        const models = await runners.readModels();
-        const efforts = (model: string) => harness.capabilities.effort(model);
+        await runners.readModels();
         const { carnet, session } = runners.resolve(params.session);
         runners.refuseWhileClosing(session);
+        const { forkUnavailable, efforts, models } = runners.launchHost(session);
         const result = carnet.agents.promoteWith(session.id, params.agent, {
-          forkUnavailable: runners.forkUnavailable(session),
+          forkUnavailable,
           kind: params.kind,
           isolated: params.isolated,
           baseCommit: params.baseCommit,
@@ -2093,15 +2103,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { agent: carnet.status.agent(agent) };
     },
     'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
-      const models = await runners.readModels();
+      await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const { label: _label, recommended: _recommended, ...pick } = params.option;
-      const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
-        forkUnavailable: runners.forkUnavailable(session),
-        efforts: (model) => harness.capabilities.effort(model),
-        models,
-      });
+      const result = carnet.agents.next(
+        session.id,
+        params.agent,
+        pick,
+        params.text,
+        runners.launchHost(session),
+      );
       const done = result.server
         ? await serverGesture(connection, session.id, { agent: params.agent, ...result.server })
         : result.done;
@@ -2197,11 +2209,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { session: _session, ...input } = params;
       const mainTokens =
         session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
+      await runners.readModels();
       return carnet.suggestLaunch(session.id, input, {
-        forkUnavailable: runners.forkUnavailable(session),
+        ...runners.launchHost(session),
         mainTokens,
-        efforts: (model) => harness.capabilities.effort(model),
-        models: await runners.readModels(),
       });
     },
     'launch.request': async (params: MethodParams<'launch.request'>) => {
@@ -2209,12 +2220,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { proposal: await runners.request(reference, request) };
     },
     'launch.prepare': async (params: ParsedMethodParams<'launch.prepare'>) => {
-      const models = await runners.readModels();
+      await runners.readModels();
       const { session: reference, proposal, ...fields } = params;
       const { carnet, session } = runners.resolve(reference);
+      const { forkUnavailable, efforts, models } = runners.launchHost(session);
       const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
-        forkUnavailable: runners.forkUnavailable(session),
-        efforts: (model) => harness.capabilities.effort(model),
+        forkUnavailable,
+        efforts,
         ...(models.length ? { models } : {}),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
@@ -2704,7 +2716,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     scheduler = new Scheduler({
       store,
       runners,
-      harness,
       // Not awaited: the ready steps ask for room together.
       run: (effects) => {
         for (const effect of effects) void carryOut([effect]);

@@ -11,13 +11,12 @@ import {
   unstartedAgents,
   wantedTargets,
 } from '@rucher/core';
-import type { Effort, Harness } from '@rucher/protocol';
+import type { Effort } from '@rucher/protocol';
 import type { Runners } from './runners.ts';
 
 export interface SchedulerOptions {
   store: CarnetStore;
   runners: Runners;
-  harness: Harness;
   run: (effects: readonly AgentEffect[]) => void;
   // A job has no review of the whole left to write.
   reviewsWritten: (session: string, job: number) => void;
@@ -50,7 +49,7 @@ export class Scheduler {
 
   // `reread`: the harnesses were just read for this run.
   run(session: string, reread = false): void {
-    const { store, runners, harness, log } = this.options;
+    const { store, runners, log } = this.options;
     if (this.stopping.signal.aborted) return;
     if (!runners.isOpen(session)) {
       this.tried.delete(session);
@@ -102,13 +101,14 @@ export class Scheduler {
     const prepared = this.prepared.get(session) ?? new Map<string, PreparedTarget>();
     this.prepared.set(session, prepared);
     this.drop(carnet, session, prepared);
+    const host = runners.launchHost(carnet.sessions.require(session));
     const started = startReadySteps(
       carnet,
       session,
       {
-        models: runners.runtime.models?.(),
-        efforts: (model: string) => harness.capabilities.effort(model) as Effort[],
-        forkUnavailable: runners.forkUnavailable(carnet.sessions.require(session)),
+        models: host.models,
+        efforts: (model: string) => host.efforts!(model) as Effort[],
+        forkUnavailable: host.forkUnavailable,
         atWork: (agent) => runners.runtime.atWork?.(agent) === true,
         targets: (job, step) => {
           const key = `${job}:${step}`;

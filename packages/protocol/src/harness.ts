@@ -171,6 +171,8 @@ export interface Harness {
   // Absent: the server's main harness is then read by the reader the server is given.
   history?: HistoryReader;
   binary?: HarnessBinary;
+  // It gives a compacted conversation the session's state itself, as through a hook.
+  restatesAfterCompaction?: boolean;
   // Why no agent can run on it now, such as not installed or not connected; undefined when one can.
   unusable?(): Promise<string | undefined>;
   capabilities: Capabilities;

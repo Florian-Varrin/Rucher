@@ -231,7 +231,7 @@ export function sessionFiles(
   return interfacesOfHarness(session.harness).find((iface) => iface.launch)?.launch;
 }
 
-export type ConversationFiles = Pick<HarnessLaunch, 'transcriptFiles'>;
+export type ConversationFiles = Pick<HarnessLaunch, 'transcriptFiles' | 'lastContext'>;
 
 const CONVERSATIONS: Record<string, ConversationFiles> = {};
 

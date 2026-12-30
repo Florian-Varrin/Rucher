@@ -353,8 +353,8 @@ const agentCreate = defineTool({
       sandbox: args.sandbox,
       preset: args.preset,
       forkUnavailable: runtime?.forkUnavailable?.(sessionId),
-      models: runtime?.models?.(),
-      ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+      models: runtime?.models?.(sessionId),
+      ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
     });
     const asked = `${args.task}\n${args.mission ?? ''}`;
     return { text: createAgentText(carnet, sessionId, result, asked), effects: result.effects };
@@ -411,11 +411,11 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
 }
 
 function launchHost(sessionId: string, runtime: AgentRuntime | undefined): LaunchHost {
-  const models = runtime?.models?.();
+  const models = runtime?.models?.(sessionId);
   return {
     ...(models?.length ? { models } : {}),
     forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
-    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
   };
 }
 
@@ -850,8 +850,10 @@ const agentReport = defineTool({
     if (!name) return { text: 'Nothing waiting on the user.' };
     // The models, so that a plan's steps are checked as the waiting item checks them.
     const host = {
-      models: runtime?.models?.(),
-      ...(runtime?.efforts ? { efforts: (model: string) => runtime.efforts!(model) } : {}),
+      models: runtime?.models?.(sessionId),
+      ...(runtime?.efforts
+        ? { efforts: (model: string) => runtime.efforts!(sessionId, model) }
+        : {}),
     };
     return { text: renderReportSummary(carnet.agents.summary(sessionId, name, host)) };
   },
@@ -908,8 +910,8 @@ function promoteOutput(
     deliver: deliverInput(args.deliver),
     repo: args.repo,
     forkUnavailable: runtime?.forkUnavailable?.(sessionId),
-    models: runtime?.models?.(),
-    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+    models: runtime?.models?.(sessionId),
+    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(sessionId, model) } : {}),
   });
   return {
     text: promoteResultText({ ...result, server: runsAgents(carnet, sessionId) }),
@@ -1419,8 +1421,7 @@ const jobStart = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description:
-    'Main only, when the human asks for several steps (else launch_propose). Opens a server-run job.',
+  description: 'Main only, for several steps the human asks (else launch_propose). Opens a job.',
   schema: z.object({
     title: z.string().min(1).describe(`${JOB_TITLE_MAX} chars max`),
     steps: z
@@ -1429,17 +1430,21 @@ const jobStart = defineTool({
       .describe(
         "A plan's steps: {id, title, kind|preset, brief: {goal, why, done}, deps?, target?, continue?, loop?: {back, rounds?}, run?}",
       ),
-    words: z.string().min(1).describe('The human’s request, verbatim'),
+    words: z.string().min(1).describe('Their request, verbatim'),
+    brief: z.string().optional(),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const { text, result, effects } = carnet.jobs.start(sessionId, {
+      brief: args.brief,
       title: args.title,
       steps: args.steps,
       handover: { words: args.words, source: 'message' },
       host: {
-        models: runtime?.models?.(),
+        models: runtime?.models?.(sessionId),
         forkUnavailable: runtime?.forkUnavailable?.(sessionId),
-        ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) as Effort[] } : {}),
+        ...(runtime?.efforts
+          ? { efforts: (model) => runtime.efforts!(sessionId, model) as Effort[] }
+          : {}),
       },
     });
     if ('problems' in result) {
