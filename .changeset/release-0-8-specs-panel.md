@@ -1,4 +1,5 @@
 ---
+'@rucher/cli': minor
 '@rucher/gui': minor
 ---
 
