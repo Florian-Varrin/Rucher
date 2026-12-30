@@ -28,7 +28,11 @@ import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
+// A session woken by a report reads it, which closes its agent.
+let woken = false;
+
 afterEach(async () => {
+  woken = false;
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
@@ -102,6 +106,7 @@ async function serve(
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
+    ...(woken ? {} : { wakeDelayMs: 600_000 }),
     closeTimeoutMs: 1_000,
     aliveMs: 30,
     clock: time.now,
@@ -1581,6 +1586,7 @@ test('a thread of a replaced agent goes on in its new conversation, and the sess
 test.each(['limit:wait', 'limit:nothing'])(
   'an end held back by a limit of another session wakes its own once it is over, after %s',
   async (choice) => {
+    woken = true;
     const s = await serve();
     const [cart, billing] = s.ids as [string, string];
     await s.client.request('session.resume', { session: billing });

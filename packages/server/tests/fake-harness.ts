@@ -395,6 +395,8 @@ type FakeHarness = Harness & {
   slowBoot?: boolean;
   // Each new agent runner keeps its messages until read().
   holdAgents?: boolean;
+  // The same for each new main.
+  holdMains?: boolean;
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
@@ -414,7 +416,7 @@ export function fakeHarness(): FakeHarness {
     runner.died = harness.streamError;
     if (harness.slowBoot && opts.agent) runner.booting = [];
     if (harness.bootsSlowly && !opts.agent) runner.booting = [];
-    if (harness.holdAgents && opts.agent) runner.holding = true;
+    if (opts.agent ? harness.holdAgents : harness.holdMains) runner.holding = true;
     if (!opts.agent) runner.up = harness.mainsUp;
     runner.deathReported = harness.deathReported ?? true;
     runner.live = harness.live;
