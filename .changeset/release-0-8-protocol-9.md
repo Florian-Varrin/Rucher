@@ -5,4 +5,4 @@
 '@rucher/gui': minor
 ---
 
-The protocol changes again: update the CLI and the desktop app together.
+internal: The protocol changes again: update the CLI and the desktop app together.
