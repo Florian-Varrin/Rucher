@@ -12,5 +12,7 @@ export default defineConfig({
   },
   test: {
     globalSetup: ['../system/tests/temp-root.ts'],
+    // Real processes: seconds under load.
+    testTimeout: 60_000,
   },
 });

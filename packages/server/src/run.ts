@@ -12,11 +12,14 @@ import {
   claudeHistory,
   findClaudeCode,
 } from '@rucher/harness-claude-code/sdk';
+import { type GrokBuildHooks, grokBuildHarness } from '@rucher/harness-grok-build';
 import { type MainChannel, type RunningServer, startServer } from './server.ts';
 
 export interface RunServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
+  // The Grok adapter's two scripts, when its package is bundled away from them.
+  grokScripts?: { worker: string; hookScript: string };
 }
 
 export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
@@ -61,6 +64,15 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   };
 }
 
+function grokHooks(store: CarnetStore, main: MainChannel): GrokBuildHooks {
+  const claude = hooks(store, main);
+  return {
+    preToolUse: (call) => claude.preToolUse(call),
+    processStarted: (session, agent, pid, mark) =>
+      claude.processStarted?.(session, agent, pid, mark),
+  };
+}
+
 // The server as `rucher server run` starts it: the user's Claude Code through the Agent SDK.
 export async function runServer(options: RunServerOptions): Promise<RunningServer> {
   const claude = findClaudeCode(options.env);
@@ -72,6 +84,13 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
       history: claudeHistory,
       binary: claudeCodeBinary(claude),
     }),
+    otherHarnesses: (store, main) => [
+      grokBuildHarness({
+        env: options.env,
+        hooks: grokHooks(store, main),
+        ...options.grokScripts,
+      }),
+    ],
     history: claudeHistory,
   });
 }

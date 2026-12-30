@@ -20,6 +20,9 @@ export interface FakeScript {
   summary?: 'completed' | 'error';
   steer?: string;
   noSandbox?: boolean;
+  // The first send throws this, before Grok has the message; every send with sendErrorStays.
+  sendError?: string;
+  sendErrorStays?: boolean;
   // A steer is refused until the turn has given an update.
   steerLate?: boolean;
   resumeTurnError?: string;
@@ -158,12 +161,18 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
 
 let sent = 0;
 
+let refused = false;
+
 function agent(agentId: string, local?: Local) {
   return {
     agentId,
     async send(message: unknown, options: { onDelta?: Delta; model?: unknown }) {
       note('send', { message, model: options.model });
       checkKey();
+      if (script.sendError && (script.sendErrorStays || !refused)) {
+        refused = true;
+        throw new Error(script.sendError);
+      }
       if (script.hang) {
         const command = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
         command.unref();

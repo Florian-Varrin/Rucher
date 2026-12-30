@@ -2,7 +2,12 @@ import { defineConfig } from 'vite-plus';
 
 export default defineConfig({
   pack: {
-    entry: { cli: 'src/cli.ts' },
+    // The Grok worker and hook command are run as processes of their own.
+    entry: {
+      cli: 'src/cli.ts',
+      'grok-worker': '../harness-grok-build/src/worker.ts',
+      'grok-hook': '../harness-grok-build/src/hook.ts',
+    },
     dts: false,
     // The private packages ship inside the CLI; protocol and carnet are published on their own.
     // Subpaths too: a bundled copy of @rucher/protocol/node would bring its own error classes.

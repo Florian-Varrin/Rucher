@@ -349,6 +349,9 @@ importers:
       '@rucher/harness-claude-code':
         specifier: workspace:*
         version: link:../harness-claude-code
+      '@rucher/harness-grok-build':
+        specifier: workspace:*
+        version: link:../harness-grok-build
       '@rucher/mcp':
         specifier: workspace:*
         version: link:../mcp
@@ -370,6 +373,10 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.5.1(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(@vitest/ui@5.1.0)(@volar/typescript@2.4.30(typescript@7.0.2))(@vue/language-core@3.3.14)(happy-dom@21.0.4)(typescript@7.0.2)(vue-tsc@3.3.14(typescript@7.0.2))(yaml@2.9.1)
+    optionalDependencies:
+      '@cursor/sdk':
+        specifier: 'catalog:'
+        version: 1.7.0(zod@4.6.7)
 
   packages/config:
     dependencies:
@@ -648,6 +655,9 @@ importers:
       '@rucher/harness-claude-code':
         specifier: workspace:*
         version: link:../harness-claude-code
+      '@rucher/harness-grok-build':
+        specifier: workspace:*
+        version: link:../harness-grok-build
       '@rucher/mcp':
         specifier: workspace:*
         version: link:../mcp

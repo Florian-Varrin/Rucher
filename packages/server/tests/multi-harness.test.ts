@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { harnessDialect, registerHarness } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -451,4 +453,83 @@ test('a fork step that names no harness is told why the other is greyed, its own
   await expect.poll(refusal).toContain('set the mode to cold');
   s.other.reason = 'not connected';
   await expect.poll(refusal).toBe('not connected');
+});
+
+test.each([
+  {
+    name: 'asks a harness that leaves it to the server',
+    serverCompacts: true,
+    handsIn: false,
+    asked: 1,
+  },
+  { name: 'leaves a harness that compacts by itself', serverCompacts: false, asked: 0 },
+  { name: 'spares an agent that handed in', serverCompacts: true, handsIn: true, asked: 0 },
+  { name: 'spares such an agent, self-compacting', serverCompacts: false, handsIn: true, asked: 0 },
+])('past compactAt, the server $name', async ({ serverCompacts, handsIn, asked }) => {
+  const s = await boot((other) => Object.assign(other, { serverCompacts }));
+  await s.create('look');
+  await expect.poll(() => s.other.runners[0]?.sent.length).toBe(1);
+  const runner = s.other.runners[0]!;
+  runner.gauge = { tokens: 200_000, compactAt: 150_000, autoCompact: true };
+  const done = { name: 'look', report_path: join(tmpdir(), 'look.md'), produced: ['report'] };
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'agent', name: 'look' },
+    text: handsIn ? `call agent_done ${JSON.stringify(done)}` : 'go on',
+  });
+  // The turn has ended once its usage is in.
+  await expect.poll(async () => (await s.listed('look')).contextTokens).toBe(200_000);
+  if (handsIn) await expect.poll(async () => (await s.listed('look')).status).not.toBe('running');
+  await expect.poll(() => runner.compactions).toBe(asked);
+});
+
+test.each([
+  { name: 'is not started when the harness refuses its first turn', refused: true },
+  { name: 'keeps its conversation when its first turn fails otherwise', refused: false },
+])('an agent $name', async ({ refused }) => {
+  const s = await boot(() => {});
+  const start = s.other.start.bind(s.other);
+  let failing = true;
+  s.other.start = (opts) => {
+    const runner = start(opts) as (typeof s.other.runners)[number];
+    if (failing) {
+      runner.send = (input) => {
+        runner.sent.push(input);
+        // A line the harness writes itself is no work of the agent.
+        runner.report({
+          type: 'message',
+          messageId: 'note',
+          role: 'assistant',
+          text: 'Not sent',
+          synthetic: true,
+        });
+        runner.report({ type: 'error', message: 'not in your plan' });
+        runner.report({ type: 'turn-end', reason: 'failed', ...(refused ? { refused } : {}) });
+        return Promise.resolve();
+      };
+    }
+    return runner;
+  };
+  await s.create('look');
+  const first = () => s.other.runners[0]!;
+  if (refused) {
+    await expect
+      .poll(async () => (await s.listed('look')).note)
+      .toBe('did not start: not in your plan');
+    expect(first().closed).toBe(true);
+  } else {
+    await expect.poll(() => first()?.sent.length).toBe(1);
+    expect(first().closed).toBe(false);
+  }
+
+  failing = false;
+  await s.client.request('agent.modify', { session: s.session.id, agent: 'look', text: 'Retry' });
+  if (refused) {
+    await expect.poll(() => s.other.runners[1]?.sent.length).toBe(2);
+    expect(s.other.runners[1]!.resumed).toBeUndefined();
+    expect(s.other.runners[1]!.sent[1]!.text).toBe('Retry');
+  } else {
+    await expect.poll(() => first().sent.length).toBe(2);
+    expect(s.other.runners).toHaveLength(1);
+  }
 });

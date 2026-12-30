@@ -176,6 +176,8 @@ export interface Harness {
   binary?: HarnessBinary;
   // It gives a compacted conversation the session's state itself, as through a hook.
   restatesAfterCompaction?: boolean;
+  // It does not compact by itself at `StartOpts.compactAt`: the server asks between two turns.
+  serverCompacts?: boolean;
   // Why no agent can run on it now, such as not installed or not connected; undefined when one can.
   unusable?(): Promise<string | undefined>;
   capabilities: Capabilities;
@@ -318,4 +320,5 @@ export type RunnerEvent =
   // What the harness runs, once it says.
   | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.
-  | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };
+  // `refused`: the harness rejects what it was asked, and would again.
+  | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed'; refused?: true };

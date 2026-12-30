@@ -11,6 +11,9 @@ import {
 import type { RunnerEvent, RunnerInput, ToolAct, ToolCategory } from '@rucher/protocol';
 import { appendFile, exists, mkdir, readFile } from '@rucher/system';
 
+// read: it already shows in the conversation.
+export type HeldInput = RunnerInput & { read?: true };
+
 export interface HistoryTool {
   id: string;
   name: string;
@@ -43,8 +46,10 @@ export type HistoryPage = PageOf<HistoryEntry>;
 type Line =
   // sent: the text of a message as it was sent, which its entry may word otherwise.
   | { entry: HistoryEntry; images?: number[]; sent?: string }
-  // The messages an interrupt left to be sent; each line replaces the one before.
-  | { held: RunnerInput[] }
+  // Sent after its entry was written.
+  | { sent: string; images?: number[] }
+  // The messages Grok does not have, to go with the next one; each line replaces the one before.
+  | { held: HeldInput[] }
   // A turn that started and has no end was cut.
   | { turn: 'open' | 'closed' };
 
@@ -74,7 +79,7 @@ export class Conversations {
     this.folder = join(directory, 'history');
   }
 
-  private path(id: string): string {
+  path(id: string): string {
     return join(this.folder, `${id.replace(/[^\w-]/g, '_')}.jsonl`);
   }
 
@@ -117,8 +122,8 @@ export class Conversations {
     return turn === 'open';
   }
 
-  held(id: string): RunnerInput[] {
-    let held: RunnerInput[] = [];
+  held(id: string): HeldInput[] {
+    let held: HeldInput[] = [];
     for (const line of this.lines(id)) if ('held' in line) held = line.held;
     return held;
   }
@@ -128,7 +133,7 @@ export class Conversations {
     let sent: string[] = [];
     for (const line of this.lines(id)) {
       if ('turn' in line && line.turn === 'closed') sent = [];
-      if ('entry' in line && line.sent !== undefined) {
+      if ('sent' in line && line.sent !== undefined) {
         const lost = line.images?.map((number) => `#${number}`).join(', ');
         sent.push(
           lost ? `${line.sent}\n(Not sent again, the images are lost: ${lost}.)` : line.sent,
@@ -141,7 +146,7 @@ export class Conversations {
   lastImage(id: string): number {
     return Math.max(
       0,
-      ...this.lines(id).flatMap((line) => ('entry' in line ? (line.images ?? []) : [])),
+      ...this.lines(id).flatMap((line) => ('images' in line ? (line.images ?? []) : [])),
     );
   }
 }

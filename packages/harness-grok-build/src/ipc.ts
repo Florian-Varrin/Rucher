@@ -29,6 +29,8 @@ export interface Outgoing {
 export interface Failure {
   kind: 'auth' | 'rate-limit' | 'logged-out' | 'missing' | 'other';
   message: string;
+  // An 'other' failure that the same message may not meet again.
+  passing?: true;
   // When the tokens are back, ISO.
   until?: string;
 }

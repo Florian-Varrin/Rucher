@@ -9,7 +9,7 @@ import type {
   ToolApprovalRequest,
 } from '@cursor/sdk';
 import { createServer } from 'node:net';
-import { failureOf } from './failure.ts';
+import { failureOf, passes } from './failure.ts';
 import type {
   AgentConfig,
   Failure,
@@ -327,7 +327,13 @@ async function send(message: Send, job: Job): Promise<void> {
   const { seq, text, images } = message;
   const own = { text, images };
   if (message.effort && message.effort !== selection.effort) {
-    selection = selectModel(catalogue, config.model, message.effort);
+    try {
+      selection = selectModel(catalogue, config.model, message.effort);
+    } catch (error) {
+      // The effort is refused, not the message.
+      held.push(own);
+      throw Object.assign(error as Error, { isRetryable: true });
+    }
   }
   let lost: Outgoing[] = [];
   let taken = false;
@@ -339,9 +345,15 @@ async function send(message: Send, job: Job): Promise<void> {
     held = [];
     post({ type: 'started', seq });
   };
+  // A refused message takes with it what was to go along: any of it may be what Grok refuses.
+  const keep = (why: Failure) => {
+    if (passes(why)) held.push(own);
+    else held = [];
+  };
   const ended = (result: Awaited<ReturnType<Run['wait']>>) => {
     over = true;
     if (!taken && result.status === 'cancelled') held.push(own);
+    if (!taken && result.status === 'error') keep(failureOf(result.error));
     finish(seq, result);
   };
   if (message.cut) {
@@ -377,14 +389,20 @@ async function send(message: Send, job: Job): Promise<void> {
     return post({ type: 'finished', seq, status: 'cancelled' });
   }
   const whole = outgoing([...lost, ...held, own]);
-  const run = await deliver(
-    whole.images.length > 0
-      ? {
-          text: whole.text,
-          images: whole.images.map(({ data, mediaType }) => ({ data, mimeType: mediaType })),
-        }
-      : whole.text,
-  );
+  let run: Run;
+  try {
+    run = await deliver(
+      whole.images.length > 0
+        ? {
+            text: whole.text,
+            images: whole.images.map(({ data, mediaType }) => ({ data, mimeType: mediaType })),
+          }
+        : whole.text,
+    );
+  } catch (error) {
+    keep(failure(error));
+    throw error;
+  }
   // Stopped before the run was there: Grok may not have kept the message.
   if (!job.cancelled) reached();
   ended(await follow(run, job));

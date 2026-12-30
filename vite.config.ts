@@ -11,8 +11,8 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   'harness-claude-code': ['protocol', 'system', 'core'],
   'harness-grok-build': ['protocol', 'system', 'core'],
   mcp: ['protocol', 'core'],
-  server: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp'],
-  cli: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
+  server: ['protocol', 'system', 'core', 'harness-claude-code', 'harness-grok-build', 'mcp'],
+  cli: ['protocol', 'system', 'core', 'harness-claude-code', 'harness-grok-build', 'mcp', 'server'],
   gui: ['protocol'],
 };
 

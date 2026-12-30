@@ -16,8 +16,9 @@ import {
 } from '@rucher/protocol';
 import { mkdir, PROCESS_MARK, removeFolderIn, temporaryFolder, tmpdir } from '@rucher/system';
 import { startWorker, type Worker, type WorkerHost } from './child.ts';
-import { type Conversations, Recorder, userEntry } from './conversation.ts';
+import { type Conversations, type HeldInput, Recorder, userEntry } from './conversation.ts';
 import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
+import { passes } from './failure.ts';
 import { refusal, subagentRefusal } from './gate.ts';
 import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing } from './ipc.ts';
 import { describeTool } from './tool-line.ts';
@@ -58,6 +59,9 @@ export interface GrokBuildHooks {
 
 const NO_SANDBOX =
   'The Grok sandbox cannot run on this computer: Rucher’s guard works alone, and a program that writes outside the worktree by itself is not stopped.';
+
+const NOT_SENT =
+  'Grok refused this message: it was not sent, nor anything that was waiting to go with it, and will not be sent again.';
 
 interface Asked {
   id: number;
@@ -125,6 +129,15 @@ function outgoing(input: RunnerInput): Outgoing {
   };
 }
 
+function imageNumbers(input: RunnerInput): { images?: number[] } {
+  const images = input.images?.map((image, index) => image.number ?? index + 1);
+  return images?.length ? { images } : {};
+}
+
+function sentAs(input: RunnerInput): { sent: string; images?: number[] } {
+  return { sent: input.text, ...imageNumbers(input) };
+}
+
 export class GrokBuildRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -146,8 +159,8 @@ export class GrokBuildRunner implements Runner {
   // The turn an interrupt stops.
   private interrupted: number | undefined;
   private closing = false;
-  // Messages an interrupt stopped before Grok had them.
-  private held: RunnerInput[];
+  // Messages stopped before Grok had them.
+  private held: HeldInput[];
   private readonly folder: string;
   private readonly folders: string;
   private readonly socket: string;
@@ -485,15 +498,23 @@ export class GrokBuildRunner implements Runner {
     }
   }
 
-  // The model reads this message now.
-  private read(input: RunnerInput): void {
+  // A line of Rucher's own in the conversation.
+  private note(text: string): void {
+    const messageId = randomUUID();
+    const at = new Date().toISOString();
+    this.write({
+      entry: { id: messageId, role: 'user', kind: 'event', text, context: [], at },
+    });
+    this.output.push({ type: 'message', messageId, role: 'assistant', text, synthetic: true });
+  }
+
+  // The model reads this message now. unsent: Grok does not have it.
+  private read(input: RunnerInput, unsent = false): void {
     this.emit(this.translator.written());
     const id = input.id ?? randomUUID();
-    const images = input.images?.map((image, index) => image.number ?? index + 1);
     this.write({
       entry: userEntry(input, id, new Date().toISOString()),
-      sent: input.text,
-      ...(images?.length ? { images } : {}),
+      ...(unsent ? imageNumbers(input) : sentAs(input)),
     });
     if (input.id) this.output.push({ type: 'delivered', id: input.id });
   }
@@ -522,27 +543,11 @@ export class GrokBuildRunner implements Runner {
       case 'approval-cancelled':
         this.cancelAsked(message.id);
         return;
-      case 'unsandboxed': {
-        const messageId = randomUUID();
-        this.write({
-          entry: {
-            id: messageId,
-            role: 'user',
-            kind: 'event',
-            text: NO_SANDBOX,
-            context: [],
-            at: new Date().toISOString(),
-          },
-        });
-        this.output.push({
-          type: 'message',
-          messageId,
-          role: 'assistant',
-          text: NO_SANDBOX,
-          synthetic: true,
-        });
+      case 'unsandboxed':
+        // Said once a conversation.
+        if (this.conversations.entries(this.agentId).some((one) => one.text === NO_SANDBOX)) return;
+        this.note(NO_SANDBOX);
         return;
-      }
       case 'taken-up': {
         const pending = this.pending.get(message.seq);
         if (pending) pending.takenUp = true;
@@ -592,7 +597,10 @@ export class GrokBuildRunner implements Runner {
 
   private readHeld(): void {
     if (this.held.length === 0) return;
-    for (const input of this.held) this.read(input);
+    for (const input of this.held) {
+      if (input.read) this.write(sentAs(input));
+      else this.read(input);
+    }
     this.held = [];
     this.write({ held: [] });
   }
@@ -661,8 +669,21 @@ export class GrokBuildRunner implements Runner {
       }
       if (pending.cut && !takenUp) this.cut = true;
     }
-    // A send that failed: unread, the server would wait for it for ever.
-    if (input && !started && status === 'error') this.read(input);
+    // A send that failed: unread, the server would wait for it, and what is held, for ever.
+    if (input && !started && status === 'error') {
+      this.held = this.held.map((one) => {
+        if (!one.read) this.read(one, true);
+        return { ...one, read: true };
+      });
+      this.read(input, true);
+      if (failure && passes(failure)) {
+        this.held.push({ ...input, read: true });
+      } else {
+        this.held = [];
+        this.note(NOT_SENT);
+      }
+      this.write({ held: this.held });
+    }
     // A compaction that ended with no word of it.
     if (compaction && !compaction.done && (compaction.shown || failure)) {
       this.output.push({
@@ -705,7 +726,11 @@ export class GrokBuildRunner implements Runner {
       });
     }
     this.output.push({ type: 'error', message: failureReason(failure, this.host.env) });
-    this.output.push({ type: 'turn-end', reason: 'failed' });
+    this.output.push({
+      type: 'turn-end',
+      reason: 'failed',
+      ...(passes(failure) ? {} : { refused: true as const }),
+    });
   }
 
   private settleSteers(): void {
@@ -721,7 +746,7 @@ export class GrokBuildRunner implements Runner {
     if (this.pending.size > 0) {
       // The turn stays open in the record: it was cut.
       this.emit(this.translator.end());
-      this.fail({ kind: 'other', message: `Grok Build stopped (${reason})` });
+      this.fail({ kind: 'other', message: `Grok Build stopped (${reason})`, passing: true });
       this.pending.clear();
     }
     this.output.close();

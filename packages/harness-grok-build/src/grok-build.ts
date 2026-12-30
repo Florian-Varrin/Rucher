@@ -1,7 +1,20 @@
-import { join } from 'node:path';
-import { type HistoryQuery, registerHarness } from '@rucher/core';
-import { type Capabilities, type Harness, type ModelInfo, RucherError } from '@rucher/protocol';
-import { mkdir, rucherPaths } from '@rucher/system';
+import { createRequire } from 'node:module';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  type ConversationFiles,
+  type HistoryQuery,
+  registerConversationFiles,
+  registerHarness,
+} from '@rucher/core';
+import {
+  type Capabilities,
+  type Harness,
+  type HarnessBinary,
+  type ModelInfo,
+  RucherError,
+} from '@rucher/protocol';
+import { exists, mkdir, readFile, rucherPaths } from '@rucher/system';
 import { startWorker } from './child.ts';
 import { Conversations, type HistoryPage } from './conversation.ts';
 import { grokBuildDialect } from './dialect.ts';
@@ -45,6 +58,59 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
 };
 
 const PROBE_TIMEOUT_MS = 30_000;
+// How long an answer stands before Grok is asked again.
+const USABLE_FOR_MS = 60_000;
+const REFUSED_FOR_MS = 5_000;
+const SDK = '@cursor/sdk';
+const SDK_MINIMUM = '1.7.0';
+const SDK_BELOW = '2.0.0';
+
+const dataDirectory = (env: NodeJS.ProcessEnv): string =>
+  join(rucherPaths(env).data, 'harness', 'grok-build');
+
+function files(directory: (env: NodeJS.ProcessEnv) => string): ConversationFiles {
+  return {
+    transcriptFiles: ({ id }, env = process.env) => {
+      const root = directory(env);
+      return [new Conversations(root).path(id), join(root, 'store', id)].filter(exists);
+    },
+  };
+}
+
+// For a process that only reads and purges what the server's runners wrote.
+export function registerGrokBuild(): void {
+  registerHarness(grokBuildDialect);
+  registerConversationFiles('grok-build', files(dataDirectory));
+}
+
+// The SDK the worker would load; absent when it is not installed.
+function sdkBinary(worker: string): HarnessBinary | undefined {
+  try {
+    let folder = dirname(createRequire(worker).resolve(SDK));
+    while (dirname(folder) !== folder) {
+      const manifest = join(folder, 'package.json');
+      if (exists(manifest)) {
+        const { name, version } = JSON.parse(readFile(manifest)) as {
+          name?: string;
+          version?: string;
+        };
+        if (name === SDK) {
+          return {
+            name: SDK,
+            path: folder,
+            version: version ?? null,
+            source: 'installed',
+            minimum: SDK_MINIMUM,
+            below: SDK_BELOW,
+            fix: `install ${SDK} ${SDK_MINIMUM} or a later 1.x`,
+          };
+        }
+      }
+      folder = dirname(folder);
+    }
+  } catch {}
+  return undefined;
+}
 
 type Probed = Extract<FromWorker, { type: 'probed' }>;
 
@@ -73,12 +139,17 @@ function probe(host: RunnerHost): Promise<Probed> {
 export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarness {
   const host: RunnerHost = {
     ...given,
-    directory: given.directory ?? join(rucherPaths(given.env).data, 'harness', 'grok-build'),
+    directory: given.directory ?? dataDirectory(given.env),
   };
   registerHarness(grokBuildDialect);
+  registerConversationFiles(
+    'grok-build',
+    files(() => host.directory),
+  );
   const conversations = new Conversations(host.directory);
   let catalogue: { infos: ModelInfo[]; items: CatalogueItem[] } | undefined;
-  const read = async (): Promise<Account> => {
+  let asked: { at: number; account: Promise<Account>; usable?: boolean } | undefined;
+  const ask = async (): Promise<Account> => {
     const { models, failure } = await probe(host);
     if (!models) {
       catalogue = undefined;
@@ -88,9 +159,27 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
     catalogue = { infos: modelInfos(models), items: models };
     return { usable: true };
   };
+  // One process at a time, and none while the last answer stands.
+  const read = (): Promise<Account> => {
+    const age = asked ? Date.now() - asked.at : 0;
+    const stands = asked?.usable === false ? REFUSED_FOR_MS : USABLE_FOR_MS;
+    if (asked && (asked.usable === undefined || age < stands)) return asked.account;
+    const next: typeof asked = { at: Date.now(), account: ask() };
+    asked = next;
+    void next.account.then(({ usable }) => {
+      next.usable = usable;
+      next.at = Date.now();
+    });
+    return next.account;
+  };
+  const binary = sdkBinary(
+    host.worker ?? fileURLToPath(new URL(`./worker${extname(import.meta.url)}`, import.meta.url)),
+  );
   return {
     id: 'grok-build',
     asksThroughRucher: true,
+    serverCompacts: true,
+    ...(binary ? { binary } : {}),
     capabilities: {
       ...CAPABILITIES,
       effort: (model) => {
@@ -99,6 +188,10 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
       },
     },
     account: read,
+    unusable: async () => {
+      const account = await read();
+      return account.usable ? undefined : account.reason;
+    },
     models: async () => {
       if (!catalogue) {
         const account = await read();

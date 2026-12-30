@@ -8,12 +8,21 @@ export function redact(message: string): string {
     .replace(/\b(crsr|key|sk)[_-][\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<key>');
 }
 
+// Whether the same message can go through later; otherwise it is the message that is refused.
+export function passes(failure: Failure): boolean {
+  return failure.kind !== 'other' || failure.passing === true;
+}
+
+const NETWORK =
+  /\b(E(CONN\w+|NOTFOUND|TIMEDOUT|AI_AGAIN|PIPE|NETUNREACH|HOSTUNREACH)|fetch failed|network|socket hang up|unavailable|timed out|timeout|agent_busy)\b/i;
+
 // Takes a thrown SDK error, or the error of a run's result.
 export function failureOf(error: unknown): Failure {
   const given = (error ?? {}) as {
     message?: unknown;
     code?: unknown;
     status?: unknown;
+    isRetryable?: unknown;
     rateLimit?: { reset?: number };
     constructor?: { name?: string };
   };
@@ -40,5 +49,10 @@ export function failureOf(error: unknown): Failure {
       ...(reset ? { until: new Date(reset * 1000).toISOString() } : {}),
     };
   }
-  return { kind: 'other', message };
+  const passing =
+    given.isRetryable === true ||
+    name === 'NetworkError' ||
+    (typeof given.status === 'number' && given.status >= 500) ||
+    NETWORK.test(said);
+  return { kind: 'other', message, ...(passing ? { passing: true as const } : {}) };
 }

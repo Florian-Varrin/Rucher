@@ -326,6 +326,20 @@ describe('the start folder', () => {
     expect(existsSync(folder)).toBe(false);
   });
 
+  test.each([
+    { permissionMode: 'auto', hinted: true },
+    { permissionMode: 'default', hinted: false },
+  ])('tells auto-review of Rucher’s tools: $permissionMode', async ({ permissionMode, hinted }) => {
+    const { folder, opts } = place();
+    const { until } = await turn([], { ...opts, permissionMode });
+    await until('turn-end');
+
+    const file = join(folder, '.cursor', 'permissions.json');
+    expect(existsSync(file)).toBe(hinted);
+    expect(read(join(folder, 'AGENTS.md')).includes('requestSmartModeApproval')).toBe(hinted);
+    if (hinted) expect(JSON.parse(read(file)).autoRun.allowInstructions[0]).toMatch(/rucher/);
+  });
+
   test('gives no sandbox to a session', async () => {
     const { runDirectory, opts } = place();
     const { agent: _, ...session } = { ...opts, sessionId: 'main', access: 'main' as const };

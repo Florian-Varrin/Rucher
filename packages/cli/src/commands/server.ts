@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { withoutSessionEnv } from '@rucher/core';
 import {
   type ChatTarget as MessageTarget,
@@ -161,10 +162,22 @@ function isUnavailable(error: unknown): boolean {
   return error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE;
 }
 
+// Built beside the CLI's own chunks; from the sources the adapter finds its own.
+function grokScripts(): { worker: string; hookScript: string } | undefined {
+  const built = (name: string) => fileURLToPath(new URL(`./${name}.mjs`, import.meta.url));
+  const scripts = { worker: built('grok-worker'), hookScript: built('grok-hook') };
+  return existsSync(scripts.worker) ? scripts : undefined;
+}
+
 export async function serverRun(io: Io): Promise<number> {
+  const scripts = grokScripts();
   const server = await (
     await serverPackage()
-  ).runServer({ env: io.env, version: packageJson.version });
+  ).runServer({
+    env: io.env,
+    version: packageJson.version,
+    ...(scripts ? { grokScripts: scripts } : {}),
+  });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     // Ctrl+C is the user's own stop; a shutting down machine sends SIGTERM.
     process.once(signal, () => void server.stop({ signal: signal === 'SIGTERM' }));

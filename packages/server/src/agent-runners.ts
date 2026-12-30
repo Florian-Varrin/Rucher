@@ -186,6 +186,8 @@ interface AgentLive extends CompactionState, ProgressState {
   lead: boolean;
   // How it started, what its process said of a failure, and whether a turn of it ended.
   how: How;
+  // The model itself did something.
+  answered?: boolean;
   failure?: string | undefined;
   turned?: boolean;
   // Since the last message it was sent.
@@ -2086,7 +2088,7 @@ export class AgentRunners {
         // The first one of a start is its brief, which a resume never sends.
         if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
-        live.unsent = false;
+        if (!live.closing) live.unsent = false;
       }
       // Until then, a server that stops leaves an agent that never got to work.
       if (sent && how !== 'resume') {
@@ -3327,6 +3329,23 @@ export class AgentRunners {
     carnet.mainContext.dropDown(live.session, live.id);
   }
 
+  // As one that never started: nothing is kept of it, and another model or effort can be chosen.
+  private async refuseStart(carnet: Carnet, live: AgentLive): Promise<void> {
+    const cause = shortNote(`did not start: ${live.failure ?? 'refused'}`);
+    this.forgetConversation(live);
+    live.unsent = true;
+    await this.stop(live.id);
+    const agent = carnet.agents.byId(live.id);
+    if (agent?.status !== 'running') return;
+    carnet.agents.moveStatus(live.id, 'running', cause);
+    this.failStarts(carnet, live.id, cause);
+    this.markDown(carnet, live.id, cause);
+    live.failure = cause;
+    this.runnerFailed(live, agent, cause);
+    this.dropDown(carnet, live);
+    this.options.changed();
+  }
+
   // Once per runner: a failed turn is often followed by the death of its process.
   private runnerFailed(live: AgentLive, agent: Agent | undefined, cause: string): void {
     if (live.toldFailure || agent?.status !== 'running') return;
@@ -3396,6 +3415,23 @@ export class AgentRunners {
     } catch (error) {
       this.options.log(`agent ${live.name} compaction not counted: ${(error as Error).message}`);
     }
+  }
+
+  // For a harness that leaves it to the server: before any message goes, so it runs between turns.
+  private compactPast(live: AgentLive): void {
+    const { compactAt, tokens = 0 } = live.context ?? {};
+    if (!live.harness.serverCompacts || !live.runner.compact) return;
+    if (compactAt === undefined || tokens <= compactAt) return;
+    const conversation = { session: live.session, agent: live.name };
+    // One that handed in pays for a summary only if it has more to read.
+    const more =
+      this.options.outbox.waits(conversation) || this.held.has(live.id) || this.later.has(live.id);
+    if (this.handedIn(live.id) && !more) return;
+    live.compaction = 'running';
+    void live.runner.compact().catch((error: Error) => {
+      live.compaction = undefined;
+      this.options.log(`agent ${live.name} not compacted: ${error.message}`);
+    });
   }
 
   private endTurn(carnet: Carnet, live: AgentLive, failed = false): void {
@@ -3491,6 +3527,7 @@ export class AgentRunners {
           );
           continue;
         }
+        live.answered ||= isWorkSign(event);
         if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
           live.proved = live.readAt;
           const by = `agent:${live.id}`;
@@ -3558,6 +3595,10 @@ export class AgentRunners {
             break;
           }
           case 'turn-end': {
+            if (event.refused && !live.turned && !live.answered && live.how !== 'resume') {
+              await this.refuseStart(carnet, live);
+              break;
+            }
             if (live.compaction === 'running' || live.compaction === 'followed') {
               this.compactionEnded(live);
               break;
@@ -3565,7 +3606,7 @@ export class AgentRunners {
             // A turn cut short takes the compaction behind it along.
             if (live.compaction) {
               live.compaction = event.reason === 'done' ? 'running' : undefined;
-            }
+            } else if (event.reason === 'done') this.compactPast(live);
             live.turns = (live.turns ?? 0) + 1;
             if (event.reason === 'done') {
               const by = `agent:${live.id}`;

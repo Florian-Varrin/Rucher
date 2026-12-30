@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { type ConversationFiles, conversationFiles } from '@rucher/core';
 import type { RunnerEvent } from '@rucher/protocol';
 import { describe, expect, test } from 'vite-plus/test';
 import { grokBuildHarness } from '../src/index.ts';
@@ -249,6 +250,75 @@ describe('a turn', () => {
     expect(of(events, 'delivered').map((event) => event.id)).toEqual(['brief', 'm2']);
   });
 
+  test.each([
+    { name: 'refused', sendError: 'the message is too long', next: 'again' },
+    {
+      name: 'failed for a passing cause',
+      sendError: 'usage limit reached',
+      next: 'go\n\nmore\n\nagain',
+    },
+  ])(
+    'reports an interrupted message once the one after it is $name',
+    async ({ sendError, next }) => {
+      const { harness, calls, home } = setup({ sendError });
+      const runner = harness.start(options);
+      const { until } = watch(runner);
+      await runner.send({ id: 'm1', text: 'go' });
+      await runner.interrupt();
+      await until('turn-end');
+      await runner.send({ id: 'm2', text: 'more' });
+      const events = await until('turn-end', 2);
+      expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+      const page = await harness.history(await runner.harnessRef, home, { limit: 10 });
+      const texts = page.messages.map((message) => message.text);
+      expect(texts.filter((text) => text === 'go' || text === 'more')).toEqual(['go', 'more']);
+      await runner.send({ id: 'm3', text: 'again' });
+      await until('turn-end', 3);
+      const sent = calls().filter((one) => one.call === 'send');
+      expect(sent.at(-1)!.given.message).toBe(next);
+    },
+  );
+
+  test('sends again, with the next one, what a failed send never gave Grok', async () => {
+    const { harness, calls } = setup({ sendError: 'usage limit reached' });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'brief', text: 'the brief' });
+    await until('turn-end');
+    await runner.send({ id: 'm2', text: 'go on' });
+    const events = await until('turn-end', 2);
+    const sent = calls().filter((one) => one.call === 'send');
+    expect(sent.at(-1)!.given.message).toBe('the brief\n\ngo on');
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['brief', 'm2']);
+  });
+
+  test('drops a message Grok refuses, rather than send it with every later one', async () => {
+    const { harness, calls } = setup({
+      sendError: 'the message is too long',
+      sendErrorStays: true,
+    });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'too big' });
+    await until('turn-end');
+    await runner.send({ id: 'm2', text: 'short' });
+    await until('turn-end', 2);
+    await runner.send({ id: 'm3', text: 'short again' });
+    const events = await until('turn-end', 3);
+    const sent = calls().filter((one) => one.call === 'send');
+    expect(sent.map((one) => one.given.message)).toEqual(['too big', 'short', 'short again']);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2', 'm3']);
+    expect(of(events, 'message')[0]).toMatchObject({
+      synthetic: true,
+      text: expect.stringContaining('was not sent'),
+    });
+    expect(of(events, 'turn-end')[0]).toEqual({
+      type: 'turn-end',
+      reason: 'failed',
+      refused: true,
+    });
+  });
+
   test('keeps that message through a close', async () => {
     const { harness, given } = setup({});
     const runner = harness.start(options);
@@ -430,6 +500,36 @@ describe('a cut turn', () => {
     expect(first.calls().filter((one) => one.call === 'send')).toHaveLength(1);
   });
 
+  test.each([
+    { name: 'the same runner', restarts: false },
+    { name: 'a restart', restarts: true },
+  ])(
+    'sends a message once, after a cut turn and a failed send, across $name',
+    async ({ restarts }) => {
+      const first = setup(cut);
+      let runner = first.harness.start(options);
+      let watched = watch(runner);
+      await runner.send({ text: 'the brief' });
+      await watched.until('turn-end');
+      const ref = await runner.harnessRef;
+      first.play({ resumeTurnError: 'resume_nothing_saved', sendError: 'usage limit reached' });
+      runner = first.harness.resume(ref, options);
+      watched = watch(runner);
+      await runner.send({ text: 'go on' });
+      await watched.until('turn-end');
+      if (restarts) {
+        await runner.close();
+        first.play({ resumeTurnError: 'resume_nothing_saved' });
+        runner = first.harness.resume(ref, options);
+        watched = watch(runner);
+      }
+      await runner.send({ text: 'again' });
+      await watched.until('turn-end', restarts ? 1 : 2);
+      const sent = first.calls().filter((one) => one.call === 'send');
+      expect(sent.at(-1)!.given.message).toBe('the brief\n\ngo on\n\nagain');
+    },
+  );
+
   test.each([['nothing of it was saved', { resumeTurnError: 'resume_nothing_saved' }]])(
     'sends its prompt again when %s',
     async (_name, script) => {
@@ -525,6 +625,20 @@ describe('a cut turn', () => {
   });
 });
 
+test('gives the files of a conversation to purge', async () => {
+  const { harness } = setup({});
+  const runner = harness.start(options);
+  const { until } = watch(runner);
+  await runner.send({ text: 'go' });
+  await until('turn-end');
+  const id = await runner.harnessRef;
+  const files = conversationFiles('grok-build')!.transcriptFiles(
+    { id } as Parameters<ConversationFiles['transcriptFiles']>[0],
+    {},
+  );
+  expect(files.map((file) => basename(file))).toContain(`${id}.jsonl`);
+});
+
 describe('the account', () => {
   test('is usable, and only its catalogue is read', async () => {
     const { harness, calls } = setup({});
@@ -616,6 +730,25 @@ describe('the account', () => {
     expect(of(events, 'turn-end')).toEqual([{ type: 'turn-end', reason: 'failed' }]);
     await expect(runner.send({ text: 'three' })).rejects.toThrow(/stopped/);
     runners.push(runner);
+  });
+
+  test('is asked for once while the answer stands', async () => {
+    const { harness, calls } = setup({});
+    const answers = await Promise.all([harness.account(), harness.unusable!()]);
+    expect(answers).toEqual([{ usable: true }, undefined]);
+    await harness.account();
+    expect(calls().filter((one) => one.call === 'list')).toHaveLength(1);
+  });
+
+  test('gives the reason it cannot run', async () => {
+    const { harness } = setup({ status: 'logged-out' });
+    expect(await harness.unusable!()).toMatch(/not connected/);
+  });
+
+  test('declares the SDK it runs, and the range it supports', () => {
+    const { harness } = setup({});
+    expect(harness.binary).toMatchObject({ name: '@cursor/sdk', minimum: '1.7.0', below: '2.0.0' });
+    expect(harness.binary!.version).toMatch(/^1\./);
   });
 
   test('without the SDK is not installed', async () => {
