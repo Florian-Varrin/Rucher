@@ -82,7 +82,7 @@ const arrived = computed(() =>
 // An unsaved edit elsewhere is not written behind.
 const choices = computed(() => (elsewhere.value ? null : state.choices));
 watch(
-  () => [current.value, state.plan] as const,
+  () => [current.value, state.plan, JSON.stringify(props.desk.state.snapshot?.harnesses)] as const,
   () => void view.choose(current.value),
 );
 

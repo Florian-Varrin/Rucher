@@ -387,6 +387,12 @@ export const HarnessModelSchema = z.object({
   efforts: z.array(EffortSchema).optional(),
 });
 
+export const HarnessChoiceSchema = z.object({
+  id: z.enum(HARNESS_IDS),
+  // Why this choice would be refused; absent when it can be made.
+  unavailable: z.string().optional(),
+});
+
 export const HarnessCapabilitiesSchema = z.object({
   fork: z.boolean(),
   resume: z.boolean(),

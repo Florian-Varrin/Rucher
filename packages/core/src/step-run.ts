@@ -1,4 +1,12 @@
-import { chooseRun, type Harness, kindBases, type RunChoice, type RunIssue } from '@rucher/config';
+import {
+  chooseRun,
+  type ChooseRunInput,
+  type Harness,
+  harnessRefusal,
+  kindBases,
+  type RunChoice,
+  type RunIssue,
+} from '@rucher/config';
 import {
   type AgentMode,
   defaultLevel,
@@ -28,6 +36,8 @@ export interface StepRun extends Partial<RunChoice> {
   mode?: AgentMode | undefined;
   level?: Level | undefined;
   issues: RunIssue[];
+  // Why the step could not be given this harness.
+  refusalOf?: (harness: string) => string | undefined;
 }
 
 // Reported as an issue, unless it is a fault of this code.
@@ -90,7 +100,7 @@ export function chooseStepRun(
       model: main.model ?? undefined,
       effort: (main.effort ?? undefined) as Effort | undefined,
     };
-    const choice = chooseRun({
+    const input: ChooseRunInput = {
       kind,
       bases: kindBases(carnet.kinds(), kind),
       context,
@@ -100,8 +110,14 @@ export function chooseStepRun(
       interface: main.interface,
       config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
       catalogue: harnessCatalogue(main, host),
-    });
-    return { kind, level, ...(context === 'promote' ? {} : { mode }), ...choice };
+    };
+    return {
+      kind,
+      level,
+      ...(context === 'promote' ? {} : { mode }),
+      ...chooseRun(input),
+      refusalOf: (harness) => harnessRefusal(input, harness),
+    };
   } catch (error) {
     return { kind, level, issues: [failed('config', 'config', 'config', error)] };
   }

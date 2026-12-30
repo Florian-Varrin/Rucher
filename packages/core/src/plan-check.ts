@@ -14,7 +14,6 @@ import {
   DeliverSchema,
   deliverProblem,
   EFFORTS,
-  HARNESS_IDS,
   type JobStepView,
   type KindDefinition,
   type LaunchSources,
@@ -43,7 +42,7 @@ import {
 } from './plan-steps.ts';
 import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 import { loopRounds } from './chain-steps.ts';
-import { type HarnessCatalogue, harnessCatalogue } from './harnesses/served.ts';
+import { type HarnessCatalogue, harnessCatalogue, servedHarnessIds } from './harnesses/served.ts';
 
 interface Checked {
   draft: DraftStep;
@@ -437,7 +436,12 @@ export interface StepChoices {
   field: RunField;
   value: string | null;
   // Null first: the step names nothing.
-  choices: { value: string | null; run: string | undefined; model?: ModelInfo | undefined }[];
+  choices: {
+    value: string | null;
+    run: string | undefined;
+    model?: ModelInfo | undefined;
+    unavailable?: string | undefined;
+  }[];
 }
 
 /**
@@ -463,7 +467,10 @@ export function runChoices(
   const harness = choose(draft, fields).harness ?? DEFAULT_HARNESS;
   const models = harnessCatalogue(carnet.sessions.require(session), offered)(harness).models ?? [];
   const candidates: Record<RunField, readonly string[]> = {
-    harness: HARNESS_IDS,
+    // What the step wrote is listed even when the server does not hold it, to say why.
+    harness: [
+      ...new Set([...servedHarnessIds(), ...(fields.run?.harness ? [fields.run.harness] : [])]),
+    ],
     model: models.map((model) => model.id),
     effort: EFFORTS,
   };
@@ -473,32 +480,50 @@ export function runChoices(
     const aside = field === 'effort' && run.issues.some(({ type }) => type === 'untaken-effort');
     return aside ? undefined : run[field];
   };
+  const taken = (field: RunField, value: string) =>
+    runWith(field, value).issues.every(
+      (issue) =>
+        issue.type !== 'definition' &&
+        issue.type !== 'config' &&
+        issue.field !== field &&
+        // A kept model may be reported on the harness that asks for another.
+        !(field === 'model' && issue.type === 'fixed'),
+    );
   return (['harness', 'model', 'effort'] as const).map((field) => {
-    const accepted = !runnable
-      ? []
-      : candidates[field].filter((value) =>
-          runWith(field, value).issues.every(
-            (issue) =>
-              issue.type !== 'definition' &&
-              issue.type !== 'config' &&
-              issue.field !== field &&
-              // A kept model may be reported on the harness that asks for another.
-              !(field === 'model' && issue.type === 'fixed'),
-          ),
-        );
+    // A refused harness is listed with why; a model or an effort it does not take is left out.
+    const offers = (runnable ? candidates[field] : []).flatMap((value) => {
+      const unavailable =
+        field === 'harness' ? runWith(field, value).refusalOf?.(value) : undefined;
+      return unavailable || taken(field, value) ? [{ value, unavailable }] : [];
+    });
     return {
       field,
       value: fields.run?.[field] ?? null,
       choices: [
         { value: null, run: runnable ? left(field) : undefined },
-        ...accepted.map((value) => ({
+        ...offers.map(({ value, unavailable }) => ({
           value,
           run: value,
           model: field === 'model' ? modelNamed(models, value) : undefined,
+          ...(unavailable ? { unavailable } : {}),
         })),
       ],
     };
   });
+}
+
+/** The harness a step of this text would run on. */
+export function stepHarness(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  id: string,
+  host: StepRunHost = {},
+): string | undefined {
+  const drafts = readPlanSteps(content)?.drafts ?? [];
+  const { byId, choose } = stepRuns(carnet, session, drafts, host, undefined);
+  const draft = byId.get(id);
+  return draft && (choose(draft, draft.fields).harness ?? draft.fields.run?.harness);
 }
 
 /** A plan's `steps` block, checked whole against the session's kinds, presets and models. */

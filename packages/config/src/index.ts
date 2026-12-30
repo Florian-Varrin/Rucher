@@ -123,6 +123,7 @@ export {
 } from './resolve.ts';
 export {
   chooseRun,
+  harnessRefusal,
   type Catalogue,
   type ChooseRunInput,
   requireRun,

@@ -19,5 +19,6 @@ export function currentPlatform(): Platform {
   return webPlatform({
     url: import.meta.env.VITE_RUCHER_WS,
     mock: query.has('mock'),
+    second: query.get('second') ?? undefined,
   });
 }

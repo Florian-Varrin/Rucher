@@ -398,6 +398,21 @@ export function chooseRun(asked: ChooseRunInput): RunChoice {
   return choice;
 }
 
+/**
+ * Why `harness` cannot be picked, worded for one who has asked for nothing yet; undefined when it
+ * can. Its own reason comes before a rule a change of mode would lift.
+ */
+export function harnessRefusal(input: ChooseRunInput, harness: string): string | undefined {
+  const own = catalogueOf(input, harness)?.unavailable;
+  if (own) return own;
+  if (!runsHere(input, harness)) return "this session's interface runs claude-code only";
+  const kept = input.parent?.harness ?? DEFAULT_HARNESS;
+  if (input.context === 'cold' || harness === kept) return undefined;
+  return input.context === 'fork'
+    ? `a fork keeps the session's ${kept}: set the mode to cold`
+    : `a continued step keeps its agent's ${kept}`;
+}
+
 /** Throws what stops a launch; an effort or a model the account lacks does not. */
 export function requireRun(choice: RunChoice): RunChoice {
   const issue = choice.issues.find(

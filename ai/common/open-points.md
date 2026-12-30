@@ -21,3 +21,4 @@ Not settled or not built yet. A resolved point is deleted; its reason moves to `
 - **A launch proposal has no decider pre-fill and no task templates yet**: spec §10 lets a decider (§12) or a template open a proposal without a main turn; only the main (`launch_prepare`, `launch_propose`) and Launch direct (`launch.suggest`) produce one today. The proposal storage takes a ready proposal from either later.
 - **A budget of a job and its pull request are not part of its end.**
 - **An end that fails after its client is gone gives no reason**: `job.done` answers the call only, so the app shows the control again and the reason comes at the next try.
+- **The preset lists do not grey a preset whose harness cannot run**: the launch proposal greys the harness and `/name <mission>` shows the refusal. Greying the lists needs the server to say it per preset and session (`presets.list` is per workspace); it comes with the config work.

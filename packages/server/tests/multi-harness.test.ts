@@ -302,3 +302,153 @@ test('a step set aside for an unusable harness starts once restarted and usable'
   await step('s1', 'start');
   await expect.poll(() => s.other.runners.length, { timeout: 10_000 }).toBe(1);
 });
+
+test('a launch and a step are offered each harness with why it cannot be taken', async () => {
+  const s = await boot((other) => {
+    other.reason = 'not connected';
+  });
+  await expect.poll(async () => (await s.grok()).unusable).toBe('not connected');
+  const suggest = (extra: object) =>
+    s.client.request('launch.suggest', {
+      session: s.session.id,
+      kind: 'research',
+      mode: 'cold',
+      ...extra,
+    });
+  expect((await suggest({})).harnesses).toEqual([
+    { id: 'claude-code' },
+    { id: 'grok-build', unavailable: 'not connected' },
+  ]);
+  s.other.reason = undefined;
+  await expect.poll(async () => (await suggest({})).harnesses?.[1]).toEqual({ id: 'grok-build' });
+  const picked = await suggest({ harness: 'grok-build' });
+  expect(picked.models.map(({ id }) => id)).toEqual(['grok-4.7']);
+  expect(picked.modelEfforts).toEqual(['low']);
+  const forked = await suggest({ mode: 'fork' });
+  expect(forked.harnesses?.[1]?.unavailable).toBe(
+    "a fork keeps the session's claude-code: set the mode to cold",
+  );
+  // Sent for the other harness.
+  const switched = await suggest({ harness: 'claude-code', model: 'grok-4.7' });
+  expect(switched.unheld).toContain('model');
+  const gone = await suggest({ harness: 'grok-build', model: 'grok-4.7', effort: 'high' });
+  expect(gone.unheld).toEqual(['effort']);
+
+  await s.create('ttl', { kind: 'plan', harness: 'claude-code' });
+  await expect.poll(() => s.main.runners.length).toBe(2);
+  const report = s.host.write(
+    'ttl',
+    [
+      '## Understanding',
+      '',
+      'u',
+      '',
+      '## Plan',
+      '',
+      '```yaml',
+      'steps:',
+      '  - { id: s1, title: alpha, kind: research, run: { harness: grok-build }, brief: { goal: g, why: w, done: d } }',
+      '```',
+      '',
+    ].join('\n'),
+  );
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'agent', name: 'ttl' },
+    text: `call agent_done ${JSON.stringify({ name: 'ttl', report_path: report })}`,
+  });
+  const choices = async (field: string) =>
+    (
+      await s.client.request('plan.stepChoices', {
+        session: s.session.id,
+        agent: 'ttl',
+        step: 's1',
+      })
+    ).fields.find((one) => one.field === field)!.choices;
+  await expect.poll(() => choices('model').then((list) => list.length)).toBe(2);
+  expect((await choices('effort')).map(({ value }) => value)).toEqual([null, 'low']);
+  const set = async (field: 'harness' | 'model', value: string) => {
+    const { version } = await s.client.request('plan.show', {
+      session: s.session.id,
+      agent: 'ttl',
+    });
+    await s.client.request('plan.setStep', {
+      session: s.session.id,
+      agent: 'ttl',
+      base: version,
+      step: 's1',
+      field,
+      value,
+    });
+    return (await s.client.request('plan.show', { session: s.session.id, agent: 'ttl' })).content;
+  };
+  expect(await set('model', 'grok-4.7')).toContain('model: grok-4.7');
+  expect(await set('harness', 'grok-build')).toContain('model: grok-4.7');
+  expect(await set('harness', 'claude-code')).toContain('run: { harness: claude-code }');
+  s.other.reason = 'not connected';
+  await expect
+    .poll(async () => (await choices('harness')).find((one) => one.value === 'grok-build'))
+    .toMatchObject({ unavailable: 'not connected' });
+});
+
+test('a configured harness that cannot be used stays the default, with its models', async () => {
+  const s = await boot(
+    (other) => {
+      other.reason = 'not connected';
+    },
+    { kinds: { research: { harness: 'grok-build' } } },
+  );
+  await expect.poll(async () => (await s.grok()).unusable).toBe('not connected');
+  const suggestion = await s.client.request('launch.suggest', {
+    session: s.session.id,
+    kind: 'research',
+    mode: 'cold',
+  });
+  expect(suggestion).toMatchObject({ harness: 'grok-build', modelEfforts: ['low'] });
+  expect(suggestion.models.map(({ id }) => id)).toEqual(['grok-4.7']);
+  expect(suggestion.problems[0]).toContain('not connected');
+});
+
+test('a fork step that names no harness is told why the other is greyed, its own reason first', async () => {
+  const s = await boot(() => {});
+  // A session with no conversation has nothing to fork.
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'main' },
+    text: 'hello',
+  });
+  await s.create('ttl', { kind: 'plan', harness: 'claude-code' });
+  await expect.poll(() => s.main.runners.length).toBe(2);
+  const report = s.host.write(
+    'ttl',
+    [
+      '## Understanding',
+      '',
+      'u',
+      '',
+      '## Plan',
+      '',
+      '```yaml',
+      'steps:',
+      '  - { id: s1, title: alpha, kind: research, mode: fork, brief: { goal: g, why: w, done: d } }',
+      '```',
+      '',
+    ].join('\n'),
+  );
+  await s.client.request('chat.send', {
+    session: s.session.id,
+    target: { to: 'agent', name: 'ttl' },
+    text: `call agent_done ${JSON.stringify({ name: 'ttl', report_path: report })}`,
+  });
+  const refusal = async () =>
+    (
+      await s.client.request('plan.stepChoices', {
+        session: s.session.id,
+        agent: 'ttl',
+        step: 's1',
+      })
+    ).fields[0]!.choices.find((one) => one.value === 'grok-build')?.unavailable;
+  await expect.poll(refusal).toContain('set the mode to cold');
+  s.other.reason = 'not connected';
+  await expect.poll(refusal).toBe('not connected');
+});

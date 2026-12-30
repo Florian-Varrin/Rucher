@@ -2360,6 +2360,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           field: params.field,
           value: params.value,
           atWork: (agent) => runners.runtime.atWork!(agent),
+          host: runners.launchHost(runners.resolve(params.session).session),
         }),
       ),
     'pending.list': (params: { session: string }) => {

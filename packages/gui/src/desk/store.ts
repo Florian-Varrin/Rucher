@@ -65,7 +65,6 @@ export interface DeskState {
   // What the platform asked to open, until the app did.
   opening: Target | null;
   compact: boolean;
-  harnesses: string[];
   applies: AppliesState;
   warning: string | null;
   // The server's data folder, when it is not the real one.
@@ -178,7 +177,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     selected: null,
     opening: null,
     compact: false,
-    harnesses: [],
     applies: { session: null, repos: [], running: [], reports: {} },
     warning: null,
     testData: null,
@@ -339,6 +337,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       else if (runner) runner.suggestion = text;
       void refresh().catch(fail);
     });
+    current.on('harnesses.changed', ({ harnesses }) => {
+      if (state.snapshot) state.snapshot.harnesses = harnesses;
+    });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;
     });
@@ -361,13 +362,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     try {
       const status = await current.request('server.status', {});
       state.compact = status.compact === true;
-      state.harnesses = status.harnesses.map((harness) => harness.id);
       state.warning = status.harness?.warning ?? null;
       const { data } = status;
       state.testData = data?.notice ? { folder: data.folder, notice: data.notice } : null;
     } catch {
       state.compact = false;
-      state.harnesses = [];
       state.warning = null;
     }
   }

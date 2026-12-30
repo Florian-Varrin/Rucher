@@ -574,7 +574,14 @@ export const PlanStepChoicesResultSchema = z.object({
       label: z.string(),
       // What the step writes.
       value: planRunValue,
-      choices: z.array(z.object({ value: planRunValue, label: z.string() })),
+      choices: z.array(
+        z.object({
+          value: planRunValue,
+          label: z.string(),
+          // Why the step cannot write it.
+          unavailable: z.string().optional(),
+        }),
+      ),
     }),
   ),
 });
