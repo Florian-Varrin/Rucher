@@ -1,4 +1,5 @@
 export * from './claude-code-compaction.ts';
+export * from './claude-code-dialect.ts';
 export * from './claude-code-hooks.ts';
 export * from './claude-code-launch.ts';
 export * from './claude-code-store.ts';

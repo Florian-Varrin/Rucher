@@ -1,3 +1,4 @@
+import { harnessDialects } from '@rucher/render';
 import { exists, readFile } from '@rucher/system';
 import { join } from 'node:path';
 import {
@@ -6,13 +7,14 @@ import {
   type Workspace,
 } from './workspace/workspace.ts';
 
-// Literal names: workspace.ts is still loading when the harnesses it imports load this module.
-export const REPO_INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', join('.claude', 'CLAUDE.md')];
+export function harnessNotesFile(harness: string): string {
+  return join('harnesses', `${harness}.md`);
+}
 
-// What Claude Code loads by itself from an added directory, given CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD.
-export const CLAUDE_NATIVE_FILES: readonly string[] = ['CLAUDE.md', join('.claude', 'CLAUDE.md')];
-
-export const CLAUDE_CODE_HARNESS_NOTES = join('harnesses', 'claude-code.md');
+export function repoInstructionNames(): string[] {
+  const native = harnessDialects().flatMap((dialect) => dialect.nativeInstructionFiles);
+  return [...new Set(['AGENTS.md', ...native])];
+}
 
 export interface ContextText {
   file: string;
@@ -71,7 +73,7 @@ function inlineImports(text: string, definition: string): string {
 }
 
 function repoOwnFiles(repoPath: string, nativeFiles: readonly string[]): RepoOwnFile[] {
-  const present = REPO_INSTRUCTION_FILES.filter((file) => exists(join(repoPath, file)));
+  const present = repoInstructionNames().filter((file) => exists(join(repoPath, file)));
   const covered = present.some((file) => nativeFiles.includes(file));
   return present.map((file) => ({
     file,
@@ -85,7 +87,7 @@ export function workspaceContext(workspace: Workspace, options: ContextOptions):
   const instructions = instructionsFile
     ? readText(join(workspace.definition, instructionsFile))
     : undefined;
-  const notesFile = options.harness && join('harnesses', `${options.harness}.md`);
+  const notesFile = options.harness && harnessNotesFile(options.harness);
   const notes = notesFile ? readText(join(workspace.definition, notesFile)) : undefined;
   return {
     name: workspace.name,

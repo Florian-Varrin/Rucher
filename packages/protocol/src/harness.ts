@@ -15,6 +15,54 @@ export type Effort = (typeof EFFORTS)[number];
 
 export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
 
+// What a tool call does, whatever the harness names the tool.
+export type ToolAction =
+  | 'write-file'
+  | 'shell'
+  | 'spawn-agent'
+  | 'enter-plan'
+  | 'question'
+  | 'other';
+
+export interface ToolCall {
+  action: ToolAction;
+  filePath?: string | undefined;
+  command?: string | undefined;
+  cwd?: string | undefined;
+  // What a spawn-agent call starts.
+  agentType?: string | undefined;
+  fork?: boolean | undefined;
+  builtInPlan?: boolean | undefined;
+}
+
+// How a harness's own tool starts an agent, for a main that launches them itself.
+export interface NativeLauncher {
+  tool: string;
+  typeParameter: string;
+  forkType: string;
+  // The agent type that runs a kind cold, and the kind an agent type names.
+  coldType(kind: string): string;
+  kindOfType(agentType: string): string | undefined;
+}
+
+// What differs from one harness to another outside its adapter.
+export interface HarnessDialect {
+  // Also names the workspace's notes file for this harness alone.
+  id: string;
+  displayName: string;
+  toolCall(tool: string, input: unknown, cwd?: string): ToolCall;
+  // Where the harness keeps its throwaway files, which every agent may write.
+  temporaryRoots(env: Record<string, string | undefined>): string[];
+  // Instruction files it loads by itself from each repo.
+  nativeInstructionFiles: readonly string[];
+  // Past it a hook's context reaches the model only as a preview.
+  hookContextLimit: number;
+  questionTool?: string;
+  launcher?: NativeLauncher;
+  // The vendor prefix of its model ids, which a short label leaves out.
+  modelPrefix?: string;
+}
+
 export interface ModelInfo {
   id: string;
   label?: string;

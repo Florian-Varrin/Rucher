@@ -1,3 +1,4 @@
+import { toolPayload } from './guard-helpers.ts';
 import { writeFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
 import { agentTag } from '@rucher/render';
@@ -69,7 +70,7 @@ test('it reads as read-only for its notes and for what it writes', () => {
   expect(context.notes).toBe(agentNotes(carnet.workspace!, agent));
   expect(context.notes).toBeDefined();
   const write = (filePath: string) =>
-    checkToolCall(access, { tool: 'Write', filePath }, context).allow;
+    checkToolCall(access, { action: 'write-file', filePath }, context).allow;
   expect(write(context.notes!)).toBe(true);
   expect(write(`${root}/api/index.ts`)).toBe(false);
 });
@@ -133,13 +134,13 @@ test('the hook of a subagent bound to it closes writes', () => {
   const { carnet, root } = led();
   const write = subagentVerdict(
     carnet,
-    {
+    toolPayload({
       session_id: SESSION,
       agent_id: 'sub-1',
       agent_type: 'fork',
       tool_name: 'Write',
       file_path: `${root}/api/index.ts`,
-    },
+    }),
     [],
     ['conductor'],
   );

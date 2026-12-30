@@ -6,7 +6,6 @@ import {
   contextSettings,
   contextWarning,
   forkStartContext,
-  GUARDED_TOOLS,
   handleSessionEnd,
   handleSessionStart,
   handleStop,
@@ -15,7 +14,7 @@ import {
   handleUserPromptSubmit,
   type HarnessHooks,
   type HarnessToolPayload,
-  LAUNCH_TOOLS,
+  launches,
   mainLaunchVerdict,
   openCarnet,
   openResolvedCarnet,
@@ -27,7 +26,7 @@ import {
   SUBAGENT_RULES,
   type SubagentTail,
   subagentVerdict,
-  WAITING_TOOL,
+  writesOrRuns,
   type Workspace,
 } from '@rucher/core';
 import { claudeCode, claudeCodeHooks, claudeTranscriptUsage } from '@rucher/harness-claude-code';
@@ -91,7 +90,7 @@ export function sessionStart(stdinText: string, io: Io): number {
         RUCHER_HOME: io.env.RUCHER_HOME,
         RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
         RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
-        CLAUDE_CONFIG_DIR: io.env.CLAUDE_CONFIG_DIR,
+        harnessEnv: hooks.configEnv(io.env),
       });
       for (const notice of notices) io.stderr(`${notice}\n`);
       if (additionalContext) sessionStartContext(io, additionalContext);
@@ -320,11 +319,12 @@ function denyToolCall(io: Io, reason: string): void {
 export function preToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseToolPayload(stdinText);
-    const tool = payload.tool_name ?? '';
-    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(tool);
-    const launch = !payload.agent_id && LAUNCH_TOOLS.has(tool);
+    const { call } = payload;
+    if (!call) return;
+    const guarded = Boolean(payload.agent_id) && writesOrRuns(call);
+    const launch = !payload.agent_id && launches(call);
     // The main agent's writes are never guarded, so only its questions and launches open the database.
-    if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
+    if (!guarded && !launch && (payload.agent_id || call.action !== 'question')) return;
     withCarnet(
       payload,
       io,

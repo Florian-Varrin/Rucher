@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { registerInterface } from '@rucher/core';
+import { claudeCode } from '@rucher/harness-claude-code';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harness.ts';
@@ -11,6 +13,8 @@ import type { Client } from '@rucher/protocol';
 import { permissionAnswers } from '../src/desk/permission.ts';
 import { createSeries } from '../src/item/store.ts';
 import { createReport } from '../src/report/store.ts';
+
+registerInterface(claudeCode);
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 

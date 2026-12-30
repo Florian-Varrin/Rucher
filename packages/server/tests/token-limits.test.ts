@@ -12,6 +12,8 @@ import {
   limitType,
   openCarnetStore,
   prepareServerNew,
+  harnessDialect,
+  registerHarness,
 } from '@rucher/core';
 import type { RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -1117,6 +1119,8 @@ function secondHarness(): FakeHarness {
   const harness = fakeHarness();
   listModels(harness);
   harness.id = 'grok-build';
+  // It is driven with Claude Code's tool names.
+  registerHarness({ ...harnessDialect(), id: harness.id });
   return harness;
 }
 

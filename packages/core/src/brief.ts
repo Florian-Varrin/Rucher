@@ -487,7 +487,7 @@ function referenceParts(
 function placesOf(agent: Agent, host: BriefHost | undefined): Pick<Brief, 'notesPath' | 'writes'> {
   if (!host || agentAccess(agent) !== 'read-only') return {};
   const writes = writePlaces(host.workspace, agent, {
-    temporaryRoots: scratchRoots(host.env),
+    temporaryRoots: scratchRoots(host.env, agent.harness),
     env: host.env,
     server: host.sessions.get(agent.session)?.mode === 'server',
   });

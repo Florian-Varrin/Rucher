@@ -1,8 +1,8 @@
+import { claudeCodeDialect } from '../../harness-claude-code/src/index.ts';
 import { chmodSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
-  CLAUDE_NATIVE_FILES,
   contextAppend,
   createWorkspace,
   removeWorkspaceRepo,
@@ -57,7 +57,9 @@ test('repo files are native, listed, or skipped when a native one covers the rep
   writeFileSync(join(web, 'AGENTS.md'), 'web');
   mkdirSync(join(web, '.claude'));
   writeFileSync(join(web, '.claude', 'CLAUDE.md'), 'web for Claude');
-  const claude = workspaceContext(workspace, { nativeFiles: CLAUDE_NATIVE_FILES });
+  const claude = workspaceContext(workspace, {
+    nativeFiles: claudeCodeDialect.nativeInstructionFiles,
+  });
   expect(claude.repos.map((repo) => repo.own.map((own) => [own.file, own.loading]))).toEqual([
     [['AGENTS.md', 'listed']],
     [
@@ -97,7 +99,9 @@ test('the append puts workspace, then personal per repo, then listed repo files'
 
 test('nothing to say gives an empty append', () => {
   const { workspace } = shop();
-  const context = workspaceContext(workspace, { nativeFiles: CLAUDE_NATIVE_FILES });
+  const context = workspaceContext(workspace, {
+    nativeFiles: claudeCodeDialect.nativeInstructionFiles,
+  });
   expect(contextAppend(context, { workspace: true, repoFiles: true })).toBe('');
 });
 

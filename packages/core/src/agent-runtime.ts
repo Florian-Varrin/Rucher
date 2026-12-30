@@ -248,7 +248,7 @@ export function agentCallContext(
   const agent = carnet.agents.byId(agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const fence = agentFence(carnet, agent);
-  const temporaryRoots = scratchRoots(carnet.env);
+  const temporaryRoots = scratchRoots(carnet.env, agent.harness);
   return {
     access: fence.access,
     context: {
@@ -310,7 +310,7 @@ export function temporaryPlace(
   carnet: Carnet,
   agent: Agent,
 ): { root: string; path: string } | undefined {
-  const temporaryRoots = scratchRoots(carnet.env);
+  const temporaryRoots = scratchRoots(carnet.env, agent.harness);
   const { temporary } = writePlaces(carnet.workspace, agent, {
     temporaryRoots,
     server: true,
@@ -319,7 +319,7 @@ export function temporaryPlace(
   return temporary ? { root: temporaryRoots[0]!, path: temporary } : undefined;
 }
 
-// Claude Code skips an added directory that is missing. A link standing there is not followed.
+// A harness may skip an added directory that is missing. A link standing there is not followed.
 function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   if (agentAccess(agent) !== 'read-only') return undefined;
   const temporary = temporaryPlace(carnet, agent)?.path;

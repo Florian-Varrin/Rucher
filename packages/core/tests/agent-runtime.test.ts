@@ -208,7 +208,7 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
   const report = reportPath(carnet.workspace!, 'expiry', agent.id);
   const write = (path: string) => {
     const { access, context } = agentCallContext(carnet, agent.id);
-    return checkToolCall(access, { tool: 'Write', filePath: path }, context).allow;
+    return checkToolCall(access, { action: 'write-file', filePath: path }, context).allow;
   };
   const repoFile = join(carnet.workspace!.repos[0]!.path, 'cart.ts');
   expect(write(report)).toBe(true);
@@ -547,7 +547,7 @@ test('a read-only agent is told the same places by its brief and both refusals',
     });
     const { access, context } = agentCallContext(carnet, agent.id);
     const reason = (roots: string[] | undefined) => {
-      const call = { tool: 'Write', filePath: '/etc/x' };
+      const call = { action: 'write-file' as const, filePath: '/etc/x' };
       const verdict = checkToolCall(access, call, { ...context, roots });
       return verdict.allow ? '' : verdict.reason;
     };
@@ -580,7 +580,7 @@ test('a read-only agent is told the same places by its brief and both refusals',
   expect(plain.brief).toContain('it is removed once you are closed');
   expect(boxed.brief).not.toContain('it is removed once you are closed');
   const { access, context } = agentCallContext(carnet, plain.agent.id);
-  const inTemporary = { tool: 'Write', filePath: join(temporary, 'a.ts') };
+  const inTemporary = { action: 'write-file' as const, filePath: join(temporary, 'a.ts') };
   expect(checkToolCall(access, inTemporary, context).allow).toBe(true);
 });
 

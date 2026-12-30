@@ -1,3 +1,4 @@
+import { toolPayload } from './guard-helpers.ts';
 import { expect, test } from 'vite-plus/test';
 import {
   handleSessionStart,
@@ -79,19 +80,25 @@ test('an Agent call records what the subagent runs: the main effort for a fork, 
     model: 'sonnet',
   });
   const call = { session_id: SESSION, tool_name: 'Agent', effort: 'high' };
-  mainLaunchVerdict(carnet, {
-    ...call,
-    subagent_type: 'fork',
-    launched_names: ['fork-one'],
-    launch_effort: 'low',
-  });
-  mainLaunchVerdict(carnet, {
-    ...call,
-    subagent_type: 'rucher:research',
-    launched_names: ['cold-one'],
-    launch_model: 'haiku',
-    launch_effort: 'max',
-  });
+  mainLaunchVerdict(
+    carnet,
+    toolPayload({
+      ...call,
+      subagent_type: 'fork',
+      launched_names: ['fork-one'],
+      launch_effort: 'low',
+    }),
+  );
+  mainLaunchVerdict(
+    carnet,
+    toolPayload({
+      ...call,
+      subagent_type: 'rucher:research',
+      launched_names: ['cold-one'],
+      launch_model: 'haiku',
+      launch_effort: 'max',
+    }),
+  );
   expect(carnet.agents.get(SESSION, 'fork-one')).toMatchObject({ effort: 'high' });
   expect(carnet.agents.get(SESSION, 'cold-one')).toMatchObject({ model: 'haiku', effort: 'max' });
   expect(mainRun(carnet).effort).toBe('high');
@@ -101,14 +108,14 @@ test('a subagent tool call records the effort it runs at', () => {
   const { carnet, root } = withSession();
   carnet.agents.start(SESSION, { name: 'why', task: 't', kind: 'research', context: 'fork' });
   carnet.agents.pairSubagent(SESSION, 'agent-1', ['why'], 'fork');
-  const call = {
+  const call = toolPayload({
     session_id: SESSION,
     agent_id: 'agent-1',
     agent_type: 'fork',
     tool_name: 'Read',
     file_path: `${root}/a.ts`,
     effort: 'medium',
-  };
+  });
   expect(subagentVerdict(carnet, call, [], ['why']).allow).toBe(true);
   expect(carnet.agents.get(SESSION, 'why')?.effort).toBe('medium');
 });

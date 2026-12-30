@@ -150,13 +150,12 @@ export {
   type ResolveWorkspaceOptions,
 } from './workspace/locate.ts';
 export {
-  CLAUDE_CODE_HARNESS_NOTES,
-  CLAUDE_NATIVE_FILES,
+  harnessNotesFile,
+  repoInstructionNames,
   contextAppend,
   type ContextAppendOptions,
   type ContextOptions,
   type ContextText,
-  REPO_INSTRUCTION_FILES,
   type RepoContext,
   type RepoOwnFile,
   type WorkspaceContext,
@@ -190,22 +189,27 @@ export {
   handleToolUse,
   mainLaunchVerdict,
   subagentVerdict,
-  WAITING_TOOL,
 } from './hook/post-tool-use.ts';
 export {
   type Access,
   type CallContext,
   checkToolCall,
   type DenyRule,
-  GUARDED_TOOLS,
   builtInAccess,
   kindOfAgentType,
   scratchRoots,
   type ToolCall,
-  toolCallOf,
   type Verdict,
+  launches,
+  writesOrRuns,
 } from './guard.ts';
-export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
+export {
+  findHarnessDialect,
+  harnessDialect,
+  harnessDialects,
+  registerHarness,
+} from '@rucher/render';
+export { builtInPlanDenied, type LaunchCall, launchVerdict } from './launch.ts';
 export {
   type Brief,
   type BriefPart,

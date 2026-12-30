@@ -1,6 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import type { CompactionRecord, TranscriptUsage } from '@rucher/carnet';
-import type { Mode, ThenPrimitive } from '@rucher/protocol';
+import type { HarnessDialect, Mode, ThenPrimitive, ToolCall } from '@rucher/protocol';
+import { registerHarness } from '@rucher/render';
 import type { Workspace } from '../workspace/locate.ts';
 import type { HarnessSessionPayload, Session } from '@rucher/carnet';
 import { rucherServer } from './rucher.ts';
@@ -71,14 +72,13 @@ export interface HarnessToolPayload {
   agent_type?: string | undefined;
   transcript_path?: string | undefined;
   path?: string | undefined;
-  file_path?: string | undefined;
-  command?: string | undefined;
-  // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
-  subagent_type?: string | undefined;
+  // The call in neutral words, when the payload names a tool.
+  call?: ToolCall | undefined;
+  // The agent names a launch may mean: description, then prompt.
   launched_names?: string[] | undefined;
   // The effort the caller runs at: the subagent's, else the main's.
   effort?: string | undefined;
-  // What an Agent call asks its subagent to run.
+  // What a launch asks its agent to run.
   launch_model?: string | undefined;
   launch_effort?: string | undefined;
   // The model's context window, in tokens.
@@ -110,6 +110,8 @@ export interface ProjectRelocation {
 export interface HarnessHooks {
   // The variables the harness sets that tie a process to one of its sessions.
   sessionEnv: readonly string[];
+  // The variables that say where the harness keeps its conversations.
+  configEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined>;
   processId(env: NodeJS.ProcessEnv): number | null;
   sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
   projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
@@ -167,6 +169,8 @@ export interface Interface {
   mode: Mode;
   // The harness whose files this interface renders and moves; none for the server.
   harness?: string;
+  // Registered with the interface.
+  dialect?: HarnessDialect;
   // The then steps the interface can run; the others never show as a next step.
   thenPrimitives: readonly ThenPrimitive[];
   renderRunDirectory(workspace: Workspace): RunDirectoryRender;
@@ -191,6 +195,7 @@ const INTERFACES: Record<string, Interface> = { [rucherServer.id]: rucherServer 
 
 export function registerInterface(iface: Interface): void {
   INTERFACES[iface.id] = iface;
+  if (iface.dialect) registerHarness(iface.dialect);
 }
 
 export function allInterfaces(): Interface[] {

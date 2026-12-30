@@ -8,11 +8,12 @@ import {
   ALLOW,
   checkToolCall,
   deny,
-  FILE_TOOLS,
   inside,
-  toolCallOf,
+  UNKNOWN_HARNESS_DENIED,
+  type ToolCall,
   type Verdict,
 } from './guard.ts';
+import { findHarnessDialect } from '@rucher/render';
 
 export const PERMISSION_USAGE = 'permission';
 
@@ -58,10 +59,22 @@ export interface GuardVerdict {
   reason: string;
 }
 
+// Undefined when nothing can read the harness's calls.
+function neutralCall(carnet: Carnet, call: ServerToolCall): ToolCall | undefined {
+  const harness =
+    call.agent === undefined
+      ? carnet.sessions.get(call.session)?.harness
+      : carnet.agents.byId(call.agent)?.harness;
+  return findHarnessDialect(harness)?.toolCall(call.tool, call.input, call.cwd);
+}
+
 // A file-tool write into the isolated space, sandbox or report of another open agent.
-function otherAgentZone(carnet: Carnet, call: ServerToolCall): string | undefined {
-  const toolCall = toolCallOf(call.tool, call.input, call.cwd);
-  if (!FILE_TOOLS.has(call.tool) || !toolCall.filePath) return undefined;
+function otherAgentZone(
+  carnet: Carnet,
+  call: ServerToolCall,
+  toolCall: ToolCall,
+): string | undefined {
+  if (toolCall.action !== 'write-file' || !toolCall.filePath) return undefined;
   const path = absolute(toolCall.filePath, call.cwd);
   for (const other of carnet.agents.list(call.session)) {
     if (other.id === call.agent) continue;
@@ -71,8 +84,24 @@ function otherAgentZone(carnet: Carnet, call: ServerToolCall): string | undefine
   return undefined;
 }
 
+function judge(
+  carnet: Carnet,
+  call: ServerToolCall & { fenced: boolean },
+  toolCall: ToolCall,
+): Verdict {
+  const crossed = otherAgentZone(carnet, call, toolCall);
+  if (crossed) return deny('write-other-agent', crossed);
+  if (call.agent === undefined) return ALLOW;
+  const fence = agentCallContext(carnet, call.agent);
+  return checkToolCall(
+    fence.access,
+    toolCall,
+    call.fenced ? { ...fence.context, roots: undefined } : fence.context,
+  );
+}
+
 /**
- * The guard of a server runner, deny only: Claude Code's own permissions decide the rest. The
+ * The guard of a server runner, deny only: the harness's own permissions decide the rest. The
  * agent's fence is read from its row on each call so a promotion moves it at once. A fenced agent
  * leaves shell writes to the sandbox. Every deny is journaled as a rule's decision.
  */
@@ -81,16 +110,10 @@ export function guardServerCall(
   call: ServerToolCall & { cwd: string; access: Access; fenced: boolean },
 ): GuardVerdict | undefined {
   const started = performance.now();
-  const crossed = otherAgentZone(carnet, call);
-  let verdict: Verdict = crossed ? deny('write-other-agent', crossed) : ALLOW;
-  if (verdict.allow && call.agent !== undefined) {
-    const fence = agentCallContext(carnet, call.agent);
-    verdict = checkToolCall(
-      fence.access,
-      toolCallOf(call.tool, call.input, call.cwd),
-      call.fenced ? { ...fence.context, roots: undefined } : fence.context,
-    );
-  }
+  const toolCall = neutralCall(carnet, call);
+  const verdict = toolCall
+    ? judge(carnet, call, toolCall)
+    : deny('unknown-harness', UNKNOWN_HARNESS_DENIED);
   if (verdict.allow) return undefined;
   journalPermission(carnet, call, {
     decision: 'deny',

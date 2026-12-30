@@ -42,6 +42,8 @@ import {
   workspaceInterfaces,
   serializeWorkspaceFile,
 } from './workspace.ts';
+import { harnessDialects } from '@rucher/render';
+import { harnessNotesFile } from '../context-files.ts';
 
 export interface MergeWorkspacesOptions {
   env?: NodeJS.ProcessEnv | undefined;
@@ -80,7 +82,6 @@ export interface MergeResult extends MergePlan {
   warnings: string[];
 }
 
-const HARNESS_NOTES = join('harnesses', 'claude-code.md');
 const REPORT_FAMILY = /(\.[a-z][a-z0-9-]*)?\.md$/;
 
 function readFile(workspace: Workspace): WorkspaceFile {
@@ -336,7 +337,10 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
     heading,
   );
   for (const move of plan.repoInstructions) appendUnder(move.to, move.from, heading);
-  appendUnder(join(into.definition, HARNESS_NOTES), join(from.definition, HARNESS_NOTES), heading);
+  for (const { id } of harnessDialects()) {
+    const notes = harnessNotesFile(id);
+    appendUnder(join(into.definition, notes), join(from.definition, notes), heading);
+  }
 }
 
 function moveAway(from: string, to: string): void {
