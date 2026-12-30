@@ -5,4 +5,4 @@
 '@rucher/gui': minor
 ---
 
-Attach, move and detach spec folders from the app's Specs window or its palette.
+Attach, move and detach spec folders from the app's Specs panel or its palette.
