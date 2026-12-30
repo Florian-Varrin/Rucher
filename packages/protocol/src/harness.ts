@@ -56,6 +56,9 @@ export interface HarnessDialect {
   temporaryRoots(env: Record<string, string | undefined>): string[];
   // Instruction files it loads by itself from each repo.
   nativeInstructionFiles: readonly string[];
+  // No file brings it the workspace's notes, the per-repo instructions and the list of the repo
+  // files it does not load: they go in its system prompt.
+  appendsRepoContext?: boolean;
   // Past it a hook's context reaches the model only as a preview.
   hookContextLimit: number;
   questionTool?: string;
@@ -94,6 +97,8 @@ export interface StartOpts {
   env?: Record<string, string>;
   // The Carnet agent this runner is; absent for a main. The server sends its first message.
   agent?: { session: string; id: number };
+  // The workspace's, for a harness that writes files of its own there.
+  runDirectory?: string;
   // A fork resumes its parent up to this harness message id instead of its whole conversation.
   forkAt?: string;
   // The Rucher MCP over HTTP; the token is the agent's identity.
@@ -177,6 +182,8 @@ export interface Harness {
   clearCommands?: readonly string[];
   // The highest image number in a conversation's record; 0 when it has none.
   lastImage?(id: string, cwd: string): number;
+  // Removes what it keeps on disk for an agent that is over; a later start makes it again.
+  discardAgent?(agent: { session: string; id: number }, runDirectory?: string): void;
 }
 
 // A command or skill the harness runs when a message starts with `/<name>`.

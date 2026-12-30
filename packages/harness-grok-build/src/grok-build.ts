@@ -1,9 +1,11 @@
 import { join } from 'node:path';
-import type { HistoryQuery } from '@rucher/core';
+import { type HistoryQuery, registerHarness } from '@rucher/core';
 import { type Capabilities, type Harness, type ModelInfo, RucherError } from '@rucher/protocol';
 import { mkdir, rucherPaths } from '@rucher/system';
 import { startWorker } from './child.ts';
 import { Conversations, type HistoryPage } from './conversation.ts';
+import { grokBuildDialect } from './dialect.ts';
+import { removeStartFolder, startFolder, startFolders } from './folder.ts';
 import type { FromWorker } from './ipc.ts';
 import { type CatalogueItem, modelInfos } from './models.ts';
 import { failureReason, GrokBuildRunner, type RunnerHost, workerEnv } from './runner.ts';
@@ -72,6 +74,7 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
     ...given,
     directory: given.directory ?? join(rucherPaths(given.env).data, 'harness', 'grok-build'),
   };
+  registerHarness(grokBuildDialect);
   const conversations = new Conversations(host.directory);
   let catalogue: { infos: ModelInfo[]; items: CatalogueItem[] } | undefined;
   const read = async (): Promise<Account> => {
@@ -104,6 +107,8 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
     start: (opts) => new GrokBuildRunner(host, opts, conversations),
     resume: (id, opts) => new GrokBuildRunner(host, opts, conversations, id),
     lastImage: (id) => conversations.lastImage(id),
+    discardAgent: (agent, runDirectory) =>
+      removeStartFolder(startFolder(startFolders(host.directory, runDirectory), agent, '')),
     history: (id, _cwd, query) => Promise.resolve(conversations.page(id, query)),
   };
 }

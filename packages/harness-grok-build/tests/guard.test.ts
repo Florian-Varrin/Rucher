@@ -1,0 +1,353 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { checkToolCall } from '@rucher/core';
+import type { RunnerEvent, StartOpts } from '@rucher/protocol';
+import { describe, expect, test } from 'vite-plus/test';
+import type { GrokBuildHooks } from '../src/index.ts';
+import { grokBuildDialect } from '../src/index.ts';
+import type { FakeRun } from './fake-sdk.ts';
+import { options, setup, watch } from './host.ts';
+
+function place() {
+  const root = mkdtempSync(join(tmpdir(), 'guarded-'));
+  const worktree = join(root, 'worktree');
+  const runDirectory = join(root, 'run');
+  const outside = join(root, 'outside');
+  for (const folder of [worktree, runDirectory, outside]) mkdirSync(folder);
+  const folder = join(runDirectory, '.grok-build', 'session-1-7');
+  const opts: StartOpts = {
+    ...options,
+    cwd: worktree,
+    dirs: [runDirectory, '/repo'],
+    roots: [worktree],
+    runDirectory,
+    systemAppend: 'Your rules.',
+  };
+  return { worktree, outside, runDirectory, folder, opts };
+}
+
+// The server's guard on an implement agent, without its Carnet row.
+function guard(worktree: string, calls: unknown[] = []): GrokBuildHooks['preToolUse'] {
+  return (call) => {
+    calls.push(call);
+    const verdict = checkToolCall(
+      'isolated',
+      grokBuildDialect.toolCall(call.tool, call.input, call.cwd),
+      {
+        label: 'the contract',
+        isolatedSpace: worktree,
+        scratchRoots: grokBuildDialect.temporaryRoots({}),
+        roots: call.roots,
+      },
+    );
+    return verdict.allow ? undefined : { decision: 'deny', reason: verdict.reason };
+  };
+}
+
+const use = (tool: string, input: unknown) => ({
+  type: '$hook',
+  payload: { hook_event_name: 'preToolUse', tool_name: tool, tool_input: input, cwd: '' },
+});
+
+const mcp = (server: string) => ({
+  ...use('MCP:agent_done', { name: 'x' }).payload,
+  mcp_server_name: server,
+});
+
+const shell = (command: string, cwd = '') => use('Shell', { command, cwd });
+
+const ask = (command: string) => ({
+  type: '$ask',
+  request: { kind: 'shell', toolCallId: 'a\nb', command, workingDirectory: '/' },
+});
+
+async function turn(
+  runs: FakeRun[],
+  opts: StartOpts,
+  given: Parameters<typeof setup>[2] = {},
+  extra: Parameters<typeof setup>[0] = {},
+) {
+  const host = setup({ runs, ...extra }, {}, given);
+  const runner = host.harness.start(opts);
+  const watched = watch(runner);
+  await runner.send({ text: 'go' });
+  return { ...host, runner, ...watched };
+}
+
+const verdicts = (calls: { call: string; given?: any }[]) =>
+  calls.filter((one) => one.call === 'hook').map((one) => one.given.permission as 'allow' | 'deny');
+
+const asks = (events: RunnerEvent[]) =>
+  events.filter((event) => event.type === 'permission') as Extract<
+    RunnerEvent,
+    { type: 'permission' }
+  >[];
+
+describe.each(['default', 'auto'])('in %s mode', (permissionMode) => {
+  test('refuses sub-agents, commits and writes outside the worktree', async () => {
+    const { worktree, outside, runDirectory, folder, opts } = place();
+    const refused = [
+      { type: '$hook', payload: { hook_event_name: 'subagentStart' } },
+      use('Task', { prompt: 'do it' }),
+      shell('git commit -m x', worktree),
+      shell(`cd ${worktree} && git -C . push`),
+      use('Write', { file_path: join(outside, 'a.txt'), content: 'a' }),
+      use('StrReplace', { file_path: join(outside, 'a.txt') }),
+      use('Delete', { file_path: join(outside, 'a.txt') }),
+      use('FetchMcpResource', { server: 's', uri: 'u', download_path: join(outside, 'a') }),
+      shell(`echo a > ${join(outside, 'a.txt')}`, worktree),
+      use('Write', { content: 'a' }),
+      use('WriteShellStdin', { shell_id: 1, chars_length: 3 }),
+      use('GenerateImage', {}),
+      use('Write', { file_path: join(folder, '.cursor', 'hooks.json') }),
+      use('Write', { file_path: join(folder, '..', 'session-1-8', 'AGENTS.md') }),
+      shell('rm -rf .cursor', folder),
+      shell('rm -rf .', folder),
+      shell(`chmod 600 ${join(folder, 'AGENTS.md')}`, worktree),
+      shell('rm -rf ../run/.grok-build/session-1-7/.cursor', worktree),
+      shell('cp evil.json ../run/.grok-build/session-1-7/.cursor/mcp.json', worktree),
+      shell('chmod -R u+w ../run/.grok-build', worktree),
+      shell(`rm -rf ${runDirectory}/.grok-*/session-1-7`),
+      shell('rm -rf ../run/.g*'),
+      shell('rm -rf ../run/.gr""ok-bu\\ild'),
+      shell('D=.grok; rm -rf ../run/$D-build ../run/.{grok-build,x}'),
+      shell('cd ../run/.g* && rm -rf .cursor'),
+      use('Write', { file_path: 'a.txt', content: 'a' }),
+      use('Write', { file_path: join(worktree, '.cursor', 'permissions.json') }),
+      shell('echo "{}" > .cursor/permissions.json'),
+      shell('cp p.json .cursor/permissions.json', worktree),
+      shell('mv p.json ./.cursor/"permissions".json', worktree),
+      shell('cd .cursor && cp ../p permissions.json', worktree),
+      shell('timeout 9 git commit -m x'),
+      shell('find . -exec git commit -m x \\;'),
+      { type: '$hook', payload: mcp('other') },
+    ];
+    const allowed = [
+      use('Write', { file_path: join(worktree, 'a.txt'), content: 'a' }),
+      shell('echo a > a.txt', worktree),
+      shell(`cd ${worktree} && cat AGENTS.md && ls .`),
+      use('Read', { file_path: join(outside, 'a.txt') }),
+      shell('git add . && ls . && cat AGENTS.md && pnpm test > out.log && ls ../* .*'),
+      { type: '$hook', payload: mcp('rucher') },
+    ];
+    const seen: unknown[] = [];
+    const { until, calls } = await turn(
+      [{ steps: [...refused, ...allowed] }],
+      { ...opts, permissionMode },
+      { preToolUse: guard(worktree, seen) },
+    );
+    await until('turn-end');
+
+    expect(verdicts(calls())).toEqual([
+      ...refused.map(() => 'deny'),
+      ...allowed.map(() => 'allow'),
+    ]);
+    expect(seen.at(-1)).toMatchObject({ tool: 'mcp__rucher__agent_done', agent: 7 });
+    expect(JSON.stringify(seen)).not.toContain('someone@');
+  });
+
+  test.each([
+    ['never answers', () => new Promise<undefined>(() => {})],
+    ['throws', () => Promise.reject(new Error('no database'))],
+  ])('refuses a call when the guard %s', async (_, preToolUse) => {
+    const { opts } = place();
+    const { until, calls } = await turn(
+      [{ steps: [shell('ls')] }],
+      { ...opts, permissionMode },
+      { preToolUse, hookAnswerMs: 300 },
+    );
+    await until('turn-end');
+    expect(verdicts(calls())).toEqual(['deny']);
+  });
+
+  test('refuses a call when the hook command crashes', async () => {
+    const { opts } = place();
+    const script = join(opts.runDirectory!, 'crash.js');
+    writeFileSync(script, 'process.exit(1)');
+    const { until, calls } = await turn(
+      [{ steps: [shell('ls')] }],
+      { ...opts, permissionMode },
+      { hookScript: script },
+    );
+    await until('turn-end');
+    expect(verdicts(calls())).toEqual(['deny']);
+  });
+});
+
+test('runs a command in the folder it was judged in', async () => {
+  const { worktree, opts } = place();
+  const { until, calls } = await turn(
+    [{ steps: [shell('echo a > a.txt'), shell('ls', 'sub'), shell('ls', worktree)] }],
+    opts,
+    { preToolUse: guard(worktree) },
+  );
+  await until('turn-end');
+  expect(
+    calls()
+      .filter((one) => one.call === 'hook')
+      .map((one) => one.given.updated_input),
+  ).toEqual([
+    { command: 'echo a > a.txt', cwd: worktree },
+    { command: 'ls', cwd: join(worktree, 'sub') },
+    undefined,
+  ]);
+});
+
+test('removes from the start folder what is not Rucher’s', async () => {
+  const { folder, opts } = place();
+  const planted = [join(folder, '.cursor', 'mcp.json'), join(folder, '.claude', 'settings.json')];
+  for (const path of planted) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '{}');
+  }
+  const { until } = await turn([], opts);
+  await until('turn-end');
+  expect(planted.filter((path) => existsSync(path))).toEqual([]);
+});
+
+describe('permissions', () => {
+  test('asks again for another command, and remembers one allowed for the session', async () => {
+    const { opts } = place();
+    const steps = [ask('pnpm test'), ask('pnpm test'), ask('pnpm test'), ask('pnpm build')];
+    const { runner, until, calls, events } = await turn([{ steps }], opts);
+    const answer = async (count: number, allow: boolean, scope?: 'session') => {
+      await until('permission', count);
+      const { id } = asks(events)[count - 1]!;
+      expect(runner.resolvePermission(id, allow, undefined, undefined, scope)).toBe(true);
+    };
+    await answer(1, true);
+    await answer(2, true, 'session');
+    await answer(3, false);
+    await until('turn-end');
+
+    expect(asks(events).map((event) => event.target)).toEqual([
+      'pnpm test',
+      'pnpm test',
+      'pnpm build',
+    ]);
+    expect(asks(events)[0]).toMatchObject({
+      tool: 'shell',
+      toolCallId: 'a_b',
+      sessionGrants: ['Shell(pnpm test)'],
+    });
+    expect(
+      calls()
+        .filter((one) => one.call === 'ask')
+        .map((one) => one.given.kind),
+    ).toEqual(['approved', 'approved', 'approved', 'rejected']);
+    expect(runner.resolvePermission('gone', true)).toBe(false);
+  });
+
+  test('approves Rucher’s tools alone, and cancels what an interrupt leaves', async () => {
+    const { opts } = place();
+    const rucher = {
+      type: '$ask',
+      request: { kind: 'mcp', serverName: 'rucher', toolName: 'agent_done', args: {} },
+    };
+    const { runner, until, events, calls } = await turn([{ steps: [rucher, ask('ls')] }], opts);
+    await until('permission');
+    await runner.interrupt();
+    await until('turn-end');
+    expect(asks(events)).toHaveLength(1);
+    expect(events).toContainEqual({ type: 'permission-cancelled', id: asks(events)[0]!.id });
+    expect(calls().find((one) => one.call === 'ask')!.given).toEqual({ kind: 'approved' });
+  });
+
+  test.each(['default', 'auto'])(
+    'shows the guard a command asked for in %s mode',
+    async (permissionMode) => {
+      const { worktree, opts } = place();
+      const { until, events, calls } = await turn(
+        [{ steps: [ask('git commit -m x')] }],
+        { ...opts, permissionMode },
+        { preToolUse: guard(worktree) },
+      );
+      await until('turn-end');
+      expect(asks(events)).toEqual([]);
+      expect(calls().find((one) => one.call === 'ask')!.given).toMatchObject({
+        kind: 'rejected',
+        reason: expect.stringContaining('commit'),
+      });
+    },
+  );
+
+  test('remembers a command for its folder only', async () => {
+    const { opts } = place();
+    const there = { ...ask('rm -rf dist').request, workingDirectory: '/repo' };
+    const steps = [ask('rm -rf dist'), { type: '$ask', request: there }];
+    const { runner, until, events } = await turn([{ steps }], opts);
+    await until('permission');
+    runner.resolvePermission(asks(events)[0]!.id, true, undefined, undefined, 'session');
+    await until('permission', 2);
+    expect(asks(events)).toHaveLength(2);
+  });
+
+  test('leaves refusals to auto-review, with its reason', async () => {
+    const { opts } = place();
+    const request = { ...ask('git push -f').request, reason: 'a forced push' };
+    const { until, events, calls } = await turn([{ steps: [{ type: '$ask', request }] }], {
+      ...opts,
+      permissionMode: 'auto',
+    });
+    await until('turn-end');
+    expect(asks(events)).toEqual([]);
+    expect(calls().find((one) => one.call === 'ask')!.given).toEqual({
+      kind: 'rejected',
+      reason: 'a forced push',
+    });
+  });
+});
+
+describe('the start folder', () => {
+  const read = (path: string) => readFileSync(path, 'utf8');
+
+  test('holds the rules, hooks and sandbox, and goes with the agent', async () => {
+    const { folder, worktree, runDirectory, opts } = place();
+    const { harness, until, given } = await turn([], opts);
+    await until('turn-end');
+
+    expect(given('create').local).toMatchObject({
+      cwd: folder,
+      dirs: [worktree, runDirectory, '/repo'],
+      sandboxOptions: { enabled: true },
+    });
+    expect(read(join(folder, 'AGENTS.md'))).toContain(`Your rules.`);
+    expect(read(join(folder, 'AGENTS.md'))).toContain(worktree);
+    const { hooks } = JSON.parse(read(join(folder, '.cursor', 'hooks.json')));
+    expect(hooks.preToolUse[0]).toMatchObject({ failClosed: true });
+    expect(JSON.parse(read(join(folder, '.cursor', 'sandbox.json')))).toMatchObject({
+      additionalReadwritePaths: [worktree],
+      additionalReadonlyPaths: [folder, runDirectory, '/repo'],
+      networkPolicy: { default: 'allow' },
+    });
+
+    harness.discardAgent!({ session: 'session-1', id: 7 }, runDirectory);
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  test('gives no sandbox to a session', async () => {
+    const { runDirectory, opts } = place();
+    const { agent: _, ...session } = { ...opts, sessionId: 'main', access: 'main' as const };
+    const { until, given } = await turn([], session);
+    await until('turn-end');
+    const folder = join(runDirectory, '.grok-build', 'main');
+    expect(given('create').local.sandboxOptions).toBeUndefined();
+    expect(existsSync(join(folder, '.cursor', 'sandbox.json'))).toBe(false);
+  });
+
+  test('goes on without a sandbox the computer cannot run, and says so', async () => {
+    const { opts } = place();
+    const { until, events, calls } = await turn([], opts, {}, { noSandbox: true });
+    await until('turn-end');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'message',
+        synthetic: true,
+        text: expect.stringContaining('guard works alone'),
+      }),
+    );
+    const created = calls().filter((one) => one.call === 'create');
+    expect(created.map((one) => !!one.given.local.sandboxOptions)).toEqual([true, false]);
+  });
+});

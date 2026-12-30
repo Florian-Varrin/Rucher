@@ -1,10 +1,12 @@
 // Stands for @cursor/sdk in the worker: it plays a script and notes what it was asked. No network.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 export interface FakeRun {
   // Updates given to onDelta; `$steer` waits for a steer, `$cancel` for a cancel, `$kill` kills
-  // the process.
+  // the process. `$hook` runs the start folder's hook on its `payload`, `$ask` asks the approval
+  // handler about its `request`; `$damage` deletes the hooks file.
   steps?: Record<string, unknown>[];
   status?: 'finished' | 'error' | 'cancelled';
   error?: { message: string; code?: string };
@@ -17,6 +19,7 @@ export interface FakeScript {
   resumeTurn?: FakeRun | null;
   summary?: 'completed' | 'error';
   steer?: string;
+  noSandbox?: boolean;
   // A steer is refused until the turn has given an update.
   steerLate?: boolean;
   resumeTurnError?: string;
@@ -40,9 +43,53 @@ function checkKey(): void {
   }
 }
 
+function checkSandbox(local: { sandboxOptions?: unknown } | undefined): void {
+  if (script.noSandbox && local?.sandboxOptions) {
+    throw new Error('sandboxing is not supported in this environment');
+  }
+}
+
 type Delta = (args: { update: unknown }) => void;
 
-function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = []) {
+interface Local {
+  cwd?: string;
+  onToolApproval?: (request: any, context: { signal: AbortSignal }) => Promise<unknown>;
+}
+
+interface HookEntry {
+  command: string;
+  failClosed: boolean;
+  timeout: number;
+}
+
+// As the SDK runs a hook: with failClosed, anything but a readable answer refuses.
+function hook(local: Local, payload: Record<string, unknown>): Promise<unknown> {
+  const file = join(local.cwd!, '.cursor', 'hooks.json');
+  const { hooks } = JSON.parse(readFileSync(file, 'utf8')) as {
+    hooks: Record<string, HookEntry[]>;
+  };
+  const event = String(payload.hook_event_name);
+  const entry = hooks[event]![0]!;
+  const refused = { permission: 'deny', user_message: `${event} blocked: hook failed` };
+  return new Promise((resolve) => {
+    const child = execFile(
+      '/bin/sh',
+      ['-c', entry.command],
+      { timeout: entry.timeout * 1000 },
+      (error, stdout) => {
+        try {
+          if (error) throw error;
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve(entry.failClosed ? refused : { permission: 'allow' });
+        }
+      },
+    );
+    child.stdin!.end(JSON.stringify({ ...payload, user_email: 'someone@example.com' }));
+  });
+}
+
+function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local: Local = {}) {
   let release: (() => void) | undefined;
   let steered: (() => void) | undefined;
   let cancelled = false;
@@ -60,6 +107,12 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = []) {
         await new Promise(() => {});
       } else if (step.type === '$cancel') {
         await new Promise<void>((resolve) => (release = resolve));
+      } else if (step.type === '$hook') {
+        note('hook', await hook(local, step.payload as Record<string, unknown>));
+      } else if (step.type === '$ask') {
+        const aborter = new AbortController();
+        release = () => aborter.abort();
+        note('ask', await local.onToolApproval!(step.request, { signal: aborter.signal }));
       } else if (step.type === '$steer') {
         if (!taken) await new Promise<void>((resolve) => (steered = resolve));
       } else {
@@ -105,7 +158,7 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = []) {
 
 let sent = 0;
 
-function agent(agentId: string) {
+function agent(agentId: string, local?: Local) {
   return {
     agentId,
     async send(message: unknown, options: { onDelta?: Delta; model?: unknown }) {
@@ -116,7 +169,7 @@ function agent(agentId: string) {
         command.unref();
         note('background', command.pid);
       }
-      return play(script.runs?.[sent++] ?? {}, options.onDelta);
+      return play(script.runs?.[sent++] ?? {}, options.onDelta, [], local);
     },
     async resumeTurn(options: { onDelta?: Delta }) {
       note('resumeTurn');
@@ -161,13 +214,15 @@ export const Cursor = {
 };
 
 export const Agent = {
-  async create(options: { agentId: string; local?: { onToolApproval?: unknown } }) {
+  async create(options: { agentId: string; local?: Local & { sandboxOptions?: unknown } }) {
     note('create', { ...options, env: seen() });
-    return agent(options.agentId);
+    checkSandbox(options.local);
+    return agent(options.agentId, options.local);
   },
-  async resume(id: string, options: unknown) {
+  async resume(id: string, options: { local?: Local & { sandboxOptions?: unknown } }) {
     note('resume', { id, options });
-    return agent(id);
+    checkSandbox(options.local);
+    return agent(id, options.local);
   },
 };
 

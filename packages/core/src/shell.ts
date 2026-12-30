@@ -46,6 +46,10 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const PLAIN_WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time']);
 const SUDO_VALUES = new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U']);
 const XARGS_VALUES = new Set(['-I', '-L', '-n', '-P', '-d', '-E', '-s', '-a']);
+const TIMEOUT_VALUES = new Set(['-k', '--kill-after', '-s', '--signal']);
+const NICE_VALUES = new Set(['-n', '--adjustment']);
+const STDBUF_VALUES = new Set(['-i', '-o', '-e', '--input', '--output', '--error']);
+const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 const GIT_VALUES = new Set([
   '-C',
   '-c',
@@ -319,16 +323,30 @@ class Reader {
       this.nested(args.map((word) => word.text).join(' '), { cwd: state.cwd, env });
       return;
     }
+    if (basename(name) === 'find') this.found(args, { cwd: state.cwd, env });
     if (basename(name) === 'tee') {
       for (const word of args) if (!word.text.startsWith('-')) this.written(word, state.cwd);
     }
     if (words.length > 0) this.out.commands.push({ words, cwd: state.cwd, env });
   }
 
+  // The commands find runs; -execdir runs them in a folder that can't be known.
+  private found(args: Word[], state: State): void {
+    for (let i = 0; i < args.length; i++) {
+      const flag = args[i]?.text ?? '';
+      if (!FIND_EXEC.has(flag)) continue;
+      let end = i + 1;
+      while (end < args.length && args[end]?.text !== ';' && args[end]?.text !== '+') end++;
+      const cwd = flag.endsWith('dir') ? undefined : state.cwd;
+      this.command(args.slice(i + 1, end), { cwd, env: new Map(state.env) }, true);
+      i = end;
+    }
+  }
+
   private unwrap(start: Word[], assign: (word: Word) => void): Word[] {
     let words = start;
     for (;;) {
-      const name = words[0]?.text ?? '';
+      const name = basename(words[0]?.text ?? '');
       let i = 1;
       if (name === 'env') {
         while (words[i] && (words[i]?.text.startsWith('-') || words[i]?.text.includes('='))) {
@@ -342,6 +360,14 @@ class Reader {
         while (words[i]?.text.startsWith('-')) i += SUDO_VALUES.has(words[i]?.text ?? '') ? 2 : 1;
       } else if (name === 'xargs') {
         while (words[i]?.text.startsWith('-')) i += XARGS_VALUES.has(words[i]?.text ?? '') ? 2 : 1;
+      } else if (name === 'setsid') {
+        while (words[i]?.text.startsWith('-')) i++;
+      } else if (name === 'nice' || name === 'stdbuf' || name === 'timeout') {
+        const values =
+          name === 'nice' ? NICE_VALUES : name === 'stdbuf' ? STDBUF_VALUES : TIMEOUT_VALUES;
+        while (words[i]?.text.startsWith('-')) i += values.has(words[i]?.text ?? '') ? 2 : 1;
+        // The duration.
+        if (name === 'timeout') i++;
       } else {
         return words;
       }

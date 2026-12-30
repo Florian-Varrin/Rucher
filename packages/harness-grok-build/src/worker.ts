@@ -1,8 +1,24 @@
 // The process that holds the SDK: one per conversation, so what it prints, starts and breaks stays
 // its own. No runtime import of a workspace package: node runs this file as it is.
-import type { AgentOptions, Run, SDKAgent, SendOptions } from '@cursor/sdk';
+import type {
+  AgentOptions,
+  Run,
+  SDKAgent,
+  SendOptions,
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+} from '@cursor/sdk';
+import { createServer } from 'node:net';
 import { failureOf } from './failure.ts';
-import type { AgentConfig, Failure, FromWorker, Outgoing, ToWorker } from './ipc.ts';
+import type {
+  AgentConfig,
+  Failure,
+  FromWorker,
+  HookCall,
+  HookVerdict,
+  Outgoing,
+  ToWorker,
+} from './ipc.ts';
 import { type CatalogueItem, selectModel, type Selection } from './models.ts';
 
 type Sdk = typeof import('@cursor/sdk');
@@ -36,6 +52,11 @@ let current: Run | undefined;
 // What is asked and not done, the one under way first.
 const jobs: Job[] = [];
 let held: Outgoing[] = [];
+// What the runner has yet to answer, by the number it was asked under.
+const verdicts = new Map<number, (verdict: HookVerdict) => void>();
+const approvals = new Map<number, (decision: ToolApprovalDecision) => void>();
+let asked = 0;
+let sandboxed = false;
 // One run at a time: the SDK refuses a second one.
 let chain: Promise<void> = Promise.resolve();
 
@@ -74,11 +95,101 @@ async function probe(): Promise<void> {
   }
 }
 
+function judge(call: HookCall): Promise<HookVerdict> {
+  const id = ++asked;
+  return new Promise((resolve) => {
+    verdicts.set(id, resolve);
+    post({ type: 'hook', id, call });
+  });
+}
+
+// One line asked, one line answered. A call left unanswered is refused by the hook itself.
+function listen(path: string): Promise<void> {
+  const server = createServer((socket) => {
+    let given = '';
+    socket.setEncoding('utf8');
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (data) => {
+      given += data;
+      const end = given.indexOf('\n');
+      if (end === -1) return;
+      let call: HookCall;
+      try {
+        call = JSON.parse(given.slice(0, end)) as HookCall;
+      } catch {
+        return void socket.destroy();
+      }
+      void judge(call).then(({ deny, input }) => {
+        const reply = deny === undefined ? { allow: true, input } : { deny };
+        socket.end(`${JSON.stringify(reply)}\n`);
+      });
+    });
+  });
+  server.unref();
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, resolve);
+  });
+}
+
+function approve(request: ToolApprovalRequest, signal: AbortSignal): Promise<ToolApprovalDecision> {
+  if (request.kind === 'mcp' && request.serverName === 'rucher') {
+    return Promise.resolve({ kind: 'approved' });
+  }
+  // Auto-review decided: the agent reads why. A command is still shown to the guard: one of the
+  // SDK's shells runs no hook.
+  if (config.autoReview && request.kind !== 'shell') {
+    const reason = ('reason' in request && request.reason) || 'Refused by auto-review';
+    return Promise.resolve({ kind: 'rejected', reason });
+  }
+  const id = ++asked;
+  return new Promise((resolve) => {
+    const aborted = () => {
+      if (!approvals.delete(id)) return;
+      post({ type: 'approval-cancelled', id });
+      resolve({ kind: 'rejected', reason: 'Interrupted' });
+    };
+    approvals.set(id, (decision) => {
+      signal.removeEventListener('abort', aborted);
+      resolve(decision);
+    });
+    signal.addEventListener('abort', aborted);
+    post({ type: 'approve', id, request });
+  });
+}
+
+// Any tool the SDK adds later stays off. A sub-agent, a question or a written image is not listed.
+const TOOLS = [
+  'shell',
+  'read',
+  'edit',
+  'delete',
+  'grep',
+  'glob',
+  'ls',
+  'semSearch',
+  'mcp',
+  'webSearch',
+  'webFetch',
+  'updateTodos',
+  'readTodos',
+  'readLints',
+  'await',
+];
+
 // The SDK forgets these between processes: they go with each create and each resume.
 function options(sdk: Sdk): AgentOptions {
   return {
     model: selection.model,
-    disallowedTools: ['task', 'askQuestion', ...(config.readOnly ? ['edit', 'delete'] : [])],
+    tools: config.readOnly ? TOOLS.filter((tool) => tool !== 'edit' && tool !== 'delete') : TOOLS,
+    // The last two write files no hook sees.
+    disallowedTools: [
+      'task',
+      'askQuestion',
+      'generateImage',
+      'applyAgentDiff',
+      ...(config.readOnly ? ['edit', 'delete'] : []),
+    ],
     mcpServers: {
       rucher: {
         type: 'http',
@@ -91,16 +202,28 @@ function options(sdk: Sdk): AgentOptions {
       dirs: config.dirs,
       settingSources: ['project'],
       store: new sdk.JsonlLocalAgentStore(config.store),
-      ...(config.autoReview
-        ? { autoReview: true }
-        : {
-            onToolApproval: async (request) =>
-              request.kind === 'mcp' && request.serverName === 'rucher'
-                ? { kind: 'approved' }
-                : { kind: 'rejected', reason: 'Rucher cannot ask for this permission yet' },
-          }),
+      ...(sandboxed ? { sandboxOptions: { enabled: true } } : {}),
+      ...(config.autoReview ? { autoReview: true } : {}),
+      onToolApproval: (request, context) => approve(request, context.signal),
     },
   };
+}
+
+function noSandbox(error: unknown): boolean {
+  return sandboxed && /sandboxing is not supported/i.test((error as Error).message ?? '');
+}
+
+async function connectAgent(sdk: Sdk, agentId: string, resume: boolean): Promise<SDKAgent> {
+  try {
+    return resume
+      ? await sdk.Agent.resume(agentId, options(sdk))
+      : await sdk.Agent.create({ ...options(sdk), agentId });
+  } catch (error) {
+    if (!noSandbox(error)) throw error;
+    sandboxed = false;
+    post({ type: 'unsandboxed' });
+    return connectAgent(sdk, agentId, resume);
+  }
 }
 
 async function open(message: Open): Promise<void> {
@@ -111,9 +234,9 @@ async function open(message: Open): Promise<void> {
     const sdk = await load();
     catalogue = (await sdk.Cursor.models.list()) as CatalogueItem[];
     selection = selectModel(catalogue, config.model, config.effort);
-    agent = resume
-      ? await sdk.Agent.resume(agentId, options(sdk))
-      : await sdk.Agent.create({ ...options(sdk), agentId });
+    sandboxed = config.sandbox;
+    await listen(config.hookSocket);
+    agent = await connectAgent(sdk, agentId, resume);
     post({
       type: 'opened',
       agentId: agent.agentId,
@@ -186,6 +309,20 @@ function outgoing(parts: Outgoing[]): Outgoing {
   };
 }
 
+// The SDK may only find at the first message that the sandbox cannot run.
+async function deliver(message: Parameters<SDKAgent['send']>[0]): Promise<Run> {
+  const own = { model: selection.model, onDelta };
+  try {
+    return await agent!.send(message, own);
+  } catch (error) {
+    if (!noSandbox(error)) throw error;
+    sandboxed = false;
+    post({ type: 'unsandboxed' });
+    agent = await connectAgent(await load(), agent!.agentId, true);
+    return agent.send(message, own);
+  }
+}
+
 async function send(message: Send, job: Job): Promise<void> {
   const { seq, text, images } = message;
   const own = { text, images };
@@ -240,14 +377,13 @@ async function send(message: Send, job: Job): Promise<void> {
     return post({ type: 'finished', seq, status: 'cancelled' });
   }
   const whole = outgoing([...lost, ...held, own]);
-  const run = await agent!.send(
+  const run = await deliver(
     whole.images.length > 0
       ? {
           text: whole.text,
           images: whole.images.map(({ data, mediaType }) => ({ data, mimeType: mediaType })),
         }
       : whole.text,
-    { model: selection.model, onDelta },
   );
   // Stopped before the run was there: Grok may not have kept the message.
   if (!job.cancelled) reached();
@@ -334,6 +470,18 @@ process.on('message', (message: ToWorker) => {
       return void shutdown();
     case 'probe':
       return void probe();
+    case 'verdict':
+      verdicts.get(message.id)?.(message);
+      verdicts.delete(message.id);
+      return;
+    case 'approval':
+      approvals.get(message.id)?.(
+        message.allow
+          ? { kind: 'approved' }
+          : { kind: 'rejected', reason: message.reason ?? 'Denied from a Rucher client' },
+      );
+      approvals.delete(message.id);
+      return;
   }
 });
 process.on('disconnect', () => void shutdown());

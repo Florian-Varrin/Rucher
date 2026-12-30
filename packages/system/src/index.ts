@@ -1,6 +1,7 @@
 export { editorCommand, openInEditor } from './editor.ts';
 export {
   appendFile,
+  chmod,
   copyFile,
   copyKeepingTime,
   cp,

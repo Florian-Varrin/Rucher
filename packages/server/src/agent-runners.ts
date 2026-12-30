@@ -1992,6 +1992,7 @@ export class AgentRunners {
         ...(main.name ? { RUCHER_SESSION_NAME: main.name } : {}),
       },
       agent: { session: agent.session, id: agent.id },
+      ...(carnet.workspace ? { runDirectory: carnet.workspace.runDirectory } : {}),
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
@@ -2672,7 +2673,12 @@ export class AgentRunners {
   private async removeTemporary(id: number): Promise<void> {
     try {
       const { carnet, agent } = this.locate(id);
-      const place = agent.status === 'closed' ? temporaryPlace(carnet, agent) : undefined;
+      if (agent.status !== 'closed') return;
+      this.harnessOf(agent.harness).discardAgent?.(
+        { session: agent.session, id: agent.id },
+        carnet.workspace?.runDirectory,
+      );
+      const place = temporaryPlace(carnet, agent);
       if (place) await removeFolderIn(place.root, place.path);
     } catch (error) {
       this.options.log(`agent ${id} temporary folder not removed: ${(error as Error).message}`);

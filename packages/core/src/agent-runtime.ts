@@ -34,6 +34,8 @@ import { agentResources } from './resources.ts';
 import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
+import { contextAppend, workspaceContext } from './context-files.ts';
+import { findHarnessDialect } from '@rucher/render';
 import { withDomainRules } from './domains.ts';
 import type { HeldPush } from './push.ts';
 
@@ -305,6 +307,19 @@ function agentRules(workspace: Workspace): string {
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
+function withRepoContext(append: string, workspace: Workspace, agent: Agent): string {
+  const dialect = findHarnessDialect(agent.harness);
+  if (!dialect?.appendsRepoContext) return append;
+  const context = workspaceContext(workspace, {
+    nativeFiles: dialect.nativeInstructionFiles,
+    harness: dialect.id,
+    // The run directory's own file brings the workspace's instructions.
+    workspaceText: false,
+  });
+  const own = contextAppend(context, { workspace: true, repoFiles: true });
+  return own ? `${append}\n\n${own}` : append;
+}
+
 /** Where the server puts an agent's throwaway folder, and the folder that holds it. */
 export function temporaryPlace(
   carnet: Carnet,
@@ -377,7 +392,11 @@ export function prepareAgentStart(
     return mode === 'cold'
       ? {
           ...base,
-          systemAppend: coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+          systemAppend: withRepoContext(
+            coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+            workspace,
+            agent,
+          ),
           firstMessage,
         }
       : {
@@ -393,11 +412,15 @@ export function prepareAgentStart(
     return {
       ...base,
       delivered: toSend.delivered,
-      systemAppend: coldSystemAppend({
-        kind: kindWord(agent),
-        contract: contractText(agent),
-        rules: agentRules(workspace),
-      }),
+      systemAppend: withRepoContext(
+        coldSystemAppend({
+          kind: kindWord(agent),
+          contract: contractText(agent),
+          rules: agentRules(workspace),
+        }),
+        workspace,
+        agent,
+      ),
       firstMessage: (live) =>
         coldLaunchMessage(
           launch,

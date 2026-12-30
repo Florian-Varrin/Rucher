@@ -1802,8 +1802,12 @@ test("a read-only agent's temporary folder is added for Claude Code, and nothing
   writeFileSync(join(temporary, 'clone', 'a.ts'), '');
   symlinkSync(dirname(readme), join(temporary, 'clone', 'repo'));
 
+  const discarded: unknown[] = [];
+  harness.discardAgent = (...given) => discarded.push(given);
+  expect(opts.runDirectory).toBe(opts.cwd);
   await client.request('agent.close', { session: session.id, agent: 'look' });
   await until(() => !existsSync(temporary), 'the temporary folder to go');
+  expect(discarded).toEqual([[{ session: session.id, id: agent.id }, opts.cwd]]);
   expect(readFileSync(readme, 'utf8')).toBe('kept');
   expect(existsSync(original)).toBe(true);
 });

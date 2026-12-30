@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { AsyncQueue, compactedLabel, withoutSessionEnv } from '@rucher/core';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { absolute, AsyncQueue, compactedLabel, withoutSessionEnv } from '@rucher/core';
 import {
   type Effort,
   imageMark,
@@ -11,22 +12,60 @@ import {
   type StartOpts,
   type LiveUsage,
   type ContextGauge,
+  type PermissionScope,
 } from '@rucher/protocol';
-import { mkdir, PROCESS_MARK } from '@rucher/system';
+import { mkdir, PROCESS_MARK, removeFolderIn, temporaryFolder, tmpdir } from '@rucher/system';
 import { startWorker, type Worker, type WorkerHost } from './child.ts';
 import { type Conversations, Recorder, userEntry } from './conversation.ts';
-import type { Failure, FromWorker, Outgoing } from './ipc.ts';
-import { Translator } from './translate.ts';
+import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
+import { refusal, subagentRefusal } from './gate.ts';
+import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing } from './ipc.ts';
+import { describeTool } from './tool-line.ts';
+import { toolId, Translator } from './translate.ts';
 
 export interface RunnerHost extends WorkerHost {
   env: NodeJS.ProcessEnv;
   // Rucher's folder for what Grok writes and for the conversations' records.
   directory: string;
-  // The folder an agent starts in, holding what Grok reads there.
-  startFolder(opts: StartOpts): string;
+  hooks: GrokBuildHooks;
+  // The network of a sandboxed agent's commands; open when absent.
+  sandboxNetwork?: 'allow' | 'deny';
+  // The hook command's script, when this package is bundled away from it.
+  hookScript?: string;
+  // How long the hook command waits for a verdict.
+  hookAnswerMs?: number;
+}
+
+type Verdict = { decision: 'deny'; reason: string } | undefined;
+
+// session is the Carnet session; agent is absent for its main.
+export interface GrokBuildHooks {
+  // Undefined lets the call through to Grok's own permissions. fenced: the guard leaves shell
+  // writes to a sandbox.
+  preToolUse(call: {
+    session: string;
+    agent?: number;
+    tool: string;
+    input: unknown;
+    cwd: string;
+    roots: string[];
+    access: StartOpts['access'];
+    fenced: boolean;
+  }): Verdict | Promise<Verdict>;
   // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
   processStarted?(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
+
+const NO_SANDBOX =
+  'The Grok sandbox cannot run on this computer: Rucher’s guard works alone, and a program that writes outside the worktree by itself is not stopped.';
+
+interface Asked {
+  id: number;
+  // What an "allow for the session" would remember: a shell command and where it runs.
+  key?: string;
+}
+
+type Approval = Extract<FromWorker, { type: 'approve' }>['request'];
 
 // The keys that win over the stored login; only their presence is looked at.
 const ENV_KEYS = [
@@ -109,6 +148,16 @@ export class GrokBuildRunner implements Runner {
   private closing = false;
   // Messages an interrupt stopped before Grok had them.
   private held: RunnerInput[];
+  private readonly folder: string;
+  private readonly folders: string;
+  private readonly socket: string;
+  private readonly sandbox: boolean;
+  // The permissions asked and not answered, by the id of their event.
+  private readonly asked = new Map<string, Asked>();
+  // The commands the guard is still looking at before they are asked.
+  private readonly judging = new Set<number>();
+  // The commands allowed for as long as this runner lives.
+  private readonly allowed = new Set<string>();
 
   constructor(
     private readonly host: RunnerHost,
@@ -134,8 +183,15 @@ export class GrokBuildRunner implements Runner {
     this.held = resume === undefined ? [] : conversations.held(resume);
     this.recorder = new Recorder((entry) => this.write({ entry }));
     mkdir(host.directory, { recursive: true });
+    this.folders = startFolders(host.directory, opts.runDirectory);
+    this.folder = startFolder(this.folders, opts.agent, this.id);
+    this.socket =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\rucher-${randomUUID()}`
+        : join(temporaryFolder('rucher-hook-'), 's');
+    this.sandbox = opts.agent !== undefined && opts.access !== 'main';
     // Before the process: a folder that cannot be made must leave none behind.
-    const folder = host.startFolder(opts);
+    this.writeFolder();
     const mark = randomUUID();
     this.worker = startWorker(
       host,
@@ -143,7 +199,12 @@ export class GrokBuildRunner implements Runner {
       { message: (message) => this.receive(message), exit: (reason) => this.exited(reason) },
     );
     if (this.worker.pid !== undefined) {
-      host.processStarted?.(opts.agent?.session ?? this.id, opts.agent?.id, this.worker.pid, mark);
+      host.hooks.processStarted?.(
+        opts.agent?.session ?? this.id,
+        opts.agent?.id,
+        this.worker.pid,
+        mark,
+      );
     }
     this.worker.send({
       type: 'open',
@@ -155,8 +216,10 @@ export class GrokBuildRunner implements Runner {
         ...(opts.effort ? { effort: opts.effort } : {}),
         autoReview: opts.permissionMode === 'auto',
         readOnly: opts.access === 'read-only',
-        cwd: folder,
-        dirs: opts.dirs,
+        cwd: this.folder,
+        dirs: [...new Set([opts.cwd, ...opts.dirs])],
+        hookSocket: this.socket,
+        sandbox: this.sandbox,
         mcp: opts.mcp,
         store: join(host.directory, 'store', this.agentId),
       },
@@ -172,6 +235,8 @@ export class GrokBuildRunner implements Runner {
       return Promise.reject(new RucherError('HARNESS_UNAVAILABLE', 'Grok Build has stopped'));
     }
     this.output.push({ type: 'activity', activity: 'working' });
+    // Over whatever a command may have done to it since.
+    this.writeFolder();
     const seq = ++this.seq;
     const lost = this.cut ? this.conversations.unfinished(this.agentId) : undefined;
     this.pending.set(seq, { input, cut: this.cut });
@@ -238,17 +303,163 @@ export class GrokBuildRunner implements Runner {
     });
   }
 
-  // Permissions are not asked yet.
-  resolvePermission(): boolean {
-    return false;
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    _answers?: Record<string, string | string[]>,
+    scope?: PermissionScope,
+  ): boolean {
+    const asked = this.asked.get(id);
+    if (!asked) return false;
+    this.asked.delete(id);
+    if (allow && scope === 'session' && asked.key !== undefined) this.allowed.add(asked.key);
+    this.output.push({ type: 'activity', activity: 'working' });
+    this.worker.send({ type: 'approval', id: asked.id, allow, ...(reason ? { reason } : {}) });
+    return true;
   }
 
   // A turn under way is left cut, to be taken up again.
   async close(): Promise<void> {
     this.closing = true;
     this.settleSteers();
+    this.cancelAsked();
     await this.worker.close();
     this.output.close();
+    await this.removeSocket();
+  }
+
+  private writeFolder(): void {
+    writeStartFolder(this.folder, this.opts, {
+      hook: {
+        script:
+          this.host.hookScript ??
+          fileURLToPath(new URL(`./hook${extname(import.meta.url)}`, import.meta.url)),
+        socket: this.socket,
+        answerMs: this.host.hookAnswerMs ?? HOOK_ANSWER_MS,
+      },
+      sandbox: this.sandbox,
+      network: this.host.sandboxNetwork ?? 'allow',
+    });
+  }
+
+  private async removeSocket(): Promise<void> {
+    if (process.platform !== 'win32') await removeFolderIn(tmpdir(), dirname(this.socket));
+  }
+
+  private async judge(call: HookCall): Promise<HookVerdict> {
+    if (call.event === 'subagentStart') return { deny: subagentRefusal() };
+    if (call.event !== 'preToolUse' || !call.tool) return { deny: 'Rucher cannot read this call.' };
+    let tool = call.tool;
+    if (tool.startsWith('MCP:')) {
+      if (call.server !== 'rucher') return { deny: 'Only Rucher’s own MCP server is allowed.' };
+      tool = `mcp__rucher__${tool.slice(4)}`;
+    }
+    let input = call.input;
+    let cwd = call.cwd || this.opts.cwd;
+    let rewritten: HookVerdict = {};
+    // Grok's shell keeps its folder between commands without saying which: each is given one, so
+    // that the folder judged is the one it runs in.
+    if (tool === 'Shell') {
+      const given = (input ?? {}) as { cwd?: unknown };
+      const asked = typeof given.cwd === 'string' && given.cwd ? given.cwd : (call.cwd ?? '');
+      cwd = absolute(asked || this.opts.cwd, this.opts.cwd);
+      input = { ...given, cwd };
+      if (given.cwd !== cwd) rewritten = { input };
+    }
+    const refused = refusal(tool, input, cwd, this.folders);
+    if (refused) return { deny: refused };
+    const { agent, roots, access } = this.opts;
+    const verdict = await this.host.hooks.preToolUse({
+      session: agent?.session ?? this.id,
+      ...(agent ? { agent: agent.id } : {}),
+      tool,
+      input,
+      cwd,
+      roots,
+      access,
+      // A sandbox does not replace the redirect check: the guard stays whole.
+      fenced: false,
+    });
+    return verdict ? { deny: verdict.reason } : rewritten;
+  }
+
+  private checked(call: HookCall): Promise<HookVerdict> {
+    return this.judge(call).catch(() => ({
+      deny: 'Rucher could not check this call, so it is refused.',
+    }));
+  }
+
+  private answer(id: number, call: HookCall): void {
+    void this.checked(call).then((verdict) =>
+      this.worker.send({ type: 'verdict', id, ...verdict }),
+    );
+  }
+
+  private refuse(id: number, reason: string): void {
+    this.worker.send({ type: 'approval', id, allow: false, reason });
+  }
+
+  private ask(id: number, request: Approval): void {
+    if (request.kind !== 'shell') return this.asks(id, request);
+    this.judging.add(id);
+    const input = { command: request.command, cwd: request.workingDirectory };
+    void this.checked({ event: 'preToolUse', tool: 'Shell', input }).then(({ deny }) => {
+      if (!this.judging.delete(id)) return;
+      if (deny !== undefined) return this.refuse(id, deny);
+      if (this.opts.permissionMode === 'auto') {
+        return this.refuse(id, request.reason ?? 'Refused by auto-review');
+      }
+      this.asks(id, request);
+    });
+  }
+
+  private asks(id: number, request: Approval): void {
+    const key =
+      request.kind === 'shell'
+        ? JSON.stringify([request.command, request.workingDirectory])
+        : undefined;
+    if (key !== undefined && this.allowed.has(key)) {
+      this.worker.send({ type: 'approval', id, allow: true });
+      return;
+    }
+    const described =
+      request.kind === 'mcp'
+        ? describeTool('mcp', {
+            providerIdentifier: request.serverName,
+            toolName: request.toolName,
+            args: request.args,
+          })
+        : describeTool(
+            request.kind,
+            request.kind === 'shell' ? { command: request.command } : { path: request.path },
+          );
+    const { name, ...line } = described;
+    const event = randomUUID();
+    this.asked.set(event, { id, ...(key === undefined ? {} : { key }) });
+    const reason = 'reason' in request ? request.reason : undefined;
+    this.output.push({ type: 'activity', activity: 'waiting' });
+    this.output.push({
+      type: 'permission',
+      id: event,
+      tool: name,
+      ...line,
+      raw: request,
+      toolCallId: toolId(request.toolCallId),
+      cause: 'mode',
+      ...(request.kind === 'shell' ? { sessionGrants: [`Shell(${request.command})`] } : {}),
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  private cancelAsked(only?: number): void {
+    if (only === undefined) this.judging.clear();
+    else this.judging.delete(only);
+    for (const [event, asked] of this.asked) {
+      if (only !== undefined && asked.id !== only) continue;
+      this.asked.delete(event);
+      this.output.push({ type: 'permission-cancelled', id: event });
+    }
   }
 
   private gauge(): ContextGauge | undefined {
@@ -302,6 +513,36 @@ export class GrokBuildRunner implements Runner {
           permissionMode: this.opts.permissionMode,
         });
         return;
+      case 'hook':
+        this.answer(message.id, message.call);
+        return;
+      case 'approve':
+        this.ask(message.id, message.request);
+        return;
+      case 'approval-cancelled':
+        this.cancelAsked(message.id);
+        return;
+      case 'unsandboxed': {
+        const messageId = randomUUID();
+        this.write({
+          entry: {
+            id: messageId,
+            role: 'user',
+            kind: 'event',
+            text: NO_SANDBOX,
+            context: [],
+            at: new Date().toISOString(),
+          },
+        });
+        this.output.push({
+          type: 'message',
+          messageId,
+          role: 'assistant',
+          text: NO_SANDBOX,
+          synthetic: true,
+        });
+        return;
+      }
       case 'taken-up': {
         const pending = this.pending.get(message.seq);
         if (pending) pending.takenUp = true;
@@ -364,7 +605,7 @@ export class GrokBuildRunner implements Runner {
     this.settleSteers();
     this.closing = true;
     this.output.close();
-    void this.worker.close();
+    void this.worker.close().then(() => this.removeSocket());
   }
 
   // The compaction under way is the first thing pending.
@@ -409,6 +650,7 @@ export class GrokBuildRunner implements Runner {
     const pending = this.pending.get(seq);
     if (!pending) return;
     this.pending.delete(seq);
+    this.cancelAsked();
     const interrupted = status === 'cancelled' || this.interrupted === seq;
     if (this.interrupted === seq) this.interrupted = undefined;
     const { input, compaction, started, takenUp } = pending;
@@ -474,6 +716,8 @@ export class GrokBuildRunner implements Runner {
   private exited(reason: string): void {
     this.settleSteers();
     if (this.closing) return;
+    this.cancelAsked();
+    void this.removeSocket();
     if (this.pending.size > 0) {
       // The turn stays open in the record: it was cut.
       this.emit(this.translator.end());

@@ -1,4 +1,5 @@
 // What the runner and the process holding the SDK say to each other.
+import type { ToolApprovalRequest } from '@cursor/sdk';
 import type { CatalogueItem } from './models.ts';
 
 export interface AgentConfig {
@@ -8,6 +9,9 @@ export interface AgentConfig {
   readOnly: boolean;
   cwd: string;
   dirs: string[];
+  // Where the hook command reaches this process.
+  hookSocket: string;
+  sandbox: boolean;
   mcp: { url: string; token: string };
   store: string;
 }
@@ -46,7 +50,27 @@ export interface Update {
   failed?: boolean;
 }
 
+// What a hook command sends of the call it holds.
+export interface HookCall {
+  event?: string;
+  tool?: string;
+  input?: unknown;
+  cwd?: string;
+  // The MCP server of the tool.
+  server?: string;
+}
+
+// No `deny` lets the call through, with `input` in place of its own when given.
+export interface HookVerdict {
+  deny?: string;
+  input?: unknown;
+}
+
 export type ToWorker =
+  // Answers a `hook`.
+  | ({ type: 'verdict'; id: number } & HookVerdict)
+  // Answers an `approve`.
+  | { type: 'approval'; id: number; allow: boolean; reason?: string }
   // held: interrupted before Grok had them, they go ahead of the next message.
   | { type: 'open'; config: AgentConfig; agentId: string; resume: boolean; held: Outgoing[] }
   // cut: the conversation's last turn was left unfinished. lost: its prompt, for when Grok saved
@@ -65,6 +89,11 @@ export type ToWorker =
   | { type: 'probe' };
 
 export type FromWorker =
+  | { type: 'hook'; id: number; call: HookCall }
+  | { type: 'approve'; id: number; request: ToolApprovalRequest }
+  | { type: 'approval-cancelled'; id: number }
+  // The computer cannot run the sandbox: the agent goes on without it.
+  | { type: 'unsandboxed' }
   | { type: 'opened'; agentId: string; model: string; effort?: string; window?: number }
   // The cut turn of this send goes on.
   | { type: 'taken-up'; seq: number }

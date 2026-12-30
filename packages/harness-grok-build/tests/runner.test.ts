@@ -1,78 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { Runner, RunnerEvent, StartOpts } from '@rucher/protocol';
-import { afterEach, describe, expect, test } from 'vite-plus/test';
+import type { RunnerEvent } from '@rucher/protocol';
+import { describe, expect, test } from 'vite-plus/test';
 import { grokBuildHarness } from '../src/index.ts';
-import { catalogue } from './catalogue.ts';
-import type { FakeScript } from './fake-sdk.ts';
-
-const runners: Runner[] = [];
-
-afterEach(async () => {
-  await Promise.all(runners.splice(0).map((runner) => runner.close()));
-});
-
-function setup(script: FakeScript, env: Record<string, string> = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'grok-'));
-  const file = join(home, 'script.json');
-  const log = join(home, 'log.jsonl');
-  // Read by each process as it starts.
-  const play = (next: FakeScript) =>
-    writeFileSync(file, JSON.stringify({ models: catalogue, ...next }));
-  play(script);
-  writeFileSync(log, '');
-  const started: { pid: number; mark: string }[] = [];
-  const harness = grokBuildHarness({
-    env: { PATH: process.env.PATH, FAKE_GROK: file, FAKE_GROK_LOG: log, ...env },
-    directory: join(home, 'grok-build'),
-    startFolder: () => home,
-    sdk: fileURLToPath(new URL('./fake-sdk.ts', import.meta.url)),
-    processStarted: (_session, _agent, pid, mark) => started.push({ pid, mark }),
-  });
-  const calls = () =>
-    readFileSync(log, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { call: string; given?: any });
-  const given = (call: string) => calls().find((one) => one.call === call)?.given;
-  return { home, harness, calls, given, started, play };
-}
-
-const options: StartOpts = {
-  cwd: '/run',
-  dirs: ['/repo'],
-  model: 'grok-4.7',
-  effort: 'high',
-  systemAppend: '',
-  env: { RUCHER_SESSION_ID: 'session-1' },
-  agent: { session: 'session-1', id: 7 },
-  mcp: { url: 'http://127.0.0.1:1/mcp', token: 'token' },
-  access: 'isolated',
-  roots: ['/repo'],
-  permissionMode: 'default',
-};
-
-function watch(runner: Runner) {
-  runners.push(runner);
-  const events: RunnerEvent[] = [];
-  const waiting: (() => void)[] = [];
-  void (async () => {
-    for await (const event of runner.events()) {
-      events.push(event);
-      for (const wake of waiting.splice(0)) wake();
-    }
-    for (const wake of waiting.splice(0)) wake();
-  })();
-  const until = async (type: RunnerEvent['type'], count = 1) => {
-    while (events.filter((event) => event.type === type).length < count) {
-      await new Promise<void>((resolve) => waiting.push(resolve));
-    }
-    return events;
-  };
-  return { events, until };
-}
+import { options, runners, setup, watch } from './host.ts';
 
 const of = <T extends RunnerEvent['type']>(events: RunnerEvent[], type: T) =>
   events.filter((event) => event.type === type) as Extract<RunnerEvent, { type: T }>[];
@@ -169,9 +101,17 @@ describe('a turn', () => {
         { id: 'fast', value: 'false' },
       ],
     });
-    expect(created.disallowedTools).toEqual(['task', 'askQuestion']);
+    expect(created.disallowedTools).toEqual([
+      'task',
+      'askQuestion',
+      'generateImage',
+      'applyAgentDiff',
+    ]);
     expect(created.mcpServers.rucher.headers).toEqual({ Authorization: 'Bearer token' });
-    expect(created.local).toMatchObject({ cwd: home, dirs: ['/repo'] });
+    expect(created.local).toMatchObject({
+      cwd: join(home, 'grok-build', 'start', 'session-1-7'),
+      dirs: ['/run', '/repo'],
+    });
     expect(created.env).toEqual({
       CURSOR_DATA_DIR: join(home, 'grok-build'),
       RUCHER_PROCESS_MARK: started[0]!.mark,
@@ -382,7 +322,9 @@ describe('a turn', () => {
     const { until } = watch(runner);
     await runner.send({ text: 'go' });
     await until('turn-end');
-    expect(given('create').disallowedTools).toEqual(['task', 'askQuestion', 'edit', 'delete']);
+    expect(given('create').disallowedTools.slice(-2)).toEqual(['edit', 'delete']);
+    expect(given('create').tools).toContain('shell');
+    expect(given('create').tools).not.toContain('edit');
     expect(given('create').local.autoReview).toBe(true);
     expect(() => harness.start({ ...options, permissionMode: 'plan' })).toThrow(/permission mode/);
   });
@@ -680,7 +622,7 @@ describe('the account', () => {
     const harness = grokBuildHarness({
       env: {},
       directory: mkdtempSync(join(tmpdir(), 'grok-')),
-      startFolder: () => tmpdir(),
+      hooks: { preToolUse: () => undefined },
       sdk: '@cursor/not-installed',
     });
     expect(await harness.account()).toHaveProperty(

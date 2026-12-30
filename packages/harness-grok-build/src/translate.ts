@@ -197,14 +197,14 @@ export class Translator {
   }
 
   private started(update: Update): Tool {
-    const id = toolId(update);
+    const id = toolId(update.callId);
     const described = describeTool(update.toolCall?.type ?? 'tool', update.toolCall?.args);
     this.open.set(id, { ...described, step: this.step });
     return { type: 'tool', id, ...described, raw: update.toolCall?.args, status: 'started' };
   }
 
   private completed(update: Update): Tool {
-    const id = toolId(update);
+    const id = toolId(update.callId);
     const type = update.toolCall?.type ?? 'tool';
     const { step: _, ...described } = this.open.get(id) ?? {
       ...describeTool(type, update.toolCall?.args),
@@ -216,6 +216,6 @@ export class Translator {
 }
 
 // Grok's call ids hold a line break.
-function toolId(update: Update): string {
-  return (update.callId ?? '').replace(/\s+/g, '_');
+export function toolId(callId: string | undefined): string {
+  return (callId ?? '').replace(/\s+/g, '_');
 }

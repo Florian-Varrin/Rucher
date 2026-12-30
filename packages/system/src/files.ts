@@ -59,6 +59,10 @@ export function stat(path: string): Stats | undefined {
   return statSync(path, { throwIfNoEntry: false });
 }
 
+export function chmod(path: string, mode: number): void {
+  chmodSync(path, mode);
+}
+
 export function mkdir(path: string, options?: MakeDirectoryOptions): void {
   mkdirSync(path, options);
 }
