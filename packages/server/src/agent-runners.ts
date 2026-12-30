@@ -2807,6 +2807,15 @@ export class AgentRunners {
     }
   }
 
+  // Closed by hand, it may never have handed in.
+  private isClosed(id: number): boolean {
+    try {
+      return this.locate(id).agent.status === 'closed';
+    } catch {
+      return false;
+    }
+  }
+
   runStart(id: number): number | undefined {
     return this.live.get(id)?.startedAt;
   }
@@ -2856,7 +2865,7 @@ export class AgentRunners {
     // Handed in meanwhile, what it left may be in use. A refused turn must still be ended.
     const spared = () => !live.urgent && !live.limit && this.handedIn(id);
     const inUse = () => !live.urgent && this.handedIn(id);
-    const messages = spared() ? [] : await this.takeBack(live);
+    let messages = spared() ? [] : await this.takeBack(live);
     const processes = await this.processesOf(id);
     if (this.stopping || this.live.get(id) !== live || live.closing) {
       await this.giveBack(live, messages);
@@ -2868,6 +2877,7 @@ export class AgentRunners {
     }
     if (spared()) return this.giveBack(live, messages);
     const { carnet, agent } = this.locate(id);
+    messages = this.stillUnread(live, messages);
     const threaded = this.threads.has(id);
     const running = agent.status === 'running' && !agent.pendingStatus;
     const { limit } = live;
@@ -2905,6 +2915,16 @@ export class AgentRunners {
       live.carried = new Set(messages.flatMap((message) => message.id ?? []));
     }
     if (live.activity !== 'idle') await this.cutTurn(live);
+    if (entry && this.queued.get(id) === entry) {
+      const kept = this.stillUnread(live, messages);
+      if (kept.length < messages.length) {
+        entry.messages = entry.messages.filter(
+          (message) => !messages.includes(message) || kept.includes(message),
+        );
+        live.carried = new Set(kept.flatMap((message) => message.id ?? []));
+        this.dropIfEmpty(id);
+      }
+    }
     await this.stop(id, { keepThread: resumes && threaded });
     if (running || entry) this.notePause(carnet, agent, 'pause', why);
     // Its end is told before it is held, whose note would be lost.
@@ -2952,9 +2972,19 @@ export class AgentRunners {
     return messages;
   }
 
+  // A runner that cannot take a message back may have read it since.
+  private stillUnread(live: AgentLive, messages: RunnerInput[]): RunnerInput[] {
+    const conversation = { session: live.session, agent: live.name };
+    return messages.filter(
+      (message) => message.id === undefined || this.options.outbox.has(conversation, message.id),
+    );
+  }
+
   // A pause given up: the runner that goes on reads them after all. What it does not take is told
   // as unsent, so no turn waits for it.
   private async giveBack(live: AgentLive, messages: RunnerInput[]): Promise<void> {
+    // It never gave them up.
+    if (!live.runner.withdraw) return;
     const conversation = { session: live.session, agent: live.name };
     let taking = true;
     for (const message of messages) {
@@ -3158,11 +3188,12 @@ export class AgentRunners {
     if (!live.closing && !keepThread) this.endThread(id);
     // A frozen process closes nothing.
     this.options.thaw(id);
+    const keepProcesses = this.handedIn(id) && !this.isClosed(id);
     live.closing ??= (async () => {
       const limit = this.options.closeTimeoutMs ?? 10_000;
       let timer: NodeJS.Timeout | undefined;
       const stopped = await Promise.race([
-        live.runner.close().then(
+        live.runner.close({ keepProcesses }).then(
           () => true,
           (error: unknown) => {
             this.options.log(`agent ${live.name} close failed: ${(error as Error).message}`);

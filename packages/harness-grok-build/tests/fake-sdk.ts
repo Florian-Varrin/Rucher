@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FakeRun {
-  // Updates given to onDelta; `$steer` waits for a steer, `$cancel` for a cancel, `$kill` kills
+  // Updates given to onDelta; `$steer` waits for a steer, `$cancel` for a cancel, `$sleep` a while, `$kill` kills
   // the process. `$hook` runs the start folder's hook on its `payload`, `$ask` asks the approval
   // handler about its `request`; `$damage` deletes the hooks file.
   steps?: Record<string, unknown>[];
@@ -30,6 +30,8 @@ export interface FakeScript {
   resumeTurnError?: string;
   // Each send leaves a command running, and closing the agent never ends.
   hang?: boolean;
+  // Each send leaves a command running.
+  background?: boolean;
 }
 
 const script = JSON.parse(readFileSync(process.env.FAKE_GROK!, 'utf8')) as FakeScript;
@@ -122,6 +124,8 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
         await new Promise((resolve) => setTimeout(resolve, 50));
         process.kill(process.pid, 'SIGKILL');
         await new Promise(() => {});
+      } else if (step.type === '$sleep') {
+        await new Promise((resolve) => setTimeout(resolve, 500));
       } else if (step.type === '$cancel') {
         await new Promise<void>((resolve) => (release = resolve));
       } else if (step.type === '$hook') {
@@ -161,6 +165,19 @@ function play(planned: FakeRun, onDelta?: Delta, streamed: unknown[] = [], local
       note('steer', text);
       const late = script.steerLate && !moved;
       const outcome = late ? 'revert_to_followup' : (script.steer ?? 'complete_delivered');
+      // Read by the model, answered after the turn's end.
+      if (outcome === 'late') {
+        taken = true;
+        steered?.();
+        await done;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        onDelta?.({ update: { type: 'user-message-appended', userMessage: { text } } });
+        return 'complete_delivered';
+      }
+      // Never answered.
+      if (outcome === 'never') return new Promise<string>(() => {});
+      // Taken, the model not there yet.
+      if (outcome === 'unread') return 'complete_delivered';
       if (outcome === 'complete_delivered') {
         onDelta?.({ update: { type: 'user-message-appended', userMessage: { text } } });
       }
@@ -193,7 +210,7 @@ function agent(agentId: string, local?: Local) {
         refused = true;
         throw new Error(script.sendError);
       }
-      if (script.hang) {
+      if (script.hang || script.background) {
         const command = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
         command.unref();
         note('background', command.pid);

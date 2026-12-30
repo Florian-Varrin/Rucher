@@ -23,6 +23,17 @@ const modelCall = (inputTokens: number) => ({
 
 const ok = { status: 'success', value: {} };
 
+// A main's messages wait for their own turn.
+const { agent: _agent, ...mainOptions } = options;
+
+function state(pid: number): string {
+  try {
+    return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]![0]!;
+  } catch {
+    return 'gone';
+  }
+}
+
 // The SDK shows each call to the hook before it runs, a shell's under an id of its own.
 const hooked = (tool: string, id: string) => ({
   type: '$hook',
@@ -202,6 +213,183 @@ describe('a turn', () => {
     expect(of(events, 'delivered')).toEqual([]);
   });
 
+  const working = { steps: [{ type: 'text-delta', text: 'one' }, { type: '$steer' }] };
+
+  test('gives an agent its message in the turn at work', async () => {
+    const { harness, calls, given } = setup({ runs: [working] });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'also this' });
+    const events = await until('turn-end');
+    expect(given('steer')).toBe('also this');
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+    expect(calls().filter((one) => one.call === 'send')).toHaveLength(1);
+  });
+
+  test('ends a turn only once a steer under way is answered', async () => {
+    const { harness } = setup({ runs: [working], steer: 'late' });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'also this' });
+    const events = await until('turn-end');
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+  });
+
+  test('sends after the turn a message Grok handed back', async () => {
+    const { harness, calls } = setup({
+      runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }, {}],
+      steer: 'revert_to_followup',
+    });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'also this' });
+    while (!calls().some((one) => one.call === 'steer')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await runner.interrupt();
+    const events = await until('turn-end', 2);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+    const sent = calls().filter((one) => one.call === 'send');
+    expect(sent.map((one) => one.given.message)).toEqual(['go', 'also this']);
+  });
+
+  const image = [{ mediaType: 'image/png', data: 'aa' }];
+  const delivered = (events: RunnerEvent[]) => of(events, 'delivered').map((event) => event.id);
+
+  test.each([
+    { name: 'a text', images: undefined },
+    { name: 'an image', images: image },
+  ])(
+    'reads an unanswered steered message before $name sent after its turn is cut',
+    async ({ images }) => {
+      const { harness, calls } = setup({
+        runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }, {}, {}],
+        steer: 'never',
+      });
+      const runner = harness.start(options);
+      const { until } = watch(runner);
+      await runner.send({ id: 'm1', text: 'go' });
+      await until('delta');
+      await runner.send({ id: 'm2', text: 'first' });
+      while (!calls().some((one) => one.call === 'steer')) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await runner.interrupt();
+      await runner.send({ id: 'm3', text: 'then', ...(images ? { images } : {}) });
+      const events = await until('turn-end', 3);
+      expect(delivered(events)).toEqual(['m1', 'm2', 'm3']);
+    },
+  );
+
+  test('keeps that order when the answer and the end of the turn are read at once', async () => {
+    const { harness, calls } = setup({
+      runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }, {}, {}],
+      steer: 'never',
+    });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'first' });
+    while (!calls().some((one) => one.call === 'steer')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await runner.interrupt();
+    await runner.send({ id: 'm3', text: 'then' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Nothing is read here while the worker answers the steer and ends the turn.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    const events = await until('turn-end', 3);
+    expect(delivered(events)).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  test('queues an image only once the steered text before it is read', async () => {
+    const { harness } = setup({ runs: [working, {}], steer: 'late' });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'first' });
+    await runner.send({ id: 'm3', text: 'then', images: image });
+    const events = await until('turn-end', 2);
+    expect(delivered(events)).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  test('keeps a text behind an image sent into a taken up turn', async () => {
+    const { harness, play } = setup({
+      runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }],
+    });
+    const first = harness.start(options);
+    const before = watch(first);
+    await first.send({ id: 'm0', text: 'go' });
+    await before.until('delta');
+    const ref = await first.harnessRef;
+    await first.close();
+
+    play({ resumeTurn: { steps: [{ type: 'text-delta', text: 'on' }, { type: '$sleep' }] } });
+    const second = harness.resume(ref, options);
+    const after = watch(second);
+    await second.send({ id: 'm1', text: 'see', images: image });
+    await after.until('delta');
+    await second.send({ id: 'm2', text: 'then' });
+    await after.until('delivered', 2);
+    expect(delivered(after.events)).toEqual(['m1', 'm2']);
+  });
+
+  const unread = {
+    runs: [
+      { steps: [{ type: 'text-delta', text: 'one' }, { type: '$steer' }, { type: '$cancel' }] },
+    ],
+    steer: 'unread',
+  };
+
+  test('sends again a message its cut turn took and did not read', async () => {
+    const { harness, calls } = setup({ ...unread, runs: [...unread.runs, {}] });
+    const runner = harness.start(options);
+    const { until } = watch(runner);
+    await runner.send({ id: 'm1', text: 'go' });
+    await until('delta');
+    await runner.send({ id: 'm2', text: 'also this' });
+    while (!calls().some((one) => one.call === 'steer')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await runner.interrupt();
+    const events = await until('turn-end', 2);
+    expect(of(events, 'delivered').map((event) => event.id)).toEqual(['m1', 'm2']);
+    expect(calls().filter((one) => one.call === 'send')).toHaveLength(2);
+  });
+
+  test('leaves out of history a message a restart cut before it was read', async () => {
+    const { harness, calls, home, play } = setup(unread);
+    const first = harness.start(options);
+    const before = watch(first);
+    await first.send({ id: 'm1', text: 'go' });
+    await before.until('delta');
+    await first.send({ id: 'm2', text: 'also this' });
+    while (!calls().some((one) => one.call === 'steer')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const ref = await first.harnessRef;
+    await first.close();
+    expect(of(before.events, 'delivered').map((event) => event.id)).toEqual(['m1']);
+    const ids = async () =>
+      (await harness.history(ref, home, { limit: 10 })).messages.map((message) => message.id);
+    expect(await ids()).not.toContain('m2');
+
+    play({ resumeTurn: {} });
+    const second = harness.resume(ref, options);
+    const after = watch(second);
+    await second.send({ id: 'm2', text: 'also this' });
+    await after.until('turn-end');
+    expect((await ids()).filter((id) => id === 'm2')).toHaveLength(1);
+  });
+
   test('is interrupted by a cancel', async () => {
     const { harness, calls } = setup({
       runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }],
@@ -220,7 +408,7 @@ describe('a turn', () => {
     const { harness, calls } = setup({
       runs: [{ steps: [{ type: 'text-delta', text: 'one' }, { type: '$cancel' }] }, {}],
     });
-    const runner = harness.start(options);
+    const runner = harness.start(mainOptions);
     const { until } = watch(runner);
     await runner.send({ id: 'm1', text: 'go' });
     await until('delta');
@@ -236,7 +424,7 @@ describe('a turn', () => {
     const { harness } = setup({
       runs: [{ steps: [{ type: 'text-delta', text: 'a' }, { type: '$steer' }] }],
     });
-    const runner = harness.start(options);
+    const runner = harness.start(mainOptions);
     const { until } = watch(runner);
     await runner.send({ id: 'm1', text: 'go' });
     await until('delta');
@@ -374,14 +562,51 @@ describe('a turn', () => {
       await until('turn-end');
       const command = given('background') as number;
       await runner.close();
-      const state = () => {
-        try {
-          return readFileSync(`/proc/${command}/stat`, 'utf8').split(') ')[1]![0];
-        } catch {
-          return 'gone';
-        }
-      };
-      expect(['gone', 'Z']).toContain(state());
+      expect(['gone', 'Z']).toContain(state(command));
+    },
+  );
+
+  test.runIf(process.platform === 'linux')(
+    'ends the command of a turn it is closed in, not one a finished turn left',
+    { timeout: 20_000 },
+    async () => {
+      const { harness, calls } = setup({ background: true, runs: [{}] });
+      const left = harness.start(options);
+      const first = watch(left);
+      await left.send({ text: 'go' });
+      await first.until('turn-end');
+      await left.close();
+
+      const next = setup({ background: true, runs: [{ steps: [{ type: '$cancel' }] }] });
+      const cut = next.harness.start(options);
+      watch(cut);
+      await cut.send({ text: 'go' });
+      while (!next.given('background')) await new Promise((resolve) => setTimeout(resolve, 20));
+      await cut.close();
+
+      const kept = calls().find((one) => one.call === 'background')!.given as number;
+      expect(['gone', 'Z']).toContain(state(next.given('background') as number));
+      expect(['gone', 'Z']).not.toContain(state(kept));
+      process.kill(kept);
+    },
+  );
+
+  test.runIf(process.platform === 'linux')(
+    'keeps what runs when told to, in mid-turn too',
+    { timeout: 20_000 },
+    async () => {
+      const { harness, given } = setup({
+        background: true,
+        runs: [{ steps: [{ type: '$cancel' }] }],
+      });
+      const runner = harness.start(options);
+      watch(runner);
+      await runner.send({ text: 'go' });
+      while (!given('background')) await new Promise((resolve) => setTimeout(resolve, 20));
+      await runner.close({ keepProcesses: true });
+      const command = given('background') as number;
+      expect(['gone', 'Z']).not.toContain(state(command));
+      process.kill(command);
     },
   );
 

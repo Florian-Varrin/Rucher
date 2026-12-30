@@ -27,6 +27,7 @@ export class FakeRunner implements Runner {
   readonly unread: RunnerInput[] = [];
   effort: Effort | undefined;
   closed = false;
+  keptProcesses: boolean | undefined;
   // Holds close() open, which then emits a late event as a real runner may.
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
@@ -363,7 +364,8 @@ export class FakeRunner implements Runner {
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
   }
 
-  async close(): Promise<void> {
+  async close(options?: { keepProcesses?: boolean }): Promise<void> {
+    this.keptProcesses = options?.keepProcesses;
     for (const id of this.pending.keys()) {
       this.pending.delete(id);
       this.output.push({ type: 'permission-cancelled', id });

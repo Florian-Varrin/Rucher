@@ -41,7 +41,7 @@ const BUSY_TRIES = 8;
 const BUSY_WAIT_MS = 500;
 // Shorter than what the runner waits before it kills.
 const DISPOSE_MS = 4000;
-// How long a run that was stopped or failed leaves a steer to be answered.
+// How long an ended run leaves a steer to be answered.
 const STEER_ANSWER_MS = 1000;
 
 let agent: SDKAgent | undefined;
@@ -49,6 +49,8 @@ let catalogue: CatalogueItem[] = [];
 let config: AgentConfig;
 let selection: Selection;
 let current: Run | undefined;
+// Those not answered yet.
+const steers = new Set<Promise<void>>();
 // What is asked and not done, the one under way first.
 const jobs: Job[] = [];
 let held: Outgoing[] = [];
@@ -258,6 +260,8 @@ async function follow(run: Run, job: Job) {
   if (job.cancelled) await run.cancel();
   const result = await run.wait();
   current = undefined;
+  // The runner learns what became of a message before the end of its turn.
+  await Promise.all(steers);
   return result;
 }
 
@@ -450,10 +454,19 @@ function cancel(seq: number): void {
   if (job === jobs[0]) void current?.cancel().catch(() => undefined);
 }
 
+// An ended run may never answer.
+function unanswered(run: Run): Promise<'revert_to_followup'> {
+  return new Promise((resolve) => {
+    const late = () => setTimeout(() => resolve('revert_to_followup'), STEER_ANSWER_MS);
+    void run.wait().then(late, late);
+  });
+}
+
 async function steer(seq: number, text: string): Promise<void> {
   let outcome: 'delivered' | 'requeue' = 'requeue';
   try {
-    const answer = await current?.steer?.(text);
+    const run = current;
+    const answer = run?.steer && (await Promise.race([run.steer(text), unanswered(run)]));
     if (answer !== undefined && answer !== 'revert_to_followup') outcome = 'delivered';
   } catch {}
   post({ type: 'steered', seq, outcome });
@@ -484,8 +497,11 @@ process.on('message', (message: ToWorker) => {
       );
     case 'compact':
       return queue(message.seq, (job) => compact(message.seq, job));
-    case 'steer':
-      return void steer(message.seq, message.text);
+    case 'steer': {
+      const answered = steer(message.seq, message.text).finally(() => steers.delete(answered));
+      steers.add(answered);
+      return;
+    }
     case 'cancel':
       return cancel(message.seq);
     case 'close':

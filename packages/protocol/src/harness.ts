@@ -219,7 +219,8 @@ export interface Runner {
   readonly harnessRef: Promise<string>;
   send(input: RunnerInput): Promise<void>;
   interrupt(): Promise<void>;
-  close(): Promise<void>;
+  // keepProcesses: what the conversation left running is meant to stay.
+  close(options?: { keepProcesses?: boolean }): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
   // Answers a `permission` event; false when that request is no longer pending. answers go to an
   // allowed question, by the index of each question in the event's `question`.
