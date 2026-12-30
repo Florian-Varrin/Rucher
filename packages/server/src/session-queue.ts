@@ -1,5 +1,6 @@
 import {
   type Carnet,
+  COMPACT_LABEL,
   launchRequestOf,
   type MainContextDelivery,
   wakeLabel,
@@ -143,13 +144,17 @@ export class SessionQueue {
   show(session: string, input: RunnerInput, label?: string): void {
     const launch = label !== undefined && launchRequestOf(input.text) !== undefined;
     const wake = wakeLabel(input.text);
+    const compaction = label === COMPACT_LABEL;
     const event =
-      launch || wake !== undefined || (label !== undefined && slashName(input.text) !== null);
+      compaction ||
+      launch ||
+      wake !== undefined ||
+      (label !== undefined && slashName(input.text) !== null);
     this.emit('chat.message', {
       session,
       messageId: input.id!,
       role: 'user',
-      text: wake ?? (launch ? label : shownText(input)),
+      text: wake ?? (compaction ? COMPACT_LABEL : launch ? label : shownText(input)),
       ...imageCount(input),
       ...(event ? { kind: 'event' as const } : {}),
     });

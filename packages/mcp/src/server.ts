@@ -200,39 +200,47 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             return noting.refused(error);
           }
           noting.ran(out);
-          let text = out.later ? await out.later.catch(noting.refused) : out.text;
-          await noting.settled(out);
-          if (write) options.afterTool?.(carnet, sessionId);
-          if (out.pending) {
-            const { signal } = context.mcpReq;
-            const stop = out.abandoned && reportProgress(context, options.progressMs);
-            if (out.abandoned) {
-              const gone = () => {
-                stop?.();
-                out.abandoned!();
-              };
-              if (signal.aborted) gone();
-              else signal.addEventListener('abort', gone, { once: true });
+          // An apply, its check or a commit may outlast the client's wait too.
+          const stop =
+            out.later || out.pending || out.effects?.length
+              ? reportProgress(context, options.progressMs)
+              : undefined;
+          try {
+            let text = out.later ? await out.later.catch(noting.refused) : out.text;
+            await noting.settled(out);
+            if (write) options.afterTool?.(carnet, sessionId);
+            if (out.pending) {
+              const { signal } = context.mcpReq;
+              if (out.abandoned) {
+                const gone = () => {
+                  stop?.();
+                  out.abandoned!();
+                };
+                if (signal.aborted) gone();
+                else signal.addEventListener('abort', gone, { once: true });
+              }
+              const answer = await out.pending;
+              text = answer.text;
+              if (!context.mcpReq.signal.aborted) answer.answered?.();
             }
-            const answer = await out.pending.finally(stop);
-            text = answer.text;
-            if (!context.mcpReq.signal.aborted) answer.answered?.();
-          }
-          if (out.effects?.length && options.runtime) {
-            // The write is done: an error here would tell the model it was not.
-            try {
-              await applyEffects(options.runtime, out.effects, noting.interrupted);
-              text = out.applied?.() ?? text;
-            } catch (error) {
-              const { message } = error as Error;
-              noting.failed(message);
-              // These save nothing: their answer is the failure alone.
-              if (out.effects.every(({ type }) => GESTURES.has(type))) {
-                text = gestureFailure(message);
-              } else text += `\n${runtimeFailure(message)}`;
+            if (out.effects?.length && options.runtime) {
+              // The write is done: an error here would tell the model it was not.
+              try {
+                await applyEffects(options.runtime, out.effects, noting.interrupted);
+                text = out.applied?.() ?? text;
+              } catch (error) {
+                const { message } = error as Error;
+                noting.failed(message);
+                // These save nothing: their answer is the failure alone.
+                if (out.effects.every(({ type }) => GESTURES.has(type))) {
+                  text = gestureFailure(message);
+                } else text += `\n${runtimeFailure(message)}`;
+              }
             }
+            return { content: [{ type: 'text', text }] };
+          } finally {
+            stop?.();
           }
-          return { content: [{ type: 'text', text }] };
         } catch (error) {
           if (error instanceof RucherError) return errorResult(error);
           throw error;

@@ -29,6 +29,9 @@ export const servedHarness = (id: string): ServedHarness | undefined => served?.
 
 export const servedHarnessIds = (): string[] => (served ? [...served.keys()] : [DEFAULT_HARNESS]);
 
+export const usableHarnessIds = (): string[] =>
+  servedHarnessIds().filter((id) => !served?.get(id)?.unusable());
+
 export const runsHarness = (harness: string): boolean =>
   served ? served.has(harness) : harness === DEFAULT_HARNESS;
 

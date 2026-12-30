@@ -347,6 +347,12 @@ export class FakeRunner implements Runner {
     for (const input of this.after.splice(0)) await this.take(input);
   }
 
+  compactFails(error: string): void {
+    this.compaction = undefined;
+    this.output.push({ type: 'compacting', active: false, error });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+  }
+
   compact(focus?: string): Promise<void> {
     this.compactions++;
     if (this.compactHeld) {
@@ -441,6 +447,7 @@ export function fakeHarness(): FakeHarness {
   };
   const harness: FakeHarness = {
     id: 'claude-code',
+    givesSessionState: true,
     runners,
     capabilities: {
       fork: true,

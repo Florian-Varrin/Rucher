@@ -119,8 +119,8 @@ function listen(path: string): Promise<void> {
       } catch {
         return void socket.destroy();
       }
-      void judge(call).then(({ deny, input }) => {
-        const reply = deny === undefined ? { allow: true, input } : { deny };
+      void judge(call).then(({ deny, input, context }) => {
+        const reply = deny === undefined ? { allow: true, input, context } : { deny };
         socket.end(`${JSON.stringify(reply)}\n`);
       });
     });
@@ -315,6 +315,10 @@ async function deliver(message: Parameters<SDKAgent['send']>[0]): Promise<Run> {
   try {
     return await agent!.send(message, own);
   } catch (error) {
+    // This process alone runs the conversation: a run Grok still holds as active is a dead one's.
+    if ((error as { code?: string }).code === 'agent_busy') {
+      return agent!.send(message, { ...own, local: { force: true } });
+    }
     if (!noSandbox(error)) throw error;
     sandboxed = false;
     post({ type: 'unsandboxed' });

@@ -20,6 +20,8 @@ export interface FakeScript {
   summary?: 'completed' | 'error';
   steer?: string;
   noSandbox?: boolean;
+  // An earlier process left a run active.
+  staleRun?: boolean;
   // The first send throws this, before Grok has the message; every send with sendErrorStays.
   sendError?: string;
   sendErrorStays?: boolean;
@@ -166,9 +168,15 @@ let refused = false;
 function agent(agentId: string, local?: Local) {
   return {
     agentId,
-    async send(message: unknown, options: { onDelta?: Delta; model?: unknown }) {
+    async send(
+      message: unknown,
+      options: { onDelta?: Delta; model?: unknown; local?: { force?: boolean } },
+    ) {
       note('send', { message, model: options.model });
       checkKey();
+      if (script.staleRun && !options.local?.force) {
+        throw Object.assign(new Error('already has active run'), { code: 'agent_busy' });
+      }
       if (script.sendError && (script.sendErrorStays || !refused)) {
         refused = true;
         throw new Error(script.sendError);

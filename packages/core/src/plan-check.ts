@@ -42,7 +42,12 @@ import {
 } from './plan-steps.ts';
 import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 import { loopRounds } from './chain-steps.ts';
-import { type HarnessCatalogue, harnessCatalogue, servedHarnessIds } from './harnesses/served.ts';
+import {
+  type HarnessCatalogue,
+  harnessCatalogue,
+  servedHarnessIds,
+  usableHarnessIds,
+} from './harnesses/served.ts';
 
 interface Checked {
   draft: DraftStep;
@@ -100,17 +105,20 @@ function runProblems(
       case 'config':
         add('kind', issue.message, 'fix the config');
         break;
-      case 'unavailable-harness':
+      case 'unavailable-harness': {
+        const usable = usableHarnessIds().filter((id) => id !== run.harness);
+        const harness = usable.join(' or ') || 'another harness';
         if (issue.reason) {
-          add(runField(step, 'harness'), issue.message, 'write another harness in run');
+          add(runField(step, 'harness'), issue.message, `write harness: ${harness} in run`);
           break;
         }
         add(
           runField(step, 'harness'),
-          `${issue.message.replace(/ for [^:]*: the claude-code interface .*/, '')}: it is not available yet, only claude-code runs`,
-          'write run: { harness: claude-code }, with a model of its own',
+          `${issue.message.replace(/ for [^:]*: the claude-code interface .*/, '')}: it cannot run here`,
+          `write harness: ${harness} in run, with a model of its own`,
         );
         break;
+      }
       case 'fixed': {
         const field = issue.field as 'harness' | 'model';
         // Without the run it continues, there is nothing to compare with.

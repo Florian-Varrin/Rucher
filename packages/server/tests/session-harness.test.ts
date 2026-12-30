@@ -13,11 +13,12 @@ afterEach(async () => {
 
 registerHarness({ ...harnessDialect(), id: 'grok-build' });
 
-// No fork, no image into a running turn, no suggestion, no hook after a compaction.
+// No fork, no image into a running turn, no suggestion, no hook for the session's state.
 function otherHarness() {
   const other = fakeHarness();
   return Object.assign(other, {
     id: 'grok-build' as const,
+    givesSessionState: false,
     capabilities: {
       ...other.capabilities,
       fork: false,
@@ -276,4 +277,82 @@ test('a job of a session that cannot fork is led cold, from its brief', async ()
     )
     .toBe(true);
   expect(s.main.runners).toHaveLength(0);
+});
+
+test('past compactAt, the server compacts a main between turns, and on request during one', async () => {
+  const s = await boot();
+  Object.assign(s.other, { serverCompacts: true });
+  const { session } = await s.create();
+  const send = (text: string) =>
+    s.client.request('chat.send', { target: { to: 'main' }, session: session.id, text });
+  await send('one');
+  const runner = s.other.runners[0]!;
+  await expect.poll(() => runner.sent.length).toBe(1);
+  expect(runner.compactions).toBe(0);
+
+  runner.gauge = { tokens: 400_000, compactAt: 150_000, autoCompact: true };
+  await send('two');
+  await expect.poll(() => runner.compactions).toBe(1);
+  // The compaction's own turn, which reads the same full context, asked for no other.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(runner.compactions).toBe(1);
+  runner.gauge = undefined;
+
+  runner.holding = true;
+  await send('three');
+  await s.client.request('chat.compact', { session: session.id, target: { to: 'main' } });
+  expect(runner.compactions).toBe(1);
+  runner.holding = false;
+  await runner.read('prompt');
+  await expect.poll(() => runner.compactions).toBe(2);
+});
+
+test('a resumed session is given its state ahead of its first message, once', async () => {
+  const s = await boot();
+  const { session } = await s.create();
+  await s.client.request('ref.add', {
+    session: session.id,
+    path: s.host.write('cart-rules', '# Cart rules'),
+  });
+  const send = (client: typeof s.client, text: string) =>
+    client.request('chat.send', { target: { to: 'main' }, session: session.id, text });
+  await send(s.client, 'one');
+  await expect.poll(() => s.other.runners[0]!.sent.length).toBe(1);
+  expect(s.other.runners[0]!.sent[0]!.text).toContain('cart-rules');
+
+  s.client.close();
+  await s.host.restart();
+  const again = await s.connect();
+  await again.request('session.resume', { session: session.id });
+  const runner = s.other.runners[1]!;
+  await send(again, 'two');
+  await expect.poll(() => runner.sent.length).toBe(1);
+  expect(runner.sent[0]!.text).toMatch(/^<rucher-context>[\s\S]*cart-rules[\s\S]*two$/);
+  expect(runner.sent[0]!.text).toContain('Rucher session cart resumed');
+  await send(again, 'three');
+  await expect.poll(() => runner.sent.at(-1)!.text).toBe('three');
+});
+
+test('a failed compaction of the server neither fails the session nor holds its queue', async () => {
+  const s = await boot();
+  Object.assign(s.other, { serverCompacts: true });
+  const { session } = await s.create();
+  const send = (text: string) =>
+    s.client.request('chat.send', { target: { to: 'main' }, session: session.id, text });
+  await send('one');
+  const runner = s.other.runners[0]!;
+  await expect.poll(() => runner.sent.length).toBe(1);
+  runner.gauge = { tokens: 400_000, compactAt: 150_000, autoCompact: true };
+  runner.compactHeld = true;
+  await send('two');
+  await expect.poll(() => runner.compactions).toBe(1);
+  await send('three');
+  runner.gauge = undefined;
+  runner.compactFails('no summary');
+  await expect.poll(() => runner.sent.map((input) => input.text)).toContain('three');
+
+  // The next turn past the threshold is compacted again.
+  runner.gauge = { tokens: 400_000, compactAt: 150_000, autoCompact: true };
+  await send('four');
+  await expect.poll(() => runner.compactions).toBe(2);
 });

@@ -23,6 +23,7 @@ export function setup(
   env: Record<string, string> = {},
   extra: Partial<Omit<GrokBuildHarnessOptions, 'hooks'>> & {
     preToolUse?: GrokBuildHooks['preToolUse'];
+    postToolUse?: GrokBuildHooks['postToolUse'];
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'grok-'));
@@ -34,7 +35,7 @@ export function setup(
   play(script);
   writeFileSync(log, '');
   const started: { pid: number; mark: string }[] = [];
-  const { preToolUse, ...rest } = extra;
+  const { preToolUse, postToolUse, ...rest } = extra;
   const harness = grokBuildHarness({
     env: { PATH: process.env.PATH, FAKE_GROK: file, FAKE_GROK_LOG: log, ...env },
     directory: join(home, 'grok-build'),
@@ -42,6 +43,7 @@ export function setup(
     ...rest,
     hooks: {
       preToolUse: preToolUse ?? (() => undefined),
+      ...(postToolUse ? { postToolUse } : {}),
       processStarted: (_session, _agent, pid, mark) => started.push({ pid, mark }),
     },
   });

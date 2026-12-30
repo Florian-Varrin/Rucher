@@ -18,16 +18,16 @@ A server can hold other harnesses beside its main one (Claude Code), for agents 
 
 ## Grok Build agents
 
-Sessions and agents of the server can run on Grok Build (`harness: grok-build`). Stage 1 is about agents: a session on it starts, answers and asks with `question_ask`, and nothing more of it was tried. Such a session is not compacted by the server past `context.compactAt`, and reads lines Rucher holds for it only with its next message.
+Sessions and agents of the server can run on Grok Build (`harness: grok-build`). A session on it gets the server's lines as a Claude Code session does: in mid-turn with the result of a tool call, else with its next message. It asks with `question_ask`, and after a start, a resume or a compaction its next message brings the session's state. A call to one of Rucher's tools that waits, such as `agent_apply` with a check, reports progress every 30 seconds, since Grok drops a silent call after 2 minutes; Grok drops any call after 1 hour, and the work it started goes on in the server.
 
 - **Install.** `@rucher/cli` brings `@cursor/sdk` as an optional dependency (about 50 MB). Without it (`npm i -g @rucher/cli --omit=optional`) everything else works and Grok Build reads as not installed.
 - **Account.** The SDK uses `GROK_BUILD_API_KEY` or `CURSOR_API_KEY` from the server's environment, else its own stored login. Rucher starts no login and never reads the key. With no account, or an expired one, Grok Build is unusable with that reason. An environment key wins over a stored login.
 - **Models and effort.** Only what the account's catalogue lists is offered. Fast and long-context variants are never taken unless no other exists. A model or effort refused at launch leaves the agent not started with Grok's reason; nothing replaces it.
 - **Permissions.** `default` asks about shell commands and other sensitive actions, with "for the session" keeping the exact command until the agent's process ends; `auto` uses Grok's auto-review, whose refusals go back to the agent. Rucher's guard comes first in both. Auto-review may also refuse one of Rucher's own tools: the agent is told to retry asking for approval, which Rucher gives. An agent that does not, on `agent_done`, ends its turn without handing in; send it a message to have it try again.
 - **Sandbox.** Agents only. Where it cannot start (restricted user namespaces, as on recent Ubuntu), the guard works alone, the conversation says so once, and a program that writes outside the worktree by itself is not stopped.
-- **Compaction.** Grok takes no instructions for it. Past `context.compactAt`, when set, the server compacts an agent between two turns, but not for an agent that handed in and has nothing more to read.
+- **Compaction.** Grok takes no instructions for it. Past `context.compactAt`, when set, the server compacts a session or an agent between two turns, but not for an agent that handed in and has nothing more to read.
 - **A message that fails to go out.** After a token limit, a login or a network failure, it goes ahead of the next one. When Grok refuses the message itself, it is not sent again, nor what was waiting with it, and the conversation says so.
-- **Not there.** No fork (a Grok agent starts cold, with a brief), no suggested next message, no message about resources or spec changes in mid-turn.
+- **Not there.** No fork (a Grok agent starts cold, with a brief), no suggested next message, no sandbox for a session.
 
 ## Server sessions
 
@@ -36,7 +36,7 @@ A session starts on one harness and keeps it for good. `session.create` takes `h
 - without a fork, its plan agents and orchestrators start cold. The main writes the brief of a plan agent (`agent_create` with a `mission`) and of an orchestrator it opens with `job_start` (`brief`); the orchestrator of an approved plan gets no brief from the main, only the plan's reports and the steps;
 - a queued message joins a running turn only as far as the harness can take it, images included;
 - it is proposed no next message without `capabilities.promptSuggestions`;
-- after a compaction, a harness that does not give the session its state back itself gets it, the digest, references and spec map, at the head of the next message, once;
+- a harness that does not give the session its state itself gets it at the head of a message, once: references and spec map at a start, with the resume summary at a resume, with the digest after a compaction;
 - with no terminal interface, a detach is refused and `can.detach` is false, `can.detachBlocked` saying why.
 
 ```bash

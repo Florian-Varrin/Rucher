@@ -62,10 +62,12 @@ export interface HookCall {
   server?: string;
 }
 
-// No `deny` lets the call through, with `input` in place of its own when given.
+// No `deny` lets the call through, with `input` in place of its own when given. `context` answers a
+// call already made.
 export interface HookVerdict {
   deny?: string;
   input?: unknown;
+  context?: string;
 }
 
 export type ToWorker =

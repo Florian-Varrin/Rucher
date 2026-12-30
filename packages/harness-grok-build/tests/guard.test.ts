@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkToolCall } from '@rucher/core';
 import type { RunnerEvent, StartOpts } from '@rucher/protocol';
 import { describe, expect, test } from 'vite-plus/test';
@@ -364,4 +366,67 @@ describe('the start folder', () => {
     const created = calls().filter((one) => one.call === 'create');
     expect(created.map((one) => !!one.given.local.sandboxOptions)).toEqual([true, false]);
   });
+});
+
+const after = {
+  type: '$hook',
+  payload: { hook_event_name: 'postToolUse', tool_name: 'Read', tool_output: 'x' },
+};
+
+const answers = (calls: { call: string; given?: any }[]) =>
+  calls.filter((one) => one.call === 'hook').map((one) => one.given);
+
+test('brings what the server has to say with the result of a call', async () => {
+  const told = ['cart-plan ended'];
+  const { until, calls } = await turn([{ steps: [after, after] }], place().opts, {
+    postToolUse: () => told.shift(),
+  });
+  await until('turn-end');
+  expect(answers(calls())).toEqual([{ additional_context: 'cart-plan ended' }, {}]);
+});
+
+test('blocks nothing when what follows a call cannot be read', async () => {
+  const { until, calls } = await turn([{ steps: [after] }], place().opts, {
+    postToolUse: () => {
+      throw new Error('no database');
+    },
+  });
+  await until('turn-end');
+  expect(answers(calls())).toEqual([{}]);
+});
+
+test('a resumed main is judged under its Rucher id, not Grok’s', async () => {
+  const sessions: string[] = [];
+  const { opts } = place();
+  const { agent: _agent, ...main } = opts;
+  const given = { ...main, access: 'main' as const, sessionId: 'rucher-session' };
+  const host = setup(
+    { runs: [{ steps: [shell('ls')] }] },
+    {},
+    {
+      preToolUse: (call) => {
+        sessions.push(call.session);
+        return undefined;
+      },
+    },
+  );
+  const runner = host.harness.resume('agent-of-grok', given);
+  const watched = watch(runner);
+  await runner.send({ text: 'go' });
+  await watched.until('turn-end');
+  expect(sessions).toEqual(['rucher-session']);
+});
+
+test('with no worker to reach, the hook refuses a call to come and lets a made one be', () => {
+  const socket = join(mkdtempSync(join(tmpdir(), 'no-worker-')), 'none.sock');
+  const script = fileURLToPath(new URL('../src/hook.ts', import.meta.url));
+  const ran = (event: string): unknown =>
+    JSON.parse(
+      execFileSync(process.execPath, [script, socket], {
+        input: JSON.stringify({ hook_event_name: event, tool_name: 'Shell' }),
+        encoding: 'utf8',
+      }),
+    );
+  expect(ran('postToolUse')).toEqual({});
+  expect(ran('preToolUse')).toMatchObject({ permission: 'deny' });
 });

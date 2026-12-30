@@ -68,6 +68,7 @@ function grokHooks(store: CarnetStore, main: MainChannel): GrokBuildHooks {
   const claude = hooks(store, main);
   return {
     preToolUse: (call) => claude.preToolUse(call),
+    postToolUse: (session, agent) => claude.postToolUse(session, agent),
     processStarted: (session, agent, pid, mark) =>
       claude.processStarted?.(session, agent, pid, mark),
   };

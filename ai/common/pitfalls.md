@@ -83,6 +83,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## CLI and tests
 
+- **A change to `docs/kinds` or `docs/presets` reaches the CLI only at the second `pnpm run build`**: `build-skill.ts` regenerates the built-in kinds after the packages are bundled.
+
 - **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
 - **A test that forgets its env once migrated the real Carnet database**: `openCarnetStore(env)` read as options without an env, and fell back to the user's home. `env` is now required, and under Vitest `openDatabase` only opens a file inside the run's folder (`CARNET_TEST_ROOT`, set by `temp-root.ts`). Vitest does not type-check: run `vp check` before a new test.
 - **Tests leak temporary folders unless they land under the run's root**: a day of runs exhausts the inodes of a tmpfs `/tmp`. Each package's `test.globalSetup` (`packages/system/tests/temp-root.ts`) points `TMPDIR`, `TMP` and `TEMP` at one `rt-*` folder and removes it after the last test file. Removing a server's folder earlier races it: a stopped server's sockets emit their close, which it logs, a loop turn after `stop()` resolves: wait for the clients' close, or give `startServer` an in-memory `log`. Vitest skips `afterAll` in a file whose tests are all skipped, so the cleanup lives in `globalSetup`, not a setup file. A run killed midway leaves its root. The root's name stays short: macOS caps Unix socket paths at 104 bytes. `vp run` does not pass `TMPDIR` to its tasks, so `TMPDIR=… pnpm run ready` does not move the tests' folders; `pnpm -r test` does.
@@ -219,3 +221,5 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Grok's shell keeps its folder between calls but the hook gets `cwd: ""`**: the hook answers `updated_input` with the folder. File edits refuse `updated_input`.
 - **Auto-review reads `autoRun` from `.cursor/permissions.json` of every workspace root** (read in the SDK's code): the guard refuses writing it.
 - **With a sandbox or `autoReview`, `onToolApproval` is asked only for what they would refuse** (the SDK's types): sandboxed commands run unasked in `default` mode.
+- **Creating an agent can leave a run `queued` as its active one**: the first send after a resume then fails with `agent_busy` (`already has active run`). The worker retries with `local.force`, as it alone runs the conversation.
+- **An MCP call is dropped after 120 s without progress, and after 1 h anyway**: the Rucher tools that wait send progress.

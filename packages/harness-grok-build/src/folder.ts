@@ -36,7 +36,12 @@ function hooksFile(hook: Hook): string {
     .map(quote)
     .join(' ');
   const entry = [{ command, failClosed: true, timeout: HOOK_TIMEOUT_S }];
-  return JSON.stringify({ version: 1, hooks: { preToolUse: entry, subagentStart: entry } });
+  // The call is made already: a failure there must not block.
+  const after = [{ command, timeout: HOOK_TIMEOUT_S }];
+  return JSON.stringify({
+    version: 1,
+    hooks: { preToolUse: entry, subagentStart: entry, postToolUse: after },
+  });
 }
 
 function sandboxFile(opts: StartOpts, folder: string, network: 'allow' | 'deny'): string {

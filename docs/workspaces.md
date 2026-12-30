@@ -85,7 +85,7 @@ At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Ruc
 - creates it and its `reports/` and `notes/` folders;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
 - renames a `CLAUDE.md` left in the definition to `AGENTS.md`, and says so;
-- generates a `CLAUDE.md` importing `@AGENTS.md`, `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
+- generates a `CLAUDE.md` importing `@AGENTS.md`, `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`. Another harness's file, such as `harnesses/grok-build.md`, is not copied: it is added to the system prompt of what runs on that harness;
 - writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, a `permissions.allow` `Edit(/notes/**)` rule (the guard narrows it to each agent's own notes), then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
 - touches nothing else: reports, notes, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 

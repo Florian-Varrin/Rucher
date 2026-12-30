@@ -764,3 +764,12 @@ describe('the account', () => {
     );
   });
 });
+
+test('a run left active by a process that is gone does not block the next message', async () => {
+  const { harness } = setup({ staleRun: true, runs: [{}] });
+  const runner = harness.resume('agent-never-used', options);
+  const watched = watch(runner);
+  await runner.send({ text: 'go' });
+  await watched.until('turn-end');
+  expect(watched.events.at(-1)).toEqual({ type: 'turn-end', reason: 'done' });
+});

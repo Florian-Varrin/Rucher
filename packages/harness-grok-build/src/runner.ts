@@ -53,6 +53,8 @@ export interface GrokBuildHooks {
     access: StartOpts['access'];
     fenced: boolean;
   }): Verdict | Promise<Verdict>;
+  // What the model reads with the result of the call just made.
+  postToolUse?(session: string, agent: number | undefined): string | undefined;
   // The conversation's process has started, carrying `PROCESS_MARK=mark` for all it starts.
   processStarted?(session: string, agent: number | undefined, pid: number, mark: string): void;
 }
@@ -163,6 +165,8 @@ export class GrokBuildRunner implements Runner {
   private held: HeldInput[];
   private readonly folder: string;
   private readonly folders: string;
+  // Rucher's id: a resumed main's own is Grok's.
+  private readonly session: string;
   private readonly socket: string;
   private readonly sandbox: boolean;
   // The permissions asked and not answered, by the id of their event.
@@ -187,6 +191,7 @@ export class GrokBuildRunner implements Runner {
     // Chosen here so that its store folder is its own: the SDK's store locks one process only.
     this.agentId = resume ?? `agent-${randomUUID()}`;
     this.id = resume ?? opts.sessionId ?? randomUUID();
+    this.session = opts.agent?.session ?? opts.sessionId ?? this.id;
     this.harnessRef = resume
       ? Promise.resolve(resume)
       : new Promise((resolve) => {
@@ -197,7 +202,7 @@ export class GrokBuildRunner implements Runner {
     this.recorder = new Recorder((entry) => this.write({ entry }));
     mkdir(host.directory, { recursive: true });
     this.folders = startFolders(host.directory, opts.runDirectory);
-    this.folder = startFolder(this.folders, opts.agent, this.id);
+    this.folder = startFolder(this.folders, opts.agent, this.session);
     this.socket =
       process.platform === 'win32'
         ? `\\\\.\\pipe\\rucher-${randomUUID()}`
@@ -212,12 +217,7 @@ export class GrokBuildRunner implements Runner {
       { message: (message) => this.receive(message), exit: (reason) => this.exited(reason) },
     );
     if (this.worker.pid !== undefined) {
-      host.hooks.processStarted?.(
-        opts.agent?.session ?? this.id,
-        opts.agent?.id,
-        this.worker.pid,
-        mark,
-      );
+      host.hooks.processStarted?.(this.session, opts.agent?.id, this.worker.pid, mark);
     }
     this.worker.send({
       type: 'open',
@@ -362,6 +362,10 @@ export class GrokBuildRunner implements Runner {
 
   private async judge(call: HookCall): Promise<HookVerdict> {
     if (call.event === 'subagentStart') return { deny: subagentRefusal() };
+    if (call.event === 'postToolUse') {
+      const context = this.host.hooks.postToolUse?.(this.session, this.opts.agent?.id);
+      return context ? { context } : {};
+    }
     if (call.event !== 'preToolUse' || !call.tool) return { deny: 'Rucher cannot read this call.' };
     let tool = call.tool;
     if (tool.startsWith('MCP:')) {
@@ -384,7 +388,7 @@ export class GrokBuildRunner implements Runner {
     if (refused) return { deny: refused };
     const { agent, roots, access } = this.opts;
     const verdict = await this.host.hooks.preToolUse({
-      session: agent?.session ?? this.id,
+      session: this.session,
       ...(agent ? { agent: agent.id } : {}),
       tool,
       input,

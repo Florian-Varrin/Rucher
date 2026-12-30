@@ -535,6 +535,8 @@ const planSave = defineTool({
   },
 });
 
+const HAND_IN_STATUSES: ReadonlySet<string> = new Set(['review', 'apply', 'test']);
+
 const agentUpdate = defineTool({
   name: 'agent_update',
   act: on('updated', 'updating', 'an agent', 'made {n} status updates'),
@@ -573,6 +575,15 @@ const agentUpdate = defineTool({
       return { text: runtime.pick(lead.id, args.pick) };
     }
     if (args.status === undefined) throw new RucherError('INVALID_INPUT', 'Give a status');
+    // Each reads as work handed in, which would end a job's step with its agent still at it.
+    if (HAND_IN_STATUSES.has(args.status) && caller !== undefined) {
+      if (carnet.agents.get(sessionId, args.name)?.id === caller) {
+        throw new RucherError(
+          'INVALID_INPUT',
+          `Rucher sets ${args.status} itself: keep running and put what you do in the note`,
+        );
+      }
+    }
     const agent = carnet.agents.update(sessionId, args.name, {
       status: args.status,
       note: args.note,

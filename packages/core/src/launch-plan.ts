@@ -20,6 +20,8 @@ import {
   harnessLaunch,
   sessionFiles,
 } from './harnesses/registry.ts';
+import { findHarnessDialect } from '@rucher/render';
+import { contextAppend, workspaceContext } from './context-files.ts';
 import { appendPromptFile } from './prompt/prompt.ts';
 import { renderRunDirectory } from './render.ts';
 import type { Session, SessionKind } from '@rucher/carnet';
@@ -337,6 +339,18 @@ export interface PrepareServerNewOptions {
   env: NodeJS.ProcessEnv;
 }
 
+// The workspace's notes for a harness that no file of the run directory brings them to.
+function harnessNotes(workspace: Workspace, harness: string | null): string {
+  const dialect = findHarnessDialect(harness);
+  if (!dialect?.appendsRepoContext) return '';
+  const context = workspaceContext(workspace, {
+    nativeFiles: dialect.nativeInstructionFiles,
+    harness: dialect.id,
+    workspaceText: false,
+  });
+  return contextAppend({ ...context, repos: [] }, { workspace: true, repoFiles: false });
+}
+
 function serverStart(
   workspace: Workspace,
   session: Session,
@@ -347,11 +361,12 @@ function serverStart(
   renderRunDirectory(workspace, { env });
   const dirs = repoDirectories(workspace);
   const append = appendPromptFile(workspace, session, env);
+  const notes = harnessNotes(workspace, session.harness);
   return {
     session,
     cwd: workspace.runDirectory,
     dirs,
-    systemAppend: readFile(append.path),
+    systemAppend: [readFile(append.path), notes].filter(Boolean).join('\n'),
     roots: [workspace.runDirectory, ...dirs],
     resume,
   };

@@ -174,8 +174,9 @@ export interface Harness {
   // Absent: the server's main harness is then read by the reader the server is given.
   history?: HistoryReader;
   binary?: HarnessBinary;
-  // It gives a compacted conversation the session's state itself, as through a hook.
-  restatesAfterCompaction?: boolean;
+  // It gives a conversation the session's state itself, at its start, its resume and after a
+  // compaction, as through a hook. Absent: the server puts it ahead of a message.
+  givesSessionState?: boolean;
   // It does not compact by itself at `StartOpts.compactAt`: the server asks between two turns.
   serverCompacts?: boolean;
   // Why no agent can run on it now, such as not installed or not connected; undefined when one can.

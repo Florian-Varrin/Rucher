@@ -170,6 +170,8 @@ interface SendOptions {
   server?: { label: string } | undefined;
 }
 
+// A compaction waiting its turn; its text is the focus asked.
+const isCompaction = (row: QueuedRow) => row.kind === 'server' && row.label === COMPACT_LABEL;
 // Only what woke the session is not the user's: their own messages and the requests they click are.
 const originOf = (row: QueuedRow) => (row.kind === 'wake' ? 'server' : 'user');
 
@@ -205,8 +207,14 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   session: string;
   // The session's own, for as long as it lives.
   harness: Harness;
-  // The message that carries the session's state after a compaction, until read.
+  // The context was read since the last compaction, so it may ask for another.
+  measured?: boolean;
+  // The turn under way is a compaction: its end asks for none, whatever it read.
+  compactionTurn?: boolean;
+  // The message that carries the session's state, until read.
   restating?: string;
+  // The start or resume whose context no message has brought yet.
+  opening?: 'startup' | 'resume';
   runner: Runner;
   token: string;
   activity: RunnerInfo['activity'];
@@ -1054,6 +1062,12 @@ export class Runners {
     });
   }
 
+  // The conversation has the session's state.
+  private restated(carnet: Carnet, session: string): void {
+    delete this.live.get(session)?.opening;
+    setRestateDue(carnet, session, false);
+  }
+
   // Only once the model has read it: the line's mark, and what woke the session.
   private tellReceived(
     session: string,
@@ -1062,7 +1076,7 @@ export class Runners {
   ): void {
     try {
       if (context?.restated) {
-        setRestateDue(this.options.store.forSession(session), session, false);
+        this.restated(this.options.store.forSession(session), session);
       }
       const lines = context
         ? confirmMainContext(this.options.store.forSession(session), session, context)
@@ -1432,6 +1446,7 @@ export class Runners {
       activity: 'idle',
       unstarted: created,
       conversed: start.resume,
+      ...(harness.givesSessionState ? {} : { opening: start.resume ? 'resume' : 'startup' }),
       goesOn: false,
       queue: { ...queueState(), held: sessionHeld(carnet, session.id) },
       wokenFor: new Set(),
@@ -1574,7 +1589,8 @@ export class Runners {
             this.outdate(live);
             if (event.type === 'compacted') {
               this.options.log(`session ${session} compacted (${event.trigger})`);
-              if (!live.harness.restatesAfterCompaction) {
+              live.measured = false;
+              if (!live.harness.givesSessionState) {
                 delete live.restating;
                 setRestateDue(carnet, session, true);
               }
@@ -1608,6 +1624,7 @@ export class Runners {
           case 'context': {
             const { type: _type, ...gauge } = event;
             live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+            live.measured = true;
             const { tokens } = live.context;
             const { mode, lastActiveAt } = carnet.sessions.require(session);
             this.lastTokens.set(session, {
@@ -1716,10 +1733,14 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
+    const compaction = live.compactionTurn === true;
+    live.compactionTurn = false;
+    // A failed compaction is told and leaves the conversation as it was: nothing waits on it.
+    const stopped = reason === 'failed' && (!compaction || live.limited === true);
     // Out of tokens is no failure of the session: it keeps its queue until the user writes.
-    const failed = reason === 'failed' && !live.limited;
+    const failed = stopped && !live.limited;
     this.closeTurn(carnet, live, failed);
-    if (reason === 'failed') {
+    if (stopped) {
       live.limited = false;
       this.hold(live);
       this.setHeld(carnet, live, true);
@@ -1735,7 +1756,31 @@ export class Runners {
       live.activity = 'working';
       return;
     }
+    if (reason === 'done' && !compaction && this.compactBetweenTurns(carnet, live)) return;
     this.goOn(carnet, live);
+  }
+
+  // For a harness that leaves it to the server.
+  private compactBetweenTurns(carnet: Carnet, live: Live): boolean {
+    if (!live.harness.serverCompacts || !live.runner.compact) return false;
+    const { compactAt, tokens = 0 } = live.context ?? {};
+    if (!live.measured || compactAt === undefined || tokens <= compactAt) return false;
+    // One already waiting does it.
+    const next = this.queue.head(carnet, live.session);
+    if (next && isCompaction(next)) return false;
+    this.startCompaction(carnet, live);
+    return true;
+  }
+
+  // The turn stays open: the compaction's own end lets what waits go on.
+  private startCompaction(carnet: Carnet, live: Live, focus?: string): void {
+    live.measured = false;
+    live.compactionTurn = true;
+    live.acting.clear();
+    void live.runner.compact!(focus).catch((error: Error) => {
+      this.options.log(`session ${live.session} not compacted: ${error.message}`);
+      this.goOn(carnet, live);
+    });
   }
 
   // Kept in Carnet, so that a restart does not lift it.
@@ -1796,10 +1841,11 @@ export class Runners {
     }
     try {
       const carnet = this.options.store.forSession(live.session);
-      if (!restateDue(carnet, live.session)) return undefined;
-      const parts = sessionContext(carnet, carnet.sessions.require(live.session), 'compact');
+      const source = restateDue(carnet, live.session) ? 'compact' : live.opening;
+      if (!source) return undefined;
+      const parts = sessionContext(carnet, carnet.sessions.require(live.session), source);
       if (parts.length === 0) {
-        setRestateDue(carnet, live.session, false);
+        this.restated(carnet, live.session);
         return undefined;
       }
       return `<rucher-context>\n${parts.join('\n\n')}\n</rucher-context>`;
@@ -1818,6 +1864,13 @@ export class Runners {
     if (live.sending) return true;
     if (!row) return false;
     live.goesOn = false;
+    if (isCompaction(row)) {
+      if (!this.queue.read(carnet, live.session, row.id)) return false;
+      live.origin = originOf(row);
+      this.working(carnet, live);
+      this.startCompaction(carnet, live, row.text || undefined);
+      return true;
+    }
     live.sending = row.id;
     const handed = this.handovers.get(row.id);
     if (handed !== undefined) {
@@ -1868,7 +1921,7 @@ export class Runners {
 
   private canSteer(live: Live, row: QueuedRow): boolean {
     const { steer } = live.harness.capabilities;
-    if (row.kind === 'wake') return false;
+    if (row.kind === 'wake' || isCompaction(row)) return false;
     // A command of the server's own takes a turn to itself.
     if (row.kind === 'server' && slashName(row.text) !== null) return false;
     return !!live.runner.steer && (steer === 'full' || (steer === 'text' && !row.images));
@@ -2729,12 +2782,13 @@ export class Runners {
     // Sent into a turn at work, its own turn end would send a queued message too early.
     if (live.activity !== 'idle' || this.outbox.unread({ session: session.id })) {
       const { carnet } = this.resolve(session.id);
-      const text = focus ? `/compact ${focus}` : '/compact';
-      const row = this.queue.add(carnet, session.id, { text }, 'server', COMPACT_LABEL);
+      const input = { text: focus ?? '' };
+      const row = this.queue.add(carnet, session.id, input, 'server', COMPACT_LABEL);
       this.queue.announce(carnet, row.id);
       return true;
     }
     this.outdate(live);
+    live.compactionTurn = true;
     await live.runner.compact(focus);
     return true;
   }

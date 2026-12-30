@@ -27,7 +27,6 @@ steps:
   - id: s1
     title: Cache client
     kind: implement
-    run: { harness: claude-code, model: sonnet, effort: medium }
     level: 2
     brief:
       goal: One cache client shared by the search routes
@@ -36,7 +35,6 @@ steps:
   - id: r1
     title: Review of the cache client
     kind: review
-    run: { harness: claude-code, model: opus, effort: low }
     target: s1
     loop: { back: s1, rounds: 3, exhausted: promote implement }
     level: 1
@@ -63,7 +61,7 @@ The block is checked when saved:
 - `deps`, `target`, `continue` and `loop.back` name other steps (`target` may also be `job` or `main:<range>`), and no chain of them comes back to its start.
 - A kind that works on a target, as review, needs `target`; the others take none.
 - `continue` gives the step to that step's agent: no `mode`, no other harness or model, and a kind it has or is promoted to. A fork keeps the session's harness and model.
-- The only harness is `claude-code`, and the model is one the account has.
+- `run`, written `run: { harness: <harness>, model: <model>, effort: <effort> }`, names only what the human or your brief gave: a step without it runs where the config puts it. A model is one its harness offers.
 - `loop.rounds` is at least 1; `exhausted` is `promote <kind>`, a kind the step's agent can be promoted to.
 - `deliver` is `isolated`, `apply`, `commit` or `pr`, alone or as `{ level, target }` with `target` `main`, `task` or `own`: no `pr` on `main`, no `apply` on `own`, and `own` only when a single step changes code.
 
