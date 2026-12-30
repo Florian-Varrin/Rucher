@@ -546,7 +546,7 @@ test('an agent that dies again, its first death still unread, wakes the session'
 });
 
 test('a finished agent asked something wakes the session for its hand-in once it stops', async () => {
-  const { agent, handIn, wakes, client, session, harness } = await boot();
+  const { agent, handIn, wakes, client, session, harness } = await boot(TOGETHER);
   await agent('look');
   const done = vi.fn();
   client.on('agent.done', done);
@@ -557,12 +557,12 @@ test('a finished agent asked something wakes the session for its hand-in once it
     target: { to: 'agent', name: 'look' },
     text: 'ask why',
   });
-  await settle();
+  await settle(TOGETHER * 1.5);
   expect(wakes()).toEqual([]);
   harness.runners.at(-1)!.report({ type: 'turn-end', reason: 'done' });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('look ended');
-  await settle();
+  await settle(TOGETHER * 1.5);
   expect(wakes()).toHaveLength(1);
 });
 

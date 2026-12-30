@@ -134,6 +134,7 @@ async function boot(config: object = {}, resumeCut = true) {
     restart,
     request,
     path: () => databasePath(host.env),
+    harness: host.harness,
     env: host.env,
   };
 }
@@ -463,7 +464,8 @@ test('reports the session leads never wait on the user, before or after a restar
   store.close();
   expect(printed).toContain('Waiting on you\n  nothing');
   expect(printed.match(/→ session/g)).toHaveLength(3);
-  await s.restart();
+  // A turn that ends has read the reports, which closes them.
+  await s.restart(() => (s.harness.holdMains = true));
   expect(await forSession(s)).toEqual(owned);
 }, 60_000);
 
