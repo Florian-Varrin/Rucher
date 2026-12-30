@@ -529,7 +529,9 @@ test('an answer, a triage and a close from a client settle what the main last re
   await finish('check', {
     findings: [{ severity: 'to_fix', location: 'cart.ts:3', text: 'never expires' }],
   });
-  expect(await toMain('hi')).toContain('ended · answer · 1 question · waits on you');
+  expect(await toMain('hi')).toContain(
+    'ended · answer · 1 question · waits on the human, whose question it is: record only an answer they give in this conversation',
+  );
 
   await client.request('questions.answer', {
     session: session.id,

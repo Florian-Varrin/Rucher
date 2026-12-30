@@ -1502,6 +1502,10 @@ CREATE TABLE spec_given (
 );
 `,
   changeTriggers(V68_CHANGE_SOURCES),
+  // Null for an answer given before: who gave it is not known.
+  `
+ALTER TABLE agent_questions ADD COLUMN answered_by TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

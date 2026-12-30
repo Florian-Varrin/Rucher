@@ -108,6 +108,7 @@ import {
   jobHold,
   requireSkippable,
   isJobHeld,
+  hasApprovedWork,
   isPlanAgent,
   listFrozenSteps,
   listPlanJobs,
@@ -261,6 +262,7 @@ import {
 } from '@rucher/carnet';
 import { discussionReminder, type DownLine, type PausedLine } from '@rucher/render';
 import {
+  type Answerer,
   type AnswerInput,
   addQuestions,
   answerQuestions,
@@ -705,6 +707,7 @@ export class Carnet {
     planJobs: (session: string) => listPlanJobs(this.ctx, session),
     frozen: (job: number) => listFrozenSteps(this.ctx, job),
     planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
+    approvedWork: (agentId: number) => hasApprovedWork(this.ctx, agentId),
     held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
     // Whether a step of the job has yet to read the whole of it.
     jobReviewAhead: (session: string, job: number) =>
@@ -1396,10 +1399,15 @@ export class Carnet {
       this.write(() => finishAgent(this.ctx, session, name, input)),
     finishWith: (session: string, name: string, input: FinishWithInput): FinishResult =>
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
-    answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
+    answer: (
+      session: string,
+      name: string,
+      answers: readonly AnswerInput[],
+      by: Answerer = 'human',
+    ): AnswerResult =>
       this.write(() => {
         refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
-        return answer(this, session, name, parseAction('questions.answer', answers));
+        return answer(this, session, name, parseAction('questions.answer', answers), by);
       }),
     modify: (session: string, name: string, text: string): ModifyResult =>
       this.write(() => {
@@ -1516,8 +1524,12 @@ export class Carnet {
       listQuestions(this.ctx, session, agent, openOnly),
     add: (session: string, agent: string, inputs: readonly QuestionInput[]) =>
       this.write(() => addQuestions(this.ctx, session, agent, inputs)),
-    answer: (session: string, agent: string, answers: readonly AnswerInput[]) =>
-      this.write(() => answerQuestions(this.ctx, session, agent, answers)),
+    answer: (
+      session: string,
+      agent: string,
+      answers: readonly AnswerInput[],
+      by: Answerer = 'human',
+    ) => this.write(() => answerQuestions(this.ctx, session, agent, answers, by)),
   };
 
   readonly discussions = {

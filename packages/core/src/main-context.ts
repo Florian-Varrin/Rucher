@@ -45,7 +45,7 @@ import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
-import { jobOwner } from './gestures.ts';
+import { asksUser, jobOwner } from './gestures.ts';
 import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
 import { pendingItems } from './pending.ts';
@@ -327,7 +327,14 @@ export function waiterOf(carnet: Carnet): (item: MainContextItem) => Waiter {
       kind === 'step.blocked'
         ? stepExpected(carnet, session, data as StepLine)
         : agent && (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent));
-    if (!expected) return 'human';
+    if (!expected) {
+      const asks =
+        !!agent &&
+        agent.status !== 'closed' &&
+        runsAgents(carnet, session) &&
+        asksUser(carnet, session, agent);
+      return asks ? 'answer' : 'human';
+    }
     return expected === 'session' ? 'you' : 'orchestrator';
   };
 }

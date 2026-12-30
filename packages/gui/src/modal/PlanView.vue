@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { QuestionData } from '@rucher/protocol';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Markdown from '../chat/Markdown.vue';
 import JobDone from '../desk/JobDone.vue';
@@ -28,6 +29,11 @@ const edit = computed(() => view.edit());
 const dirty = computed(() => edit.value !== undefined && changed(edit.value));
 const editable = computed(() => props.served && state.plan !== null && !state.plan.frozen);
 const answered = computed(() => state.questions.filter((question) => question.answer !== null));
+// The user knows their own answers.
+const answeredFor = ({ answeredBy }: QuestionData) =>
+  answeredBy === 'session' || answeredBy === 'orchestrator'
+    ? `Answered by the ${answeredBy}`
+    : undefined;
 const reading = ref<HTMLElement | null>(null);
 const editor = ref<InstanceType<typeof TextEditor> | null>(null);
 const graph = ref<InstanceType<typeof PlanGraph> | null>(null);
@@ -301,7 +307,10 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
         <dl data-testid="plan-answers">
           <template v-for="question in answered" :key="question.n">
             <dt>{{ question.n }}. {{ question.text }}</dt>
-            <dd>{{ question.answer }}</dd>
+            <dd>
+              {{ question.answer }}
+              <small v-if="answeredFor(question)">{{ answeredFor(question) }}</small>
+            </dd>
           </template>
         </dl>
       </template>

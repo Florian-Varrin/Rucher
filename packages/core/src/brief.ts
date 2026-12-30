@@ -31,6 +31,7 @@ import {
   baseCommitOf,
   BRIEF_WRITING_RULE,
   type PromotedReport,
+  saidAnswer,
   type WritePlaces,
 } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
@@ -125,7 +126,7 @@ function decisionLines(questions: readonly Question[]): string[] {
   return questions.flatMap((question) => [
     `${question.n}. ${question.text}`,
     `   Recommended: ${question.recommendation}`,
-    `   Answered: ${question.answer ?? 'open'}`,
+    `   Answered: ${question.answer === null ? 'open' : saidAnswer(question)}`,
   ]);
 }
 
@@ -201,7 +202,7 @@ export function targetText(
   if (answered.length) {
     lines.push('answers:');
     for (const question of answered) {
-      lines.push(`  ${question.n}. ${question.text} → ${question.answer}`);
+      lines.push(`  ${question.n}. ${question.text} → ${saidAnswer(question)}`);
     }
   }
   return lines.join('\n');

@@ -210,6 +210,16 @@ export function isPlanAgent(ctx: Ctx, agentId: number): boolean {
     .get(agentId);
 }
 
+/** Whether the agent has a step of an approved plan under way: one settled covers nothing more. */
+export function hasApprovedWork(ctx: Ctx, agentId: number): boolean {
+  return !!ctx.db
+    .prepare(
+      `SELECT 1 FROM job_steps WHERE agent_id = ? AND preset_def IS NOT NULL
+         AND status NOT IN ('done', 'skipped')`,
+    )
+    .get(agentId);
+}
+
 /** A job's steps that an approved plan froze. */
 export function listFrozenSteps(ctx: Ctx, job: number): PlanJobStep[] {
   return frozenSteps(ctx, 'job = ? AND preset_def IS NOT NULL', job);

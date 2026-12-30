@@ -64,6 +64,7 @@ import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
 import {
   type Agent,
   type AgentStatus,
+  type Answerer,
   OPEN_AGENT_STATUSES,
   USER_ACTION_STATUSES,
 } from '@rucher/carnet';
@@ -813,7 +814,13 @@ const agentAnswer = defineTool({
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
   }),
   run: (carnet, sessionId, args) => {
-    const result = carnet.agents.answer(sessionId, args.name, args.answers);
+    const result = carnet.agents.answer(
+      sessionId,
+      args.name,
+      args.answers,
+      // Set by the gate. Where it judges nothing, the main only records what the human answers.
+      (args as { by?: Answerer }).by ?? 'relayed',
+    );
     return { text: answerText(result), effects: result.effects };
   },
 });

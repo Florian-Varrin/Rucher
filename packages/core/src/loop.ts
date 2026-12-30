@@ -1,6 +1,6 @@
 import { RucherError } from '@rucher/protocol';
 import { type Agent, agentTarget, kindWord, mayProduce } from '@rucher/carnet';
-import { loopAgainMessage, loopBackMessage } from '@rucher/render';
+import { loopAgainMessage, loopBackMessage, saidAnswer } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { copyRefusal, refuseOutsideCopy } from './data-home.ts';
 import { requireOpenAgent } from './actions/agents.ts';
@@ -46,7 +46,7 @@ function payloadOf(carnet: Carnet, session: string, looper: Agent) {
   const answers = carnet.questions
     .list(session, looper.name)
     .filter((question) => question.answer !== null)
-    .map((question) => `${question.n}. ${question.text} ${question.answer}`);
+    .map((question) => `${question.n}. ${question.text} ${saidAnswer(question)}`);
   return {
     reportPath: looper.reportPath,
     forMain: (report && extractSection(report, FOR_MAIN_SECTIONS)) || undefined,

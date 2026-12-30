@@ -75,6 +75,7 @@ import {
   passUpReviewed,
   type AgentEffect,
   applyEffects,
+  asksUser,
   pendingItems,
   serveHarnesses,
   type TokenLimit,
@@ -615,7 +616,14 @@ export class Runners {
       const stuck = agent.status === 'blocked' || item.kind === 'apply.moved';
       const how = failed ? 'failed' : stuck ? 'blocked' : 'ended';
       const yours = (view.expected ?? carnet.failedExpected(agent)) === 'session';
-      ends.set(agent.name, { name: agent.name, how, at, ...(yours ? { yours } : {}) });
+      const asks = asksUser(carnet, live.session, agent);
+      ends.set(agent.name, {
+        name: agent.name,
+        how,
+        at,
+        ...(yours ? { yours } : {}),
+        ...(asks ? { asks } : {}),
+      });
     }
     return [...ends.values()];
   }

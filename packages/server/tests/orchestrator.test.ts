@@ -923,6 +923,20 @@ test('a question its turn left open becomes the user’s, while the other step g
   expect(s.agent('bravo').status).toBe('running');
 }, 45_000);
 
+// Within whatever turn is under way.
+async function callAs(runner: FakeRunner, name: string, args: Record<string, unknown>) {
+  const { url, token } = runner.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const result = await mcp.callTool({ name, arguments: args });
+  await mcp.close();
+  return JSON.stringify(result.content);
+}
+
 test('a report its own answer left open is the user’s at the end of the same turn', async () => {
   const s = await boot();
   await s.led(KEPT.replaceAll('kind: research', 'kind: free'));
@@ -945,16 +959,8 @@ test('a report its own answer left open is the user’s at the end of the same t
     expected: 'orchestrator',
     action: '→ orchestrator',
   });
-  const { url, token } = lead.opts.mcp;
-  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(url), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    }),
-  );
   const answers = [{ n: 1, answer: QUESTION.recommendation }];
-  await mcp.callTool({ name: 'agent_answer', arguments: { name: 'alpha', answers } });
-  await mcp.close();
+  await callAs(lead, 'agent_answer', { name: 'alpha', answers });
   const item = async () => (await s.pending()).find((entry) => entry.agent === 'alpha');
   expect((await item())!.type).not.toBe('question');
   lead.holding = false;
@@ -963,6 +969,58 @@ test('a report its own answer left open is the user’s at the end of the same t
     .poll(async () => (await item())?.expected, soon)
     .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
   expect(await view()).toMatchObject({ waits: true, expected: undefined });
+}, 45_000);
+
+test('an orchestrator answers its steps, never a planner beside them', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'next',
+    task: 't',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan more',
+    job: s.agent('alpha').job,
+  });
+  await s.started('next');
+  await s.handIn('next', { questions: [QUESTION] }, TWO);
+  s.host.harness.holdAgents = true;
+  await s.handIn('alpha', { questions: [QUESTION] });
+  await expect.poll(() => s.wakes().length, soon).toBeGreaterThan(0);
+  const lead = s.runnersOf(s.lead().name).at(-1)!;
+  await lead.read('mid-turn');
+  const expected = async (name: string) =>
+    (await s.pending()).find((item) => item.agent === name)?.expected;
+  expect(await expected('next')).toEqual({
+    who: 'human',
+    why: 'no approved step covers the question',
+  });
+  const answers = [{ n: 1, answer: 'memory' }];
+  const next = { name: 'next', answers };
+  expect(await callAs(lead, 'agent_answer', next)).toContain('Waiting on the user');
+  const alpha = await callAs(lead, 'agent_answer', { name: 'alpha', answers });
+  expect(alpha).not.toContain('Waiting on');
+  const given = () =>
+    s.db((open) =>
+      open
+        .prepare(
+          `SELECT name, answered_by AS by FROM agent_questions
+           JOIN agents ON agents.id = agent_id ORDER BY name`,
+        )
+        .all(),
+    );
+  expect(given()).toEqual([
+    { name: 'alpha', by: 'orchestrator' },
+    { name: 'next', by: null },
+  ]);
+  lead.holding = false;
+  s.host.harness.holdAgents = false;
+  lead.report({ type: 'turn-end', reason: 'done' });
+  await quiet();
+  // What the user tells it in its own thread is theirs.
+  await s.call('agent_answer', next);
+  expect(given()[1]).toEqual({ name: 'next', by: 'relayed-orchestrator' });
 }, 45_000);
 
 test('a gesture the orchestrator may not make waits, survives a restart and runs on a yes', async () => {

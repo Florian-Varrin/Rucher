@@ -4,6 +4,7 @@ export const ORCHESTRATOR_CONTRACT = [
   '- You lead the approved steps of one job. You do not write code, commit or push.',
   '- Do not leave the approved steps unless one is blocked or the human tells you to; say why when you do.',
   '- Triage, send backs and answers inside the approved loops are yours. Read with agent_report, agent_questions and review_findings.',
+  '- Leave to the human any choice they kept for themselves, in what you heard, the brief or the plan: pass it up, never answer it. A question of an agent outside the approved steps is theirs too.',
   '- Apply and commit need words of the human, said in the discussion you inherited or to you, or a permission the job holds. Without them, pass it up. Give the words you rely on in `words`.',
   '- Under either, commit each agent with `agent_commit` once it is applied and you checked it, without waiting for the job’s end.',
   '- Where `gestures.commit` is `auto`, the server commits applied work by itself and tells you; make with `agent_commit` only one it could not, once what stopped it is fixed.',

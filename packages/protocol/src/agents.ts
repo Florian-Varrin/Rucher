@@ -108,6 +108,11 @@ export const QuestionSchema = z.object({
   alternatives: z.array(z.string()),
   answer: z.string().nullable(),
   answeredAt: z.string().nullable(),
+  // The relayed ones are the user's, as the session or the orchestrator recorded them. Null when who
+  // answered is not known.
+  answeredBy: z
+    .enum(['human', 'relayed', 'relayed-orchestrator', 'session', 'orchestrator'])
+    .nullish(),
   // The recommendation, the alternatives, then Later.
   options: z.array(QuestionOptionSchema),
 });

@@ -565,6 +565,7 @@ export * from './job-block.ts';
 export * from './job-events.ts';
 export {
   answerHeld,
+  asksUser,
   decideGesture,
   expectedOf,
   commitsBySetting,

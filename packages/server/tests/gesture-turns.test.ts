@@ -3,11 +3,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { openCarnetStore } from '@rucher/core';
+import { harnessDialect, openCarnetStore, registerHarness } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { databasePath, rucherPaths } from '@rucher/system';
 import { bootHost } from './bare-host.ts';
-import type { FakeRunner } from './fake-harness.ts';
+import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+
+registerHarness({ ...harnessDialect(), id: 'grok-build' });
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -19,8 +21,29 @@ const soon = { timeout: 8_000 };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
-async function boot(config: object = {}, resumeCut = true) {
-  const host = await bootHost(config, { wakeDelayMs: 150, resumeCut });
+type HarnessName = 'claude-code' | 'grok-build';
+
+// A second harness that forks nothing, as Grok Build.
+function otherHarness() {
+  const other = fakeHarness();
+  return Object.assign(other, {
+    id: 'grok-build' as const,
+    capabilities: { ...other.capabilities, fork: false },
+    models: () => Promise.resolve([{ id: 'grok-4.7', default: true }]),
+  });
+}
+
+async function boot(
+  config: object = {},
+  resumeCut = true,
+  harnessName: HarnessName = 'claude-code',
+) {
+  const other = harnessName === 'grok-build' ? otherHarness() : undefined;
+  const host = await bootHost(
+    { waves: { launch: 'auto' }, ...config },
+    { wakeDelayMs: 150, resumeCut, ...(other ? { otherHarnesses: () => [other] } : {}) },
+  );
+  const harness = other ?? host.harness;
   cleanups.push(() => host.stop());
   let client!: Awaited<ReturnType<typeof connectOrSpawn>>;
   const connect = async () => {
@@ -35,9 +58,10 @@ async function boot(config: object = {}, resumeCut = true) {
     workspace: 'shop',
     name: 'cart',
     kind: 'active',
+    ...(other ? { harness: harnessName } : {}),
   });
   const id = session.id;
-  const main = () => host.harness.runners.findLast((runner) => !runner.opts.agent)!;
+  const main = () => harness.runners.findLast((runner) => !runner.opts.agent)!;
   const db = <T>(run: (db: DatabaseSync) => T): T => {
     const open = new DatabaseSync(databasePath(host.env), { timeout: 5_000 });
     try {
@@ -69,7 +93,20 @@ async function boot(config: object = {}, resumeCut = true) {
       mission: 'Look.',
       ...(job ? { job } : {}),
     });
-    const find = () => host.harness.runners.findLast((item) => item.opts.agent?.id === created.id);
+    const find = () => harness.runners.findLast((item) => item.opts.agent?.id === created.id);
+    await expect.poll(() => find()?.sent.length ?? 0, soon).toBeGreaterThan(0);
+    return find()!;
+  };
+  const runnersOf = (name: string) => {
+    const row = db((open) => open.prepare('SELECT id FROM agents WHERE name = ?').get(name));
+    return harness.runners.filter((item) => row && item.opts.agent?.id === row.id);
+  };
+  // The one step of a job the user asked for, which the session leads.
+  const stepAgent = async (name: string, kind = 'free') => {
+    const brief = { goal: 'g', why: 'w', done: 'd' };
+    const steps = [{ id: 's1', title: name, kind, mode: 'cold', brief }];
+    await say(`call job_start ${JSON.stringify({ title: name, words: 'do it', steps })}`);
+    const find = () => runnersOf(name).at(-1);
     await expect.poll(() => find()?.sent.length ?? 0, soon).toBeGreaterThan(0);
     return find()!;
   };
@@ -97,8 +134,13 @@ async function boot(config: object = {}, resumeCut = true) {
   const unread = (runner = main()) => runner.unread.at(-1)?.text ?? '';
   const endTurn = () => main().report({ type: 'turn-end', reason: 'done' });
   // A turn an agent's end woke the session for, left open.
-  const woken = async (name: string, extra: object = {}, kind = 'research') => {
-    await agent(name, kind);
+  const woken = async (
+    name: string,
+    extra: object = {},
+    kind = 'research',
+    start: (name: string, kind: string) => Promise<unknown> = agent,
+  ) => {
+    await start(name, kind);
     main().holding = true;
     await handIn(name, extra);
     await expect.poll(() => unread(), soon).toContain('<rucher-wake');
@@ -122,6 +164,8 @@ async function boot(config: object = {}, resumeCut = true) {
     db,
     call,
     agent,
+    stepAgent,
+    runnersOf,
     asAgent,
     handIn,
     woken,
@@ -134,7 +178,7 @@ async function boot(config: object = {}, resumeCut = true) {
     restart,
     request,
     path: () => databasePath(host.env),
-    harness: host.harness,
+    harness,
     env: host.env,
   };
 }
@@ -183,7 +227,7 @@ test('a wake a restart left in the queue opens a woken turn', async () => {
 
 test('a message of the user queued during a woken turn opens theirs, and what was left is passed up', async () => {
   const s = await boot();
-  await s.woken('look', { questions: [QUESTION] }, 'free');
+  await s.woken('look', { questions: [QUESTION] }, 'free', s.stepAgent);
   expect((await s.pending()).find((item) => item.agent === 'look')?.expected?.who).toBe('owner');
   await s.say('close look');
   s.endTurn();
@@ -351,7 +395,7 @@ test('a held answer is withdrawn once the user answered the question', async () 
 
 test('what its owner’s time ran out on is passed up after a restart, and settling it is told', async () => {
   const s = await boot();
-  await s.woken('look', { questions: [QUESTION] }, 'free');
+  await s.woken('look', { questions: [QUESTION] }, 'free', s.stepAgent);
   await s.restart(() => {
     const open = new DatabaseSync(s.path());
     const past = new Date(Date.now() - 11 * 60_000).toISOString();
@@ -405,6 +449,76 @@ test('setting an agent back to work by a step is a send back', async () => {
   expect(await s.gesture()).toMatchObject({ title: 'Waiting to send back look' });
 }, 45_000);
 
+const answerOf = (s: Booted, name: string) =>
+  s.db((open) =>
+    open
+      .prepare(
+        `SELECT answer, answered_by AS by FROM agent_questions
+         JOIN agents ON agents.id = agent_id WHERE name = ?`,
+      )
+      .get(name),
+  );
+
+for (const harness of ['claude-code', 'grok-build'] as const) {
+  test(`a planner’s question is the user’s at once, whatever a woken ${harness} session does`, async () => {
+    const s = await boot({}, true, harness);
+    const notices: string[] = [];
+    s.request().on('attention', ({ agent }) => agent && notices.push(agent));
+    await s.request().request('state.subscribe', {});
+    await s.woken('ttl', { questions: [QUESTION] }, 'plan');
+    const question = async () => (await s.pending()).find((item) => item.type === 'question');
+    expect((await question())?.expected).toEqual({
+      who: 'human',
+      why: 'no approved step covers the question',
+    });
+    await expect.poll(() => notices, soon).toContain('ttl');
+    expect(s.unread()).toContain('ttl asks the human');
+
+    const answers = [{ n: 1, answer: 'redis' }];
+    expect(await s.call(s.main(), 'agent_answer', { name: 'ttl', answers })).toContain(WAITS);
+    const back = { name: 'ttl', text: 'Take redis' };
+    expect(await s.call(s.main(), 'agent_modify', back)).toContain(WAITS);
+    const step = { name: 'ttl', step: 'answered', next: 'running' };
+    expect(await s.call(s.main(), 'agent_step', step)).toContain(WAITS);
+    expect(answerOf(s, 'ttl')).toEqual({ answer: null, by: null });
+    expect(s.status('ttl')).toBe('answer');
+    expect((await question())?.expected?.who).toBe('human');
+
+    await s.request().request('questions.answer', {
+      session: s.id,
+      agent: 'ttl',
+      answers: [{ n: 1, answer: 'memory' }],
+    });
+    const told = () =>
+      s
+        .runnersOf('ttl')
+        .flatMap((runner) => runner.sent.map(({ text }) => text))
+        .join('\n');
+    await expect.poll(told, soon).toContain('1. memory (answered by the user)');
+    expect(told()).not.toContain('Take redis');
+    await expect.poll(() => s.gesture(), soon).toBeUndefined();
+  }, 60_000);
+
+  test(`a woken ${harness} session answers for a step of the job it leads, by its name`, async () => {
+    const s = await boot({}, true, harness);
+    await s.woken('look', { questions: [QUESTION] }, 'free', s.stepAgent);
+    expect((await s.pending()).find((item) => item.agent === 'look')?.expected?.who).toBe('owner');
+    const answers = [{ n: 1, answer: 'memory' }];
+    expect(await s.call(s.main(), 'agent_answer', { name: 'look', answers })).not.toContain(WAITS);
+    expect(answerOf(s, 'look')).toEqual({ answer: 'memory', by: 'session' });
+  }, 45_000);
+}
+
+test('in a turn the user started, the session records their answer', async () => {
+  const s = await boot();
+  await s.agent('ttl', 'plan');
+  await s.handIn('ttl', { questions: [QUESTION] });
+  await expect.poll(() => s.status('ttl'), soon).toBe('answer');
+  const args = { name: 'ttl', answers: [{ n: 1, answer: 'memory' }] };
+  await s.say(`call agent_answer ${JSON.stringify(args)}`);
+  await expect.poll(() => answerOf(s, 'ttl'), soon).toEqual({ answer: 'memory', by: 'relayed' });
+}, 45_000);
+
 const NAMES = ['look', 'read', 'scan'];
 
 const session = async (s: Booted) =>
@@ -421,7 +535,7 @@ async function threeReports(asked = false, resumeCut = true) {
     if (payload.agent) called.push(payload.agent);
   });
   await s.request().request('state.subscribe', {});
-  for (const name of NAMES) await s.agent(name, asked ? 'free' : 'research', 'Carts');
+  for (const name of NAMES) await (asked ? s.stepAgent(name) : s.agent(name, 'research', 'Carts'));
   s.main().holding = true;
   for (const name of NAMES) await s.handIn(name, asked ? { questions: [QUESTION] } : {});
   const status = asked ? 'answer' : 'review';
