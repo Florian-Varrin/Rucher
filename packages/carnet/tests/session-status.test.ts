@@ -237,6 +237,15 @@ test('an agent named on the Main line does not make an ended session wait', () =
   expect(sessionState(ctx, session).activity).toBe('idle');
 });
 
+test('a Main line older than the status of the agent it names lets an ended session wait', () => {
+  const { ctx } = setup();
+  const session = newSession(ctx, 'a');
+  setTable(ctx, 'a', { text: 'cache: revising the plan' });
+  insertAgent(ctx, { name: 'cache', status: 'review', kind: 'plan' });
+  ctx.db.prepare('UPDATE agents SET status_since = ?').run('2026-01-01T12:00:01.000Z');
+  expect(sessionState(ctx, session).activity).toBe('waiting');
+});
+
 test('the age sweep skips a session whose process is still live', () => {
   const { ctx, at } = setup();
   const ended = newSession(ctx, 't', 'temp');

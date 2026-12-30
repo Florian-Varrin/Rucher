@@ -14,7 +14,7 @@ import {
   type Step,
 } from '@rucher/protocol';
 import { type Agent, getAgentById, kindWord, listAgents, originOf } from '../agents.ts';
-import { agentApplies, applyAhead, type ApplyLock, applyLocks } from '../applies.ts';
+import { agentApplies, applyAhead, type ApplyLock, applyLocks, lastApplyMove } from '../applies.ts';
 import {
   actionWord,
   deliverablesOf,
@@ -25,7 +25,7 @@ import {
 } from '../end-steps.ts';
 import { compactionCounts, hasAgentEvent, heldGestures, warnedAgents } from '../events.ts';
 import type { Ctx } from '../context.ts';
-import { listFindings } from '../findings.ts';
+import { lastDecision, listFindings } from '../findings.ts';
 import { listJobSteps, listPlanSteps, listPlannedIds } from '../job-steps.ts';
 import { listJobs } from '../jobs.ts';
 import { stepHolds, stepPlaceOf } from '../step-runs.ts';
@@ -465,14 +465,36 @@ interface Built {
   shown: boolean;
 }
 
-function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean {
+// An agent may begin to wait with no move of its own: what held it ended, or its apply stopped.
+function waitingSince(ctx: Ctx, agent: Agent): string {
+  const holders = listAgents(ctx, agent.session, { includeClosed: true }).filter(
+    (other) =>
+      other.name === agent.blockedOn ||
+      other.name === agent.laterAfter ||
+      (other.target === agent.name && gesturesOf(other).includes('triage')),
+  );
+  const moves = [
+    agent.statusSince,
+    lastApplyMove(ctx, agent.id),
+    ...holders.flatMap((holder) => [holder.statusSince, lastDecision(ctx, holder.id)]),
+  ];
+  return moves.reduce<string>((last, at) => (at && at > last ? at : last), agent.statusSince);
+}
+
+// The main agent's business is not listed twice: a line newer than the wait, or any under discussion.
+function onMainLine(ctx: Ctx, agent: Agent, main: TableItem | null): boolean {
+  if (main === null || !tableIsAbout(main, agent.name)) return false;
+  return agent.status === 'discussing' || main.updatedAt >= waitingSince(ctx, agent);
+}
+
+function isWaitingOnSupervisor(ctx: Ctx, { agent, view }: Entry, main: TableItem | null): boolean {
   return (
     isUserActionStatus(view.status) &&
     !view.planApproved &&
     view.action !== APPLYING_ACTION &&
     !view.blocked &&
     !view.expected &&
-    !tableIsAbout(main, view.name)
+    !onMainLine(ctx, agent, main)
   );
 }
 
@@ -482,7 +504,7 @@ export function waitingCount(ctx: Ctx, session: Session): number {
   const open = openAgents(ctx, session.id, all);
   const main = getTable(ctx, session.id) ?? null;
   const agents = all.filter((agent) =>
-    isWaitingOnSupervisor(toView(ctx, agent, open, false), main),
+    isWaitingOnSupervisor(ctx, { agent, view: toView(ctx, agent, open, false) }, main),
   );
   return agents.length + readyProposalCount(openLaunchProposals(ctx, session.id));
 }
@@ -627,9 +649,8 @@ function buildSession(
     .filter((agent) => !kind || agent.kind === kind)
     .map((agent) => ({ agent, view: toView(ctx, agent, open) }));
   const main = getTable(ctx, session.id) ?? null;
-  // An agent named on the Main line is the main agent's business, not waiting on the human.
   const waiting = entries
-    .filter(({ view }) => isWaitingOnSupervisor(view, main))
+    .filter((entry) => isWaitingOnSupervisor(ctx, entry, main))
     .sort(compareWaiting)
     .map(({ view }) => view);
   const proposals = openLaunchProposals(ctx, session.id);
