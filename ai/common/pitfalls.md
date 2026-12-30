@@ -193,3 +193,17 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 - A built-in kind added after a release can take the name of a user's kind, which would then run as the built-in: `ADDED_LATER` in `config/src/kind-registry.ts` keeps it the user's own unless it extends the built-in. A new built-in kind goes there too.
 - **The server tests' host defines its own `verify` kind** (`packages/server/tests/bare-host.ts`), read-only and with a required target, which shadows the built-in one: a test of the built-in `verify` removes that file.
+
+## Grok Build (`@cursor/sdk` 1.7.0, seen on 2026-12-30)
+
+- **The default variant of a model can be Fast with the long context** (`grok-4.7`, `composer-2.5`): always send the parameters. The effort parameter is `effort`, `reasoning_effort` or `reasoning` by model.
+- **An environment key wins over the stored login**, while `Cursor.auth.status()` only speaks of the login: with a wrong `CURSOR_API_KEY` it says logged in and every call fails with a 401. An expired login reads `logged-out`.
+- **A call refused by `autoReview` gets no end**: close it when the model moves on.
+- **Steering moves a running command to the background**: the model gets an empty result and reads its output later.
+- **Options are forgotten between processes**: give MCP servers, disallowed tools and local options again to `Agent.resume`.
+- **The SDK writes in `~/.cursor/projects`** whatever the store: `CURSOR_DATA_DIR` moves it. The login stays in `~/.cursor/sdk/auth.json`.
+- **The sandbox refuses to start where user namespaces are restricted** (Ubuntu's AppArmor).
+- **A hook payload carries the account's email**: never log one whole. `failClosed` blocks on a crash and on invalid JSON, and the model reads `user_message`, not `agent_message`.
+- **`JsonlLocalAgentStore` locks within one process only** and rewrites whole files: processes sharing a folder lose each other's records without an error. One folder per conversation.
+- **A turn cut before its first save cannot be resumed**: `resumeTurn()` throws `resume_nothing_saved` and the prompt is not in the conversation (read in the SDK's code, not reproduced).
+- **A turn just taken up refuses a steer** (`revert_to_followup`) until it has moved (read in the SDK's code, not reproduced).

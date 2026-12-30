@@ -80,7 +80,13 @@ export {
   type ProcessOwner,
 } from './machine-monitor.ts';
 export { parsePs, PROCESS_MARK } from './process-table.ts';
-export { endProcesses, freezeProcesses, signalProcess, thawProcesses } from './process-stop.ts';
+export {
+  endMarked,
+  endProcesses,
+  freezeProcesses,
+  signalProcess,
+  thawProcesses,
+} from './process-stop.ts';
 export type { ProcessRef, TreeUsage } from './process-usage.ts';
 export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
 export {
