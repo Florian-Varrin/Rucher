@@ -1,4 +1,4 @@
-import { findHarnessDialect } from '@rucher/render';
+import { questionToolOf } from '@rucher/render';
 import { parseThen } from '@rucher/protocol';
 import { isOpen, VERIFY_ROUNDS } from '@rucher/carnet';
 import { sendBackRoutes, verifyStepOf } from './verify-rounds.ts';
@@ -149,7 +149,7 @@ function nextStepsInput(
   return {
     held,
     agent,
-    questionTool: findHarnessDialect(carnet.sessions.get(session)?.harness)?.questionTool,
+    questionTool: questionToolOf(carnet.sessions.get(session)?.harness),
     step,
     wholePlan: isWholePlan('implement', context.planSteps),
     blockSteps: context.blockSteps,

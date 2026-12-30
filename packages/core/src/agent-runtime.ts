@@ -1,6 +1,12 @@
 import type { CommitInput, ResolveInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
-import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
+import {
+  type ContextGaugeView,
+  type Effort,
+  type ModelInfo,
+  type PermissionQuestion,
+  RucherError,
+} from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
@@ -118,6 +124,12 @@ export interface AgentRuntime {
   resolveApply?(session: string, input: ResolveInput): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
   push?(session: string, held: HeldPush): Promise<PendingAnswer>;
+  // Puts a question of the session's main to the person; `input` is the call's own.
+  ask?(
+    session: string,
+    question: PermissionQuestion,
+    input: unknown,
+  ): { answer: Promise<PendingAnswer>; dropped(): void };
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;

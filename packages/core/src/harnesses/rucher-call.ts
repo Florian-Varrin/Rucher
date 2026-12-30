@@ -1,5 +1,5 @@
 import type { ToolAct } from '@rucher/protocol';
-import { toolsFor, type ToolDefinition } from '../mcp/tools.ts';
+import { TOOLS, type ToolDefinition } from '../mcp/tools.ts';
 
 const ARGS_MAX_CHARACTERS = 120;
 
@@ -44,9 +44,7 @@ export function describeRucherCall(
   name: string,
   input: unknown,
 ): { act: ToolAct; args?: string } | undefined {
-  tools ??= new Map(
-    [...toolsFor('interactive'), ...toolsFor('server')].map((tool) => [tool.name, tool]),
-  );
+  tools ??= new Map(TOOLS.map((tool) => [tool.name, tool]));
   const own = tools.get(name);
   if (!own) return undefined;
   const fields = (input ?? {}) as Record<string, unknown>;

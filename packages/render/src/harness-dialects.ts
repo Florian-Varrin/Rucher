@@ -1,6 +1,17 @@
-import { DEFAULT_HARNESS, type HarnessDialect, RucherError } from '@rucher/protocol';
+import { DEFAULT_HARNESS, type HarnessDialect, QUESTION_TOOL, RucherError } from '@rucher/protocol';
 
 const DIALECTS = new Map<string, HarnessDialect>();
+const ASK_THROUGH_RUCHER = new Set<string>();
+
+export function registerRucherQuestions(harness: string): void {
+  ASK_THROUGH_RUCHER.add(harness);
+}
+
+// The tool a harness's session asks the person with; undefined when none is known.
+export function questionToolOf(harness?: string | null): string | undefined {
+  if (harness && ASK_THROUGH_RUCHER.has(harness)) return QUESTION_TOOL;
+  return findHarnessDialect(harness)?.questionTool;
+}
 
 export function registerHarness(dialect: HarnessDialect): void {
   DIALECTS.set(dialect.id, dialect);

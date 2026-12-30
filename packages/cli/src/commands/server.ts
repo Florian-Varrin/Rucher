@@ -396,7 +396,7 @@ export async function serverChat(
   // Only the head of the queue is on the screen: a typed line answers it and nothing else.
   const announce = (permission: (typeof permissions)[number]) => {
     if (permission.question) {
-      say.line(permission.agent, 'AskUserQuestion: answer each question, or type n to skip.');
+      say.line(permission.agent, `${permission.tool}: answer each question, or type n to skip.`);
       askQuestion(permission.agent, permission.question, 0);
       return;
     }
@@ -508,9 +508,9 @@ export async function serverChat(
     }
     const pending = permissions.shift();
     if (pending) {
-      if (pending.tool === 'AskUserQuestion' && /^y(es)?$/i.test(text)) {
+      if ((pending.question || pending.tool === 'AskUserQuestion') && /^y(es)?$/i.test(text)) {
         permissions.unshift(pending);
-        say.line(pending.agent, 'AskUserQuestion needs answers: type n to skip.');
+        say.line(pending.agent, `${pending.tool} needs answers: type n to skip.`);
         continue;
       }
       const forSession = (pending.sessionGrants?.length ?? 0) > 0 && /^s(ession)?$/i.test(text);

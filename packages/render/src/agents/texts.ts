@@ -5,6 +5,7 @@ import {
   deliverText,
   kindDefOf,
   type LaunchSources,
+  type PermissionQuestion,
   type RunSources,
   type ReportSummaryData,
   RucherError,
@@ -676,4 +677,28 @@ export function resumedText({ agents, leftOut = [] }: ResumedInput): string {
     ...leftOut.map(({ reason, count }) => `${count} left down: ${reason}`),
   ];
   return lines.length ? lines.join('\n') : 'No agent is down';
+}
+
+export const QUESTION_CANCELLED = 'The question was cancelled before an answer.';
+
+export function questionSkippedText(reason?: string): string {
+  return `The human skipped the question${reason ? `: ${reason}` : '.'}`;
+}
+
+// Sent as a message once the call that asked no longer waits.
+export function lateQuestionText(question: PermissionQuestion, answer: string): string {
+  const asked = question.questions.map(({ text }) => text).join('\n');
+  return `Your call stopped waiting before the human answered what you asked:\n${asked}\n\n${answer}`;
+}
+
+export function questionAnswersText(
+  { questions }: PermissionQuestion,
+  answers: Record<string, string | string[]> = {},
+): string {
+  return questions
+    .map((question, index) => {
+      const answer = [answers[index] ?? 'not answered'].flat().join(', ');
+      return `${question.text}\n→ ${answer}`;
+    })
+    .join('\n');
 }

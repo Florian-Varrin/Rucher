@@ -38,6 +38,7 @@ export type {
   RunnerInput,
   StartOpts,
 } from './harness.ts';
+export { QUESTION_TOOL } from './harness.ts';
 export {
   type ChatContext,
   type ChatInput,

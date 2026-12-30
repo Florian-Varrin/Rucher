@@ -46,6 +46,11 @@ export class FakeRunner implements Runner {
   // What a read mid-turn finds.
   live: LiveUsage | undefined;
 
+  // Tells of each call only once it is made.
+  toldLate = false;
+  // Gives up on a call after it, as a client with a time limit does.
+  callTimeoutMs: number | undefined;
+
   private mcp: Promise<McpClient> | undefined;
   private script: Promise<void> = Promise.resolve();
 
@@ -228,19 +233,26 @@ export class FakeRunner implements Runner {
       const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
       const args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
       const id = randomUUID();
-      this.output.push({
-        type: 'tool',
-        id,
-        name,
-        line: `uses ${name}`,
-        category: 'other',
-        raw: args,
-        status: 'started',
-      });
+      const told = () =>
+        this.output.push({
+          type: 'tool',
+          id,
+          name,
+          line: `uses ${name}`,
+          category: 'other',
+          raw: args,
+          status: 'started',
+        });
+      if (!this.toldLate) told();
       try {
-        const result = await (
-          await this.connect()
-        ).callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': id } });
+        const client = await this.connect();
+        const late = this.toldLate ? setTimeout(told, 100) : undefined;
+        const result = await client
+          .callTool(
+            { name, arguments: args, _meta: { 'claudecode/toolUseId': id } },
+            this.callTimeoutMs === undefined ? undefined : { timeout: this.callTimeoutMs },
+          )
+          .finally(() => clearTimeout(late));
         const text = (result.content as { type: string; text?: string }[])
           .map((block) => block.text ?? '')
           .join('');
@@ -271,6 +283,8 @@ export class FakeRunner implements Runner {
         results.push(`${name} failed: ${message}`);
       }
     }
+    // A model reads a call it gave up on well before it ends its turn.
+    if (this.callTimeoutMs !== undefined) await new Promise((resolve) => setTimeout(resolve, 200));
     if (!stay) this.reply(results.join('\n'));
   }
 

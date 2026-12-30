@@ -374,6 +374,14 @@ function askText(
 
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
 export function nextStepsText(input: NextStepsInput): string | undefined {
+  const text = stepsText(input);
+  const { questionTool } = input;
+  if (!questionTool) return text;
+  // The action files name Claude Code's tool.
+  return text?.replaceAll('`AskUserQuestion`', `\`${questionTool}\``);
+}
+
+function stepsText(input: NextStepsInput): string | undefined {
   const { agent, step } = input;
   const server = input.server === true;
   if (agent.status === 'closed' || agent.status === 'running') return undefined;

@@ -46,6 +46,9 @@ export interface NativeLauncher {
   kindOfType(agentType: string): string | undefined;
 }
 
+// Rucher's own question tool, for a harness whose own cannot be used.
+export const QUESTION_TOOL = 'question_ask';
+
 // What differs from one harness to another outside its adapter.
 export interface HarnessDialect {
   // Also names the workspace's notes file for this harness alone.
@@ -176,6 +179,8 @@ export interface Harness {
   // Why no agent can run on it now, such as not installed or not connected; undefined when one can.
   unusable?(): Promise<string | undefined>;
   capabilities: Capabilities;
+  // Its sessions ask the person with `QUESTION_TOOL`.
+  asksThroughRucher?: boolean;
   models(): Promise<ModelInfo[]>;
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;

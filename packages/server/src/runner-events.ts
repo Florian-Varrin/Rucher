@@ -49,10 +49,13 @@ export interface PermissionPolicy {
 interface Held extends PendingPermission {
   session: string;
   agent: RunnerAgent | undefined;
-  runner: Runner;
+  runner: Asker;
   askedAt: number;
   at: string;
 }
+
+// Who takes the answer; `cancelled` when the question goes without one.
+export type Asker = Pick<Runner, 'resolvePermission'> & { cancelled?(): void };
 
 function from(session: string, agent: string | undefined) {
   return agent === undefined ? { session } : { session, agent };
@@ -131,7 +134,7 @@ export class Permissions {
   }
 
   request(
-    runner: Runner,
+    runner: Asker,
     session: string,
     agent: RunnerAgent | undefined,
     event: Extract<RunnerEvent, { type: 'permission' }>,
@@ -142,7 +145,7 @@ export class Permissions {
     const at = new Date().toISOString();
     this.held.set(event.id, { ...permission, session, agent, runner, askedAt, at });
     const who = agent?.name ?? this.sessionName(session);
-    const asking = event.tool === 'AskUserQuestion';
+    const asking = event.question !== undefined || event.tool === 'AskUserQuestion';
     this.emit('attention', {
       ...from(session, agent?.name),
       reason: asking ? 'question' : 'permission',
@@ -157,6 +160,7 @@ export class Permissions {
     const held = this.held.get(id);
     if (!held) return;
     this.held.delete(id);
+    held.runner.cancelled?.();
     this.emit('permission.resolved', {
       ...from(held.session, held.agent?.name),
       id,

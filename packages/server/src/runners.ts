@@ -76,6 +76,12 @@ import {
   serveHarnesses,
   type TokenLimit,
   failedTurnNotice,
+  lateQuestionText,
+  type PendingAnswer,
+  QUESTION_CANCELLED,
+  questionAnswersText,
+  questionSkippedText,
+  registerRucherQuestions,
 } from '@rucher/core';
 import {
   type Effort,
@@ -94,7 +100,9 @@ import {
   type PendingItem,
   ProtocolError,
   RucherError,
+  type PermissionQuestion,
   type PermissionScope,
+  QUESTION_TOOL,
   type QueuedMessage,
   type Runner,
   type RunnerEvent,
@@ -114,6 +122,7 @@ import type { Room } from './room.ts';
 import { TERMINAL_CLOSED_CAUSE } from './agent-stops.ts';
 import { harnessInfo } from './harness-info.ts';
 import {
+  type Asker,
   type CompactionState,
   type Emit,
   endProgress,
@@ -156,6 +165,30 @@ interface SendOptions {
 // Only what woke the session is not the user's: their own messages and the requests they click are.
 const originOf = (row: QueuedRow) => (row.kind === 'wake' ? 'server' : 'user');
 
+interface HeldQuestion {
+  // Its call no longer waits: the answer goes as a message.
+  dropped: boolean;
+  cancel(): void;
+}
+
+interface QuestionCall {
+  id: string;
+  asks: string;
+  // Set by the question that takes this call's id.
+  taken: boolean;
+}
+
+// How long a question waits to learn its call's id before it shows without it.
+const CALL_WAIT_MS = 1_000;
+const LATE_ANSWER_LABEL = 'Late answer';
+
+// What a call asks, to match the harness's account of it with the tool's own input.
+function asksOf(input: unknown): string {
+  const { args, questions } = (input ?? {}) as { args?: unknown; questions?: unknown };
+  if (!Array.isArray(questions)) return args === undefined ? '' : asksOf(args);
+  return JSON.stringify(questions.map((item: { question?: unknown }) => item.question));
+}
+
 interface Live extends CompactionState, ProgressState, SuggestionState {
   // The harness was asked for suggestions when the runner started.
   suggests: boolean;
@@ -194,6 +227,12 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   receipts: Map<string, () => void>;
   // Returned by a hook: read once the model writes something after it.
   hooked: MainContextDelivery[];
+  // The questions waiting that no runner holds, by permission id.
+  questions: Map<string, HeldQuestion>;
+  // The main's `QUESTION_TOOL` calls under way.
+  questionCalls: QuestionCall[];
+  // The questions waiting to learn their call's id.
+  unmatched: { asks: string; show(toolCallId: string): void }[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
   // When it last read a message, and when the one it did something about was read.
@@ -347,6 +386,9 @@ export class Runners {
       },
     );
     this.numbering = new ImageNumbering(options.harness, options.log);
+    for (const harness of this.all()) {
+      if (harness.asksThroughRucher) registerRucherQuestions(harness.id);
+    }
     this.outbox = new Outbox(options.emit, {
       unsent: ({ session, agent }, id) =>
         this.numbering.forget(conversationKey(session, agent), id),
@@ -703,6 +745,7 @@ export class Runners {
       return live !== undefined && live.origin !== 'user';
     },
     heard: (agent) => this.agents.heardUser(agent),
+    ask: (session, question, input) => this.ask(session, question, input),
     launch: (agent) => this.agents.launch(agent),
     wake: (agent, message) => this.agents.wake(agent, message),
     held: (agent, line) => this.agents.tellHeld(agent, line),
@@ -1378,6 +1421,9 @@ export class Runners {
       given: new Map(),
       receipts: new Map(),
       hooked: [],
+      questions: new Map(),
+      questionCalls: [],
+      unmatched: [],
       reconciled: Promise.resolve(),
     };
     this.live.set(session.id, live);
@@ -1486,6 +1532,7 @@ export class Runners {
           const { model } = carnet.sessions.require(session);
           this.limits.answered(model, live.readAt, `session:${session}`, live.harness.id);
         }
+        if (event.type === 'tool') this.noteQuestionCall(live, event);
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -1494,16 +1541,9 @@ export class Runners {
           case 'permission-cancelled':
             this.permissions.cancel(event.id);
             break;
-          case 'activity': {
-            const woken = live.activity === 'idle';
-            live.activity = event.activity;
-            if (woken) this.queue.announceAll(carnet, session, live.sending);
-            this.outdate(live);
-            if (event.activity === 'working') carnet.turn.start(session);
-            else carnet.turn.wait(session);
-            this.options.changed();
+          case 'activity':
+            this.setActivity(carnet, live, event.activity);
             break;
-          }
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
@@ -1560,6 +1600,8 @@ export class Runners {
             break;
           }
           case 'turn-end':
+            this.cancelQuestions(live);
+            live.questionCalls = [];
             // A cut turn may not have kept what the hook returned.
             if (event.reason !== 'done') live.hooked = [];
             await live.reconciled;
@@ -1932,6 +1974,7 @@ export class Runners {
     }
     this.options.tokens.revoke(live.token);
     this.permissions.forget(live.runner);
+    this.cancelQuestions(live, { dropped: true });
     this.agents.mainIdle(live.session);
     // Whoever frees a session being detached leaves it to the terminal: a close, a server stop.
     const to = live.detaching ? leftInTerminal(carnet.sessions.require(live.session)) : undefined;
@@ -2501,7 +2544,9 @@ export class Runners {
 
   private async cutTurn(carnet: Carnet, live: Live): Promise<void> {
     try {
-      await live.runner.interrupt();
+      const interrupted = live.runner.interrupt();
+      this.cancelQuestions(live);
+      await interrupted;
     } catch (error) {
       this.dropNow(carnet, live);
       throw error;
@@ -2692,8 +2737,142 @@ export class Runners {
     }
     // The turn may have ended meanwhile, and an interrupt of nothing would mark the next one.
     if ((live.activity as Live['activity']) === 'idle') return true;
-    await live.runner.interrupt();
+    const interrupted = live.runner.interrupt();
+    // At once: a call the interrupt drops must not read as one that only gave up.
+    this.cancelQuestions(live);
+    await interrupted;
     return true;
+  }
+
+  // Held as a permission of the session's main, so clients answer it as the harness's own.
+  private ask(
+    reference: string,
+    question: PermissionQuestion,
+    input: unknown,
+  ): { answer: Promise<PendingAnswer>; dropped(): void } {
+    const { carnet, session } = this.resolve(reference);
+    const live = this.live.get(session.id);
+    if (!live || live.closing) {
+      throw new RucherError('HARNESS_UNAVAILABLE', 'The session is not running');
+    }
+    // A call that comes after its turn ended: nothing would end the wait it opens.
+    if (live.activity === 'idle' || live.detaching) {
+      return { answer: Promise.resolve({ text: QUESTION_CANCELLED }), dropped: () => {} };
+    }
+    const id = randomUUID();
+    const resume = () => {
+      const running = this.live.get(session.id) === live && !live.closing;
+      const awaited = [...live.questions.values()].some((held) => !held.dropped);
+      if (running && !awaited && live.activity === 'waiting') {
+        this.setActivity(carnet, live, 'working');
+      }
+    };
+    const answer = new Promise<PendingAnswer>((resolve) => {
+      const settle = (text: string) => {
+        live.questions.delete(id);
+        resume();
+        resolve({ text });
+      };
+      const asker: Asker = {
+        resolvePermission: (_id, allow, reason, answers) => {
+          const late = live.questions.get(id)?.dropped;
+          const text = allow ? questionAnswersText(question, answers) : questionSkippedText(reason);
+          settle(text);
+          if (late) this.sendLate(session.id, lateQuestionText(question, text));
+          return true;
+        },
+        cancelled: () => settle(QUESTION_CANCELLED),
+      };
+      const show = (toolCallId: string) => {
+        if (!live.questions.has(id)) return;
+        this.permissions.request(asker, session.id, undefined, {
+          type: 'permission',
+          id,
+          tool: QUESTION_TOOL,
+          line: 'asks a question',
+          category: 'other',
+          raw: input,
+          toolCallId,
+          question,
+          cause: 'question',
+        });
+        live.questions.set(id, {
+          dropped: live.questions.get(id)!.dropped,
+          cancel: () => this.permissions.cancel(id),
+        });
+      };
+      live.questions.set(id, { dropped: false, cancel: () => settle(QUESTION_CANCELLED) });
+      this.showWithCall(live, asksOf(input), id, show);
+    });
+    this.setActivity(carnet, live, 'waiting');
+    return {
+      answer,
+      dropped: () => {
+        const held = live.questions.get(id);
+        if (!held) return;
+        held.dropped = true;
+        resume();
+      },
+    };
+  }
+
+  private sendLate(session: string, text: string): void {
+    this.sendServerText(session, text, LATE_ANSWER_LABEL).catch((error: Error) =>
+      this.options.log(`session ${session} late answer not sent: ${error.message}`),
+    );
+  }
+
+  // The harness tells of a call and makes it in no set order: `show` gets the call's id, or
+  // `fallback` when none is told in time.
+  private showWithCall(
+    live: Live,
+    asks: string,
+    fallback: string,
+    show: (toolCallId: string) => void,
+  ): void {
+    const call = live.questionCalls.find((one) => !one.taken && one.asks === asks);
+    if (call) {
+      call.taken = true;
+      return show(call.id);
+    }
+    const waiting = { asks, show };
+    live.unmatched.push(waiting);
+    setTimeout(() => {
+      const index = live.unmatched.indexOf(waiting);
+      if (index < 0) return;
+      live.unmatched.splice(index, 1);
+      show(fallback);
+    }, CALL_WAIT_MS).unref();
+  }
+
+  private noteQuestionCall(live: Live, event: Extract<RunnerEvent, { type: 'tool' }>): void {
+    if (event.status !== 'started') {
+      live.questionCalls = live.questionCalls.filter((call) => call.id !== event.id);
+      return;
+    }
+    // Named bare, or as an MCP tool of its server.
+    if (event.name !== QUESTION_TOOL && !event.name.endsWith(`__${QUESTION_TOOL}`)) return;
+    const asks = asksOf(event.raw);
+    const index = live.unmatched.findIndex((waiting) => waiting.asks === asks);
+    live.questionCalls.push({ id: event.id, asks, taken: index >= 0 });
+    if (index >= 0) live.unmatched.splice(index, 1)[0]!.show(event.id);
+  }
+
+  // Those a call still waits on; `dropped` takes the others too.
+  private cancelQuestions(live: Live, { dropped = false } = {}): void {
+    for (const held of live.questions.values()) {
+      if (dropped || !held.dropped) held.cancel();
+    }
+  }
+
+  private setActivity(carnet: Carnet, live: Live, activity: Live['activity']): void {
+    const woken = live.activity === 'idle';
+    live.activity = activity;
+    if (woken) this.queue.announceAll(carnet, live.session, live.sending);
+    this.outdate(live);
+    if (activity === 'working') carnet.turn.start(live.session);
+    else carnet.turn.wait(live.session);
+    this.options.changed();
   }
 
   resolvePermission(

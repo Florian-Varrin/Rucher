@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { type Mode, RucherError } from '@rucher/protocol';
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
+import { type CallToolResult, McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import {
   type AgentRuntime,
@@ -33,12 +33,19 @@ function callOf(meta: Record<string, unknown> | undefined): string | undefined {
   return CALL_KEYS.map((key) => meta?.[key]).find((id): id is string => typeof id === 'string');
 }
 
+// Well under the shortest limit a client puts on a silent call, two minutes.
+const PROGRESS_MS = 30_000;
+
 const GESTURES: ReadonlySet<string> = new Set(['interrupt', 'compact', 'pass-on']);
 
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
   // Which tools it exposes; interactive by default.
   mode?: Mode | undefined;
+  // The session's harness asks the person through Rucher.
+  asks?: boolean | undefined;
+  // How often a call waiting on a person reports progress.
+  progressMs?: number | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
   // Carries out what a tool's write asks of the agents a server session runs.
   runtime?: AgentRuntime | undefined;
@@ -100,6 +107,19 @@ function errorResult(error: RucherError): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: `${error.code}: ${error.message}` }] };
 }
 
+// A client that gives up on a silent call starts its wait again on each report.
+function reportProgress({ mcpReq }: ServerContext, every = PROGRESS_MS): (() => void) | undefined {
+  const progressToken = mcpReq._meta?.progressToken;
+  if (progressToken === undefined) return;
+  let progress = 0;
+  const timer = setInterval(() => {
+    const params = { progressToken, progress: ++progress };
+    // A call already gone hears nothing.
+    void mcpReq.notify({ method: 'notifications/progress', params }).catch(() => {});
+  }, every);
+  return () => clearInterval(timer);
+}
+
 export function createCarnetServer(options: CarnetServerOptions): McpServer {
   let carnet: Carnet | undefined;
   let resolver: SessionResolver | undefined;
@@ -113,7 +133,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: mode === 'server' ? SERVER_INSTRUCTIONS : INSTRUCTIONS },
   );
-  for (const tool of toolsFor(mode)) {
+  for (const tool of toolsFor(mode, { asks: options.asks })) {
     const former = formerKeys(tool.schema);
     const unadvertised = [...(takesSession(tool.schema) ? [] : ['session']), ...former];
     const validating = tool.schema.extend(
@@ -184,7 +204,17 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           await noting.settled(out);
           if (write) options.afterTool?.(carnet, sessionId);
           if (out.pending) {
-            const answer = await out.pending;
+            const { signal } = context.mcpReq;
+            const stop = out.abandoned && reportProgress(context, options.progressMs);
+            if (out.abandoned) {
+              const gone = () => {
+                stop?.();
+                out.abandoned!();
+              };
+              if (signal.aborted) gone();
+              else signal.addEventListener('abort', gone, { once: true });
+            }
+            const answer = await out.pending.finally(stop);
             text = answer.text;
             if (!context.mcpReq.signal.aborted) answer.answered?.();
           }

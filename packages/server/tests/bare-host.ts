@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace } from '@rucher/core';
+import type { Harness } from '@rucher/protocol';
 import { rucherPaths } from '@rucher/system';
 import { seedDatabase } from '../../core/tests/migrated-database.ts';
 import { type MainChannel, startServer } from '../src/index.ts';
@@ -25,7 +26,7 @@ export async function bootHost(
       | 'otherHarnesses'
       | 'harnessReadTimeoutMs'
     >
-  > = {},
+  > & { main?: Partial<Harness> } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-bare-'));
   const env: NodeJS.ProcessEnv = {
@@ -55,7 +56,8 @@ export async function bootHost(
     join(kinds, 'verify.md'),
     '---\nextends: research\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify the work of your target.\n',
   );
-  const harness = fakeHarness();
+  const { main, ...serverOptions } = options;
+  const harness = Object.assign(fakeHarness(), main);
   let channel: MainChannel | undefined;
   const start = () =>
     startServer({
@@ -71,7 +73,7 @@ export async function bootHost(
       idleMinutes: 0,
       decider: roomy,
       closeTimeoutMs: 1_000,
-      ...options,
+      ...serverOptions,
       log: { path: join(root, 'server.log'), write: () => undefined },
     });
   let server = await start();

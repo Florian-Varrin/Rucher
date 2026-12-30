@@ -76,6 +76,12 @@ export {
   planWorkspaceMerge,
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
+export {
+  lateQuestionText,
+  QUESTION_CANCELLED,
+  questionAnswersText,
+  questionSkippedText,
+} from '@rucher/render';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export { compactionReminder, contextWarning } from './notes.ts';
 export { hasSpecs } from './spec-map.ts';
@@ -210,6 +216,8 @@ export {
   harnessDialect,
   harnessDialects,
   registerHarness,
+  registerRucherQuestions,
+  questionToolOf,
 } from '@rucher/render';
 export { builtInPlanDenied, type LaunchCall, launchVerdict } from './launch.ts';
 export {

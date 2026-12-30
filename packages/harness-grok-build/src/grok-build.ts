@@ -89,6 +89,7 @@ export function grokBuildHarness(given: GrokBuildHarnessOptions): GrokBuildHarne
   };
   return {
     id: 'grok-build',
+    asksThroughRucher: true,
     capabilities: {
       ...CAPABILITIES,
       effort: (model) => {

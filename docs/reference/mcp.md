@@ -52,6 +52,14 @@ A server session also offers these:
 
 `agent_modify` (name, text), in server sessions too, sends an open agent a message or the supervisor's changes: the agent works again.
 
+**Questions**
+
+Only for the main of a server session whose harness cannot use a question tool of its own (Grok Build).
+
+| Tool           | Parameters                                                              | Effect                                                                                                                                                                                                                                                                              |
+| -------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `question_ask` | questions (1 to 4: question, header?, options? (up to 4), multiSelect?) | puts the questions to the human like Claude Code's `AskUserQuestion` ([permissions](../server/sessions.md#server-sessions)) and waits; returns each question with its answer, or that the human skipped, or that an interrupt cancelled it; without options the answer is free text |
+
 **Reviews**
 
 | Tool              | Parameters                                                         | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
