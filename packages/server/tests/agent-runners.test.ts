@@ -31,6 +31,7 @@ import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -138,14 +139,6 @@ function next<E extends EventName>(
       resolve(payload);
     });
   });
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 const call = (tool: string, args: Record<string, unknown>) =>
@@ -1508,19 +1501,13 @@ test("a Modify sent during an agent's turn holds its runner, and clients see not
   expect(await activity()).toBe('working');
   await runner.read('prompt');
   await until(() => runner.unread.length === 0, 'the read');
-  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(await activity()).toBe('idle');
+  await until(async () => (await activity()) === 'idle', 'the end of the turn');
   expect(events).toEqual(['user ask first']);
 
   // Taken while idle, it opens the turn: that turn's end is the runner's, read or not.
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Deeper.' });
   runner.report({ type: 'turn-end', reason: 'done' });
-  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(await activity()).toBe('idle');
+  await until(async () => (await activity()) === 'idle', 'the end of the turn');
   expect(events).toEqual(['user ask first']);
 });
 

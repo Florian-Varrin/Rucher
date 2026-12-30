@@ -9,6 +9,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -79,14 +80,6 @@ function next<E extends EventName>(
 
 function reportIn(roots: readonly string[], name: string, id: number): string {
   return roots.find((root) => root.endsWith(`${name}-${id}.md`))!;
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 function scripted(
@@ -411,13 +404,11 @@ test('a promotion that failed to resume is told ahead of the next message', asyn
   const planning = runnerOf(agent.id);
   await finish('ttl', PLAN);
   const noted = async (pattern: RegExp) => {
-    for (let i = 0; i < 300; i++) {
+    await until(async () => {
       const { workspaces } = await client.request('state.snapshot', { workspace: 'shop' });
       const rows = workspaces[0]!.sessions.find((one) => one.id === session.id)?.agents ?? [];
-      if (pattern.test(rows.find((row) => row.id === agent.id)?.note ?? '')) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error(`no note ${pattern}`);
+      return pattern.test(rows.find((row) => row.id === agent.id)?.note ?? '');
+    }, `note ${pattern}`);
   };
   const say = (text: string) =>
     client.request('chat.send', {

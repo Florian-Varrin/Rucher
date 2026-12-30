@@ -10,6 +10,6 @@ export default defineConfig({
   },
   test: {
     globalSetup: ['../system/tests/temp-root.ts'],
-    setupFiles: ['tests/setup.ts'],
+    setupFiles: ['tests/setup.ts', 'tests/mock-machine.ts'],
   },
 });

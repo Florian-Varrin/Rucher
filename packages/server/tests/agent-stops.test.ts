@@ -27,6 +27,7 @@ import { startServer } from '../src/index.ts';
 import { INTERRUPTED_NOTE } from '../src/agent-runners.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -117,14 +118,6 @@ async function serve(
   });
   cleanups.unshift(() => client.close());
   return { harness, server, client };
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 test('a server killed in the middle of 3 agents marks them down, and one gesture resumes them', async () => {

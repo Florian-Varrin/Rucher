@@ -11,6 +11,7 @@ import type { HistoryPage } from '../src/history.ts';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, FakeRunner } from './fake-harness.ts';
 import { roomy, toggled } from './roomy.ts';
+import { until } from './until.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -121,22 +122,12 @@ function next<E extends EventName>(
   });
 }
 
-async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
 // The proposal of the session's only thread, once its agent has written it.
 async function proposed(client: Client, session: string) {
-  for (let i = 0; i < 300; i++) {
-    const { threads } = await client.request('discussion.list', { session });
-    if (threads[0]?.proposal) return threads[0].proposal;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error('timed out waiting for the proposal');
+  const written = async () =>
+    (await client.request('discussion.list', { session })).threads[0]?.proposal;
+  await until(async () => !!(await written()), 'the proposal');
+  return (await written())!;
 }
 
 const call = (tool: string, args: Record<string, unknown>) =>
