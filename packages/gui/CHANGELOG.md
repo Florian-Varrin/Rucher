@@ -1,5 +1,11 @@
 # @rucher/gui
 
+## 0.2.0-beta.5
+
+### Minor Changes
+
+- 371a15a: The app's specs are now a panel under the sessions, which you can resize and fold, instead of a window opened from the top bar. An entry opens in its own reading window.
+
 ## 0.2.0-beta.4
 
 ### Minor Changes
