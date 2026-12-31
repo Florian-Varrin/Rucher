@@ -50,10 +50,18 @@ export const ENVIRONMENT_FIXED_MESSAGE =
   'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
 
 /** What the agent is told when a heavy command it left in the background ended. */
-export function commandEndedText(input: { command: string; exitCode: number | null }): string {
-  const how =
-    input.exitCode === null ? 'ended without a return code' : `ended with code ${input.exitCode}`;
-  return `Your background command \`${input.command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
+export function commandEndedText(input: {
+  command: string;
+  exitCode: number | null;
+  // It started under an earlier server.
+  recovered: boolean;
+}): string {
+  const { command, exitCode, recovered } = input;
+  if (exitCode === null && recovered) {
+    return `Your background command \`${command}\` ended without a return code: a restart of Rucher's server probably cut it, so do not count it as done. If you still need its result, run it again with \`rucher run\`. Then go on with your task.`;
+  }
+  const how = exitCode === null ? 'ended without a return code' : `ended with code ${exitCode}`;
+  return `Your background command \`${command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
 }
 
 /** What `agent_done` answers once while heavy commands of the agent run. */

@@ -610,10 +610,10 @@ function asking(runner: FakeRunner, command = 'pnpm test') {
   const { writable } = runner.opts.commands!;
   const id = randomUUID();
   let beat = 0;
-  const say = (state: CommandRequest['state']) =>
+  const say = (state: CommandRequest['state'], exitCode: number | null = 0) =>
     writeFileSync(
       join(writable, `${id}.json`),
-      JSON.stringify({ state, command, beat: ++beat, exitCode: 0 }),
+      JSON.stringify({ state, command, beat: ++beat, exitCode }),
     );
   say('asking');
   return say;
@@ -805,6 +805,39 @@ test('a session is told of the end of its command found again, open or not', asy
   await until(() => told('suite 2') === 1, 'the end of the second');
   await until(() => (second.main()?.sent.length ?? 0) > 0, 'an end told once open');
   expect([told('suite 1'), told('suite 2')]).toEqual([1, 1]);
+});
+
+test('an agent and a session are told that a restart cut their command, and to run it again', async () => {
+  const first = await serve(20);
+  const { session } = await first.client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const agents = [
+    await first.launch(session.id, 'early', 1),
+    await first.launch(session.id, 'late', 1),
+  ];
+  const says = agents.map((id) => asking(first.runnerOf(id)!));
+  says.push(asking(first.main()!, 'suite'));
+  const open = () => first.inCarnet((carnet) => carnet.loadJournal.openCommands());
+  await until(() => open().filter((one) => one.startedAt).length === 3, 'all started');
+  for (const say of says) say('running');
+  await first.server.stop();
+  says[0]!('ended', null);
+
+  const second = await serve(20, first.given, fakeMachine(), { tells: true });
+  await until(() => open().length === 2, 'the end of the first');
+  says[2]!('ended', null);
+  const queued = () => first.inCarnet((carnet) => carnet.queue.list(session.id));
+  await until(() => queued().length === 1, 'the end kept for the session');
+  expect(queued()[0]!.text).toContain('`suite` ended without a return code: a restart');
+  await second.client.request('agent.resume', { session: session.id, agents: ['early', 'late'] });
+  const cut = (id: number) =>
+    (second.runnerOf(id)?.sent ?? []).filter(({ text }) => text.includes('run it again with'));
+  await until(() => cut(agents[0]!).length === 1, 'the end told as it comes back');
+  says[1]!('ended', null);
+  await until(() => cut(agents[1]!).length === 1, 'the end told while it is back');
 });
 
 test('a hand-in is refused once while a heavy command of the agent runs', async () => {
