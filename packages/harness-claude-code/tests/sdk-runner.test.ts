@@ -582,16 +582,19 @@ test('a dated model takes the same efforts under its short name', () => {
 
 test('a catalogue that hangs or fails is waited for once, then tried again behind', async () => {
   let reads = 0;
-  const hangs = new ModelCatalogue(500, 0);
+  vi.useFakeTimers();
+  const hangs = new ModelCatalogue(1000, 0);
   const never = () => {
     reads += 1;
     return new Promise<never>(() => {});
   };
+  const first = expect(hangs.read(never)).rejects.toThrow('not read yet');
+  await vi.advanceTimersByTimeAsync(1000);
+  await first;
+  // The clock stands still: a second wait would never end.
   await expect(hangs.read(never)).rejects.toThrow('not read yet');
-  const started = Date.now();
-  await expect(hangs.read(never)).rejects.toThrow('not read yet');
-  expect(Date.now() - started).toBeLessThan(500);
   expect(reads).toBe(1);
+  vi.useRealTimers();
 
   const fails = () => {
     reads += 1;
