@@ -1435,7 +1435,8 @@ const jobStart = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: 'Main only, for several steps the human asks (else launch_propose). Opens a job.',
+  description:
+    'Main only, for steps the human spelled out. Opens a job. Other work of several steps: a plan agent, whose steps they approve.',
   schema: z.object({
     title: z.string().min(1).describe(`${JOB_TITLE_MAX} chars max`),
     steps: z
