@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import type { JobStepView } from '@rucher/protocol';
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import JobDone from '../desk/JobDone.vue';
 import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
+import { createJobView } from './job.ts';
 import { movingOf } from './moving.ts';
 import PlanGraph from './PlanGraph.vue';
-import { coalesced } from './read.ts';
 
 const props = defineProps<{
   desk: Desk;
@@ -16,46 +15,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ agent: [name: string, step: string | null] }>();
 
-const state = reactive({
-  steps: null as JobStepView[] | null,
-  error: null as string | null,
-  // A choice that was refused: reading the job again says nothing of it.
-  replyError: null as string | null,
-  busy: false,
-});
+const { state, load, answer } = createJobView(props.desk, props.session, props.job);
 const selected = ref<string | null>(props.step ?? null);
 const current = ref<string | null>(null);
 const graph = ref<InstanceType<typeof PlanGraph> | null>(null);
 const reading = ref<HTMLElement | null>(null);
-
-const load = coalesced(async () => {
-  try {
-    const { steps } = await props.desk.request('job.show', {
-      session: props.session,
-      job: props.job,
-    });
-    Object.assign(state, { steps, error: null });
-  } catch (error) {
-    state.error = (error as Error).message;
-  }
-});
-
-async function answer(item: string, option: string): Promise<void> {
-  if (state.busy) return;
-  state.busy = true;
-  state.replyError = null;
-  try {
-    await props.desk.request(
-      'pending.reply',
-      { session: props.session, item, option },
-      { timeoutMs: 10 * 60_000 },
-    );
-  } catch (error) {
-    state.replyError = (error as Error).message;
-  }
-  await load();
-  state.busy = false;
-}
 
 const view = computed(() =>
   treeOf(props.desk.state)
