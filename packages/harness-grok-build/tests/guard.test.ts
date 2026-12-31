@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkToolCall } from '@rucher/core';
+import { checkToolCall, commandChannel } from '@rucher/core';
 import type { RunnerEvent, StartOpts } from '@rucher/protocol';
 import { describe, expect, test } from 'vite-plus/test';
 import type { GrokBuildHooks } from '../src/index.ts';
@@ -132,6 +132,13 @@ describe.each(['default', 'auto'])('in %s mode', (permissionMode) => {
       shell('cd .cursor && cp ../p permissions.json', worktree),
       shell('timeout 9 git commit -m x'),
       shell('find . -exec git commit -m x \\;'),
+      shell('rucher run -- git commit -m x', worktree),
+      shell('rucher run -- ! git push', worktree),
+      shell('rucher run -- cd /tmp; git commit -m x', worktree),
+      shell('rucher run -- pnpm test && git push', worktree),
+      shell('cd . && A=1 rucher run -- git push > out.log', worktree),
+      shell("rucher run -- sh -c 'pnpm test && git push'", worktree),
+      shell(`rucher run -- echo a > ${join(outside, 'a.txt')}`, worktree),
       { type: '$hook', payload: mcp('other') },
     ];
     const allowed = [
@@ -583,6 +590,27 @@ describe('permissions', () => {
     },
   );
 
+  test('one command under rucher run allowed for the session allows no other', async () => {
+    const { opts } = place();
+    const others = [
+      'rucher run -- pnpm build',
+      'rucher run -- pnpm test && rm -rf dist',
+      'pnpm test',
+    ];
+    const steps = ['rucher run -- pnpm test', 'rucher run -- pnpm test', ...others].map(ask);
+    const { runner, until, events } = await turn([{ steps }], opts);
+    await until('permission');
+    runner.resolvePermission(asks(events)[0]!.id, true, undefined, undefined, 'session');
+    for (const [index, command] of others.entries()) {
+      await until('permission', index + 2);
+      const asked = asks(events)[index + 1]!;
+      expect(asked.target).toBe(command);
+      runner.resolvePermission(asked.id, false);
+    }
+    await until('turn-end');
+    expect(asks(events)).toHaveLength(1 + others.length);
+  });
+
   test('remembers a command for its folder only', async () => {
     const { opts } = place();
     const there = { ...ask('rm -rf dist').request, workingDirectory: '/repo' };
@@ -635,6 +663,15 @@ describe('the start folder', () => {
 
     harness.discardAgent!({ session: 'session-1', id: 7 }, runDirectory);
     expect(existsSync(folder)).toBe(false);
+  });
+
+  test('lets a sandboxed agent write what it asks of its command channel, and no more', async () => {
+    const { folder, worktree, opts } = place();
+    const commands = commandChannel('/run/commands/one', ['rucher']);
+    const { until } = await turn([], { ...opts, commands });
+    await until('turn-end');
+    const { additionalReadwritePaths } = JSON.parse(read(join(folder, '.cursor', 'sandbox.json')));
+    expect(additionalReadwritePaths).toEqual([worktree, '/run/commands/one/in']);
   });
 
   test.each([

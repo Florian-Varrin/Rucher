@@ -48,7 +48,7 @@ function sandboxFile(opts: StartOpts, folder: string, network: 'allow' | 'deny')
   const readonly = [opts.cwd, ...opts.dirs].filter((dir) => !opts.roots.includes(dir));
   return JSON.stringify({
     type: 'workspace_readwrite',
-    additionalReadwritePaths: opts.roots,
+    additionalReadwritePaths: [...opts.roots, ...(opts.commands ? [opts.commands.writable] : [])],
     additionalReadonlyPaths: [...new Set([folder, ...readonly])],
     networkPolicy: { version: 1, default: network },
   });

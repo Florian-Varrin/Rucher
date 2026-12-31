@@ -5,7 +5,7 @@ import type { NativeLauncher, ToolCall } from '@rucher/protocol';
 import { harnessDialect, writePlacesText } from '@rucher/render';
 import { homedir, realPathStrict } from '@rucher/system';
 import { launchVerdict } from './launch.ts';
-import { type GitCall, gitCalls, shellWrites } from './shell.ts';
+import { type GitCall, gitCalls, RUN_UNREAD, shellWrites, withoutRun } from './shell.ts';
 
 // read-only writes only its scratchpad and sandbox, isolated only its isolated space, and main is the
 // human's own session, where only launches are checked.
@@ -48,6 +48,8 @@ export type DenyRule =
   | 'built-in-plan'
   | 'launch-type'
   | 'outside-copy'
+  | 'run-unread'
+  | 'heavy-command'
   | 'unknown-harness';
 
 export const UNKNOWN_HARNESS_DENIED =
@@ -188,6 +190,15 @@ function rootsVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict
 }
 
 export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext): Verdict {
+  const verdict = checkAsWritten(access, call, ctx);
+  if (!verdict.allow || call.action !== 'shell' || !call.command) return verdict;
+  const real = withoutRun(call.command);
+  if ('unread' in real) return deny('run-unread', RUN_UNREAD);
+  // An adapter may run this text in place of the one written.
+  return real.reserved ? checkAsWritten(access, { ...call, command: real.command }, ctx) : verdict;
+}
+
+function checkAsWritten(access: Access, call: ToolCall, ctx: CallContext): Verdict {
   const roots = rootsVerdict(access, call, ctx);
   if (!roots.allow) return roots;
   if (access === 'main') {

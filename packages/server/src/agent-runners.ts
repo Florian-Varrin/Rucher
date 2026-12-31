@@ -45,6 +45,7 @@ import {
   type TokenLimit,
   WAITING_NOTE,
   servedHarness,
+  commandEndedText,
 } from '@rucher/core';
 import {
   type ContextGauge,
@@ -82,12 +83,14 @@ import {
   type ProgressState,
   harnessPermissionMode,
   type Permissions,
+  noteTools,
   setCompacting,
   isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
 import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
+import { commandStart, type EndedCommand, type HeavyCommands } from './heavy-commands.ts';
 import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
 import type { Started, TokenLimits } from './token-limits.ts';
@@ -336,6 +339,8 @@ export interface AgentRunnersOptions {
   compactTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
+  // Absent while heavy commands reserve nothing.
+  commands?: HeavyCommands | undefined;
   // Lets the frozen processes of an agent run again.
   thaw: (agent: number) => void;
   // A human started it: no close limit pauses it again.
@@ -567,6 +572,7 @@ export class AgentRunners {
     if (live.closing || live.briefing || live.resting || live.compaction) return;
     if (this.held.has(id) || this.queued.has(id) || this.threads.has(id)) return;
     if (this.options.permissions.of(live.session, live.name).length > 0) return;
+    if (this.commanding(live)) return;
     const agent = this.options.store.workspace(null).agents.byId(id);
     if (agent?.status !== 'running' || agent.pendingStatus || agent.stopped) return;
     return agent;
@@ -603,10 +609,27 @@ export class AgentRunners {
     }
   }
 
+  // A heavy command of its own waits or runs: its end moves it.
+  private commanding({ session, id }: AgentLive): boolean {
+    return this.options.commands?.busy({ session, agent: id }) ?? false;
+  }
+
+  /** Tells an agent that a heavy command it left in the background ended. */
+  commandEnded(id: number, command: EndedCommand): void {
+    const live = this.live.get(id);
+    if (!live || live.closing || live.harness.capabilities.tellsCommandEnd) return;
+    // One that a call still waits for ends with that call, and one stopped stays so.
+    if (live.tools.size > 0 || live.interrupted) return;
+    void this.send(id, commandEndedText(command), { silent: true, automatic: true }).catch(
+      (error: Error) => this.options.log(`agent ${live.name} not told: ${error.message}`),
+    );
+  }
+
   // Their turn ended with no hand-in: nothing moves them but a message.
   private waitingForHuman(): string[] {
     return [...this.live.values()]
       .filter((live) => live.activity === 'idle' && live.turned && !live.closing && !live.briefing)
+      .filter((live) => !this.commanding(live))
       .filter((live) => {
         const agent = this.options.store.workspace(null).agents.byId(live.id);
         return agent?.status === 'running' && !agent.pendingStatus;
@@ -1999,6 +2022,7 @@ export class AgentRunners {
     this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
+    const owner = { session: agent.session, agent: agent.id };
     const opts: StartOpts = {
       cwd: prepared.cwd,
       dirs: prepared.dirs,
@@ -2006,10 +2030,10 @@ export class AgentRunners {
       ...(effort ? { effort } : {}),
       ...(sessionId ? { sessionId } : {}),
       systemAppend: prepared.systemAppend,
-      env: {
+      ...commandStart(this.options.commands, owner, {
         RUCHER_SESSION_ID: agent.session,
         ...(main.name ? { RUCHER_SESSION_NAME: main.name } : {}),
-      },
+      }),
       agent: { session: agent.session, id: agent.id },
       ...(carnet.workspace ? { runDirectory: carnet.workspace.runDirectory } : {}),
       mcp: { url: this.options.mcpUrl(), token },
@@ -2740,6 +2764,8 @@ export class AgentRunners {
   }
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
+    const stopped = this.live.get(id);
+    if (stopped) this.options.commands?.dropWaiting({ session: stopped.session, agent: id });
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
     if (!this.inTurn(id)) {
@@ -3103,11 +3129,7 @@ export class AgentRunners {
   }
 
   private noteTools(live: AgentLive, event: RunnerEvent): void {
-    if (event.type === 'turn-end') live.tools.clear();
-    else if (event.type !== 'tool') return;
-    else if (event.status === 'started') live.tools.add(event.id);
-    else live.tools.delete(event.id);
-    live.toolsDone?.();
+    if (noteTools(live.tools, event)) live.toolsDone?.();
   }
 
   /** Stops the session's agents; those still working wait for Modify to resume them. */
@@ -3222,6 +3244,9 @@ export class AgentRunners {
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
+    if (!this.live.has(live.id)) {
+      this.options.commands?.close({ session: live.session, agent: live.id });
+    }
     if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);
     live.activity = 'idle';

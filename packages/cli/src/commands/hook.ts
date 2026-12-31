@@ -21,6 +21,7 @@ import {
   pairsByFallback,
   pastCompactAbove,
   resolveWorkspace,
+  runRefusal,
   type WorkspaceResolution,
   scratchRoots,
   SUBAGENT_RULES,
@@ -29,7 +30,12 @@ import {
   writesOrRuns,
   type Workspace,
 } from '@rucher/core';
-import { claudeCode, claudeCodeHooks, claudeTranscriptUsage } from '@rucher/harness-claude-code';
+import {
+  claudeCode,
+  claudeCodeHooks,
+  claudeTranscriptUsage,
+  withoutWrapper,
+} from '@rucher/harness-claude-code';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
 import { takeUpdateNotice } from '../update-notice.ts';
@@ -316,15 +322,39 @@ function denyToolCall(io: Io, reason: string): void {
   io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
 }
 
+// A terminal session has no server to ask for points: the command runs alone, and Claude Code's
+// own rules judge it.
+function unwrapToolCall(io: Io, stdinText: string): void {
+  const { tool_name: tool, tool_input: input } = JSON.parse(stdinText) as {
+    tool_name?: string;
+    tool_input?: unknown;
+  };
+  const output = withoutWrapper(tool ?? '', input);
+  if (!('hookSpecificOutput' in output)) return;
+  if (!('updatedInput' in output.hookSpecificOutput)) {
+    io.stdout(`${JSON.stringify(output)}\n`);
+    return;
+  }
+  const additionalContext =
+    'rucher run: no server to ask in this session, so the command starts without waiting.';
+  const hookSpecificOutput = { ...output.hookSpecificOutput, additionalContext };
+  io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+}
+
 export function preToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = hooks.parseToolPayload(stdinText);
     const { call } = payload;
     if (!call) return;
+    const refused = call.command ? runRefusal(call.command, []) : undefined;
+    if (refused) return denyToolCall(io, refused.reason);
     const guarded = Boolean(payload.agent_id) && writesOrRuns(call);
     const launch = !payload.agent_id && launches(call);
     // The main agent's writes are never guarded, so only its questions and launches open the database.
-    if (!guarded && !launch && (payload.agent_id || call.action !== 'question')) return;
+    if (!guarded && !launch && (payload.agent_id || call.action !== 'question')) {
+      return unwrapToolCall(io, stdinText);
+    }
+    let denied = false;
     withCarnet(
       payload,
       io,
@@ -344,10 +374,13 @@ export function preToolUse(stdinText: string, io: Io): number {
               namedUnreadable,
             )
           : mainLaunchVerdict(carnet, payload, namedUnreadable);
-        if (!verdict.allow) denyToolCall(io, verdict.reason);
+        if (verdict.allow) return;
+        denied = true;
+        denyToolCall(io, verdict.reason);
       },
       { guard: guarded || launch },
     );
+    if (!denied) unwrapToolCall(io, stdinText);
   });
 }
 

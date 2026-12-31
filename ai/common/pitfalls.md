@@ -58,6 +58,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Claude Code writes a transcript only at the first message**: a session closed before it has a Carnet row but nothing to resume.
 - **Continuing a conversation under a new id** writes `continued-in` in the old transcript and `derived-from` in the new; Carnet merges the parent into the new id.
 - **PreToolUse cannot tell the main agent from a subagent by matcher**; inside subagents the payload carries `agent_id` and `agent_type`, which find the Carnet agent through `harness_agent_id`.
+- **`CLAUDE_CODE_SHELL_PREFIX` also runs hooks** (live, Claude Code 2.1.358, 2026-12-31): a command has no `CLAUDE_PROJECT_DIR` in its environment, a hook has. It gets one argument, `source <snapshot> … && eval '<command>' < /dev/null && pwd -P >| …`, pipes and here-documents kept as written, and must be an absolute path.
+- **`PreToolUse` hooks all get the call as the model wrote it**, never another hook's `updatedInput`, for SDK and settings hooks alike (live, Claude Code 2.1.358, 2026-12-31): a user's hook reads `rucher run -- …`, wrapper on.
+- **A background command is stopped after 30 minutes** unless its call gives a `timeout`, 2 hours at most (same check).
 - **Kind confusion with a built-in subagent type happens before any skill body loads**: only descriptions, MCP instructions and core rules steer it; the PreToolUse deny on `Agent` is the backstop.
 - **Scratchpads sit under `/tmp/claude-<uid>` on Linux whatever `TMPDIR` says**, and macOS `/tmp` is `/private/tmp`: the guard compares real paths across all known roots.
 - **Pattern guards on Bash judge text, not effects**: quotes, comments and heredocs must be parsed as text; git global options (`-C`, `-c`) must be matched.
@@ -210,6 +213,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **An environment key wins over the stored login**, while `Cursor.auth.status()` only speaks of the login: with a wrong `CURSOR_API_KEY` it says logged in and every call fails with a 401. An expired login reads `logged-out`.
 - **A call refused by `autoReview` gets no end**: close it when the model moves on.
 - **Steering moves a running command to the background**: the model gets an empty result and is told not to wait for it, and may read that its workspace folders changed to none. The steered text says the command is still the agent's to wait for (`src/proof.ts`).
+- **The end of a background command is told to nobody** (seen on a real turn, 2026-12-31): the turn ends and nothing opens another. The server tells the agent, whose answer had the right return code.
 - **A steered message is lost by a cut although Grok says it appended it** (seen on real turns, 2026-12-30): a cancel, restart or pause goes back to the last saved step, and a step is saved only as the next one starts. A message is kept once, after it, a step started, its model call completed and another started (6 of 6 cuts at that point kept it, cuts 100 ms after the first completed step lost it).
 - **A turn cancelled before its first saved step forgets its prompt** (seen 3 of 3, 0.3 to 2.5 s after the send): the conversation goes on without it, and Rucher sends it again with the next message. Such a turn cannot be resumed either: `resumeTurn()` throws `resume_nothing_saved` (read in the SDK's code, not reproduced).
 - **Options are forgotten between processes**: give MCP servers, disallowed tools and local options again to `Agent.resume`.

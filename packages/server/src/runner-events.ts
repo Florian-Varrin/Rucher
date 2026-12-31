@@ -375,3 +375,12 @@ export function isWorkSign(event: RunnerEvent): boolean {
       return false;
   }
 }
+
+/** Follows the calls under way; false when the event changes nothing to them. */
+export function noteTools(tools: Set<string>, event: RunnerEvent): boolean {
+  if (event.type === 'turn-end') tools.clear();
+  else if (event.type !== 'tool') return false;
+  else if (event.status === 'started') tools.add(event.id);
+  else tools.delete(event.id);
+  return true;
+}

@@ -86,6 +86,7 @@ import {
   questionAnswersText,
   questionSkippedText,
   registerRucherQuestions,
+  commandEndedText,
 } from '@rucher/core';
 import {
   type Effort,
@@ -144,12 +145,14 @@ import {
   type ProgressState,
   harnessPermissionMode,
   Permissions,
+  noteTools,
   setCompacting,
   setSuggestion,
   type SuggestionState,
   isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
+import { commandStart, type EndedCommand, type HeavyCommands } from './heavy-commands.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
 import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
@@ -221,6 +224,8 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   runner: Runner;
   token: string;
   activity: RunnerInfo['activity'];
+  // The calls under way.
+  tools: Set<string>;
   // Set from the close request until the runner has stopped: its late events are dropped.
   closing?: Promise<Session>;
   // Told to close for a detach: held until it has.
@@ -280,6 +285,8 @@ export interface RunnersOptions {
   harnessReadTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
+  // Absent while heavy commands reserve nothing.
+  commands?: HeavyCommands | undefined;
   thaw: (agent: number) => void;
   spare: (agent: number) => void;
   emergency: () => string | undefined;
@@ -517,6 +524,23 @@ export class Runners {
   isOpen(session: string): boolean {
     const live = this.live.get(session);
     return !!live && !live.closing && !this.leaving(session) && !this.stopping;
+  }
+
+  /** Tells whoever left a heavy command in the background that it ended, unless its harness does. */
+  commandEnded(command: EndedCommand): void {
+    const { session, agent } = command.owner;
+    if (agent !== undefined) return this.agents.commandEnded(agent, command);
+    const live = this.live.get(session);
+    if (!live || !this.isOpen(session)) return;
+    if (live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    try {
+      const { carnet } = this.resolve(session);
+      const text = commandEndedText(command);
+      this.queue.add(carnet, session, { id: randomUUID(), text }, 'wake');
+      if (live.activity === 'idle') this.dispatch(carnet, live);
+    } catch (error) {
+      this.options.log(`session ${session} not told: ${(error as Error).message}`);
+    }
   }
 
   // The jobs the session leads are told finished, and what it is owed arms its wake.
@@ -1410,10 +1434,14 @@ export class Runners {
       ...(isEffort(session.effort) ? { effort: session.effort } : {}),
       sessionId: session.id,
       systemAppend: start.systemAppend,
-      env: {
-        RUCHER_SESSION_ID: session.id,
-        ...(session.name ? { RUCHER_SESSION_NAME: session.name } : {}),
-      },
+      ...commandStart(
+        this.options.commands,
+        { session: session.id },
+        {
+          RUCHER_SESSION_ID: session.id,
+          ...(session.name ? { RUCHER_SESSION_NAME: session.name } : {}),
+        },
+      ),
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
@@ -1455,6 +1483,7 @@ export class Runners {
       token,
       activity: 'idle',
       unstarted: created,
+      tools: new Set(),
       conversed: start.resume,
       ...(harness.givesSessionState ? {} : { opening: start.resume ? 'resume' : 'startup' }),
       goesOn: false,
@@ -1576,6 +1605,7 @@ export class Runners {
           this.limits.answered(model, live.readAt, `session:${session}`, live.harness.id);
         }
         if (event.type === 'tool') this.noteQuestionCall(live, event);
+        noteTools(live.tools, event);
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -2058,6 +2088,7 @@ export class Runners {
       this.queue.restoreContext(carnet, live.session, live.queue, id);
     }
     this.options.tokens.revoke(live.token);
+    this.options.commands?.close({ session: live.session });
     this.permissions.forget(live.runner);
     this.cancelQuestions(live, { dropped: true });
     this.agents.mainIdle(live.session);
@@ -2815,6 +2846,7 @@ export class Runners {
         `Session ${session.name ?? session.id} is not open in this server: session.resume first`,
       );
     }
+    this.options.commands?.dropWaiting({ session: session.id });
     await live.reconciled;
     if (live.activity === 'idle') return false;
     const carnet = this.resolve(session.id).carnet;

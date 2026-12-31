@@ -55,6 +55,7 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   delivery: true,
   setCompactAt: true,
   promptSuggestions: false,
+  tellsCommandEnd: false,
 };
 
 const PROBE_TIMEOUT_MS = 30_000;

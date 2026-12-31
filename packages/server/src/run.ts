@@ -18,6 +18,8 @@ import { type MainChannel, type RunningServer, startServer } from './server.ts';
 export interface RunServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
+  // How this machine runs `rucher`.
+  rucher?: readonly string[];
   // The Grok adapter's two scripts, when its package is bundled away from them.
   grokScripts?: { worker: string; hookScript: string };
 }
@@ -38,8 +40,15 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         cwd,
         access,
         fenced,
+        reserves: main.reserves,
       });
     },
+    ...(main.reserves
+      ? {
+          commandNoted: (session: string, agent: number | undefined, command: string) =>
+            main.noteCommand(session, agent, command),
+        }
+      : {}),
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
@@ -80,6 +89,7 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
   return startServer({
     env: options.env,
     version: options.version,
+    ...(options.rucher ? { rucher: options.rucher } : {}),
     harness: (store, main) => ({
       ...claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
       history: claudeHistory,

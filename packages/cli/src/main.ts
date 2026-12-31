@@ -62,6 +62,7 @@ import {
   type WithCarnet,
 } from './commands/spec.ts';
 import { runMcp } from './commands/mcp.ts';
+import { run } from './commands/run.ts';
 import {
   serverChat,
   serverRun,
@@ -1671,6 +1672,17 @@ const serverCommand = defineCommand({
   },
 });
 
+// The entry runs it itself when a command follows `--`.
+const runCommand = defineCommand({
+  meta: {
+    name: 'run',
+    description: 'Run a heavy command once the machine has room for it: rucher run -- <command>',
+  },
+  async run({ rawArgs }) {
+    process.exitCode = (await run(rawArgs, processIo())).code;
+  },
+});
+
 const versionCommand = defineCommand({
   meta: {
     name: 'version',
@@ -1738,6 +1750,7 @@ export const main = defineCommand({
     hook: hookCommand,
     statusline: statusLineCommand,
     server: serverCommand,
+    run: runCommand,
     version: versionCommand,
     update: updateCommand,
     mcp: mcpCommand,

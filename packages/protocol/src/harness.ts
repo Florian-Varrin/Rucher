@@ -88,6 +88,18 @@ export interface Capabilities extends HarnessCapabilities {
 
 export type Access = 'read-only' | 'isolated' | 'main';
 
+// How the commands of a conversation ask the server for their points.
+export interface CommandChannel {
+  // Its folder: nothing the conversation runs may write there, `writable` aside.
+  directory: string;
+  // The one folder a sandboxed command must be able to write.
+  writable: string;
+  // Holds something only while a command the adapter noted has not started.
+  notes: string;
+  // Runs `rucher`.
+  rucher: readonly string[];
+}
+
 export interface StartOpts {
   cwd: string;
   dirs: string[];
@@ -109,6 +121,8 @@ export interface StartOpts {
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // Set when heavy commands reserve their points.
+  commands?: CommandChannel;
   // The harness's own permission mode, picked by the autonomy profile.
   permissionMode: string;
   // A request: the harness's own config may override it, the effective value comes back in `context`.

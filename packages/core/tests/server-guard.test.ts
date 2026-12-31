@@ -267,3 +267,37 @@ test.each(HARNESSES)('a report recorded at another path is refused (%s)', (harne
   expect(guard(recorded)).toMatchObject(denied('agent ginto of session pay'));
   expect(guard(recorded, own.id)).toMatchObject(denied('agent ginto'));
 });
+
+test('a denied command stays denied under rucher run, and a heavy one is refused only once they reserve', () => {
+  const { carnet, session, repo } = serverSession();
+  const { agent } = carnet.agents.create(session, { name: 'look', task: 't', kind: 'research' });
+  const config = join(carnet.env.RUCHER_HOME!, 'config');
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, 'config.json'), JSON.stringify({ heavy: [{ command: 'pnpm test' }] }));
+  const reason = (command: string, options: { agent?: number; reserves?: boolean } = {}) =>
+    guardServerCall(carnet, {
+      session,
+      agent: agent.id,
+      tool: 'Bash',
+      input: { command },
+      cwd: repo,
+      access: 'read-only',
+      fenced: true,
+      ...options,
+    })?.reason;
+  const denied = reason('git push');
+  expect(denied).toBeTruthy();
+  expect(reason('rucher run -- git push')).toBe(denied);
+  expect(reason('true && rucher run -- git push')).toBe(denied);
+  expect(reason('npx rucher run -- git push')).toContain('cannot be read');
+  for (const hidden of ['! git push', '(git push)', '{ git push; }', 'cd /x; git commit']) {
+    expect(reason(`rucher run -- ${hidden}`), hidden).toContain('cannot be read');
+  }
+  expect(reason('pnpm test')).toBeUndefined();
+  expect(reason('pnpm test', { reserves: true })).toContain('rucher run -- pnpm test');
+  expect(reason('rucher run -- pnpm test', { reserves: true })).toBeUndefined();
+  // A session's own conversation too.
+  const main = { agent: undefined, reserves: true } as { reserves: boolean };
+  expect(reason('pnpm test', main)).toContain('rucher run -- pnpm test');
+  expect(reason('rucher run rm x', main)).toContain('cannot be read');
+});

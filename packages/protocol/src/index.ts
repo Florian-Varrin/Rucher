@@ -37,6 +37,7 @@ export type {
   RunnerEvent,
   RunnerInput,
   StartOpts,
+  CommandChannel,
 } from './harness.ts';
 export { QUESTION_TOOL } from './harness.ts';
 export {

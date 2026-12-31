@@ -365,6 +365,7 @@ export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.t
 export {
   type GuardVerdict,
   guardServerCall,
+  heavyList,
   journalPermission,
   PERMISSION_USAGE,
   type PermissionVerdict,
@@ -464,7 +465,16 @@ export { eventUsage, formatTokens, formatUsage, launchReason } from '@rucher/ren
 export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export * from './harnesses/served.ts';
-export { shellCommands, shellWrites } from './shell.ts';
+export {
+  namesRun,
+  quotedTexts,
+  RUN_UNREAD,
+  shellCommands,
+  shellWrites,
+  withoutRun,
+} from './shell.ts';
+export * from './heavy.ts';
+export * from './command-channel.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';

@@ -176,6 +176,7 @@ export async function serverRun(io: Io): Promise<number> {
   ).runServer({
     env: io.env,
     version: packageJson.version,
+    rucher: [process.execPath, ...process.execArgv, process.argv[1]!],
     ...(scripts ? { grokScripts: scripts } : {}),
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {

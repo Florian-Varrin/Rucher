@@ -12,6 +12,7 @@ export {
   readBytes,
   readdirEntries,
   readFile,
+  readUntrusted,
   readStart,
   readStartBytes,
   removeEmptyFolder,
@@ -39,6 +40,7 @@ export { findGitTrees, type GitTree, type GitTreeKind, repairWorktree } from './
 export {
   backupFolder,
   backupsDirectory,
+  commandsDirectory,
   corePromptPath,
   databasePath,
   defaultRunDirectory,

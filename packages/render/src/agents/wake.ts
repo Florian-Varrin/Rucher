@@ -49,6 +49,13 @@ export function coldSystemAppend(input: {
 export const ENVIRONMENT_FIXED_MESSAGE =
   'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
 
+/** What the agent is told when a heavy command it left in the background ended. */
+export function commandEndedText(input: { command: string; exitCode: number | null }): string {
+  const how =
+    input.exitCode === null ? 'ended without a return code' : `ended with code ${input.exitCode}`;
+  return `Your background command \`${input.command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
+}
+
 export const GO_ON_MESSAGE = 'Go on with your task, then end with `agent_done` again.';
 
 /** What a loop's agent is told when the agent it sent work back to handed in again. */

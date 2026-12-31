@@ -8,10 +8,17 @@ export interface Word {
   text: string;
   // Holds an expansion or a glob, so its value is not known before the shell runs it.
   dynamic: boolean;
+  // Where it stands in the text it was read from.
+  start: number;
+  end: number;
 }
 
 export interface ShellCommand {
   words: Word[];
+  // Where the command it belongs to starts in the whole text, its assignments left out.
+  start: number;
+  // It runs under `rucher run`.
+  reserved: boolean;
   // undefined when it can't be known, like after cd - or cd $DIR.
   cwd: string | undefined;
   env: Map<string, string | undefined>;
@@ -30,9 +37,28 @@ export interface ShellWrite {
   path: string | undefined;
 }
 
+// A `rucher run --`, from its first letter to the command it runs.
+interface RunWrapper {
+  start: number;
+  end: number;
+}
+
 interface Output {
   commands: ShellCommand[];
   writes: ShellWrite[];
+  // Of the text itself, not of the scripts it quotes.
+  wrappers: RunWrapper[];
+  // Those whose command cannot be told.
+  unread: number;
+  // Every word, quotes removed.
+  texts: string[];
+}
+
+// What a command is inside of.
+interface Within {
+  // Where the command that holds it starts, for one read from a quoted script or a find.
+  start?: number | undefined;
+  reserved?: boolean | undefined;
 }
 
 interface State {
@@ -43,6 +69,17 @@ interface State {
 const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE']);
 const KEYWORDS = new Set(['!', '{', '}', 'if', 'then', 'else', 'elif', 'do', 'while', 'until']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+// Words the shell answers to itself: a program that runs them does nothing of the kind.
+const SHELL_OWN = new Set(
+  `! [[ ]] . : - alias autoload bg bind bindkey break builtin caller case cd chdir command compgen
+  complete compopt continue coproc declare dirs disable disown do done elif else emulate enable esac
+  eval exec exit export fc fg fi float for foreach function functions getopts hash help history if
+  in integer jobs let local logout mapfile nocorrect noglob popd pushd read readarray readonly
+  rehash repeat return select set setopt shift shopt source suspend then time times trap type
+  typeset ulimit umask unalias unfunction unhash unset unsetopt until wait whence while zmodload`.split(
+    /\s+/,
+  ),
+);
 const PLAIN_WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time']);
 const SUDO_VALUES = new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U']);
 const XARGS_VALUES = new Set(['-I', '-L', '-n', '-P', '-d', '-E', '-s', '-a']);
@@ -82,6 +119,7 @@ class Reader {
     private readonly src: string,
     private readonly depth: number,
     private readonly out: Output,
+    private readonly within: Within = {},
   ) {}
 
   walk(state: State, closer: ')' | '`' | null): void {
@@ -89,14 +127,17 @@ class Reader {
     let text = '';
     let dynamic = false;
     let started = false;
+    let from = 0;
+    let to = 0;
     let skipTarget: 'read' | 'write' | false = false;
     let previous: string | null = null;
 
     const endWord = () => {
       if (started) {
-        if (skipTarget === 'write') this.written({ text, dynamic }, state.cwd);
+        const word = { text, dynamic, start: from, end: to };
+        if (skipTarget === 'write') this.written(word, state.cwd);
         if (skipTarget) skipTarget = false;
-        else words.push({ text, dynamic });
+        else words.push(word);
       }
       text = '';
       dynamic = false;
@@ -117,6 +158,8 @@ class Reader {
     };
 
     while (this.pos < this.src.length) {
+      const at = this.pos;
+      const open = started;
       const c = this.src[this.pos] ?? '';
       const next = this.src[this.pos + 1] ?? '';
       if (closer !== null && c === closer) {
@@ -230,6 +273,10 @@ class Reader {
         started = true;
         this.pos++;
       }
+      if (started) {
+        if (!open) from = at;
+        to = this.pos;
+      }
     }
     endCommand(null);
   }
@@ -259,7 +306,7 @@ class Reader {
   }
 
   // 2>&1 and >&- name a descriptor, not a file.
-  private written(word: Word, cwd: string | undefined): void {
+  private written(word: Pick<Word, 'text' | 'dynamic'>, cwd: string | undefined): void {
     if (/^(\d+|-)$/.test(word.text)) return;
     const known = !word.dynamic && (isAbsolute(word.text) || word.text.startsWith('~') || cwd);
     this.out.writes.push({
@@ -281,8 +328,9 @@ class Reader {
     this.heredocs = [];
   }
 
-  private command(all: Word[], state: State, piped: boolean): void {
+  private command(all: Word[], state: State, piped: boolean, within = this.within): void {
     let words = all;
+    this.out.texts.push(...all.map((word) => word.text));
     while (words[0] && KEYWORDS.has(words[0].text)) words = words.slice(1);
     const env = new Map(state.env);
     const assigned = new Map<string, string | undefined>();
@@ -299,16 +347,27 @@ class Reader {
       if (!piped) for (const [name, value] of assigned) state.env.set(name, value);
       return;
     }
-    words = this.unwrap(words, assign);
+    const start = within.start ?? words[0]!.start;
+    const unwrapped = this.unwrap(words, assign);
+    words = unwrapped.words;
+    const reserved = within.reserved === true || unwrapped.reserved;
+    const inner = { start, reserved };
+    // One read from a quoted script is counted nowhere else.
+    if (this.depth > 0) this.out.unread += unwrapped.unread;
+    if (this.depth === 0 && within.start === undefined) {
+      this.out.unread += runsIn(all) - unwrapped.wrappers.length;
+      this.out.wrappers.push(...unwrapped.wrappers);
+    }
     for (const [name, value] of assigned) env.set(name, value);
     const name = words[0]?.text ?? '';
     const args = words.slice(1);
 
-    if (name === 'cd' || name === 'pushd' || name === 'popd') {
+    // Run by a program, they change nothing for what follows.
+    if (!unwrapped.byProgram && (name === 'cd' || name === 'pushd' || name === 'popd')) {
       if (!piped) state.cwd = this.cd(name, args, state.cwd);
       return;
     }
-    if (name === 'export') {
+    if (!unwrapped.byProgram && name === 'export') {
       for (const word of args) if (word.text.includes('=')) assign(word);
       if (!piped) for (const [key, value] of assigned) state.env.set(key, value);
       return;
@@ -316,39 +375,67 @@ class Reader {
     if (this.depth < MAX_DEPTH && SHELLS.has(basename(name))) {
       const flag = args.findIndex((word) => /^-[a-z]*c[a-z]*$/.test(word.text));
       const script = flag === -1 ? undefined : args[flag + 1];
-      if (script) this.nested(script.text, { cwd: state.cwd, env });
+      if (script) this.nested(script.text, { cwd: state.cwd, env }, inner);
       return;
     }
     if (this.depth < MAX_DEPTH && name === 'eval') {
-      this.nested(args.map((word) => word.text).join(' '), { cwd: state.cwd, env });
+      this.nested(args.map((word) => word.text).join(' '), { cwd: state.cwd, env }, inner);
       return;
     }
-    if (basename(name) === 'find') this.found(args, { cwd: state.cwd, env });
+    if (basename(name) === 'find') this.found(args, { cwd: state.cwd, env }, inner);
     if (basename(name) === 'tee') {
       for (const word of args) if (!word.text.startsWith('-')) this.written(word, state.cwd);
     }
-    if (words.length > 0) this.out.commands.push({ words, cwd: state.cwd, env });
+    if (words.length > 0) {
+      this.out.commands.push({ words, start, reserved, cwd: state.cwd, env });
+    }
   }
 
   // The commands find runs; -execdir runs them in a folder that can't be known.
-  private found(args: Word[], state: State): void {
+  private found(args: Word[], state: State, within: Within): void {
     for (let i = 0; i < args.length; i++) {
       const flag = args[i]?.text ?? '';
       if (!FIND_EXEC.has(flag)) continue;
       let end = i + 1;
       while (end < args.length && args[end]?.text !== ';' && args[end]?.text !== '+') end++;
       const cwd = flag.endsWith('dir') ? undefined : state.cwd;
-      this.command(args.slice(i + 1, end), { cwd, env: new Map(state.env) }, true);
+      this.command(args.slice(i + 1, end), { cwd, env: new Map(state.env) }, true, within);
       i = end;
     }
   }
 
-  private unwrap(start: Word[], assign: (word: Word) => void): Word[] {
+  private unwrap(
+    start: Word[],
+    assign: (word: Word) => void,
+  ): {
+    words: Word[];
+    reserved: boolean;
+    byProgram: boolean;
+    wrappers: RunWrapper[];
+    unread: number;
+  } {
     let words = start;
+    const wrappers: RunWrapper[] = [];
+    let reserved = false;
+    let byProgram = false;
+    let unread = 0;
     for (;;) {
       const name = basename(words[0]?.text ?? '');
       let i = 1;
-      if (name === 'env') {
+      if (isRun(words, 0)) {
+        reserved = true;
+        const separator = words.findIndex((word) => word.text === '--');
+        i = separator === -1 ? words.length : separator + 1;
+        const real = words[i];
+        // With an option, it is not known what it would do.
+        const from = i;
+        while (isAssignment(words[i])) assign(words[i++]!);
+        // One that expands may hold several words, the program among them.
+        const known = !words.slice(from, i).some((word) => word.dynamic);
+        if (separator === 2 && real && known && isPlainProgram(words[i])) {
+          wrappers.push({ start: words[0]!.start, end: real.start });
+        } else unread += 1;
+      } else if (name === 'env') {
         while (words[i] && (words[i]?.text.startsWith('-') || words[i]?.text.includes('='))) {
           const word = words[i] as Word;
           if (word.text.includes('=') && !word.text.startsWith('-')) assign(word);
@@ -369,8 +456,9 @@ class Reader {
         // The duration.
         if (name === 'timeout') i++;
       } else {
-        return words;
+        return { words, reserved, byProgram, wrappers, unread };
       }
+      if (!SHELL_OWN.has(name)) byProgram = true;
       words = words.slice(i);
     }
   }
@@ -384,13 +472,26 @@ class Reader {
     return cwd === undefined ? undefined : absolute(target.text, cwd);
   }
 
-  private nested(script: string, state: State): void {
-    new Reader(script, this.depth + 1, this.out).walk(state, null);
+  private nested(script: string, state: State, within: Within): void {
+    new Reader(script, this.depth + 1, this.out, within).walk(state, null);
   }
 }
 
+const isAssignment = (word: Word | undefined) => /^[A-Za-z_]\w*=/.test(word?.text ?? '');
+
+/** Whether a program answers to this word, in the shell and out of it alike. */
+export function isPlainProgram(word: Word | undefined): boolean {
+  if (!word || word.dynamic) return false;
+  return word.text !== '' && !SHELL_OWN.has(word.text) && !/^-|[(){}=]/.test(word.text);
+}
+
+const isRun = (words: readonly Word[], at: number) =>
+  basename(words[at]?.text ?? '') === 'rucher' && words[at + 1]?.text === 'run';
+
+const runsIn = (words: readonly Word[]) => words.filter((_, at) => isRun(words, at)).length;
+
 function read(command: string, cwd: string | undefined, depth: number): Output {
-  const out: Output = { commands: [], writes: [] };
+  const out: Output = { commands: [], writes: [], wrappers: [], unread: 0, texts: [] };
   new Reader(command, depth, out).walk({ cwd, env: new Map() }, null);
   return out;
 }
@@ -407,6 +508,57 @@ export function shellCommands(command: string, cwd: string | undefined): ShellCo
   return commandsOf(command, cwd, 0);
 }
 
+export const RUN_UNREAD =
+  'What `rucher run` would run here cannot be read, so it is refused: write it as `rucher run -- <command>`, with no option, where <command> starts with a plain program: no shell keyword, group, builtin or variable, no other `rucher run` inside, and redirections after it. Put `cd` and `export` before it.';
+
+export type Unwrapped =
+  // The text to run in its place; `reserved` when it had a `rucher run`.
+  | { command: string; reserved: boolean }
+  // One of its `rucher run` hides what it would run.
+  | { unread: true };
+
+/**
+ * The command without its `rucher run --`, for rules that read the text as written. What it quotes
+ * is left as it is: those rules see it whole.
+ */
+export function withoutRun(command: string): Unwrapped {
+  const { wrappers, unread } = read(command, undefined, 0);
+  if (unread > 0) return { unread: true };
+  // A redirection in there would go with it.
+  if (wrappers.some(({ start, end }) => /[<>]/.test(command.slice(start, end)))) {
+    return { unread: true };
+  }
+  const inOrder = wrappers.toSorted((a, b) => b.start - a.start);
+  const text = inOrder.reduce(
+    (left, { start, end }) => left.slice(0, start) + left.slice(end),
+    command,
+  );
+  // The rules that read this text must find none to go by, quoted ones included.
+  if (wrappers.length > 0 && namesRun(text)) return { unread: true };
+  return { command: text, reserved: wrappers.length > 0 };
+}
+
+const unquoted = (command: string) => command.replace(/['"\\]/g, '');
+
+/** Whether the text names `rucher run` anywhere, even quoted. */
+export function namesRun(command: string): boolean {
+  return /\brucher\s+run\b/.test(unquoted(command));
+}
+
+/** Whether it sets what `rucher run` goes by, ahead of one. */
+export function misleadsRun(command: string): boolean {
+  return /RUCHER_COMMAND_(?:CHANNEL|MARK)\b[\s\S]*\brucher\s+run\b/.test(unquoted(command));
+}
+
+/** Every text a script quotes, those inside others included. */
+export function quotedTexts(script: string, depth = 4): string[] {
+  const { texts } = read(script, undefined, MAX_DEPTH);
+  if (depth === 0) return texts;
+  return texts.flatMap((text) =>
+    /\s/.test(text) && text !== script ? [text, ...quotedTexts(text, depth - 1)] : [text],
+  );
+}
+
 function gitCall(cmd: ShellCommand): GitCall[] {
   const words = cmd.words;
   let base = cmd.cwd;
@@ -419,7 +571,7 @@ function gitCall(cmd: ShellCommand): GitCall[] {
     const option = at === -1 ? word.text : word.text.slice(0, at);
     let value: Word | undefined;
     if (at !== -1) {
-      value = { text: word.text.slice(at + 1), dynamic: word.dynamic };
+      value = { ...word, text: word.text.slice(at + 1) };
       i++;
     } else if (GIT_VALUES.has(option)) {
       value = words[i + 1];
@@ -445,7 +597,7 @@ function gitCall(cmd: ShellCommand): GitCall[] {
     if (alias.startsWith('!')) return gitCallsIn(commandsOf(alias.slice(1), base, MAX_DEPTH));
     const [first = '', ...more] = alias.trim().split(/\s+/);
     verb = first;
-    rest = [...more.map((text) => ({ text, dynamic: false })), ...rest];
+    rest = [...more.map((text) => ({ ...verbWord, text, dynamic: false })), ...rest];
   }
   const resolved = (path: string | undefined) =>
     path === undefined || base === undefined ? undefined : absolute(path, base);

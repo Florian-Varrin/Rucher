@@ -2,11 +2,13 @@ import {
   chmodSync,
   appendFileSync,
   closeSync,
+  constants,
   copyFileSync,
   type CopySyncOptions,
   cpSync,
   type Dirent,
   existsSync,
+  fstatSync,
   lstatSync,
   type MakeDirectoryOptions,
   mkdirSync,
@@ -29,6 +31,29 @@ import { dirname, join } from 'node:path';
 
 export function readFile(path: string): string {
   return readFileSync(path, 'utf8');
+}
+
+/**
+ * A file someone else may have put there: no link is followed, nothing but a plain file is read,
+ * and none over `bytes`. Undefined when it is not one.
+ */
+export function readUntrusted(path: string, bytes: number): string | undefined {
+  let fd: number;
+  try {
+    // Without O_NONBLOCK, opening a pipe waits for its writer. Windows has neither flag, and an
+    // undefined one counts for nothing here.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const stats = fstatSync(fd);
+    return stats.isFile() && stats.size <= bytes ? readFileSync(fd, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function removeFile(path: string): void {

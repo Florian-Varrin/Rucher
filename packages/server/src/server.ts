@@ -102,6 +102,7 @@ import {
   sensorOverride,
   roomSettings,
   sensorContext,
+  heavyList,
   triagedContexts,
   replyLineView,
   settleApplyReply,
@@ -191,6 +192,7 @@ import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
+import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
@@ -240,6 +242,10 @@ export interface ServerOptions {
   machine?: MachineMonitor;
   // How long a pause and the brake wait; the defaults suit a real machine.
   pause?: (PauserTimes & { toolWaitMs?: number; answerMs?: number }) | undefined;
+  // Shares out the points of heavy commands; absent, none reserves any and none is refused for it.
+  commands?: CommandRoom;
+  // How this machine runs `rucher`, for the commands of its agents.
+  rucher?: readonly string[];
   // What chooses who starts, the plain rule unless said.
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
@@ -261,7 +267,16 @@ export interface MainChannel {
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
   // Being paused, it starts no new tool call.
   agentPausing(agent: number): boolean;
+  // Heavy commands reserve their points.
+  readonly reserves: boolean;
+  // `rucher run` was taken out of a call: its command reserves once it starts.
+  noteCommand(session: string, agent: number | undefined, command: string): void;
 }
+
+const ownerOf = (session: string, agent: number | undefined) => ({
+  session,
+  ...(agent === undefined ? {} : { agent }),
+});
 
 export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
@@ -411,6 +426,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     calmMs: options.pause?.calmMs,
   });
   let pauser: Pauser | undefined;
+  let commands: HeavyCommands | undefined;
   let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
@@ -2686,13 +2702,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();
     relay = new Relay(store, feed);
+    commands = options.commands && heavyCommands(options.commands);
     const channel: MainChannel = {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
+      reserves: commands !== undefined,
+      noteCommand: (session, agent, command) => commands?.note(ownerOf(session, agent), command),
       processStarted: (session, agent, pid, mark) =>
-        machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
+        machine.track(ownerOf(session, agent), mark, pid),
     };
     harness = options.harness(store, channel);
     others = options.otherHarnesses?.(store, channel) ?? [];
@@ -2718,6 +2737,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       harnessReadTimeoutMs: options.harnessReadTimeoutMs,
       room,
       machine,
+      commands,
       thaw: (agent) => pauser?.release(agent),
       spare: (agent) => pauser?.spare(agent),
       emergency: () => pauser?.emergency(),
@@ -2785,6 +2805,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   // Not awaited: a harness slow to answer does not hold the server back.
   void runners.readModels();
+
+  function heavyCommands(shares: CommandRoom): HeavyCommands {
+    const { loadJournal } = store!.workspace(null);
+    return new HeavyCommands({
+      env,
+      room: shares,
+      machine,
+      rucher: options.rucher ?? [process.execPath, process.argv[1]!],
+      heavy: (session) => heavyList(store!.forSession(session)),
+      journal: {
+        ask: ({ session, agent = null }, command, points) => {
+          const agentName =
+            agent === null ? null : (store!.workspace(null).agents.byId(agent)?.name ?? null);
+          return loadJournal.askCommand({ session, agent, agentName, command, points });
+        },
+        start: (id) => loadJournal.startCommand(id),
+        end: (id, end) => loadJournal.endCommand(id, end),
+        open: () => loadJournal.openCommands().map(({ id }) => id),
+      },
+      ended: (command) => runners.commandEnded(command),
+      log: (line) => log.write(line),
+    });
+  }
 
   function readChanges(read: 'poll' | 'settleAll'): void {
     try {
@@ -3049,6 +3092,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);
+      commands?.stop();
       machine.stop();
       unread?.();
       // Before anything is asked of them.

@@ -424,6 +424,8 @@ export const HarnessCapabilitiesSchema = z.object({
   setCompactAt: z.boolean(),
   // Proposes the human's next message. Absent on an older server.
   promptSuggestions: z.boolean().optional(),
+  // Tells the model by itself that a command left in the background ended.
+  tellsCommandEnd: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 

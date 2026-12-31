@@ -1,5 +1,7 @@
 import type { Agent, Decision } from '@rucher/carnet';
+import { lenientSetting } from '@rucher/config';
 import type { PermissionScope } from '@rucher/protocol';
+import { rucherPaths } from '@rucher/system';
 import { agentCallContext, agentRoots } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import {
@@ -15,6 +17,7 @@ import {
   type ToolCall,
   type Verdict,
 } from './guard.ts';
+import { type HeavyEntry, runRefusal } from './heavy.ts';
 import { loadableWorkspace, type Workspace } from './workspace/workspace.ts';
 import { findHarnessDialect } from '@rucher/render';
 
@@ -110,11 +113,22 @@ function otherAgentZone(
   return undefined;
 }
 
+/** The commands that reserve their points in this workspace. */
+export function heavyList(carnet: Pick<Carnet, 'env' | 'workspace'>): readonly HeavyEntry[] {
+  const { config } = rucherPaths(carnet.env);
+  return (lenientSetting(config, carnet.workspace, 'heavy') as HeavyEntry[] | undefined) ?? [];
+}
+
 function judge(
   carnet: Carnet,
-  call: ServerToolCall & { fenced: boolean },
+  call: ServerToolCall & { fenced: boolean; reserves?: boolean | undefined },
   toolCall: ToolCall,
 ): Verdict {
+  if (toolCall.action === 'shell' && toolCall.command) {
+    const heavy = call.reserves ? heavyList(carnet) : [];
+    const refused = runRefusal(toolCall.command, heavy);
+    if (refused) return deny(refused.rule, refused.reason);
+  }
   const crossed = otherAgentZone(carnet, call, toolCall);
   if (crossed) return deny('write-other-agent', crossed);
   if (call.agent === undefined) return ALLOW;
@@ -133,7 +147,13 @@ function judge(
  */
 export function guardServerCall(
   carnet: Carnet,
-  call: ServerToolCall & { cwd: string; access: Access; fenced: boolean },
+  call: ServerToolCall & {
+    cwd: string;
+    access: Access;
+    fenced: boolean;
+    // Heavy commands reserve their points: one that does not is refused.
+    reserves?: boolean;
+  },
 ): GuardVerdict | undefined {
   const started = performance.now();
   const toolCall = neutralCall(carnet, call);
