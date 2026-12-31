@@ -2,14 +2,16 @@
 
 ## Levels
 
-Every agent has a level, the load it is expected to put on the machine. Each takes points of the machine's room, at most all of it: an agent that costs more than the room still starts, alone.
+Every agent has a level, the load it is expected to put on the machine. It says how many points of the machine's [room](#room) the agent starts with; from then on its points [follow what it uses](#points-that-follow-use).
 
-| Level | Points | Default description                                                         |
-| ----- | ------ | --------------------------------------------------------------------------- |
-| 1     | 1      | Light: reads and edits files.                                               |
-| 2     | 2      | Medium: runs a few tests or a small build.                                  |
-| 3     | 4      | Heavy: keeps the application or a simulator running, or runs a large build. |
-| 4     | 8      | Very heavy: several heavy programs at once, a 3D render or a local model.   |
+| Level | Points | Default description                                                      |
+| ----- | ------ | ------------------------------------------------------------------------ |
+| 1     | 1      | Light: reads and edits files.                                            |
+| 2     | 2      | Medium: runs a few tests or a small build.                               |
+| 3     | 4      | Heavy: keeps the application or a simulator open.                        |
+| 4     | 8      | Very heavy: keeps several heavy programs open at once, or a local model. |
+
+A level leaves out full test suites and large builds: these are [heavy commands](#heavy-commands), which reserve points of their own.
 
 An agent takes the level said at its launch or in its launch proposal, else its plan step's, else its [preset](../presets.md)'s, else its kind's: the kind's `level` (3 for `verify`), else 1 for a read-only kind and 2 for a kind that may change code. A promotion takes the new kind's, and keeps a level given to the agent only when that one is higher.
 
@@ -17,7 +19,7 @@ The session and an agent that writes a plan are told the descriptions, as the [c
 
 ## Room
 
-The server starts no agent without room for it: a launch, a resume, a message that would resume one, and `apply.check` all ask the same question, in every session. There is room when the agent's points fit in what the running agents leave of [`machine.points`](../config.md#the-machine), and no limit is passed, close or emergency: a sensor near its critical point for long enough, too little memory available, or the processors busy for too long. A computer with no temperature sensor is judged by processors and memory only. A running `apply.check` counts as a level 3 agent. The main conversations of sessions, the orchestrators, and the agents of terminal sessions neither wait nor take points.
+The server starts no agent without room for it: a launch, a resume, a message that would resume one, and `apply.check` all ask the same question, in every session. There is room when the points of the agent's level fit in what the running agents and [heavy commands](#heavy-commands) leave of the [total](#the-total), and no limit is passed, close or emergency: a sensor near its critical point for long enough, too little memory available, or the processors busy for too long. A computer with no temperature sensor is judged by processors and memory only. An agent that costs more than the total still starts, once nothing else holds points. `apply.check` reserves points as a heavy command does. The main conversations of sessions and the orchestrators neither wait nor take points, but their heavy commands do. The agents of terminal sessions do neither.
 
 An agent without room waits in a queue, oldest first. A lighter one may start before an older one that does not fit, until that one has waited 10 minutes; nothing then passes it. The agent's note says that it waits and why (`waiting for room: the room is full`), whatever its status, its view carries `waitingForRoom`, and its session is told once. Agents whose turn ended with no hand-in keep their room until someone writes to them: the reason of a full room names them (`the room is full: cache waits for you`). A message to a waiting agent is `queued`, and can be withdrawn. The agent starts by itself, with what was sent to it meanwhile. The queue is kept through a server restart, in its order, with those messages.
 
@@ -26,6 +28,40 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 **What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
 
 While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent it holds or pauses. While the machine is calm, nothing else shows. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
+
+### Points that follow use
+
+One point is 2 processor threads kept busy or 4 GiB of memory. An agent's use is measured by both, and the one worth more points counts. It covers the agent and every program it started, such as a dev server or a browser, but not its heavy commands. The value of a point is fixed: it does not depend on `machine.points`.
+
+- **Up**: when the agent uses more than its points for 30 seconds, it goes up one step (1, 2, 4, 8). A short peak changes nothing.
+- **Down**: when what it uses fits in the step below for 2 minutes, it goes down one step. From 8 points to 1 takes 6 minutes.
+- **Bounds**: a running agent holds at least 1 point and at most 8. An agent that handed in holds none.
+- **Over the total**: a rise may take the points held past the total. No agent is stopped for it; none starts until there is room.
+- **Going on**: an agent that starts again (a promotion, a resume) has the points of its level. One that the machine [paused](#pause-and-emergency-brake) has those it held, when they are more.
+- **Not measured**: one missed reading changes nothing. After 15 seconds without one, the agent has the points of its level again, unless one of its heavy commands waits or runs. On Windows, where processes are not measured, an agent therefore keeps the points of its level.
+
+### Heavy commands
+
+A full test suite, end-to-end tests or a large build reserves its own points before it runs, in the same room as the agents, and gives them back when it ends. Agents, orchestrators and sessions of the server are all told to run them through [`rucher run`](../reference/cli.md#rucher-run), which says how it is written and what it leaves unchanged.
+
+- **Points**: 4, or what the [`heavy`](../config.md#detailed-keys) list of the config says. They do not change while the command runs.
+- **The agent meanwhile**: it goes down to 1 point as soon as it asks. If its other programs use more, it goes up again by the rule above.
+- **Order**: heavy commands go first, then paused agents, then new ones. Among commands the oldest goes first, and no lighter one passes it. While one waits for points, no agent starts.
+- **The first always starts**: when no heavy command runs, the oldest one starts even without free points, so that agents and commands never wait for each other. Only a limit passed holds it back.
+- **Without `rucher run`**: an agent or a session that runs a command of the `heavy` list bare is refused, and given the exact line to run instead.
+- **Stop**: stopping an agent drops its command that waits. One that runs goes on, and keeps its points until it ends. Closing or pausing the agent gives back everything, its own points and its commands'.
+- **Server restart**: a command that runs goes on and keeps its points. One that waited does not start.
+- **On Windows**, the commands of Claude Code reserve nothing.
+
+### The total
+
+The total is what the room offers now. [`machine.points`](../config.md#the-machine) is its limit: the total goes under it when the machine has less to give, never over it. A lower total stops no agent; it only keeps new ones from starting.
+
+- **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as `machine.points`, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
+- **Heat**: each heat limit passed, [close or emergency](#pause-and-emergency-brake), takes 2 points at once.
+- **Back up**: 1 point for every 3 calm minutes, with no heat limit passed and other programs leaving more than the total.
+- **Never under 2 points**, or `machine.points` when that is less.
+- **Not measured**: other programs are measured on Linux only, and lower nothing elsewhere. If their measure fails after they lowered the total, what they took comes back only once they are measured again; what heat took comes back as usual.
 
 ### The orchestrator chooses
 
@@ -81,12 +117,12 @@ Some sensors declare a critical point far under what they reach at work. The ser
 
 ## Machine readings
 
-While it runs, the server reads the machine and its agents every 5 seconds. They decide whether there is [room](#room) to start an agent, and whether to [pause one](#pause-and-emergency-brake).
+While it runs, the server reads the machine and its agents every 5 seconds. They decide the [points](#points-that-follow-use) of each agent and the [total](#the-total), whether there is [room](#room) to start an agent, and whether to [pause one](#pause-and-emergency-brake).
 
 - **Machine**: processor use, available memory, and every temperature sensor with a believable reading, with the critical point it declares, and how long it has been past a limit. Placeholder readings (1 °C, a limit of -274 °C) are left out; a sensor with no critical point is followed only if [the config](../config.md#sensors) gives it a limit. A machine with no sensor is read for processor and memory.
 - **Each agent and session**: processor and memory of its Claude Code process and everything that process started, detached processes included, and what it left running after it stopped. The server finds them through the `RUCHER_PROCESS_MARK` variable it sets on Claude Code, which children inherit. A program that erases its variables, as Chrome does, is found through its parent or the Unix session its command opened, and stays counted, and ended with its agent, once both are gone; the server looks for new programs every second for that.
-- **Heavy commands**: a command that carries its own `RUCHER_COMMAND_MARK` is measured apart, and left out of its agent's or session's use. It ends with its agent.
-- **Other programs**: processor and memory of everything outside Rucher together, such as an editor, a browser you opened or tests you run in a terminal. Rucher, its app, its agents, its sessions (those in a terminal too) and all they start are never part of it. One exception: after a server restart, a browser that erased its variables and whose parents are gone counts here, since the server no longer knows which agent started it. Measured on Linux only. Nothing depends on it yet.
+- **Heavy commands**: a command that carries its own `RUCHER_COMMAND_MARK` is measured apart, and left out of its agent's or session's use, since it has [points of its own](#heavy-commands). It ends with its agent.
+- **Other programs**: processor and memory of everything outside Rucher together, such as an editor, a browser you opened or tests you run in a terminal. Rucher, its app, its agents, its sessions (those in a terminal too) and all they start are never part of it. One exception: after a server restart, a browser that erased its variables and whose parents are gone counts here, since the server no longer knows which agent started it. Measured on Linux only. They lower the [total](#the-total).
 - **Not counted**: a container that an agent starts through a daemon such as Docker is not its child. Programs left running by earlier agents are no longer counted once the server restarts, an update included.
 - **Containers**: a server running inside a container, or as a service with a memory limit, reads the memory of the whole host, not of its limit.
 - **macOS and Windows**: no sensor is read. On macOS processes are followed through their parents, so one that detaches before a reading is missed, and other programs are not measured. On Windows processes are not measured.

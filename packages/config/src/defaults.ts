@@ -16,8 +16,8 @@ export const RUCHER_DEFAULTS: ConfigFile = {
     levels: {
       '1': 'Light: reads and edits files.',
       '2': 'Medium: runs a few tests or a small build.',
-      '3': 'Heavy: keeps the application or a simulator running, or runs a large build.',
-      '4': 'Very heavy: several heavy programs at once, a 3D render or a local model.',
+      '3': 'Heavy: keeps the application or a simulator open.',
+      '4': 'Very heavy: keeps several heavy programs open at once, or a local model.',
     },
     close: { margin: 8, seconds: 60, availableMemory: 15, cpu: 85 },
     brake: { margin: 4, seconds: 20, availableMemory: 6 },

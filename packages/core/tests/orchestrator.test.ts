@@ -1,7 +1,7 @@
 import { toolPayload } from './guard-helpers.ts';
 import { writeFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
-import { agentTag } from '@rucher/render';
+import { agentTag, HEAVY_COMMAND_RULE } from '@rucher/render';
 import { agentCallContext, prepareAgentStart } from '../src/agent-runtime.ts';
 import { checkToolCall } from '../src/guard.ts';
 import { subagentVerdict } from '../src/hook/post-tool-use.ts';
@@ -56,6 +56,7 @@ test('its brief, its start and resume hold no contract', () => {
   for (const cold of [false, true]) {
     const start = prepareAgentStart(carnet, agent, session(carnet), { cold });
     expect(start.access).toBe('read-only');
+    if (cold) expect(start.systemAppend).toContain(HEAVY_COMMAND_RULE);
     expect(start.firstMessage()).toContain('conductor');
   }
   expect(resumeSummary(carnet, session(carnet))).toContain('1 running');

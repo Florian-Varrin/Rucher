@@ -41,7 +41,7 @@ import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { contextAppend, workspaceContext } from './context-files.ts';
-import { findHarnessDialect } from '@rucher/render';
+import { findHarnessDialect, HEAVY_COMMAND_RULE } from '@rucher/render';
 import { withDomainRules } from './domains.ts';
 import type { HeldPush } from './push.ts';
 
@@ -321,7 +321,7 @@ export interface AgentStart {
 
 function agentRules(workspace: Workspace): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}`;
+  const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}\n${HEAVY_COMMAND_RULE}`;
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
@@ -411,7 +411,11 @@ export function prepareAgentStart(
       ? {
           ...base,
           systemAppend: withRepoContext(
-            coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+            coldSystemAppend({
+              kind: kindWord(agent),
+              contract: undefined,
+              rules: HEAVY_COMMAND_RULE,
+            }),
             workspace,
             agent,
           ),
