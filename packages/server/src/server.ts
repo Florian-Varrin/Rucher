@@ -197,7 +197,7 @@ import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
-import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
+import { type CommandRoom, type EndedCommand, HeavyCommands } from './heavy-commands.ts';
 import { RaiseProposer } from './raise-proposer.ts';
 import { Room, type RoomContents } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
@@ -433,6 +433,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
   let pauser: Pauser | undefined;
   let commands: HeavyCommands;
+  const endedEarly: EndedCommand[] = [];
   let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
@@ -1036,6 +1037,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     unapply: takeBack,
     resolveApply: settleApply,
     commit: commitAgent,
+    endsWithHandIn: (session, agent) => commands.warnOfEnd(ownerOf(session, agent)),
     room: () => roomNow(),
     endJob,
     push: async (session, held) => ({
@@ -2802,6 +2804,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       wakeDelayMs: options.wakeDelayMs,
       history: options.history,
     });
+    for (const command of endedEarly.splice(0)) runners.commandEnded(command);
     scheduler = new Scheduler({
       store,
       runners,
@@ -2882,7 +2885,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       frozen: ({ agent }) => agent !== undefined && pauser?.holds(agent) === true,
       // One found again may end before there is anyone to tell.
-      ended: (command) => (runners as Runners | undefined)?.commandEnded(command),
+      ended: (command) => {
+        const told = runners as Runners | undefined;
+        if (told) told.commandEnded(command);
+        else endedEarly.push(command);
+      },
       log: (line) => log.write(line),
     });
   }

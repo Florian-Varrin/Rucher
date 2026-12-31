@@ -14,9 +14,9 @@ const SIZE = { processors: 22, memory: 61 * GIB };
 const others = (cpu: number, gib = 0): Usage => ({ cpu, memory: gib * GIB });
 
 // A machine read every 5 seconds on a fake clock.
-function machine(limit = 10, size = SIZE) {
+function machine(limit = 10, size = SIZE, heated?: number) {
   let now = 0;
-  let state = startTotal(limit, now);
+  let state = startTotal(limit, now, heated);
   const read = (over: Partial<TotalReading> = {}) => {
     now += STEP;
     state = followTotal(state, { now, limit, size, others: others(0), hot: [], ...over });
@@ -226,4 +226,15 @@ test('a new limit counts at once, a lowered total still comes back slowly', () =
   expect(lowered.read({ limit: 12 })).toBe(8);
   expect(lowered.read({ limit: 6 })).toBe(6);
   expect(lowered.reasons).toEqual({});
+});
+
+test('a total that heat had lowered starts lowered, and comes back by calm minutes', () => {
+  const heated = machine(10, SIZE, 6);
+  // Still hot: not lowered twice for it.
+  expect(heated.read({ hot: ['close'] })).toBe(6);
+  expect(heated.during(REGAIN_MS)).toBe(6);
+  expect(heated.read()).toBe(7);
+  expect(heated.during(REGAIN_MS * 3)).toBe(10);
+  expect(startTotal(10, 0, 6).reasons).toEqual({ heat: true });
+  expect(startTotal(5, 0, 6)).toEqual(startTotal(5, 0));
 });

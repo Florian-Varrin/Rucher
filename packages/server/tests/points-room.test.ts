@@ -87,8 +87,8 @@ function shared(points: number) {
   const journal = store.workspace(null).loadJournal;
   const machine = fakeMachine();
   const clock = { now: Date.now() };
-  const server = () =>
-    new Room({
+  const server = () => {
+    const made = new Room({
       env,
       machine: machine.monitor,
       now: () => clock.now,
@@ -97,6 +97,9 @@ function shared(points: number) {
       journal: () => journal,
       nameOf: (agent) => `a${agent}`,
     });
+    cleanups.unshift(() => made.stop());
+    return made;
+  };
   const room = server();
   const running = new Map<number, RunningAgent>();
   room.running = () => [...running.values()];
@@ -480,6 +483,43 @@ test('a load of the agents alone lowers nothing, unless the machine gets hot', (
   ]);
 });
 
+test('a total that heat lowered is still lowered under the next server', () => {
+  const { room, server, pass, machine, clock } = shared(8);
+  machine.others = { cpu: 0.2, memory: GIB };
+  machine.hot = 93;
+  pass(5);
+  machine.hot = 0;
+  room.stop();
+  const next = server();
+  expect(next.contents()).toMatchObject({ total: 6, lowered: { heat: true } });
+  const calm = (minutes: number) => {
+    for (let at = 0; at < minutes * 60_000; at += READING_MS) {
+      clock.now += READING_MS;
+      next.read();
+    }
+    return next.contents().total;
+  };
+  expect(calm(2)).toBe(6);
+  expect(calm(2)).toBe(7);
+  expect(calm(3)).toBe(8);
+});
+
+test('an agent that waits while its own command runs needs 1 point', () => {
+  const { room, runs, ticket, command, running } = shared(8);
+  room.keep(command('suite', 1));
+  runs(2, 2);
+  runs(3, 1);
+  // 1 point is left.
+  room.request(ticket(4, 2));
+  expect(room.contents().waits).toMatchObject([{ id: 4, points: 2 }]);
+  expect(room.fits(2)).toBe(false);
+  expect(room.fits(2, 1)).toBe(true);
+  room.drop('4');
+  room.request(ticket(1, 2));
+  expect(running.has(1)).toBe(true);
+  expect(room.heldBy(1)).toBe(1);
+});
+
 test('an agent larger than the total starts once it is alone', () => {
   const { room, runs, running, ticket, pass, machine } = shared(8);
   runs(1, 1);
@@ -506,9 +546,15 @@ test('a new limit in the config counts without waiting for a reading', () => {
   ]);
 });
 
-async function serve(points: number, given = home(points), machine = fakeMachine()) {
+async function serve(
+  points: number,
+  given = home(points),
+  machine = fakeMachine(),
+  { tells = false } = {},
+) {
   const { root, env } = given;
   const harness = fakeHarness();
+  harness.capabilities.tellsCommandEnd = tells;
   const server = await startServer({
     env,
     version: '0.0.0-test',
@@ -555,18 +601,19 @@ async function serve(points: number, given = home(points), machine = fakeMachine
     return agent.id;
   };
   const runnerOf = (id: number) => harness.runners.findLast((one) => one.opts.agent?.id === id);
-  return { given, server, client, machine, inCarnet, session, launch, runnerOf };
+  const main = () => harness.runners.findLast((one) => !one.opts.agent);
+  return { given, server, client, machine, inCarnet, session, launch, runnerOf, main };
 }
 
 // What `rucher run` writes, from inside a conversation.
-function asking(runner: FakeRunner) {
+function asking(runner: FakeRunner, command = 'pnpm test') {
   const { writable } = runner.opts.commands!;
   const id = randomUUID();
   let beat = 0;
   const say = (state: CommandRequest['state']) =>
     writeFileSync(
       join(writable, `${id}.json`),
-      JSON.stringify({ state, command: 'pnpm test', beat: ++beat, exitCode: 0 }),
+      JSON.stringify({ state, command, beat: ++beat, exitCode: 0 }),
     );
   say('asking');
   return say;
@@ -694,4 +741,99 @@ test('after a restart a running command is found again, and counted once', async
   say('ended');
   await until(() => second.runnerOf(two) !== undefined, 'the one that waited');
   expect(waits()).toEqual([]);
+});
+
+test('the end of a command found again is told, whatever the harness says it tells', async () => {
+  const first = await serve(10);
+  const cart = first.session('cart');
+  const agents = [await first.launch(cart, 'early', 1), await first.launch(cart, 'late', 1)];
+  const says = [];
+  for (const id of agents) says.push(asking(first.runnerOf(id)!));
+  const open = () => first.inCarnet((carnet) => carnet.loadJournal.openCommands());
+  await until(() => open().filter((one) => one.startedAt).length === 2, 'both started');
+  for (const say of says) say('running');
+  await first.server.stop();
+  // Before any server sees it.
+  says[0]!('ended');
+
+  const second = await serve(10, first.given, fakeMachine(), { tells: true });
+  await until(() => open().length === 1, 'the end of the first');
+  await second.client.request('agent.resume', { session: cart, agents: ['early', 'late'] });
+  const texts = (id: number) => second.runnerOf(id)?.sent.map(({ text }) => text) ?? [];
+  const ends = (id: number) => texts(id).filter((text) => text.includes('ended with code 0'));
+  await until(() => texts(agents[0]!).length > 0 && texts(agents[1]!).length > 0, 'both back');
+  expect(ends(agents[0]!)).toHaveLength(1);
+  expect(ends(agents[1]!)).toHaveLength(0);
+  says[1]!('ended');
+  await until(() => ends(agents[1]!).length === 1, 'the end of the second');
+  expect(ends(agents[0]!)).toHaveLength(1);
+  expect(open()).toEqual([]);
+});
+
+test('a session is told of the end of its command found again, open or not', async () => {
+  const first = await serve(10);
+  const { session } = await first.client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const open = () => first.inCarnet((carnet) => carnet.loadJournal.openCommands());
+  const says = [asking(first.main()!, 'suite 1'), asking(first.main()!, 'suite 2')];
+  await until(() => open().filter((one) => one.startedAt).length === 2, 'both started');
+  for (const say of says) say('running');
+  await first.server.stop();
+
+  const second = await serve(10, first.given, fakeMachine(), { tells: true });
+  says[0]!('ended');
+  await until(() => open().length === 1, 'the end of the first');
+  const queued = () => first.inCarnet((carnet) => carnet.queue.list(session.id));
+  // Sent, or kept for it; a message handed to the runner may still be in both.
+  const told = (command: string) =>
+    new Set(
+      [
+        ...(second.main()?.sent ?? []).map(({ id, text }) => ({ id, text })),
+        ...queued().map(({ id, text }) => ({ id, text })),
+      ]
+        .filter(({ text }) => text.includes(`\`${command}\` ended with code 0`))
+        .map(({ id }) => id),
+    ).size;
+  // It opens no turn by being opened.
+  await until(() => queued().length === 1, 'the first end kept for it');
+  expect(told('suite 1')).toBe(1);
+  await second.client.request('session.resume', { session: session.id });
+  says[1]!('ended');
+  await until(() => told('suite 2') === 1, 'the end of the second');
+  await until(() => (second.main()?.sent.length ?? 0) > 0, 'an end told once open');
+  expect([told('suite 1'), told('suite 2')]).toEqual([1, 1]);
+});
+
+test('a hand-in is refused once while a heavy command of the agent runs', async () => {
+  const s = await serve(10);
+  const cart = s.session('cart');
+  const id = await s.launch(cart, 'one', 1);
+  const runner = s.runnerOf(id)!;
+  const open = () => s.inCarnet((carnet) => carnet.loadJournal.openCommands());
+  const { url, token } = runner.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const report = join(s.given.root, 'report.md');
+  writeFileSync(report, '# Report\n');
+  const handIn = async () =>
+    JSON.stringify(
+      await mcp.callTool({ name: 'agent_done', arguments: { name: 'one', report_path: report } }),
+    );
+  const row = () => s.inCarnet((carnet) => carnet.agents.byId(id)!);
+  for (const command of ['suite 1', 'suite 2']) asking(runner, command);
+  await until(() => open().filter((one) => one.startedAt).length === 2, 'both started');
+  const refused = await handIn();
+  expect(refused).toContain('still run');
+  for (const command of ['suite 1', 'suite 2']) expect(refused).toContain(command);
+  expect(row().doneAt).toBeNull();
+  expect(await handIn()).not.toContain('still run');
+  expect(row().doneAt ?? row().pendingStatus).not.toBeNull();
+  await mcp.close();
 });

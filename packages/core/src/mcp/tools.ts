@@ -40,6 +40,7 @@ import {
   passUpText,
   PLAN_FIX_RULE,
   planStepsText,
+  commandsRunningText,
   planUnreadMessage,
   promoteResultText,
   renderReportSummary,
@@ -694,6 +695,9 @@ const agentDone = defineTool({
       ),
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
+    const { id } = carnet.agents.require(sessionId, args.name);
+    const commands = runtime?.endsWithHandIn?.(sessionId, id) ?? [];
+    if (commands.length > 0) return { text: commandsRunningText(commands) };
     const { agent, ignored, unread } = carnet.agents.finishWith(sessionId, args.name, {
       reportPath: args.report_path,
       questions: args.questions,

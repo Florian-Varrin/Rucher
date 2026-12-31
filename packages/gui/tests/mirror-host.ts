@@ -12,7 +12,7 @@ import { type MachineMonitor, rucherPaths } from '../../system/src/index.ts';
 import { expect, vi } from 'vite-plus/test';
 import { isDeepStrictEqual } from 'node:util';
 import { fakeHarness, type FakeRunner } from '../../server/tests/fake-harness.ts';
-import { roomy } from '../../server/tests/roomy.ts';
+import { toggled } from '../../server/tests/roomy.ts';
 import '../../server/tests/setup.ts';
 import { createDesk, type Desk } from '../src/desk/store.ts';
 import { contextOf, isCompacting } from '../src/chat/activity.ts';
@@ -84,6 +84,7 @@ export function view(app: App): unknown {
     JSON.stringify(
       {
         workspaces: snapshot?.workspaces,
+        room: snapshot?.room,
         runners: snapshot?.runners.map((runner) => ({
           ...runner,
           activity: state.activities[`${runner.session}/${runner.agent ?? ''}`] ?? runner.activity,
@@ -179,6 +180,7 @@ export async function bootHost({
   );
   const harness = fakeHarness();
   const machine = fakeMachine();
+  const room = toggled();
   const socketPath = join(root, 'run', 'server.sock');
   const start = () =>
     startServer({
@@ -189,7 +191,7 @@ export async function bootHost({
       socketPath,
       pollMs: 20,
       idleMinutes: 0,
-      decider: roomy,
+      decider: room.decider,
       closeTimeoutMs: 1_000,
       wakeDelayMs: 50,
       aliveMs: 200,
@@ -278,6 +280,7 @@ export async function bootHost({
     git,
     harness,
     machine,
+    room,
     socketPath,
     request,
     client: () => client,

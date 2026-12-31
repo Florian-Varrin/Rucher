@@ -76,6 +76,7 @@ import {
   type HeavyCommandInput,
   listHeavyCommands,
   listLoadWaits,
+  heatedTotal,
   listPointsChanges,
   type LoadPeriod,
   type LoadState,
@@ -846,6 +847,7 @@ export class Carnet {
       this.write(() => addPointsChange(this.ctx, change)),
     pointsChanges: (options?: Parameters<typeof listPointsChanges>[1]) =>
       listPointsChanges(this.ctx, options),
+    heatedTotal: () => heatedTotal(this.ctx),
     askCommand: (command: HeavyCommandInput) =>
       this.write(() => askHeavyCommand(this.ctx, command)),
     startCommand: (id: number) => this.write(() => startHeavyCommand(this.ctx, id)),

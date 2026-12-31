@@ -501,6 +501,8 @@ export class AgentRunners {
   // Those that wait for the end of the turn under way.
   private readonly later = new Map<number, Row[]>();
   private readonly delivering = new Set<number>();
+  // Commands of an earlier server that ended before their agent was back.
+  private readonly endedAway = new Map<number, EndedCommand[]>();
   private readonly starting = new Map<number, Promise<void>>();
   private readonly closingSessions = new Map<string, Promise<void>>();
   // How often each was closed: what waited through a close must not reopen it.
@@ -622,9 +624,15 @@ export class AgentRunners {
   /** Tells an agent that a heavy command it left in the background ended. */
   commandEnded(id: number, command: EndedCommand): void {
     const live = this.live.get(id);
-    if (!live || live.closing || live.harness.capabilities.tellsCommandEnd) return;
-    // One that a call still waits for ends with that call, and one stopped stays so.
-    if (live.tools.size > 0 || live.interrupted) return;
+    if (!live || live.closing) {
+      if (command.recovered) this.endedAway.set(id, [...(this.endedAway.get(id) ?? []), command]);
+      return;
+    }
+    // One stopped stays so.
+    if (live.interrupted) return;
+    // One that a call still waits for ends with that call.
+    const told = live.harness.capabilities.tellsCommandEnd || live.tools.size > 0;
+    if (told && !command.recovered) return;
     void this.send(id, commandEndedText(command), { silent: true, automatic: true }).catch(
       (error: Error) => this.options.log(`agent ${live.name} not told: ${error.message}`),
     );
@@ -1181,7 +1189,7 @@ export class AgentRunners {
     const hasRoom =
       held && held.paused === undefined && !held.limit
         ? !held.told
-        : this.options.room.fits(agent.level);
+        : this.options.room.fits(agent.level, agent.id);
     this.options.spare(id);
     held?.settle?.({});
     let result: Resumed = {};
@@ -1910,7 +1918,7 @@ export class AgentRunners {
     // An orchestrator starts by itself only when its leader says so, which a limit holds back.
     if (agent.role === 'orchestrator') return true;
     if (this.limitOn(agent)) return false;
-    return this.options.room.fits(agent.level);
+    return this.options.room.fits(agent.level, agent.id);
   }
 
   /** After a restart, a deferred fork starts when its session is opened: the main is idle. */
@@ -2115,6 +2123,7 @@ export class AgentRunners {
       if (how !== 'resume') await this.refresh(agent.id);
       const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
       const inputs = [...first.map((text) => ({ text })), ...messages];
+      const ended = this.endedAway.get(agent.id);
       for (const input of how === 'resume' ? this.telling(carnet, agent, inputs) : inputs) {
         if (live.closing || this.live.get(agent.id) !== live) {
           if (messages.length === 0) break;
@@ -2124,6 +2133,8 @@ export class AgentRunners {
           );
         }
         await this.sendTo(live, input);
+        // Another may have ended as it closes.
+        if (this.endedAway.get(agent.id) === ended) this.endedAway.delete(agent.id);
         // The first one of a start is its brief, which a resume never sends.
         if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
@@ -2155,7 +2166,12 @@ export class AgentRunners {
     const ended =
       agent.stopped?.kind === 'paused' &&
       !inputs.some((input) => input.text.includes(PAUSED_OPENING));
-    const notes = [ended ? ENDED_TEXT : undefined, untoldPromotion(carnet, agent)];
+    const commands = agent.status === 'running' ? (this.endedAway.get(agent.id) ?? []) : [];
+    const notes = [
+      ended ? ENDED_TEXT : undefined,
+      untoldPromotion(carnet, agent),
+      ...commands.map(commandEndedText),
+    ];
     const message = notes.filter(Boolean).join('\n\n');
     if (!message || inputs.some((input) => input.text.includes(message))) return inputs;
     const [head, ...rest] = inputs;
@@ -2173,7 +2189,7 @@ export class AgentRunners {
     if (live && !live.closing) return live.activity !== 'idle' || live.briefing !== undefined;
     // Held for room, it is read once its agent starts.
     if (!agent.harnessRef) return true;
-    return agent.role !== 'orchestrator' && !this.options.room.fits(agent.level);
+    return agent.role !== 'orchestrator' && !this.options.room.fits(agent.level, agent.id);
   }
 
   // A message with an id is followed until the agent reads it.

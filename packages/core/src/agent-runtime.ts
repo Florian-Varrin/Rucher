@@ -136,6 +136,8 @@ export interface AgentRuntime {
   passOn(passed: PassOn): Promise<void>;
   // The points of the machine and who holds them; undefined while none are followed.
   room?(): RoomView | undefined;
+  // The heavy commands of the agent that still run and that its hand-in would end; each named once.
+  endsWithHandIn?(session: string, agent: number): readonly string[];
   // An orchestrator's answer on who the machine takes first; throws when it is refused.
   pick?(lead: number, names: readonly string[]): string;
   blocked(agent: number, blocked: boolean): Promise<void>;

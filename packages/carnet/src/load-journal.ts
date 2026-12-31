@@ -571,6 +571,22 @@ export function listPointsChanges(
   return rows.map(pointsOf);
 }
 
+/** The total last noted, while what heat took of it is not all back. */
+export function heatedTotal(ctx: Ctx): number | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT MAX(from_points) AS before,
+         (SELECT to_points FROM load_points WHERE agent IS NULL ORDER BY id DESC LIMIT 1) AS total
+       FROM load_points
+       WHERE agent IS NULL AND cause = 'heat' AND id > COALESCE(
+         (SELECT MAX(id) FROM load_points
+          WHERE agent IS NULL AND cause NOT IN ('heat', 'calm')), 0)`,
+    )
+    .get() as { before: number | null; total: number | null };
+  const { before, total } = row;
+  return before !== null && total !== null && total < before ? total : undefined;
+}
+
 export function askHeavyCommand(ctx: Ctx, input: HeavyCommandInput): number {
   return Number(
     ctx.db

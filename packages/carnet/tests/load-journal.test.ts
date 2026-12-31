@@ -5,6 +5,7 @@ import {
   askHeavyCommand,
   endHeavyCommand,
   endLoadWait,
+  heatedTotal,
   listHeavyCommands,
   listLoadWaits,
   listPointsChanges,
@@ -265,6 +266,37 @@ test('each change of points or total keeps its cause and what was measured', () 
   expect(listPointsChanges(ctx, { of: 'total' }).map(({ to }) => to)).toEqual([8]);
   expect(listPointsChanges(ctx, { since: at(60) })).toHaveLength(1);
   expect(listPointsChanges(ctx, { until: at(60) })).toHaveLength(1);
+});
+
+test('the total is a heated one until it is all back or something else moves it', () => {
+  const { ctx } = journal();
+  const total = (from: number, to: number, cause: string) =>
+    addPointsChange(ctx, { agent: null, from, to, cause, usage: null, reading: null });
+  expect(heatedTotal(ctx)).toBeUndefined();
+  total(8, 7, 'cpu');
+  expect(heatedTotal(ctx)).toBeUndefined();
+  total(7, 5, 'heat');
+  total(5, 6, 'calm');
+  addPointsChange(ctx, {
+    agent: { id: 3, name: 'cart', session: 's1' },
+    from: 1,
+    to: 2,
+    cause: 'cpu',
+    usage: null,
+    reading: null,
+  });
+  expect(heatedTotal(ctx)).toBe(6);
+  total(6, 7, 'calm');
+  expect(heatedTotal(ctx)).toBeUndefined();
+  total(7, 5, 'heat');
+  total(5, 3, 'heat');
+  total(3, 5, 'calm');
+  expect(heatedTotal(ctx)).toBe(5);
+  total(5, 4, 'memory');
+  expect(heatedTotal(ctx)).toBeUndefined();
+  total(4, 2, 'heat');
+  total(2, 10, 'limit');
+  expect(heatedTotal(ctx)).toBeUndefined();
 });
 
 test('a heavy command keeps its wait, its points, its real use and its exit code', () => {

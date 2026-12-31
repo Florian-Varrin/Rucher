@@ -58,7 +58,9 @@ A full test suite, end-to-end tests or a large build reserves its own points bef
 - **Without `rucher run`**: an agent or a session that runs a command of the `heavy` list bare is refused, and given the exact line to run instead.
 - **Start now**: a person may start a waiting command, or a waiting `apply.check`, without room: **Start now…** under it in the app (`command.start {key}`) asks to confirm, then shows a warning, as for an [agent](#room). It is not offered during an emergency, and refused if asked.
 - **Stop**: stopping an agent drops its command that waits. One that runs goes on, and keeps its points until it ends. Closing or pausing the agent gives back everything, its own points and its commands'. An `apply.check` keeps its points until it ends, whatever becomes of its agent.
-- **Server restart**: a command that runs goes on and keeps its points. One that waited does not start.
+- **Hand-in**: handing in ends a command that still runs. `agent_done` is refused once, naming it: the agent ends its turn to wait for it, or hands in again without it.
+- **Server restart**: a command keeps its points for as long as it goes on, but Claude Code ends those it left in the background when it closes. Its agent or session is told how it ended, at once or, if it is not back yet, when it next works. One that waited does not start.
+- **An agent that starts while its own command runs**, as after a restart, needs 1 point, not those of its level.
 - **On Windows**, the commands of Claude Code reserve nothing, and none is refused for running without `rucher run`.
 
 ### The total
@@ -68,6 +70,7 @@ The total is what the room offers now. [`machine.points`](../config.md#the-machi
 - **Other programs**: what runs outside Rucher, such as an editor or a browser you opened, takes its points off the machine, not off the limit. The whole machine is counted in points by processor and by memory (or as `machine.points`, when that is more), the others' whole points are taken off each, and the smaller result is the total. With a limit of 10 on 22 threads and 61 GiB (11 and 15 points), others that keep 2 threads busy leave 10, and 8 threads leave 7. It takes a minute of lasting use, and the total goes down to the most they left during it.
 - **Heat**: each heat limit passed, [close or emergency](#pause-and-emergency-brake), takes 2 points at once.
 - **Back up**: 1 point for every 3 calm minutes, with no heat limit passed and other programs leaving more than the total.
+- **Server restart**: a total that heat had lowered stays lowered, and comes back the same way.
 - **Never under 2 points**, or `machine.points` when that is less.
 - **Not measured**: other programs are measured on Linux only, and lower nothing elsewhere. If their measure fails after they lowered the total, what they took comes back only once they are measured again; what heat took comes back as usual.
 

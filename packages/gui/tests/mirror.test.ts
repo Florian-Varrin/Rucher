@@ -4,6 +4,7 @@
 // It proves the views stay fresh, not that each event or trigger is needed: any change reads nearly
 // all again. That each table has its trigger is held by carnet's `UNFED_TABLES` test, and a listener
 // that works alone has its own test.
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
@@ -704,6 +705,27 @@ story(
     });
   },
 );
+
+story('a heavy command that waits, started by hand', ['command.start'], {}, async (h, step) => {
+  await open(h);
+  h.room.full = true;
+  // What `rucher run` writes.
+  writeFileSync(
+    join(h.main().opts.commands!.writable, `${randomUUID()}.json`),
+    JSON.stringify({ state: 'asking', command: 'pnpm test', beat: 1 }),
+  );
+  const waiting = await vi.waitFor(async () => {
+    const command = (await h.request('server.status', {})).room?.commands[0];
+    expect(command?.forceStart).toBeDefined();
+    return command!;
+  }, soon);
+  await h.check('a command that waits');
+  const started = await step('command.start', () =>
+    h.request('command.start', { key: waiting.id }),
+  );
+  expect(started).toMatchObject({ started: true });
+  expect(h.app().desk.state.snapshot?.room?.commands).toMatchObject([{ state: 'running' }]);
+});
 
 story(
   'what happens to agents with no one asking',

@@ -43,8 +43,13 @@ export interface TotalReading {
   hot: readonly MachineStage[];
 }
 
-export function startTotal(limit: number, now: number): MovingTotal {
-  return { limit, ceiling: limit, total: limit, reasons: {}, hot: [], readAt: now };
+/** `heated`: the total heat had left under an earlier server. */
+export function startTotal(limit: number, now: number, heated = limit): MovingTotal {
+  const start = { limit, ceiling: limit, total: limit, reasons: {}, hot: [], readAt: now };
+  if (heated >= limit) return start;
+  const total = Math.max(Math.min(LEAST_TOTAL, limit), heated);
+  // A machine still hot has already lowered it.
+  return { ...start, total, reasons: { heat: true }, hot: ['close', 'brake'] };
 }
 
 // Whole points only: the little that always runs beside Rucher takes none.

@@ -120,6 +120,7 @@ export type RoomJournal = Pick<
   | 'loseWaits'
   | 'openWaits'
   | 'changePoints'
+  | 'heatedTotal'
   | 'askCommand'
   | 'startCommand'
   | 'endCommand'
@@ -167,6 +168,8 @@ export class Room implements CommandRoom {
   private readonly standing = new Map<number, Standing>();
   // Unset until the machine is read.
   private moving: MovingTotal | undefined;
+  // What heat had left of the total under the last server; read once.
+  private heated: { total: number | undefined } | undefined;
   // The limit passed when last decided.
   private close: string | undefined;
   private booting = 0;
@@ -202,10 +205,10 @@ export class Room implements CommandRoom {
   }
 
   /** Whether this would start now, after all that waits had its turn. */
-  fits(level: Level): boolean {
+  fits(level: Level, agent?: number): boolean {
     this.pump();
     const now = this.now();
-    const cost = () => startPoints(level, now).points;
+    const cost = () => this.startOf(agent, level).points;
     const candidate = { key: CANDIDATE, cost, since: now, boot: false };
     return this.decide([...this.queue, candidate]).start.includes(CANDIDATE);
   }
@@ -213,8 +216,16 @@ export class Room implements CommandRoom {
   /** Queued by age; `later` leaves the decision to the next pump. */
   request(ticket: Ticket, { later = false }: { later?: boolean } = {}): void {
     const { level, points, ...rest } = ticket;
-    this.enqueue({ ...rest, cost: () => startPoints(level(), this.now(), points).points });
+    const agent = Number(rest.key);
+    this.enqueue({ ...rest, cost: () => this.startOf(agent, level(), points).points });
     if (!later) this.pump();
+  }
+
+  // One whose own command waits or runs starts as it would go on: its command has the points.
+  private startOf(agent: number | undefined, level: Level, paused?: number): AgentPoints {
+    const now = this.now();
+    const start = startPoints(level, now, paused);
+    return agent !== undefined && this.commanding(agent) ? pointsOnCommand(start, now) : start;
   }
 
   private enqueue(entry: Queued): void {
@@ -318,9 +329,7 @@ export class Room implements CommandRoom {
 
   /** An agent starts, with the points of its level or those it held when it was paused. */
   begin(agent: number, level: Level, paused?: number): void {
-    const now = this.now();
-    const start = startPoints(level, now, paused);
-    this.points.set(agent, this.commanding(agent) ? pointsOnCommand(start, now) : start);
+    this.points.set(agent, this.startOf(agent, level, paused));
     this.touch();
   }
 
@@ -426,7 +435,12 @@ export class Room implements CommandRoom {
 
   // The config may have changed since the last reading.
   private offered(limit = this.limit()): MovingTotal {
-    return this.moving ? withLimit(this.moving, limit) : startTotal(limit, this.now());
+    if (this.moving) return withLimit(this.moving, limit);
+    if (!this.heated) {
+      this.heated = { total: undefined };
+      this.note((journal) => (this.heated = { total: journal.heatedTotal() }));
+    }
+    return startTotal(limit, this.now(), this.heated.total);
   }
 
   private limit(): number {
