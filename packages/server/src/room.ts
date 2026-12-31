@@ -1,30 +1,45 @@
 import {
+  type AgentPoints,
   CALM_MS,
+  type Carnet,
   type Decider,
+  followPoints,
   limitPassed,
-  plainDecider,
+  type LoadState,
+  type LoadWaitOutcome,
+  pointsDecider,
+  pointsOnCommand,
+  type PointsCause,
+  type PointsState,
+  type PointsWaiting,
   ROOM_FULL,
   roomSettings,
-  type RoomState,
   sensorProblem,
+  startPoints,
   type SurvivedBy,
-  type Waiting,
+  type Usage,
 } from '@rucher/core';
-import { type Level, levelCost } from '@rucher/protocol';
-import type { MachineMonitor } from '@rucher/system';
+import type { Level } from '@rucher/protocol';
+import type { MachineMonitor, ProcessOwner } from '@rucher/system';
 import type { Chooser, Lead } from './chooser.ts';
+import type { CommandRoom, HeavyTicket } from './heavy-commands.ts';
 
 // How many processes resume at once.
 const BOOT_SLOTS = 2;
-// A build or a test suite.
-export const CHECK_LEVEL: Level = 3;
 const CANDIDATE = 'candidate';
 const ASKING = 'the orchestrator is choosing';
 const LEFT = 'the orchestrator chose others first';
 
+// For the journal, when its use tells nothing.
+const UNMEASURED = 'not measured';
+
 export interface Ticket {
+  // The agent's id.
   key: string;
+  owner: ProcessOwner;
   level: () => Level;
+  // What it held when the machine paused it.
+  points?: number | undefined;
   // Milliseconds since the epoch.
   since: number;
   boot: boolean;
@@ -35,6 +50,66 @@ export interface Ticket {
   paused?: boolean;
 }
 
+/** An agent that holds points. */
+export interface RunningAgent {
+  id: number;
+  session: string;
+  name: string;
+  level: Level;
+}
+
+// A heavy command, or an `apply.check`, which no agent runs.
+interface Command extends HeavyTicket {
+  check?: true;
+}
+
+interface Queued extends Omit<Ticket, 'level' | 'points'> {
+  cost: () => number;
+  command?: Command;
+  // Why it waits, as last told.
+  reason?: string;
+  // Why it waits now; absent when only for a boot slot.
+  now?: string | undefined;
+  // Its row in the journal, once it was told that it waits.
+  wait?: number | undefined;
+}
+
+/** Who holds the points and who waits for them, at one time. */
+export interface RoomContents {
+  // By the agents and commands that run; may be over the total.
+  used: number;
+  agents: { id: number; now: number; start: number; why?: PointsCause }[];
+  // The agents without room, in the order they will start.
+  waits: { id: number; points: number; reason?: string }[];
+  // The heavy commands and the checks, in the order they asked.
+  commands: {
+    key: string;
+    owner: ProcessOwner;
+    command: string;
+    points: number;
+    state: 'waiting' | 'running';
+    // Milliseconds since the epoch.
+    askedAt: number;
+    startedAt?: number;
+    reason?: string;
+  }[];
+}
+
+type Asking = Pick<Queued, 'key' | 'cost' | 'since' | 'boot' | 'paused' | 'command'>;
+
+export type RoomJournal = Pick<
+  Carnet['loadJournal'],
+  | 'startWait'
+  | 'noteWaits'
+  | 'endWait'
+  | 'loseWaits'
+  | 'openWaits'
+  | 'changePoints'
+  | 'askCommand'
+  | 'startCommand'
+  | 'endCommand'
+>;
+
 export interface RoomOptions {
   env: NodeJS.ProcessEnv;
   machine: MachineMonitor;
@@ -44,6 +119,8 @@ export interface RoomOptions {
   calmMs?: number | undefined;
   survived?: SurvivedBy | undefined;
   chooser?: Chooser | undefined;
+  journal?: (() => RoomJournal) | undefined;
+  nameOf?: ((agent: number) => string | null) | undefined;
 }
 
 // What an orchestrator was asked about the queue, until its subject changes.
@@ -60,10 +137,16 @@ interface Standing {
   free: number;
 }
 
-/** Answers "may this start?" for all that the server starts, and keeps who waits. */
-export class Room {
-  private readonly queue: (Ticket & { reason?: string })[] = [];
-  private readonly checks = new Set<string>();
+/**
+ * Answers "may this start?" for all that the server starts and for the heavy commands, keeps who
+ * waits, and the points each one holds.
+ */
+export class Room implements CommandRoom {
+  private readonly queue: Queued[] = [];
+  // By agent.
+  private readonly points = new Map<number, AgentPoints>();
+  // Those running.
+  private readonly commands = new Map<string, Command>();
   private readonly said = new Set<string>();
   // By orchestrator.
   private readonly standing = new Map<number, Standing>();
@@ -73,10 +156,14 @@ export class Room {
   private stopped = false;
   // When a limit was last passed, or a paused agent started.
   private troubledAt = -Infinity;
-  /** The level of each agent that runs. */
-  running: () => Level[] = () => [];
+  /** The agents that run, without those that take no room. */
+  running: () => RunningAgent[] = () => [];
   /** The agents that run only to wait for the human. */
   idle: () => string[] = () => [];
+  /** Told what the room holds each time it changes. */
+  changed: (contents: RoomContents) => void = () => {};
+  private told = '';
+  private telling = false;
 
   constructor(private readonly options: RoomOptions) {}
 
@@ -99,21 +186,313 @@ export class Room {
   fits(level: Level): boolean {
     this.pump();
     const now = this.now();
-    const candidate = { key: CANDIDATE, level: () => level, since: now, boot: false };
+    const cost = () => startPoints(level, now).points;
+    const candidate = { key: CANDIDATE, cost, since: now, boot: false };
     return this.decide([...this.queue, candidate]).start.includes(CANDIDATE);
   }
 
   /** Queued by age; `later` leaves the decision to the next pump. */
   request(ticket: Ticket, { later = false }: { later?: boolean } = {}): void {
-    this.drop(ticket.key);
-    const index = this.queue.findIndex((other) => other.since > ticket.since);
-    this.queue.splice(index === -1 ? this.queue.length : index, 0, ticket);
+    const { level, points, ...rest } = ticket;
+    this.enqueue({ ...rest, cost: () => startPoints(level(), this.now(), points).points });
     if (!later) this.pump();
   }
 
-  drop(key: string): void {
-    const index = this.queue.findIndex((ticket) => ticket.key === key);
-    if (index !== -1) this.queue.splice(index, 1);
+  private enqueue(entry: Queued): void {
+    // Asked again, it still is the same wait.
+    entry.wait = this.take(entry.key)?.wait;
+    const index = this.queue.findIndex((other) => other.since > entry.since);
+    this.queue.splice(index === -1 ? this.queue.length : index, 0, entry);
+    this.touch();
+  }
+
+  private take(key: string): Queued | undefined {
+    const index = this.queue.findIndex((entry) => entry.key === key);
+    return index === -1 ? undefined : this.queue.splice(index, 1)[0];
+  }
+
+  drop(key: string, outcome: LoadWaitOutcome = 'dropped'): void {
+    const entry = this.take(key);
+    // The next server finds an agent's place again, and its wait with it.
+    if (entry && !(this.stopped && !entry.command)) this.endWait(entry, outcome);
+    this.touch();
+  }
+
+  /** Starts a command that waits, room or not: whose it is, or undefined when it does not wait. */
+  force(key: string): ProcessOwner | undefined {
+    if (!this.queue.some((one) => one.key === key && one.command)) return undefined;
+    const entry = this.take(key)!;
+    this.endWait(entry, 'forced');
+    this.run(entry);
+    this.touch();
+    return entry.owner;
+  }
+
+  /** What the room holds now. */
+  contents(): RoomContents {
+    const { env, machine } = this.options;
+    const { points: total } = roomSettings(env, machine);
+    const running = this.counted().map((one) => ({ ...one, state: 'running' as const }));
+    const asking = this.queue.flatMap(({ command, now }) =>
+      command ? [{ ...command, state: 'waiting' as const, reason: now }] : [],
+    );
+    return {
+      used: this.held(),
+      agents: this.running().map((agent) => {
+        const { points, start, why } = this.pointsOf(agent);
+        return { id: agent.id, now: points, start, ...(why ? { why } : {}) };
+      }),
+      waits: this.inOrder().map(({ key, cost, now }) => ({
+        id: Number(key),
+        points: Math.min(cost(), total),
+        ...(now === undefined ? {} : { reason: now }),
+      })),
+      commands: [...running, ...asking]
+        .toSorted((a, b) => a.since - b.since)
+        .map((one) => ({
+          key: one.key,
+          owner: one.owner,
+          command: one.command,
+          points: one.points,
+          state: one.state,
+          askedAt: one.since,
+          ...(one.startedAt === undefined ? {} : { startedAt: one.startedAt }),
+          ...('reason' in one && one.reason !== undefined ? { reason: one.reason } : {}),
+        })),
+    };
+  }
+
+  // The agents that wait, paused ones first, those an orchestrator left behind last.
+  private inOrder(): Queued[] {
+    const agents = this.queue.filter(({ command }) => !command);
+    const places = this.arranged(
+      agents.map(({ key, cost, since, boot }) => ({ key, cost: cost(), since, boot })),
+    ).map(({ key }) => key);
+    const place = ({ key, paused }: Queued) => {
+      const at = places.indexOf(key);
+      return (paused ? 0 : agents.length) + (at === -1 ? agents.length : at);
+    };
+    return agents.toSorted((a, b) => place(a) - place(b));
+  }
+
+  // Told once for all that one event moves, and only when something did.
+  private touch(): void {
+    if (this.telling || this.stopped) return;
+    this.telling = true;
+    setImmediate(() => {
+      this.telling = false;
+      if (this.stopped) return;
+      try {
+        const contents = this.contents();
+        const said = JSON.stringify(contents);
+        if (said === this.told) return;
+        this.told = said;
+        this.changed(contents);
+      } catch (error) {
+        this.options.log(`room not told: ${(error as Error).message}`);
+      }
+    });
+  }
+
+  /** An agent starts, with the points of its level or those it held when it was paused. */
+  begin(agent: number, level: Level, paused?: number): void {
+    const now = this.now();
+    const start = startPoints(level, now, paused);
+    this.points.set(agent, this.commanding(agent) ? pointsOnCommand(start, now) : start);
+    this.touch();
+  }
+
+  /** An agent no longer runs: its points are free. */
+  end(agent: number): void {
+    this.points.delete(agent);
+    this.touch();
+  }
+
+  /** The points a running agent holds. */
+  heldBy(agent: number): number | undefined {
+    return this.points.get(agent)?.points;
+  }
+
+  /** Whether a heavy command of this agent waits or runs. */
+  commanding(agent: number): boolean {
+    const waiting = this.queue.flatMap(({ command }) => command ?? []);
+    return [...this.commands.values(), ...waiting].some(
+      ({ owner, check }) => owner.agent === agent && !check,
+    );
+  }
+
+  ask(ticket: HeavyTicket, on: { start(): void; held(reason: string): void }): void {
+    this.enqueue({
+      key: ticket.key,
+      owner: ticket.owner,
+      cost: () => ticket.points,
+      since: ticket.since,
+      boot: false,
+      command: ticket,
+      start: () => {
+        this.commands.set(ticket.key, { ...ticket, startedAt: this.now() });
+        on.start();
+        return Promise.resolve();
+      },
+      held: (reason) => on.held(reason),
+    });
+    const agent = this.running().find(({ id }) => id === ticket.owner.agent);
+    if (agent) this.setPoints(agent, pointsOnCommand(this.pointsOf(agent), this.now()));
+    this.pump();
+  }
+
+  keep(ticket: HeavyTicket): void {
+    this.commands.set(ticket.key, ticket);
+    this.touch();
+  }
+
+  leave(key: string): void {
+    this.drop(key);
+    this.commands.delete(key);
+    // Not from within: whoever leaves may have more to take back.
+    setImmediate(() => this.pump());
+  }
+
+  /** The machine was read: each agent's points follow its use, and each wait is noted. */
+  read(): void {
+    if (this.stopped) return;
+    try {
+      let freed = false;
+      for (const agent of this.running()) freed = this.follow(agent) || freed;
+      if (freed) this.pump();
+    } catch (error) {
+      this.options.log(`points not followed: ${(error as Error).message}`);
+    }
+    this.touch();
+    const waits = this.queue.flatMap(({ wait, reason }) =>
+      wait === undefined || reason === undefined ? [] : [{ id: wait, reason }],
+    );
+    if (waits.length > 0) this.note((journal) => journal.noteWaits(this.load(), waits));
+  }
+
+  // Whether it gave some back.
+  private follow(agent: RunningAgent): boolean {
+    const { id, session, level } = agent;
+    const held = this.pointsOf(agent);
+    const usage = this.options.machine.useOf({ session, agent: id });
+    const next = followPoints(held, {
+      now: this.now(),
+      level,
+      usage,
+      commanding: this.commanding(id),
+    });
+    this.setPoints(agent, next, usage);
+    return next.points < held.points;
+  }
+
+  private pointsOf({ id, level }: RunningAgent): AgentPoints {
+    if (!this.points.has(id)) this.begin(id, level);
+    return this.points.get(id)!;
+  }
+
+  private setPoints(agent: RunningAgent, next: AgentPoints, usage?: Usage): void {
+    const { id, name, session } = agent;
+    const from = this.pointsOf(agent).points;
+    this.points.set(id, next);
+    if (next.points === from) return;
+    this.note((journal) =>
+      journal.changePoints({
+        agent: { id, name, session },
+        from,
+        to: next.points,
+        cause: next.why ?? UNMEASURED,
+        usage: usage ?? null,
+        reading: this.options.machine.reading() ?? null,
+      }),
+    );
+  }
+
+  /** The agents put back in the queue wait as before; what else waited under a dead server is lost. */
+  recoverWaits(): void {
+    this.note((journal) => {
+      for (const { id, agent, command } of journal.openWaits()) {
+        if (command !== null) continue;
+        const entry = this.queue.find((one) => !one.command && one.key === String(agent));
+        if (entry) entry.wait ??= id;
+      }
+      journal.loseWaits(this.queue.flatMap(({ wait }) => wait ?? []));
+    });
+  }
+
+  private startWait(entry: Queued, reason: string): void {
+    const { owner, command } = entry;
+    const { session, agent = null } = owner;
+    this.note((journal) => {
+      entry.wait = journal.startWait(
+        {
+          session,
+          agent,
+          agentName: this.nameOf(agent),
+          command: command?.row ?? null,
+          points: entry.cost(),
+        },
+        reason,
+        this.load(),
+      );
+    });
+  }
+
+  private endWait({ wait }: Queued, outcome: LoadWaitOutcome): void {
+    if (wait === undefined) return;
+    this.note((journal) => journal.endWait(wait, outcome, this.load()));
+  }
+
+  private nameOf(agent: number | null): string | null {
+    return agent === null ? null : (this.options.nameOf?.(agent) ?? null);
+  }
+
+  // The journal only tells of the room: it never keeps anything from starting.
+  private note(write: (journal: RoomJournal) => void): void {
+    if (!this.options.journal) return;
+    try {
+      write(this.options.journal());
+    } catch (error) {
+      this.options.log(`load not noted: ${(error as Error).message}`);
+    }
+  }
+
+  private load(): LoadState {
+    const { env, machine } = this.options;
+    const { points } = roomSettings(env, machine);
+    return {
+      reading: machine.reading() ?? null,
+      holders: [
+        ...this.running().map((agent) => ({
+          kind: 'agent' as const,
+          id: agent.id,
+          name: agent.name,
+          points: this.pointsOf(agent).points,
+        })),
+        ...this.counted().map(({ row, command, points: held }) => ({
+          kind: 'command' as const,
+          id: row,
+          name: command,
+          points: held,
+        })),
+      ],
+      total: points,
+      ceiling: points,
+    };
+  }
+
+  // Without those of paused agents: each would wait for the other for good.
+  private counted(): Command[] {
+    const paused = new Set(this.queue.flatMap(({ key, paused: held }) => (held ? key : [])));
+    return [...this.commands.values()].filter(
+      ({ owner, check }) => check || !paused.has(String(owner.agent)),
+    );
+  }
+
+  private held(): number {
+    return [...this.running().map((agent) => this.pointsOf(agent)), ...this.counted()].reduce(
+      (sum, { points }) => sum + points,
+      0,
+    );
   }
 
   pump(): void {
@@ -132,6 +511,7 @@ export class Room {
       this.options.log(`room not decided: ${(error as Error).message}`);
     } finally {
       this.pumping = false;
+      this.touch();
     }
   }
 
@@ -141,7 +521,7 @@ export class Room {
     const state = this.state(this.queue);
     // A limit passed ends what was asked: what follows it is asked anew.
     if (state.close) this.forget();
-    this.prune(state.free);
+    this.prune(state.total - state.held);
     let choice = this.choose(state);
     if (choice.start.length === 0 && this.running().length === 0 && this.release()) {
       choice = this.choose(state);
@@ -154,22 +534,24 @@ export class Room {
       if (reason === ROOM_FULL && idle.length > 0) {
         reason = `${reason}: ${idle.join(', ')} ${waits} for you`;
       }
+      ticket.now = reason;
       if (reason === undefined || reason === ticket.reason) continue;
       ticket.reason = reason;
+      if (ticket.wait === undefined) this.startWait(ticket, reason);
       ticket.held(reason);
     }
     for (const key of start) {
-      const index = this.queue.findIndex((ticket) => ticket.key === key);
-      if (index === -1) continue;
-      const [ticket] = this.queue.splice(index, 1);
+      const ticket = this.take(key);
+      if (!ticket) continue;
+      this.endWait(ticket, 'started');
       for (const standing of this.standing.values()) {
         standing.started ||= standing.order.includes(key);
       }
-      this.run(ticket!);
+      this.run(ticket);
     }
   }
 
-  private run(ticket: Ticket): void {
+  private run(ticket: Queued): void {
     if (ticket.paused) this.troubled();
     if (ticket.boot) this.booting += 1;
     void ticket
@@ -181,15 +563,15 @@ export class Room {
       });
   }
 
-  private decide(queue: readonly Omit<Ticket, 'start' | 'held'>[]) {
-    const { decider = plainDecider } = this.options;
+  private decide(queue: readonly Asking[]) {
+    const { decider = pointsDecider } = this.options;
     const state = this.state(queue);
     return decider({ ...state, waiting: this.arranged(state.waiting) });
   }
 
   // The plain rule, within what the orchestrators chose or are choosing.
-  private choose(state: RoomState) {
-    const { decider = plainDecider } = this.options;
+  private choose(state: PointsState) {
+    const { decider = pointsDecider } = this.options;
     const choices = decider({ ...state, waiting: this.arranged(state.waiting) });
     if (!state.close) this.offer(choices.start, state);
     let { start } = choices;
@@ -203,8 +585,9 @@ export class Room {
     const taken = state.waiting
       .filter(({ key }) => start.includes(key))
       .reduce((sum, { cost }) => sum + cost, 0);
+    const free = state.total - state.held;
     for (const standing of this.standing.values()) {
-      if (!standing.open) standing.free = Math.min(standing.free, state.free - taken);
+      if (!standing.open) standing.free = Math.min(standing.free, free - taken);
     }
     return { start, held: choices.held };
   }
@@ -215,9 +598,10 @@ export class Room {
   }
 
   // Asks an orchestrator where the plain rule starts one of its agents over another.
-  private offer(start: readonly string[], { free, waiting, now }: RoomState): void {
+  private offer(start: readonly string[], { total, held, waiting, now }: PointsState): void {
     const { chooser } = this.options;
     if (!chooser) return;
+    const free = total - held;
     const byKey = new Map(waiting.map((one) => [one.key, one]));
     for (const first of start) {
       const lead = this.leadOf(first);
@@ -279,15 +663,15 @@ export class Room {
   private freeFor(keys: readonly string[]): number {
     const state = this.state(this.queue);
     if (state.close) return 0;
-    const { decider = plainDecider } = this.options;
+    const { decider = pointsDecider } = this.options;
     const { start } = decider({ ...state, waiting: this.arranged(state.waiting) });
     return state.waiting
       .filter(({ key }) => start.includes(key) && !keys.includes(key))
-      .reduce((room, { cost }) => room - cost, state.free);
+      .reduce((room, { cost }) => room - cost, state.total - state.held);
   }
 
   // The order each orchestrator chose, within the places its own agents hold in the queue.
-  private arranged(waiting: readonly Waiting[]): Waiting[] {
+  private arranged(waiting: readonly PointsWaiting[]): PointsWaiting[] {
     const queue = [...waiting];
     for (const { order, left } of this.standing.values()) {
       const chosen = [...order, ...left];
@@ -344,27 +728,28 @@ export class Room {
     this.standing.clear();
   }
 
-  private state(queue: readonly Omit<Ticket, 'start' | 'held'>[]): RoomState {
+  private state(queue: readonly Asking[]): PointsState {
     const { env, machine, survived } = this.options;
     const settings = roomSettings(env, machine);
     this.noteSensorConfig(settings);
-    const taken = [...this.running(), ...[...this.checks].map(() => CHECK_LEVEL)].reduce<number>(
-      (sum, level) => sum + levelCost(level, settings.points),
-      0,
-    );
-    const waiting: Waiting[] = queue.map(({ key, level, since, boot, paused }) => ({
+    const total = settings.points;
+    const waiting: PointsWaiting[] = queue.map(({ key, cost, since, boot, paused, command }) => ({
       key,
-      cost: levelCost(level(), settings.points),
+      // At most all of it, so that any agent can start alone.
+      cost: command ? cost() : Math.min(cost(), total),
       since,
       boot,
       ...(paused ? { paused } : {}),
+      ...(command ? { command: true } : {}),
     }));
     // The emergency is told sooner than a close limit: it must hold starts back too.
     const close =
       limitPassed(machine, settings, 'brake', survived) ?? limitPassed(machine, settings, 'close');
     if (close) this.troubled();
     return {
-      free: settings.points - taken,
+      total,
+      held: this.held(),
+      commands: this.counted().length,
       close,
       calm: this.now() - this.troubledAt >= (this.options.calmMs ?? CALM_MS),
       bootSlots: BOOT_SLOTS - this.booting,
@@ -402,25 +787,43 @@ export class Room {
     return this.options.now?.() ?? Date.now();
   }
 
-  /** Runs a check once there is room for it; at once when aborted, for it to say so. */
+  /**
+   * Runs an `apply.check` as a heavy command, once there is room for it; at once when aborted, for
+   * it to say so.
+   */
   check<T>(
-    key: string,
+    asked: Pick<HeavyTicket, 'key' | 'owner' | 'command' | 'points'>,
     signal: AbortSignal,
     run: () => Promise<T>,
     held: (reason: string | undefined) => void,
   ): Promise<T> {
+    const { key, owner, points } = asked;
+    const { session, agent = null } = owner;
+    const command: Command = { ...asked, since: this.now(), row: 0, check: true };
+    this.note((journal) => {
+      const agentName = this.nameOf(agent);
+      command.row = journal.askCommand({
+        session,
+        agent,
+        agentName,
+        command: asked.command,
+        points,
+      });
+    });
     return new Promise<T>((resolve, reject) => {
       let waited = false;
       const start = async () => {
         signal.removeEventListener('abort', aborted);
-        this.checks.add(key);
+        this.commands.set(key, { ...command, startedAt: this.now() });
+        if (!signal.aborted) this.note((journal) => journal.startCommand(command.row));
         try {
           if (waited) held(undefined);
           resolve(await run());
         } catch (error) {
           reject(error as Error);
         } finally {
-          this.checks.delete(key);
+          this.commands.delete(key);
+          this.note((journal) => journal.endCommand(command.row, { exitCode: null, usage: null }));
         }
       };
       const aborted = () => {
@@ -429,17 +832,20 @@ export class Room {
       };
       if (signal.aborted) return void start();
       signal.addEventListener('abort', aborted, { once: true });
-      this.request({
+      this.enqueue({
         key,
-        level: () => CHECK_LEVEL,
-        since: this.now(),
+        owner,
+        cost: () => points,
+        since: command.since,
         boot: false,
+        command,
         start,
         held: (reason) => {
           waited = true;
           held(reason);
         },
       });
+      this.pump();
     });
   }
 

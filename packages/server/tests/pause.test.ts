@@ -15,6 +15,7 @@ import {
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
   freezeProcesses,
+  type CommandUsage,
   type MachineMonitor,
   type OwnerUsage,
   processMatches,
@@ -70,6 +71,9 @@ function fakeMachine() {
   // `other` names a second sensor, reading as the first.
   const state = { available: 50, temperature: 40, nearFor: 0, other: '' };
   const used = new Map<number, Used>();
+  // By mark; a command without agent is the session's own.
+  const heavy = new Map<string, Used & { agent?: number }>();
+  let commands: CommandUsage[] = [];
   const listeners = new Set<() => void>();
   let seen = { ...state };
   let owners: OwnerUsage[] = [];
@@ -81,6 +85,13 @@ function fakeMachine() {
         ? []
         : [{ owner: { session: 's', agent }, cpu, memory, processes: alive }];
     });
+    commands = [...heavy].map(([mark, { agent, cpu, memory, processes }]) => ({
+      mark,
+      owner: { session: 's', ...(agent === undefined ? {} : { agent }) },
+      cpu,
+      memory,
+      processes: processes.filter(({ pid, start }) => processMatches(pid, start)),
+    }));
     listeners.forEach((listener) => listener());
   };
   const monitor: MachineMonitor = {
@@ -104,7 +115,7 @@ function fakeMachine() {
     usage: () => owners,
     trackCommand: () => {},
     useOf: () => undefined,
-    commands: () => [],
+    commands: () => commands.filter(({ processes }) => processes.length > 0),
     onReading(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -114,6 +125,7 @@ function fakeMachine() {
     monitor,
     state,
     used,
+    heavy,
     read: sample,
     hot() {
       state.temperature = 88;
@@ -1579,4 +1591,102 @@ linux('one handed in, its message unread, reads it after an emergency', async ()
   expect(one.runners()).toHaveLength(3);
   expect(one.runners()[2]!.sent.map((input) => input.text)).toEqual(['one more thing']);
   expect(agent('one').status).not.toBe('running');
+});
+
+linux('a heavy command counts with its agent, and ends with it', async () => {
+  const { env, machine, launch, agent } = await serve({ calmMs: 60_000 });
+  const light = await launch('light');
+  const other = await launch('other');
+  const [own, suite, busier] = [await program(IDLE), await program(IDLE), await program(IDLE)];
+  machine.used.set(light.id, { cpu: 0.1, memory: 0, processes: [own.ref] });
+  machine.used.set(other.id, { cpu: 2, memory: 0, processes: [busier.ref] });
+  machine.heavy.set('suite', { agent: light.id, cpu: 6, memory: 0, processes: [suite.ref] });
+
+  machine.state.temperature = 83;
+  machine.state.nearFor = 60_000;
+  machine.read();
+  await until(() => agent('light').stopped?.kind === 'paused', 'the pause');
+  // Only the first pause is looked at.
+  machine.cool();
+  await until(() => suite.child.signalCode !== null, 'its command ended');
+  expect(light.runner.closed).toBe(true);
+  expect(agent('other').stopped).toBeNull();
+  // Kept for its return, whatever server it comes back under.
+  expect(inCarnet(env, (carnet) => carnet.agents.roomEntries())).toMatchObject([
+    { id: light.id, entry: { points: 1 } },
+  ]);
+});
+
+linux('the brake freezes a command with its agent', async () => {
+  const { client, machine, launch } = await serve({ freezeMs: 60_000 });
+  const one = await launch('one');
+  const suite = await program(IDLE);
+  // Its agent has nothing else at work.
+  machine.heavy.set('suite', { agent: one.id, cpu: 6, memory: 0, processes: [suite.ref] });
+  machine.hot();
+  await until(() => stopped(suite.child.pid!), 'frozen');
+  // Nothing starts by hand meanwhile.
+  const forced = await client.request('command.start', { key: 'any' });
+  expect(forced).toMatchObject({ started: false, reason: expect.stringContaining('emergency') });
+});
+
+linux('the brake freezes the command of a session by turns, never its conversation', async () => {
+  const { machine, launch, harness } = await serve({ freezeMs: 100 });
+  // An agent with nothing at work, so that the session is open.
+  await launch('one');
+  const suite = await program(IDLE);
+  machine.heavy.set('suite', { cpu: 6, memory: 0, processes: [suite.ref] });
+  machine.hot();
+  const frozen = () => stopped(suite.child.pid!);
+  await until(frozen, 'frozen');
+  // Nothing can be paused for it: it runs again, and is held again while the danger lasts.
+  await settle();
+  machine.read();
+  await until(() => !frozen(), 'its turn');
+  await until(() => {
+    machine.read();
+    return frozen();
+  }, 'frozen again');
+  expect(harness.runners.every((runner) => !runner.closed)).toBe(true);
+  expect(suite.child.signalCode).toBeNull();
+  machine.cool();
+  await settle();
+  machine.read();
+  await until(() => !frozen(), 'released');
+});
+
+linux('a light agent is frozen once, whatever the turns of a session command', async () => {
+  const { machine, launch } = await serve({ freezeMs: 100 });
+  const light = await launch('light');
+  const [own, suite] = [await program(IDLE), await program(IDLE)];
+  machine.used.set(light.id, { cpu: 0.1, memory: 0, processes: [own.ref] });
+  machine.heavy.set('suite', { cpu: 6, memory: 0, processes: [suite.ref] });
+  machine.hot();
+  const held = () => [own, suite].map(({ child }) => stopped(child.pid!));
+  await until(() => held().every(Boolean), 'both frozen');
+  await settle();
+  machine.read();
+  await until(() => !held().some(Boolean), 'the first freeze over');
+  for (let turn = 0; turn < 3; turn += 1) {
+    await until(() => {
+      machine.read();
+      return held()[1]!;
+    }, 'its command held again');
+    // Several readings within one freeze.
+    for (let reading = 0; reading < 3; reading += 1) {
+      machine.read();
+      expect(held()).toEqual([false, true]);
+    }
+    await settle();
+    machine.read();
+    await until(() => !held()[1], 'its turn');
+  }
+  // One worth pausing brings back the freeze of all.
+  await until(() => {
+    machine.read();
+    return held()[1]!;
+  }, 'held once more');
+  machine.used.set(light.id, { cpu: 3, memory: 0, processes: [own.ref] });
+  machine.read();
+  expect(held()).toEqual([true, true]);
 });

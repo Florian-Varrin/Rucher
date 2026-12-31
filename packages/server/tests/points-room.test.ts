@@ -1,0 +1,513 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import {
+  type Carnet,
+  type CommandRequest,
+  createWorkspace,
+  globalConfigPath,
+  openCarnetStore,
+  prepareServerNew,
+} from '@rucher/core';
+import type { Level } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { type MachineMonitor, type MachineUse, rucherPaths } from '@rucher/system';
+import type { HeavyTicket } from '../src/heavy-commands.ts';
+import { startServer } from '../src/index.ts';
+import { Room, type RoomContents, type RunningAgent } from '../src/room.ts';
+import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+import { until } from './until.ts';
+
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.useRealTimers();
+});
+
+const GIB = 1024 ** 3;
+const READING_MS = 5000;
+
+function home(points: number) {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-points-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: root,
+    HOME: root,
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+  };
+  mkdirSync(join(root, 'repos', 'shop-api'), { recursive: true });
+  createWorkspace('shop', { repos: [join(root, 'repos', 'shop-api')], env });
+  const config = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(config, JSON.stringify({ machine: { points } }));
+  return { root, env };
+}
+
+// What each agent uses, by id; a machine always calm.
+function fakeMachine() {
+  const uses = new Map<number, MachineUse>();
+  const listeners = new Set<() => void>();
+  const monitor: MachineMonitor = {
+    start: () => undefined,
+    stop: () => undefined,
+    sample: () => Promise.resolve(),
+    reading: () => ({
+      at: Date.now(),
+      cpu: 0.2,
+      processors: 16,
+      memory: { total: 32 * GIB, available: 20 * GIB },
+      sensors: [],
+    }),
+    heldFor: () => 0,
+    aboveFor: () => 0,
+    track: () => undefined,
+    trackCommand: () => undefined,
+    usage: () => [],
+    useOf: ({ agent }) => (agent === undefined ? undefined : uses.get(agent)),
+    commands: () => [],
+    onReading(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  return { uses, monitor, read: () => listeners.forEach((listener) => listener()) };
+}
+
+function shared(points: number) {
+  const { env } = home(points);
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const journal = store.workspace(null).loadJournal;
+  const machine = fakeMachine();
+  const clock = { now: Date.now() };
+  const server = () =>
+    new Room({
+      env,
+      machine: machine.monitor,
+      now: () => clock.now,
+      calmMs: 0,
+      log: (line) => expect.fail(line),
+      journal: () => journal,
+      nameOf: (agent) => `a${agent}`,
+    });
+  const room = server();
+  const running = new Map<number, RunningAgent>();
+  room.running = () => [...running.values()];
+  const runs = (id: number, level: Level) => {
+    running.set(id, { id, session: 's', name: `a${id}`, level });
+    room.begin(id, level);
+  };
+  const ticket = (id: number, level: Level, more: { paused?: boolean; points?: number } = {}) => ({
+    key: String(id),
+    owner: { session: 's', agent: id },
+    level: () => level,
+    since: clock.now,
+    boot: false,
+    ...more,
+    start: () => {
+      running.set(id, { id, session: 's', name: `a${id}`, level });
+      room.begin(id, level, more.points);
+      return Promise.resolve();
+    },
+    held: () => undefined,
+  });
+  const started: string[] = [];
+  const reasons: string[] = [];
+  const command = (key: string, agent?: number, cost = 4): HeavyTicket => {
+    const owner = { session: 's', ...(agent === undefined ? {} : { agent }) };
+    const row = journal.askCommand({
+      session: 's',
+      agent: agent ?? null,
+      agentName: agent === undefined ? null : `a${agent}`,
+      command: 'pnpm test',
+      points: cost,
+    });
+    return { key, owner, command: 'pnpm test', points: cost, since: clock.now, row };
+  };
+  const ask = (key: string, agent?: number, cost?: number) =>
+    room.ask(command(key, agent, cost), {
+      start: () => started.push(key),
+      held: (reason) => reasons.push(`${key}: ${reason}`),
+    });
+  // Readings every 5 seconds, for this long.
+  const pass = (seconds: number) => {
+    for (let at = 0; at < seconds * 1000; at += READING_MS) {
+      clock.now += READING_MS;
+      room.read();
+    }
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    room,
+    server,
+    running,
+    runs,
+    ticket,
+    ask,
+    command,
+    started,
+    reasons,
+    pass,
+    settle,
+    journal,
+    clock,
+    uses: machine.uses,
+  };
+}
+
+test('a level 3 agent that only reads comes down to 1 point, and the one that waits starts', () => {
+  const { room, runs, ticket, pass, uses, running, journal } = shared(4);
+  runs(1, 3);
+  uses.set(1, { cpu: 0.05, memory: GIB / 5 });
+  room.request(ticket(2, 3));
+  room.request(ticket(3, 2));
+  pass(110);
+  expect(room.heldBy(1)).toBe(4);
+  pass(15);
+  expect(room.heldBy(1)).toBe(2);
+  expect([...running.keys()]).toEqual([1, 3]);
+  pass(125);
+  expect(room.heldBy(1)).toBe(1);
+  const changes = journal.pointsChanges({ of: 1 });
+  expect(changes.map(({ from, to }) => [from, to])).toEqual([
+    [4, 2],
+    [2, 1],
+  ]);
+  expect(changes[0]).toMatchObject({ agent: { name: 'a1' }, usage: { cpu: 0.05 } });
+});
+
+test('a short peak changes nothing, and a load that lasts goes up one step at a time', () => {
+  const { room, runs, pass, uses } = shared(8);
+  runs(1, 1);
+  uses.set(1, { cpu: 12, memory: GIB });
+  pass(10);
+  uses.set(1, { cpu: 0.1, memory: GIB });
+  pass(20);
+  expect(room.heldBy(1)).toBe(1);
+  uses.set(1, { cpu: 12, memory: GIB });
+  const seen = Array.from({ length: 24 }, () => {
+    pass(5);
+    return room.heldBy(1)!;
+  });
+  expect([...new Set(seen)]).toEqual([1, 2, 4, 8]);
+});
+
+test('points over the total stop nobody, and nothing more starts', () => {
+  const { room, runs, ticket, pass, uses, running } = shared(4);
+  runs(1, 2);
+  runs(2, 2);
+  uses.set(1, { cpu: 8, memory: GIB }).set(2, { cpu: 3, memory: GIB });
+  pass(70);
+  expect(room.heldBy(1)).toBe(4);
+  room.request(ticket(3, 1));
+  expect([...running.keys()]).toEqual([1, 2]);
+});
+
+test('of two suites without room for both, the second waits and then starts by itself', async () => {
+  const { room, runs, ask, started, reasons, settle, journal, clock } = shared(8);
+  runs(1, 2);
+  runs(2, 2);
+  ask('one', 1);
+  // It gives its own points back at once.
+  expect(room.heldBy(1)).toBe(1);
+  expect(room.commanding(1)).toBe(true);
+  clock.now += 1000;
+  ask('two', 2);
+  expect(room.heldBy(2)).toBe(1);
+  expect(started).toEqual(['one']);
+  expect(reasons).toEqual(['two: the room is full']);
+  expect(room.commanding(2)).toBe(true);
+  room.read();
+  room.leave('one');
+  await settle();
+  expect(started).toEqual(['one', 'two']);
+  expect(room.commanding(1)).toBe(false);
+  const [wait] = journal.waits();
+  expect(wait).toMatchObject({ agent: 2, points: 4, outcome: 'started' });
+  expect(wait!.steps[0]!.holders).toMatchObject([
+    { kind: 'agent', id: 1, points: 1 },
+    { kind: 'agent', id: 2, points: 1 },
+    { kind: 'command', name: 'pnpm test', points: 4 },
+  ]);
+});
+
+test('the command of a session or an orchestrator reserves, and a first one always starts', () => {
+  const { room, runs, ticket, ask, started, running } = shared(4);
+  runs(1, 3);
+  // 100 is an orchestrator: it holds no points of its own.
+  ask('lead', 100);
+  expect(started).toEqual(['lead']);
+  ask('session');
+  expect(started).toEqual(['lead']);
+  room.request(ticket(2, 1));
+  room.end(1);
+  running.delete(1);
+  room.pump();
+  // Its 4 points take the whole room, and the older command goes before the agent.
+  expect(started).toEqual(['lead']);
+  expect([...running.keys()]).toEqual([]);
+});
+
+test('a paused agent and its command count for nothing: neither waits on the other', () => {
+  const { room, ticket, ask, command, started, running, clock, reasons } = shared(4);
+  room.keep(command('left', 1));
+  room.request(ticket(1, 3, { paused: true, points: 4 }), { later: true });
+  clock.now += 1000;
+  room.pump();
+  expect([...running.keys()]).toEqual([1]);
+
+  const other = shared(4);
+  other.room.keep(other.command('left', 1));
+  other.room.request(other.ticket(1, 3, { paused: true }), { later: true });
+  other.ask('new', 2);
+  expect(other.started).toEqual(['new']);
+  // Once back, its command counts again.
+  ask('third', 3);
+  expect(started).toEqual([]);
+  expect(reasons).toEqual(['third: the room is full']);
+});
+
+test('a paused agent starts again with the most of its level and what it held', () => {
+  const { room, ticket, running } = shared(8);
+  room.request(ticket(1, 1, { paused: true, points: 4 }));
+  expect(running.has(1)).toBe(true);
+  expect(room.heldBy(1)).toBe(4);
+  room.request(ticket(2, 2, { paused: true, points: 1 }));
+  expect(room.heldBy(2)).toBe(2);
+});
+
+test('an agent that cannot be measured has the points of its level', () => {
+  const { room, runs, pass, uses } = shared(8);
+  runs(1, 2);
+  uses.set(1, { cpu: 9, memory: GIB });
+  pass(40);
+  expect(room.heldBy(1)).toBe(4);
+  uses.delete(1);
+  pass(10);
+  expect(room.heldBy(1)).toBe(4);
+  pass(20);
+  expect(room.heldBy(1)).toBe(2);
+});
+
+test('a check reserves as a command does, and leaves its agent alone', async () => {
+  const { room, runs, ask, started, journal, settle } = shared(8);
+  runs(1, 3);
+  let end!: () => void;
+  const checked = room.check(
+    { key: 'check:1', owner: { session: 's', agent: 1 }, command: 'pnpm check', points: 4 },
+    new AbortController().signal,
+    () => new Promise<void>((resolve) => (end = resolve)),
+    () => undefined,
+  );
+  expect(room.commanding(1)).toBe(false);
+  expect(room.heldBy(1)).toBe(4);
+  ask('suite', 2);
+  expect(started).toEqual([]);
+  end();
+  await checked;
+  await settle();
+  expect(started).toEqual(['suite']);
+  expect(journal.commands()[0]).toMatchObject({ command: 'pnpm check', points: 4 });
+  expect(journal.commands()[0]!.endedAt).not.toBeNull();
+});
+
+test('what the room holds is read at once, and told only when it changes', async () => {
+  const { room, runs, ticket, ask, pass, settle, uses, clock } = shared(8);
+  const told: RoomContents[] = [];
+  room.changed = (contents) => told.push(contents);
+  runs(1, 3);
+  uses.set(1, { cpu: 1, memory: GIB });
+  const at = clock.now;
+  ask('one', 1);
+  room.request(ticket(2, 4));
+  room.request(ticket(3, 1, { paused: true, points: 2 }), { later: true });
+  clock.now += 1000;
+  ask('two');
+  await settle();
+  expect(told).toHaveLength(1);
+  const [started] = told;
+  expect(started).toEqual(room.contents());
+  expect(started).toMatchObject({
+    used: 5,
+    agents: [{ id: 1, now: 1, start: 4, why: 'command' }],
+    waits: [
+      { id: 3, points: 2, reason: 'a heavy command goes first' },
+      { id: 2, points: 8, reason: 'a heavy command goes first' },
+    ],
+    commands: [
+      { key: 'one', points: 4, state: 'running', askedAt: at, startedAt: at },
+      { key: 'two', points: 4, state: 'waiting', askedAt: at + 1000, reason: 'the room is full' },
+    ],
+  });
+  expect(started!.commands[1]).not.toHaveProperty('startedAt');
+  pass(20);
+  await settle();
+  expect(told).toHaveLength(1);
+  uses.set(1, { cpu: 3.5, memory: GIB });
+  pass(40);
+  await settle();
+  expect(told).toHaveLength(2);
+  expect(told[1]!.agents[0]).toEqual({ id: 1, now: 2, start: 4, why: 'cpu' });
+});
+
+test('the running command of a paused agent leaves the list and the points used', () => {
+  const { room, ticket, command } = shared(4);
+  room.keep(command('left', 1));
+  expect(room.contents()).toMatchObject({ used: 4, commands: [{ key: 'left' }] });
+  room.request(ticket(1, 3, { paused: true }), { later: true });
+  expect(room.contents()).toMatchObject({ used: 0, waits: [{ id: 1 }], commands: [] });
+});
+
+test('a waiting command is started by hand without room, once', () => {
+  const { room, ask, started, journal } = shared(4);
+  ask('one', 1);
+  ask('two', 2);
+  expect(room.force('two')).toEqual({ session: 's', agent: 2 });
+  expect(started).toEqual(['one', 'two']);
+  expect(room.contents().used).toBe(8);
+  expect(room.force('two')).toBeUndefined();
+  expect(journal.waits()[0]).toMatchObject({ agent: 2, outcome: 'forced' });
+});
+
+test('a wait goes on under the next server, and what nobody waits for any more is lost', () => {
+  const { room, server, runs, ticket, ask, journal, pass } = shared(4);
+  runs(1, 3);
+  ask('running', 1);
+  ask('gone', 1);
+  room.request(ticket(2, 1));
+  pass(10);
+  room.stop();
+  // The next server puts the agent back in the queue.
+  room.drop('2');
+  expect(journal.openWaits()).toHaveLength(2);
+  const next = server();
+  next.running = room.running;
+  next.request(ticket(2, 1), { later: true });
+  next.recoverWaits();
+  expect(journal.openWaits().map(({ agent, command }) => [agent, command])).toEqual([[2, null]]);
+  expect(journal.waits().map(({ outcome }) => outcome)).toEqual(['lost', null]);
+});
+
+async function serve(points: number, given = home(points), machine = fakeMachine()) {
+  const { root, env } = given;
+  const harness = fakeHarness();
+  const server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => harness,
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
+    socketPath: join(root, 'run', 'server.sock'),
+    pollMs: 20,
+    idleMinutes: 0,
+    closeTimeoutMs: 1_000,
+    aliveMs: 30,
+    resumeCut: false,
+    machine: machine.monitor,
+    log: { path: join(root, 'server.log'), write: () => undefined },
+  });
+  cleanups.unshift(() => server.stop());
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const inCarnet = <T>(run: (carnet: Carnet) => T): T => {
+    const store = openCarnetStore({ env });
+    try {
+      return run(store.workspace('shop'));
+    } finally {
+      store.close();
+    }
+  };
+  const session = (name: string) =>
+    inCarnet(
+      (carnet) =>
+        prepareServerNew(carnet, { kind: 'active', name, harness: 'claude-code', env }).session.id,
+    );
+  const launch = async (of: string, name: string, level: Level) => {
+    const { agent } = await client.request('agent.create', {
+      session: of,
+      name,
+      task: `Look at ${name}`,
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+      level,
+    });
+    return agent.id;
+  };
+  const runnerOf = (id: number) => harness.runners.findLast((one) => one.opts.agent?.id === id);
+  return { given, server, client, machine, inCarnet, session, launch, runnerOf };
+}
+
+// What `rucher run` writes, from inside a conversation.
+function asking(runner: FakeRunner) {
+  const { writable } = runner.opts.commands!;
+  const id = randomUUID();
+  let beat = 0;
+  const say = (state: CommandRequest['state']) =>
+    writeFileSync(
+      join(writable, `${id}.json`),
+      JSON.stringify({ state, command: 'pnpm test', beat: ++beat, exitCode: 0 }),
+    );
+  say('asking');
+  return say;
+}
+
+test('an agent stopped during its command gives back its points and those of the command', async () => {
+  const s = await serve(5);
+  const cart = s.session('cart');
+  const one = await s.launch(cart, 'one', 2);
+  asking(s.runnerOf(one)!);
+  const open = () => s.inCarnet((carnet) => carnet.loadJournal.openCommands());
+  await until(() => open()[0]?.startedAt != null, 'the command started');
+  // 1 for the agent, 4 for its command: nothing is left.
+  const two = await s.launch(cart, 'two', 3);
+  await until(
+    () => s.inCarnet((carnet) => carnet.loadJournal.openWaits()).length === 1,
+    'the wait',
+  );
+  expect(s.runnerOf(two)).toBeUndefined();
+  await s.client.request('agent.close', { session: cart, agent: 'one' });
+  await until(() => s.runnerOf(two) !== undefined, 'the other started');
+  expect(open()).toEqual([]);
+  expect(await s.client.request('command.start', { key: 'gone' })).toEqual({
+    started: false,
+    reason: 'it does not wait for room',
+  });
+});
+
+test('after a restart a running command is found again, and counted once', async () => {
+  const first = await serve(5);
+  const cart = first.session('cart');
+  const one = await first.launch(cart, 'one', 2);
+  const say = asking(first.runnerOf(one)!);
+  const waits = () => first.inCarnet((carnet) => carnet.loadJournal.openWaits());
+  await until(
+    () => first.inCarnet((carnet) => carnet.loadJournal.openCommands())[0]?.startedAt != null,
+    'the command started',
+  );
+  say('running');
+  const two = await first.launch(cart, 'two', 2);
+  await until(() => waits().length === 1, 'the wait');
+  const { id } = waits()[0]!;
+  await first.server.stop();
+
+  const second = await serve(5, first.given);
+  say('running');
+  // Its agent no longer runs: 1 point is free, not the 2 it takes.
+  const holders = () => {
+    second.machine.read();
+    return waits()[0]!.steps.at(-1)!.holders;
+  };
+  await until(() => holders().length === 1, 'the wait noted by the new server');
+  expect(waits().map((wait) => wait.id)).toEqual([id]);
+  expect(holders()).toMatchObject([{ kind: 'command', name: 'pnpm test', points: 4 }]);
+  expect(second.runnerOf(two)).toBeUndefined();
+  say('ended');
+  await until(() => second.runnerOf(two) !== undefined, 'the one that waited');
+  expect(waits()).toEqual([]);
+});

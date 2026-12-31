@@ -46,11 +46,11 @@ export function triedLines({
   ];
 }
 
-export const commitWaitNote = (reason: string | undefined, level: number) =>
-  reason ? `commit ${WAITING_NOTE} (level ${level}): ${reason}` : 'commit runs apply.check';
+export const commitWaitNote = (reason: string | undefined) =>
+  reason ? `commit ${WAITING_NOTE}: ${reason}` : 'commit runs apply.check';
 
-export const commitUnderWayText = (reason: string | undefined, level: number) =>
-  `Already under way, the ${commitWaitNote(reason, level)}. It goes on by itself: do not ask again`;
+export const commitUnderWayText = (reason: string | undefined) =>
+  `Already under way, the ${commitWaitNote(reason)}. It goes on by itself: do not ask again`;
 
 export const commitRefusedLines = (lines: readonly string[]) => [
   ...lines,

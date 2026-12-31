@@ -123,6 +123,8 @@ import {
 } from '@rucher/protocol';
 import {
   AgentRunners,
+  emergencyRefusal,
+  FORCED_WARNING,
   type MainState,
   type Resumed,
   type IdleDelays,
@@ -285,8 +287,7 @@ export interface RunnersOptions {
   harnessReadTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
-  // Absent while heavy commands reserve nothing.
-  commands?: HeavyCommands | undefined;
+  commands: HeavyCommands;
   thaw: (agent: number) => void;
   spare: (agent: number) => void;
   emergency: () => string | undefined;
@@ -524,6 +525,17 @@ export class Runners {
   isOpen(session: string): boolean {
     const live = this.live.get(session);
     return !!live && !live.closing && !this.leaving(session) && !this.stopping;
+  }
+
+  /** A person starts a heavy command that waits, without room for it. */
+  startCommand(key: string): { started: boolean; reason?: string; warning?: string } {
+    const { emergency, room, spare } = this.options;
+    const brake = emergency();
+    if (brake) return { started: false, reason: emergencyRefusal(brake) };
+    const owner = room.force(key);
+    if (!owner) return { started: false, reason: 'it does not wait for room' };
+    if (owner.agent !== undefined) spare(owner.agent);
+    return { started: true, warning: FORCED_WARNING };
   }
 
   /** Tells whoever left a heavy command in the background that it ended, unless its harness does. */
@@ -2088,7 +2100,7 @@ export class Runners {
       this.queue.restoreContext(carnet, live.session, live.queue, id);
     }
     this.options.tokens.revoke(live.token);
-    this.options.commands?.close({ session: live.session });
+    this.options.commands.close({ session: live.session });
     this.permissions.forget(live.runner);
     this.cancelQuestions(live, { dropped: true });
     this.agents.mainIdle(live.session);
@@ -2846,7 +2858,7 @@ export class Runners {
         `Session ${session.name ?? session.id} is not open in this server: session.resume first`,
       );
     }
-    this.options.commands?.dropWaiting({ session: session.id });
+    this.options.commands.dropWaiting({ session: session.id });
     await live.reconciled;
     if (live.activity === 'idle') return false;
     const carnet = this.resolve(session.id).carnet;

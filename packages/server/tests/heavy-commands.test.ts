@@ -5,16 +5,15 @@ import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
-  COMMAND_CHANNEL,
   type CommandRequest,
   createWorkspace,
   globalConfigPath,
   openCarnetStore,
 } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { commandsDirectory, createMachineMonitor, rucherPaths } from '@rucher/system';
+import { createMachineMonitor, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
-import type { CommandRoom, HeavyTicket } from '../src/heavy-commands.ts';
+import { type CommandRoom, HeavyCommands, type HeavyTicket } from '../src/heavy-commands.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -40,7 +39,7 @@ function fakeRoom() {
   return { room, asked, left, shares };
 }
 
-async function boot({ active = true, tells = false } = {}) {
+async function boot({ tells = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rucher-heavy-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const env: NodeJS.ProcessEnv = {
@@ -75,7 +74,7 @@ async function boot({ active = true, tells = false } = {}) {
     closeTimeoutMs: 1_000,
     machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
     log: { path: join(root, 'server.log'), write: () => undefined },
-    ...(active ? { commands: given.room } : {}),
+    commands: given.room,
   });
   cleanups.unshift(() => server.stop());
   const client = await connectOrSpawn({
@@ -128,21 +127,6 @@ function asking(runner: FakeRunner, command: string, id: string = randomUUID()) 
   say({});
   return { id, key, say };
 }
-
-test('until points are shared out, nothing reserves and no heavy command is refused', async () => {
-  const { harness, judge, guard, agent, env } = await boot({ active: false });
-  for (const { opts } of harness.runners) {
-    expect(opts.commands).toBeUndefined();
-    expect(opts.env).not.toHaveProperty(COMMAND_CHANNEL);
-  }
-  expect(judge('pnpm test')).toBeUndefined();
-  expect(judge('pnpm test', agent.id)).toBeUndefined();
-  expect(guard).not.toHaveProperty('commandNoted');
-  expect(existsSync(commandsDirectory(env))).toBe(false);
-  // What it hides stays judged.
-  expect(judge('rucher run -- git push', agent.id)).toMatchObject({ decision: 'deny' });
-  expect(judge('rucher run pnpm test')).toMatchObject({ decision: 'deny' });
-});
 
 test('a heavy command alone is refused to agents and sessions, with the one to run', async () => {
   const { judge, agent } = await boot();
@@ -256,4 +240,55 @@ test('a link or a pipe where a request goes is not read', async () => {
   asking(runner, 'last');
   await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0));
   expect(asked.map(({ command }) => command)).toEqual(['last']);
+});
+
+test('where nothing reserves, a bare heavy command is not refused', async () => {
+  const { session, agent, env } = await boot();
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const judged = (reserves: boolean) =>
+    hooks(store, { agentPausing: () => false } as unknown as MainChannel, reserves).preToolUse({
+      session: session.id,
+      agent: agent.id,
+      tool: 'Bash',
+      input: { command: 'pnpm test' },
+      cwd: env.HOME!,
+      roots: [env.HOME!],
+      access: 'read-only',
+      fenced: false,
+    } as Parameters<ReturnType<typeof hooks>['preToolUse']>[0]);
+  expect(judged(true)).toMatchObject({ decision: 'deny' });
+  expect(judged(false)).toBeUndefined();
+});
+
+test('a command that waits keeps its place while its agent is frozen', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-frozen-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = { RUCHER_HOME: root, HOME: root };
+  const { room, asked, left, shares } = fakeRoom();
+  shares.full = true;
+  let frozen = true;
+  const commands = new HeavyCommands({
+    env,
+    room,
+    machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
+    journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [] },
+    heavy: () => [],
+    rucher: ['rucher'],
+    ended: () => {},
+    frozen: () => frozen,
+    log: () => {},
+    pollMs: 5,
+    silentMs: 50,
+  });
+  cleanups.unshift(() => commands.stop());
+  const { writable } = commands.open({ session: 's', agent: 1 }).commands;
+  const request = { state: 'asking', command: 'pnpm test', beat: 1 };
+  writeFileSync(join(writable, `${randomUUID()}.json`), JSON.stringify(request));
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(left).toEqual([]);
+  // Silent on its own, it is gone.
+  frozen = false;
+  await vi.waitFor(() => expect(left).toEqual([asked[0]!.key]));
 });

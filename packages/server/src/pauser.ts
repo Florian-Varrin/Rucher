@@ -27,6 +27,7 @@ import type { MachineState } from '@rucher/protocol';
 import {
   freezeProcesses,
   type MachineMonitor,
+  type OwnerUsage,
   type ProcessRef,
   rucherPaths,
   type SensorReading,
@@ -93,6 +94,7 @@ function limitOf(passed: PassedLimit | undefined): Limit | undefined {
 }
 
 const FROZEN = 'agents frozen';
+const COMMANDS_FROZEN = 'heavy commands frozen';
 
 // What there is to say of one sensor, with its line when one can be given.
 interface Said {
@@ -123,10 +125,13 @@ function sameKind(one: Reported, other: Reported): boolean {
   );
 }
 
+// The mark of a heavy command no agent can be paused for: a session's or an orchestrator's.
+type FrozenKey = number | string;
+
 interface Frozen {
   processes: ProcessRef[];
-  // What it cost before it was stopped.
-  cost: Costing;
+  // What the agent cost before it was stopped; absent for a command alone.
+  cost?: Costing | undefined;
 }
 
 function frozenPath(env: NodeJS.ProcessEnv): string {
@@ -145,11 +150,14 @@ function thawLeft(env: NodeJS.ProcessEnv): void {
 
 /**
  * Keeps the agents from taking the machine to its shutdown point: near a limit it pauses them one
- * by one, and in an emergency it first freezes them all. Sessions are never touched.
+ * by one, and in an emergency it first freezes them all. A heavy command goes with its agent; that
+ * of a session or an orchestrator is only frozen. Their conversations are never touched.
  */
 export class Pauser {
-  private readonly frozen = new Map<number, Frozen>();
+  private readonly frozen = new Map<FrozenKey, Frozen>();
   private frozenAt: number | undefined;
+  // The freeze under way holds heavy commands without an agent, and no agent.
+  private commandsOnly = false;
   // A pause near a limit: one at a time. It never holds the brake back.
   private busy = false;
   // The orchestrator asked which of its agents to pause.
@@ -219,6 +227,11 @@ export class Pauser {
     this.keep();
   }
 
+  /** Whether an agent's processes are held where they are. */
+  holds(agent: number): boolean {
+    return this.frozen.has(agent);
+  }
+
   spare(agent: number): void {
     this.spared.add(agent);
   }
@@ -248,20 +261,27 @@ export class Pauser {
     if (this.escalation) return this.watchEscalation(this.escalation, brake !== undefined);
     if (this.frozenAt !== undefined) {
       // Started since, or missed by the freeze.
-      if (brake) this.freeze();
+      if (brake) {
+        this.commandsOnly &&= !this.worthPausing(brake.by);
+        this.freeze();
+      }
       if (Date.now() - this.frozenAt < (this.options.freezeMs ?? FREEZE_MS)) return;
       // One that came back after a release is not ended by waiting: the costliest is paused.
       if (brake || this.repeated) this.escalate(this.lastBrake);
       else this.thaw();
     } else if (brake) {
       // Freezing only those that are not worth pausing would go on for ever.
-      if (!this.spent || pauseOrder(this.costs(), brake.by, { emergency: true }).length > 0) {
-        this.freeze();
-      }
+      // Nothing can be paused for the commands left: they run on by turns.
+      this.commandsOnly = this.spent && !this.worthPausing(brake.by);
+      this.freeze();
     } else if (close && !this.busy && Date.now() - this.pausedAt >= seconds * 1000) {
       // The last pause had the time a limit takes to tell whether it was enough.
       this.pauseNext(close);
     }
+  }
+
+  private worthPausing(by: Limit['by']): boolean {
+    return pauseOrder(this.costs(), by, { emergency: true }).length > 0;
   }
 
   // The plain rule says whose turn it is; its orchestrator, which of its own.
@@ -371,7 +391,7 @@ export class Pauser {
   ): Promise<void> {
     const done = new Set<number>();
     while (!this.stopped) {
-      const costs = [...this.frozen.values()].map(({ cost }) => cost);
+      const costs = [...this.frozen.values()].flatMap(({ cost }) => cost ?? []);
       const agent = pauseOrder(costs, by, { emergency: true }).find((one) => !done.has(one));
       if (agent === undefined) return;
       done.add(agent);
@@ -398,42 +418,60 @@ export class Pauser {
     return braking();
   }
 
-  private costs(): Costing[] {
-    const costs = new Map<number, Costing>();
-    for (const { owner, cpu = 0, memory } of this.options.machine.usage()) {
-      const { agent } = owner;
-      if (agent === undefined || this.options.agents.exempt?.(agent)) continue;
-      costs.set(agent, {
-        agent,
-        cpu,
-        memory,
-        startedAt: this.options.agents.runStart(agent) ?? 0,
-        idle: !this.options.agents.inTurn(agent),
-        handedIn: this.options.agents.handedIn(agent),
-      });
+  // What each agent runs, its heavy commands included.
+  private agentUses(): { agent: number; uses: OwnerUsage[] }[] {
+    const { machine, agents } = this.options;
+    const uses = new Map<number, OwnerUsage[]>();
+    for (const use of [...machine.usage(), ...machine.commands()]) {
+      const { agent } = use.owner;
+      if (agent === undefined || agents.exempt?.(agent)) continue;
+      uses.set(agent, [...(uses.get(agent) ?? []), use]);
     }
-    return [...costs.values()];
+    return [...uses].map(([agent, of]) => ({ agent, uses: of }));
+  }
+
+  private costs(): Costing[] {
+    const { agents, room } = this.options;
+    return this.agentUses().map(({ agent, uses }) => ({
+      agent,
+      cpu: uses.reduce((sum, { cpu = 0 }) => sum + cpu, 0),
+      memory: uses.reduce((sum, { memory }) => sum + memory, 0),
+      startedAt: agents.runStart(agent) ?? 0,
+      idle: !agents.inTurn(agent) && !room.commanding(agent),
+      handedIn: agents.handedIn(agent),
+    }));
   }
 
   private freeze(): void {
-    const costs = new Map(this.costs().map((cost) => [cost.agent, cost]));
-    for (const { owner, processes } of this.options.machine.usage()) {
-      const { agent } = owner;
-      if (agent === undefined || agent === this.escalation?.current) continue;
-      if (this.options.agents.exempt?.(agent)) continue;
-      const stopped = freezeProcesses(processes);
-      if (stopped.length === 0) continue;
-      const held = this.frozen.get(agent);
-      this.frozen.set(agent, { processes: stopped, cost: held?.cost ?? costs.get(agent)! });
-      this.concerned.add(agent);
+    const { machine, agents: known } = this.options;
+    if (!this.commandsOnly) {
+      const costs = new Map(this.costs().map((cost) => [cost.agent, cost]));
+      for (const { agent, uses } of this.agentUses()) {
+        if (agent === this.escalation?.current) continue;
+        const processes = uses.flatMap((use) => use.processes);
+        if (this.hold(agent, processes, costs.get(agent))) this.concerned.add(agent);
+      }
+    }
+    for (const { mark, owner, processes } of machine.commands()) {
+      if (owner.agent === undefined || known.exempt?.(owner.agent)) this.hold(mark, processes);
     }
     if (this.frozen.size === 0) return;
     if (this.frozenAt === undefined) {
       this.frozenAt = Date.now();
       this.repeated ||= this.frozenAt - this.releasedAt < (this.options.recurMs ?? RECUR_MS);
-      this.options.log(`emergency brake: ${this.frozen.size} agents frozen`);
+      const held = [...this.frozen.keys()].filter((key) => typeof key === 'number').length;
+      const commands = this.frozen.size - held;
+      const also = commands > 0 ? `, ${commands} heavy commands without one` : '';
+      this.options.log(`emergency brake: ${held} agents frozen${also}`);
     }
     this.keep();
+  }
+
+  private hold(key: FrozenKey, processes: readonly ProcessRef[], cost?: Costing): boolean {
+    const stopped = freezeProcesses(processes);
+    if (stopped.length === 0) return false;
+    this.frozen.set(key, { processes: stopped, cost: this.frozen.get(key)?.cost ?? cost });
+    return true;
   }
 
   private thaw(): void {
@@ -444,6 +482,7 @@ export class Pauser {
     for (const { processes } of this.frozen.values()) thawProcesses(processes);
     this.frozen.clear();
     this.frozenAt = undefined;
+    this.commandsOnly = false;
     this.keep();
   }
 
@@ -614,7 +653,11 @@ export class Pauser {
     passed: PassedLimit | undefined,
     warning: string | undefined,
   ): void {
-    const frozen = this.frozen.size > 0;
+    let frozen: string | undefined;
+    if (this.frozen.size > 0) {
+      const any = [...this.frozen.keys()].some((key) => typeof key === 'number');
+      frozen = any ? FROZEN : COMMANDS_FROZEN;
+    }
     const emergency = this.emergency() !== undefined;
     if (passed) this.lastPassed = passed;
     const limit = passed ?? (emergency ? this.lastPassed : undefined);
@@ -622,7 +665,7 @@ export class Pauser {
     let reading = '';
     if (limit) {
       let agents: string | undefined;
-      if (frozen) agents = FROZEN;
+      if (frozen) agents = frozen;
       else if (emergency && this.pausedInEmergency) agents = 'agents paused';
       const subject = limit.limit === 'sensor' ? limit.name : limit.limit;
       next = { severity: emergency ? 2 : 1, subject, agents, warning };
@@ -632,7 +675,8 @@ export class Pauser {
     if (this.settled(next)) return this.tell(next, reading);
     const latest = next.subject === told.subject ? reading : this.reading;
     // Said alone: the rest of what fell still has to last.
-    if (told.agents === FROZEN && !frozen) return this.tell({ ...told, agents: undefined }, latest);
+    const thawed = told.agents === FROZEN || told.agents === COMMANDS_FROZEN;
+    if (thawed && !frozen) return this.tell({ ...told, agents: undefined }, latest);
     this.reading = latest;
     this.state = stateOf(told, latest);
   }

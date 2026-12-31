@@ -109,7 +109,8 @@ export const ALREADY_RUNNING = 'already running';
 const STOPPING_REASON = 'the server is stopping';
 // What heads a later message of a thread, in place of its opening.
 const FOLLOW_UP = /<rucher-context>\nRe [^\n]*\n<\/rucher-context>\n\n/;
-const FORCED_WARNING = 'started without room: the machine may overheat or run out of memory';
+export const FORCED_WARNING = 'started without room: the machine may overheat or run out of memory';
+export const emergencyRefusal = (brake: string) => `the machine is at an emergency level: ${brake}`;
 // Past this, a runner that says nothing no longer holds its slot.
 const BOOT_WAIT_MS = 60_000;
 // What only its process sends: an adapter reports it at work as soon as a message is queued.
@@ -254,6 +255,8 @@ interface Queued {
   reason?: string | undefined;
   // Why it was paused; it then starts only once the machine is calm.
   paused?: string | undefined;
+  // What it held when the machine paused it.
+  points?: number | undefined;
   // Out of tokens: kept out of the queue for room until a person starts it.
   limit?: boolean | undefined;
   byHand?: boolean | undefined;
@@ -273,6 +276,7 @@ interface KeptEntry extends RoomEntry {
   cut?: string | undefined;
   note: string | null;
   paused?: string | undefined;
+  points?: number | undefined;
   limit?: boolean | undefined;
   // The thread it answers, where its turn began, and the wakes held behind that answer.
   thread?: number | undefined;
@@ -339,8 +343,7 @@ export interface AgentRunnersOptions {
   compactTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
-  // Absent while heavy commands reserve nothing.
-  commands?: HeavyCommands | undefined;
+  commands: HeavyCommands;
   // Lets the frozen processes of an agent run again.
   thaw: (agent: number) => void;
   // A human started it: no close limit pauses it again.
@@ -537,7 +540,9 @@ export class AgentRunners {
   constructor(private readonly options: AgentRunnersOptions) {
     // An orchestrator takes no room: asking it must not change what there is to share.
     options.room.running = () =>
-      [...this.live.values()].filter((live) => !live.lead).map((live) => this.levelOf(live.id));
+      [...this.live.values()]
+        .filter((live) => !live.lead)
+        .map(({ id, session, name }) => ({ id, session, name, level: this.levelOf(id) }));
     options.room.idle = () => this.waitingForHuman();
   }
 
@@ -611,7 +616,7 @@ export class AgentRunners {
 
   // A heavy command of its own waits or runs: its end moves it.
   private commanding({ session, id }: AgentLive): boolean {
-    return this.options.commands?.busy({ session, agent: id }) ?? false;
+    return this.options.commands.busy({ session, agent: id });
   }
 
   /** Tells an agent that a heavy command it left in the background ended. */
@@ -1169,7 +1174,7 @@ export class AgentRunners {
 
   private async force(id: number, cut: string): Promise<Resumed> {
     const brake = this.options.emergency();
-    if (brake) return { reason: `the machine is at an emergency level: ${brake}` };
+    if (brake) return { reason: emergencyRefusal(brake) };
     const { agent } = this.locate(id);
     const held = this.queued.get(id);
     // One not yet told it waits only waits for a boot slot.
@@ -1185,7 +1190,7 @@ export class AgentRunners {
     queued.limit = undefined;
     queued.byHand = true;
     this.queued.set(id, queued);
-    this.options.room.drop(String(id));
+    this.options.room.drop(String(id), 'forced');
     await this.startQueued(id);
     return { ...result, ...(hasRoom || result.reason ? {} : { warning: FORCED_WARNING }) };
   }
@@ -1228,7 +1233,9 @@ export class AgentRunners {
     this.options.room.request(
       {
         key: String(id),
+        owner: { session: entry.session, agent: id },
         level: () => this.levelOf(id),
+        points: entry.points,
         since: entry.since,
         boot: entry.boot,
         paused: entry.paused !== undefined,
@@ -1538,6 +1545,7 @@ export class AgentRunners {
         shown: this.options.outbox.queued(conversation, thread),
         ...(queued.cut === undefined ? {} : { cut: queued.cut }),
         ...(queued.paused === undefined ? {} : { paused: queued.paused }),
+        ...(queued.points === undefined ? {} : { points: queued.points }),
         ...(queued.limit ? { limit: true } : {}),
         note: queued.note,
         ...(thread === undefined ? {} : { thread, turn: this.turns.get(id) }),
@@ -1624,6 +1632,7 @@ export class AgentRunners {
     };
     const failure = cut === undefined ? 'did not start' : 'did not resume';
     this.dequeued.add(id);
+    this.options.room.begin(id, this.levelOf(id), queued.points);
     await this.guarded(id, failure, async () => {
       const { carnet, agent } = this.locate(id);
       if (agent.status === 'closed' || this.live.has(id) || this.deferred.has(id)) return;
@@ -1649,6 +1658,7 @@ export class AgentRunners {
       }
     });
     this.dequeued.delete(id);
+    if (!this.live.has(id)) this.options.room.end(id);
     // One the machine paused and takes up again by itself.
     if (queued.paused !== undefined && !queued.settle) {
       const { carnet, agent } = this.locate(id);
@@ -1717,7 +1727,7 @@ export class AgentRunners {
     const { id, session, name } = agent;
     const entry = kept as KeptEntry;
     const { since, boot, messages, shown, cut, note, paused, thread, turn, held, limit } = entry;
-    const { waitsSince } = entry;
+    const { waitsSince, points } = entry;
     if (thread !== undefined) this.threads.set(id, thread);
     if (turn !== undefined) this.turns.set(id, turn);
     // An entry of an older server holds the wakes themselves.
@@ -1737,7 +1747,11 @@ export class AgentRunners {
     const told = waitsSince !== undefined;
     // The calm it waits for is counted from now.
     if (paused !== undefined) this.options.room.troubled();
-    this.hold(agent, { since, boot, messages, cut, note, told, paused, limit }, { later: true });
+    this.hold(
+      agent,
+      { since, boot, messages, cut, note, told, paused, points, limit },
+      { later: true },
+    );
   }
 
   /**
@@ -1925,6 +1939,7 @@ export class AgentRunners {
     };
     return {
       key: String(id),
+      owner: { session: this.locate(id).agent.session, agent: id },
       level: () => this.levelOf(id),
       since: Date.now(),
       boot: true,
@@ -2765,7 +2780,7 @@ export class AgentRunners {
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
     const stopped = this.live.get(id);
-    if (stopped) this.options.commands?.dropWaiting({ session: stopped.session, agent: id });
+    if (stopped) this.options.commands.dropWaiting({ session: stopped.session, agent: id });
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
     if (!this.inTurn(id)) {
@@ -2872,6 +2887,8 @@ export class AgentRunners {
     let done!: () => void;
     live.pausing = new Promise<void>((resolve) => (done = resolve));
     const paused = live.pausing;
+    // A call would wait for it to the end.
+    this.options.commands.dropWaiting({ session: live.session, agent: id });
     void this.pauseLive(live, cause)
       .catch((error: Error) => this.options.log(`agent ${live.name} not paused: ${error.message}`))
       .finally(() => {
@@ -2931,7 +2948,7 @@ export class AgentRunners {
             : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
         told: true,
-        ...(limit ? { limit: true } : { paused: why }),
+        ...(limit ? { limit: true } : { paused: why, points: this.options.room.heldBy(id) }),
         refusal: this.gone(id, this.closes.get(session)),
       });
       // Written with the mark: a server that dies from here on finds its place.
@@ -3245,7 +3262,8 @@ export class AgentRunners {
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
     if (!this.live.has(live.id)) {
-      this.options.commands?.close({ session: live.session, agent: live.id });
+      this.options.room.end(live.id);
+      this.options.commands.close({ session: live.session, agent: live.id });
     }
     if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);

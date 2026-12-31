@@ -661,7 +661,7 @@ describe('apply.check before a commit', () => {
     mark(f.repo, 'other.txt', 2, 'SINCE');
     // No room until the check is given up.
     const engine = f.newEngine({
-      room: (_entry, signal, run, waits) => {
+      room: (_entry, _command, signal, run, waits) => {
         waits?.('the machine is full');
         return new Promise((resolve) => signal.addEventListener('abort', () => resolve(run())));
       },
@@ -696,7 +696,8 @@ describe('apply.check before a commit', () => {
     mark(f.repo, 'other.txt', 2, 'SINCE');
     let go: (() => void) | undefined;
     const engine = f.newEngine({
-      room: (_entry, _signal, run) => new Promise((resolve) => (go = () => resolve(run()))),
+      room: (_entry, _command, _signal, run) =>
+        new Promise((resolve) => (go = () => resolve(run()))),
     });
 
     const commit = engine.commit(SESSION);

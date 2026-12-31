@@ -90,6 +90,7 @@ function setup({ free = true, home = mkdtempSync(join(tmpdir(), 'run-')) } = {})
     heavy: () => [{ command: 'pnpm build', points: 2 }],
     rucher: CLI,
     ended: (command) => ended.push(command),
+    frozen: () => false,
     log: (line) => journal.push(line),
     pollMs: 25,
     silentMs: 3000,

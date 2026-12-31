@@ -103,6 +103,7 @@ import {
   sensorOverride,
   roomSettings,
   sensorContext,
+  commandPoints,
   heavyList,
   triagedContexts,
   replyLineView,
@@ -194,7 +195,7 @@ import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
-import { CHECK_LEVEL, Room } from './room.ts';
+import { Room } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
   agentResumer,
@@ -243,11 +244,11 @@ export interface ServerOptions {
   machine?: MachineMonitor;
   // How long a pause and the brake wait; the defaults suit a real machine.
   pause?: (PauserTimes & { toolWaitMs?: number; answerMs?: number }) | undefined;
-  // Shares out the points of heavy commands; absent, none reserves any and none is refused for it.
+  // Shares out the points of heavy commands, the server's room unless said.
   commands?: CommandRoom;
   // How this machine runs `rucher`, for the commands of its agents.
   rucher?: readonly string[];
-  // What chooses who starts, the plain rule unless said.
+  // What chooses who starts, the rule by points unless said.
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
   aliveMs?: number;
@@ -268,8 +269,6 @@ export interface MainChannel {
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
   // Being paused, it starts no new tool call.
   agentPausing(agent: number): boolean;
-  // Heavy commands reserve their points.
-  readonly reserves: boolean;
   // `rucher run` was taken out of a call: its command reserves once it starts.
   noteCommand(session: string, agent: number | undefined, command: string): void;
 }
@@ -425,9 +424,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log: (line) => log.write(line),
     ...(options.decider ? { decider: options.decider } : {}),
     calmMs: options.pause?.calmMs,
+    journal: () => store!.workspace(null).loadJournal,
+    nameOf: agentName,
   });
   let pauser: Pauser | undefined;
-  let commands: HeavyCommands | undefined;
+  let commands: HeavyCommands;
   let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
@@ -452,6 +453,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let resumedAt = crashes > 0 ? Date.now() : undefined;
   // Set once a termination signal asked for the stop.
   let signalled = false;
+
+  function agentName(id: number): string | null {
+    return store!.workspace(null).agents.byId(id)?.name ?? null;
+  }
 
   // One opened or closed since is no longer owed.
   function stillOwed(id: string): boolean {
@@ -848,7 +853,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...entry,
         ...(entry.flags?.includes('conflicts') ? { byHand: true } : {}),
         commitsAll: !closed(entry) && !refused.has(entry.session),
-        ...(waiting ? { note: commitWaitNote(waiting.reason, CHECK_LEVEL) } : {}),
+        ...(waiting ? { note: commitWaitNote(waiting.reason) } : {}),
         ...(asked(carnet.applies.agentId(entry.id)!) ? {} : onItsOwn(carnet, entry)),
         owner: carnet.applies.agentId(entry.id)!,
       };
@@ -1010,7 +1015,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       result.behind
         ? commitWaitsText(['the job'], result.behind, blockedText(result.blocked))
         : result.waiting
-          ? commitUnderWayText(result.waiting.reason, CHECK_LEVEL)
+          ? commitUnderWayText(result.waiting.reason)
           : result.busy
             ? 'Another write holds the repo: try again once it ends'
             : blockedText(result.blocked),
@@ -2121,6 +2126,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       relay.poll((event, payload) => broadcast(event, payload, false));
       return result;
     },
+    'command.start': ({ key }: MethodParams<'command.start'>) => runners.startCommand(key),
     'agent.later': (params: { session: string; agent: string; after?: string }, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.later(session.id, params.agent, params.after);
@@ -2661,12 +2667,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // A repo set free may let a step start.
         setImmediate(scheduleAll);
       },
-      room: ({ id, session, agent }, signal, run, waits) => {
+      room: ({ id, session, agent }, command, signal, run, waits) => {
         let note: string | null = null;
-        return room.check(`check:${id}`, signal, run, (reason) => {
+        const carnet = carnetFor(store!, session);
+        const check = {
+          key: `check:${id}`,
+          owner: ownerOf(session, carnet.agents.get(session, agent)?.id),
+          command,
+          points: commandPoints(command, heavyList(carnet)),
+        };
+        return room.check(check, signal, run, (reason) => {
           waits?.(reason);
           try {
-            const carnet = carnetFor(store!, session);
             const found = carnet.agents.get(session, agent);
             if (!found) return;
             if (reason === undefined) carnet.agents.moveStatus(found.id, found.status, note);
@@ -2690,6 +2702,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       settled: tellSettled,
       resumable: ({ harnessRef, harness: ran }) => !!harnessRef && (!ran || runsHarness(ran)),
     });
+    // Before anything starts: what still runs keeps its points.
+    commands = heavyCommands(options.commands ?? room);
     // Before any client can ask for an apply.
     await applies.recover();
     for (const workspace of listWorkspaces(env)) REVIEW_TARGETS.removeStaging(workspace);
@@ -2705,14 +2719,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();
     relay = new Relay(store, feed);
-    commands = options.commands && heavyCommands(options.commands);
     const channel: MainChannel = {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
-      reserves: commands !== undefined,
-      noteCommand: (session, agent, command) => commands?.note(ownerOf(session, agent), command),
+      noteCommand: (session, agent, command) => commands.note(ownerOf(session, agent), command),
       processStarted: (session, agent, pid, mark) =>
         machine.track(ownerOf(session, agent), mark, pid),
     };
@@ -2819,15 +2831,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       heavy: (session) => heavyList(store!.forSession(session)),
       journal: {
         ask: ({ session, agent = null }, command, points) => {
-          const agentName =
-            agent === null ? null : (store!.workspace(null).agents.byId(agent)?.name ?? null);
-          return loadJournal.askCommand({ session, agent, agentName, command, points });
+          const name = agent === null ? null : agentName(agent);
+          return loadJournal.askCommand({ session, agent, agentName: name, command, points });
         },
         start: (id) => loadJournal.startCommand(id),
         end: (id, end) => loadJournal.endCommand(id, end),
         open: () => loadJournal.openCommands().map(({ id }) => id),
       },
-      ended: (command) => runners.commandEnded(command),
+      // One found again may end before there is anyone to tell.
+      frozen: ({ agent }) => agent !== undefined && pauser?.holds(agent) === true,
+      ended: (command) => (runners as Runners | undefined)?.commandEnded(command),
       log: (line) => log.write(line),
     });
   }
@@ -2914,7 +2927,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log: (line) => log.write(line),
     ...options.pause,
   });
-  unread = machine.onReading(() => pauser!.read());
+  unread = machine.onReading(() => {
+    pauser!.read();
+    room.read();
+  });
   machine.start();
   for (const { id, session, entry } of store!.workspace(null).agents.roomEntries()) {
     try {
@@ -2946,6 +2962,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       );
     }
   }
+
+  room.recoverWaits();
 
   // After the places in the queue, whose messages are not sent twice.
   try {
@@ -3095,7 +3113,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);
-      commands?.stop();
+      commands.stop();
       machine.stop();
       unread?.();
       // Before anything is asked of them.

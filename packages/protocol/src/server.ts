@@ -126,6 +126,13 @@ export const JobShowResultSchema = z.object({
   // Each with its `live`.
   steps: z.array(JobStepViewSchema),
 });
+export const CommandStartParamsSchema = z.object({ key: z.string().min(1) });
+export const CommandStartResultSchema = z.object({
+  started: z.boolean(),
+  // Why it did not start.
+  reason: z.string().optional(),
+  warning: z.string().optional(),
+});
 export const JobStopParamsSchema = z.object(jobRef);
 export const JobDoneParamsSchema = z.object({
   ...jobRef,

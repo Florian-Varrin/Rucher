@@ -1,4 +1,3 @@
-import { levelCost } from '@rucher/protocol';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,12 +105,6 @@ test.each([
 test('both memory limits may be off', () => {
   const machine = { close: { availableMemory: 0 }, brake: { availableMemory: 0 } };
   expect(globalOf(machine)).not.toThrow();
-});
-
-test('an agent costs at most the whole room', () => {
-  expect([levelCost(1, 1), levelCost(2, 1), levelCost(4, 2), levelCost(3, 8)]).toEqual([
-    1, 1, 2, 4,
-  ]);
 });
 
 test('an ignored sensor is read without its spaces', () => {

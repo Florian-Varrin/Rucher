@@ -49,9 +49,10 @@ A full test suite, end-to-end tests or a large build reserves its own points bef
 - **Order**: heavy commands go first, then paused agents, then new ones. Among commands the oldest goes first, and no lighter one passes it. While one waits for points, no agent starts.
 - **The first always starts**: when no heavy command runs, the oldest one starts even without free points, so that agents and commands never wait for each other. Only a limit passed holds it back.
 - **Without `rucher run`**: an agent or a session that runs a command of the `heavy` list bare is refused, and given the exact line to run instead.
+- **Start now**: a person may start a waiting command without room (`command.start {key}`), with a warning, as for an [agent](#room). It is refused during an emergency.
 - **Stop**: stopping an agent drops its command that waits. One that runs goes on, and keeps its points until it ends. Closing or pausing the agent gives back everything, its own points and its commands'.
 - **Server restart**: a command that runs goes on and keeps its points. One that waited does not start.
-- **On Windows**, the commands of Claude Code reserve nothing.
+- **On Windows**, the commands of Claude Code reserve nothing, and none is refused for running without `rucher run`.
 
 ### The total
 
@@ -92,6 +93,8 @@ When the account's usage limit refuses a turn, the server pauses what it stopped
 ## Pause and emergency brake
 
 The server keeps its agents from taking the computer to the point where it shuts down, by rule: the brake never asks a model, and near a limit an [orchestrator](#the-orchestrator-chooses) only orders its own agents. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.
+
+A heavy command counts with its agent, and is frozen or ended with it. That of a session or an orchestrator is never ended: an emergency only freezes it, not its conversation, 30 seconds at a time for as long as the danger lasts.
 
 **Near a limit** ([`machine.close`](../config.md#the-machine)), agents are paused one at a time: the one that costs most of what is short, as measured (memory when memory is low, else processor), then the one started last. The next one is paused only if the limit is still passed after `machine.close.seconds`. An agent whose pause would change nothing is left: one using little, such as an agent that waits for you with nothing at work. What an agent left running when it stopped without handing in counts as its cost, and is ended the same way. What a handed in agent left running, such as a dev server you may be trying, is never touched near a limit, only in an emergency.
 

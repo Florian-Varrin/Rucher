@@ -43,6 +43,10 @@ export interface HeavyTicket {
   points: number;
   // Milliseconds since the epoch.
   since: number;
+  // Absent while it waits.
+  startedAt?: number | undefined;
+  // In the journal.
+  row: number;
 }
 
 /** Whoever shares out the points between the agents and the heavy commands. */
@@ -79,17 +83,22 @@ export interface HeavyCommandsOptions {
   // How this machine runs `rucher`.
   rucher: readonly string[];
   ended: (command: EndedCommand) => void;
+  // Its processes are held where they are: they write nothing.
+  frozen: (owner: ProcessOwner) => boolean;
   log: (line: string) => void;
   pollMs?: number | undefined;
   silentMs?: number | undefined;
 }
 
 // What the server wrote for a command, which it finds again after a restart.
-type Kept = Exclude<CommandAnswer, { state: 'dropped' }> & { since: number; row: number };
+type Kept = Exclude<CommandAnswer, { state: 'dropped' }> & {
+  since: number;
+  row: number;
+  startedAt?: number;
+};
 
 interface Running {
   ticket: HeavyTicket;
-  row: number;
   granted: boolean;
   tracked: boolean;
   // What its file last said, and for how many polls it has said nothing new.
@@ -108,13 +117,12 @@ interface Channel {
   notes: Map<string, number>;
 }
 
-/** What a conversation starts with, its command channel included once heavy commands reserve. */
+/** What a conversation starts with, its command channel included. */
 export function commandStart(
-  commands: HeavyCommands | undefined,
+  commands: HeavyCommands,
   owner: ProcessOwner,
   env: Record<string, string>,
-): { env: Record<string, string>; commands?: CommandChannel } {
-  if (!commands) return { env };
+): { env: Record<string, string>; commands: CommandChannel } {
   const opened = commands.open(owner);
   return { env: { ...env, ...opened.env }, commands: opened.commands };
 }
@@ -307,6 +315,7 @@ export class HeavyCommands {
 
   // Counted in polls: a machine asleep silences both sides.
   private unheard(channel: Channel, id: string, one: Running): void {
+    if (this.options.frozen(channel.owner)) return;
     one.silent += 1;
     const { pollMs = POLL_MS, silentMs = SILENT_MS, machine } = this.options;
     if (one.silent * pollMs < silentMs) return;
@@ -320,15 +329,16 @@ export class HeavyCommands {
     const { room, journal, heavy } = this.options;
     if (request.note !== undefined) this.unnote(channel, request.note);
     const points = commandPoints(request.command, heavy(owner.session));
+    const row = journal.ask(owner, request.command, points);
     const ticket = {
       key: ticketKey(owner, id),
       owner,
       command: request.command,
       points,
       since: Date.now(),
+      row,
     };
-    const row = journal.ask(owner, request.command, points);
-    const one = this.running(ticket, row, request.beat);
+    const one = this.running(ticket, request.beat);
     channel.commands.set(id, one);
     const kept = { points, since: ticket.since, row };
     room.ask(ticket, {
@@ -336,7 +346,7 @@ export class HeavyCommands {
         if (channel.commands.get(id) !== one || one.granted) return;
         one.granted = true;
         journal.start(row);
-        this.answer(channel, id, { state: 'granted', ...kept });
+        this.answer(channel, id, { state: 'granted', ...kept, startedAt: Date.now() });
       },
       held: (reason) => {
         if (channel.commands.get(id) !== one || one.granted) return;
@@ -345,10 +355,9 @@ export class HeavyCommands {
     });
   }
 
-  private running(ticket: HeavyTicket, row: number, beat: number): Running {
+  private running(ticket: HeavyTicket, beat: number): Running {
     return {
       ticket,
-      row,
       beat,
       granted: false,
       tracked: false,
@@ -376,11 +385,11 @@ export class HeavyCommands {
     return 0;
   }
 
-  private leave({ ticket, row, use }: Running, exitCode: number | null): void {
+  private leave({ ticket, use }: Running, exitCode: number | null): void {
     this.options.room.leave(ticket.key);
     const { samples, cpu, peakCpu, peakMemory } = use;
     const usage = samples > 0 ? { averageCpu: cpu / samples, peakCpu, peakMemory } : null;
-    this.options.journal.end(row, { exitCode, usage });
+    this.options.journal.end(ticket.row, { exitCode, usage });
   }
 
   private end(channel: Channel, id: string, one: Running, exitCode: number | null): void {
@@ -439,10 +448,18 @@ export class HeavyCommands {
           this.drop(channel, id);
           continue;
         }
-        const { points, since, row } = given;
+        const { points, since, row, startedAt = since } = given;
         const key = ticketKey(channel.owner, id);
-        const ticket = { key, owner: channel.owner, command: request.command, points, since };
-        channel.commands.set(id, { ...this.running(ticket, row, request.beat), granted: true });
+        const ticket = {
+          key,
+          owner: channel.owner,
+          command: request.command,
+          points,
+          since,
+          startedAt,
+          row,
+        };
+        channel.commands.set(id, { ...this.running(ticket, request.beat), granted: true });
         kept.add(row);
         room.keep(ticket);
       }

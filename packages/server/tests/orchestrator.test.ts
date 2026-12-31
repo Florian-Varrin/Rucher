@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { openCarnetStore, plainDecider } from '@rucher/core';
+import { openCarnetStore, pointsDecider } from '@rucher/core';
 import { databasePath, type MachineMonitor } from '@rucher/system';
 import { Leaders } from '../src/leaders.ts';
 import { bootHost } from './bare-host.ts';
@@ -81,7 +81,7 @@ async function boot({
       wakeDelayMs: 250,
       closeTimeoutMs,
       resumeCut,
-      ...(points ? { decider: plainDecider, machine: idleMachine() } : {}),
+      ...(points ? { decider: pointsDecider, machine: idleMachine() } : {}),
     },
   );
   cleanups.push(() => host.stop());

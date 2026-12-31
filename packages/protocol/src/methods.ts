@@ -134,6 +134,8 @@ import {
   SessionRenameParamsSchema,
   JobRenameParamsSchema,
   JobRenameResultSchema,
+  CommandStartParamsSchema,
+  CommandStartResultSchema,
   JobShowParamsSchema,
   JobShowResultSchema,
   JobStopParamsSchema,
@@ -265,6 +267,8 @@ export const METHODS = {
   'job.step': finalMethod(JobStepParamsSchema, JobStepResultSchema),
   'job.resume': finalMethod(JobResumeParamsSchema, JobResumeResultSchema),
   'permission.cancel': finalMethod(PermissionCancelParamsSchema, JobResumeResultSchema),
+  // A heavy command that waits for room, started without.
+  'command.start': finalMethod(CommandStartParamsSchema, CommandStartResultSchema),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),

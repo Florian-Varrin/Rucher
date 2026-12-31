@@ -84,6 +84,7 @@ export interface ApplyEngineOptions {
   // Holds `apply.check` until the machine has room for it.
   room?: <T>(
     entry: ApplyEntry,
+    command: string,
     signal: AbortSignal,
     run: () => Promise<T>,
     waits?: (reason: string | undefined) => void,
@@ -1285,7 +1286,7 @@ export class ApplyEngine {
       tell();
       const room = this.options.room;
       if (!room) return await run();
-      return await room(stacks[0]!.entries[0]!, signal, run, (reason) => {
+      return await room(stacks[0]!.entries[0]!, command, signal, run, (reason) => {
         wait.reason = reason;
         tell();
       });
@@ -2342,7 +2343,7 @@ export class ApplyEngine {
       const state = await this.provider.state(repo).catch(() => undefined);
       return { state, lines: await this.check(command, repo) };
     };
-    return this.options.room ? this.options.room(entry, this.stopping.signal, run) : run();
+    return this.options.room ? this.options.room(entry, command, this.stopping.signal, run) : run();
   }
 
   // On every entry of the stack, as any of them may be the last to stay in it.
