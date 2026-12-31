@@ -25,9 +25,16 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 **Starting by hand**: `agent.resume` with `force` and the agents' names starts them without room, with a `warning`. It is refused while an emergency limit ([`machine.brake`](../config.md#the-machine)) is passed.
 
-**What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
+**What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. They also show the server's current figures, the same words everywhere:
 
-While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent it holds or pauses. While the machine is calm, nothing else shows. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
+- **The room**: `6 of 8 points used · limit 10, lowered: the machine was hot`, with the total and, while it is under the [limit](#the-total), the limit and why. The app has it under **Computer**, at the end of the jobs panel, `rucher status` under its clock line, `rucher server status` on its `room` line. The points used can be over the total.
+- **An agent's points** now, with those it started with and why they last changed (in the app, on hover).
+- **A wait**: the points a waiting or paused agent needs and why it waits now. The note of a paused one keeps why it was paused.
+- **Each heavy command**: whose it is, its points, whether it waits (and why) or runs, and for how long from the first minute on. The check of an apply reads `apply check of cache`, the one before a commit `check before the commit`. The app and `rucher status` list those of every session; `agent_list`, those of its session, or of its job for an orchestrator.
+
+In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
+
+While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent and command it holds or pauses. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
 
 ### Points that follow use
 
@@ -49,8 +56,8 @@ A full test suite, end-to-end tests or a large build reserves its own points bef
 - **Order**: heavy commands go first, then paused agents, then new ones. Among commands the oldest goes first, and no lighter one passes it. While one waits for points, no agent starts.
 - **The first always starts**: when no heavy command runs, the oldest one starts even without free points, so that agents and commands never wait for each other. Only a limit passed holds it back.
 - **Without `rucher run`**: an agent or a session that runs a command of the `heavy` list bare is refused, and given the exact line to run instead.
-- **Start now**: a person may start a waiting command without room (`command.start {key}`), with a warning, as for an [agent](#room). It is refused during an emergency.
-- **Stop**: stopping an agent drops its command that waits. One that runs goes on, and keeps its points until it ends. Closing or pausing the agent gives back everything, its own points and its commands'.
+- **Start now**: a person may start a waiting command, or a waiting `apply.check`, without room: **Start now…** under it in the app (`command.start {key}`) asks to confirm, then shows a warning, as for an [agent](#room). It is not offered during an emergency, and refused if asked.
+- **Stop**: stopping an agent drops its command that waits. One that runs goes on, and keeps its points until it ends. Closing or pausing the agent gives back everything, its own points and its commands'. An `apply.check` keeps its points until it ends, whatever becomes of its agent.
 - **Server restart**: a command that runs goes on and keeps its points. One that waited does not start.
 - **On Windows**, the commands of Claude Code reserve nothing, and none is refused for running without `rucher run`.
 

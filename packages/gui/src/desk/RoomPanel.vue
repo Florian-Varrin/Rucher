@@ -3,12 +3,20 @@ import type { RoomView } from '@rucher/protocol';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { visible } from '../chat/tools.ts';
 import { commandState } from './room.ts';
+import StartNow from './StartNow.vue';
 
 defineProps<{
   room: RoomView;
   // The session in view: a command of another one names its own.
   session: string;
+  // The commands whose forced start is under way.
+  starting?: ReadonlySet<string> | undefined;
+  // What the server said of the last forced start.
+  told?: string | null | undefined;
 }>();
+const emit = defineEmits<{ start: [command: string] }>();
+
+const line = ref<HTMLElement | null>(null);
 
 const TICK_MS = 15_000;
 const now = ref(Date.now());
@@ -22,7 +30,7 @@ onUnmounted(() => clearInterval(timer));
 <template>
   <section class="computer" aria-labelledby="room-title" data-testid="room">
     <h2 id="room-title">Computer</h2>
-    <p data-testid="room-line">{{ room.text }}</p>
+    <p ref="line" tabindex="-1" data-testid="room-line">{{ room.text }}</p>
     <ul v-if="room.commands.length > 0" aria-label="Heavy commands">
       <li
         v-for="command in room.commands"
@@ -34,8 +42,18 @@ onUnmounted(() => clearInterval(timer));
           visible(command.command)
         }}</span>
         <span class="state">{{ commandState(command, session, now) }}</span>
+        <StartNow
+          v-if="command.forceStart && !starting?.has(command.id)"
+          :id="command.id"
+          class="force"
+          :name="visible(command.command)"
+          :question="command.forceStart.question"
+          :home="line"
+          @start="emit('start', command.id)"
+        />
       </li>
     </ul>
+    <p v-if="told" class="told" role="status" data-testid="room-told">{{ told }}</p>
   </section>
 </template>
 
@@ -77,5 +95,12 @@ li {
 .state {
   font-size: var(--fs);
   overflow-wrap: anywhere;
+}
+.told {
+  margin-top: 8px;
+  color: var(--warning);
+}
+.force {
+  padding: 2px 0 4px;
 }
 </style>

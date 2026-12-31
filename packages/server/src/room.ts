@@ -25,7 +25,7 @@ import {
   type Usage,
   withLimit,
 } from '@rucher/core';
-import type { Level, RoomLowered } from '@rucher/protocol';
+import type { Level, RoomCommand, RoomLowered } from '@rucher/protocol';
 import type { MachineMonitor, ProcessOwner } from '@rucher/system';
 import type { Chooser, Lead } from './chooser.ts';
 import type { CommandRoom, HeavyTicket } from './heavy-commands.ts';
@@ -64,9 +64,11 @@ export interface RunningAgent {
   level: Level;
 }
 
+type Check = NonNullable<RoomCommand['check']>;
+
 // A heavy command, or an `apply.check`, which no agent runs.
 interface Command extends HeavyTicket {
-  check?: true;
+  check?: Check;
 }
 
 interface Queued extends Omit<Ticket, 'level' | 'points'> {
@@ -98,6 +100,7 @@ export interface RoomContents {
     key: string;
     owner: ProcessOwner;
     command: string;
+    check?: Check;
     points: number;
     state: 'waiting' | 'running';
     // Milliseconds since the epoch.
@@ -234,14 +237,14 @@ export class Room implements CommandRoom {
     this.touch();
   }
 
-  /** Starts a command that waits, room or not: whose it is, or undefined when it does not wait. */
-  force(key: string): ProcessOwner | undefined {
+  /** Starts a command that waits, room or not: which one, or undefined when it does not wait. */
+  force(key: string): Pick<Command, 'owner' | 'check'> | undefined {
     if (!this.queue.some((one) => one.key === key && one.command)) return undefined;
     const entry = this.take(key)!;
     this.endWait(entry, 'forced');
     this.run(entry);
     this.touch();
-    return entry.owner;
+    return entry.command;
   }
 
   /** What the room holds now. */
@@ -271,6 +274,7 @@ export class Room implements CommandRoom {
           key: one.key,
           owner: one.owner,
           command: one.command,
+          ...(one.check ? { check: one.check } : {}),
           points: one.points,
           state: one.state,
           askedAt: one.since,
@@ -869,14 +873,14 @@ export class Room implements CommandRoom {
    * it to say so.
    */
   check<T>(
-    asked: Pick<HeavyTicket, 'key' | 'owner' | 'command' | 'points'>,
+    asked: Pick<HeavyTicket, 'key' | 'owner' | 'command' | 'points'> & { check: Check },
     signal: AbortSignal,
     run: () => Promise<T>,
     held: (reason: string | undefined) => void,
   ): Promise<T> {
     const { key, owner, points } = asked;
     const { session, agent = null } = owner;
-    const command: Command = { ...asked, since: this.now(), row: 0, check: true };
+    const command: Command = { ...asked, since: this.now(), row: 0 };
     this.note((journal) => {
       const agentName = this.nameOf(agent);
       command.row = journal.askCommand({

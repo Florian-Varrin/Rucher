@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   type Carnet,
@@ -11,7 +12,7 @@ import {
   openCarnetStore,
   prepareServerNew,
 } from '@rucher/core';
-import type { Level } from '@rucher/protocol';
+import type { Level, RoomView } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type MachineMonitor, type MachineUse, rucherPaths } from '@rucher/system';
 import type { HeavyTicket } from '../src/heavy-commands.ts';
@@ -302,13 +303,20 @@ test('a check reserves as a command does, and leaves its agent alone', async () 
   runs(1, 3);
   let end!: () => void;
   const checked = room.check(
-    { key: 'check:1', owner: { session: 's', agent: 1 }, command: 'pnpm check', points: 4 },
+    {
+      key: 'check:1',
+      owner: { session: 's', agent: 1 },
+      command: 'pnpm check',
+      points: 4,
+      check: 'apply',
+    },
     new AbortController().signal,
     () => new Promise<void>((resolve) => (end = resolve)),
     () => undefined,
   );
   expect(room.commanding(1)).toBe(false);
   expect(room.heldBy(1)).toBe(4);
+  expect(room.contents().commands).toMatchObject([{ key: 'check:1', check: 'apply' }]);
   ask('suite', 2);
   expect(started).toEqual([]);
   end();
@@ -317,6 +325,31 @@ test('a check reserves as a command does, and leaves its agent alone', async () 
   expect(started).toEqual(['suite']);
   expect(journal.commands()[0]).toMatchObject({ command: 'pnpm check', points: 4 });
   expect(journal.commands()[0]!.endedAt).not.toBeNull();
+});
+
+test('a check that waits starts by hand as a command does', async () => {
+  const { room, ask, settle } = shared(4);
+  ask('suite');
+  const held: (string | undefined)[] = [];
+  let ran = false;
+  const checked = room.check(
+    {
+      key: 'check:1',
+      owner: { session: 's', agent: 1 },
+      command: 'pnpm check',
+      points: 4,
+      check: 'apply',
+    },
+    new AbortController().signal,
+    () => Promise.resolve(void (ran = true)),
+    (reason) => held.push(reason),
+  );
+  await settle();
+  expect(ran).toBe(false);
+  expect(room.force('check:1')).toMatchObject({ owner: { agent: 1 }, check: 'apply' });
+  await checked;
+  expect(ran).toBe(true);
+  expect(held).toEqual(['the room is full', undefined]);
 });
 
 test('what the room holds is read at once, and told only when it changes', async () => {
@@ -370,7 +403,7 @@ test('a waiting command is started by hand without room, once', () => {
   const { room, ask, started, journal } = shared(4);
   ask('one', 1);
   ask('two', 2);
-  expect(room.force('two')).toEqual({ session: 's', agent: 2 });
+  expect(room.force('two')?.owner).toEqual({ session: 's', agent: 2 });
   expect(started).toEqual(['one', 'two']);
   expect(room.contents().used).toBe(8);
   expect(room.force('two')).toBeUndefined();
@@ -560,6 +593,75 @@ test('an agent stopped during its command gives back its points and those of the
     started: false,
     reason: 'it does not wait for room',
   });
+});
+
+test('clients are sent the room as it changes, and a waiting command starts by hand', async () => {
+  const s = await serve(5);
+  const cart = s.session('cart');
+  const one = await s.launch(cart, 'one', 2);
+  const two = await s.launch(cart, 'two', 2);
+  const told: RoomView[] = [];
+  s.client.on('room.changed', ({ room }) => void told.push(room));
+  const last = () => told.at(-1);
+  asking(s.runnerOf(one)!);
+  await until(() => last()?.commands[0]?.state === 'running', 'the first command');
+  asking(s.runnerOf(two)!);
+  await until(() => last()?.commands[1]?.state === 'waiting', 'the second command');
+  const reason = 'the room is full';
+  expect(last()).toMatchObject({
+    used: 6,
+    total: 5,
+    limit: 5,
+    text: '6 of 5 points used',
+    agents: [
+      { id: one, now: 1, start: 2, why: 'command' },
+      { id: two, now: 1, start: 2, why: 'command' },
+    ],
+    commands: [
+      { session: { id: cart, name: 'cart' }, agent: { id: one, name: 'one' } },
+      { agent: { id: two, name: 'two' }, reason, text: `two · 4 points · waiting: ${reason}` },
+    ],
+  });
+  expect(last()!.commands[0]).not.toHaveProperty('forceStart');
+  expect(last()!.commands[1]!.forceStart!.question).toContain('Start this command of two now?');
+  expect((await s.client.request('state.snapshot', {})).room).toEqual(last());
+  expect((await s.client.request('server.status', {})).room).toEqual(last());
+
+  const { url, token } = s.runnerOf(one)!.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const listed = JSON.stringify(await mcp.callTool({ name: 'agent_list', arguments: {} }));
+  await mcp.close();
+  expect(listed).toContain('Room: 6 of 5 points used');
+  expect(listed).toContain(last()!.commands[1]!.text);
+
+  const before = told.length;
+  s.machine.read();
+  s.machine.read();
+  await s.client.request('server.status', {});
+  expect(told).toHaveLength(before);
+
+  const { id } = last()!.commands[1]!;
+  s.machine.state.hot = 97;
+  s.machine.read();
+  await until(() => last()!.commands[1]?.forceStart === undefined, 'nothing to force');
+  expect(await s.client.request('command.start', { key: id })).toMatchObject({
+    started: false,
+    reason: expect.stringContaining('emergency'),
+  });
+  s.machine.state.hot = 0;
+  s.machine.read();
+  await until(() => last()!.commands[1]?.forceStart !== undefined, 'offered again');
+  expect(await s.client.request('command.start', { key: id })).toMatchObject({
+    started: true,
+    warning: expect.stringContaining('without room'),
+  });
+  await until(() => last()!.commands[1]?.state === 'running', 'the forced start');
+  expect(last()!.used).toBe(10);
 });
 
 test('after a restart a running command is found again, and counted once', async () => {

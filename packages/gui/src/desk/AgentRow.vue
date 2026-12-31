@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
+import StartNow from './StartNow.vue';
 import type { AgentView } from './status.ts';
 
 const props = defineProps<{
@@ -25,33 +26,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ open: []; start: [] }>();
 
-const asking = ref(false);
-const offer = ref<HTMLButtonElement | null>(null);
-const cancel = ref<HTMLButtonElement | null>(null);
-const block = ref<HTMLElement | null>(null);
 const row = ref<HTMLButtonElement | null>(null);
-
-function start(): void {
-  asking.value = false;
-  row.value?.focus();
-  emit('start');
-}
-
-// Before the block leaves the page, while it can still be asked where the focus is.
-watch(
-  () => props.agent.forceStart !== undefined,
-  (offered) => {
-    if (offered) return;
-    asking.value = false;
-    if (block.value?.contains(document.activeElement)) row.value?.focus();
-  },
-);
-
-async function ask(wanted: boolean): Promise<void> {
-  asking.value = wanted;
-  await nextTick();
-  (wanted ? cancel : offer).value?.focus();
-}
 
 // The tag's last part is the effort: a narrow row cuts what comes before it.
 const tag = computed(() => {
@@ -133,25 +108,15 @@ const tag = computed(() => {
         <span v-if="wait" class="wait" :data-testid="`wait-${agent.name}`">{{ wait }}</span>
       </span>
     </button>
-    <div v-if="agent.forceStart && !starting" ref="block" class="force">
-      <template v-if="asking">
-        <p :data-testid="`start-question-${agent.name}`">{{ agent.forceStart.question }}</p>
-        <button type="button" :data-testid="`start-confirm-${agent.name}`" @click="start">
-          Start
-        </button>
-        <button ref="cancel" type="button" @click="ask(false)">Cancel</button>
-      </template>
-      <button
-        v-else
-        ref="offer"
-        type="button"
-        :data-testid="`start-${agent.name}`"
-        :aria-label="`Start ${agent.name} now`"
-        @click="ask(true)"
-      >
-        Start now…
-      </button>
-    </div>
+    <StartNow
+      v-if="agent.forceStart && !starting"
+      :id="agent.name"
+      class="force"
+      :name="agent.name"
+      :question="agent.forceStart.question"
+      :home="row"
+      @start="emit('start')"
+    />
   </li>
 </template>
 
@@ -177,29 +142,7 @@ const tag = computed(() => {
   outline-offset: -2px;
 }
 .force {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
   padding: 2px 8px 4px 34px;
-}
-.force p {
-  flex-basis: 100%;
-  margin: 0;
-  font-size: var(--fs);
-  overflow-wrap: anywhere;
-}
-.force button {
-  padding: 2px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: none;
-  font-size: var(--fs);
-}
-.force button:hover {
-  background: var(--hover);
-}
-.force button:focus-visible {
-  outline: 2px solid var(--focus);
 }
 .quiet,
 .held {

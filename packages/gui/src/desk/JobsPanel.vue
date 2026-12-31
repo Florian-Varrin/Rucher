@@ -2,7 +2,7 @@
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
-import type { Notice } from '../shell/notice.ts';
+import { createNotice, type Notice } from '../shell/notice.ts';
 import {
   activityLine,
   agentActivity,
@@ -122,6 +122,24 @@ async function startNow(agent: string): Promise<void> {
     props.notice?.show((error as Error).message);
   } finally {
     starting.value.delete(`${session}/${agent}`);
+  }
+}
+
+const startingCommands = ref(new Set<string>());
+
+// Said beside the commands: the panel's own notice is out of view from there.
+const commandNotice = createNotice();
+
+async function startCommand(key: string): Promise<void> {
+  startingCommands.value.add(key);
+  try {
+    const told = await props.desk.stops.startCommand(key);
+    if (told.length > 0) commandNotice.show(told.join(' · '));
+    await props.desk.refresh();
+  } catch (error) {
+    commandNotice.show((error as Error).message);
+  } finally {
+    startingCommands.value.delete(key);
   }
 }
 
@@ -595,6 +613,9 @@ function move(event: KeyboardEvent): void {
         v-if="session && state.snapshot?.room"
         :room="state.snapshot.room"
         :session="session.id"
+        :starting="startingCommands"
+        :told="commandNotice.state.text"
+        @start="startCommand"
       />
       <template v-if="session">
         <ApplyReports

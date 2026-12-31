@@ -532,9 +532,11 @@ export class Runners {
     const { emergency, room, spare } = this.options;
     const brake = emergency();
     if (brake) return { started: false, reason: emergencyRefusal(brake) };
-    const owner = room.force(key);
-    if (!owner) return { started: false, reason: 'it does not wait for room' };
-    if (owner.agent !== undefined) spare(owner.agent);
+    const forced = room.force(key);
+    if (!forced) return { started: false, reason: 'it does not wait for room' };
+    const { owner, check } = forced;
+    // A check is none of its agent's processes: no pause of the agent ends it.
+    if (owner.agent !== undefined && !check) spare(owner.agent);
     return { started: true, warning: FORCED_WARNING };
   }
 

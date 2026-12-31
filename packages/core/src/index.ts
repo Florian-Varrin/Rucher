@@ -387,6 +387,7 @@ export {
   renderSections,
   COMMANDS_HEADER,
   commandLines,
+  forceCommandQuestion,
   type RoomData,
   roomView,
   CONTEXT_HINT_SUFFIX,

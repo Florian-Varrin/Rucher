@@ -324,6 +324,9 @@
             "state": "waiting",
             "since": "2026-12-06T09:59:00.000Z",
             "reason": "the room is full",
+            "forceStart": {
+              "question": "Start this command of the session now? It waits for room (2 points): the room is full. Starting it without room can overload this computer."
+            },
             "text": "the session · 2 points · waiting: the room is full"
           }
         ]

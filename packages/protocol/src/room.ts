@@ -46,6 +46,8 @@ export const RoomCommandSchema = z.object({
   session: z.object({ id: z.string().min(1), name: z.string().nullable() }),
   // Null for the session's own. An agent stopped since may still have one that runs.
   agent: z.object({ id: z.number().int().positive(), name: z.string() }).nullable(),
+  // Set on an `apply.check`: of its agent's work, or of all that a commit takes.
+  check: z.enum(['apply', 'commit']).optional(),
   command: z.string(),
   points,
   state: z.enum(['waiting', 'running']),
@@ -53,6 +55,8 @@ export const RoomCommandSchema = z.object({
   since: z.iso.datetime(),
   // Why it waits now.
   reason: z.string().optional(),
+  // Set while it may be started without room: what to confirm first.
+  forceStart: z.object({ question: z.string() }).optional(),
   // Whose it is, its points and its state, without how long.
   text: z.string(),
 });

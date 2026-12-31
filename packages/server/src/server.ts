@@ -102,6 +102,8 @@ import {
   moveLead,
   sensorOverride,
   roomSettings,
+  forceCommandQuestion,
+  roomView,
   sensorContext,
   commandPoints,
   heavyList,
@@ -164,6 +166,7 @@ import {
   DISCUSS,
   LATER,
   type PendingItem,
+  type RoomView,
   type SpecHolder,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
@@ -196,7 +199,7 @@ import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
 import { RaiseProposer } from './raise-proposer.ts';
-import { Room } from './room.ts';
+import { Room, type RoomContents } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
   agentResumer,
@@ -457,6 +460,40 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   function agentName(id: number): string | null {
     return store!.workspace(null).agents.byId(id)?.name ?? null;
+  }
+
+  // The room in words, for the clients and the tools.
+  function roomNow(contents: RoomContents = room.contents()): RoomView {
+    const { sessions } = store!.workspace(null);
+    // Nothing may be forced then.
+    const emergency = pauser?.emergency() !== undefined;
+    return roomView({
+      ...contents,
+      commands: contents.commands.map(({ key, owner, askedAt, startedAt, ...command }) => {
+        const { session, agent: id } = owner;
+        const agent = id === undefined ? null : { id, name: agentName(id) ?? `agent ${id}` };
+        const { state, reason } = command;
+        const offered = state === 'waiting' && reason !== undefined && !emergency;
+        const question = offered && forceCommandQuestion({ ...command, agent }, reason);
+        return {
+          ...command,
+          id: key,
+          session: { id: session, name: sessions.get(session)?.name ?? null },
+          agent,
+          since: new Date(startedAt ?? askedAt).toISOString(),
+          ...(question ? { forceStart: { question } } : {}),
+        };
+      }),
+    });
+  }
+
+  let toldRoom = '';
+  function tellRoom(contents?: RoomContents): void {
+    const view = roomNow(contents);
+    const said = JSON.stringify(view);
+    if (said === toldRoom) return;
+    toldRoom = said;
+    broadcast('room.changed', { room: view }, true);
   }
 
   // One opened or closed since is no longer owed.
@@ -999,6 +1036,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     unapply: takeBack,
     resolveApply: settleApply,
     commit: commitAgent,
+    room: () => roomNow(),
     endJob,
     push: async (session, held) => ({
       text: await applying(session, 'push').engine.pushAsked(session, held),
@@ -1489,6 +1527,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       compact: runners.compactAvailable(),
       harnesses: runners.harnesses(),
       ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
+      room: roomNow(),
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -1539,6 +1578,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           runners: runners.info(),
           harnesses: runners.harnesses(),
           ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
+          room: roomNow(),
         };
       };
       return store!.read(() => readingAgentsOnce(read));
@@ -2668,7 +2708,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // A repo set free may let a step start.
         setImmediate(scheduleAll);
       },
-      room: ({ id, session, agent }, command, signal, run, waits) => {
+      room: ({ id, session, agent }, command, signal, run, waits, before) => {
         let note: string | null = null;
         const carnet = carnetFor(store!, session);
         const check = {
@@ -2676,6 +2716,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           owner: ownerOf(session, carnet.agents.get(session, agent)?.id),
           command,
           points: commandPoints(command, heavyList(carnet)),
+          check: before ?? ('apply' as const),
         };
         return room.check(check, signal, run, (reason) => {
           waits?.(reason);
@@ -2937,9 +2978,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     log: (line) => log.write(line),
     ...options.pause,
   });
+  room.changed = tellRoom;
   unread = machine.onReading(() => {
     pauser!.read();
     room.read();
+    // An emergency that starts or ends moves what may be forced, and nothing in the room.
+    try {
+      tellRoom();
+    } catch (error) {
+      log.write(`room not told: ${(error as Error).message}`);
+    }
     proposer.read();
   });
   machine.start();

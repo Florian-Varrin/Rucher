@@ -88,6 +88,8 @@ export interface ApplyEngineOptions {
     signal: AbortSignal,
     run: () => Promise<T>,
     waits?: (reason: string | undefined) => void,
+    // Set when it checks what a commit takes, not the entry alone.
+    before?: 'commit',
   ) => Promise<T>;
   // What git and `apply.check` run with.
   env: NodeJS.ProcessEnv;
@@ -1286,10 +1288,11 @@ export class ApplyEngine {
       tell();
       const room = this.options.room;
       if (!room) return await run();
-      return await room(stacks[0]!.entries[0]!, command, signal, run, (reason) => {
+      const waits = (reason: string | undefined) => {
         wait.reason = reason;
         tell();
-      });
+      };
+      return await room(stacks[0]!.entries[0]!, command, signal, run, waits, 'commit');
     } finally {
       this.waits.delete(wait);
       end();
