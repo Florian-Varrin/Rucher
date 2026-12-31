@@ -1,6 +1,6 @@
-import type { Decision } from '@rucher/carnet';
+import type { Agent, Decision } from '@rucher/carnet';
 import type { PermissionScope } from '@rucher/protocol';
-import { agentCallContext, agentFence } from './agent-runtime.ts';
+import { agentCallContext, agentRoots } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import {
   absolute,
@@ -9,10 +9,13 @@ import {
   checkToolCall,
   deny,
   inside,
+  realInside,
+  realish,
   UNKNOWN_HARNESS_DENIED,
   type ToolCall,
   type Verdict,
 } from './guard.ts';
+import { loadableWorkspace, type Workspace } from './workspace/workspace.ts';
 import { findHarnessDialect } from '@rucher/render';
 
 export const PERMISSION_USAGE = 'permission';
@@ -68,6 +71,12 @@ function neutralCall(carnet: Carnet, call: ServerToolCall): ToolCall | undefined
   return findHarnessDialect(harness)?.toolCall(call.tool, call.input, call.cwd);
 }
 
+// The agent's fence and the report it recorded, which may be elsewhere.
+function agentZones(workspace: Workspace | undefined, agent: Agent): string[] {
+  const roots = agentRoots(workspace, agent);
+  return agent.reportPath ? [...roots, agent.reportPath] : roots;
+}
+
 // A file-tool write into the isolated space, sandbox or report of another open agent.
 function otherAgentZone(
   carnet: Carnet,
@@ -75,11 +84,28 @@ function otherAgentZone(
   toolCall: ToolCall,
 ): string | undefined {
   if (toolCall.action !== 'write-file' || !toolCall.filePath) return undefined;
-  const path = absolute(toolCall.filePath, call.cwd);
-  for (const other of carnet.agents.list(call.session)) {
+  const path = realish(absolute(toolCall.filePath, call.cwd));
+  const caller = call.agent === undefined ? undefined : carnet.agents.byId(call.agent);
+  const own =
+    !!caller &&
+    agentZones(carnet.workspace ?? undefined, caller).some((root) => realInside(path, root));
+  const repos = carnet.workspace?.repos ?? [];
+  for (const { agent: other, workspace } of carnet.agents.openEverywhere()) {
     if (other.id === call.agent) continue;
-    const zone = agentFence(carnet, other).roots.find((root) => inside(path, root));
-    if (zone) return `${zone} is the zone of agent ${other.name}: write there through that agent`;
+    const foreign = other.session !== call.session;
+    // Another session takes neither the caller's own places nor a whole repo of its workspace.
+    if (foreign && own) continue;
+    const loaded = workspace === null ? undefined : loadableWorkspace(workspace, carnet.env);
+    const space = other.isolatedSpace;
+    const overRepo = foreign && !!space && repos.some((repo) => inside(repo.path, space));
+    const zone = agentZones(loaded, other).find(
+      (root) => !(overRepo && root === space) && realInside(path, root),
+    );
+    if (!zone) continue;
+    const owner = `${zone} is the zone of agent ${other.name}`;
+    if (!foreign) return `${owner}: write there through that agent`;
+    const session = carnet.sessions.get(other.session)?.name ?? other.session;
+    return `${owner} of session ${session}: ask the human to close that agent, or to make the change from that session`;
   }
   return undefined;
 }

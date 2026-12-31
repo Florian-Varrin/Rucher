@@ -71,7 +71,7 @@ const READ_ONLY_STASH = new Set(['list', 'show']);
 
 // The real path of the longest existing prefix, since a file about to be written doesn't exist yet
 // and /tmp is a symlink on macOS.
-function realish(path: string): string {
+export function realish(path: string): string {
   const full = resolve(path);
   const parent = dirname(full);
   try {
@@ -82,7 +82,12 @@ function realish(path: string): string {
 }
 
 export function inside(path: string, folder: string): boolean {
-  const rest = relative(realish(folder), realish(path));
+  return realInside(realish(path), folder);
+}
+
+/** `inside` for a path already resolved, to check it against many folders. */
+export function realInside(real: string, folder: string): boolean {
+  const rest = relative(realish(folder), real);
   return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest));
 }
 

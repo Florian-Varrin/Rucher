@@ -243,15 +243,21 @@ export interface AgentFence {
 
 export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
-  const report = reportPath(workspace, agent.name, agent.id);
   const place = agent.isolatedSpace ?? agent.sandbox;
-  const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
     cwd: place ?? workspace.runDirectory,
-    roots: [...(place ? [place] : []), report, ...(notes ? [notes] : [])],
-    reportPath: report,
+    roots: agentRoots(workspace, agent),
+    reportPath: reportPath(workspace, agent.name, agent.id),
   };
+}
+
+/** The agent's own places; without a workspace it has no report nor notes. */
+export function agentRoots(workspace: Workspace | undefined, agent: Agent): string[] {
+  const place = agent.isolatedSpace ?? agent.sandbox;
+  const report = workspace && reportPath(workspace, agent.name, agent.id);
+  const notes = workspace && agentNotes(workspace, agent);
+  return [place, report, notes].filter((path) => path != null);
 }
 
 /** The guard's view of a call by an agent the server runs. */

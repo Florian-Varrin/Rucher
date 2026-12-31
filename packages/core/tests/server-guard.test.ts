@@ -9,10 +9,21 @@ import {
   guardServerCall,
   openWorkspaceCarnet,
   prepareServerNew,
+  registerHarness,
 } from '../src/index.ts';
+import { grokBuildDialect } from '../../harness-grok-build/src/dialect.ts';
 import { tempDirectory } from './helpers.ts';
 
-function serverSession(): { carnet: Carnet; session: string; repo: string } {
+registerHarness(grokBuildDialect);
+
+const HARNESSES = ['claude-code', 'grok-build'];
+
+function serverSession(harness = 'claude-code'): {
+  carnet: Carnet;
+  session: string;
+  repo: string;
+  env: NodeJS.ProcessEnv;
+} {
   const root = tempDirectory('permission-rules-');
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: join(root, 'rucher'),
@@ -34,10 +45,10 @@ function serverSession(): { carnet: Carnet; session: string; repo: string } {
   const start = prepareServerNew(carnet, {
     kind: 'active',
     name: 'cart',
-    harness: 'claude-code',
+    harness,
     env,
   });
-  return { carnet, session: start.session.id, repo };
+  return { carnet, session: start.session.id, repo, env };
 }
 
 test('a deny is journaled as a rule, an allow is not; git publishing is denied fenced or not', () => {
@@ -162,4 +173,97 @@ test("a closed agent's zone is writable again, a symlink into an open one is den
   expect(guard(join(link, 'cart.ts'))?.decision).toBe('deny');
   carnet.agents.drop(session, 'expiry');
   expect(guard(inside)).toBeUndefined();
+});
+
+function sessions(harness: string) {
+  const first = serverSession(harness);
+  const { carnet, repo, env } = first;
+  const open = (at: Carnet, name: string) =>
+    prepareServerNew(at, { kind: 'active', name, harness, env }).session.id;
+  const beside = open(carnet, 'pay');
+  const away = openWorkspaceCarnet(createWorkspace('blog', { env, repos: [repo] }), { env });
+  const elsewhere = open(away, 'post');
+  const implement = (session: string, name: string, isolatedSpace: string) =>
+    carnet.agents.start(session, { name, task: 't', kind: 'implement', isolatedSpace, harness });
+  const guard = (file: string, agent?: number) =>
+    guardServerCall(carnet, {
+      session: first.session,
+      agent,
+      tool: 'Write',
+      input: { file_path: file },
+      cwd: repo,
+      access: agent === undefined ? 'main' : 'isolated',
+      fenced: true,
+    });
+  return { ...first, beside, away, elsewhere, implement, guard };
+}
+
+const denied = (text: string) => ({ decision: 'deny', reason: expect.stringContaining(text) });
+
+test.each(HARNESSES)(
+  'the zone of an open agent of any other session is refused, in any workspace (%s)',
+  (harness) => {
+    const { carnet, session, beside, away, elsewhere, guard } = sessions(harness);
+    const { agent: near } = carnet.agents.create(beside, {
+      name: 'expiry',
+      task: 't',
+      kind: 'implement',
+      cold: true,
+      mission: 'm',
+    });
+    const { agent: far } = away.agents.create(elsewhere, {
+      name: 'look',
+      task: 't',
+      kind: 'research',
+    });
+    const own = carnet.agents.create(session, { name: 'own', task: 't', kind: 'research' }).agent;
+    const inZone = join(near.isolatedSpace!, 'cart.ts');
+    const report = reportPath(away.workspace!, 'look', far.id);
+    for (const caller of [undefined, own.id]) {
+      expect(guard(inZone, caller)).toMatchObject(denied('agent expiry of session pay'));
+      expect(guard(report, caller)).toMatchObject(denied('agent look of session post'));
+    }
+    carnet.agents.drop(beside, 'expiry');
+    away.agents.drop(elsewhere, 'look');
+    expect(guard(inZone)).toBeUndefined();
+    expect(guard(report)).toBeUndefined();
+  },
+);
+
+test.each(HARNESSES)(
+  'a worktree shared with another session stays writable to its agent (%s)',
+  (harness) => {
+    const { session, beside, repo, implement, guard } = sessions(harness);
+    const space = join(dirname(repo), 'shared');
+    mkdirSync(space);
+    const x = implement(session, 'x', space);
+    implement(beside, 'y', space);
+    const file = join(space, 'cart.ts');
+    expect(guard(file, x.id)).toBeUndefined();
+    expect(guard(file)).toMatchObject(denied('agent '));
+    implement(session, 'z', space);
+    expect(guard(file, x.id)).toMatchObject(denied('agent z: write there through that agent'));
+  },
+);
+
+test.each(HARNESSES)('a whole repo held by another session stays writable (%s)', (harness) => {
+  const { session, beside, repo, implement, guard } = sessions(harness);
+  const file = join(repo, 'cart.ts');
+  implement(beside, 'whole', repo);
+  expect(guard(file)).toBeUndefined();
+  implement(beside, 'above', dirname(repo));
+  expect(guard(file)).toBeUndefined();
+  implement(session, 'mine', repo);
+  expect(guard(file)).toMatchObject(denied('agent mine'));
+});
+
+test.each(HARNESSES)('a report recorded at another path is refused (%s)', (harness) => {
+  const { carnet, session, beside, guard } = sessions(harness);
+  const own = carnet.agents.create(session, { name: 'own', task: 't', kind: 'research' }).agent;
+  carnet.agents.create(beside, { name: 'ginto', task: 't', kind: 'research' });
+  const recorded = join(carnet.workspace!.runDirectory, 'reports', 'ginto.md');
+  expect(guard(recorded)).toBeUndefined();
+  carnet.agents.update(beside, 'ginto', { status: 'running', reportPath: recorded });
+  expect(guard(recorded)).toMatchObject(denied('agent ginto of session pay'));
+  expect(guard(recorded, own.id)).toMatchObject(denied('agent ginto'));
 });
