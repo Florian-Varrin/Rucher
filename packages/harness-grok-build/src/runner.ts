@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { absolute, AsyncQueue, compactedLabel, withoutSessionEnv } from '@rucher/core';
+import { absolute, AsyncQueue, compactedLabel, inside, withoutSessionEnv } from '@rucher/core';
 import {
   type Effort,
   imageMark,
@@ -19,6 +19,7 @@ import {
   mkdir,
   PROCESS_MARK,
   removeFolderIn,
+  strictlyInside,
   temporaryFolder,
   tmpdir,
 } from '@rucher/system';
@@ -26,7 +27,7 @@ import { startWorker, type Worker, type WorkerHost } from './child.ts';
 import { type Conversations, type HeldInput, Recorder, userEntry } from './conversation.ts';
 import { HOOK_ANSWER_MS, startFolder, startFolders, writeStartFolder } from './folder.ts';
 import { passes } from './failure.ts';
-import { owns, refusal, subagentRefusal } from './gate.ts';
+import { landing, owns, refusal, subagentRefusal } from './gate.ts';
 import type { Failure, FromWorker, HookCall, HookVerdict, Outgoing, Update } from './ipc.ts';
 import { grokBuildDialect } from './dialect.ts';
 import { proof, steeredText } from './proof.ts';
@@ -220,6 +221,10 @@ export class GrokBuildRunner implements Runner {
   private held: HeldInput[];
   private readonly folder: string;
   private readonly folders: string;
+  // A session's repositories and run directory. Links are followed now, so a later one moves no
+  // fence.
+  private readonly repos: string[];
+  private readonly runDirectory: string;
   // Rucher's id: a resumed main's own is Grok's.
   private readonly session: string;
   private readonly socket: string;
@@ -263,6 +268,8 @@ export class GrokBuildRunner implements Runner {
     this.recorder = new Recorder((entry) => this.write({ entry }));
     mkdir(host.directory, { recursive: true });
     this.folders = startFolders(host.directory, opts.runDirectory);
+    this.repos = opts.access === 'main' ? opts.dirs.map((dir) => landing(dir) ?? dir) : [];
+    this.runDirectory = landing(opts.cwd) ?? opts.cwd;
     this.folder = startFolder(this.folders, opts.agent, this.session);
     this.socket =
       process.platform === 'win32'
@@ -569,11 +576,21 @@ export class GrokBuildRunner implements Runner {
 
   // Grok takes the folders it is given beside its own for outside its workspace.
   private own(path: string): boolean {
-    const { agent, access, roots } = this.opts;
-    if (agent === undefined || access === 'main') return false;
+    const { agent, access, roots, permissionMode } = this.opts;
+    // In default mode a session's person is asked.
+    if (access === 'main') return permissionMode === 'auto' && this.inRepository(path);
+    if (agent === undefined) return false;
     // Of a read-only agent's roots, the report and notes, not the sandbox.
     const mine = access === 'read-only' ? roots.filter((root) => extname(root) === '.md') : roots;
     return owns(mine, path);
+  }
+
+  // A repository around the run directory does not give it away.
+  private inRepository(path: string): boolean {
+    if (!owns(this.repos, path)) return false;
+    if (!inside(landing(path)!, this.runDirectory)) return true;
+    const nested = this.repos.filter((repo) => strictlyInside(repo, this.runDirectory));
+    return owns(nested, path);
   }
 
   private saw(call: HookCall): void {

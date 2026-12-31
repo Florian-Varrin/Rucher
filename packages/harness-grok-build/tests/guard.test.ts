@@ -374,7 +374,45 @@ describe.each(['default', 'auto'])('a file change Grok asks about in %s mode', (
     expect(answered).toBe(0);
   });
 
-  test('is not approved in a repo for a read-only agent, nor for a session', async () => {
+  test('is approved in a session’s repositories in auto only', async () => {
+    const { worktree, outside, runDirectory, opts } = place();
+    const linked = join(outside, '..', 'linked');
+    symlinkSync(worktree, linked);
+    symlinkSync(outside, join(worktree, 'out'));
+    const { agent: _agent, ...main } = opts;
+    const session = { ...main, access: 'main' as const, cwd: runDirectory, dirs: [linked] };
+    const inRepo = [join(worktree, 'a.txt'), join(linked, 'b.txt')];
+    const elsewhere = [
+      join(runDirectory, 'report.md'),
+      join(outside, 'file'),
+      join(worktree, 'out', 'file'),
+      join(worktree, '.git', 'config'),
+    ];
+    const { decisions, answered } = await asked([...inRepo, ...elsewhere], session);
+    const approved = permissionMode === 'auto' ? inRepo.map(() => 'approved') : [];
+    expect(decisions.filter((kind) => kind === 'approved')).toEqual(approved);
+    expect(decisions).toHaveLength(inRepo.length + elsewhere.length);
+    expect(answered).toBe(permissionMode === 'auto' ? 0 : decisions.length);
+  });
+
+  test('is not approved in the run directory of a session through a repository around it', async () => {
+    const { worktree, runDirectory, opts } = place();
+    const around = dirname(runDirectory);
+    const nested = join(runDirectory, 'nested');
+    mkdirSync(nested);
+    symlinkSync(runDirectory, join(worktree, 'run'));
+    const { agent: _agent, ...main } = opts;
+    const dirs = [around, nested];
+    const session = { ...main, access: 'main' as const, cwd: runDirectory, dirs };
+    const inRepo = [join(worktree, 'a.txt'), join(nested, 'b.txt')];
+    const inRun = [join(runDirectory, 'AGENTS.md'), join(worktree, 'run', 'report.md')];
+    const { decisions } = await asked([...inRepo, ...inRun], session);
+    const approved = permissionMode === 'auto' ? inRepo.map(() => 'approved') : [];
+    expect(decisions.filter((kind) => kind === 'approved')).toEqual(approved);
+    expect(decisions).toHaveLength(inRepo.length + inRun.length);
+  });
+
+  test('is not approved in a repo for a read-only agent', async () => {
     const { worktree, runDirectory, opts } = place();
     const paths = [join(worktree, 'a.txt')];
     const readOnly = await asked(paths, {
@@ -383,9 +421,6 @@ describe.each(['default', 'auto'])('a file change Grok asks about in %s mode', (
       roots: [join(runDirectory, 'report.md')],
     });
     expect(readOnly.decisions).toEqual(['rejected']);
-    const { agent: _agent, ...main } = opts;
-    const session = await asked(paths, { ...main, access: 'main' });
-    expect(session.decisions).toEqual(['rejected']);
   });
 });
 

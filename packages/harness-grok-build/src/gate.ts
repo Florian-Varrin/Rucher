@@ -103,7 +103,7 @@ function loosens(command: string, cwd: string): boolean {
 }
 
 // Where a write really lands, links followed. Undefined when that cannot be told.
-function landing(path: string): string | undefined {
+export function landing(path: string): string | undefined {
   // '..' after a link is not where its text says.
   if (path.split(/[\\/]/).includes('..')) return undefined;
   const missing: string[] = [];
