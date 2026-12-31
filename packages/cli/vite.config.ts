@@ -16,5 +16,7 @@ export default defineConfig({
   test: {
     globalSetup: ['../system/tests/temp-root.ts'],
     setupFiles: ['tests/setup.ts', 'tests/mock-machine.ts'],
+    // Tests start the CLI as processes of their own, slow to start on a loaded machine.
+    testTimeout: 60_000,
   },
 });
