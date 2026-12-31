@@ -45,7 +45,8 @@ To use a local build instead of the published CLI: `ln -s "$PWD/packages/cli/dis
 
 Releases go through [Changesets](https://github.com/changesets/changesets) and GitHub Actions.
 
-- Pull requests and pushes to `develop` run `.github/workflows/verify.yml`: the release guard, build, check, test. Pull requests from forks run it without any secret.
+- Pull requests and pushes to `develop` run `.github/workflows/verify.yml`. Pull requests from forks run it without any secret.
+- Verify and both release runs share `.github/workflows/checks.yml`: parallel jobs, each building on its own, for the guards and check, the server tests (4 shards), the core tests, and the other packages' tests.
 - Only pushes that change what ships trigger the release: `packages/` (not their Markdown), `plugins/` (not their README), the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, or a pending changeset in `.changeset/`. Docs, `.github/` and other root files skip it.
 - Such a push to `master` is a release (`.github/workflows/production.yml`): it reads the pending changesets, verifies, bumps the versions, commits `CI : version bump [skip ci]` as `github-actions[bot]`, tags each bumped component (`protocol-v<version>`, `carnet-v<version>`, `cli-v<version>`) and publishes them to npm in that order. A push without a pending changeset fails. `@rucher/gui` has its own line, not on npm: a changeset naming it bumps it, tags `gui-v<version>`, and the `build-deb` job (before the tag, so a Rust failure stops the release) builds the `.deb` that the `github-release` job attaches to the `gui-v<version>` GitHub Release (a prerelease on staging), with no extra secret.
 - `pnpm changeset` adds one. A summary starting with `internal:` releases without a changelog line.
