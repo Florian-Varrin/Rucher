@@ -43,8 +43,13 @@ export interface TotalReading {
   hot: readonly MachineStage[];
 }
 
-export function startTotal(limit: number, now: number): MovingTotal {
-  return { limit, ceiling: limit, total: limit, reasons: {}, hot: [], readAt: now };
+/** `heated`: the total heat had left under an earlier server. */
+export function startTotal(limit: number, now: number, heated = limit): MovingTotal {
+  const start = { limit, ceiling: limit, total: limit, reasons: {}, hot: [], readAt: now };
+  if (heated >= limit) return start;
+  const total = Math.max(Math.min(LEAST_TOTAL, limit), heated);
+  // A machine still hot has already lowered it.
+  return { ...start, total, reasons: { heat: true }, hot: ['close', 'brake'] };
 }
 
 // Whole points only: the little that always runs beside Rucher takes none.
@@ -59,12 +64,25 @@ function leftByOthers({ size, limit }: TotalReading, others: Usage, short: Movin
   return { by, points: Math.max(Math.min(LEAST_TOTAL, limit), Math.min(limit, left(by))) } as const;
 }
 
-/** The total after a reading: down on heat or on lasting use by others, back a point at a time. */
-export function followTotal(was: MovingTotal, reading: TotalReading): MovingTotal {
-  const { now, limit, others, hot } = reading;
+/** The total once its limit is another one: what was at the old limit follows it. */
+export function withLimit(was: MovingTotal, limit: number): MovingTotal {
+  if (limit === was.limit) return was;
   const kept = (points: number) => (points < was.limit ? Math.min(points, limit) : limit);
-  let ceiling = kept(was.ceiling);
-  let total = kept(was.total);
+  const ceiling = kept(was.ceiling);
+  const total = kept(was.total);
+  const { heat, others } = was.reasons;
+  const reasons: TotalReasons = {
+    ...(heat && total < limit ? { heat } : {}),
+    ...(others && ceiling < limit ? { others } : {}),
+  };
+  return { ...was, limit, ceiling, total, reasons };
+}
+
+/** The total after a reading: down on heat or on lasting use by others, back a point at a time. */
+export function followTotal(before: MovingTotal, reading: TotalReading): MovingTotal {
+  const { now, limit, others, hot } = reading;
+  const was = withLimit(before, limit);
+  let { ceiling, total } = was;
   let { short, pressed, calmSince } = was;
 
   const crossed = hot.filter((stage) => !was.hot.includes(stage)).length;
@@ -77,10 +95,10 @@ export function followTotal(was: MovingTotal, reading: TotalReading): MovingTota
   const measuredAt = left ? now : was.measuredAt;
   const known = was.measuredAt ?? was.readAt;
   if (left) {
-    const before = followsOn(known, now) ? pressed : undefined;
+    const lasting = followsOn(known, now) ? pressed : undefined;
     pressed =
       left.points < ceiling
-        ? { since: before?.since ?? now, most: Math.max(before?.most ?? 0, left.points) }
+        ? { since: lasting?.since ?? now, most: Math.max(lasting?.most ?? 0, left.points) }
         : undefined;
     if (pressed && now - pressed.since >= OTHERS_MS) {
       ceiling = Math.min(ceiling, pressed.most);

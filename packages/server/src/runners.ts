@@ -532,9 +532,11 @@ export class Runners {
     const { emergency, room, spare } = this.options;
     const brake = emergency();
     if (brake) return { started: false, reason: emergencyRefusal(brake) };
-    const owner = room.force(key);
-    if (!owner) return { started: false, reason: 'it does not wait for room' };
-    if (owner.agent !== undefined) spare(owner.agent);
+    const forced = room.force(key);
+    if (!forced) return { started: false, reason: 'it does not wait for room' };
+    const { owner, check } = forced;
+    // A check is none of its agent's processes: no pause of the agent ends it.
+    if (owner.agent !== undefined && !check) spare(owner.agent);
     return { started: true, warning: FORCED_WARNING };
   }
 
@@ -542,14 +544,17 @@ export class Runners {
   commandEnded(command: EndedCommand): void {
     const { session, agent } = command.owner;
     if (agent !== undefined) return this.agents.commandEnded(agent, command);
-    const live = this.live.get(session);
-    if (!live || !this.isOpen(session)) return;
-    if (live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    const live = this.isOpen(session) ? this.live.get(session) : undefined;
+    if (!command.recovered) {
+      if (!live || live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    }
     try {
       const { carnet } = this.resolve(session);
+      if (carnet.sessions.require(session).archivedAt || !runsAgents(carnet, session)) return;
       const text = commandEndedText(command);
       this.queue.add(carnet, session, { id: randomUUID(), text }, 'wake');
-      if (live.activity === 'idle') this.dispatch(carnet, live);
+      // One not open yet keeps it queued.
+      if (live?.activity === 'idle') this.dispatch(carnet, live);
     } catch (error) {
       this.options.log(`session ${session} not told: ${(error as Error).message}`);
     }

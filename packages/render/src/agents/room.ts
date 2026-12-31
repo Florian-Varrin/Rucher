@@ -55,9 +55,24 @@ function waitText({ points, reason }: Untold<RoomWait>): string {
   return `needs ${counted(points)}${reason ? `: ${reason}` : ''}`;
 }
 
-function commandText({ agent, points, state, reason }: Untold<RoomCommand>): string {
+function whose({ agent, check }: Pick<RoomCommand, 'agent' | 'check'>): string {
+  if (check === 'commit') return 'check before the commit';
+  if (check) return agent ? `apply check of ${agent.name}` : 'apply check';
+  return agent?.name ?? 'the session';
+}
+
+function commandText(command: Untold<RoomCommand>): string {
+  const { points, state, reason } = command;
   const doing = state === 'waiting' && reason ? `${state}: ${reason}` : state;
-  return [agent?.name ?? 'the session', counted(points), doing].join(' · ');
+  return [whose(command), counted(points), doing].join(' · ');
+}
+
+export function forceCommandQuestion(
+  command: Pick<RoomCommand, 'agent' | 'check' | 'points'>,
+  reason: string,
+): string {
+  const what = command.check ? `the ${whose(command)}` : `this command of ${whose(command)}`;
+  return `Start ${what} now? It waits for room (${counted(command.points)}): ${reason}. Starting it without room can overload this computer.`;
 }
 
 /** The room with each of its parts in words. */

@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import {
   coldMissionText,
+  commandEndedText,
   eventUsage,
   formatTokens,
   formatUsage,
@@ -33,6 +34,22 @@ test('usage is read back from an event payload only when it is whole', () => {
   expect(eventUsage({ payload: { usage } })).toEqual(usage);
   expect(eventUsage({ payload: { usage: { turns: 3 } } })).toBeUndefined();
   expect(formatUsage(usage)).toBe('22k in · 800 out · starts at 15k · 3 turns');
+});
+
+test('a command is said to be cut only when a restart left it without a return code', () => {
+  const said = (exitCode: number | null, recovered: boolean) =>
+    commandEndedText({ command: 'pnpm test', exitCode, recovered });
+  const cut = said(null, true);
+  expect(cut).toContain('`pnpm test` ended without a return code: a restart');
+  expect(cut).toContain('run it again with `rucher run`');
+  for (const recovered of [true, false]) {
+    expect(said(1, recovered)).toBe(
+      'Your background command `pnpm test` ended with code 1. Its output is where the call that started it said. Go on with your task.',
+    );
+  }
+  expect(said(null, false)).toBe(
+    'Your background command `pnpm test` ended without a return code. Its output is where the call that started it said. Go on with your task.',
+  );
 });
 
 test('a cold mission is the task, then the step and the attachments', () => {

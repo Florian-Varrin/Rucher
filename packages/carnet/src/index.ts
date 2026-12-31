@@ -32,6 +32,7 @@ export * from './observed-run.ts';
 export * from './plan-versions.ts';
 export * from './purge.ts';
 export * from './questions.ts';
+export * from './raise-proposals.ts';
 export * from './references.ts';
 export * from './reply-lines.ts';
 export * from './session-status.ts';

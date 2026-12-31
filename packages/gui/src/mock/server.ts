@@ -24,6 +24,7 @@ import { numbersOf } from '../chat/marks.ts';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
 import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
+import commandStart from '@rucher/protocol/fixtures/command.start.json' with { type: 'json' };
 import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
@@ -1152,6 +1153,29 @@ export function serveMock(
           }
         }
         return { agents: taken, leftOut: [] };
+      }
+      case 'command.start': {
+        const { room } = state;
+        const command = room?.commands.find((one) => one.id === params.key && one.forceStart);
+        if (!room || !command) return { started: false, reason: 'it does not wait for room' };
+        const { reason: _reason, forceStart: _forceStart, ...kept } = command;
+        const text = command.text.replace(/waiting.*/, 'running');
+        const running = {
+          ...kept,
+          state: 'running' as const,
+          since: new Date().toISOString(),
+          text,
+        };
+        const commands = room.commands.map((one) => (one === command ? running : one));
+        const used = room.used + command.points;
+        state.room = {
+          ...room,
+          used,
+          text: room.text.replace(/^\d+/, String(used)),
+          commands,
+        };
+        emit('room.changed', { room: state.room });
+        return commandStart.response.result;
       }
       case 'chat.compact':
         compact(

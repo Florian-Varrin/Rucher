@@ -4,6 +4,7 @@ const LATER_TABLES: ReadonlySet<string> = new Set([
   'launch_proposals',
   'jobs',
   'passed_up',
+  'raise_proposals',
   ...V68_CHANGE_SOURCES.map(({ table }) => table),
 ]);
 

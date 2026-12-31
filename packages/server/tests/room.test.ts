@@ -275,7 +275,7 @@ test('a check waits for room, takes it while it runs, and ends at once when abor
   const stop = new AbortController();
   const check = (key: string) =>
     room.check(
-      { key, owner: { session: 's' }, command: 'pnpm test', points: 4 },
+      { key, owner: { session: 's' }, command: 'pnpm test', points: 4, check: 'apply' },
       stop.signal,
       () => Promise.resolve(room.fits(1)),
       (reason) => reasons.push(reason),

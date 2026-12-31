@@ -16,8 +16,8 @@ export interface Notice {
 // The runner that holds them tells them at once.
 const TOLD_AS_ASKED: ReadonlySet<PendingItem['type']> = new Set(['permission', 'session-question']);
 
-// One limit is one question, listed in every session it stopped something in.
-const SHARED = 'limit:';
+// One question, listed in every session it is about.
+const SHARED = ['limit:', 'raise:'];
 
 // A blocked apply keeps the id of what its agent handed in.
 function keyOf(entry: PendingEntry, item: PendingItem): string {
@@ -121,6 +121,9 @@ export class Notices {
   }
 
   private toldElsewhere(key: string): boolean {
-    return key.startsWith(SHARED) && [...this.seen.values()].some((keys) => keys.has(key));
+    return (
+      SHARED.some((prefix) => key.startsWith(prefix)) &&
+      [...this.seen.values()].some((keys) => keys.has(key))
+    );
   }
 }

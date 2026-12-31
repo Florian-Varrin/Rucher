@@ -116,6 +116,7 @@ export const STORY_KEYS = {
     'agent_promote',
     'pass_to_session',
   ],
+  commands: ['command.start'],
   items: [
     'questions.answer',
     'agent_answer',

@@ -28,6 +28,8 @@ export interface Stops {
   resume(one?: StoppedAgent): Promise<string[]>;
   // Starts one that waits for room; returns what the server says of it.
   startNow(one: StoppedAgent): Promise<string[]>;
+  // The same for a heavy command, by its id in the room.
+  startCommand(key: string): Promise<string[]>;
   putOff(): void;
 }
 
@@ -158,6 +160,11 @@ export function createStops(
       return agents.flatMap(({ agent, started, reason, warning }) =>
         started ? (warning ?? []) : `${agent} did not start: ${reason}`,
       );
+    },
+    async startCommand(key) {
+      const { started, reason, warning } = await request('command.start', { key });
+      if (!started) return [`the command did not start: ${reason}`];
+      return warning ? [warning] : [];
     },
     putOff() {
       stops.later = [...stops.later, ...offeredStops(stops).map(keyOf)];

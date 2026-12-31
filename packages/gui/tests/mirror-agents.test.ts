@@ -1,4 +1,7 @@
 // Agents from their launch to their close, asked for or not.
+import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, vi } from 'vite-plus/test';
 import { soon } from './mirror-host.ts';
 import { story, open, call, say, cold, start, items, item } from './mirror-stories.ts';
@@ -88,4 +91,25 @@ story('unattended', 'what happens to agents with no one asking', {}, async (h, s
     const row = await h.agentRow('three');
     await vi.waitFor(() => expect(h.runnerOf(row!.id!).closed).toBe(false), soon);
   });
+});
+
+story('commands', 'a heavy command that waits, started by hand', {}, async (h, step) => {
+  await open(h);
+  h.room.full = true;
+  // What `rucher run` writes.
+  writeFileSync(
+    join(h.main().opts.commands!.writable, `${randomUUID()}.json`),
+    JSON.stringify({ state: 'asking', command: 'pnpm test', beat: 1 }),
+  );
+  const waiting = await vi.waitFor(async () => {
+    const command = (await h.request('server.status', {})).room?.commands[0];
+    expect(command?.forceStart).toBeDefined();
+    return command!;
+  }, soon);
+  await h.check('a command that waits');
+  const started = await step('command.start', () =>
+    h.request('command.start', { key: waiting.id }),
+  );
+  expect(started).toMatchObject({ started: true });
+  expect(h.app().desk.state.snapshot?.room?.commands).toMatchObject([{ state: 'running' }]);
 });

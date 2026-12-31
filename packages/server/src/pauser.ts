@@ -80,6 +80,8 @@ export interface PauserOptions extends PauserTimes {
   stuck: (agents: number[], sensor: string, config: string, advice?: string) => boolean;
   // What the machine does while a limit is close; absent once calm.
   changed: (machine: MachineState | undefined) => void;
+  // An agent is paused, or processes are frozen or let go.
+  strained?: (() => void) | undefined;
   log: (line: string) => void;
 }
 
@@ -381,7 +383,9 @@ export class Pauser {
     this.concerned.add(agent);
     this.pausedInEmergency ||= emergency;
     this.release(agent);
+    this.options.strained?.();
     await this.options.agents.pause(agent, cause, emergency);
+    this.options.strained?.();
   }
 
   // Costliest first, the others still frozen, until the emergency is over.
@@ -456,6 +460,7 @@ export class Pauser {
       if (owner.agent === undefined || known.exempt?.(owner.agent)) this.hold(mark, processes);
     }
     if (this.frozen.size === 0) return;
+    this.options.strained?.();
     if (this.frozenAt === undefined) {
       this.frozenAt = Date.now();
       this.repeated ||= this.frozenAt - this.releasedAt < (this.options.recurMs ?? RECUR_MS);
@@ -478,6 +483,7 @@ export class Pauser {
     if (this.frozen.size > 0) {
       this.releasedAt = Date.now();
       this.spent = true;
+      this.options.strained?.();
     }
     for (const { processes } of this.frozen.values()) thawProcesses(processes);
     this.frozen.clear();

@@ -6,6 +6,7 @@ import {
   DISCUSSION_CHANGE_SOURCE,
   JOB_CHANGE_SOURCE,
   LAUNCH_PROPOSAL_CHANGE_SOURCE,
+  RAISE_PROPOSAL_CHANGE_SOURCE,
   type ChangeSource,
 } from './changes-schema.ts';
 import {
@@ -1568,6 +1569,33 @@ CREATE TABLE load_commands (
   peak_cpu REAL,
   peak_memory INTEGER
 );
+`,
+  // The waits a higher machine.points would have spared, and each time it was proposed. Sessions is
+  // a JSON array.
+  `
+CREATE TABLE load_spare_waits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  session TEXT NOT NULL,
+  points INTEGER NOT NULL,
+  waited INTEGER NOT NULL,
+  cpu REAL NOT NULL,
+  memory REAL NOT NULL
+);
+CREATE INDEX load_spare_waits_at ON load_spare_waits(at);
+CREATE TABLE raise_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  from_points INTEGER NOT NULL,
+  to_points INTEGER NOT NULL,
+  waited INTEGER NOT NULL,
+  cpu REAL NOT NULL,
+  memory REAL NOT NULL,
+  sessions TEXT NOT NULL,
+  answer TEXT,
+  answered_at TEXT
+);
+${changeTriggers([RAISE_PROPOSAL_CHANGE_SOURCE])}
 `,
 ];
 

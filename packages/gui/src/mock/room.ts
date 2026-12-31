@@ -36,7 +36,7 @@ export function mockRooms(): RoomView[] {
           since: minutesAgo(0),
           text: 'the session · 2 points · running',
         },
-      ].map(({ reason: _reason, ...command }) => command as RoomCommand),
+      ].map(({ reason: _reason, forceStart: _forceStart, ...command }) => command as RoomCommand),
     },
     {
       used: 4,

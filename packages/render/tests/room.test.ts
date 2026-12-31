@@ -1,7 +1,13 @@
 import { expect, test } from 'vite-plus/test';
 import { RoomViewSchema } from '@rucher/protocol';
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
-import { commandLine, commandLines, type RoomData, roomView } from '../src/index.ts';
+import {
+  commandLine,
+  commandLines,
+  forceCommandQuestion,
+  type RoomData,
+  roomView,
+} from '../src/index.ts';
 
 const EMPTY: RoomData = { used: 0, total: 8, limit: 8, agents: [], waits: [], commands: [] };
 const NOW = new Date('2026-12-06T10:00:00.000Z');
@@ -69,6 +75,24 @@ test('a heavy command says whose it is, its state and for how long', () => {
   ]);
   expect(commandLine(commands[0]!, NOW, 'another')).toContain('pnpm test · shop · cart');
   expect(commandLines([], NOW)).toEqual([]);
+});
+
+test('the check of an apply says so, and what may be forced asks first', () => {
+  const check = { ...TESTS, check: 'apply', command: 'pnpm check' } as const;
+  const commit = { ...check, id: 'd4', check: 'commit' } as const;
+  const orphan = { ...check, id: 'c3', agent: null };
+  const { commands } = roomView({ ...EMPTY, commands: [check, orphan, commit] });
+  expect(commands.map(({ text }) => text)).toEqual([
+    'apply check of cart · 4 points · running',
+    'apply check · 4 points · running',
+    'check before the commit · 4 points · running',
+  ]);
+  const asked = (one: Parameters<typeof forceCommandQuestion>[0]) =>
+    forceCommandQuestion(one, 'the room is full').split('?')[0];
+  expect(asked(TESTS)).toBe('Start this command of cart now');
+  expect(asked({ ...TESTS, agent: null })).toBe('Start this command of the session now');
+  expect(asked(check)).toBe('Start the apply check of cart now');
+  expect(asked(commit)).toBe('Start the check before the commit now');
 });
 
 test('the fixture reads as the server would word it', () => {

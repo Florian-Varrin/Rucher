@@ -13,7 +13,12 @@ import {
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, rucherPaths } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
-import { type CommandRoom, HeavyCommands, type HeavyTicket } from '../src/heavy-commands.ts';
+import {
+  type CommandRoom,
+  type EndedCommand,
+  HeavyCommands,
+  type HeavyTicket,
+} from '../src/heavy-commands.ts';
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
@@ -293,4 +298,44 @@ test('a command that waits keeps its place while its agent is frozen', async () 
   // Silent on its own, it is gone.
   frozen = false;
   await vi.waitFor(() => expect(left).toEqual([asked[0]!.key]), LONG);
+});
+
+test('only a command its server left running is found again', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-found-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const { room, asked } = fakeRoom();
+  const ended: EndedCommand[] = [];
+  const serve = (silentMs: number) => {
+    const commands = new HeavyCommands({
+      env: { RUCHER_HOME: root, HOME: root },
+      room,
+      machine: createMachineMonitor({ sysRoot: join(root, 'no-sys') }),
+      journal: { ask: () => 1, start: () => {}, end: () => {}, open: () => [] },
+      heavy: () => [],
+      rucher: ['rucher'],
+      ended: (command) => ended.push(command),
+      frozen: () => false,
+      log: () => {},
+      pollMs: 5,
+      silentMs,
+    });
+    cleanups.unshift(() => commands.stop());
+    return commands;
+  };
+  const first = serve(60_000);
+  const [closed, left] = [1, 2].map((agent) => ({ session: 's', agent }));
+  for (const owner of [closed!, left!]) {
+    const { writable } = first.open(owner).commands;
+    const request = { state: 'asking', command: `suite ${owner.agent}`, beat: 1 };
+    writeFileSync(join(writable, `${randomUUID()}.json`), JSON.stringify(request));
+  }
+  await vi.waitFor(() => expect(asked).toHaveLength(2), LONG);
+  first.close(closed!);
+  first.stop();
+  first.close(left!);
+  expect(ended).toEqual([]);
+  serve(50);
+  // Its process is gone: it is ended for want of news.
+  await vi.waitFor(() => expect(ended.length).toBeGreaterThan(0), LONG);
+  expect(ended).toEqual([{ owner: left, command: 'suite 2', exitCode: null, recovered: true }]);
 });
