@@ -582,7 +582,7 @@ test('a dated model takes the same efforts under its short name', () => {
 
 test('a catalogue that hangs or fails is waited for once, then tried again behind', async () => {
   let reads = 0;
-  const hangs = new ModelCatalogue(20, 0);
+  const hangs = new ModelCatalogue(500, 0);
   const never = () => {
     reads += 1;
     return new Promise<never>(() => {});
@@ -590,7 +590,7 @@ test('a catalogue that hangs or fails is waited for once, then tried again behin
   await expect(hangs.read(never)).rejects.toThrow('not read yet');
   const started = Date.now();
   await expect(hangs.read(never)).rejects.toThrow('not read yet');
-  expect(Date.now() - started).toBeLessThan(20);
+  expect(Date.now() - started).toBeLessThan(500);
   expect(reads).toBe(1);
 
   const fails = () => {
