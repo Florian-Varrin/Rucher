@@ -34,6 +34,7 @@ const NO_SCENARIO: Record<string, string> = {
   'discussion.list': READS,
   'pending.list': READS,
   'plan.show': READS,
+  'job.show': READS,
   'plan.stepChoices': READS,
   'kinds.list': READS,
   'kinds.show': READS,

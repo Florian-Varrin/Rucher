@@ -1435,15 +1435,14 @@ const jobStart = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description:
-    'Main only, for steps the human spelled out. Opens a job. Other work of several steps: a plan agent, whose steps they approve.',
+  description: 'Main only: steps the human spelled out. Else a plan agent.',
   schema: z.object({
     title: z.string().min(1).describe(`${JOB_TITLE_MAX} chars max`),
     steps: z
       .array(z.record(z.string(), z.unknown()))
       .min(1)
       .describe(
-        "A plan's steps: {id, title, kind|preset, brief: {goal, why, done}, deps?, target?, continue?, loop?: {back, rounds?}, run?}. deps: only what a step cannot start without (code it calls, files both rewrite); the rest runs side by side",
+        'Plan steps: {id, title, kind|preset, brief: {goal, why, done}, deps? (if needed to start), target?, continue?, loop?: {back, rounds?}, run?}',
       ),
     words: z.string().min(1).describe('Their request, verbatim'),
     brief: z.string().optional(),
