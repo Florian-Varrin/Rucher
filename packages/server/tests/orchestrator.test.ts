@@ -1125,6 +1125,25 @@ test('two answers at once send the agent back once, with both', async () => {
   expect(s.sent('alpha').join('\n')).toContain('1. memory');
 }, 45_000);
 
+test('the session learns what the user answered in a job it does not lead, in no turn', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.handIn('alpha', { questions: [QUESTION] });
+  const turns = s.main().sent.length;
+  await s.client().request('questions.answer', {
+    session: s.id,
+    agent: 'alpha',
+    answers: [{ n: 1, answer: 'memory' }],
+  });
+  await expect.poll(() => s.wakes().join('\n'), soon).toContain('1. memory');
+  await quiet();
+  expect(s.main().sent).toHaveLength(turns);
+  await s.say('go on');
+  const read = s.main().sent.at(-1)!.text;
+  expect(read).toContain('agent alpha 1 question answered by the human');
+  expect(read).toContain('1. memory · told to the orchestrator of job');
+}, 45_000);
+
 const building = (id: string, title: string) => research(id, title, { kind: 'implement' });
 
 async function handInChange(s: Booted, name: string) {

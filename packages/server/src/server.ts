@@ -10,6 +10,7 @@ import {
   agentFence,
   agentReportData,
   answeredContexts,
+  jobAnsweredContexts,
   runHeld,
   OWNER_DEADLINE_MS,
   passUpLapsed,
@@ -1324,8 +1325,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           )
       : [];
     const told = lines.at(-1)?.id;
+    const contexts = answeredContexts(result, params.answers);
     tellMain(connection, carnet, session.id, [
-      ...answeredContexts(result, params.answers).map((context) => ({ ...context, line: told })),
+      ...contexts.map((context) => ({ ...context, line: told })),
+      ...jobAnsweredContexts(carnet, result, contexts),
       ...discussionContexts(result.discussing),
     ]);
     await carryOut(result.effects);

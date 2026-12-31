@@ -166,6 +166,11 @@ export interface AnsweredLine {
   status: string | null;
 }
 
+// Told to the session of a job its orchestrator leads.
+export interface JobAnsweredLine extends AnsweredLine {
+  job: number;
+}
+
 export interface PromotedLine {
   name: string;
   kind: string;
@@ -230,6 +235,11 @@ function answered(data: AnsweredLine, actor: string | null): Fragment {
   if (data.open) return { line: [...parts, `${data.open} still open`].join(' · '), waits: true };
   if (data.status) parts.push(`next: ${data.status}`);
   return { line: parts.join(' · '), waits: false };
+}
+
+function jobAnswered({ job, ...data }: JobAnsweredLine, actor: string | null): Fragment {
+  const { line, ...rest } = answered({ ...data, status: null }, actor);
+  return { ...rest, line: `${line} · told to the orchestrator of job ${job}` };
 }
 
 const APPLIED = {
@@ -407,6 +417,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `${proposal(data)} put off${by(actor)}`,
   }),
   'questions.answered': answered,
+  'job.answered': jobAnswered,
   'agent.closed': (data: ClosedLine, actor) => ({
     line: `closed${by(actor)}${data.reason ? `: ${short(data.reason, TASK_LIMIT)}` : ''}`,
     waits: false,

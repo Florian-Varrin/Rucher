@@ -333,6 +333,7 @@ export { type FixOutcome, launchFixes } from './actions/fixes.ts';
 export { type NextOutcome, type NextPick, type ServerGesture } from './actions/next.ts';
 export {
   answeredContexts,
+  jobAnsweredContexts,
   closedContext,
   confirmMainContext,
   jobRenamedContext,
