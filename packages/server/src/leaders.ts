@@ -48,6 +48,9 @@ export class Leaders {
   private free = START_SLOTS;
   private readonly line: (() => void)[] = [];
   private stopping = false;
+  // What was closed or decided since its last judging turn is left to the next one.
+  private readonly judged = new Map<number, string>();
+  private readonly since = new Date().toISOString();
 
   constructor(private readonly options: LeadersOptions) {}
 
@@ -140,7 +143,9 @@ export class Leaders {
     if (this.questioned.delete(lead.id)) return;
     const { agents, log } = this.options;
     const atWork = (id: number) => agents.atWork(id);
-    const effects = leadDealtWith(carnet, lead, this.read.get(lead.id), atWork);
+    const since = this.judged.get(lead.id) ?? this.since;
+    this.judged.set(lead.id, new Date().toISOString());
+    const effects = leadDealtWith(carnet, lead, this.read.get(lead.id), atWork, since);
     this.read.delete(lead.id);
     for (const effect of effects) {
       if (effect.type !== 'close') continue;

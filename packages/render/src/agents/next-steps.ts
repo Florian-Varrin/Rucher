@@ -288,6 +288,8 @@ export interface NextStepsInput {
   // The other agents at work: a Later can wait on each.
   running?: readonly string[] | undefined;
   delivery?: Delivery | undefined;
+  // The one the main asks with; absent when its harness has none to name.
+  questionTool?: string | undefined;
   // The server runs the agents: no launch call and no SendMessage for the main to make.
   server?: boolean | undefined;
 }
@@ -356,13 +358,12 @@ function commitsOnOwnBranch(delivery: Delivery): boolean {
 function askText(
   gesture: string,
   agent: Agent,
-  delivery: Delivery | undefined,
-  server: boolean,
+  { delivery, questionTool, server }: NextStepsInput,
 ): string {
   if (gesture === 'apply' && delivery && commitsOnOwnBranch(delivery)) {
     const refused = refusal(delivery, 'commit or push');
     return refused
-      ? `${refused} Then ask with \`AskUserQuestion\`:`
+      ? `${refused} Then ask${questionTool ? ` with \`${questionTool}\`` : ''}:`
       : deliveryPart('commit', agent, delivery);
   }
   if (gesture === 'apply' && delivery?.deliver.level === 'isolated') {
@@ -373,6 +374,14 @@ function askText(
 
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
 export function nextStepsText(input: NextStepsInput): string | undefined {
+  const text = stepsText(input);
+  const { questionTool } = input;
+  if (!questionTool) return text;
+  // The action files name Claude Code's tool.
+  return text?.replaceAll('`AskUserQuestion`', `\`${questionTool}\``);
+}
+
+function stepsText(input: NextStepsInput): string | undefined {
   const { agent, step } = input;
   const server = input.server === true;
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
@@ -456,7 +465,7 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
     } else if (!asked) {
       // One question covers every other gesture: its options hold their then steps.
       asked = true;
-      parts.push(askText(gesture, agent, delivery, server));
+      parts.push(askText(gesture, agent, input));
       parts.push(...optionsBlock(input, input.applicable, step, own));
       if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target === 'main') {
         parts.push(part('apply', 'now', server) ?? '');

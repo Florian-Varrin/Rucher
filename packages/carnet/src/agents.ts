@@ -1720,6 +1720,18 @@ export function listAgentsAtWork(ctx: Ctx): Agent[] {
   return rows.map(toAgent);
 }
 
+/** In every workspace: the agents not closed, each with its session's workspace. */
+export function listOpenAgents(ctx: Ctx): { agent: Agent; workspace: string | null }[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT ${AGENT_COLUMNS},
+         (SELECT workspace FROM sessions WHERE sessions.id = agents.session) AS session_workspace
+       FROM agents WHERE status != 'closed' ORDER BY started_at ASC, id ASC`,
+    )
+    .all() as unknown as (AgentRow & { session_workspace: string | null })[];
+  return rows.map((row) => ({ agent: toAgent(row), workspace: row.session_workspace }));
+}
+
 export interface IsolatedAgent {
   session: string;
   name: string;

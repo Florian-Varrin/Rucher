@@ -146,3 +146,29 @@ test('ready steps of a session that is not open wait for it', () => {
   );
   expect(carnet.sessions.states([carnet.sessions.require(id)]).get(id)!.activity).toBe('waiting');
 });
+
+test('the digest lists a failed turn under who settles it, and counts what an orchestrator does', () => {
+  const { carnet, id } = served();
+  const digest = () => carnet.status.digest(carnet.sessions.require(id))!;
+  const start = (name: string, job?: number) =>
+    carnet.agents.start(id, { name, task: 't', kind: 'research', ...(job ? { job } : {}) });
+  const led = carnet.jobs.open(id, 'Import').id;
+  carnet.jobs.startOrchestrator(id, { name: 'conductor', job: led, task: 'lead' });
+  carnet.jobs.handToOrchestrator(id, led, { words: 'go', source: 'message' });
+  const handed = start('handed', led);
+  carnet.agents.update(id, handed.name, { status: 'review' });
+
+  expect(digest()).toContain('1 waiting on their orchestrator');
+  expect(digest()).not.toContain('handed');
+
+  noteTurnFailed(carnet, start('loose'), 'boom');
+  noteTurnFailed(carnet, start('owned', carnet.jobs.open(id, 'Export').id), 'boom');
+  noteTurnFailed(carnet, start('under', led), 'boom');
+
+  const [user, session] = digest().split('Waiting on the session\n');
+  expect(user).toMatch(/Waiting on the user\n {2}.+ loose +turn failed · resume or close/);
+  expect(session).toMatch(/^ {2}.+ owned +turn failed · resume or close\n/);
+  expect(digest()).not.toContain('under');
+  expect(digest()).toContain('2 waiting on their orchestrator');
+  expect(digest()).toMatch(/\nAgents: 1 running, 2 waiting on their orchestrator$/);
+});

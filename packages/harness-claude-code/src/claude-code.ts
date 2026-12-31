@@ -17,7 +17,8 @@ import {
   definitionInstructions,
 } from '@rucher/core';
 import { PROMPT_FILE } from '@rucher/core';
-import { CLAUDE_NATIVE_FILES, workspaceContext } from '@rucher/core';
+import { harnessNotesFile, workspaceContext } from '@rucher/core';
+import { claudeCodeDialect } from './claude-code-dialect.ts';
 import {
   GENERATED_MARKER,
   markdownCopy,
@@ -36,7 +37,7 @@ import { claudeCodeLaunch } from './claude-code-launch.ts';
 export { claudeConfigFile, claudeProjectFolder, transcriptTitle } from './claude-code-store.ts';
 
 const SETTINGS_FILE = join('.claude', 'settings.json');
-const HARNESS_NOTES = 'harnesses/claude-code.md';
+const HARNESS_NOTES = harnessNotesFile(claudeCodeDialect.id);
 
 // Instruction files are copied, not linked: an @ import inside a link resolves next to its target,
 // outside the run directory, where Claude Code skips it without approval.
@@ -49,7 +50,9 @@ export function instructionFiles(workspace: Workspace): string[] {
 }
 
 function repoAgentsImports(workspace: Workspace): string[] {
-  return workspaceContext(workspace, { nativeFiles: CLAUDE_NATIVE_FILES }).repos.flatMap((repo) =>
+  return workspaceContext(workspace, {
+    nativeFiles: claudeCodeDialect.nativeInstructionFiles,
+  }).repos.flatMap((repo) =>
     repo.own.filter((own) => own.loading === 'listed').map((own) => `@${own.path}`),
   );
 }
@@ -238,9 +241,10 @@ function moveTrust(from: string, to: string | null, env: NodeJS.ProcessEnv): boo
 
 export const claudeCode: Interface = {
   id: 'claude-code',
-  displayName: 'Claude Code',
+  displayName: claudeCodeDialect.displayName,
   mode: 'interactive',
-  harness: 'claude-code',
+  harness: claudeCodeDialect.id,
+  dialect: claudeCodeDialect,
   // Waves need the server's scheduler.
   thenPrimitives: THEN_PRIMITIVES.filter((primitive) => primitive !== 'waves'),
   renderRunDirectory: renderClaudeRunDirectory,

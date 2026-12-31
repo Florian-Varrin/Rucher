@@ -16,6 +16,7 @@ import {
   ChatToolEventSchema,
   ChatWithdrawnEventSchema,
   ContextEventSchema,
+  HarnessesChangedEventSchema,
   JobChangedEventSchema,
   JournalAppendedEventSchema,
   LineReceivedEventSchema,
@@ -69,6 +70,8 @@ export const EVENTS = {
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),
   'presets.changed': finalEvent(PresetsChangedEventSchema),
   'machine.changed': finalEvent(MachineChangedEventSchema),
+  // Absent on an older server.
+  'harnesses.changed': finalEvent(HarnessesChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

@@ -1,7 +1,6 @@
 export { createLog, type Log } from './log.ts';
 export { runServer, type RunServerOptions } from './run.ts';
 export {
-  type HarnessStatus,
   type HistoryReader,
   type MainChannel,
   type RunningServer,

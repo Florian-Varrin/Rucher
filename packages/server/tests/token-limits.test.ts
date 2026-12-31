@@ -12,10 +12,13 @@ import {
   limitType,
   openCarnetStore,
   prepareServerNew,
+  harnessDialect,
+  registerHarness,
 } from '@rucher/core';
 import type { RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
+  COMMAND_MARK,
   createMachineMonitor,
   databasePath,
   type MachineMonitor,
@@ -1117,6 +1120,8 @@ function secondHarness(): FakeHarness {
   const harness = fakeHarness();
   listModels(harness);
   harness.id = 'grok-build';
+  // It is driven with Claude Code's tool names.
+  registerHarness({ ...harnessDialect(), id: harness.id });
   return harness;
 }
 
@@ -1257,6 +1262,31 @@ test.each<[string, Record<string, string>, string]>([
   });
   expect(question.recommended).toBe('limit:wait');
   await expect(choose(s, 'limit:substitute')).rejects.toThrow();
+});
+
+test('a harness named alone is not passed an effort its default model lacks', async () => {
+  const other = secondHarness();
+  other.models = () => Promise.resolve([{ id: 'small', default: true }]);
+  other.capabilities.effort = () => ['low'];
+  const s = await serve(clock(), equipped({ 'claude-code': 'grok-build' }), ['cart'], [other]);
+  await s.client.request('agent.create', {
+    session: s.ids[0]!,
+    name: 'cache',
+    task: 'Look at cache',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    effort: 'high',
+  });
+  await until(() => (s.runners('cache')[0]?.sent.length ?? 0) > 0, 'cache briefed');
+  await s.say('cache', 'open');
+  const { id } = s.agent('cache');
+  s.runners('cache')[0]!.outOfTokens({ until: s.time.in(30) });
+  await until(() => paused(s.agent('cache').note) === true, 'cache paused');
+  await choose(s, 'limit:substitute');
+
+  await until(() => (briefed(other.runners, id)?.sent.length ?? 0) > 0, 'briefed on the other');
+  expect(briefed(other.runners, id)!.opts.effort).toBeUndefined();
 });
 
 test('substitute on another harness, which a server without it leaves held', async () => {
@@ -1461,10 +1491,19 @@ test('nothing the old agent left running outlives the start of its substitute', 
   });
   cleanups.push(() => void left.kill('SIGKILL'));
   monitor.track({ session: s.ids[0]!, agent: id }, mark, left.pid!);
+  const heavy = randomUUID();
+  const command = spawn('sleep', ['60'], {
+    env: { ...process.env, [PROCESS_MARK]: mark, [COMMAND_MARK]: heavy },
+    stdio: 'ignore',
+  });
+  cleanups.push(() => void command.kill('SIGKILL'));
+  monitor.trackCommand({ session: s.ids[0]!, agent: id }, heavy, command.pid!);
   const ended: boolean[] = [];
   const start = s.harness.start.bind(s.harness);
   s.harness.start = (opts) => {
-    if (opts.agent?.id === id) ended.push(left.signalCode !== null);
+    if (opts.agent?.id === id) {
+      ended.push(left.signalCode !== null && command.signalCode !== null);
+    }
     return start(opts);
   };
 

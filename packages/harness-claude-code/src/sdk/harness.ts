@@ -39,6 +39,8 @@ import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { PROCESS_MARK } from '@rucher/system';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
+import { withoutWrapper } from '../command-wrapper.ts';
+import { commandShell } from './command-shell.ts';
 import { ModelCatalogue } from './models.ts';
 import { spawnReporting } from './spawn.ts';
 import { answersByText, categoryOf, describeTool, questionOf, type ToolLine } from './tool-line.ts';
@@ -87,6 +89,9 @@ export interface ClaudeCodeHooks {
     access: Access;
     fenced: boolean;
   }): { decision: 'deny'; reason: string } | undefined;
+  // Set while heavy commands reserve their points: `command` was asked for under `rucher run`, and
+  // reserves once it starts.
+  commandNoted?(session: string, agent: number | undefined, command: string): void;
   // Context the model reads with the tool's result, within the same turn.
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
@@ -120,10 +125,12 @@ const CAPABILITIES: Omit<Capabilities, 'effort'> = {
   images: true,
   cost: true,
   compact: true,
+  compactFocus: true,
   reasoning: true,
   delivery: true,
   setCompactAt: true,
   promptSuggestions: true,
+  tellsCommandEnd: true,
 };
 
 const READ_TIMEOUT_MS = 2000;
@@ -246,12 +253,13 @@ function inside(path: string, directory: string): boolean {
 // Whether the working directories are writable in the sandbox by default is unverified: the ones
 // holding no root of the agent, the main checkout among them, are denied outright.
 function sandboxOf(opts: StartOpts): NonNullable<Options['sandbox']> {
+  const writable = [...opts.roots, ...(opts.commands ? [opts.commands.writable] : [])];
   const denyWrite = opts.dirs.filter((dir) => !opts.roots.some((root) => inside(root, dir)));
   return {
     enabled: true,
     failIfUnavailable: true,
     autoAllowBashIfSandboxed: true,
-    filesystem: { allowWrite: opts.roots, ...(denyWrite.length > 0 ? { denyWrite } : {}) },
+    filesystem: { allowWrite: writable, ...(denyWrite.length > 0 ? { denyWrite } : {}) },
   };
 }
 
@@ -332,7 +340,13 @@ export function sessionOptions(
       access: opts.access,
       fenced,
     });
-    return verdict === undefined ? {} : deny(verdict.reason);
+    if (verdict !== undefined) return deny(verdict.reason);
+    const { hooks } = harness;
+    return withoutWrapper(
+      input.tool_name,
+      input.tool_input,
+      hooks.commandNoted && ((command) => hooks.commandNoted!(session, agent, command)),
+    );
   };
   const sessionStart: HookCallback = async (input) => {
     // A subagent's start or compaction is not the conversation's.
@@ -405,6 +419,7 @@ export function sessionOptions(
     env: {
       ...withoutSessionEnv(harness.env),
       ...opts.env,
+      ...(opts.commands ? commandShell(opts.commands, { ...harness.env, ...opts.env }) : {}),
       // Repos are added directories: without it Claude Code skips their CLAUDE.md.
       CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
     },
@@ -1078,6 +1093,7 @@ export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
       effort: (model) => catalogue.efforts(model),
     },
     clearCommands: CLEAR_COMMANDS,
+    givesSessionState: true,
     lastImage: (id, cwd) => {
       const path = transcriptPath(id, cwd);
       return path === undefined ? 0 : lastImageNumber(path);

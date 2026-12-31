@@ -49,6 +49,13 @@ export function coldSystemAppend(input: {
 export const ENVIRONMENT_FIXED_MESSAGE =
   'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
 
+/** What the agent is told when a heavy command it left in the background ended. */
+export function commandEndedText(input: { command: string; exitCode: number | null }): string {
+  const how =
+    input.exitCode === null ? 'ended without a return code' : `ended with code ${input.exitCode}`;
+  return `Your background command \`${input.command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
+}
+
 export const GO_ON_MESSAGE = 'Go on with your task, then end with `agent_done` again.';
 
 /** What a loop's agent is told when the agent it sent work back to handed in again. */
@@ -215,6 +222,8 @@ export interface AgentEnd {
   how: EndCase;
   // What it handed in is the session's to judge.
   yours?: boolean;
+  // It has a question only the human answers.
+  asks?: boolean;
 }
 
 const told = (ends: readonly AgentEnd[]) =>
@@ -229,15 +238,21 @@ export function endsWakeText(ends: readonly AgentEnd[]): string {
   const left = 'say in one or two lines what is ready, then stop and decide nothing.';
   const jobs = ends.filter((end) => end.how === 'stuck' || end.how === 'finished').length;
   const lead = jobs ? 'You lead the job: act on what its line says.' : '';
+  const asking = ends.filter((end) => end.asks).map((end) => end.name);
   const others = yours.length + jobs < ends.length ? ` For the rest, ${left}` : '';
   return [
     `<rucher-wake ends="${ends.map(({ name, how }) => `${name}:${how}`).join(',')}">`,
     `From the server, not the human: ${told(ends)}. The rucher-context lines say more, and what is next.`,
     yours.length > 0
-      ? `${listed(yours)} ${yours.length > 1 ? 'wait' : 'waits'} on you: read each report, then answer, triage or send back. What you leave undecided at the end of this turn goes to the human.${lead && ` ${lead}`}${others}`
+      ? `${listed(yours)} ${yours.length > 1 ? 'wait' : 'waits'} on you: read each report, then answer, triage or send back. Leave any choice the human kept for themselves: what you leave undecided at the end of this turn goes to them.${lead && ` ${lead}`}${others}`
       : lead
         ? `${lead}${others}`
         : `If the human told you to handle this yourself, go on. If not, ${left}`,
+    ...(asking.length > 0
+      ? [
+          `${listed(asking)} ${asking.length > 1 ? 'ask' : 'asks'} the human, who sees the question: do not answer it or send the agent back, whatever you were told to handle.`,
+        ]
+      : []),
     '</rucher-wake>',
   ].join('\n');
 }

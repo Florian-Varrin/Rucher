@@ -1,10 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
+import { commandChannel } from '@rucher/core';
 import type { StartOpts } from '@rucher/protocol';
 import type {
   HookInput,
@@ -932,4 +941,119 @@ test('a message Claude Code writes itself, such as a refusal, is marked as such'
     } as never).find((event) => event.type === 'message');
   expect(said({ error: 'rate_limit' })).toMatchObject({ synthetic: true });
   expect(said({})).not.toHaveProperty('synthetic');
+});
+
+const calling = (command: string, tool: string) => ({
+  hook_event_name: 'PreToolUse',
+  tool_name: tool,
+  tool_input: { command, description: 'Run the tests' },
+  cwd: '/wt/fix',
+});
+
+async function judged(options: ReturnType<typeof sessionOptions>, command: string, tool = 'Bash') {
+  const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
+  const { signal } = new AbortController();
+  return (await pre(calling(command, tool) as unknown as HookInput, 't', { signal })) as {
+    hookSpecificOutput?: { updatedInput?: unknown; permissionDecision?: string };
+  };
+}
+
+test('its rules judge the command under rucher run, never the wrapper', async () => {
+  const noted: unknown[] = [];
+  const hooks = {
+    ...NO_HOOKS,
+    preToolUse: ({ input }: { input: unknown }) =>
+      JSON.stringify(input).includes('git push')
+        ? { decision: 'deny' as const, reason: 'no push' }
+        : undefined,
+  };
+  const env = { CLAUDE_CONFIG_DIR: temp() };
+  const inactive = sessionOptions({ path: '/c', env, hooks }, startOpts({}), runner);
+  // It gives no decision, so the rules still apply.
+  expect(await judged(inactive, 'cd /x && rucher run -- pnpm test > out')).toEqual({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      updatedInput: { command: 'cd /x && pnpm test > out', description: 'Run the tests' },
+    },
+  });
+  expect(await judged(inactive, 'pnpm test')).toEqual({});
+  expect(inactive.env).not.toHaveProperty('CLAUDE_CODE_SHELL_PREFIX');
+
+  const agent = { session: 's1', id: 7 };
+  const active = sessionOptions(
+    {
+      path: '/c',
+      env,
+      hooks: { ...hooks, commandNoted: (...given: unknown[]) => noted.push(given) },
+    },
+    startOpts({ agent }),
+    runner,
+  );
+  expect(await judged(active, 'rucher run -- pnpm test')).toMatchObject({
+    hookSpecificOutput: {
+      updatedInput: { command: 'pnpm test', run_in_background: true, timeout: 7_200_000 },
+    },
+  });
+  expect(await judged(active, 'rucher run -- pnpm test && git push')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  });
+  expect(await judged(active, 'pnpm build')).toEqual({});
+  const refused = { hookSpecificOutput: { permissionDecision: 'deny' } };
+  expect(await judged(active, 'rucher run -- ! git pull')).toMatchObject(refused);
+  expect(await judged(active, 'rucher run -- pnpm test', 'Monitor')).toMatchObject(refused);
+  expect(await judged(active, 'tail -f log', 'Monitor')).toEqual({});
+  expect(noted).toEqual([['s1', 7, 'pnpm test']]);
+});
+
+test('its commands start through a file that only lets a noted one reserve', () => {
+  const directory = temp();
+  const notes = join(directory, 'notes');
+  mkdirSync(notes);
+  // Says how it was called, then does as `rucher run` does.
+  const rucher = join(directory, "it's rucher");
+  writeFileSync(rucher, '#!/bin/sh\necho "$1 $2 $3"\nshift 3\nexec "$@"\n');
+  chmodSync(rucher, 0o755);
+  const commands = commandChannel(directory, [rucher]);
+  const start = (env: Record<string, string>) =>
+    sessionOptions(
+      {
+        path: '/c',
+        env: { CLAUDE_CONFIG_DIR: temp(), PATH: process.env.PATH, SHELL: '/bin/bash', ...env },
+        hooks: NO_HOOKS,
+        writeFence: true,
+      },
+      startOpts({ agent: { session: 's1', id: 7 }, commands }),
+      runner,
+    );
+  const options = start({});
+  expect(options.sandbox?.filesystem?.allowWrite).toContain(commands.writable);
+  expect(options.sandbox?.filesystem?.allowWrite).not.toContain(directory);
+  const prefix = options.env!.CLAUDE_CODE_SHELL_PREFIX!;
+  expect(prefix.startsWith(commands.writable)).toBe(false);
+  const through = (line: string, env: Record<string, string> = {}) => {
+    const { stdout, status } = spawnSync(prefix, [line], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...env },
+    });
+    return { stdout, status };
+  };
+  const line = `a=(x 'y z'); echo "\${a[1]}"; exit 3`;
+  expect(through(line)).toEqual({ stdout: 'y z\n', status: 3 });
+  writeFileSync(join(notes, 'one'), '');
+  expect(through(line)).toEqual({ stdout: 'run --noted --\ny z\n', status: 3 });
+  // A hook of the user's is no command.
+  expect(through('echo hook', { CLAUDE_PROJECT_DIR: '/p' })).toEqual({
+    stdout: 'hook\n',
+    status: 0,
+  });
+  const own = join(directory, 'own prefix');
+  writeFileSync(own, '#!/bin/sh\necho "own $1"\nexec /bin/sh -c "$2"\n');
+  chmodSync(own, 0o755);
+  start({ CLAUDE_CODE_SHELL_PREFIX: `${own} -c` });
+  expect(through('echo it')).toEqual({ stdout: 'run --noted --\nown -c\nit\n', status: 0 });
+  expect(through('echo it', { CLAUDE_PROJECT_DIR: '/p' })).toEqual({
+    stdout: 'own -c\nit\n',
+    status: 0,
+  });
+  expect(existsSync(commands.writable)).toBe(false);
 });

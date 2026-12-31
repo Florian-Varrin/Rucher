@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { agentMode, stepAgent, subagentVerdict } from '../src/index.ts';
 import { denyReason } from '../src/guard.ts';
-import { guardMainLaunch } from './guard-helpers.ts';
+import { guardMainLaunch, toolPayload } from './guard-helpers.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 const scratch = '/tmp/claude-1000';
@@ -57,13 +57,13 @@ const writeBy =
     return denyReason(
       subagentVerdict(
         carnet,
-        {
+        toolPayload({
           session_id: SESSION,
           agent_id: `host-${name}`,
           agent_type: 'fork',
           tool_name: 'Write',
           file_path,
-        },
+        }),
         [scratch],
         [name],
       ),
@@ -158,12 +158,15 @@ test('a custom kind launches cold as the cold agent of its built-in root, else o
     target: 'main',
   });
   const call = (type: string, name: string) =>
-    guardMainLaunch(carnet, {
-      session_id: SESSION,
-      tool_name: 'Agent',
-      subagent_type: type,
-      launched_names: [name],
-    });
+    guardMainLaunch(
+      carnet,
+      toolPayload({
+        session_id: SESSION,
+        tool_name: 'Agent',
+        subagent_type: type,
+        launched_names: [name],
+      }),
+    );
   expect(call('rucher:review', 'login')).toBeUndefined();
   expect(call('fork', 'login')).toBe(
     'login is a Rucher security-review agent: launch it with subagent_type the rucher review agent (it started cold), not fork.',
@@ -176,9 +179,9 @@ test('a custom kind launches cold as the cold agent of its built-in root, else o
 test('plan mode waits on any kind that hands in a plan', () => {
   const { carnet } = withKinds();
   carnet.agents.start(SESSION, { name: 'layout', task: 't', kind: 'design' });
-  expect(guardMainLaunch(carnet, { session_id: SESSION, tool_name: 'EnterPlanMode' })).toMatch(
-    /layout is a Rucher plan agent waiting for its fork/,
-  );
+  expect(
+    guardMainLaunch(carnet, toolPayload({ session_id: SESSION, tool_name: 'EnterPlanMode' })),
+  ).toMatch(/layout is a Rucher plan agent waiting for its fork/);
 });
 
 test('an agent is promoted only to a kind its then lists', () => {
@@ -210,12 +213,12 @@ test('plan mode waits on a declared plan, not on free', () => {
   const { carnet } = withKinds();
   carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'free' });
   carnet.agents.start(SESSION, { name: 'layout', task: 't', kind: 'sketch' });
-  expect(guardMainLaunch(carnet, { session_id: SESSION, tool_name: 'EnterPlanMode' })).toMatch(
-    /layout is a Rucher plan agent waiting for its fork/,
-  );
+  expect(
+    guardMainLaunch(carnet, toolPayload({ session_id: SESSION, tool_name: 'EnterPlanMode' })),
+  ).toMatch(/layout is a Rucher plan agent waiting for its fork/);
   carnet.agents.pairSubagent(SESSION, 'host-layout', ['layout'], 'fork');
   expect(
-    guardMainLaunch(carnet, { session_id: SESSION, tool_name: 'EnterPlanMode' }),
+    guardMainLaunch(carnet, toolPayload({ session_id: SESSION, tool_name: 'EnterPlanMode' })),
   ).toBeUndefined();
 });
 

@@ -32,6 +32,12 @@ import {
   type MainContextDelivery,
   type SessionVia,
   type QueuedMessage as QueuedRow,
+  chooseSessionRun,
+  sessionRunChoices,
+  type HarnessCatalogue,
+  restateDue,
+  sessionContext,
+  setRestateDue,
   prepareServerNew,
   prepareServerResume,
   queueRemovedWorkflows,
@@ -66,11 +72,21 @@ import {
   localProcesses,
   terminalInterface,
   passUpUndecided,
+  passUpReviewed,
+  type AgentEffect,
   applyEffects,
+  asksUser,
   pendingItems,
-  setRunnableHarnesses,
+  serveHarnesses,
   type TokenLimit,
   failedTurnNotice,
+  lateQuestionText,
+  type PendingAnswer,
+  QUESTION_CANCELLED,
+  questionAnswersText,
+  questionSkippedText,
+  registerRucherQuestions,
+  commandEndedText,
 } from '@rucher/core';
 import {
   type Effort,
@@ -89,7 +105,9 @@ import {
   type PendingItem,
   ProtocolError,
   RucherError,
+  type PermissionQuestion,
   type PermissionScope,
+  QUESTION_TOOL,
   type QueuedMessage,
   type Runner,
   type RunnerEvent,
@@ -97,18 +115,26 @@ import {
   type RunnerInput,
   type SessionSummary,
   slashName,
+  type MethodParams,
   type MethodResult,
   type ModelInfo,
   type SendMoment,
   type SendTiming,
 } from '@rucher/protocol';
-import { AgentRunners, type MainState, type Resumed, type IdleDelays } from './agent-runners.ts';
+import {
+  AgentRunners,
+  type MainState,
+  type Resumed,
+  type IdleDelays,
+  refuseFocus,
+} from './agent-runners.ts';
 import type { MachineMonitor } from '@rucher/system';
 import type { PausableAgents } from './pauser.ts';
 import type { Room } from './room.ts';
 import { TERMINAL_CLOSED_CAUSE } from './agent-stops.ts';
 import { harnessInfo } from './harness-info.ts';
 import {
+  type Asker,
   type CompactionState,
   type Emit,
   endProgress,
@@ -119,17 +145,19 @@ import {
   type ProgressState,
   harnessPermissionMode,
   Permissions,
+  noteTools,
   setCompacting,
   setSuggestion,
   type SuggestionState,
   isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
+import { commandStart, type EndedCommand, type HeavyCommands } from './heavy-commands.ts';
 import { SessionWakes, WAKE_DELAY_MS } from './session-wakes.ts';
 import { Leaders } from './leaders.ts';
 import { conversationKey, type NumberedConversation, ImageNumbering } from './image-numbers.ts';
 import { imageCount, Outbox, shownText } from './outbox.ts';
-import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
 import { timingOf } from './send-moment.ts';
 import { type Started, TokenLimits } from './token-limits.ts';
 import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
@@ -139,14 +167,43 @@ export type { Emit } from './runner-events.ts';
 
 export type SendState = 'sent' | 'queued' | 'forced';
 
+// Lines for the main, with the session's state when a compaction lost it.
+type Delivery = MainContextDelivery & { restated?: boolean };
+
 interface SendOptions {
   mode?: 'queue' | 'steer' | undefined;
   // A text of the server's own, with the line a client shows for it.
   server?: { label: string } | undefined;
 }
 
+// A compaction waiting its turn; its text is the focus asked.
+const isCompaction = (row: QueuedRow) => row.kind === 'server' && row.label === COMPACT_LABEL;
 // Only what woke the session is not the user's: their own messages and the requests they click are.
 const originOf = (row: QueuedRow) => (row.kind === 'wake' ? 'server' : 'user');
+
+interface HeldQuestion {
+  // Its call no longer waits: the answer goes as a message.
+  dropped: boolean;
+  cancel(): void;
+}
+
+interface QuestionCall {
+  id: string;
+  asks: string;
+  // Set by the question that takes this call's id.
+  taken: boolean;
+}
+
+// How long a question waits to learn its call's id before it shows without it.
+const CALL_WAIT_MS = 1_000;
+const LATE_ANSWER_LABEL = 'Late answer';
+
+// What a call asks, to match the harness's account of it with the tool's own input.
+function asksOf(input: unknown): string {
+  const { args, questions } = (input ?? {}) as { args?: unknown; questions?: unknown };
+  if (!Array.isArray(questions)) return args === undefined ? '' : asksOf(args);
+  return JSON.stringify(questions.map((item: { question?: unknown }) => item.question));
+}
 
 interface Live extends CompactionState, ProgressState, SuggestionState {
   // The harness was asked for suggestions when the runner started.
@@ -154,9 +211,21 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
+  // The session's own, for as long as it lives.
+  harness: Harness;
+  // The context was read since the last compaction, so it may ask for another.
+  measured?: boolean;
+  // The turn under way is a compaction: its end asks for none, whatever it read.
+  compactionTurn?: boolean;
+  // The message that carries the session's state, until read.
+  restating?: string;
+  // The start or resume whose context no message has brought yet.
+  opening?: 'startup' | 'resume';
   runner: Runner;
   token: string;
   activity: RunnerInfo['activity'];
+  // The calls under way.
+  tools: Set<string>;
   // Set from the close request until the runner has stopped: its late events are dropped.
   closing?: Promise<Session>;
   // Told to close for a detach: held until it has.
@@ -182,6 +251,12 @@ interface Live extends CompactionState, ProgressState, SuggestionState {
   receipts: Map<string, () => void>;
   // Returned by a hook: read once the model writes something after it.
   hooked: MainContextDelivery[];
+  // The questions waiting that no runner holds, by permission id.
+  questions: Map<string, HeldQuestion>;
+  // The main's `QUESTION_TOOL` calls under way.
+  questionCalls: QuestionCall[];
+  // The questions waiting to learn their call's id.
+  unmatched: { asks: string; show(toolCallId: string): void }[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
   // When it last read a message, and when the one it did something about was read.
@@ -206,8 +281,12 @@ export interface RunnersOptions {
   settle: (session: string) => void;
   log: (line: string) => void;
   history: HistoryReader;
+  // How long a read of a harness is waited for.
+  harnessReadTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
+  // Absent while heavy commands reserve nothing.
+  commands?: HeavyCommands | undefined;
   thaw: (agent: number) => void;
   spare: (agent: number) => void;
   emergency: () => string | undefined;
@@ -287,6 +366,8 @@ function refuseClosing(live: Live, session: Session): void {
 // The sessions this server drives: one runner per session for its main, and one per working agent.
 // How many cut sessions are sent on at once.
 const SESSION_STARTS = 2;
+const HARNESS_READ_TIMEOUT_MS = 5_000;
+const HARNESS_REREAD_MS = 10_000;
 
 export class Runners {
   private readonly live = new Map<string, Live>();
@@ -331,6 +412,9 @@ export class Runners {
       },
     );
     this.numbering = new ImageNumbering(options.harness, options.log);
+    for (const harness of this.all()) {
+      if (harness.asksThroughRucher) registerRucherQuestions(harness.id);
+    }
     this.outbox = new Outbox(options.emit, {
       unsent: ({ session, agent }, id) =>
         this.numbering.forget(conversationKey(session, agent), id),
@@ -349,9 +433,14 @@ export class Runners {
       if (lead === undefined) void this.wakeForEnds(key);
       else this.leaders.wake(lead);
     });
-    setRunnableHarnesses(
-      [options.harness, ...(options.others ?? [])].map(({ id }) => id),
-      (harness) => this.catalogues.get(harness) ?? [],
+    serveHarnesses(
+      this.all().map((harness) => ({
+        id: harness.id,
+        models: () => this.catalogues.get(harness.id),
+        efforts: (model) => harness.capabilities.effort(model),
+        unusable: () => this.refusalReason(harness.id),
+        forks: harness.capabilities.fork && !!harness.fork,
+      })),
     );
     this.limits = new TokenLimits(
       {
@@ -372,6 +461,7 @@ export class Runners {
     );
     this.agents = new AgentRunners({
       ...options,
+      unusable: (harness) => this.refusalReason(harness),
       limits: this.limits,
       limitHit: (limit) => this.agents.pauseForLimit(limit),
       leadCut: (id) => this.leaders.cut(id),
@@ -436,6 +526,23 @@ export class Runners {
     return !!live && !live.closing && !this.leaving(session) && !this.stopping;
   }
 
+  /** Tells whoever left a heavy command in the background that it ended, unless its harness does. */
+  commandEnded(command: EndedCommand): void {
+    const { session, agent } = command.owner;
+    if (agent !== undefined) return this.agents.commandEnded(agent, command);
+    const live = this.live.get(session);
+    if (!live || !this.isOpen(session)) return;
+    if (live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    try {
+      const { carnet } = this.resolve(session);
+      const text = commandEndedText(command);
+      this.queue.add(carnet, session, { id: randomUUID(), text }, 'wake');
+      if (live.activity === 'idle') this.dispatch(carnet, live);
+    } catch (error) {
+      this.options.log(`session ${session} not told: ${(error as Error).message}`);
+    }
+  }
+
   // The jobs the session leads are told finished, and what it is owed arms its wake.
   private followSession(session: string): void {
     if (!this.isOpen(session)) return;
@@ -468,7 +575,11 @@ export class Runners {
         this.leaving(session) ||
         live.activity !== 'idle' ||
         live.queue.held ||
-        !!this.limits.blocking(carnet.sessions.require(session).model) ||
+        !!this.limits.blocking(
+          carnet.sessions.require(session).model,
+          undefined,
+          live.harness.id,
+        ) ||
         live.sending !== undefined ||
         live.compacting === true ||
         live.goesOn ||
@@ -529,7 +640,14 @@ export class Runners {
       const stuck = agent.status === 'blocked' || item.kind === 'apply.moved';
       const how = failed ? 'failed' : stuck ? 'blocked' : 'ended';
       const yours = (view.expected ?? carnet.failedExpected(agent)) === 'session';
-      ends.set(agent.name, { name: agent.name, how, at, ...(yours ? { yours } : {}) });
+      const asks = asksUser(carnet, live.session, agent);
+      ends.set(agent.name, {
+        name: agent.name,
+        how,
+        at,
+        ...(yours ? { yours } : {}),
+        ...(asks ? { asks } : {}),
+      });
     }
     return [...ends.values()];
   }
@@ -549,29 +667,125 @@ export class Runners {
     const live = this.live.get(session.id);
     return {
       working: live !== undefined && live.activity !== 'idle',
-      conversed:
-        live?.conversed ??
-        sessionFiles(session)?.hasConversation(session, this.options.env) ??
-        false,
+      conversed: live?.conversed ?? this.hasConversation(session),
     };
   }
 
-  private modelList: readonly ModelInfo[] = [];
+  // A harness with no files to look for has one as soon as it named it.
+  private hasConversation(session: Session): boolean {
+    const files = sessionFiles(session);
+    return files ? files.hasConversation(session, this.options.env) : session.harnessRef !== null;
+  }
 
   // The models of each harness, so that what a name stands for is known.
   private readonly catalogues = new Map<string, readonly ModelInfo[]>();
+  // Why each harness that cannot run an agent cannot.
+  private readonly unusable = new Map<string, string>();
+
+  private all(): Harness[] {
+    return [this.options.harness, ...(this.options.others ?? [])];
+  }
+
+  private reads = 0;
+  private readonly kept = new Map<string, number>();
+  private rereadAt = 0;
+  private announced = '';
+
+  // Waited for so long only: a late answer is still kept, unless a newer one came first.
+  private async read<T>(
+    what: string,
+    read: () => Promise<T>,
+    keep: (value: T) => void,
+  ): Promise<void> {
+    const turn = ++this.reads;
+    const done = Promise.resolve()
+      .then(read)
+      .then((value) => {
+        if ((this.kept.get(what) ?? 0) > turn) return;
+        this.kept.set(what, turn);
+        keep(value);
+        this.announceHarnesses();
+      })
+      .catch((error: Error) => this.options.log(`${what} not read: ${error.message}`));
+    await new Promise<void>((resolve) => {
+      const late = setTimeout(() => {
+        this.options.log(`${what} not read in time`);
+        resolve();
+      }, this.options.harnessReadTimeoutMs ?? HARNESS_READ_TIMEOUT_MS);
+      late.unref();
+      void done.then(() => {
+        clearTimeout(late);
+        resolve();
+      });
+    });
+  }
+
+  private async readHarness(harness: Harness): Promise<void> {
+    await Promise.all([
+      this.read(
+        `${harness.id} models`,
+        () => harness.models(),
+        (models) => {
+          this.catalogues.set(harness.id, models);
+        },
+      ),
+      this.read(
+        `${harness.id} availability`,
+        async () => harness.unusable?.().catch((error: Error) => error.message),
+        (reason) => {
+          if (reason) this.unusable.set(harness.id, reason);
+          else this.unusable.delete(harness.id);
+        },
+      ),
+    ]);
+  }
+
+  private announceHarnesses(): void {
+    const harnesses = this.harnesses();
+    const said = JSON.stringify(harnesses);
+    if (said === this.announced) return;
+    this.announced = said;
+    this.options.emit('harnesses.changed', { harnesses });
+  }
 
   private async readCatalogues(): Promise<void> {
-    for (const harness of [this.options.harness, ...(this.options.others ?? [])]) {
-      const models = await harness.models().catch(() => undefined);
-      if (models) this.catalogues.set(harness.id, models);
-    }
+    await this.readModels();
     this.options.changed();
   }
 
-  async readModels(): Promise<readonly ModelInfo[]> {
-    this.modelList = await this.options.harness.models().catch(() => this.modelList);
-    return this.modelList;
+  /** Reads every harness again. */
+  async readModels(): Promise<void> {
+    await Promise.all(this.all().map((harness) => this.readHarness(harness)));
+  }
+
+  /** Why this harness cannot run an agent, as last read. */
+  unusableReason(harness: string): string | undefined {
+    return this.unusable.get(harness);
+  }
+
+  // Asking why reads the harnesses again, so that the next try sees what changed meanwhile. Many
+  // ask with nothing refused, so reads are spaced out.
+  private refusalReason(harness: string): string | undefined {
+    const reason = this.unusableReason(harness);
+    if (reason && Date.now() - this.rereadAt >= HARNESS_REREAD_MS) {
+      this.rereadAt = Date.now();
+      void this.readModels();
+    }
+    return reason;
+  }
+
+  // Undefined for a harness this server does not hold.
+  private harnessNamed(id: string | null | undefined): Harness | undefined {
+    return id ? this.all().find((harness) => harness.id === id) : this.options.harness;
+  }
+
+  // A session's, to show; a start refuses one this server does not hold.
+  private harnessFor(session: Pick<Session, 'harness'>): Harness {
+    return this.harnessNamed(session.harness) ?? this.options.harness;
+  }
+
+  historyOf(harness: string | null | undefined): HistoryReader {
+    return historyReader(this.harnessNamed(harness), this.options.harness, this.options.history);
   }
 
   // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
@@ -581,6 +795,7 @@ export class Runners {
       return live !== undefined && live.origin !== 'user';
     },
     heard: (agent) => this.agents.heardUser(agent),
+    ask: (session, question, input) => this.ask(session, question, input),
     launch: (agent) => this.agents.launch(agent),
     wake: (agent, message) => this.agents.wake(agent, message),
     held: (agent, line) => this.agents.tellHeld(agent, line),
@@ -596,8 +811,9 @@ export class Runners {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
     forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
-    efforts: (model) => this.options.harness.capabilities.effort(model),
-    models: () => this.modelList,
+    efforts: (session, model) =>
+      this.harnessFor(this.resolve(session).session).capabilities.effort(model),
+    models: (session) => this.launchHost(this.resolve(session).session).models ?? [],
     atWork: (agent) => this.agents.atWork(agent),
     waits: (agent) => this.agents.waits(agent),
     inTurn: (agent) => this.agents.inTurn(agent),
@@ -664,7 +880,7 @@ export class Runners {
     if (kind === 'agent') return this.agents.goOnHeld(Number(id), limit.id, trial);
     const session = this.options.store.workspace(null).sessions.get(id);
     if (!session) return 'gone';
-    if (this.limits.blocking(session.model, limit.id)) return 'later';
+    if (this.limits.blocking(session.model, limit.id, this.harnessFor(session).id)) return 'later';
     return this.goOnSession(id, trial);
   }
 
@@ -869,6 +1085,8 @@ export class Runners {
     { lines, via, at }: MainContextDelivery,
     messageId?: string,
   ): void {
+    // The session's state alone is no line.
+    if (lines.length === 0) return;
     this.options.emit('main.context', {
       session,
       lines,
@@ -878,13 +1096,22 @@ export class Runners {
     });
   }
 
+  // The conversation has the session's state.
+  private restated(carnet: Carnet, session: string): void {
+    delete this.live.get(session)?.opening;
+    setRestateDue(carnet, session, false);
+  }
+
   // Only once the model has read it: the line's mark, and what woke the session.
   private tellReceived(
     session: string,
-    context: MainContextDelivery | undefined,
+    context: Delivery | undefined,
     wake?: { id: string; text: string },
   ): void {
     try {
+      if (context?.restated) {
+        this.restated(this.options.store.forSession(session), session);
+      }
       const lines = context
         ? confirmMainContext(this.options.store.forSession(session), session, context)
         : [];
@@ -895,7 +1122,7 @@ export class Runners {
     }
   }
 
-  private expect(live: Live, id: string, text: string, context?: MainContextDelivery): void {
+  private expect(live: Live, id: string, text: string, context?: Delivery): void {
     const wake = wakeLabel(text) === undefined ? undefined : { id, text };
     if (context || wake) {
       live.receipts.set(id, () => this.tellReceived(live.session, context, wake));
@@ -967,17 +1194,18 @@ export class Runners {
     }
   }
 
-  launchHost(session: Session): LaunchHost {
+  launchHost(session: Session): LaunchHost & { models: readonly ModelInfo[] } {
+    const harness = this.harnessFor(session);
     return {
       forkUnavailable: this.forkUnavailable(session),
-      efforts: (model) => this.options.harness.capabilities.effort(model),
-      models: this.modelList,
+      efforts: (model) => harness.capabilities.effort(model),
+      models: this.catalogues.get(harness.id) ?? [],
     };
   }
 
   // Why this session's main cannot be forked now; null when it can.
   forkUnavailable(session: Session): string | null {
-    const { harness } = this.options;
+    const harness = this.harnessFor(session);
     if (!harness.capabilities.fork || !harness.fork) {
       return `the ${harness.id} harness cannot fork`;
     }
@@ -985,12 +1213,29 @@ export class Runners {
     return null;
   }
 
-  compactAvailable(): boolean {
-    return this.options.harness.capabilities.compact;
+  /** Without a session, the server's main harness. */
+  compactAvailable(session?: Pick<Session, 'harness'>): boolean {
+    return this.harnessFor(session ?? { harness: null }).capabilities.compact;
+  }
+
+  /** Why a session this server holds cannot go to a terminal. */
+  detachBlocked(session: Session): string | undefined {
+    if (session.attachedTo?.kind !== 'server') return undefined;
+    try {
+      terminalInterface(session);
+      return undefined;
+    } catch (error) {
+      return (error as Error).message;
+    }
   }
 
   harnesses(): HarnessInfo[] {
-    return [harnessInfo(this.options.harness)];
+    return this.all().map((harness) =>
+      harnessInfo(harness, {
+        models: this.catalogues.get(harness.id),
+        unusable: this.unusable.get(harness.id),
+      }),
+    );
   }
 
   ids(): string[] {
@@ -1006,12 +1251,12 @@ export class Runners {
       ...[...this.live.values()].map((live) => ({
         session: live.session,
         agent: null,
-        harness: this.options.harness.id,
+        harness: live.harness.id,
         activity: live.activity,
         permissions: this.permissions.of(live.session, undefined),
         ...(live.context ? { context: live.context } : {}),
-        compact: this.compactAvailable() && typeof live.runner.compact === 'function',
-        images: this.options.harness.capabilities.images,
+        compact: live.harness.capabilities.compact && typeof live.runner.compact === 'function',
+        images: live.harness.capabilities.images,
         ...(live.compacting ? { compacting: true } : {}),
         ...(live.queue.held ? { held: true } : {}),
         ...(live.suggestion === undefined ? {} : { suggestion: live.suggestion }),
@@ -1039,23 +1284,49 @@ export class Runners {
     throw new RucherError('SESSION_NOT_FOUND', `Unknown session ${reference}`, 'rucher sessions');
   }
 
+  choices(params: MethodParams<'session.choices'>): MethodResult<'session.choices'> {
+    return sessionRunChoices(this.options.store.workspace(params.workspace), {
+      harness: params.harness,
+      model: params.model,
+      effort: params.effort,
+      env: this.options.env,
+      catalogue: (id) => this.catalogueOf(id),
+    });
+  }
+
   create(params: {
     workspace: string;
     name?: string | undefined;
     kind: SessionKind;
+    harness?: HarnessId | undefined;
     model?: string | undefined;
     effort?: Effort | undefined;
   }): SessionSummary {
     const carnet = this.options.store.workspace(params.workspace);
-    const start = prepareServerNew(carnet, {
-      kind: params.kind,
-      name: params.name,
-      harness: this.options.harness.id,
+    const run = chooseSessionRun(carnet, {
+      harness: params.harness,
       model: params.model,
       effort: params.effort,
       env: this.options.env,
+      catalogue: (id) => this.catalogueOf(id),
+    });
+    const start = prepareServerNew(carnet, {
+      kind: params.kind,
+      name: params.name,
+      ...run,
+      env: this.options.env,
     });
     return this.start(carnet, start, true);
+  }
+
+  private catalogueOf(id: string): HarnessCatalogue {
+    const harness = this.harnessNamed(id);
+    if (!harness) return { unavailable: 'the server does not run it' };
+    return {
+      models: this.catalogues.get(harness.id),
+      efforts: (model) => harness.capabilities.effort(model),
+      unavailable: this.refusalReason(harness.id),
+    };
   }
 
   // takeOver moves a detached terminal session to the server first, and what waited there goes out,
@@ -1077,7 +1348,7 @@ export class Runners {
     }
     try {
       const start = prepareServerTakeOver(carnet, session, {
-        harness: this.options.harness.id,
+        harness: this.harnessFor(session).id,
         env: this.options.env,
       });
       // A Stop made before it went to the terminal is over.
@@ -1130,8 +1401,17 @@ export class Runners {
 
   // created: the row was made for this start, so a failure leaves nothing behind.
   private start(carnet: Carnet, start: ServerStart, created: boolean): SessionSummary {
-    const { harness, tokens } = this.options;
+    const { tokens } = this.options;
     const { session } = start;
+    const harness = this.harnessNamed(session.harness);
+    const refused = harness ? this.refusalReason(harness.id) : 'the server does not run it';
+    if (!harness || refused) {
+      if (created) carnet.sessions.discard(session.id);
+      throw new RucherError(
+        'HARNESS_UNAVAILABLE',
+        `${session.harness} cannot run session ${session.name ?? session.id.slice(0, 8)}: ${refused}`,
+      );
+    }
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
     this.limits.reopened(session.id);
@@ -1154,10 +1434,14 @@ export class Runners {
       ...(isEffort(session.effort) ? { effort: session.effort } : {}),
       sessionId: session.id,
       systemAppend: start.systemAppend,
-      env: {
-        RUCHER_SESSION_ID: session.id,
-        ...(session.name ? { RUCHER_SESSION_NAME: session.name } : {}),
-      },
+      ...commandStart(
+        this.options.commands,
+        { session: session.id },
+        {
+          RUCHER_SESSION_ID: session.id,
+          ...(session.name ? { RUCHER_SESSION_NAME: session.name } : {}),
+        },
+      ),
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
@@ -1194,11 +1478,14 @@ export class Runners {
       permissionMode: opts.permissionMode,
       suggests,
       session: session.id,
+      harness,
       runner,
       token,
       activity: 'idle',
       unstarted: created,
+      tools: new Set(),
       conversed: start.resume,
+      ...(harness.givesSessionState ? {} : { opening: start.resume ? 'resume' : 'startup' }),
       goesOn: false,
       queue: { ...queueState(), held: sessionHeld(carnet, session.id) },
       wokenFor: new Set(),
@@ -1206,12 +1493,16 @@ export class Runners {
       given: new Map(),
       receipts: new Map(),
       hooked: [],
+      questions: new Map(),
+      questionCalls: [],
+      unmatched: [],
       reconciled: Promise.resolve(),
     };
     this.live.set(session.id, live);
     if (!created) live.reconciled = this.reconcile(carnet, session);
     void runner.harnessRef.then((ref) => {
-      if (ref !== session.id && this.live.get(session.id) === live) {
+      // With no files to look for, the ref is what says the conversation exists.
+      if ((ref !== session.id || !sessionFiles(session)) && this.live.get(session.id) === live) {
         carnet.sessions.setHarnessRef(session.id, ref);
       }
     });
@@ -1249,7 +1540,8 @@ export class Runners {
     try {
       if (session.cwd) {
         const ref = session.harnessRef ?? session.id;
-        const page = await this.options.history(ref, session.cwd, { limit: HISTORY_MAX });
+        const history = this.historyOf(session.harness);
+        const page = await history(ref, session.cwd, { limit: HISTORY_MAX });
         read = new Set(page.messages.map((message) => message.id));
       }
     } catch (error) {
@@ -1298,7 +1590,7 @@ export class Runners {
         if (!isStartupOrDeath(event)) live.unstarted = false;
         if (live.closing || live.detaching) {
           // What it read before it went must not wait again.
-          if (event.type === 'delivered') this.delivered(carnet, live, event.id);
+          if (event.type === 'delivered') this.delivered(carnet, live, event.id, event.before);
           continue;
         }
         // A turn the harness opens on its own may only show through its output.
@@ -1310,8 +1602,10 @@ export class Runners {
           live.proved = live.readAt;
           this.goingOn.delete(session);
           const { model } = carnet.sessions.require(session);
-          this.limits.answered(model, live.readAt, `session:${session}`);
+          this.limits.answered(model, live.readAt, `session:${session}`, live.harness.id);
         }
+        if (event.type === 'tool') this.noteQuestionCall(live, event);
+        noteTools(live.tools, event);
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -1320,28 +1614,26 @@ export class Runners {
           case 'permission-cancelled':
             this.permissions.cancel(event.id);
             break;
-          case 'activity': {
-            const woken = live.activity === 'idle';
-            live.activity = event.activity;
-            if (woken) this.queue.announceAll(carnet, session, live.sending);
-            this.outdate(live);
-            if (event.activity === 'working') carnet.turn.start(session);
-            else carnet.turn.wait(session);
-            this.options.changed();
+          case 'activity':
+            this.setActivity(carnet, live, event.activity);
             break;
-          }
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
           case 'out-of-tokens':
             live.limited = true;
-            this.agents.pauseForLimit(this.limits.report(session, event, true));
+            this.agents.pauseForLimit(this.limits.report(session, event, true, live.harness.id));
             break;
           case 'compacting':
           case 'compacted':
             this.outdate(live);
             if (event.type === 'compacted') {
               this.options.log(`session ${session} compacted (${event.trigger})`);
+              live.measured = false;
+              if (!live.harness.givesSessionState) {
+                delete live.restating;
+                setRestateDue(carnet, session, true);
+              }
             }
             forwardCompaction(emit, live, session, undefined, event);
             break;
@@ -1372,6 +1664,7 @@ export class Runners {
           case 'context': {
             const { type: _type, ...gauge } = event;
             live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+            live.measured = true;
             const { tokens } = live.context;
             const { mode, lastActiveAt } = carnet.sessions.require(session);
             this.lastTokens.set(session, {
@@ -1382,6 +1675,8 @@ export class Runners {
             break;
           }
           case 'turn-end':
+            this.cancelQuestions(live);
+            live.questionCalls = [];
             // A cut turn may not have kept what the hook returned.
             if (event.reason !== 'done') live.hooked = [];
             await live.reconciled;
@@ -1391,7 +1686,7 @@ export class Runners {
             this.goingOn.delete(session);
             if (event.reason === 'done') {
               const { model } = carnet.sessions.require(session);
-              this.limits.answered(model, live.readAt, `session:${session}`);
+              this.limits.answered(model, live.readAt, `session:${session}`, live.harness.id);
             }
             // A turn that ends otherwise than refused leaves nothing to go on with.
             if (!live.limited) this.limits.release(`session:${session}`);
@@ -1405,7 +1700,7 @@ export class Runners {
             live.goesOn = false;
             this.received(live, event.id);
             if (live.sending === event.id) delete live.sending;
-            this.delivered(carnet, live, event.id);
+            this.delivered(carnet, live, event.id, event.before);
             this.readAhead(carnet, live, event.id);
             break;
         }
@@ -1446,14 +1741,19 @@ export class Runners {
     setSuggestion(this.options.emit, live, live.session, null);
   }
 
-  private delivered(carnet: Carnet, live: Live, id: string): void {
+  private delivered(carnet: Carnet, live: Live, id: string, before?: string): void {
     const { session } = live;
-    if (this.queue.waiting(carnet, session, id)) this.readRow(carnet, live, id);
+    if (this.queue.waiting(carnet, session, id)) this.readRow(carnet, live, id, { before });
     // One sent to an idle main has no row left to read, or had one for this alone.
-    this.outbox.read({ session }, id);
+    this.outbox.read({ session }, id, before);
   }
 
-  private readRow(carnet: Carnet, live: Live, id: string, options?: { kept: boolean }): void {
+  private readRow(
+    carnet: Carnet,
+    live: Live,
+    id: string,
+    options?: { kept?: boolean; before?: string | undefined },
+  ): void {
     const row = this.queue.waiting(carnet, live.session, id);
     // One already shown was added as its turn began, which may be over.
     if (row?.kind === 'server' && this.queue.opener(id) !== false) live.acting.add(row.text);
@@ -1478,10 +1778,14 @@ export class Runners {
     live: Live,
     reason: 'done' | 'interrupted' | 'failed',
   ): Promise<void> {
+    const compaction = live.compactionTurn === true;
+    live.compactionTurn = false;
+    // A failed compaction is told and leaves the conversation as it was: nothing waits on it.
+    const stopped = reason === 'failed' && (!compaction || live.limited === true);
     // Out of tokens is no failure of the session: it keeps its queue until the user writes.
-    const failed = reason === 'failed' && !live.limited;
+    const failed = stopped && !live.limited;
     this.closeTurn(carnet, live, failed);
-    if (reason === 'failed') {
+    if (stopped) {
       live.limited = false;
       this.hold(live);
       this.setHeld(carnet, live, true);
@@ -1497,7 +1801,31 @@ export class Runners {
       live.activity = 'working';
       return;
     }
+    if (reason === 'done' && !compaction && this.compactBetweenTurns(carnet, live)) return;
     this.goOn(carnet, live);
+  }
+
+  // For a harness that leaves it to the server.
+  private compactBetweenTurns(carnet: Carnet, live: Live): boolean {
+    if (!live.harness.serverCompacts || !live.runner.compact) return false;
+    const { compactAt, tokens = 0 } = live.context ?? {};
+    if (!live.measured || compactAt === undefined || tokens <= compactAt) return false;
+    // One already waiting does it.
+    const next = this.queue.head(carnet, live.session);
+    if (next && isCompaction(next)) return false;
+    this.startCompaction(carnet, live);
+    return true;
+  }
+
+  // The turn stays open: the compaction's own end lets what waits go on.
+  private startCompaction(carnet: Carnet, live: Live, focus?: string): void {
+    live.measured = false;
+    live.compactionTurn = true;
+    live.acting.clear();
+    void live.runner.compact!(focus).catch((error: Error) => {
+      this.options.log(`session ${live.session} not compacted: ${error.message}`);
+      this.goOn(carnet, live);
+    });
   }
 
   // Kept in Carnet, so that a restart does not lift it.
@@ -1529,8 +1857,47 @@ export class Runners {
   }
 
   // Behind the context block, the harness would read a command as plain text.
-  private contextFor(session: string, text: string): MainContextDelivery | undefined {
-    return slashName(text) === null ? this.takeContext(session, 'message') : undefined;
+  private contextFor(live: Live, id: string, text: string): Delivery | undefined {
+    if (slashName(text) !== null) return undefined;
+    // Before the lines, so that the spec map it gives is not also told as news.
+    const state = this.stateFor(live, id);
+    const delivery = this.takeContext(live.session, 'message');
+    if (!state) return delivery;
+    live.restating = id;
+    const base = delivery ?? {
+      ids: [],
+      lines: [],
+      read: [],
+      via: 'compaction' as const,
+      at: new Date().toISOString(),
+    };
+    return {
+      ...base,
+      text: delivery ? `${state}\n\n${delivery.text}` : state,
+      restated: true,
+    };
+  }
+
+  private stateFor(live: Live, id: string): string | undefined {
+    // Another message already carries it.
+    const { restating } = live;
+    if (restating !== undefined && restating !== id && live.queue.contexts.has(restating)) {
+      return undefined;
+    }
+    try {
+      const carnet = this.options.store.forSession(live.session);
+      const source = restateDue(carnet, live.session) ? 'compact' : live.opening;
+      if (!source) return undefined;
+      const parts = sessionContext(carnet, carnet.sessions.require(live.session), source);
+      if (parts.length === 0) {
+        this.restated(carnet, live.session);
+        return undefined;
+      }
+      return `<rucher-context>\n${parts.join('\n\n')}\n</rucher-context>`;
+    } catch (error) {
+      this.options.log(`session ${live.session} state not given: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   // Sends a queued message as the next turn, the first one unless told; false when none waits.
@@ -1542,6 +1909,13 @@ export class Runners {
     if (live.sending) return true;
     if (!row) return false;
     live.goesOn = false;
+    if (isCompaction(row)) {
+      if (!this.queue.read(carnet, live.session, row.id)) return false;
+      live.origin = originOf(row);
+      this.working(carnet, live);
+      this.startCompaction(carnet, live, row.text || undefined);
+      return true;
+    }
     live.sending = row.id;
     const handed = this.handovers.get(row.id);
     if (handed !== undefined) {
@@ -1550,11 +1924,11 @@ export class Runners {
     }
     live.origin = originOf(row);
     this.working(carnet, live);
-    const context = this.contextFor(live.session, row.text);
+    const context = this.contextFor(live, row.id, row.text);
     if (context) this.tellContext(live.session, context, row.id);
     this.expect(live, row.id, row.text, context);
     const input = rowInput(row);
-    const { delivery } = this.options.harness.capabilities;
+    const { delivery } = live.harness.capabilities;
     if (delivery) {
       this.queue.hand(carnet, row.id, true);
       if (context) live.queue.contexts.set(row.id, context);
@@ -1591,8 +1965,8 @@ export class Runners {
   }
 
   private canSteer(live: Live, row: QueuedRow): boolean {
-    const { steer } = this.options.harness.capabilities;
-    if (row.kind === 'wake') return false;
+    const { steer } = live.harness.capabilities;
+    if (row.kind === 'wake' || isCompaction(row)) return false;
     // A command of the server's own takes a turn to itself.
     if (row.kind === 'server' && slashName(row.text) !== null) return false;
     return !!live.runner.steer && (steer === 'full' || (steer === 'text' && !row.images));
@@ -1612,7 +1986,7 @@ export class Runners {
       return 'queued';
     };
     if (!this.canSteer(live, row)) return requeue();
-    const context = this.contextFor(live.session, row.text);
+    const context = this.contextFor(live, row.id, row.text);
     if (context) live.queue.contexts.set(row.id, context);
     carnet.queue.move(row.id, 'forced');
     this.queue.announce(carnet, row.id);
@@ -1632,7 +2006,7 @@ export class Runners {
       this.queue.restoreContext(carnet, live.session, live.queue, row.id);
       return requeue();
     }
-    if (this.options.harness.capabilities.delivery) return 'forced';
+    if (live.harness.capabilities.delivery) return 'forced';
     this.readRow(carnet, live, row.id);
     return 'sent';
   }
@@ -1678,22 +2052,21 @@ export class Runners {
   // What it was woken to judge and left waiting becomes the user's.
   private closeTurn(carnet: Carnet, live: Live, failed: boolean): void {
     delete live.origin;
-    if (live.given.size === 0 && !failed) return;
     try {
-      const items = pendingItems(carnet, live.session, []);
+      const { session, given } = live;
       const atWork = (agent: number) => this.agents.atWork(agent);
-      const effects = passUpUndecided(
-        carnet,
-        live.session,
-        items,
-        live.given,
-        'session',
-        failed,
-        atWork,
-      );
-      live.given.clear();
+      const effects: AgentEffect[] = [];
+      if (given.size || failed) {
+        const items = pendingItems(carnet, session, []);
+        effects.push(...passUpUndecided(carnet, session, items, given, 'session', failed, atWork));
+      }
+      if (!failed) {
+        const since = carnet.turn.startedAt(session);
+        effects.push(...passUpReviewed(carnet, session, 'session', given, since, atWork));
+      }
+      given.clear();
       void applyEffects(this.runtime, effects).catch((error: Error) =>
-        this.options.log(`session ${live.session} reports not closed: ${error.message}`),
+        this.options.log(`session ${session} reports not closed: ${error.message}`),
       );
     } catch (error) {
       this.options.log(`session ${live.session} items not passed up: ${(error as Error).message}`);
@@ -1715,7 +2088,9 @@ export class Runners {
       this.queue.restoreContext(carnet, live.session, live.queue, id);
     }
     this.options.tokens.revoke(live.token);
+    this.options.commands?.close({ session: live.session });
     this.permissions.forget(live.runner);
+    this.cancelQuestions(live, { dropped: true });
     this.agents.mainIdle(live.session);
     // Whoever frees a session being detached leaves it to the terminal: a close, a server stop.
     const to = live.detaching ? leftInTerminal(carnet.sessions.require(live.session)) : undefined;
@@ -1740,6 +2115,7 @@ export class Runners {
       key: conversationKey(session.id),
       ref: session.harnessRef ?? session.id,
       cwd: session.cwd,
+      harness: this.harnessFor(session),
       queue: { carnet, session: session.id },
     };
   }
@@ -1751,7 +2127,8 @@ export class Runners {
     } catch (error) {
       this.options.log(`agent ${agent.name} directory not read: ${(error as Error).message}`);
     }
-    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd };
+    const harness = this.harnessNamed(agent.harness);
+    return { key: conversationKey(agent.session, agent.name), ref: agent.harnessRef, cwd, harness };
   }
 
   private conversations(reference: string, target: ChatTarget): NumberedConversation[] {
@@ -1801,13 +2178,16 @@ export class Runners {
     mode: 'queue' | 'steer' = 'queue',
   ): Promise<SendState> {
     const input = typeof message === 'string' ? { text: message } : message;
-    this.refuseImages(input.images);
+    for (const { harness, agent } of this.harnessesOf(reference, target)) {
+      this.refuseImages(input.images, harness, agent);
+    }
     const state = (): SendState =>
       input.id !== undefined && this.outbox.waiting(input.id) ? 'queued' : 'sent';
     const command = slashName(input.text);
-    if (command !== null && this.options.harness.clearCommands?.includes(command)) {
-      await this.refuseClear(reference, target, command);
-    }
+    const clears = this.harnessesOf(reference, target).some(
+      ({ harness }) => command !== null && harness.clearCommands?.includes(command),
+    );
+    if (clears) await this.refuseClear(reference, target, command!);
     switch (target.to) {
       case 'main':
         return this.sendMain(reference, input, { mode });
@@ -1840,11 +2220,41 @@ export class Runners {
     }
   }
 
-  private refuseImages(images: RunnerInput['images']): void {
-    if (images?.length && !this.options.harness.capabilities.images) {
+  // Who a message to `target` reaches, `agent` naming all but the main.
+  private harnessesOf(
+    reference: string,
+    target: ChatTarget,
+  ): { harness: Harness; agent?: string }[] {
+    const { carnet, session } = this.resolve(reference);
+    const main = { harness: this.harnessFor(session) };
+    if (target.to === 'main') return [main];
+    const of = (agent: Agent) => ({
+      harness: this.harnessNamed(agent.harness) ?? this.options.harness,
+      agent: agent.name,
+    });
+    switch (target.to) {
+      case 'agent':
+        return [of(carnet.agents.require(session.id, target.name))];
+      case 'thread':
+        return [of(carnet.discussions.requireThread(session.id, target.id).agent)];
+      case 'all':
+        return [
+          main,
+          ...this.agents.working(session.id).flatMap((id) => {
+            const agent = carnet.agents.byId(id);
+            return agent ? [of(agent)] : [];
+          }),
+        ];
+    }
+  }
+
+  private refuseImages(images: RunnerInput['images'], harness: Harness, agent?: string): void {
+    if (images?.length && !harness.capabilities.images) {
       throw new ProtocolError(
         ERROR_CODES.INVALID_PARAMS,
-        `${this.options.harness.id} does not take images`,
+        agent
+          ? `${agent} runs on ${harness.id}, which does not take images`
+          : `${harness.id} does not take images`,
       );
     }
   }
@@ -1996,9 +2406,9 @@ export class Runners {
     }
     live.origin = 'user';
     this.working(carnet, live);
-    const context = this.contextFor(session.id, message.text);
+    const context = this.contextFor(live, message.id, message.text);
     if (context) this.tellContext(session.id, context, message.id);
-    const kept = this.options.harness.capabilities.delivery && !carnet.queue.get(message.id);
+    const kept = live.harness.capabilities.delivery && !carnet.queue.get(message.id);
     if (kept) {
       const kind = server ? 'server' : 'message';
       this.queue.add(carnet, session.id, message, kind, server?.label);
@@ -2027,7 +2437,7 @@ export class Runners {
         ...message,
         text: context ? `${context.text}\n\n${message.text}` : message.text,
       });
-      if (!this.options.harness.capabilities.delivery) this.received(live, message.id);
+      if (!live.harness.capabilities.delivery) this.received(live, message.id);
     } catch (error) {
       live.receipts.delete(message.id);
       this.outbox.remove(conversation, message.id, 'failed');
@@ -2090,9 +2500,10 @@ export class Runners {
     images?: RunnerInput['images'],
   ): Promise<boolean> {
     const { carnet, session } = this.resolve(reference);
-    this.refuseImages(images);
+    const harness = this.harnessFor(session);
+    this.refuseImages(images, harness);
     const command = slashName(text);
-    if (command !== null && this.options.harness.clearCommands?.includes(command)) {
+    if (command !== null && harness.clearCommands?.includes(command)) {
       await this.refuseClear(session.id, { to: 'main' }, command);
     }
     await this.live.get(session.id)?.reconciled;
@@ -2249,7 +2660,9 @@ export class Runners {
 
   private async cutTurn(carnet: Carnet, live: Live): Promise<void> {
     try {
-      await live.runner.interrupt();
+      const interrupted = live.runner.interrupt();
+      this.cancelQuestions(live);
+      await interrupted;
     } catch (error) {
       this.dropNow(carnet, live);
       throw error;
@@ -2293,7 +2706,8 @@ export class Runners {
 
   private timing(carnet: Carnet, row: QueuedRow): SendTiming {
     const live = this.live.get(row.session);
-    const { steer } = this.options.harness.capabilities;
+    const harness = live?.harness ?? this.harnessFor(this.resolve(row.session).session);
+    const { steer } = harness.capabilities;
     return timingOf(row, {
       open: !!live,
       running: !!live && live.activity !== 'idle',
@@ -2365,18 +2779,26 @@ export class Runners {
     target: ChatTarget = { to: 'main' },
     focus?: string,
   ): Promise<boolean> {
-    if (!this.compactAvailable()) {
-      throw new ProtocolError(
-        ERROR_CODES.NOT_SUPPORTED,
-        `The ${this.options.harness.id} harness cannot compact`,
-      );
-    }
     const { carnet, session } = this.resolve(reference);
+    const harness = this.harnessFor(session);
+    const refused = new ProtocolError(
+      ERROR_CODES.NOT_SUPPORTED,
+      `The ${harness.id} harness cannot compact`,
+    );
+    if (target.to === 'main' && !this.compactAvailable(session)) throw refused;
+    // Before anything is resumed or compacted.
+    if (target.to === 'main' || target.to === 'all') refuseFocus(harness, focus);
+    if (target.to === 'all') {
+      for (const agent of this.agents.workingHarnesses(session.id)) refuseFocus(agent, focus);
+    }
     switch (target.to) {
       case 'agent':
         return this.agents.compact(carnet.agents.require(session.id, target.name).id, focus);
       case 'all': {
-        let compacted = this.live.has(session.id) && (await this.compactMain(session, focus));
+        let compacted =
+          this.compactAvailable(session) &&
+          this.live.has(session.id) &&
+          (await this.compactMain(session, focus));
         for (const id of this.agents.working(session.id)) {
           compacted = (await this.agents.compact(id, focus)) || compacted;
         }
@@ -2399,18 +2821,19 @@ export class Runners {
     if (!live.runner.compact) {
       throw new ProtocolError(
         ERROR_CODES.NOT_SUPPORTED,
-        `The ${this.options.harness.id} harness cannot compact`,
+        `The ${live.harness.id} harness cannot compact`,
       );
     }
     // Sent into a turn at work, its own turn end would send a queued message too early.
     if (live.activity !== 'idle' || this.outbox.unread({ session: session.id })) {
       const { carnet } = this.resolve(session.id);
-      const text = focus ? `/compact ${focus}` : '/compact';
-      const row = this.queue.add(carnet, session.id, { text }, 'server', COMPACT_LABEL);
+      const input = { text: focus ?? '' };
+      const row = this.queue.add(carnet, session.id, input, 'server', COMPACT_LABEL);
       this.queue.announce(carnet, row.id);
       return true;
     }
     this.outdate(live);
+    live.compactionTurn = true;
     await live.runner.compact(focus);
     return true;
   }
@@ -2423,6 +2846,7 @@ export class Runners {
         `Session ${session.name ?? session.id} is not open in this server: session.resume first`,
       );
     }
+    this.options.commands?.dropWaiting({ session: session.id });
     await live.reconciled;
     if (live.activity === 'idle') return false;
     const carnet = this.resolve(session.id).carnet;
@@ -2436,8 +2860,142 @@ export class Runners {
     }
     // The turn may have ended meanwhile, and an interrupt of nothing would mark the next one.
     if ((live.activity as Live['activity']) === 'idle') return true;
-    await live.runner.interrupt();
+    const interrupted = live.runner.interrupt();
+    // At once: a call the interrupt drops must not read as one that only gave up.
+    this.cancelQuestions(live);
+    await interrupted;
     return true;
+  }
+
+  // Held as a permission of the session's main, so clients answer it as the harness's own.
+  private ask(
+    reference: string,
+    question: PermissionQuestion,
+    input: unknown,
+  ): { answer: Promise<PendingAnswer>; dropped(): void } {
+    const { carnet, session } = this.resolve(reference);
+    const live = this.live.get(session.id);
+    if (!live || live.closing) {
+      throw new RucherError('HARNESS_UNAVAILABLE', 'The session is not running');
+    }
+    // A call that comes after its turn ended: nothing would end the wait it opens.
+    if (live.activity === 'idle' || live.detaching) {
+      return { answer: Promise.resolve({ text: QUESTION_CANCELLED }), dropped: () => {} };
+    }
+    const id = randomUUID();
+    const resume = () => {
+      const running = this.live.get(session.id) === live && !live.closing;
+      const awaited = [...live.questions.values()].some((held) => !held.dropped);
+      if (running && !awaited && live.activity === 'waiting') {
+        this.setActivity(carnet, live, 'working');
+      }
+    };
+    const answer = new Promise<PendingAnswer>((resolve) => {
+      const settle = (text: string) => {
+        live.questions.delete(id);
+        resume();
+        resolve({ text });
+      };
+      const asker: Asker = {
+        resolvePermission: (_id, allow, reason, answers) => {
+          const late = live.questions.get(id)?.dropped;
+          const text = allow ? questionAnswersText(question, answers) : questionSkippedText(reason);
+          settle(text);
+          if (late) this.sendLate(session.id, lateQuestionText(question, text));
+          return true;
+        },
+        cancelled: () => settle(QUESTION_CANCELLED),
+      };
+      const show = (toolCallId: string) => {
+        if (!live.questions.has(id)) return;
+        this.permissions.request(asker, session.id, undefined, {
+          type: 'permission',
+          id,
+          tool: QUESTION_TOOL,
+          line: 'asks a question',
+          category: 'other',
+          raw: input,
+          toolCallId,
+          question,
+          cause: 'question',
+        });
+        live.questions.set(id, {
+          dropped: live.questions.get(id)!.dropped,
+          cancel: () => this.permissions.cancel(id),
+        });
+      };
+      live.questions.set(id, { dropped: false, cancel: () => settle(QUESTION_CANCELLED) });
+      this.showWithCall(live, asksOf(input), id, show);
+    });
+    this.setActivity(carnet, live, 'waiting');
+    return {
+      answer,
+      dropped: () => {
+        const held = live.questions.get(id);
+        if (!held) return;
+        held.dropped = true;
+        resume();
+      },
+    };
+  }
+
+  private sendLate(session: string, text: string): void {
+    this.sendServerText(session, text, LATE_ANSWER_LABEL).catch((error: Error) =>
+      this.options.log(`session ${session} late answer not sent: ${error.message}`),
+    );
+  }
+
+  // The harness tells of a call and makes it in no set order: `show` gets the call's id, or
+  // `fallback` when none is told in time.
+  private showWithCall(
+    live: Live,
+    asks: string,
+    fallback: string,
+    show: (toolCallId: string) => void,
+  ): void {
+    const call = live.questionCalls.find((one) => !one.taken && one.asks === asks);
+    if (call) {
+      call.taken = true;
+      return show(call.id);
+    }
+    const waiting = { asks, show };
+    live.unmatched.push(waiting);
+    setTimeout(() => {
+      const index = live.unmatched.indexOf(waiting);
+      if (index < 0) return;
+      live.unmatched.splice(index, 1);
+      show(fallback);
+    }, CALL_WAIT_MS).unref();
+  }
+
+  private noteQuestionCall(live: Live, event: Extract<RunnerEvent, { type: 'tool' }>): void {
+    if (event.status !== 'started') {
+      live.questionCalls = live.questionCalls.filter((call) => call.id !== event.id);
+      return;
+    }
+    // Named bare, or as an MCP tool of its server.
+    if (event.name !== QUESTION_TOOL && !event.name.endsWith(`__${QUESTION_TOOL}`)) return;
+    const asks = asksOf(event.raw);
+    const index = live.unmatched.findIndex((waiting) => waiting.asks === asks);
+    live.questionCalls.push({ id: event.id, asks, taken: index >= 0 });
+    if (index >= 0) live.unmatched.splice(index, 1)[0]!.show(event.id);
+  }
+
+  // Those a call still waits on; `dropped` takes the others too.
+  private cancelQuestions(live: Live, { dropped = false } = {}): void {
+    for (const held of live.questions.values()) {
+      if (dropped || !held.dropped) held.cancel();
+    }
+  }
+
+  private setActivity(carnet: Carnet, live: Live, activity: Live['activity']): void {
+    const woken = live.activity === 'idle';
+    live.activity = activity;
+    if (woken) this.queue.announceAll(carnet, live.session, live.sending);
+    this.outdate(live);
+    if (activity === 'working') carnet.turn.start(live.session);
+    else carnet.turn.wait(live.session);
+    this.options.changed();
   }
 
   resolvePermission(
@@ -2654,12 +3212,15 @@ export class Runners {
       ]),
     );
     const states = carnet.sessions.states(sessions, overlays);
-    const capabilities = { compact: this.compactAvailable() };
     return sessions.map((row) => {
       const session = { ...row, effort: this.observedEfforts.session(row.id) ?? row.effort };
       const state = states.get(session.id)!;
       const view = carnet.status.session(row);
       const blockers = doneBlockers(view, this.asked(row.id), (id) => this.agents.inTurn(id));
+      const capabilities = {
+        compact: this.compactAvailable(row),
+        detachBlocked: this.detachBlocked(row),
+      };
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities, blockers),
         waitingCount: this.waiting(carnet, session, view).entries.length,

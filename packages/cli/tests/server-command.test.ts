@@ -33,9 +33,10 @@ import {
   parseLine,
   PROTOCOL_VERSION,
   success,
+  type HarnessBinary,
 } from '@rucher/protocol';
 import { connectOrSpawn, socketTransport } from '@rucher/protocol/node';
-import { type HarnessStatus, type RunningServer, startServer } from '@rucher/server';
+import { type RunningServer, startServer } from '@rucher/server';
 import {
   type ChatInput,
   connectServer,
@@ -63,7 +64,7 @@ afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
 });
 
-async function boot(harnessStatus?: HarnessStatus, harness = fakeHarness()) {
+async function boot(binary?: HarnessBinary, harness = fakeHarness()) {
   const io = makeIo();
   const repo = join(tempDirectory('repo-'), 'shop-api');
   mkdirSync(repo, { recursive: true });
@@ -71,11 +72,10 @@ async function boot(harnessStatus?: HarnessStatus, harness = fakeHarness()) {
   const server = await startServer({
     env: io.env,
     version: '0.0.0-test',
-    harness: () => harness,
+    harness: () => Object.assign(harness, binary ? { binary } : {}),
     history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     pollMs: 20,
     idleMinutes: 0,
-    ...(harnessStatus ? { harnessStatus } : {}),
   });
   running.push(server);
   return { io, server, harness };
@@ -139,12 +139,11 @@ test('status, start and stop talk to a running server', async () => {
 
 test('status and start show the harness binary and warn when it is too old', async () => {
   const { io } = await boot({
-    id: 'claude-code',
+    name: 'Claude Code',
     path: '/opt/claude',
     version: '2.1.100',
     minimum: '2.1.345',
     source: 'env',
-    warning: 'Claude Code 2.1.100 at /opt/claude is older than 2.1.345',
   });
   expect(await serverStatus(io, false)).toBe(0);
   expect(io.output.join('')).toContain(

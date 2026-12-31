@@ -171,6 +171,13 @@ const ageSchema = z.strictObject({
   tmp: ageThresholds.optional(),
 });
 
+const heavySchema = z.strictObject({
+  // The exact command; `*` stands for anything.
+  command: z.string().trim().min(1),
+  points: z.number().int().positive().optional(),
+});
+export type HeavyEntry = z.output<typeof heavySchema>;
+
 export const MACHINE_ELSEWHERE =
   'machine is a setting of this computer: set it in the global config';
 
@@ -225,6 +232,7 @@ export const configSchema = z.strictObject({
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),
   apply: z.strictObject({ check: z.string().optional() }).optional(),
+  heavy: z.array(heavySchema).optional(),
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
   // 0 keeps the server up.
   server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),

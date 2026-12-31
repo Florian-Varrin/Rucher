@@ -69,6 +69,23 @@ test('each choice is a button, the one the step writes pressed', async () => {
   expect(html).toMatch(/aria-pressed="true"[^>]*>(<!--\[-->)?\s*max/);
 });
 
+test('a refused choice is greyed with why', async () => {
+  const fields: StepFields = [
+    {
+      field: 'harness',
+      label: 'Harness',
+      value: null,
+      choices: [
+        { value: null, label: 'Default' },
+        { value: 'grok-build', label: 'grok-build', unavailable: 'not connected' },
+      ],
+    },
+  ];
+  const html = await renderToString(createSSRApp(StepRun, { title: 'Cache', fields }));
+  expect(html).toMatch(/aria-disabled="true"[^>]*title="not connected"/);
+  expect(html).toContain('no grok-build: not connected');
+});
+
 test('a choice is asked on the version read, and saved as a version', async () => {
   const { view, modal, sent } = open();
   await view.load();

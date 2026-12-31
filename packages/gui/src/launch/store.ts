@@ -70,6 +70,8 @@ export interface Launcher {
   setTask(task: string): void;
   setName(name: string): void;
   setMission(mission: string): void;
+  // After the harness field changed.
+  setHarness(): void;
   // After any other field changed.
   changed(): void;
   problem(): string | null;
@@ -101,6 +103,8 @@ export function createLauncher(): Launcher {
   let client: Client | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
+  // The harness before a switch not answered yet.
+  let switchedFrom: Suggestion['harness'] | undefined;
   // The instructions typed and not sent, per session.
   const unsent = new Map<string, string>();
   // The texts changed on a prepared proposal, until it is launched or dismissed.
@@ -157,6 +161,12 @@ export function createLauncher(): Launcher {
     try {
       const suggestion = await client.request('launch.suggest', params);
       if (ask !== asked || state.session !== session) return;
+      const from = switchedFrom;
+      switchedFrom = undefined;
+      const unheld = from && from !== suggestion.harness ? (suggestion.unheld ?? []) : [];
+      if (unheld.includes('model')) state.form.model = '';
+      if (unheld.includes('effort')) state.form.effort = null;
+      if (unheld.length) return await suggest();
       state.pending = false;
       state.suggestion = suggestion;
       state.error = null;
@@ -177,6 +187,7 @@ export function createLauncher(): Launcher {
     keep();
     opening++;
     typing = false;
+    switchedFrom = undefined;
     prepared = null;
     // In place: views hold the form.
     Object.assign(state.form, emptyForm(), form);
@@ -358,6 +369,10 @@ export function createLauncher(): Launcher {
       state.missionEdited = true;
     },
     changed,
+    setHarness() {
+      switchedFrom ??= state.suggestion?.harness;
+      changed();
+    },
     problem: () => problemOf(state.pending),
     unsent() {
       keep();

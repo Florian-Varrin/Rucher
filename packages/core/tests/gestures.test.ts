@@ -40,7 +40,40 @@ describe('who decides a gesture', () => {
     expect(result({ act, maker: 'human', setting: CHOSEN })).toBe('run');
   });
 
-  test.each(['answer', 'triage', 'send_back'] as const)(
+  test('the approval of a job covers an answer for its approved steps only', () => {
+    const covered = { act: 'answer', approvedStep: true } as const;
+    for (const by of [{ maker: 'orchestrator' }, { maker: 'main', woken: true }] as const) {
+      expect(result({ ...covered, ...by })).toBe('run');
+      expect(result({ ...covered, ...by, setting: CHOSEN })).toBe('human');
+      expect(result({ act: 'answer', ...by })).toBe('human');
+      expect(result({ act: 'answer', ...by, setting: CHOSEN })).toBe('human');
+      expect(result({ act: 'answer', ...by, setting: AUTO })).toBe('run');
+    }
+    expect(result({ act: 'answer', maker: 'main' })).toBe('run');
+    expect(result({ act: 'answer', judging: true })).toBe('human');
+    expect(result({ act: 'answer', judging: true, setting: AUTO })).toBe('owner');
+  });
+
+  test.each(['answer', 'send_back', 'triage', 'promote', 'close', 'amend', 'apply'] as const)(
+    '%s that touches a question of the user waits for them, but in a turn they started',
+    (act) => {
+      const kept = { act, kept: 'theirs', approvedStep: true, permitted: true, setting: AUTO };
+      expect(result({ ...kept, woken: true })).toBe('human');
+      expect(result({ ...kept, maker: 'main', woken: true })).toBe('human');
+      expect(result({ ...kept, woken: false })).toBe('run');
+      expect(result({ ...kept, maker: 'main' })).toBe('run');
+      expect(result({ ...kept, maker: 'human' })).toBe('run');
+    },
+  );
+
+  test('an answer the user says is recorded, unless they chose to answer in the app', () => {
+    for (const maker of ['main', 'orchestrator'] as const) {
+      expect(result({ act: 'answer', maker, woken: false })).toBe('run');
+      expect(result({ act: 'answer', maker, woken: false, setting: CHOSEN })).toBe('human');
+    }
+  });
+
+  test.each(['triage', 'send_back'] as const)(
     'the approval of a job covers %s by default, not against a chosen setting',
     (act) => {
       expect(result({ act })).toBe('run');
@@ -97,7 +130,7 @@ describe('who decides a gesture', () => {
   );
 
   test('a gesture nobody made yet is the owner’s only when it could run it', () => {
-    expect(result({ judging: true })).toBe('owner');
+    expect(result({ judging: true, approvedStep: true })).toBe('owner');
     expect(result({ judging: true, act: 'apply' })).toBe('human');
     expect(result({ judging: true, act: 'triage', setting: CHOSEN })).toBe('human');
     expect(result({ judging: true, act: 'launch', maker: 'main' })).toBe('human');

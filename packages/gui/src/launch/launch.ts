@@ -5,7 +5,6 @@ import {
   CLEARABLE_LAUNCH_FIELDS,
   type DeliverInput,
   type Effort,
-  EFFORTS,
   type HarnessId,
   type LaunchProposalView,
   type MethodParams,
@@ -304,12 +303,12 @@ export function modelChoices(
     : models;
 }
 
-// The efforts the chosen model takes, all of them when the server does not say, and the chosen one.
+// The efforts the server gives for the chosen model, and the chosen one.
 export function effortChoices(
   suggestion: Suggestion | null,
   current: Effort | null,
 ): readonly Effort[] {
-  const efforts = suggestion?.modelEfforts ?? EFFORTS;
+  const efforts = suggestion?.modelEfforts ?? [];
   return current && !efforts.includes(current) ? [current, ...efforts] : efforts;
 }
 

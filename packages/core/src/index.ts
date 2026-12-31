@@ -76,6 +76,12 @@ export {
   planWorkspaceMerge,
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
+export {
+  lateQuestionText,
+  QUESTION_CANCELLED,
+  questionAnswersText,
+  questionSkippedText,
+} from '@rucher/render';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export { compactionReminder, contextWarning } from './notes.ts';
 export { hasSpecs } from './spec-map.ts';
@@ -107,6 +113,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
+export type { StepLiveHost } from './plan-live.ts';
 export { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
@@ -150,13 +157,12 @@ export {
   type ResolveWorkspaceOptions,
 } from './workspace/locate.ts';
 export {
-  CLAUDE_CODE_HARNESS_NOTES,
-  CLAUDE_NATIVE_FILES,
+  harnessNotesFile,
+  repoInstructionNames,
   contextAppend,
   type ContextAppendOptions,
   type ContextOptions,
   type ContextText,
-  REPO_INSTRUCTION_FILES,
   type RepoContext,
   type RepoOwnFile,
   type WorkspaceContext,
@@ -190,22 +196,31 @@ export {
   handleToolUse,
   mainLaunchVerdict,
   subagentVerdict,
-  WAITING_TOOL,
 } from './hook/post-tool-use.ts';
 export {
+  absolute,
   type Access,
   type CallContext,
   checkToolCall,
+  inside,
   type DenyRule,
-  GUARDED_TOOLS,
   builtInAccess,
   kindOfAgentType,
   scratchRoots,
   type ToolCall,
-  toolCallOf,
   type Verdict,
+  launches,
+  writesOrRuns,
 } from './guard.ts';
-export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
+export {
+  findHarnessDialect,
+  harnessDialect,
+  harnessDialects,
+  registerHarness,
+  registerRucherQuestions,
+  questionToolOf,
+} from '@rucher/render';
+export { builtInPlanDenied, type LaunchCall, launchVerdict } from './launch.ts';
 export {
   type Brief,
   type BriefPart,
@@ -256,6 +271,8 @@ export {
   prepareNew,
   type PrepareNewOptions,
   prepareResume,
+  chooseSessionRun,
+  sessionRunChoices,
   prepareServerNew,
   type PrepareServerNewOptions,
   prepareServerResume,
@@ -348,6 +365,7 @@ export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.t
 export {
   type GuardVerdict,
   guardServerCall,
+  heavyList,
   journalPermission,
   PERMISSION_USAGE,
   type PermissionVerdict,
@@ -446,16 +464,32 @@ export {
 export { eventUsage, formatTokens, formatUsage, launchReason } from '@rucher/render';
 export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
+export * from './harnesses/served.ts';
+export {
+  namesRun,
+  quotedTexts,
+  RUN_UNREAD,
+  shellCommands,
+  shellWrites,
+  withoutRun,
+} from './shell.ts';
+export * from './heavy.ts';
+export * from './command-channel.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
 export * from './detach.ts';
 export * from './resume-all.ts';
 export * from './room.ts';
+export * from './points.ts';
+export * from './points-queue.ts';
+export * from './moving-total.ts';
 export * from './takeover.ts';
 export * from './token-limits.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export { type HistoryQuery, type PageOf, pageOf } from './harnesses/history-page.ts';
+export { describeRucherCall } from './harnesses/rucher-call.ts';
 export { workspaceFilePath } from './workspace/workspace.ts';
 export {
   configLevels,
@@ -527,6 +561,8 @@ export {
   sessionOwed,
   sessionHeld,
   setSessionHeld,
+  restateDue,
+  setRestateDue,
   leadStays,
   leadState,
   type LeadMove,
@@ -534,6 +570,7 @@ export {
   machineLead,
   moveLead,
   passUpItems,
+  passUpReviewed,
   ledJob,
   sessionLeaders,
   startLeader,
@@ -542,6 +579,7 @@ export * from './job-block.ts';
 export * from './job-events.ts';
 export {
   answerHeld,
+  asksUser,
   decideGesture,
   expectedOf,
   commitsBySetting,

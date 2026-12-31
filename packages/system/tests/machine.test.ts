@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   availableFromVmStat,
+  COMMAND_MARK,
   createMachineMonitor,
   parsePs,
   PROCESS_MARK,
   processMatches,
   readSensors,
 } from '../src/index.ts';
-import { treeUsage } from '../src/process-usage.ts';
+import { ProcessorUse } from '../src/process-usage.ts';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
@@ -106,6 +107,9 @@ test('a sensor shown as a zone and as a chip is read once', async () => {
   expect(await readSensors(sys)).toHaveLength(1);
 });
 
+// The server's own process, in the made-up tables that hold one.
+const SERVER = 5;
+
 function machine(sys: Record<string, string | number> = {}) {
   const sysRoot = folder(sys);
   const procRoot = folder({
@@ -113,7 +117,7 @@ function machine(sys: Record<string, string | number> = {}) {
     meminfo: 'MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 250 kB',
   });
   const clock = { at: 0 };
-  const monitor = createMachineMonitor({ procRoot, sysRoot, now: () => clock.at });
+  const monitor = createMachineMonitor({ procRoot, sysRoot, now: () => clock.at, self: SERVER });
   const sample = (at: number) => {
     clock.at = at;
     return monitor.sample();
@@ -238,15 +242,26 @@ interface Fake {
   anonymous?: number;
   swapped?: number;
   mark?: string;
+  command?: string;
+  session?: number;
+  // All of what it was given, when it is not what a program keeps.
+  environ?: string;
   name?: string;
 }
 
 function processFiles({ pid, parent, ticks = [], start = pid, name = 'x', ...rest }: Fake) {
   const times = [0, 1, 2, 3].map((index) => ticks[index] ?? 0).join(' ');
   return {
-    [`${pid}/stat`]: `${pid} (${name}) S ${parent} 0 0 0 0 0 0 0 0 0 ${times} 20 0 1 0 ${start} 0`,
+    [`${pid}/stat`]: `${pid} (${name}) S ${parent} 0 ${rest.session ?? 0} 0 0 0 0 0 0 0 ${times} 20 0 1 0 ${start} 0`,
     [`${pid}/status`]: `Name:\t${name}\nRssAnon:\t    ${rest.anonymous ?? 1} kB\nVmSwap:\t ${rest.swapped ?? 0} kB`,
-    [`${pid}/environ`]: rest.mark ? `A=1\0${PROCESS_MARK}=${rest.mark}\0` : 'A=1\0',
+    [`${pid}/environ`]:
+      rest.environ ??
+      [
+        'A=1',
+        ...(rest.mark ? [`${PROCESS_MARK}=${rest.mark}`] : []),
+        ...(rest.command ? [`${COMMAND_MARK}=${rest.command}`] : []),
+        '',
+      ].join('\0'),
   };
 }
 
@@ -300,21 +315,298 @@ test('keeps what a stopped agent left running, then forgets the owner', async ()
   expect(monitor.usage()).toEqual([]);
 });
 
+function table(procRoot: string, fakes: Fake[]) {
+  for (const entry of readdirSync(procRoot)) {
+    if (/^\d+$/.test(entry)) rmSync(join(procRoot, entry), { recursive: true });
+  }
+  for (const fake of fakes) write(procRoot, processFiles(fake));
+}
+
+const pidsOf = (usage?: { processes: { pid: number }[] }) =>
+  usage?.processes.map(({ pid }) => pid).sort((a, b) => a - b);
+
+test('a heavy command is measured apart from its agent, with nothing counted twice', async () => {
+  const { monitor, procRoot, sample } = machine();
+  const read = (at: number, agent: number, shell: number[], command?: number[]) => {
+    table(procRoot, [
+      { pid: 10, parent: 1, ticks: [agent], mark: 'm', anonymous: 2 },
+      { pid: 11, parent: 10, ticks: shell, mark: 'm', session: 11, anonymous: 3 },
+      ...(command
+        ? [
+            { pid: 12, parent: 11, mark: 'm', command: 'c', session: 11, anonymous: 5 },
+            { pid: 13, parent: 12, ticks: command, session: 11, anonymous: 7 },
+          ]
+        : []),
+    ]);
+    return sample(at);
+  };
+  monitor.track(owner, 'm', 10);
+  await read(0, 0, [0], [0]);
+  // Held by the agent until it is known to be a command.
+  expect(pidsOf(monitor.usage()[0])).toEqual([10, 11, 12, 13]);
+  monitor.trackCommand(owner, 'c', 12);
+  await read(5000, 250, [0], [4000]);
+  expect(monitor.usage()).toMatchObject([{ owner, cpu: 0.5, memory: 5 * 1024 }]);
+  expect(monitor.commands()).toMatchObject([{ owner, mark: 'c', cpu: 8, memory: 12 * 1024 }]);
+  expect(pidsOf(monitor.usage()[0])).toEqual([10, 11]);
+  expect(pidsOf(monitor.commands()[0])).toEqual([12, 13]);
+
+  // Ended after 20 s more of work, all its time passed to the shell that waited for it.
+  await read(10_000, 500, [0, 0, 6000]);
+  expect(monitor.commands()).toEqual([]);
+  expect(monitor.usage()[0]!.cpu).toBe(0.5);
+  await read(15_000, 500, [500, 0, 6000]);
+  expect(monitor.usage()[0]!.cpu).toBe(1);
+});
+
+test('a worker of a command that ends hides nothing its agent did', () => {
+  const read = (parents: { worker: number; shell?: boolean }) => {
+    const use = new ProcessorUse();
+    const row = (pid: number, parent: number, waited = 0, time = waited) => ({
+      pid,
+      parent,
+      key: `${pid}:1`,
+      start: '1',
+      time,
+      waited,
+      memory: () => 0,
+      tags: () => ({ rucher: false }),
+    });
+    const system = (waited: number) => row(1, 0, waited);
+    const shell = parents.shell ? [row(31, 30)] : [];
+    use.read(
+      new Map([
+        ['others', [system(0)]],
+        ['agent', [row(10, 1)]],
+        ['command', [row(30, 10), ...shell, row(32, parents.worker, 0, 50)]],
+      ]),
+      0,
+      'others',
+    );
+    // The agent waited for 10 s of commands of its own.
+    return use.read(
+      new Map([
+        ['others', [system(parents.shell ? 60 : 0)]],
+        ['agent', [row(10, 1, 10)]],
+        ['command', [row(30, 10, parents.shell ? 0 : 60)]],
+      ]),
+      5000,
+      'others',
+    );
+  };
+  expect([...read({ worker: 30 })]).toEqual([
+    ['others', 0],
+    ['agent', 2],
+    ['command', 2],
+  ]);
+  // Its own parent ended first: the system waited for it, not the agent.
+  expect([...read({ worker: 31, shell: true })]).toEqual([
+    ['others', 0],
+    ['agent', 2],
+    ['command', 0],
+  ]);
+});
+
+test('a program one reading missed does not count its whole life at the next', async () => {
+  const { monitor, procRoot, sample } = machine();
+  const old = { pid: 40, parent: 1, start: 1 };
+  const last = { pid: 41, parent: 1, start: 2 };
+  table(procRoot, [{ ...old, ticks: [900_000] }, last]);
+  await sample(0);
+  table(procRoot, [last]);
+  await sample(5000);
+  table(procRoot, [{ ...old, ticks: [900_500] }, last]);
+  await sample(10_000);
+  expect(monitor.reading()!.others!.cpu).toBe(0);
+  table(procRoot, [{ ...old, ticks: [901_000] }, last, { pid: 42, parent: 1, ticks: [500] }]);
+  await sample(15_000);
+  expect(monitor.reading()!.others!.cpu).toBe(2);
+});
+
+test('a use of nothing is told from one that could not be measured', async () => {
+  const procRoot = folder({ stat: 'cpu  100 0 0 900 0 0 0 0 0 0' });
+  const clock = { at: 0 };
+  const monitor = createMachineMonitor({
+    procRoot,
+    sysRoot: folder(),
+    platform: 'win32',
+    now: () => clock.at,
+  });
+  const read = (fakes: Fake[], unreadable?: number) => {
+    table(procRoot, fakes);
+    if (unreadable) rmSync(join(procRoot, `${unreadable}/status`));
+    clock.at += 5000;
+    return monitor.sample();
+  };
+  const init = { pid: 1, parent: 0 };
+  const agent = { pid: 10, parent: 1, mark: 'm', anonymous: 2 };
+  const child = { pid: 11, parent: 10, anonymous: 3 };
+  await read([init, agent, child]);
+  // Followed by no one yet.
+  expect(monitor.useOf(owner)).toBeUndefined();
+  monitor.track(owner, 'm', 10);
+  expect(monitor.useOf(owner)).toBeUndefined();
+  await read([init, agent, child]);
+  expect(monitor.useOf(owner)).toEqual({ cpu: 0, memory: 5 * 1024 });
+  expect(monitor.reading()!.others).toEqual({ cpu: 0, memory: 1024 });
+
+  // One of its processes keeps its memory from being read, then one of the others.
+  await read([init, agent, child], 11);
+  expect(monitor.useOf(owner)).toBeUndefined();
+  expect(monitor.usage()[0]).toMatchObject({ memory: 2 * 1024, partial: true });
+  expect(monitor.reading()!.others).toBeDefined();
+  await read([init, agent, child], 1);
+  expect(monitor.useOf(owner)).toBeDefined();
+  expect(monitor.reading()).not.toHaveProperty('others');
+
+  // No process can be listed: what was last read is still there to be ended.
+  await read([]);
+  expect(monitor.reading()!.unlisted).toBe(true);
+  expect(monitor.reading()).not.toHaveProperty('others');
+  expect(monitor.useOf(owner)).toBeUndefined();
+  expect(pidsOf(monitor.usage()[0])).toEqual([10, 11]);
+
+  await read([init]);
+  expect(monitor.usage()).toEqual([]);
+  expect(monitor.useOf(owner)).toEqual({ cpu: 0, memory: 0 });
+  // Started again, and not read since.
+  monitor.track(owner, 'n', 12);
+  expect(monitor.useOf(owner)).toBeUndefined();
+});
+
+test('a command left alone by its agent is still told', async () => {
+  const { monitor, procRoot, sample } = machine();
+  monitor.track(owner, 'm', 10);
+  monitor.trackCommand(owner, 'c', 12);
+  table(procRoot, [
+    { pid: 10, parent: 1, mark: 'm' },
+    { pid: 12, parent: 10, mark: 'm', command: 'c' },
+  ]);
+  await sample(0);
+  table(procRoot, [{ pid: 12, parent: 1, mark: 'm', command: 'c' }]);
+  await sample(5000);
+  expect(monitor.usage()).toEqual([]);
+  expect(pidsOf(monitor.commands()[0])).toEqual([12]);
+});
+
+test('programs outside Rucher are measured together, and nothing of Rucher with them', async () => {
+  const { monitor, procRoot, sample } = machine();
+  const terminal = `RUCHER_SESSION_ID=s2\0`;
+  const read = (at: number, ticks: number) => {
+    table(procRoot, [
+      { pid: 1, parent: 0, anonymous: 1 },
+      { pid: SERVER, parent: 1, ticks: [ticks], session: SERVER, anonymous: 100 },
+      { pid: 6, parent: SERVER, ticks: [ticks], session: SERVER, anonymous: 100 },
+      { pid: 7, parent: 1, ticks: [ticks], name: 'rucher-desktop', anonymous: 100 },
+      { pid: 8, parent: 7, ticks: [ticks], name: 'its window', anonymous: 100 },
+      { pid: 10, parent: SERVER, ticks: [ticks], mark: 'm', anonymous: 100 },
+      { pid: 11, parent: 10, ticks: [ticks], mark: 'm', command: 'c', anonymous: 100 },
+      // Left running by an agent of a server that stopped.
+      { pid: 20, parent: 1, ticks: [ticks], mark: 'unknown', anonymous: 100 },
+      // A session in a terminal, which is not Rucher's.
+      { pid: 30, parent: 1, session: 30, anonymous: 2 },
+      { pid: 31, parent: 30, ticks: [ticks], session: 30, environ: terminal, anonymous: 100 },
+      { pid: 32, parent: 31, ticks: [ticks], session: 32, anonymous: 100 },
+      // An editor and what it runs.
+      { pid: 40, parent: 1, ticks: [ticks * 2], anonymous: 4 },
+      { pid: 41, parent: 40, ticks: [ticks], anonymous: 8, swapped: 16 },
+    ]);
+    return sample(at);
+  };
+  await read(0, 0);
+  expect(monitor.reading()!.others).toEqual({ memory: 31 * 1024 });
+  monitor.track(owner, 'm', 10);
+  monitor.trackCommand(owner, 'c', 11);
+  await read(5000, 500);
+  expect(monitor.reading()!.others).toEqual({ cpu: 3, memory: 31 * 1024 });
+  // Usable as a limit that has to last.
+  await read(10_000, 1000);
+  expect(monitor.heldFor(({ others }) => (others?.cpu ?? 0) >= 3)).toBe(5000);
+});
+
+test('the time of an ended agent, passed to the system, is no use of other programs', async () => {
+  const { monitor, procRoot, sample } = machine();
+  monitor.track(owner, 'm', 10);
+  table(procRoot, [
+    { pid: 1, parent: 0 },
+    { pid: SERVER, parent: 1 },
+    { pid: 10, parent: SERVER, mark: 'm' },
+    { pid: 11, parent: 10, ticks: [90_000], mark: 'm' },
+    { pid: 40, parent: 1 },
+  ]);
+  await sample(0);
+  // Both ended at once: the child had lost its parent, and the system waited for it.
+  table(procRoot, [
+    { pid: 1, parent: 0, ticks: [0, 0, 90_100] },
+    { pid: SERVER, parent: 1 },
+    { pid: 40, parent: 1, ticks: [100, 0, 400] },
+  ]);
+  await sample(5000);
+  expect(monitor.reading()!.others!.cpu).toBe(1);
+});
+
+// What Chrome leaves of its environment, once its title is written over it.
+const ERASED = '\0'.repeat(40);
+
+test('a browser that erased its mark is kept once its parents are gone', async () => {
+  const { monitor, procRoot, sample } = machine();
+  monitor.track(owner, 'm', 10);
+  const agent = { pid: 10, parent: SERVER, mark: 'm', session: SERVER };
+  const server = { pid: SERVER, parent: 1, session: SERVER };
+  table(procRoot, [server, agent, { pid: 20, parent: 10, mark: 'm', session: 20 }]);
+  await sample(0);
+  // Its shell started it and ended: only the session the shell opened ties it to the agent.
+  const browser = { pid: 21, parent: 1, session: 20, environ: ERASED };
+  const page = { pid: 22, parent: 21, session: 20, environ: ERASED };
+  const person = { pid: 50, parent: 1, session: 49, environ: ERASED };
+  table(procRoot, [server, agent, browser, page, person]);
+  await sample(5000);
+  expect(pidsOf(monitor.usage()[0])).toEqual([10, 21, 22]);
+  // The agent is gone too.
+  table(procRoot, [server, browser, page, person]);
+  await sample(10_000);
+  expect(pidsOf(monitor.usage()[0])).toEqual([21, 22]);
+  expect(monitor.reading()!.others!.memory).toBe(1024);
+  // Its session closed, the number is another's.
+  table(procRoot, [server, { ...person, pid: 20, session: 20 }]);
+  await sample(15_000);
+  expect(monitor.usage()).toEqual([]);
+});
+
+test('a program whose parent lives less than a reading is noticed in between', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  cleanups.push(() => void vi.useRealTimers());
+  const { monitor, procRoot, sample } = machine();
+  monitor.track(owner, 'm', 10);
+  const agent = { pid: 10, parent: 1, mark: 'm' };
+  table(procRoot, [agent]);
+  monitor.start();
+  cleanups.push(() => monitor.stop());
+  await sample(0);
+  table(procRoot, [
+    agent,
+    { pid: 20, parent: 10, mark: 'm', session: 20 },
+    // Opened its own session, as a browser made by a test tool does.
+    { pid: 21, parent: 20, session: 21, environ: ERASED },
+  ]);
+  vi.advanceTimersByTime(1000);
+  table(procRoot, [
+    agent,
+    { pid: 21, parent: 1, session: 21, ticks: [500], environ: ERASED },
+    { pid: 22, parent: 1, session: 20, environ: ERASED },
+  ]);
+  await sample(5000);
+  expect(pidsOf(monitor.usage()[0])).toEqual([10, 21, 22]);
+  expect(monitor.usage()[0]!.cpu).toBe(1);
+});
+
 test('a child ending takes nothing off the use where times are its own only', () => {
-  const state = { roots: new Map([['m', 10]]), seen: new Map() };
-  const table = (lines: string[]) => parsePs(lines.join('\n'));
+  const use = new ProcessorUse();
+  const read = (lines: string[], at: number) =>
+    use.read(new Map([['tree', parsePs(lines.join('\n'))]]), at).get('tree');
   const start = 'Thu Dec 24 13:36:12 2026';
-  treeUsage(
-    state,
-    table([`10 1 1 0:00.00 ${start}`, `11 10 1 1:40.00 ${start}`, `12 10 1 0:00.00 ${start}`]),
-    0,
-  );
-  const usage = treeUsage(
-    state,
-    table([`10 1 1 0:00.00 ${start}`, `12 10 1 0:05.00 ${start}`]),
-    5000,
-  );
-  expect(usage!.cpu).toBe(1);
+  read([`10 1 1 0:00.00 ${start}`, `11 10 1 1:40.00 ${start}`, `12 10 1 0:00.00 ${start}`], 0);
+  expect(read([`10 1 1 0:00.00 ${start}`, `12 10 1 0:05.00 ${start}`], 5000)).toBe(1);
 });
 
 test('parses ps and vm_stat where there is no /proc', () => {

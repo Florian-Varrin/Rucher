@@ -2,13 +2,15 @@ import { reactive, watch } from 'vue';
 
 // What the modal shows: the detail of an item, or an agent's thread.
 export interface ModalView {
-  type: 'plan' | 'report' | 'triage' | 'thread';
+  type: 'plan' | 'job' | 'report' | 'triage' | 'thread';
   session: string;
+  // Empty for a job.
   agent: string;
-  // The step a plan's graph opens on.
+  job?: number | undefined;
+  // The step a graph opens on.
   step?: string | null | undefined;
   // The graph a thread was opened from, where Esc goes back.
-  back?: { agent: string; step: string | null } | undefined;
+  back?: Pick<ModalView, 'type' | 'agent' | 'job' | 'step'> | undefined;
 }
 
 export const EDIT_PREFIX = 'rucher.gui.plan-edit.';

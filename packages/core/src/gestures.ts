@@ -1,5 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
-import { type Agent, type CarnetEvent, type Job, sanitizeNote } from '@rucher/carnet';
+import {
+  type Agent,
+  agentTarget,
+  type Answerer,
+  type CarnetEvent,
+  isUsersAnswer,
+  type Job,
+  type Question,
+  sanitizeNote,
+  sentBackName,
+} from '@rucher/carnet';
 import type { ResolvedConfig } from '@rucher/config';
 import { type ApplyChoice, type PendingItem, RucherError } from '@rucher/protocol';
 import {
@@ -15,6 +25,7 @@ import {
   heldNumbers,
   heldSubject,
   heldWithdrawn,
+  questionKept,
   jobMissingText,
   type Owner,
 } from '@rucher/render';
@@ -84,6 +95,10 @@ export interface GestureRequest {
   nothingLeft?: boolean | undefined;
   // What no setting lets through: only words or a permission.
   strict?: boolean | undefined;
+  // The agent does an approved step: what lets the owner answer it.
+  approvedStep?: boolean | undefined;
+  // Why it would settle, or lose, a question that is the user's.
+  kept?: string | undefined;
 }
 
 export interface GestureDecision {
@@ -104,7 +119,7 @@ const SETTING_OF: Record<GestureAct, string> = {
   amend: 'plan',
 };
 
-// What the approval of a job covers, inside its loops.
+// What the approval of a job covers, inside its loops; an answer, for its approved steps only.
 const COVERED: ReadonlySet<GestureAct> = new Set(['answer', 'triage', 'send_back']);
 const NEEDS_WORDS: ReadonlySet<GestureAct> = new Set(['apply', 'commit', 'push']);
 
@@ -118,9 +133,12 @@ export function decideGesture(request: GestureRequest): GestureDecision {
     judging ? { result: 'owner', reason: GESTURE_REASONS.owned(owner) } : { result: 'run', reason };
   const human = (reason: string): GestureDecision => ({ result: 'human', reason });
   if (maker === 'human') return run(GESTURE_REASONS.user);
-  if (request.permitted) return run(GESTURE_REASONS.permitted);
   // In the user's own turn, what the session does is what they asked.
   const asked = maker === 'main' && !woken && !judging;
+  // An orchestrator's too, for what they say of a question.
+  const heard = asked || (maker === 'orchestrator' && woken === false && !judging);
+  if (request.kept && !heard) return human(request.kept);
+  if (request.permitted) return run(GESTURE_REASONS.permitted);
   const name = SETTING_OF[act];
   const bySetting = GESTURE_REASONS.setting(name, setting.value);
   if (NEEDS_WORDS.has(act)) {
@@ -136,11 +154,14 @@ export function decideGesture(request: GestureRequest): GestureDecision {
   if (act === 'close' && maker === 'main' && request.nothingLeft) {
     return against ? human(bySetting) : run(GESTURE_REASONS.nothingLeft);
   }
-  if ((COVERED.has(act) || (act === 'close' && request.loopDone)) && job !== null) {
+  if (act === 'answer' && against && job !== null) return human(bySetting);
+  const covered = act === 'answer' ? !!request.approvedStep : COVERED.has(act);
+  if ((covered || (act === 'close' && request.loopDone)) && job !== null) {
     return against ? human(bySetting) : run(GESTURE_REASONS.approved);
   }
-  if (asked) return run(GESTURE_REASONS.asked);
-  return setting.value === 'auto' ? run(bySetting) : human(bySetting);
+  if (asked || (act === 'answer' && heard)) return run(GESTURE_REASONS.asked);
+  if (setting.value === 'auto') return run(bySetting);
+  return human(act === 'answer' && !against ? GESTURE_REASONS.notApproved : bySetting);
 }
 
 export function gestureSetting(carnet: Carnet, act: GestureAct): GestureSetting {
@@ -190,6 +211,8 @@ function judgedByOwner(
   session: string,
   job: number,
   act: GestureAct,
+  // The agent it is about, when it is about one.
+  agent: Agent | undefined,
   // The user's words already let it through once.
   worded = false,
 ): GestureDecision {
@@ -203,7 +226,39 @@ function judgedByOwner(
     handover: worded || heardWords(carnet.jobs.require(session, job)) !== undefined,
     permitted: permissionFor(carnet, session, job, act) !== undefined,
     judging: true,
+    approvedStep: !!agent && act === 'answer' && carnet.steps.approvedWork(agent.id),
+    kept:
+      agent && act === 'send_back' && asksUser(carnet, session, agent)
+        ? GESTURE_REASONS.asksUser
+        : undefined,
   });
+}
+
+const HIDES_QUESTIONS: ReadonlySet<string> = new Set(['running', 'blocked', 'test', 'closed']);
+
+// Sent back to work, an agent keeps its open questions until it hands in again: they wait on nobody.
+const showsQuestions = ({ status, pendingStatus }: Agent): boolean =>
+  !HIDES_QUESTIONS.has(pendingStatus ?? status);
+
+// Passed up, or left by its owner past its time: it waits on the user.
+function leftToUser(carnet: Carnet, session: string, agent: Agent, { n }: Question): boolean {
+  if (!showsQuestions(agent)) return false;
+  if (carnet.passedUp.list(session).has(`question:${agent.id}:${n}`)) return true;
+  // Its turn not over yet, its status still dates from the start of the work.
+  const since = (agent.pendingStatus && agent.doneAt) || agent.statusSince;
+  return agent.job !== null && carnet.now().getTime() - Date.parse(since) >= OWNER_DEADLINE_MS;
+}
+
+/** Whether an agent waits on an open question that its job's owner may not answer. */
+export function asksUser(carnet: Carnet, session: string, agent: Agent): boolean {
+  if (!showsQuestions(agent)) return false;
+  const open = carnet.questions.list(session, agent.name, true);
+  if (!open.length) return false;
+  if (open.some((question) => leftToUser(carnet, session, agent, question))) return true;
+  if (agent.job !== null) {
+    return judgedByOwner(carnet, session, agent.job, 'answer', agent).result === 'human';
+  }
+  return gestureSetting(carnet, 'answer').value !== 'auto';
 }
 
 // A commit is made when the job ends: it waits for nobody before its last step is done.
@@ -241,7 +296,7 @@ export function ownerSettlesApply(carnet: Carnet, session: string, agent: Agent)
   const { job, status } = agent;
   // A closed agent's work is the user's.
   if (job === null || status === 'closed') return false;
-  return judgedByOwner(carnet, session, job, 'send_back').result === 'owner';
+  return judgedByOwner(carnet, session, job, 'send_back', agent).result === 'owner';
 }
 
 // Whether the owner is to settle it, by the gesture that settles it.
@@ -256,7 +311,8 @@ function settlerOf(
   const user: GestureDecision = { result: 'human', reason: GESTURE_REASONS.humanOnly };
   const theirs: GestureDecision = { result: 'owner', reason: GESTURE_REASONS.owned(owner) };
   const [kind, id] = item.id.split(':');
-  const judged = (act: GestureAct) => judgedByOwner(carnet, session, job, act, worded);
+  const agent = item.agent === null ? undefined : carnet.agents.get(session, item.agent);
+  const judged = (act: GestureAct) => judgedByOwner(carnet, session, job, act, agent, worded);
   if (kind === 'step') return theirs;
   if (kind === 'verify') return judged('triage');
   if (kind === 'job') {
@@ -526,6 +582,106 @@ const TOOL_GESTURES: Record<string, (args: Record<string, unknown>) => Call | un
   }),
 };
 
+// What would answer an agent's question in other words, or lose it.
+const ENDS_QUESTIONS: ReadonlySet<GestureAct> = new Set(['send_back', 'promote', 'close', 'amend']);
+
+/** The agents whose open questions a call would settle or lose, which may not be those it names. */
+function questionsAtStake(
+  carnet: Carnet,
+  session: string,
+  tool: string,
+  args: Record<string, unknown>,
+  { act }: Call,
+  known: readonly Agent[],
+): Agent[] {
+  const targets = known.flatMap(({ target }) => agentTarget(target) ?? []);
+  // A verify names the step it sends back to, before any agent.
+  const named = (name: string): Agent[] => {
+    const wanted = sanitizeNote(name);
+    const steps = known.flatMap(({ job }) => (job === null ? [] : carnet.steps.list(job)));
+    const row = steps.find(({ step, agentId }) => step.id === wanted && agentId !== null);
+    const agent = row ? carnet.agents.byId(row.agentId!) : carnet.agents.get(session, wanted);
+    return agent && agent.status !== 'closed' ? [agent] : [];
+  };
+  let names: string[] = [];
+  if (tool === 'review_decide') {
+    const decisions = args.decisions as { n: number; decision: string; agent?: string }[];
+    const findings = known.flatMap(({ name }) => carnet.findings.list(session, name));
+    const again = new Set(decisions.map(({ n }) => n));
+    // Those sent earlier leave with the last one decided.
+    const due = findings.filter(
+      (one) => one.decision === 'sent' && one.deliveredAt === null && !again.has(one.n),
+    );
+    const sent = decisions.filter(({ decision }) => decision === 'sent');
+    const routed = [
+      ...due.map(({ spawnName }) => spawnName ?? undefined),
+      ...sent.map(
+        ({ n, agent }) => agent ?? sentBackName(findings.find((one) => one.n === n)?.route),
+      ),
+    ];
+    names = routed.flatMap((name) => (name === undefined ? targets : [name]));
+  } else if (tool === 'agent_step' && args.step === 'sent_back') names = targets;
+  const own = ENDS_QUESTIONS.has(act) || tool === 'agent_step';
+  return [...(own ? known : []), ...names.flatMap(named)];
+}
+
+// Why a call would settle, or lose, a question that is the user's.
+function keptQuestion(
+  carnet: Carnet,
+  session: string,
+  tool: string,
+  args: Record<string, unknown>,
+  call: Call,
+  open: readonly Agent[],
+): string | undefined {
+  if (tool === ANSWER_TOOL) {
+    const asked = new Set((args.answers as { n: number }[]).map(({ n }) => n));
+    for (const agent of open) {
+      for (const question of carnet.questions.list(session, agent.name)) {
+        if (!asked.has(question.n)) continue;
+        if (isUsersAnswer(question.answeredBy)) return GESTURE_REASONS.answeredByUser;
+        if (question.answer === null && leftToUser(carnet, session, agent, question)) {
+          return GESTURE_REASONS.asksUser;
+        }
+      }
+    }
+    return undefined;
+  }
+  return questionsAtStake(carnet, session, tool, args, call, open).some((agent) =>
+    asksUser(carnet, session, agent),
+  )
+    ? GESTURE_REASONS.asksUser
+    : undefined;
+}
+
+const SHOWS_QUESTIONS: ReadonlySet<unknown> = new Set(['answer', 'discussing']);
+
+// A move that is no gesture would take the question out of what waits on the user.
+function refuseHiding(
+  carnet: Carnet,
+  session: string,
+  tool: string,
+  args: Record<string, unknown>,
+  caller: number | undefined,
+): void {
+  const [name] = named(args.name);
+  const agent = name === undefined ? undefined : carnet.agents.get(session, name);
+  if (!agent || agent.id === caller || agent.status === 'closed') return;
+  let hides = false;
+  if (tool === 'agent_update' && args.status !== undefined) {
+    const moves = args.status !== agent.status && !SHOWS_QUESTIONS.has(args.status);
+    hides = moves || typeof args.blocked_on === 'string';
+  } else if (tool === 'agent_step') {
+    const next = args.next ?? 'test';
+    hides =
+      args.step === 'later_after' ||
+      (args.step === 'tested' && next !== 'running' && !SHOWS_QUESTIONS.has(next));
+  }
+  if (hides && asksUser(carnet, session, agent)) {
+    throw new RucherError('INVALID_STATUS', questionKept(agent.name));
+  }
+}
+
 function record(
   carnet: Carnet,
   session: string,
@@ -576,6 +732,7 @@ export function gateTool(
   if (!runsAgents(carnet, session)) return;
   delete args.permitted;
   delete args.bySetting;
+  delete args.by;
   if (tool.name === 'unblock' && args.job !== undefined) {
     args.job = findJob(carnet, session, args.job as number | string);
   }
@@ -599,6 +756,7 @@ export function gateTool(
   const call = Object.hasOwn(TOOL_GESTURES, tool.name)
     ? TOOL_GESTURES[tool.name]!(args)
     : undefined;
+  if (woken) refuseHiding(carnet, session, tool.name, args, caller);
   if (!call) {
     // A job_done that does not commit is refused or records an end: its words are not an error.
     // job_allow checks its own.
@@ -648,9 +806,13 @@ export function gateTool(
     setting,
     woken,
     strict,
+    approvedStep:
+      act === 'answer' && open.length > 0 && open.every(({ id }) => carnet.steps.approvedWork(id)),
+    kept: keptQuestion(carnet, session, tool.name, args, call, open),
     ...ended,
   });
   if (decision.result === 'run') {
+    if (tool.name === ANSWER_TOOL) args.by = answererOf(maker, woken);
     const quoted = permission?.words ?? words;
     record(carnet, session, agents, { act, by: maker, words: quoted, why: decision.reason });
     // Whatever words go with it, the user's cancel holds until the commit is written.
@@ -732,6 +894,13 @@ function requirePossible(
 }
 
 const COMMIT_TOOL = 'agent_commit';
+const ANSWER_TOOL = 'agent_answer';
+
+// In the user's own turn, who they talk to records what they said.
+function answererOf(maker: Maker, woken: boolean): Answerer {
+  if (maker === 'orchestrator') return woken ? 'orchestrator' : 'relayed-orchestrator';
+  return woken ? 'session' : 'relayed';
+}
 
 function requireChoice(carnet: Carnet, session: string, name: string, choice: ApplyChoice): void {
   const agent = carnet.agents.require(session, name);
@@ -908,7 +1077,9 @@ export async function runHeld(
   try {
     let out: ToolOutput;
     try {
-      out = tool.run(carnet, session, held.args, undefined, runtime, caller);
+      // An answer they agreed to is theirs, whoever proposed it.
+      const args = held.tool === ANSWER_TOOL ? { ...held.args, by: 'human' } : held.args;
+      out = tool.run(carnet, session, args, undefined, runtime, caller);
     } catch (error) {
       return noting.refused(error);
     }

@@ -6,16 +6,22 @@ import {
   sessionContext,
 } from '@rucher/core';
 import {
+  claudeCodeBinary,
   claudeCodeHarness,
   type ClaudeCodeHooks,
   claudeHistory,
   findClaudeCode,
 } from '@rucher/harness-claude-code/sdk';
+import { type GrokBuildHooks, grokBuildHarness } from '@rucher/harness-grok-build';
 import { type MainChannel, type RunningServer, startServer } from './server.ts';
 
 export interface RunServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
+  // How this machine runs `rucher`.
+  rucher?: readonly string[];
+  // The Grok adapter's two scripts, when its package is bundled away from them.
+  grokScripts?: { worker: string; hookScript: string };
 }
 
 export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
@@ -34,8 +40,15 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         cwd,
         access,
         fenced,
+        reserves: main.reserves,
       });
     },
+    ...(main.reserves
+      ? {
+          commandNoted: (session: string, agent: number | undefined, command: string) =>
+            main.noteCommand(session, agent, command),
+        }
+      : {}),
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
@@ -60,15 +73,35 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   };
 }
 
+function grokHooks(store: CarnetStore, main: MainChannel): GrokBuildHooks {
+  const claude = hooks(store, main);
+  return {
+    preToolUse: (call) => claude.preToolUse(call),
+    postToolUse: (session, agent) => claude.postToolUse(session, agent),
+    processStarted: (session, agent, pid, mark) =>
+      claude.processStarted?.(session, agent, pid, mark),
+  };
+}
+
 // The server as `rucher server run` starts it: the user's Claude Code through the Agent SDK.
 export async function runServer(options: RunServerOptions): Promise<RunningServer> {
   const claude = findClaudeCode(options.env);
   return startServer({
     env: options.env,
     version: options.version,
-    harnessStatus: { id: 'claude-code', ...claude },
-    harness: (store, main) =>
-      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
+    ...(options.rucher ? { rucher: options.rucher } : {}),
+    harness: (store, main) => ({
+      ...claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
+      history: claudeHistory,
+      binary: claudeCodeBinary(claude),
+    }),
+    otherHarnesses: (store, main) => [
+      grokBuildHarness({
+        env: options.env,
+        hooks: grokHooks(store, main),
+        ...options.grokScripts,
+      }),
+    ],
     history: claudeHistory,
   });
 }

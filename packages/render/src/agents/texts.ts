@@ -1,11 +1,14 @@
+import { harnessDialect } from '../harness-dialects.ts';
 import { baseCommitOf } from './provider-data.ts';
 import {
   DEFAULT_DELIVER,
   deliverText,
   kindDefOf,
   type LaunchSources,
+  type PermissionQuestion,
   type RunSources,
   type ReportSummaryData,
+  RucherError,
 } from '@rucher/protocol';
 import type { RunChoice } from '@rucher/config';
 import {
@@ -119,19 +122,24 @@ export function forkStartContext(
 
 /** The Agent call that launches a started agent, in the mode it started in. */
 export function launchText(agent: Agent): string {
+  const { launcher, displayName } = harnessDialect(agent.harness);
+  if (!launcher) {
+    throw new RucherError('UNKNOWN_HARNESS', `${displayName} agents are launched by the server`);
+  }
+  const { tool, typeParameter, forkType } = launcher;
   const prompt = `prompt starting "You are agent \`${agent.name}\`."`;
   const report = `the report path <scratchpad>/${agent.name}.md`;
   if (agent.context === 'cold') {
     const model = agent.model ? `, model ${agent.model}` : '';
     const effort = agent.effort ? `, effort ${agent.effort}` : '';
-    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
+    return `Launch: ${tool}, ${typeParameter} ${launcher.coldType(kindDefOf(agent).root!)}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
   }
   const given = [
     baseCommitOf(agent) && `the base commit ${baseCommitOf(agent)}`,
     agent.isolatedSpace && `the worktree ${agent.isolatedSpace}`,
     agent.sandbox && `the sandbox ${agent.sandbox}`,
   ].filter(Boolean);
-  return `Launch: Agent, subagent_type fork, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
+  return `Launch: ${tool}, ${typeParameter} ${forkType}, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
 }
 
 export interface CreateTextInput {
@@ -669,4 +677,28 @@ export function resumedText({ agents, leftOut = [] }: ResumedInput): string {
     ...leftOut.map(({ reason, count }) => `${count} left down: ${reason}`),
   ];
   return lines.length ? lines.join('\n') : 'No agent is down';
+}
+
+export const QUESTION_CANCELLED = 'The question was cancelled before an answer.';
+
+export function questionSkippedText(reason?: string): string {
+  return `The human skipped the question${reason ? `: ${reason}` : '.'}`;
+}
+
+// Sent as a message once the call that asked no longer waits.
+export function lateQuestionText(question: PermissionQuestion, answer: string): string {
+  const asked = question.questions.map(({ text }) => text).join('\n');
+  return `Your call stopped waiting before the human answered what you asked:\n${asked}\n\n${answer}`;
+}
+
+export function questionAnswersText(
+  { questions }: PermissionQuestion,
+  answers: Record<string, string | string[]> = {},
+): string {
+  return questions
+    .map((question, index) => {
+      const answer = [answers[index] ?? 'not answered'].flat().join(', ');
+      return `${question.text}\n→ ${answer}`;
+    })
+    .join('\n');
 }

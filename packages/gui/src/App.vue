@@ -28,6 +28,7 @@ import TopBar from './shell/TopBar.vue';
 import ContextMenu from './ui/ContextMenu.vue';
 import VersionGate from './shell/VersionGate.vue';
 import DataBand from './shell/DataBand.vue';
+import { offered } from './shell/actions.ts';
 import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
 import Modal from './modal/Modal.vue';
@@ -215,8 +216,11 @@ const { host, open } = createHost({
 const offeredPresets = computed(() =>
   presetsOf(presets.state.listed, COMMANDS, served.value !== null),
 );
+const recorded = recording(COMMANDS, recents);
 const registry = {
-  commands: recording(COMMANDS, recents),
+  get commands() {
+    return offered(recorded, host);
+  },
   host,
   presets: {
     get list() {
@@ -305,6 +309,11 @@ function openAgent(name: string): void {
 function openPlan(agent: string): void {
   const session = selectedSession.value?.id;
   if (session) modal.open({ type: 'plan', session, agent });
+}
+
+function openJob(job: number): void {
+  const session = selectedSession.value?.id;
+  if (session) modal.open({ type: 'job', session, agent: '', job });
 }
 
 // The button goes once the gauge drops.
@@ -532,6 +541,7 @@ onUnmounted(() => {
           @open="(item) => open(item.id)"
           @agent="openAgent"
           @plan="openPlan"
+          @graph="openJob"
         />
       </div>
     </div>

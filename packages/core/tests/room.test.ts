@@ -80,6 +80,9 @@ function monitor(reading: Partial<MachineReading>, nearFor = 0, heldFor = 0): Ma
     aboveFor: () => nearFor,
     track: () => undefined,
     usage: () => [],
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading: () => () => undefined,
   };
 }

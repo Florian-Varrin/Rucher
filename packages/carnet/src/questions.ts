@@ -4,6 +4,20 @@ import { type Ctx, nowIso } from './context.ts';
 
 export const MAX_ALTERNATIVES = 3;
 
+// The relayed ones are the user's, as the session or the orchestrator recorded them in a turn they
+// started.
+export const ANSWERERS = [
+  'human',
+  'relayed',
+  'relayed-orchestrator',
+  'session',
+  'orchestrator',
+] as const;
+export type Answerer = (typeof ANSWERERS)[number];
+
+export const isUsersAnswer = (by: Answerer | null): boolean =>
+  by === 'human' || by === 'relayed' || by === 'relayed-orchestrator';
+
 export interface QuestionInput {
   text: string;
   context?: string | undefined;
@@ -20,6 +34,8 @@ export interface Question {
   alternatives: string[];
   answer: string | null;
   answeredAt: string | null;
+  // Null when open, or answered before it was kept.
+  answeredBy: Answerer | null;
 }
 
 export interface AnswerInput {
@@ -35,6 +51,7 @@ interface QuestionRow {
   alternatives: string;
   answer: string | null;
   answered_at: string | null;
+  answered_by: Answerer | null;
 }
 
 export function listQuestions(
@@ -63,6 +80,7 @@ export function questionsOf(ctx: Ctx, id: number, openOnly = false): Question[] 
       alternatives: JSON.parse(row.alternatives) as string[],
       answer: row.answer,
       answeredAt: row.answered_at,
+      answeredBy: row.answered_by,
     }));
 }
 
@@ -108,6 +126,7 @@ export function answerQuestions(
   session: string,
   agent: string,
   answers: readonly AnswerInput[],
+  by: Answerer,
 ): Question[] {
   const known = new Set(listQuestions(ctx, session, agent).map((question) => question.n));
   const missing = answers.filter((answer) => !known.has(answer.n)).map((answer) => answer.n);
@@ -120,8 +139,9 @@ export function answerQuestions(
   const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);
   const update = ctx.db.prepare(
-    'UPDATE agent_questions SET answer = ?, answered_at = ? WHERE agent_id = ? AND n = ?',
+    `UPDATE agent_questions SET answer = ?, answered_at = ?, answered_by = ?
+     WHERE agent_id = ? AND n = ?`,
   );
-  for (const answer of answers) update.run(answer.answer.trim(), at, id, answer.n);
+  for (const answer of answers) update.run(answer.answer.trim(), at, by, id, answer.n);
   return listQuestions(ctx, session, agent);
 }

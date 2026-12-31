@@ -41,14 +41,18 @@ export interface ChooseRunInput {
   /** The main's run for a fork, the agent's for a promotion; unknown fields stay undefined. */
   parent?: RunPair | undefined;
   interface: string;
+  /** The session's harness, which a run no config places stays on. */
+  home?: string | undefined;
   config?: Omit<ConfigLevels, 'session'> | undefined;
-  /** What the account offers; what is left out is not checked. */
-  catalogue?:
-    | {
-        models?: readonly ModelInfo[] | undefined;
-        efforts?: ((model: string) => readonly string[]) | undefined;
-      }
-    | undefined;
+  /** What each harness offers; what is left out is not checked. */
+  catalogue?: Catalogue | ((harness: string) => Catalogue) | undefined;
+}
+
+export interface Catalogue {
+  models?: readonly ModelInfo[] | undefined;
+  efforts?: ((model: string) => readonly string[]) | undefined;
+  /** Why no agent can run on this harness. */
+  unavailable?: string | undefined;
 }
 
 export type RunIssueType =
@@ -70,6 +74,8 @@ export interface RunIssue {
   source: string;
   message: string;
   code: RucherErrorCode;
+  /** The harness's own, when it cannot run for now. */
+  reason?: string | undefined;
 }
 
 export interface RunChoice {
@@ -91,6 +97,11 @@ const FIXED_BY: Record<'fork' | 'promote', string> = {
 function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
   const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
   return `${model} does not take effort ${effort}: it takes ${list}`;
+}
+
+function catalogueOf(input: ChooseRunInput, harness: string | undefined): Catalogue | undefined {
+  const { catalogue } = input;
+  return typeof catalogue === 'function' ? catalogue(harness ?? DEFAULT_HARNESS) : catalogue;
 }
 
 function defined(pair: RunPair | undefined): RunPair {
@@ -185,7 +196,7 @@ function fixedIssue(input: ChooseRunInput, { under, top }: Levels): RunIssue | u
   if (changed) {
     return issue(changed, `${FIXED_BY[context]}: no harness or model for ${input.kind} here`);
   }
-  const models = input.catalogue?.models ?? [];
+  const models = catalogueOf(input, parent.harness)?.models ?? [];
   const main = parent.harness ?? DEFAULT_HARNESS;
   const harness = under.harness?.value;
   const model = top.model?.value;
@@ -270,8 +281,13 @@ function configuredRun(input: ChooseRunInput): RunChoice {
   // An entry that places the model may leave the harness to run.default.
   const holds = (configured.values.get(key) as RunPair).harness ? key : 'run.default';
   const signed = effort && `${effort.key} (${sourceLabel(effort.source)})`;
+  const unplaced = !pair.model && configured.sources.get(holds)?.level === 'default';
+  const home =
+    unplaced && input.home !== pair.harness ? (input.home as Harness | undefined) : undefined;
   const base: Values = {
-    harness: pair.harness && { value: pair.harness, why: at(holds) },
+    harness: home
+      ? { value: home, why: "the session's" }
+      : pair.harness && { value: pair.harness, why: at(holds) },
     model: pair.model ? { value: pair.model, why: at(key) } : undefined,
     effort: effort && { value: effort.value, why: signed! },
   };
@@ -312,25 +328,44 @@ function configuredRun(input: ChooseRunInput): RunChoice {
 }
 
 function catalogueIssues(input: ChooseRunInput, choice: RunChoice): RunIssue[] {
-  const { catalogue } = input;
+  const catalogue = catalogueOf(input, choice.harness);
   const { effort, sources } = choice;
+  const reason = catalogue?.unavailable;
+  if (reason) {
+    const harness = choice.harness ?? DEFAULT_HARNESS;
+    return [
+      {
+        type: 'unavailable-harness',
+        field: 'harness',
+        source: sources.harness ?? 'launch',
+        message: `${harness} cannot run ${input.kind}: ${reason}`,
+        code: 'HARNESS_UNAVAILABLE',
+        reason,
+      },
+    ];
+  }
   // A refused fork is still checked against the model it was asked for.
   const refused = choice.issues.some(({ type }) => type === 'fixed');
   const model = (refused && input.said?.model) || choice.model;
-  if (!model || !catalogue) return [];
+  if (!catalogue) return [];
+  // A cold agent with no model named runs the account's default one.
+  const runs =
+    model ??
+    (input.context === 'cold' ? catalogue.models?.find((one) => one.default)?.id : undefined);
+  if (!runs) return [];
   const issues: RunIssue[] = [];
-  const takes = effort ? catalogue.efforts?.(model) : undefined;
+  const takes = effort ? catalogue.efforts?.(runs) : undefined;
   if (takes && !takes.includes(effort!)) {
     issues.push({
       type: 'untaken-effort',
       field: 'effort',
       source: sources.effort!,
-      message: untakenEffortText(model, effort!, takes),
+      message: untakenEffortText(runs, effort!, takes),
       code: 'INVALID_INPUT',
     });
   }
   const { models } = catalogue;
-  if (models && !modelNamed(models, model)) {
+  if (model && models && !modelNamed(models, model)) {
     issues.push({
       type: models.length ? 'unknown-model' : 'unread-models',
       field: 'model',
@@ -368,6 +403,21 @@ export function chooseRun(asked: ChooseRunInput): RunChoice {
   const choice = input.context === 'cold' ? configuredRun(input) : inheritedRun(input);
   choice.issues.push(...catalogueIssues(input, choice));
   return choice;
+}
+
+/**
+ * Why `harness` cannot be picked, worded for one who has asked for nothing yet; undefined when it
+ * can. Its own reason comes before a rule a change of mode would lift.
+ */
+export function harnessRefusal(input: ChooseRunInput, harness: string): string | undefined {
+  const own = catalogueOf(input, harness)?.unavailable;
+  if (own) return own;
+  if (!runsHere(input, harness)) return "this session's interface runs claude-code only";
+  const kept = input.parent?.harness ?? DEFAULT_HARNESS;
+  if (input.context === 'cold' || harness === kept) return undefined;
+  return input.context === 'fork'
+    ? `a fork keeps the session's ${kept}: set the mode to cold`
+    : `a continued step keeps its agent's ${kept}`;
 }
 
 /** Throws what stops a launch; an effort or a model the account lacks does not. */

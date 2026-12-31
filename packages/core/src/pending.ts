@@ -902,6 +902,18 @@ function failedEntries(scope: Scope): Entry[] {
   return sessionAgents(carnet, session).flatMap((agent) => failedEntry(scope, agent) ?? []);
 }
 
+/** Who is to settle each agent whose turn failed, by name. */
+export function failedTurns(carnet: Carnet, session: string) {
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host: { forkUnavailable: null }, jobs };
+  return new Map(
+    failedEntries(scope).map(({ item }) => {
+      const agent = carnet.agents.require(session, item.agent!);
+      return [agent.name, carnet.failedExpected(agent) ?? ('user' as const)];
+    }),
+  );
+}
+
 /** The job's owner, when it is to settle an agent's failed turn. */
 export function failedExpected(
   carnet: Carnet,

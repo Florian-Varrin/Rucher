@@ -41,7 +41,7 @@ function server() {
   return { carnet, session: session.id, root };
 }
 
-const host = { harness: 'claude-code' };
+const host = {};
 
 test('steps are refused with the messages of a plan, and no job opens', () => {
   const { carnet, session } = server();

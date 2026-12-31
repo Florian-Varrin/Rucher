@@ -12,6 +12,7 @@ import { mkdir, notesDirectory, realPath, reportsDirectory } from '@rucher/syste
 import { type AgentEffect } from '../agent-runtime.ts';
 import type { Carnet } from '../carnet.ts';
 import { lacksRepo } from '../no-repo.ts';
+import { harnessCatalogue } from '../harnesses/served.ts';
 import type { PreparedTarget } from '../review-target.ts';
 import { REVIEW_TARGETS, WORKSPACE_PROVIDER } from '../domains.ts';
 import { suggestAgentName } from '../launch-suggest.ts';
@@ -20,8 +21,6 @@ import { handedOn, heldBy } from '../chain-steps.ts';
 import { promote, reviewedSpace, startInSpace } from './launch.ts';
 
 export interface SchedulerHost extends StepRunHost {
-  // The only one the server runs.
-  harness: string;
   // What was written ahead for the steps that read the job or a range.
   targets?: ((job: number, step: string) => PreparedTarget | undefined) | undefined;
   atWork?: ((agent: number) => boolean) | undefined;
@@ -46,9 +45,9 @@ function requireRunnable(
   host: SchedulerHost,
 ): void {
   const harness = step.run?.harness;
-  if (harness && harness !== host.harness) {
-    refuse(`it was approved for ${harness}, and this server runs ${host.harness}`);
-  }
+  const catalogue = harnessCatalogue(main, host);
+  const unavailable = harness && catalogue(harness).unavailable;
+  if (unavailable) refuse(`it was approved for ${harness}: ${unavailable}`);
   if (step.mode !== 'fork' || step.continue !== undefined) return;
   if (host.forkUnavailable) refuse(`it cannot fork: ${host.forkUnavailable}`);
   const fixed = chooseRun({
@@ -60,8 +59,8 @@ function requireRunnable(
       harness: (main.harness ?? undefined) as Harness | undefined,
       model: main.model ?? undefined,
     },
-    interface: 'claude-code',
-    catalogue: { models: host.models },
+    interface: main.interface,
+    catalogue,
   }).issues.find((issue) => issue.type === 'fixed');
   if (fixed) refuse(fixed.message);
 }

@@ -1,5 +1,6 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { ChatProgressEvent, EFFORTS } from './server.ts';
+import type * as z from 'zod/v4';
+import type { ChatMessageSchema, ChatProgressEvent, EFFORTS } from './server.ts';
 import type {
   HarnessCapabilities,
   PermissionCause,
@@ -14,6 +15,60 @@ export type HarnessId = 'claude-code' | 'grok-build';
 export type Effort = (typeof EFFORTS)[number];
 
 export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
+
+// What a tool call does, whatever the harness names the tool.
+export type ToolAction =
+  | 'write-file'
+  | 'shell'
+  | 'spawn-agent'
+  | 'enter-plan'
+  | 'question'
+  | 'other';
+
+export interface ToolCall {
+  action: ToolAction;
+  filePath?: string | undefined;
+  command?: string | undefined;
+  cwd?: string | undefined;
+  // What a spawn-agent call starts.
+  agentType?: string | undefined;
+  fork?: boolean | undefined;
+  builtInPlan?: boolean | undefined;
+}
+
+// How a harness's own tool starts an agent, for a main that launches them itself.
+export interface NativeLauncher {
+  tool: string;
+  typeParameter: string;
+  forkType: string;
+  // The agent type that runs a kind cold, and the kind an agent type names.
+  coldType(kind: string): string;
+  kindOfType(agentType: string): string | undefined;
+}
+
+// Rucher's own question tool, for a harness whose own cannot be used.
+export const QUESTION_TOOL = 'question_ask';
+
+// What differs from one harness to another outside its adapter.
+export interface HarnessDialect {
+  // Also names the workspace's notes file for this harness alone.
+  id: string;
+  displayName: string;
+  toolCall(tool: string, input: unknown, cwd?: string): ToolCall;
+  // Where the harness keeps its throwaway files, which every agent may write.
+  temporaryRoots(env: Record<string, string | undefined>): string[];
+  // Instruction files it loads by itself from each repo.
+  nativeInstructionFiles: readonly string[];
+  // No file brings it the workspace's notes, the per-repo instructions and the list of the repo
+  // files it does not load: they go in its system prompt.
+  appendsRepoContext?: boolean;
+  // Past it a hook's context reaches the model only as a preview.
+  hookContextLimit: number;
+  questionTool?: string;
+  launcher?: NativeLauncher;
+  // The vendor prefix of its model ids, which a short label leaves out.
+  modelPrefix?: string;
+}
 
 export interface ModelInfo {
   id: string;
@@ -33,6 +88,18 @@ export interface Capabilities extends HarnessCapabilities {
 
 export type Access = 'read-only' | 'isolated' | 'main';
 
+// How the commands of a conversation ask the server for their points.
+export interface CommandChannel {
+  // Its folder: nothing the conversation runs may write there, `writable` aside.
+  directory: string;
+  // The one folder a sandboxed command must be able to write.
+  writable: string;
+  // Holds something only while a command the adapter noted has not started.
+  notes: string;
+  // Runs `rucher`.
+  rucher: readonly string[];
+}
+
 export interface StartOpts {
   cwd: string;
   dirs: string[];
@@ -45,6 +112,8 @@ export interface StartOpts {
   env?: Record<string, string>;
   // The Carnet agent this runner is; absent for a main. The server sends its first message.
   agent?: { session: string; id: number };
+  // The workspace's, for a harness that writes files of its own there.
+  runDirectory?: string;
   // A fork resumes its parent up to this harness message id instead of its whole conversation.
   forkAt?: string;
   // The Rucher MCP over HTTP; the token is the agent's identity.
@@ -52,6 +121,8 @@ export interface StartOpts {
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // Set when heavy commands reserve their points.
+  commands?: CommandChannel;
   // The harness's own permission mode, picked by the autonomy profile.
   permissionMode: string;
   // A request: the harness's own config may override it, the effective value comes back in `context`.
@@ -76,9 +147,57 @@ export interface LiveUsage {
   turnTokens: number;
 }
 
+// `at` is when the transcript recorded the entry, when it did.
+export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'> & { at?: string };
+
+export interface HistoryPage {
+  messages: HistoryEntry[];
+  start: number;
+  total: number;
+  restarted?: true;
+}
+
+export interface HistoryQuery {
+  limit: number;
+  // The most entries an `after` page returns; the limit when absent.
+  afterMax?: number;
+  before?: string;
+  after?: string;
+}
+
+// A conversation as `chat.history` gives it, by its harness id and folder.
+export type HistoryReader = (ref: string, cwd: string, query: HistoryQuery) => Promise<HistoryPage>;
+
+// The binary a harness runs, with the versions its adapter supports.
+export interface HarnessBinary {
+  name: string;
+  path: string;
+  version: string | null;
+  // Where it was found.
+  source: string;
+  minimum: string | null;
+  // The first version past the supported range.
+  below?: string;
+  why?: string;
+  // What brings it into the range.
+  fix?: string;
+}
+
 export interface Harness {
   id: HarnessId;
+  // Absent: the server's main harness is then read by the reader the server is given.
+  history?: HistoryReader;
+  binary?: HarnessBinary;
+  // It gives a conversation the session's state itself, at its start, its resume and after a
+  // compaction, as through a hook. Absent: the server puts it ahead of a message.
+  givesSessionState?: boolean;
+  // It does not compact by itself at `StartOpts.compactAt`: the server asks between two turns.
+  serverCompacts?: boolean;
+  // Why no agent can run on it now, such as not installed or not connected; undefined when one can.
+  unusable?(): Promise<string | undefined>;
   capabilities: Capabilities;
+  // Its sessions ask the person with `QUESTION_TOOL`.
+  asksThroughRucher?: boolean;
   models(): Promise<ModelInfo[]>;
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;
@@ -87,6 +206,8 @@ export interface Harness {
   clearCommands?: readonly string[];
   // The highest image number in a conversation's record; 0 when it has none.
   lastImage?(id: string, cwd: string): number;
+  // Removes what it keeps on disk for an agent that is over; a later start makes it again.
+  discardAgent?(agent: { session: string; id: number }, runDirectory?: string): void;
 }
 
 // A command or skill the harness runs when a message starts with `/<name>`.
@@ -112,7 +233,8 @@ export interface Runner {
   readonly harnessRef: Promise<string>;
   send(input: RunnerInput): Promise<void>;
   interrupt(): Promise<void>;
-  close(): Promise<void>;
+  // keepProcesses: what the conversation left running is meant to stay.
+  close(options?: { keepProcesses?: boolean }): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
   // Answers a `permission` event; false when that request is no longer pending. answers go to an
   // allowed question, by the index of each question in the event's `question`.
@@ -148,7 +270,8 @@ export type RunnerEvent =
       synthetic?: boolean;
     }
   // The model reads this message now: the events before it came first, the ones after it next.
-  | { type: 'delivered'; id: string }
+  // before: the message or tool call already told that the message was read ahead of.
+  | { type: 'delivered'; id: string; before?: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
   | {
       type: 'tool';
@@ -214,4 +337,5 @@ export type RunnerEvent =
   // What the harness runs, once it says.
   | { type: 'run'; model?: string; effort?: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.
-  | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };
+  // `refused`: the harness rejects what it was asked, and would again.
+  | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed'; refused?: true };

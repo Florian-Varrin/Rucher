@@ -22,6 +22,7 @@ const NO_SCENARIO: Record<string, string> = {
   'state.subscribe': READS,
   'workspace.list': READS,
   'session.list': READS,
+  'session.choices': READS,
   'launch.suggest': READS,
   'agent.list': READS,
   'agent.context': READS,

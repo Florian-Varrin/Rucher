@@ -38,7 +38,7 @@ test('a conversation the harness carries on under a new id stays the same sessio
   const result = handleSessionStart(
     carnet,
     { session_id: CHILD, cwd: root, source: 'fork' },
-    { RUCHER_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config },
+    { RUCHER_SESSION_ID: SESSION, harnessEnv: { CLAUDE_CONFIG_DIR: config } },
   );
   expect(result.session).toMatchObject({
     id: CHILD,
@@ -76,7 +76,7 @@ test('derived-from in the new transcript is enough when the old one lacks contin
   const result = handleSessionStart(
     carnet,
     { session_id: CHILD, cwd: root, source: 'fork' },
-    { RUCHER_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config },
+    { RUCHER_SESSION_ID: SESSION, harnessEnv: { CLAUDE_CONFIG_DIR: config } },
   );
   expect(result.session.name).toBe('shop-auth');
 });
@@ -88,7 +88,7 @@ test('a rucher fork stays a child session', () => {
   const result = handleSessionStart(
     carnet,
     { session_id: CHILD, cwd: root, source: 'fork' },
-    { RUCHER_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config },
+    { RUCHER_SESSION_ID: SESSION, harnessEnv: { CLAUDE_CONFIG_DIR: config } },
   );
   expect(result.session).toMatchObject({ id: CHILD, parentId: SESSION, name: null });
   expect(carnet.sessions.get(SESSION)?.name).toBe('shop-auth');
@@ -101,7 +101,7 @@ test('a missing parent transcript falls back to a child session', () => {
   const result = handleSessionStart(
     carnet,
     { session_id: CHILD, cwd: root, source: 'fork' },
-    { RUCHER_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config },
+    { RUCHER_SESSION_ID: SESSION, harnessEnv: { CLAUDE_CONFIG_DIR: config } },
   );
   expect(result.session.parentId).toBe(SESSION);
 });

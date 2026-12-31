@@ -45,6 +45,9 @@ function fakeMachine() {
     aboveFor: () => state.lasted,
     track: () => undefined,
     usage: () => usage,
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading: () => () => undefined,
   };
   const at = (temperature: number) => {

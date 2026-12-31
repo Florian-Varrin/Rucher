@@ -11,6 +11,7 @@ export {
   HARNESSES,
   type Harness,
   type ConfigFile,
+  type HeavyEntry,
   DECIDER_PROVIDERS,
   DECISION_USAGES,
   GESTURES,
@@ -123,6 +124,8 @@ export {
 } from './resolve.ts';
 export {
   chooseRun,
+  harnessRefusal,
+  type Catalogue,
   type ChooseRunInput,
   requireRun,
   type RunChoice,

@@ -65,3 +65,23 @@ test('the server MCP instructions and tool definitions stay within their token b
   expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThan(SERVER_TOOLS_BUDGET);
   await client.close();
 });
+
+test('the question tool fits with the server tools', async () => {
+  const { carnet, root } = makeCarnet();
+  const server = createCarnetServer({
+    carnet,
+    env: { CLAUDE_CODE_SESSION_ID: SESSION },
+    cwd: root,
+    ppid: 1,
+    mode: 'server',
+    asks: true,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: 'budget', version: '0.0.0' });
+  await client.connect(clientTransport);
+  const { tools } = await client.listTools();
+  expect(tools.map((tool) => tool.name)).toContain('question_ask');
+  expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThan(SERVER_TOOLS_BUDGET);
+  await client.close();
+});

@@ -30,7 +30,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
     promptSuggestions: false,
     age: {
       named: { past: 3, dormant: 10, archived: 60 },
-      tmp: { past: 1, dormant: 3, archived: 10 },
+      tmp: { past: 2, dormant: 4, archived: 10 },
     },
   },
 };

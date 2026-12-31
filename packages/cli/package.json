@@ -57,6 +57,7 @@
     "@rucher/config": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/harness-claude-code": "workspace:*",
+    "@rucher/harness-grok-build": "workspace:*",
     "@rucher/mcp": "workspace:*",
     "@rucher/render": "workspace:*",
     "@rucher/server": "workspace:*",
@@ -64,6 +65,9 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
+  },
+  "optionalDependencies": {
+    "@cursor/sdk": "catalog:"
   },
   "engines": {
     "node": ">=24"

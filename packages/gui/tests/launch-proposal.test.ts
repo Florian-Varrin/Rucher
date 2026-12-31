@@ -5,18 +5,18 @@ import { type Client, createClient, handshake, memoryTransportPair } from '@ruch
 import LaunchProposal from '../src/launch/LaunchProposal.vue';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
-import { serveMock } from '../src/mock/server.ts';
+import { type MockSecond, serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
 
 const SESSION = '0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11';
 
-function mockPlatform(): Platform {
+function mockPlatform(second?: MockSecond): Platform {
   return {
     id: 'web',
     connect() {
       const [client, server] = memoryTransportPair();
-      serveMock(server);
+      serveMock(server, undefined, undefined, second ? { second } : {});
       return Promise.resolve(client);
     },
     startServer: () => Promise.resolve(),
@@ -373,4 +373,51 @@ test('a direct launch whose mission was edited sends the mission, never the inst
 
   const [, sent] = request.mock.calls.find((call) => call[0] === 'agent.create')!;
   expect(sent).toMatchObject({ mission: 'Audit the TTLs.', typed: 'Audit the TTLs.' });
+});
+
+test('a harness that cannot be taken is greyed with why, and a launch on it is refused', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1, { second: 'offline' });
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const launcher = createLauncher();
+  launcher.attach(rpc);
+  await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+  await launcher.direct();
+  launcher.state.editing = true;
+  const render = () =>
+    renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
+  const html = await render();
+  expect(html).toMatch(/<option value="grok-build" disabled/);
+  expect(html).toContain('no grok-build: no account is connected');
+
+  launcher.state.form.harness = 'grok-build';
+  expect(await launcher.launch()).toBeNull();
+  expect(launcher.state.error).toContain('no account is connected');
+  expect(launcher.state.suggestion?.models.map(({ id }) => id)).toEqual(['scripted-2']);
+  expect(launcher.state.suggestion?.modelEfforts).toEqual(['high']);
+});
+
+test('a switch of harness drops only what the new one does not take', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const launcher = createLauncher();
+  launcher.attach(rpc);
+  await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
+  await launcher.direct();
+  const switchTo = async (harness: 'claude-code' | 'grok-build') => {
+    launcher.state.form.harness = harness;
+    launcher.setHarness();
+    await vi.waitFor(() => expect(launcher.state.pending).toBe(false));
+  };
+
+  launcher.state.form.model = 'sonnet';
+  await switchTo('claude-code');
+  expect(launcher.state.form.model).toBe('sonnet');
+  await switchTo('grok-build');
+  expect(launcher.state.form.model).toBe('');
 });

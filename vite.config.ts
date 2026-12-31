@@ -9,9 +9,10 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   render: ['protocol', 'config', 'carnet'],
   core: ['protocol', 'config', 'carnet', 'system', 'render'],
   'harness-claude-code': ['protocol', 'system', 'core'],
+  'harness-grok-build': ['protocol', 'system', 'core'],
   mcp: ['protocol', 'core'],
-  server: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp'],
-  cli: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
+  server: ['protocol', 'system', 'core', 'harness-claude-code', 'harness-grok-build', 'mcp'],
+  cli: ['protocol', 'system', 'core', 'harness-claude-code', 'harness-grok-build', 'mcp', 'server'],
   gui: ['protocol'],
 };
 
@@ -44,7 +45,8 @@ const TOOLS: Record<string, Restriction[]> = Object.fromEntries(
   PACKAGES.map((name) => [
     name,
     [
-      ...(name.startsWith('harness-') ? [] : [tool('@anthropic-ai', 'harness-claude-code')]),
+      ...(name === 'harness-claude-code' ? [] : [tool('@anthropic-ai', 'harness-claude-code')]),
+      ...(name === 'harness-grok-build' ? [] : [tool('@cursor', 'harness-grok-build')]),
       ...(name === 'mcp' ? [] : [tool('@modelcontextprotocol', 'mcp')]),
     ],
   ]),

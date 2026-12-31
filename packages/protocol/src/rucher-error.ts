@@ -83,6 +83,7 @@ export type RucherErrorCode =
   | 'ATTACHED'
   | 'DETACH_REFUSED'
   | 'CLAUDE_CODE_MISSING'
+  | 'UNKNOWN_HARNESS'
   | 'PENDING_GONE'
   | 'OPTION_NOT_OFFERED'
   | 'JOB_NOT_FOUND'

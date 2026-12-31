@@ -755,7 +755,11 @@ function leadReply({ carnet, session, item, chosen }: Call): Done {
   const replace = chosen!.id === LEAD_OPTION.replace;
   carnet.agents.drop(session, old.name, chosen!.label);
   const effects: AgentEffect[] = [{ type: 'close', agent: old.id }];
-  if (replace) effects.push({ type: 'launch', agent: startLeader(carnet, session, job).id });
+  if (replace) {
+    const brief = old.mission ?? undefined;
+    const lead = startLeader(carnet, session, job, undefined, brief);
+    effects.push({ type: 'launch', agent: lead.id });
+  }
   return {
     line: { to: toServer, text: replace ? LEAD_REPLY.replace : LEAD_REPLY.session },
     effects,

@@ -66,7 +66,7 @@ test('an unpinned session ages again, counted from the unpin', () => {
 
   expect(age('tmp')).toBe('recent');
   expect(carnet.sessions.purge('busy', DEFAULT_PURGE_DAYS)).not.toContain('tmp');
-  days(1);
+  days(2);
   expect(age('tmp')).toBe('past');
   days(2);
   expect(age('tmp')).toBe('dormant');

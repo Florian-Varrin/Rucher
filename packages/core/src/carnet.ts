@@ -1,4 +1,5 @@
 import {
+  DEFAULT_HARNESS,
   type DiscussionProposal,
   type DiscussionSettlement,
   type InterfaceId,
@@ -24,6 +25,7 @@ import {
   agentRecordedUnder,
   listAgents,
   listAgentsAtWork,
+  listOpenAgents,
   type ListAgentsOptions,
   checkPromotion,
   moveSandbox,
@@ -57,6 +59,27 @@ import {
   putTokenLimit,
   type TokenLimit,
   type TokenLimitInput,
+  addPointsChange,
+  askHeavyCommand,
+  endHeavyCommand,
+  endLoadWait,
+  type HeavyCommandEnd,
+  type HeavyCommandInput,
+  listHeavyCommands,
+  listLoadWaits,
+  listPointsChanges,
+  type LoadPeriod,
+  type LoadState,
+  type LoadWaitInput,
+  type LoadWaitOutcome,
+  loseLoadWaits,
+  noteLoadWaits,
+  openHeavyCommands,
+  openLoadWaits,
+  type PointsChangeInput,
+  purgeLoadJournal,
+  startHeavyCommand,
+  startLoadWait,
   listRoomEntries,
   keepAgentMessage,
   dropAgentMessage,
@@ -107,6 +130,7 @@ import {
   jobHold,
   requireSkippable,
   isJobHeld,
+  hasApprovedWork,
   isPlanAgent,
   listFrozenSteps,
   listPlanJobs,
@@ -240,6 +264,7 @@ import {
   heldSpawns,
   untoldRounds,
   findingsDecidedAfter,
+  lastDecision,
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
 import {
@@ -259,6 +284,7 @@ import {
 } from '@rucher/carnet';
 import { discussionReminder, type DownLine, type PausedLine } from '@rucher/render';
 import {
+  type Answerer,
   type AnswerInput,
   addQuestions,
   answerQuestions,
@@ -338,6 +364,7 @@ import {
   type AskedPermission,
   dropGonePassedUp,
   failedExpected,
+  failedTurns,
   waitsBeside,
 } from './pending.ts';
 import { sessionAgents } from './read-cache.ts';
@@ -348,6 +375,7 @@ import {
   editPlan,
   type PlanEdit,
   planUpdate,
+  showJob,
   showPlan,
   setPlanStep,
   type PlanStepEdit,
@@ -487,7 +515,7 @@ import {
   type SearchOptions,
 } from './search.ts';
 import { endTurn, failTurn, getTurn, getTurnStartedAt, startTurn, waitTurn } from '@rucher/carnet';
-import { sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
+import { conversationFiles, sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
 import { CarnetStore } from './store.ts';
 import { rollbackCount, transaction } from '@rucher/carnet';
 import {
@@ -702,6 +730,7 @@ export class Carnet {
     planJobs: (session: string) => listPlanJobs(this.ctx, session),
     frozen: (job: number) => listFrozenSteps(this.ctx, job),
     planned: (agentId: number) => isPlanAgent(this.ctx, agentId),
+    approvedWork: (agentId: number) => hasApprovedWork(this.ctx, agentId),
     held: (session: string, job: number) => isJobHeld(this.ctx, session, job),
     // Whether a step of the job has yet to read the whole of it.
     jobReviewAhead: (session: string, job: number) =>
@@ -779,6 +808,32 @@ export class Carnet {
       this.write(() => chooseTokenLimit(this.ctx, id, choice)),
     lift: (id: number) => this.write(() => liftTokenLimit(this.ctx, id)),
     drop: (id: number) => this.write(() => dropTokenLimit(this.ctx, id)),
+  };
+
+  // What waited, whose points moved and what heavy commands used, across every workspace.
+  readonly loadJournal = {
+    startWait: (wait: LoadWaitInput, reason: string, state: LoadState) =>
+      this.write(() => startLoadWait(this.ctx, wait, reason, state)),
+    // Called at each reading: it takes the write lock only when it has something to write.
+    noteWaits: (state: LoadState, waits: readonly { id: number; reason: string }[]) =>
+      noteLoadWaits(this.ctx, state, waits),
+    endWait: (id: number, outcome: LoadWaitOutcome, state?: LoadState) =>
+      this.write(() => endLoadWait(this.ctx, id, outcome, state)),
+    loseWaits: (kept: readonly number[]) => this.write(() => loseLoadWaits(this.ctx, kept)),
+    waits: (period?: LoadPeriod) => listLoadWaits(this.ctx, period),
+    openWaits: () => openLoadWaits(this.ctx),
+    changePoints: (change: PointsChangeInput) =>
+      this.write(() => addPointsChange(this.ctx, change)),
+    pointsChanges: (options?: Parameters<typeof listPointsChanges>[1]) =>
+      listPointsChanges(this.ctx, options),
+    askCommand: (command: HeavyCommandInput) =>
+      this.write(() => askHeavyCommand(this.ctx, command)),
+    startCommand: (id: number) => this.write(() => startHeavyCommand(this.ctx, id)),
+    endCommand: (id: number, end: HeavyCommandEnd) =>
+      this.write(() => endHeavyCommand(this.ctx, id, end)),
+    commands: (period?: LoadPeriod) => listHeavyCommands(this.ctx, period),
+    openCommands: () => openHeavyCommands(this.ctx),
+    purge: (olderThanDays?: number) => this.write(() => purgeLoadJournal(this.ctx, olderThanDays)),
   };
 
   readonly passedUp = {
@@ -970,6 +1025,8 @@ export class Carnet {
       host?: StepRunHost,
       running?: () => StepLiveHost,
     ) => showPlan(this, session, agent, version, host, running),
+    showJob: (session: string, job: number, host: StepLiveHost) =>
+      showJob(this, session, job, host),
     check: (session: string, content: string, host?: StepRunHost, agent?: string) =>
       checkPlan(
         this,
@@ -1205,10 +1262,15 @@ export class Carnet {
   }
 
   private agentTranscripts(session: Session): string[] {
-    const files = sessionFiles(session);
-    if (!files) return [];
+    const own = sessionFiles(session);
     const found = listAgents(this.ctx, session.id, { includeClosed: true }).flatMap((agent) => {
       const ref = agent.harnessRef;
+      const harness = agent.harness ?? session.harness;
+      const files =
+        harness && harness !== (session.harness ?? DEFAULT_HARNESS)
+          ? conversationFiles(harness)
+          : own;
+      if (!files) return [];
       // Anything but a plain id could resolve to a folder shared with other conversations.
       if (!ref || !/^[\w-]+$/.test(ref)) return [];
       // A promoted agent may have talked in the run directory before it had an isolated space.
@@ -1388,10 +1450,15 @@ export class Carnet {
       this.write(() => finishAgent(this.ctx, session, name, input)),
     finishWith: (session: string, name: string, input: FinishWithInput): FinishResult =>
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
-    answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
+    answer: (
+      session: string,
+      name: string,
+      answers: readonly AnswerInput[],
+      by: Answerer = 'human',
+    ): AnswerResult =>
       this.write(() => {
         refuseOutsideCopy(copyRefusal(this, this.agents.require(session, name)));
-        return answer(this, session, name, parseAction('questions.answer', answers));
+        return answer(this, session, name, parseAction('questions.answer', answers), by);
       }),
     modify: (session: string, name: string, text: string): ModifyResult =>
       this.write(() => {
@@ -1452,6 +1519,7 @@ export class Carnet {
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     atWork: () => listAgentsAtWork(this.ctx),
+    openEverywhere: () => listOpenAgents(this.ctx),
     roomEntries: () => listRoomEntries(this.ctx),
     keptMessages: () => listAgentMessages(this.ctx),
     isolated: () => isolatedAgents(this.ctx),
@@ -1508,8 +1576,12 @@ export class Carnet {
       listQuestions(this.ctx, session, agent, openOnly),
     add: (session: string, agent: string, inputs: readonly QuestionInput[]) =>
       this.write(() => addQuestions(this.ctx, session, agent, inputs)),
-    answer: (session: string, agent: string, answers: readonly AnswerInput[]) =>
-      this.write(() => answerQuestions(this.ctx, session, agent, answers)),
+    answer: (
+      session: string,
+      agent: string,
+      answers: readonly AnswerInput[],
+      by: Answerer = 'human',
+    ) => this.write(() => answerQuestions(this.ctx, session, agent, answers, by)),
   };
 
   readonly discussions = {
@@ -1564,6 +1636,7 @@ export class Carnet {
         return findings;
       }),
     decidedAfter: (reviewId: number, at: string) => findingsDecidedAfter(this.ctx, reviewId, at),
+    lastDecision: (reviewId: number) => lastDecision(this.ctx, reviewId),
     decide: (
       session: string,
       agent: string,
@@ -1908,7 +1981,12 @@ export class Carnet {
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
     digest: (session: Session) =>
-      sessionDigest(sessionView(this.ctx, session), openDiscussionsInSession(this.ctx, session.id)),
+      sessionDigest(
+        sessionView(this.ctx, session),
+        openDiscussionsInSession(this.ctx, session.id),
+        undefined,
+        failedTurns(this, session.id),
+      ),
   };
 
   close(): void {

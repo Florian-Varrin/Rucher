@@ -354,3 +354,10 @@ export function linkSpawned(
   );
   for (const n of numbers) link.run(agentId, reviewId, n, spawnKind);
 }
+
+export function lastDecision(ctx: Ctx, agentId: number): string | null {
+  const { at } = ctx.db
+    .prepare('SELECT MAX(decided_at) AS at FROM review_findings WHERE agent_id = ?')
+    .get(agentId) as { at: string | null };
+  return at;
+}

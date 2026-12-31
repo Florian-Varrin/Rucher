@@ -46,6 +46,7 @@ import {
 } from '../launch-preset.ts';
 import { launchDocument, suggestAgentName } from '../launch-suggest.ts';
 import { configLevels } from '../config.ts';
+import { harnessCatalogue } from '../harnesses/served.ts';
 import { chooseRun, requireRun, type RunChoice } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
@@ -437,9 +438,13 @@ function createAgent(
       step: step?.run,
       preset: preset && runPreset(preset),
       parent: cold ? undefined : parent,
-      interface: 'claude-code',
+      interface: main.interface,
       config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
-      catalogue: { models: input.models, efforts: noEffort ? undefined : input.efforts },
+      home: main.harness ?? undefined,
+      catalogue: harnessCatalogue(main, {
+        models: input.models,
+        efforts: noEffort ? undefined : input.efforts,
+      }),
     }),
   );
   const unapplied = noEffort ? { effort: asked, source: run.sources.effort! } : undefined;
@@ -837,6 +842,7 @@ function promoteAgent(
   const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
   const nextStep = onPath ? step.run.steps[step.index + 1] : undefined;
   const asked = nextStep?.run;
+  const main = carnet.sessions.require(session);
   const choice = chooseRun({
     kind: input.kind ?? kindWord(current),
     context: 'promote',
@@ -847,8 +853,11 @@ function promoteAgent(
       model: current.model ?? undefined,
       effort: (current.effort ?? undefined) as Effort | undefined,
     },
-    interface: carnet.sessions.require(session).interface,
-    catalogue: { models: input.models, efforts: server ? input.efforts : undefined },
+    interface: main.interface,
+    catalogue: harnessCatalogue(main, {
+      models: input.models,
+      efforts: server ? input.efforts : undefined,
+    }),
   });
   if (asked && input.kind) requireRun(choice);
   const kept = promotedFindings(carnet, session, name);

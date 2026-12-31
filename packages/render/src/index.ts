@@ -1,3 +1,4 @@
+export * from './harness-dialects.ts';
 export * from './mcp/instructions.ts';
 export * from './status/digest.ts';
 export * from './status/render.ts';

@@ -65,7 +65,6 @@ export interface DeskState {
   // What the platform asked to open, until the app did.
   opening: Target | null;
   compact: boolean;
-  harnesses: string[];
   applies: AppliesState;
   warning: string | null;
   // The server's data folder, when it is not the real one.
@@ -84,6 +83,9 @@ export interface DeskOptions {
   attach?: (client: Client) => void;
 }
 
+// What a new session is asked to run on; the server picks what is not said.
+export type SessionRun = Pick<MethodParams<'session.create'>, 'harness' | 'model' | 'effort'>;
+
 export interface Desk {
   readonly state: DeskState;
   readonly platform: Platform;
@@ -94,7 +96,12 @@ export interface Desk {
   select(target: DeskState['selected']): void;
   // A server session, like `rucher new` or `rucher tmp` with `--interface rucher`, then selected; it
   // throws, for the view that asked to show the error.
-  createSession(workspace: string, name: string, temp?: boolean): Promise<SessionSummary>;
+  createSession(
+    workspace: string,
+    name: string,
+    temp?: boolean,
+    run?: SessionRun,
+  ): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
@@ -178,7 +185,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     selected: null,
     opening: null,
     compact: false,
-    harnesses: [],
     applies: { session: null, repos: [], running: [], reports: {} },
     warning: null,
     testData: null,
@@ -339,6 +345,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       else if (runner) runner.suggestion = text;
       void refresh().catch(fail);
     });
+    current.on('harnesses.changed', ({ harnesses }) => {
+      if (state.snapshot) state.snapshot.harnesses = harnesses;
+    });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;
     });
@@ -361,13 +370,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     try {
       const status = await current.request('server.status', {});
       state.compact = status.compact === true;
-      state.harnesses = status.harnesses.map((harness) => harness.id);
       state.warning = status.harness?.warning ?? null;
       const { data } = status;
       state.testData = data?.notice ? { folder: data.folder, notice: data.notice } : null;
     } catch {
       state.compact = false;
-      state.harnesses = [];
       state.warning = null;
     }
   }
@@ -650,12 +657,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     select(target) {
       state.selected = target;
     },
-    async createSession(workspace, name, temp = false) {
+    async createSession(workspace, name, temp = false, run = {}) {
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
         ...(name ? { name } : {}),
         kind: temp ? 'temp' : 'active',
+        ...run,
       });
       await refreshSessions();
       state.selected = { session: session.id, agent: null };

@@ -41,8 +41,14 @@ const emit = defineEmits<{
   open: [item: PendingItem];
   agent: [name: string];
   plan: [agent: string];
+  graph: [job: number];
 }>();
 const state = props.desk.state;
+
+function openGraph({ progress, view: job }: JobGroup): void {
+  if (progress?.plan) emit('plan', progress.plan);
+  else if (job) emit('graph', job.id);
+}
 
 const view = computed(() => props.session?.view ?? null);
 const pending = computed(() => props.session?.pending ?? []);
@@ -462,12 +468,12 @@ function move(event: KeyboardEvent): void {
         >
           <h3 :title="job.title">{{ job.title }}</h3>
           <button
-            v-if="job.progress?.plan"
+            v-if="job.progress?.plan || job.progress?.graph"
             type="button"
             class="progress"
             data-testid="job-progress"
             :aria-label="`${job.progress.text} of ${job.title}, open the graph`"
-            @click="emit('plan', job.progress.plan)"
+            @click="openGraph(job)"
           >
             {{ job.progress.text }} ›
           </button>

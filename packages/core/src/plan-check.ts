@@ -10,10 +10,10 @@ import {
 } from '@rucher/carnet';
 import {
   CHAIN_STEP_PREFIX,
+  DEFAULT_HARNESS,
   DeliverSchema,
   deliverProblem,
   EFFORTS,
-  HARNESS_IDS,
   type JobStepView,
   type KindDefinition,
   type LaunchSources,
@@ -42,6 +42,12 @@ import {
 } from './plan-steps.ts';
 import { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 import { loopRounds } from './chain-steps.ts';
+import {
+  type HarnessCatalogue,
+  harnessCatalogue,
+  servedHarnessIds,
+  usableHarnessIds,
+} from './harnesses/served.ts';
 
 interface Checked {
   draft: DraftStep;
@@ -70,11 +76,12 @@ function runField(step: Partial<Step>, field: 'harness' | 'model' | 'effort'): s
 function runProblems(
   carnet: Carnet,
   { draft, run }: Checked,
-  host: StepRunHost,
+  catalogue: (harness: string) => HarnessCatalogue,
   continued: Checked | undefined,
   found: Found,
 ): void {
   const { fields: step, label } = draft;
+  const offered = catalogue(run.harness ?? DEFAULT_HARNESS);
   const unavailable = run.issues.some(({ type }) => type === 'unavailable-harness');
   for (const issue of run.issues) {
     const add = (field: string, message: string, fix: string, list = found.problems) =>
@@ -98,13 +105,20 @@ function runProblems(
       case 'config':
         add('kind', issue.message, 'fix the config');
         break;
-      case 'unavailable-harness':
+      case 'unavailable-harness': {
+        const usable = usableHarnessIds().filter((id) => id !== run.harness);
+        const harness = usable.join(' or ') || 'another harness';
+        if (issue.reason) {
+          add(runField(step, 'harness'), issue.message, `write harness: ${harness} in run`);
+          break;
+        }
         add(
           runField(step, 'harness'),
-          `${issue.message.replace(/ for [^:]*: the claude-code interface .*/, '')}: it is not available yet, only claude-code runs`,
-          'write run: { harness: claude-code }, with a model of its own',
+          `${issue.message.replace(/ for [^:]*: the claude-code interface .*/, '')}: it cannot run here`,
+          `write harness: ${harness} in run, with a model of its own`,
         );
         break;
+      }
       case 'fixed': {
         const field = issue.field as 'harness' | 'model';
         // Without the run it continues, there is nothing to compare with.
@@ -132,12 +146,13 @@ function runProblems(
         add(
           runField(step, 'model'),
           `${issue.message}${asked}`,
-          `write model: ${oneOf(host.models!.map(({ id }) => id))}`,
+          `write model: ${oneOf((offered.models ?? []).map(({ id }) => id))}`,
         );
         break;
       case 'untaken-effort': {
         if (unavailable) break;
-        const takes = run.model ? (host.efforts?.(run.model) ?? []) : [];
+        const model = run.model ?? offered.models?.find((one) => one.default)?.id;
+        const takes = model ? (offered.efforts?.(model) ?? []) : [];
         add(
           runField(step, 'effort'),
           `${issue.message}${asked}`,
@@ -429,7 +444,12 @@ export interface StepChoices {
   field: RunField;
   value: string | null;
   // Null first: the step names nothing.
-  choices: { value: string | null; run: string | undefined; model?: ModelInfo | undefined }[];
+  choices: {
+    value: string | null;
+    run: string | undefined;
+    model?: ModelInfo | undefined;
+    unavailable?: string | undefined;
+  }[];
 }
 
 /**
@@ -452,9 +472,14 @@ export function runChoices(
   const runnable = fields.kind !== undefined || fields.preset !== undefined;
   const runWith = (field: RunField, value: string | undefined) =>
     choose(draft, { ...fields, run: { ...fields.run, [field]: value } as Step['run'] });
+  const harness = choose(draft, fields).harness ?? DEFAULT_HARNESS;
+  const models = harnessCatalogue(carnet.sessions.require(session), offered)(harness).models ?? [];
   const candidates: Record<RunField, readonly string[]> = {
-    harness: HARNESS_IDS,
-    model: (offered.models ?? []).map((model) => model.id),
+    // What the step wrote is listed even when the server does not hold it, to say why.
+    harness: [
+      ...new Set([...servedHarnessIds(), ...(fields.run?.harness ? [fields.run.harness] : [])]),
+    ],
+    model: models.map((model) => model.id),
     effort: EFFORTS,
   };
   // The default, unless it names an effort that would be set aside.
@@ -463,32 +488,50 @@ export function runChoices(
     const aside = field === 'effort' && run.issues.some(({ type }) => type === 'untaken-effort');
     return aside ? undefined : run[field];
   };
+  const taken = (field: RunField, value: string) =>
+    runWith(field, value).issues.every(
+      (issue) =>
+        issue.type !== 'definition' &&
+        issue.type !== 'config' &&
+        issue.field !== field &&
+        // A kept model may be reported on the harness that asks for another.
+        !(field === 'model' && issue.type === 'fixed'),
+    );
   return (['harness', 'model', 'effort'] as const).map((field) => {
-    const accepted = !runnable
-      ? []
-      : candidates[field].filter((value) =>
-          runWith(field, value).issues.every(
-            (issue) =>
-              issue.type !== 'definition' &&
-              issue.type !== 'config' &&
-              issue.field !== field &&
-              // A kept model may be reported on the harness that asks for another.
-              !(field === 'model' && issue.type === 'fixed'),
-          ),
-        );
+    // A refused harness is listed with why; a model or an effort it does not take is left out.
+    const offers = (runnable ? candidates[field] : []).flatMap((value) => {
+      const unavailable =
+        field === 'harness' ? runWith(field, value).refusalOf?.(value) : undefined;
+      return unavailable || taken(field, value) ? [{ value, unavailable }] : [];
+    });
     return {
       field,
       value: fields.run?.[field] ?? null,
       choices: [
         { value: null, run: runnable ? left(field) : undefined },
-        ...accepted.map((value) => ({
+        ...offers.map(({ value, unavailable }) => ({
           value,
           run: value,
-          model: field === 'model' ? modelNamed(offered.models ?? [], value) : undefined,
+          model: field === 'model' ? modelNamed(models, value) : undefined,
+          ...(unavailable ? { unavailable } : {}),
         })),
       ],
     };
   });
+}
+
+/** The harness a step of this text would run on. */
+export function stepHarness(
+  carnet: Carnet,
+  session: string,
+  content: string,
+  id: string,
+  host: StepRunHost = {},
+): string | undefined {
+  const drafts = readPlanSteps(content)?.drafts ?? [];
+  const { byId, choose } = stepRuns(carnet, session, drafts, host, undefined);
+  const draft = byId.get(id);
+  return draft && (choose(draft, draft.fields).harness ?? draft.fields.run?.harness);
 }
 
 /** A plan's `steps` block, checked whole against the session's kinds, presets and models. */
@@ -517,6 +560,7 @@ export function resolvePlan(
   const found: Found = { problems: [], warnings: [] };
 
   const { byId, checked, check, continuedBy } = stepRuns(carnet, session, drafts, offered, agent);
+  const catalogue = harnessCatalogue(carnet.sessions.require(session), offered);
 
   const all = drafts.flatMap((draft) => check(draft) ?? []);
   const changing = all.filter(({ definition }) => {
@@ -526,7 +570,7 @@ export function resolvePlan(
   for (const one of all) {
     const continued = continuedBy(one.draft);
     const own: Found = { problems: [], warnings: [] };
-    if (!one.frozen) runProblems(carnet, one, offered, continued, own);
+    if (!one.frozen) runProblems(carnet, one, catalogue, continued, own);
     const kinds = kindProblems(carnet, one, continued, changing);
     const { loop, target } = one.draft.fields;
     if (!one.frozen && loop?.exhausted && target && readsApplied({ target } as Step)) {

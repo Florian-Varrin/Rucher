@@ -6,6 +6,7 @@ import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { clickOutside } from '../ui/outside.ts';
 import AgentThread from './AgentThread.vue';
+import JobGraph from './JobGraph.vue';
 import PlanView from './PlanView.vue';
 import ReportView from './ReportView.vue';
 import type { Modal, ModalView } from './store.ts';
@@ -24,6 +25,7 @@ const session = computed(() =>
 
 const TITLES: Record<ModalView['type'], string> = {
   plan: 'plan',
+  job: 'job',
   report: 'report',
   triage: 'findings',
   thread: 'read-only',
@@ -55,6 +57,10 @@ const head = computed<Head>(() => layer.value?.head ?? {});
 const title = computed(() => {
   const shown = view.value;
   if (!shown) return '';
+  if (shown.type === 'job') {
+    const job = session.value?.view?.jobs.find((one) => one.id === shown.job);
+    return `${job?.title ?? `Job ${shown.job}`} · job`;
+  }
   const name = shown.type === 'thread' ? `Agent ${shown.agent}` : shown.agent;
   const { version, editing } = head.value;
   const more = `${version ? ` · version ${version}` : ''}${editing ? ' · editing' : ''}`;
@@ -85,7 +91,9 @@ function left(event: FocusEvent): void {
 
 const shown = computed(() => {
   const current = view.value;
-  return current && session.value ? `${current.type}/${current.session}/${current.agent}` : null;
+  return current && session.value
+    ? `${current.type}/${current.session}/${current.job ?? current.agent}`
+    : null;
 });
 watch(shown, enter, { flush: 'post' });
 
@@ -119,7 +127,7 @@ function switchTo(type: ModalView['type']): void {
 function openAgent(name: string, step: string | null): void {
   const current = view.value;
   if (!current) return;
-  const back = { agent: current.agent, step };
+  const back = { type: current.type, agent: current.agent, job: current.job, step };
   props.modal.open({ type: 'thread', session: current.session, agent: name, back });
 }
 
@@ -157,8 +165,7 @@ function keydown(event: KeyboardEvent): void {
 
 function escape(): void {
   if (layer.value?.escape?.()) void nextTick(() => layer.value?.focus());
-  else if (back.value)
-    props.modal.open({ type: 'plan', session: view.value!.session, ...back.value });
+  else if (back.value) props.modal.open({ session: view.value!.session, ...back.value });
   else close();
 }
 
@@ -203,6 +210,15 @@ const outside = clickOutside(escape);
         :session="view.session"
         :agent="view.agent"
         :served="session.served === true"
+        :step="view.step"
+        @agent="openAgent"
+      />
+      <JobGraph
+        v-else-if="view.type === 'job'"
+        ref="layer"
+        :desk="desk"
+        :session="view.session"
+        :job="view.job!"
         :step="view.step"
         @agent="openAgent"
       />

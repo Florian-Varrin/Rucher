@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { toolsFor, type ToolDefinition } from '@rucher/core';
+import { describeRucherCall } from '@rucher/core';
 import type { PermissionQuestion, ToolAct, ToolCategory } from '@rucher/protocol';
 
 export interface ToolLine {
@@ -115,45 +115,6 @@ const VERBS: Record<string, Verb> = {
 const RUCHER_TOOL = /^mcp__(?:rucher|plugin_rucher_[^_]+)__(.+)$/;
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
 
-let rucherTools: Map<string, ToolDefinition> | undefined;
-
-function rucherTool(name: string): ToolDefinition | undefined {
-  rucherTools ??= new Map(
-    [...toolsFor('interactive'), ...toolsFor('server')].map((tool) => [tool.name, tool]),
-  );
-  const own = RUCHER_TOOL.exec(name)?.[1];
-  return own === undefined ? undefined : rucherTools.get(own);
-}
-
-// What tells one call of a Rucher tool from another.
-const ARGUMENT_FIELDS = [
-  'name',
-  'names',
-  'kind',
-  'cold',
-  'fork',
-  'mode',
-  'step',
-  'status',
-  'type',
-  'agent',
-  'text',
-  'query',
-  'path',
-  'ref',
-  'proposal',
-];
-
-function rucherArgs(input: Record<string, unknown>): string | undefined {
-  const parts = ARGUMENT_FIELDS.flatMap((field) => {
-    const value = input[field];
-    if (value === true) return [field];
-    if (Array.isArray(value)) return [value.join(', ')];
-    return typeof value === 'string' || typeof value === 'number' ? [String(value)] : [];
-  });
-  return parts.length > 0 ? short(parts.join(' · ')) : undefined;
-}
-
 // `mcp__plugin_playwright_playwright__browser_click` is used as `playwright`.
 function otherTool(name: string): Pick<ToolLine, 'act' | 'args'> {
   if (name === 'AskUserQuestion') {
@@ -176,16 +137,9 @@ export function describeTool(name: string, input: unknown): ToolLine {
   const known = VERBS[name];
   if (!known) {
     const line: ToolLine = { line: `uses ${name}`, category: 'other', ...otherTool(name) };
-    const own = rucherTool(name);
-    if (!own) return line;
-    const fields = (input ?? {}) as Record<string, unknown>;
-    const args = rucherArgs(fields);
-    return {
-      line: line.line,
-      category: line.category,
-      act: own.act(fields),
-      ...(args === undefined ? {} : { args }),
-    };
+    const own = RUCHER_TOOL.exec(name)?.[1];
+    const words = own === undefined ? undefined : describeRucherCall(own, input);
+    return words ? { line: line.line, category: line.category, ...words } : line;
   }
   const target = known.field(input);
   const act = known.act(target, input);

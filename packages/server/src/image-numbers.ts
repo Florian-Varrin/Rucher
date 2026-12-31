@@ -7,6 +7,8 @@ export interface NumberedConversation {
   key: string;
   ref: string | null;
   cwd: string | null;
+  // Whose record it is, when not the numbering's own.
+  harness?: Harness | undefined;
   // The session whose queue holds its waiting messages: the main's only.
   queue?: { carnet: Carnet; session: Session['id'] };
 }
@@ -27,10 +29,11 @@ export class ImageNumbering {
   ) {}
 
   /** The highest number of the conversation, the message `except` left out. */
-  last({ key, ref, cwd, queue }: NumberedConversation, except?: string): number {
+  last({ key, ref, cwd, queue, harness }: NumberedConversation, except?: string): number {
     let recorded = 0;
     try {
-      if (ref !== null && cwd !== null) recorded = this.harness.lastImage?.(ref, cwd) ?? 0;
+      const reader = harness ?? this.harness;
+      if (ref !== null && cwd !== null) recorded = reader.lastImage?.(ref, cwd) ?? 0;
     } catch (error) {
       this.log(`conversation ${key} images not read: ${(error as Error).message}`);
     }

@@ -1,6 +1,12 @@
 import type { JobView, PendingItem } from '@rucher/protocol';
 import { nextTick } from 'vue';
-import { agentWorks, isCompacting, runnerOf, targetRuns } from '../chat/activity.ts';
+import {
+  agentWorks,
+  isCompacting,
+  runnerOf,
+  targetRuns,
+  capabilitiesOf,
+} from '../chat/activity.ts';
 import { agentDetail } from '../chat/complete.ts';
 import {
   composerFocused,
@@ -261,6 +267,10 @@ export function createHost(context: HostContext) {
         chat.threads[threadKey(target)]?.compactAsked !== true
       );
     },
+    get compactTakesFocus() {
+      const target = served();
+      return target !== null && capabilitiesOf(state, target.session, null)?.compactFocus !== false;
+    },
     get canResume() {
       return context.session()?.can.resume === true;
     },
@@ -402,6 +412,10 @@ export function createHost(context: HostContext) {
           !isCompacting(state, session, agent) &&
           chat.threads[threadKey({ session, agent })]?.compactAsked !== true,
       ),
+    agentTakesFocus(name) {
+      const target = served();
+      return target !== null && capabilitiesOf(state, target.session, name)?.compactFocus !== false;
+    },
     async compactAgent(args) {
       const target = served();
       const [, typed = '', focus = ''] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args) ?? [];
@@ -410,6 +424,7 @@ export function createHost(context: HostContext) {
       if (!host.compactableAgents().some((each) => each.value === name)) {
         return `${name} cannot be compacted now.`;
       }
+      if (focus.trim() && !host.agentTakesFocus(name)) return `${name} takes no compact focus.`;
       const agent = { session: target.session, agent: name };
       await chat.compact(agent, focus.trim() || undefined, agentWorks(state, target.session, name));
       return null;

@@ -1,3 +1,4 @@
+import { harnessDialect } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import type { SessionEventType } from '@rucher/carnet';
 import { RULES_UPDATED_NOTICE, rulesVersion } from '../prompt/prompt.ts';
@@ -6,7 +7,6 @@ import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
 import { takeOldWorkflowsWarning, takeRemovedRunsNotice } from '../removed-workflows.ts';
 import { specMap } from '../spec-map.ts';
-import { HOOK_CONTEXT_MAX_CHARS } from './limits.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import type { HookEnv, HookSessionPayload, Session } from '@rucher/carnet';
@@ -32,15 +32,14 @@ function adoptFork(carnet: Carnet, session: Session, env: HookEnv): Session {
   return carnet.sessions.get(parentId) ? carnet.sessions.setParent(session.id, parentId) : session;
 }
 
-// Claude Code carrying the conversation on under a new id is the same session, not a fork:
+// The harness carrying the conversation on under a new id is the same session, not a fork:
 // the new id takes the parent's name, agents, Main line and journal.
 function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Session | undefined {
   const parentId = env.RUCHER_SESSION_ID;
   const parent = parentId && parentId !== session.id ? carnet.sessions.get(parentId) : undefined;
   if (!parent) return undefined;
-  const harnessEnv = env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
   const launch = interfaceById(session.interface).launch;
-  if (!launch?.continues(parent, session.id, harnessEnv)) return undefined;
+  if (!launch?.continues(parent, session.id, env.harnessEnv ?? {})) return undefined;
   let merged = carnet.sessions.merge(parent.id, session.id).session;
   merged = carnet.sessions.recordPromptVersion(merged.id, parent.promptVersion);
   return parent.parentId ? carnet.sessions.setParent(merged.id, parent.parentId) : merged;
@@ -89,7 +88,12 @@ export function sessionContext(
   if (references) parts.push(references);
   // Each part, and what is added, takes a blank line.
   const used = parts.reduce((sum, part) => sum + part.length + 2, reserved ? reserved + 2 : 0);
-  const specs = specMap(carnet, session.id, undefined, HOOK_CONTEXT_MAX_CHARS - used);
+  const specs = specMap(
+    carnet,
+    session.id,
+    undefined,
+    harnessDialect(session.harness).hookContextLimit - used,
+  );
   if (specs) parts.push(specs);
   try {
     carnet.specs.noteMapGiven(session.id);
@@ -130,6 +134,7 @@ export function handleSessionStart(
   carnet.changes.purge();
   carnet.agentLines.purge();
   carnet.replies.purge();
+  carnet.loadJournal.purge();
   carnet.sessions.sweepAged();
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };

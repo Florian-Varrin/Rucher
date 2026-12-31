@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Merges master into each branch given and pushes it; a conflict or a rejected push leaves that
 # branch to a human with a notice, and never fails the release that already shipped.
-# Usage: back-merge.sh develop staging:skip-ci
-# `:skip-ci` keeps the push from starting that branch's release, which fails without a new changeset.
+# Usage: back-merge.sh develop
 set -uo pipefail
 
 remote="${REMOTE:-origin}"
@@ -14,10 +13,8 @@ notice() {
 
 git fetch -q "$remote" "$master" || { notice "Back-merge skipped: cannot fetch $master."; exit 0; }
 
-for spec in "$@"; do
-  branch="${spec%%:*}"
+for branch in "$@"; do
   message="Merge $master back into $branch after the release"
-  [ "$spec" != "$branch" ] && message="$message [skip ci]"
   manual="git fetch $remote && git checkout $branch && git merge $remote/$master && git push"
 
   if ! git fetch -q "$remote" "$branch" 2>/dev/null; then

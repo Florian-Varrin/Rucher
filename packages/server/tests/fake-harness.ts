@@ -27,6 +27,7 @@ export class FakeRunner implements Runner {
   readonly unread: RunnerInput[] = [];
   effort: Effort | undefined;
   closed = false;
+  keptProcesses: boolean | undefined;
   // Holds close() open, which then emits a late event as a real runner may.
   closeGate: Promise<void> | undefined;
   // The process died before it sent anything.
@@ -45,6 +46,11 @@ export class FakeRunner implements Runner {
   gauge: ContextGauge | undefined;
   // What a read mid-turn finds.
   live: LiveUsage | undefined;
+
+  // Tells of each call only once it is made.
+  toldLate = false;
+  // Gives up on a call after it, as a client with a time limit does.
+  callTimeoutMs: number | undefined;
 
   private mcp: Promise<McpClient> | undefined;
   private script: Promise<void> = Promise.resolve();
@@ -228,19 +234,26 @@ export class FakeRunner implements Runner {
       const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
       const args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
       const id = randomUUID();
-      this.output.push({
-        type: 'tool',
-        id,
-        name,
-        line: `uses ${name}`,
-        category: 'other',
-        raw: args,
-        status: 'started',
-      });
+      const told = () =>
+        this.output.push({
+          type: 'tool',
+          id,
+          name,
+          line: `uses ${name}`,
+          category: 'other',
+          raw: args,
+          status: 'started',
+        });
+      if (!this.toldLate) told();
       try {
-        const result = await (
-          await this.connect()
-        ).callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': id } });
+        const client = await this.connect();
+        const late = this.toldLate ? setTimeout(told, 100) : undefined;
+        const result = await client
+          .callTool(
+            { name, arguments: args, _meta: { 'claudecode/toolUseId': id } },
+            this.callTimeoutMs === undefined ? undefined : { timeout: this.callTimeoutMs },
+          )
+          .finally(() => clearTimeout(late));
         const text = (result.content as { type: string; text?: string }[])
           .map((block) => block.text ?? '')
           .join('');
@@ -271,6 +284,8 @@ export class FakeRunner implements Runner {
         results.push(`${name} failed: ${message}`);
       }
     }
+    // A model reads a call it gave up on well before it ends its turn.
+    if (this.callTimeoutMs !== undefined) await new Promise((resolve) => setTimeout(resolve, 200));
     if (!stay) this.reply(results.join('\n'));
   }
 
@@ -333,6 +348,12 @@ export class FakeRunner implements Runner {
     for (const input of this.after.splice(0)) await this.take(input);
   }
 
+  compactFails(error: string): void {
+    this.compaction = undefined;
+    this.output.push({ type: 'compacting', active: false, error });
+    this.output.push({ type: 'turn-end', reason: 'failed' });
+  }
+
   compact(focus?: string): Promise<void> {
     this.compactions++;
     if (this.compactHeld) {
@@ -343,7 +364,8 @@ export class FakeRunner implements Runner {
     return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
   }
 
-  async close(): Promise<void> {
+  async close(options?: { keepProcesses?: boolean }): Promise<void> {
+    this.keptProcesses = options?.keepProcesses;
     for (const id of this.pending.keys()) {
       this.pending.delete(id);
       this.output.push({ type: 'permission-cancelled', id });
@@ -427,6 +449,7 @@ export function fakeHarness(): FakeHarness {
   };
   const harness: FakeHarness = {
     id: 'claude-code',
+    givesSessionState: true,
     runners,
     capabilities: {
       fork: true,

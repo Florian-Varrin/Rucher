@@ -80,6 +80,9 @@ function fakeMachine() {
     aboveFor: () => machine.near,
     track: () => undefined,
     usage: () => [],
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading: () => () => undefined,
   };
   return { machine, monitor };

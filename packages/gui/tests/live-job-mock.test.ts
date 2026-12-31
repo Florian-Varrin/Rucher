@@ -45,3 +45,13 @@ test('the mock plays a job through its states', async () => {
     expect(seen).toContain(text);
   }
 });
+
+test('a job without a plan is read by its number', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server, undefined, 1, { liveJob: true });
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const { title, steps } = await rpc.request('job.show', { session: 'cache', job: 90 });
+  expect(title).toBe('Cache layer');
+  expect(steps).toHaveLength(10);
+});

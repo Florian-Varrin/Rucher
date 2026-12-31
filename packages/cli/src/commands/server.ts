@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { withoutSessionEnv } from '@rucher/core';
 import {
   type ChatTarget as MessageTarget,
@@ -161,10 +162,23 @@ function isUnavailable(error: unknown): boolean {
   return error instanceof ProtocolError && error.code === ERROR_CODES.SERVER_UNAVAILABLE;
 }
 
+// Built beside the CLI's own chunks; from the sources the adapter finds its own.
+function grokScripts(): { worker: string; hookScript: string } | undefined {
+  const built = (name: string) => fileURLToPath(new URL(`./${name}.mjs`, import.meta.url));
+  const scripts = { worker: built('grok-worker'), hookScript: built('grok-hook') };
+  return existsSync(scripts.worker) ? scripts : undefined;
+}
+
 export async function serverRun(io: Io): Promise<number> {
+  const scripts = grokScripts();
   const server = await (
     await serverPackage()
-  ).runServer({ env: io.env, version: packageJson.version });
+  ).runServer({
+    env: io.env,
+    version: packageJson.version,
+    rucher: [process.execPath, ...process.execArgv, process.argv[1]!],
+    ...(scripts ? { grokScripts: scripts } : {}),
+  });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     // Ctrl+C is the user's own stop; a shutting down machine sends SIGTERM.
     process.once(signal, () => void server.stop({ signal: signal === 'SIGTERM' }));
@@ -396,7 +410,7 @@ export async function serverChat(
   // Only the head of the queue is on the screen: a typed line answers it and nothing else.
   const announce = (permission: (typeof permissions)[number]) => {
     if (permission.question) {
-      say.line(permission.agent, 'AskUserQuestion: answer each question, or type n to skip.');
+      say.line(permission.agent, `${permission.tool}: answer each question, or type n to skip.`);
       askQuestion(permission.agent, permission.question, 0);
       return;
     }
@@ -508,9 +522,9 @@ export async function serverChat(
     }
     const pending = permissions.shift();
     if (pending) {
-      if (pending.tool === 'AskUserQuestion' && /^y(es)?$/i.test(text)) {
+      if ((pending.question || pending.tool === 'AskUserQuestion') && /^y(es)?$/i.test(text)) {
         permissions.unshift(pending);
-        say.line(pending.agent, 'AskUserQuestion needs answers: type n to skip.');
+        say.line(pending.agent, `${pending.tool} needs answers: type n to skip.`);
         continue;
       }
       const forSession = (pending.sessionGrants?.length ?? 0) > 0 && /^s(ession)?$/i.test(text);

@@ -1,11 +1,19 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import {
+  createMachineMonitor,
+  endMarked,
   endProcesses,
   freezeProcesses,
+  PROCESS_MARK,
+  processAlive,
   processMatches,
   processStart,
+  signalProcess,
   thawProcesses,
 } from '../src/index.ts';
 
@@ -54,3 +62,42 @@ linux(
     expect(freezeProcesses([{ pid: other.pid, start: `${other.start}0` }])).toEqual([]);
   },
 );
+
+// A marked shell in its own session and a program it started, which has no mark of its own.
+async function unmarked(mark: string) {
+  const shell = spawn('sh', ['-c', 'env -i sleep 30 >/dev/null & echo $!; read line'], {
+    detached: true,
+    env: { ...process.env, [PROCESS_MARK]: mark },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  kills.push(() => void shell.kill('SIGKILL'));
+  const child = await new Promise<number>((resolve) =>
+    shell.stdout.once('data', (data) => resolve(Number(String(data)))),
+  );
+  const start = processStart(child)!;
+  kills.push(() => void signalProcess({ pid: child, start }, 'SIGKILL'));
+  return { shell, child };
+}
+
+linux('a program with no mark is ended with the marked one that started it', async () => {
+  const mark = randomUUID();
+  const { child } = await unmarked(mark);
+  await endMarked(mark);
+  await expect.poll(() => processAlive(child)).toBe(false);
+});
+
+linux('one that lost its mark and its parent is counted, then ended, with its owner', async () => {
+  const mark = randomUUID();
+  const { shell, child } = await unmarked(mark);
+  const monitor = createMachineMonitor({ sysRoot: mkdtempSync(join(tmpdir(), 'stop-')) });
+  monitor.track({ session: 's1', agent: 3 }, mark, shell.pid!);
+  await monitor.sample();
+  const ended = new Promise((resolve) => shell.once('exit', resolve));
+  shell.stdin.end();
+  await ended;
+  await monitor.sample();
+  const [usage] = monitor.usage();
+  expect(usage!.processes.map(({ pid }) => pid)).toEqual([child]);
+  await endProcesses(usage!.processes);
+  await expect.poll(() => processAlive(child)).toBe(false);
+});

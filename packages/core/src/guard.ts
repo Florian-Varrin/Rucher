@@ -1,25 +1,17 @@
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Agent } from '@rucher/carnet';
 import { builtInKind } from '@rucher/config';
-import { writePlacesText } from '@rucher/render';
-import { homedir, realPathStrict, tmpdir } from '@rucher/system';
-import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
-import { type GitCall, gitCalls, shellWrites } from './shell.ts';
-
-export const GUARDED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
-export const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+import type { NativeLauncher, ToolCall } from '@rucher/protocol';
+import { harnessDialect, writePlacesText } from '@rucher/render';
+import { homedir, realPathStrict } from '@rucher/system';
+import { launchVerdict } from './launch.ts';
+import { type GitCall, gitCalls, RUN_UNREAD, shellWrites, withoutRun } from './shell.ts';
 
 // read-only writes only its scratchpad and sandbox, isolated only its isolated space, and main is the
 // human's own session, where only launches are checked.
 export type Access = 'read-only' | 'isolated' | 'main';
 
-export interface ToolCall {
-  tool: string;
-  filePath?: string | undefined;
-  command?: string | undefined;
-  cwd?: string | undefined;
-  subagentType?: string | undefined;
-}
+export type { ToolCall } from '@rucher/protocol';
 
 export interface CallContext {
   // Names the broken rule in deny reasons, like "the plan contract".
@@ -32,11 +24,13 @@ export interface CallContext {
   // A read-only agent's report and its own temporary folder, to name in a deny reason too.
   report?: string | undefined;
   temporary?: string | undefined;
-  // Claude Code's per-user temporary folders, where agents write their reports.
+  // The harness's temporary folders, where agents write their reports.
   scratchRoots: string[];
   // A cold implement has no Carnet row. A paired implement with no isolated space works in the main repo.
   unpaired?: boolean | undefined;
-  launch?: { named?: Agent | undefined; pendingPlan?: Agent | undefined } | undefined;
+  launch?:
+    | { launcher: NativeLauncher; named?: Agent | undefined; pendingPlan?: Agent | undefined }
+    | undefined;
   // The folders a server-run session may write in, whatever its access.
   roots?: string[] | undefined;
 }
@@ -53,7 +47,13 @@ export type DenyRule =
   | 'plan-mode'
   | 'built-in-plan'
   | 'launch-type'
-  | 'outside-copy';
+  | 'outside-copy'
+  | 'run-unread'
+  | 'heavy-command'
+  | 'unknown-harness';
+
+export const UNKNOWN_HARNESS_DENIED =
+  'This Rucher cannot read the tool calls of this harness, so none is let through.';
 
 export type Verdict = { allow: true } | { allow: false; rule: DenyRule; reason: string };
 
@@ -73,7 +73,7 @@ const READ_ONLY_STASH = new Set(['list', 'show']);
 
 // The real path of the longest existing prefix, since a file about to be written doesn't exist yet
 // and /tmp is a symlink on macOS.
-function realish(path: string): string {
+export function realish(path: string): string {
   const full = resolve(path);
   const parent = dirname(full);
   try {
@@ -84,7 +84,12 @@ function realish(path: string): string {
 }
 
 export function inside(path: string, folder: string): boolean {
-  const rest = relative(realish(folder), realish(path));
+  return realInside(realish(path), folder);
+}
+
+/** `inside` for a path already resolved, to check it against many folders. */
+export function realInside(real: string, folder: string): boolean {
+  const rest = relative(realish(folder), real);
   return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest));
 }
 
@@ -167,11 +172,11 @@ function rootsVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict
   const places =
     access === 'read-only' ? writePlacesText(ctx) : `the workspace: ${roots.join(', ')}`;
   const fence = `${ctx.label} limits writes to ${places}`;
-  if (FILE_TOOLS.has(call.tool) && call.filePath) {
+  if (call.action === 'write-file' && call.filePath) {
     const path = absolute(call.filePath, call.cwd);
     return insideRoots(path, ctx, roots) ? ALLOW : deny('write-outside-roots', fence);
   }
-  if (call.tool !== 'Bash' || !call.command) return ALLOW;
+  if (call.action !== 'shell' || !call.command) return ALLOW;
   for (const write of shellWrites(call.command, call.cwd)) {
     if (write.path === undefined) {
       return deny(
@@ -185,50 +190,44 @@ function rootsVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict
 }
 
 export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext): Verdict {
+  const verdict = checkAsWritten(access, call, ctx);
+  if (!verdict.allow || call.action !== 'shell' || !call.command) return verdict;
+  const real = withoutRun(call.command);
+  if ('unread' in real) return deny('run-unread', RUN_UNREAD);
+  // An adapter may run this text in place of the one written.
+  return real.reserved ? checkAsWritten(access, { ...call, command: real.command }, ctx) : verdict;
+}
+
+function checkAsWritten(access: Access, call: ToolCall, ctx: CallContext): Verdict {
   const roots = rootsVerdict(access, call, ctx);
   if (!roots.allow) return roots;
   if (access === 'main') {
-    if (!LAUNCH_TOOLS.has(call.tool) || !ctx.launch) return ALLOW;
-    return launchVerdict({ toolName: call.tool, subagentType: call.subagentType, ...ctx.launch });
+    if (!launches(call) || !ctx.launch) return ALLOW;
+    return launchVerdict({ call, ...ctx.launch });
   }
-  if (FILE_TOOLS.has(call.tool)) return fileToolVerdict(access, call, ctx);
-  if (call.tool === 'Bash') return bashVerdict(access, call, ctx);
+  if (call.action === 'write-file') return fileToolVerdict(access, call, ctx);
+  if (call.action === 'shell') return bashVerdict(access, call, ctx);
   return ALLOW;
 }
 
-function text(fields: Record<string, unknown>, key: string): string | undefined {
-  const value = fields[key];
-  return typeof value === 'string' && value !== '' ? value : undefined;
+export function writesOrRuns({ action }: ToolCall): boolean {
+  return action === 'write-file' || action === 'shell';
 }
 
-// A tool call from its name and raw input, as harnesses and SDK permission callbacks hand them over.
-export function toolCallOf(tool: string, input: unknown, cwd?: string): ToolCall {
-  const fields =
-    typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
-  return {
-    tool,
-    filePath: text(fields, 'file_path') ?? text(fields, 'notebook_path'),
-    command: text(fields, 'command'),
-    cwd,
-    subagentType: text(fields, 'subagent_type'),
-  };
+export function launches({ action }: ToolCall): boolean {
+  return action === 'spawn-agent' || action === 'enter-plan';
 }
 
-// Claude Code's versions and platforms differ on the parent of its per-user folder, so each known
-// one is accepted.
-export function scratchRoots(env: { CLAUDE_CODE_TMPDIR?: string | undefined }): string[] {
-  const folder = `claude-${process.getuid?.() ?? 0}`;
-  const parents = [
-    env.CLAUDE_CODE_TMPDIR,
-    process.platform === 'win32' ? undefined : '/tmp',
-    tmpdir(),
-  ].filter((parent): parent is string => Boolean(parent));
-  return [...new Set(parents.map((parent) => join(parent, folder)))];
+export function scratchRoots(env: NodeJS.ProcessEnv, harness?: string | null): string[] {
+  return harnessDialect(harness).temporaryRoots(env);
 }
 
 // Cold plugin agents may run without a Carnet row; their type names the built-in kind they run.
-export function kindOfAgentType(agentType: string | undefined): string | undefined {
-  const name = /^rucher[\w-]*:([a-z0-9-]+)$/.exec(agentType ?? '')?.[1];
+export function kindOfAgentType(
+  agentType: string | undefined,
+  harness?: string | null,
+): string | undefined {
+  const name = agentType && harnessDialect(harness).launcher?.kindOfType(agentType);
   return name && builtInKind(name) ? name : undefined;
 }
 

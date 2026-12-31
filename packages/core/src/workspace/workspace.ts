@@ -1,6 +1,6 @@
 import { DEFAULT_HARNESS, RucherError } from '@rucher/protocol';
 import { basename, dirname, join, resolve } from 'node:path';
-import { CLAUDE_CODE_HARNESS_NOTES } from '../context-files.ts';
+import { harnessNotesFile } from '../context-files.ts';
 import { workspaceConfig } from '@rucher/config';
 import type { ConfigFile } from '@rucher/config';
 import type { Workspace, WorkspaceRepo } from '@rucher/carnet';
@@ -100,7 +100,7 @@ const OLDER_NOTES = join('backends', 'claude.md');
 
 function migrateHarnessNotes(definition: string, runDirectory: string): void {
   const older = join(definition, OLDER_NOTES);
-  const current = join(definition, CLAUDE_CODE_HARNESS_NOTES);
+  const current = join(definition, harnessNotesFile(DEFAULT_HARNESS));
   if (exists(older) && !exists(current)) {
     mkdir(dirname(current), { recursive: true });
     rename(older, current);

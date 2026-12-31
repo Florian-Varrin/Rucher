@@ -176,6 +176,13 @@ export function agentApplies(ctx: Ctx, agentId: number): ApplyEntry[] {
   return rows.map((row) => toEntry(ctx, row));
 }
 
+export function lastApplyMove(ctx: Ctx, agentId: number): string | null {
+  const { at } = ctx.db
+    .prepare('SELECT MAX(updated_at) AS at FROM applies WHERE agent_id = ?')
+    .get(agentId) as { at: string | null };
+  return at;
+}
+
 function insertRepos(ctx: Ctx, applyId: number, repos: readonly string[]): void {
   const insert = ctx.db.prepare('INSERT INTO apply_repos (apply_id, repo) VALUES (?, ?)');
   for (const repo of new Set(repos)) insert.run(applyId, repo);
