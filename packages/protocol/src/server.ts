@@ -117,6 +117,12 @@ export const JobRenameParamsSchema = z.object({ ...jobRef, title: z.string() });
 export const JobRenameResultSchema = z.object({
   job: z.object({ id: z.number().int().positive(), title: z.string() }),
 });
+export const JobShowParamsSchema = z.object(jobRef);
+export const JobShowResultSchema = z.object({
+  title: z.string(),
+  // Each with its `live`.
+  steps: z.array(JobStepViewSchema),
+});
 export const JobStopParamsSchema = z.object(jobRef);
 export const JobDoneParamsSchema = z.object({
   ...jobRef,

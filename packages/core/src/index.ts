@@ -113,6 +113,7 @@ export {
   suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
+export type { StepLiveHost } from './plan-live.ts';
 export { chooseStepRun, frozenStepRun, type StepRun, type StepRunHost } from './step-run.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';

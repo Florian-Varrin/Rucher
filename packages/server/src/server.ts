@@ -110,6 +110,7 @@ import {
   type ReplyOutcome,
   type Session,
   type PendingList,
+  type StepLiveHost,
   type StoredReplyLine,
   withoutSessionEnv,
   takeOldWorkflowsWarning,
@@ -794,6 +795,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   // What a client may do with each entry.
+  const stepHost = (carnet: Carnet, session: Session): StepLiveHost => ({
+    items: runners.pending(carnet, session),
+    waitReason: (agent) => runners.waitReason(agent),
+    closed: !runners.isOpen(session.id),
+  });
+
   function offered(carnet: Carnet, repo: ApplyRepo): ApplyRepo {
     const closed = (entry: ApplyEntry) =>
       carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
@@ -1630,6 +1637,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         tellMain(connection, carnet, session.id, [jobRenamedContext(job, from)]);
       return { job: { id: job.id, title: job.title } };
     },
+    'job.show': (params: MethodParams<'job.show'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return carnet.plans.showJob(session.id, params.job, stepHost(carnet, session));
+    },
     'job.stop': async (params: MethodParams<'job.stop'>) => {
       const { carnet, session } = runners.resolve(params.session);
       let reached = false;
@@ -2341,11 +2352,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.agent,
         params.version,
         runners.launchHost(session),
-        () => ({
-          items: runners.pending(carnet, session),
-          waitReason: (agent) => runners.waitReason(agent),
-          closed: !runners.isOpen(session.id),
-        }),
+        () => stepHost(carnet, session),
       );
     },
     'plan.save': (params: MethodParams<'plan.save'>, connection) =>

@@ -49,6 +49,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.pin',
     'session.unpin',
     'job.rename',
+    'job.show',
     'job.stop',
     'job.done',
     'job.step',

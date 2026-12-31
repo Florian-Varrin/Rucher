@@ -586,7 +586,7 @@ function progressOf(
 ): JobView['progress'] {
   const { done, total, plan } = countSteps(ctx, job, steps, agents);
   if (total < 2) return undefined;
-  return { text: `${done} of ${total} steps`, ...(plan ? { plan } : {}) };
+  return { text: `${done} of ${total} steps`, ...(plan ? { plan } : { graph: true }) };
 }
 
 function permissionViews(held: readonly Permission[], job: number | null) {

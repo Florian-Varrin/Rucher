@@ -179,7 +179,10 @@ export const JobViewSchema = z.object({
   deliver: z.object(ResolvedDeliverSchema.shape).optional(),
   // In the order written; absent for a job without steps.
   steps: z.array(JobStepViewSchema).optional(),
-  // How far a job of several steps is; `plan` is the agent whose approved plan shows them.
-  progress: z.object({ text: z.string(), plan: z.string().optional() }).optional(),
+  // How far a job of several steps is; `plan` is the agent whose approved plan shows them, `graph`
+  // says that `job.show` does, without a plan.
+  progress: z
+    .object({ text: z.string(), plan: z.string().optional(), graph: z.boolean().optional() })
+    .optional(),
 });
 export type JobView = z.infer<typeof JobViewSchema>;

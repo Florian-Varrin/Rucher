@@ -275,6 +275,10 @@ export function mockLiveJob(
       play();
       return { line: null, next: null };
     }
+    if (method === 'job.show' && params.job === JOB) {
+      play();
+      return { title: TITLE, steps: views() };
+    }
     if (params.agent !== LIVE_PLAN) return NOT_HANDLED;
     if (method === 'questions.list') return { questions: [], discussing: [] };
     if (method !== 'plan.show') return NOT_HANDLED;

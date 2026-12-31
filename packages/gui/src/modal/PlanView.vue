@@ -9,6 +9,7 @@ import TextEditor from '../ui/TextEditor.vue';
 import { vimStore } from '../ui/vim.ts';
 import { notesOf } from './graph.ts';
 import PlanGraph from './PlanGraph.vue';
+import { movingOf } from './moving.ts';
 import { createPlanView } from './plan.ts';
 import { changed, type Modal } from './store.ts';
 
@@ -100,25 +101,7 @@ const job = computed(() =>
     ?.view?.jobs.find((one) => one.progress?.plan === props.agent),
 );
 
-// The snapshot alone, so a change is read once: its `seq` moves with every change entry, the rest
-// with what only events tell, an ask of a runner or the machine's room.
-const moving = computed(() => {
-  const found = treeOf(props.desk.state)
-    .flatMap((workspace) => workspace.sessions)
-    .find((item) => item.id === props.session);
-  return JSON.stringify([
-    props.desk.state.snapshot?.seq,
-    found?.pending.map((item) => [item.id, item.title]),
-    found?.view?.jobs.map((job) => job.steps),
-    found?.view?.agents.map((one) => [
-      one.name,
-      one.status,
-      one.state,
-      one.note,
-      one.waitingForRoom,
-    ]),
-  ]);
-});
+const moving = computed(() => movingOf(props.desk.state, props.session));
 watch(moving, () => void view.load());
 const live = computed(() => steps.value.some((step) => step.live));
 const stale = computed(() => props.desk.state.connection !== 'open' && live.value);

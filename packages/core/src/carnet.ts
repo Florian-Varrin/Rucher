@@ -375,6 +375,7 @@ import {
   editPlan,
   type PlanEdit,
   planUpdate,
+  showJob,
   showPlan,
   setPlanStep,
   type PlanStepEdit,
@@ -1024,6 +1025,8 @@ export class Carnet {
       host?: StepRunHost,
       running?: () => StepLiveHost,
     ) => showPlan(this, session, agent, version, host, running),
+    showJob: (session: string, job: number, host: StepLiveHost) =>
+      showJob(this, session, job, host),
     check: (session: string, content: string, host?: StepRunHost, agent?: string) =>
       checkPlan(
         this,

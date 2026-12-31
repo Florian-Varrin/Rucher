@@ -405,20 +405,37 @@ function approvedSteps(
   const frozen = new Map(held.map((one) => [one.step.id, one]));
   return carnet.steps.views(session, held[0]!.job).flatMap((view) => {
     const found = frozen.get(view.step.id);
-    if (!found) return [];
-    const { step, kindDef } = found;
-    const run = frozenStepRun(found);
-    const context = step.continue === undefined ? run.mode : 'promote';
-    return [
-      {
-        ...view,
-        ...(step.loop ? { rounds: step.loop.rounds! } : {}),
-        abbr: kindDef.abbr,
-        runTag: plannedRunTag({ ...run, context }),
-        level: step.level!,
-      },
-    ];
+    return found ? [frozenView(view, found)] : [];
   });
+}
+
+function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
+  const { step, kindDef } = held;
+  const run = frozenStepRun(held);
+  const context = step.continue === undefined ? run.mode : 'promote';
+  return {
+    ...view,
+    ...(step.loop ? { rounds: step.loop.rounds! } : {}),
+    abbr: kindDef.abbr,
+    runTag: plannedRunTag({ ...run, context }),
+    level: step.level!,
+  };
+}
+
+/** Every step of a job, with where each stands. */
+export function showJob(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  host: StepLiveHost,
+): MethodResult<'job.show'> {
+  const job = carnet.jobs.require(session, id);
+  const frozen = new Map(carnet.steps.frozen(job.id).map((one) => [one.step.id, one]));
+  const views = carnet.steps.views(session, job.id).map((view) => {
+    const held = frozen.get(view.step.id);
+    return held ? frozenView(view, held) : view;
+  });
+  return { title: job.title, steps: liveSteps(carnet, session, job.id, views, host) };
 }
 
 export interface PlanEdit {

@@ -817,6 +817,19 @@ test('a job of five steps and two loops tells the session its steps and end, in 
   expect(s.leads()).toHaveLength(1);
   expect(s.owner()).toBe('orchestrator');
   expect(s.db((open) => open.prepare('SELECT count(*) AS n FROM jobs').get())).toEqual({ n: 1 });
+  const { workspaces } = await s.client().request('state.snapshot', {});
+  const [job] = workspaces.flatMap(({ sessions }) => sessions.flatMap(({ jobs }) => jobs));
+  expect(job!.progress).toEqual({ text: '0 of 5 steps', graph: true });
+  const { title, steps } = await s.client().request('job.show', { session: s.id, job: job!.id });
+  expect(title).toBe('Export CSV');
+  expect(steps.map(({ step, live }) => [step.id, live?.tone])).toEqual([
+    ['s1', 'working'],
+    ['r1', 'next'],
+    ['s2', 'working'],
+    ['r2', 'next'],
+    ['s3', 'next'],
+  ]);
+  expect(steps[1]).toMatchObject({ abbr: 'rv', rounds: 2, after: ['s1'] });
 
   const named = (step: string) =>
     s.db(

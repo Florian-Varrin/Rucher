@@ -39,6 +39,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.pin': { action: 'runners.pin', tool: null, reason: HUMAN },
   'session.unpin': { action: 'runners.unpin', tool: null, reason: HUMAN },
   'job.rename': { action: 'jobs.rename', tool: 'job_rename' },
+  'job.show': { action: 'plans.showJob', tool: null, reason: CLIENT },
   'job.stop': { action: 'runners.stopJob', tool: 'agent_interrupt' },
   'job.done': { action: 'jobs.end', tool: 'job_done' },
   'job.step': { action: 'steps.skip', tool: 'unblock' },

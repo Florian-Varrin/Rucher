@@ -311,6 +311,11 @@ function openPlan(agent: string): void {
   if (session) modal.open({ type: 'plan', session, agent });
 }
 
+function openJob(job: number): void {
+  const session = selectedSession.value?.id;
+  if (session) modal.open({ type: 'job', session, agent: '', job });
+}
+
 // The button goes once the gauge drops.
 function compactFromStatus(): void {
   host.compact();
@@ -536,6 +541,7 @@ onUnmounted(() => {
           @open="(item) => open(item.id)"
           @agent="openAgent"
           @plan="openPlan"
+          @graph="openJob"
         />
       </div>
     </div>
