@@ -20,7 +20,7 @@ export type AgeThresholds = Record<'named' | 'tmp', AgeThreshold>;
 
 export const DEFAULT_AGE_THRESHOLDS: AgeThresholds = {
   named: { past: 3, dormant: 10, archived: 60 },
-  tmp: { past: 1, dormant: 3, archived: 10 },
+  tmp: { past: 2, dormant: 4, archived: 10 },
 };
 
 export interface ActivityOverlay {
