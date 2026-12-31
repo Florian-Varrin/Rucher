@@ -23,7 +23,7 @@ The server starts no agent without room for it: a launch, a resume, a message th
 
 An agent without room waits in a queue, oldest first. A lighter one may start before an older one that does not fit, until that one has waited 10 minutes; nothing then passes it. The agent's note says that it waits and why (`waiting for room: the room is full`), whatever its status, its view carries `waitingForRoom`, and its session is told once. Agents whose turn ended with no hand-in keep their room until someone writes to them: the reason of a full room names them (`the room is full: cache waits for you`). A message to a waiting agent is `queued`, and can be withdrawn. The agent starts by itself, with what was sent to it meanwhile. The queue is kept through a server restart, in its order, with those messages.
 
-**Starting by hand**: `agent.resume` with `force` and the agents' names starts them without room, with a `warning`. It is refused while an emergency limit ([`machine.brake`](../config.md#the-machine)) is passed.
+**Starting by hand**: `agent.resume` with `force` and the agents' names starts them without room, with a `warning`. It is refused during an emergency ([`machine.brake`](../config.md#the-machine)), for as long as one still holds agents or commands frozen or pauses agents.
 
 **What is shown**: the app, `rucher status` and `agent_list` say `waiting for room (level 3)` on a waiting agent, and `paused: board 88 °C for 25 s`, with what was measured when it was paused, on a paused one. They also show the server's current figures, the same words everywhere:
 
@@ -34,7 +34,7 @@ An agent without room waits in a queue, oldest first. A lighter one may start be
 
 In the app, the row of a waiting or paused agent has **Start now…**, which asks you to confirm with the reason it waits or was paused, and is absent during an emergency, for as long as one still holds agents frozen or pauses them. No model is offered it. An agent started by hand is not paused again by a [close limit](#pause-and-emergency-brake) until a limit has passed and the machine is calm again; an emergency takes it like any other.
 
-While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen` or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent and command it holds or pauses. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
+While a limit is close, `rucher server status` says which one and its value (`sensor-a 66 °C, limit 60`: the sensor's critical point, or the limit [in force](#sensors-that-read-high) in its place), with `agents frozen`, `heavy commands frozen` (when only those of sessions or orchestrators are) or `agents paused` in an emergency, and the sentence on a [sensor that reads high](#sensors-that-read-high) when there is one. The app shows none of it, only the reason on each agent and command it holds or pauses. What gets worse shows at once; what gets better, calm included, only once it has lasted 30 seconds, except the end of a freeze.
 
 ### Points that follow use
 
@@ -115,7 +115,7 @@ When the account's usage limit refuses a turn, the server pauses what it stopped
 
 The server keeps its agents from taking the computer to the point where it shuts down, by rule: the brake never asks a model, and near a limit an [orchestrator](#the-orchestrator-chooses) only orders its own agents. The main conversations of sessions, the agents of terminal sessions and any program you started yourself are never touched.
 
-A heavy command counts with its agent, and is frozen or ended with it. That of a session or an orchestrator is never ended: an emergency only freezes it, not its conversation, 30 seconds at a time for as long as the danger lasts.
+A heavy command counts with its agent, and is frozen or ended with it. That of a session or an orchestrator is never ended: an emergency only freezes it, not its conversation. It stays frozen with the agents while some are paused; once none is left to pause, it is frozen 30 seconds at a time and runs a few seconds in between, for as long as the danger lasts.
 
 **Near a limit** ([`machine.close`](../config.md#the-machine)), agents are paused one at a time: the one that costs most of what is short, as measured (memory when memory is low, else processor), then the one started last. The next one is paused only if the limit is still passed after `machine.close.seconds`. An agent whose pause would change nothing is left: one using little, such as an agent that waits for you with nothing at work. What an agent left running when it stopped without handing in counts as its cost, and is ended the same way. What a handed in agent left running, such as a dev server you may be trying, is never touched near a limit, only in an emergency.
 
@@ -125,7 +125,9 @@ A **pause** lets the tool call in progress end, for 2 minutes at most (no new ca
 
 **Going on**: paused agents wait in the [room](#room) queue. They start again one at a time, once no limit has been passed for 2 minutes, and no new agent starts before them. Each continues its conversation, told why it was paused and that what it had left running is gone. `agent.resume` with `force` starts one at once, except during an emergency. A stop of the agent, its job or everything also covers one whose turn is over, such as one that waits for a background command, and one that waits to go on: that one leaves the room queue and stays paused until you resume it by hand or send it a message (`agent_modify` included), a server restart included. After a message it waits for [room](#room) like any paused agent, and the answer to `agent_modify` says so; a token limit still holds it. A pause survives a server restart. An agent that cannot go on, its folder gone or its process failing, is told at once to whoever leads its job, else to the session.
 
-The brake does not reach a running `apply.check`, nor programs left by agents of an earlier server, which are no longer followed after a restart. Windows measures and freezes no process.
+A server that stops lets go what it holds frozen. One that is killed during a freeze cannot: those processes stay frozen until a server starts again, which lets them run first thing.
+
+The brake does not reach a running `apply.check`, nor programs left by agents of an earlier server, which are no longer followed after a restart, except heavy commands that still run: these are found again, and frozen or ended like any other. On Windows no process is measured nor frozen.
 
 ### Sensors that read high
 
@@ -147,6 +149,11 @@ While it runs, the server reads the machine and its agents every 5 seconds. They
 - **Each agent and session**: processor and memory of its Claude Code process and everything that process started, detached processes included, and what it left running after it stopped. The server finds them through the `RUCHER_PROCESS_MARK` variable it sets on Claude Code, which children inherit. A program that erases its variables, as Chrome does, is found through its parent or the Unix session its command opened, and stays counted, and ended with its agent, once both are gone; the server looks for new programs every second for that.
 - **Heavy commands**: a command that carries its own `RUCHER_COMMAND_MARK` is measured apart, and left out of its agent's or session's use, since it has [points of its own](#heavy-commands). It ends with its agent.
 - **Other programs**: processor and memory of everything outside Rucher together, such as an editor, a browser you opened or tests you run in a terminal. Rucher, its app, its agents, its sessions (those in a terminal too) and all they start are never part of it. One exception: after a server restart, a browser that erased its variables and whose parents are gone counts here, since the server no longer knows which agent started it. Measured on Linux only. They lower the [total](#the-total).
-- **Not counted**: a container that an agent starts through a daemon such as Docker is not its child. Programs left running by earlier agents are no longer counted once the server restarts, an update included.
+- **`apply.check`**: it holds its points, but what it uses is not measured: it is part of Rucher, neither its agent's nor another program's.
+- **Not counted**: a container that an agent starts through a daemon such as Docker is not its child. Programs left running by earlier agents are no longer counted once the server restarts, an update included, except heavy commands that still run: these are found again and measured.
 - **Containers**: a server running inside a container, or as a service with a memory limit, reads the memory of the whole host, not of its limit.
 - **macOS and Windows**: no sensor is read. On macOS processes are followed through their parents, so one that detaches before a reading is missed, and other programs are not measured. On Windows processes are not measured.
+
+### The load journal
+
+The server keeps 30 days of what the load did, in its [database](../reference/files-and-env.md): each wait for room, with its reasons, who held the points and the state of the machine meanwhile; each change of an agent's points or of the total, with its cause; each heavy command, with its points, its times, its return code and what it really used, to correct its `points` in the [`heavy`](../config.md#detailed-keys) list. For an `apply.check`, neither the return code nor the use is kept; on Windows, the use is not. No command or screen shows it yet.

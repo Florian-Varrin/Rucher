@@ -66,7 +66,7 @@ Every other key is checked, resolved and shown by `rucher config show`, and wait
 
 ## The machine
 
-`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room agents share and when the machine is too loaded.
+`machine` is read from the global config only, and refused in a `workspace.json` or a profile: there is one machine. It sets the room that agents and heavy commands share, and when the machine is too loaded.
 
 ```json
 {
