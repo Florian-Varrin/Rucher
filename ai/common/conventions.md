@@ -43,7 +43,7 @@
 - A test never checks elapsed time, except to catch a hang, with a limit of at least 1 s: a slow CI machine fails it with nothing broken. Use a fake clock (`vi.useFakeTimers`), count the calls or reads, or hold each side until the other is there.
 - A test waits for what happens, not for a time: `vi.waitFor` always takes a limit, `LONG` from `packages/system/tests/patience.ts`, since its default is 1 s. A shell command that must still be running is held until the test writes a file, not for a `sleep`.
 - Tests clean up their temporary folders: they create them under `tmpdir()`, never at a fixed path, and the shared `globalSetup` removes them (pitfall in `pitfalls.md`, "CLI and tests"). A new package's `vite.config.ts` lists `../system/tests/temp-root.ts` in `test.globalSetup`.
-- Every method and tool that writes has a scenario in `packages/gui/tests/mirror.test.ts`, or a written reason in its `NO_SCENARIO`: the test reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
+- Every method and tool that writes has a scenario in a `packages/gui/tests/mirror-*.test.ts` story, its key listed in `STORY_KEYS`, or a written reason in `NO_SCENARIO` (both in `mirror-keys.ts`): a story reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
 
 ## Local data
 
