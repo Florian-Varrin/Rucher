@@ -154,6 +154,92 @@ test('an agent named on the Main line leaves Waiting on the user until the line 
   expect(waiting()).toEqual(['cart']);
 });
 
+test('a Main line written before the hand-in does not hide the agent', () => {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'cart', task: 't', kind: 'plan' });
+  carnet.table.set(SESSION, { text: 'cart revising plan' });
+  carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
+  const read = () => carnet.status.view({ session: SESSION });
+  const listed = () => {
+    const [session] = read().sessions;
+    return [session?.waiting.map((line) => line.name), session?.waitingCount];
+  };
+  expect(listed()).toEqual([['cart'], 1]);
+  expect(carnet.status.waitingCount(carnet.sessions.require(SESSION))).toBe(1);
+  expect(renderStatus(read())).not.toContain('Waiting on the user\n  nothing');
+  carnet.table.set(SESSION, { text: 'cart plan under discussion' });
+  expect(listed()).toEqual([[], 0]);
+  expect(carnet.status.waitingCount(carnet.sessions.require(SESSION))).toBe(0);
+  expect(renderStatus(read())).toContain('Waiting on the user\n  nothing');
+});
+
+function handedIn(kind: 'plan' | 'implement' = 'plan') {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'cart', task: 't', kind });
+  carnet.agents.start(SESSION, { name: 'worker', task: 't', kind: 'implement' });
+  carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
+  const waiting = () => {
+    const session = carnet.sessions.require(SESSION);
+    const names = carnet.status.session(session).waiting.map((line) => line.name);
+    expect(carnet.status.waitingCount(session)).toBe(names.length);
+    return names;
+  };
+  return { carnet, waiting };
+}
+
+test('a blocker closing outdates a line written while it held the agent', () => {
+  const { carnet, waiting } = handedIn();
+  carnet.agents.update(SESSION, 'cart', { status: 'review', blockedOn: 'worker' });
+  carnet.table.set(SESSION, { text: 'cart waits on worker' });
+  expect(waiting()).toEqual([]);
+  carnet.agents.drop(SESSION, 'worker');
+  expect(waiting()).toEqual(['cart']);
+});
+
+test('a recall from Later outdates a line written while the agent was put off', () => {
+  const { carnet, waiting } = handedIn();
+  stepAgent(carnet, SESSION, { name: 'cart', step: 'later_after', after: 'worker' });
+  carnet.table.set(SESSION, { text: 'cart put off until worker is done' });
+  expect(waiting()).toEqual([]);
+  carnet.agents.finish(SESSION, 'worker', { reportPath: 'w.md', hasQuestions: false });
+  expect(waiting()).toEqual(['cart', 'worker']);
+});
+
+test('a blocked apply outdates a line written while it ran', () => {
+  const { carnet, waiting } = handedIn('implement');
+  const agent = carnet.agents.get(SESSION, 'cart')!;
+  const [entry] = carnet.applies.enqueue([{ agentId: agent.id, repos: ['/repo'] }]);
+  carnet.table.set(SESSION, { text: 'cart being applied' });
+  expect(waiting()).toEqual([]);
+  carnet.applies.lock({ repos: ['/repo'], operation: 'apply', applyId: entry!.id });
+  carnet.applies.move(entry!.id, 'blocked', {
+    blocked: [{ repo: '/repo', cause: 'conflict', files: ['a'], lines: [] }],
+  });
+  expect(waiting()).toEqual(['cart']);
+});
+
+test('deferring the review that held an agent outdates an older line', () => {
+  const { carnet, waiting } = handedIn('implement');
+  carnet.agents.start(SESSION, { name: 'check', task: 't', kind: 'review', target: 'cart' });
+  carnet.findings.replace(SESSION, 'check', [{ severity: 'blocking', text: 'x' }]);
+  carnet.agents.finish(SESSION, 'check', { reportPath: 'c.md', hasQuestions: false });
+  carnet.table.set(SESSION, { text: 'cart waits on its review' });
+  expect(waiting()).toEqual(['check']);
+  carnet.findings.decide(SESSION, 'check', [{ n: 1, decision: 'deferred' }]);
+  expect(waiting()).toContain('cart');
+});
+
+test('a move to discussing keeps the agent on the Main line, an answer lists it', () => {
+  const { carnet, waiting } = handedIn();
+  carnet.table.set(SESSION, { text: 'cart plan under discussion' });
+  carnet.agents.update(SESSION, 'cart', { status: 'discussing' });
+  expect(waiting()).toEqual([]);
+  carnet.table.set(SESSION, { text: 'cart questions' });
+  stepAgent(carnet, SESSION, { name: 'cart', step: 'answered' });
+  expect(carnet.table.get(SESSION)?.text).toBe('cart questions');
+  expect(waiting()).toEqual(['cart']);
+});
+
 test('every open agent shows in a section, Running taking those no other one shows', () => {
   const { carnet } = withSession();
   for (const name of ['cart', 'cart-badge', 'worker']) {

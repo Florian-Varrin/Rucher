@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { createWorkspace, endsWakeText, openCarnetStore } from '@rucher/core';
+import { createWorkspace, endsWakeText, isEndsWake, openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { createMachineMonitor, databasePath } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
@@ -589,4 +589,8 @@ test('a wake tells the session to decide only what is its own to judge', () => {
   const mixed = endsWakeText([look, { name: 'scan', how: 'ended', yours: true }]);
   expect(mixed).toContain('scan waits on you');
   expect(mixed).toContain('For the rest, say in one or two lines what is ready');
+  expect(mixed).toContain('Leave any choice the human kept for themselves');
+  const asks = endsWakeText([{ ...look, asks: true }]);
+  expect(asks).toContain('look asks the human, who sees the question: do not answer it');
+  expect(isEndsWake(asks)).toBe(true);
 });

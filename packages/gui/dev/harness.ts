@@ -685,6 +685,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       effort: () => [],
     },
     clearCommands: ['clear'],
+    givesSessionState: true,
     models: () =>
       Promise.resolve(
         (options.models ?? ['scripted']).map((id, at) => ({ id, default: at === 0 })),

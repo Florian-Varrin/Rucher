@@ -38,6 +38,10 @@ import { proposalVersion } from '../proposal-version.ts';
 export interface ViewCapabilities {
   // The harness can compact a conversation.
   compact: boolean;
+  // Why a held session cannot leave for a terminal.
+  detachBlocked?: string | undefined;
+  // What differs for one session, as with its harness.
+  ofSession?: (session: string) => { compact: boolean; detachBlocked?: string | undefined };
   // Known only to the process that runs the agents.
   inTurn?: (agent: number) => boolean;
   // What declaring a job done offers; absent where it cannot be.
@@ -128,7 +132,10 @@ export function sessionCan(
     resume: served && !held && live,
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
-    detach: held && live,
+    detach: held && live && !capabilities.detachBlocked,
+    ...(held && live && capabilities.detachBlocked
+      ? { detachBlocked: capabilities.detachBlocked }
+      : {}),
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
     done: session.activity === 'idle' && session.age === 'recent',
@@ -336,7 +343,7 @@ export function enrichStatusView(
       );
       const can = sessionCan(
         session,
-        capabilities,
+        { ...capabilities, ...capabilities.ofSession?.(session.id) },
         doneBlockers(session, asked ?? [], capabilities.inTurn),
       );
       const { inTurn } = capabilities;

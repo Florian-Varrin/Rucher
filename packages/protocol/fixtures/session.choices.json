@@ -1,0 +1,29 @@
+{
+  "method": "session.choices",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 79,
+    "method": "session.choices",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 79,
+    "result": {
+      "harness": "claude-code",
+      "model": "opus",
+      "effort": "high",
+      "models": [
+        { "id": "opus", "label": "Opus", "default": true },
+        { "id": "sonnet", "label": "Sonnet" }
+      ],
+      "efforts": ["low", "medium", "high"],
+      "harnesses": [
+        { "id": "claude-code" },
+        { "id": "grok-build", "unavailable": "no account is connected" }
+      ]
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import { COMMAND_MARK } from '@rucher/system';
+import { COMMAND_CHANNEL } from './command-channel.ts';
 import { allInterfaces } from './harnesses/registry.ts';
 
 const RUCHER_SESSION_ENV = [
@@ -6,6 +8,8 @@ const RUCHER_SESSION_ENV = [
   'RUCHER_PROMPT_VERSION',
   'RUCHER_VERSION',
   'RUCHER_WS',
+  COMMAND_CHANNEL,
+  COMMAND_MARK,
 ];
 
 /**

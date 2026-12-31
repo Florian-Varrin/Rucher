@@ -1,0 +1,83 @@
+{
+  "method": "job.show",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "method": "job.show",
+    "params": {
+      "session": "cache",
+      "job": 4
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "result": {
+      "title": "Export CSV",
+      "steps": [
+        {
+          "step": {
+            "id": "s1",
+            "title": "Export route",
+            "kind": "implement",
+            "brief": {
+              "goal": "Export the cart as CSV",
+              "why": "Support copies it by hand",
+              "done": "The file opens in a spreadsheet"
+            }
+          },
+          "wave": 1,
+          "column": 0,
+          "row": 0,
+          "after": [],
+          "state": "running",
+          "waitsOn": [],
+          "move": null,
+          "agent": "export-route",
+          "round": 0,
+          "abbr": "im",
+          "runTag": "claude·cold·opus·medium",
+          "level": 2,
+          "live": {
+            "text": "at work",
+            "tone": "working"
+          }
+        },
+        {
+          "step": {
+            "id": "r1",
+            "title": "Route review",
+            "kind": "review",
+            "brief": {
+              "goal": "Export the cart as CSV",
+              "why": "Support copies it by hand",
+              "done": "The file opens in a spreadsheet"
+            },
+            "target": "s1",
+            "loop": {
+              "back": "s1"
+            }
+          },
+          "wave": 2,
+          "column": 1,
+          "row": 0,
+          "after": ["s1"],
+          "state": "waiting",
+          "waitsOn": ["s1"],
+          "move": null,
+          "agent": null,
+          "round": 0,
+          "rounds": 3,
+          "abbr": "rv",
+          "runTag": "claude·cold·opus·high",
+          "level": 1,
+          "live": {
+            "text": "waits for Export route",
+            "tone": "next",
+            "why": "Waits for Export route."
+          }
+        }
+      ]
+    }
+  }
+}

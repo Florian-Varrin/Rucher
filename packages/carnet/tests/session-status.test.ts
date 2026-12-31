@@ -117,13 +117,18 @@ test('age counts active days of the workspace after the idle day, per kind thres
   const other = newSession(ctx, 'o');
   const states = () => sessionStates(ctx, [named, temp, other]);
   expect(states().get('n')?.age).toBe('recent');
-  for (const day of [2, 3]) activeOn(ctx, at, 'o', day);
+  activeOn(ctx, at, 'o', 2);
+  expect(states().get('t')?.age).toBe('recent');
+  activeOn(ctx, at, 'o', 3);
   expect(states().get('t')?.age).toBe('past');
   expect(states().get('n')?.age).toBe('recent');
   activeOn(ctx, at, 'o', 4);
+  expect(states().get('t')?.age).toBe('past');
+  expect(states().get('n')?.age).toBe('past');
+  activeOn(ctx, at, 'o', 5);
   expect(states().get('t')?.age).toBe('dormant');
   expect(states().get('n')?.age).toBe('past');
-  for (const day of [5, 6, 7, 8, 9, 10, 11]) activeOn(ctx, at, 'o', day);
+  for (const day of [6, 7, 8, 9, 10, 11]) activeOn(ctx, at, 'o', day);
   expect(states().get('t')?.age).toBe('archived');
   expect(states().get('n')?.age).toBe('dormant');
 });
@@ -157,7 +162,7 @@ test('promote and demote only change which thresholds apply', () => {
   const { ctx, at } = setup();
   const temp = newSession(ctx, 't', 'temp');
   newSession(ctx, 'o');
-  for (const day of [2, 3, 4]) activeOn(ctx, at, 'o', day);
+  for (const day of [2, 3, 4, 5]) activeOn(ctx, at, 'o', day);
   expect(sessionState(ctx, temp).age).toBe('dormant');
   const promoted = promoteSession(ctx, 't', 'kept');
   expect(sessionState(ctx, promoted).age).toBe('past');
@@ -235,6 +240,15 @@ test('an agent named on the Main line does not make an ended session wait', () =
   insertAgent(ctx, { name: 'cache', status: 'review', kind: 'plan' });
   setTable(ctx, 'a', { text: 'cache: reading the report' });
   expect(sessionState(ctx, session).activity).toBe('idle');
+});
+
+test('a Main line older than the status of the agent it names lets an ended session wait', () => {
+  const { ctx } = setup();
+  const session = newSession(ctx, 'a');
+  setTable(ctx, 'a', { text: 'cache: revising the plan' });
+  insertAgent(ctx, { name: 'cache', status: 'review', kind: 'plan' });
+  ctx.db.prepare('UPDATE agents SET status_since = ?').run('2026-01-01T12:00:01.000Z');
+  expect(sessionState(ctx, session).activity).toBe('waiting');
 });
 
 test('the age sweep skips a session whose process is still live', () => {

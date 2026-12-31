@@ -64,3 +64,18 @@ test('git calls carry their verb, subcommand and every directory they act on', (
 test('sh -c strings are read one level deep only', () => {
   expect(gitCalls(`bash -c "bash -c 'git commit'"`, '/w')).toEqual([]);
 });
+
+test.each([
+  'timeout 9 git commit -m x',
+  '/usr/bin/timeout 9 git commit -m x',
+  '/usr/bin/env A=1 /usr/bin/nice git commit',
+  'timeout -k 1 -s TERM 9 git commit',
+  'nice -n 5 git commit',
+  'stdbuf -oL git commit',
+  'stdbuf -o L git commit',
+  'setsid -w git commit',
+  'find . -name a -exec git commit -m x \\;',
+  'find . -execdir git commit {} +',
+])('sees the git call in %s', (command) => {
+  expect(gitCalls(command, '/repo').map((call) => call.verb)).toEqual(['commit']);
+});

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { QuestionData } from '@rucher/protocol';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Markdown from '../chat/Markdown.vue';
 import JobDone from '../desk/JobDone.vue';
@@ -8,6 +9,7 @@ import TextEditor from '../ui/TextEditor.vue';
 import { vimStore } from '../ui/vim.ts';
 import { notesOf } from './graph.ts';
 import PlanGraph from './PlanGraph.vue';
+import { movingOf } from './moving.ts';
 import { createPlanView } from './plan.ts';
 import { changed, type Modal } from './store.ts';
 
@@ -28,6 +30,11 @@ const edit = computed(() => view.edit());
 const dirty = computed(() => edit.value !== undefined && changed(edit.value));
 const editable = computed(() => props.served && state.plan !== null && !state.plan.frozen);
 const answered = computed(() => state.questions.filter((question) => question.answer !== null));
+// The user knows their own answers.
+const answeredFor = ({ answeredBy }: QuestionData) =>
+  answeredBy === 'session' || answeredBy === 'orchestrator'
+    ? `Answered by the ${answeredBy}`
+    : undefined;
 const reading = ref<HTMLElement | null>(null);
 const editor = ref<InstanceType<typeof TextEditor> | null>(null);
 const graph = ref<InstanceType<typeof PlanGraph> | null>(null);
@@ -82,7 +89,7 @@ const arrived = computed(() =>
 // An unsaved edit elsewhere is not written behind.
 const choices = computed(() => (elsewhere.value ? null : state.choices));
 watch(
-  () => [current.value, state.plan] as const,
+  () => [current.value, state.plan, JSON.stringify(props.desk.state.snapshot?.harnesses)] as const,
   () => void view.choose(current.value),
 );
 
@@ -94,25 +101,7 @@ const job = computed(() =>
     ?.view?.jobs.find((one) => one.progress?.plan === props.agent),
 );
 
-// The snapshot alone, so a change is read once: its `seq` moves with every change entry, the rest
-// with what only events tell, an ask of a runner or the machine's room.
-const moving = computed(() => {
-  const found = treeOf(props.desk.state)
-    .flatMap((workspace) => workspace.sessions)
-    .find((item) => item.id === props.session);
-  return JSON.stringify([
-    props.desk.state.snapshot?.seq,
-    found?.pending.map((item) => [item.id, item.title]),
-    found?.view?.jobs.map((job) => job.steps),
-    found?.view?.agents.map((one) => [
-      one.name,
-      one.status,
-      one.state,
-      one.note,
-      one.waitingForRoom,
-    ]),
-  ]);
-});
+const moving = computed(() => movingOf(props.desk.state, props.session));
 watch(moving, () => void view.load());
 const live = computed(() => steps.value.some((step) => step.live));
 const stale = computed(() => props.desk.state.connection !== 'open' && live.value);
@@ -301,7 +290,10 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
         <dl data-testid="plan-answers">
           <template v-for="question in answered" :key="question.n">
             <dt>{{ question.n }}. {{ question.text }}</dt>
-            <dd>{{ question.answer }}</dd>
+            <dd>
+              {{ question.answer }}
+              <small v-if="answeredFor(question)">{{ answeredFor(question) }}</small>
+            </dd>
           </template>
         </dl>
       </template>

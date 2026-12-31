@@ -23,6 +23,7 @@ import {
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
+  preToolUse,
   sessionStart,
   subagentStart,
   subagentStop,
@@ -904,4 +905,25 @@ test('under an older server a hook says what to run, lets the turn go on and wri
   expect(io.errors.join('')).toContain('rucher server stop --force');
   expect(readFileSync(path).equals(before)).toBe(true);
   expect(existsSync(backupsDirectory(env))).toBe(false);
+});
+
+test('a terminal session runs what is under rucher run at once, judged by its own rules', () => {
+  const { root, env } = workspace();
+  const call = (command: string, tool = 'Bash') => {
+    const io = makeIo({ env });
+    const payload = { session_id: SESSION, cwd: root, tool_name: tool, tool_input: { command } };
+    expect(preToolUse(JSON.stringify(payload), io)).toBe(0);
+    expect(io.errors).toEqual([]);
+    return io.output.length > 0 ? JSON.parse(io.output.join('')).hookSpecificOutput : undefined;
+  };
+  expect(call('pnpm test')).toBeUndefined();
+  expect(call('rucher run -- pnpm test && git push')).toEqual({
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: 'pnpm test && git push' },
+    additionalContext: expect.stringContaining('without waiting'),
+  });
+  expect(call('rucher run -- git push', 'Monitor')).toMatchObject({ permissionDecision: 'deny' });
+  expect(call('$(echo rucher) run -- pnpm test; rucher run pnpm test')).toMatchObject({
+    permissionDecision: 'deny',
+  });
 });

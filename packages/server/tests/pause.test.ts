@@ -102,6 +102,9 @@ function fakeMachine() {
     aboveFor: () => seen.nearFor,
     track: () => undefined,
     usage: () => owners,
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -849,6 +852,58 @@ linux('a pause given up for a hand in gives the runner its messages again', asyn
 });
 
 const never = () => new Promise<never>(() => undefined);
+
+linux('a message read during a pause is not sent again', async () => {
+  const { client, session, machine, launch, lines } = await serve();
+  const one = await launch('one');
+  const build = await program(IDLE);
+  machine.used.set(one.id, { cpu: 3, memory: 0, processes: [build.ref] });
+  report(one.runner, 'started');
+  one.runner.holding = true;
+  Object.assign(one.runner, { withdraw: undefined });
+  const interrupt = one.runner.interrupt.bind(one.runner);
+  one.runner.interrupt = async () => {
+    await one.runner.read('prompt');
+    await settle();
+    await interrupt();
+  };
+  await settle();
+  await client.request('chat.send', {
+    session,
+    target: { to: 'agent', name: 'one' },
+    text: 'one more thing',
+  });
+  machine.state.temperature = 83;
+  machine.state.nearFor = 60_000;
+  machine.read();
+  await settle();
+  report(one.runner, 'done');
+  await until(() => lines('agent.paused').length === 1, 'the pause');
+  machine.used.clear();
+  machine.cool();
+  await until(() => (one.runners()[1]?.sent.length ?? 0) > 0, 'the resume');
+  await settle();
+  expect(one.runners()[1]!.sent.map((input) => input.text)).toEqual([
+    expect.stringContaining('You were paused'),
+  ]);
+});
+
+linux('a runner is told to keep what a handed in agent left, even in mid-turn', async () => {
+  const { root, client, session, launch, agent } = await serve();
+  const done = await launch('done');
+  const busy = await launch('busy');
+  const handed = handIn(root, 'done');
+  await done.runner.send({ text: `${handed.text}\nstay` });
+  await until(() => agent('done').pendingStatus !== null, 'the hand in');
+  report(busy.runner, 'started');
+  const dropped = await launch('dropped');
+  report(dropped.runner, 'started');
+  await client.request('agent.close', { session, agent: 'dropped' });
+  expect(dropped.runner.keptProcesses).toBe(false);
+  await client.request('session.close', { session });
+  expect(done.runner.keptProcesses).toBe(true);
+  expect(busy.runner.keptProcesses).toBe(false);
+});
 
 linux('a runner that never answers an interrupt or a close does not hold the pause', async () => {
   const { machine, launch, lines } = await serve({ toolWaitMs: 50 });

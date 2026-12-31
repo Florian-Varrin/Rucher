@@ -102,6 +102,7 @@ import {
   sensorOverride,
   roomSettings,
   sensorContext,
+  heavyList,
   triagedContexts,
   replyLineView,
   settleApplyReply,
@@ -110,6 +111,7 @@ import {
   type ReplyOutcome,
   type Session,
   type PendingList,
+  type StepLiveHost,
   type StoredReplyLine,
   withoutSessionEnv,
   takeOldWorkflowsWarning,
@@ -175,6 +177,7 @@ import {
   serverLogPath,
   serverSocketPath,
   takeServerLock,
+  versionWarning,
 } from '@rucher/system';
 import { definitionHandlers } from './definitions.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
@@ -189,6 +192,7 @@ import { stopRunningAgents } from './agent-runners.ts';
 import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
+import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
 import { CHECK_LEVEL, Room } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
@@ -230,13 +234,18 @@ export interface ServerOptions {
   // How long session.close waits for a runner to stop before releasing it anyway.
   closeTimeoutMs?: number;
   compactTimeoutMs?: number;
+  // How long a read of a harness's models and availability is waited for.
+  harnessReadTimeoutMs?: number;
   wakeDelayMs?: number;
   log?: Log;
-  harnessStatus?: HarnessStatus;
   // The machine and the agents' processes, read while the server runs.
   machine?: MachineMonitor;
   // How long a pause and the brake wait; the defaults suit a real machine.
   pause?: (PauserTimes & { toolWaitMs?: number; answerMs?: number }) | undefined;
+  // Shares out the points of heavy commands; absent, none reserves any and none is refused for it.
+  commands?: CommandRoom;
+  // How this machine runs `rucher`, for the commands of its agents.
+  rucher?: readonly string[];
   // What chooses who starts, the plain rule unless said.
   decider?: Decider;
   // How often the server notes it is alive and looks for agents that stopped.
@@ -258,16 +267,16 @@ export interface MainChannel {
   processStarted(session: string, agent: number | undefined, pid: number, mark: string): void;
   // Being paused, it starts no new tool call.
   agentPausing(agent: number): boolean;
+  // Heavy commands reserve their points.
+  readonly reserves: boolean;
+  // `rucher run` was taken out of a call: its command reserves once it starts.
+  noteCommand(session: string, agent: number | undefined, command: string): void;
 }
 
-export interface HarnessStatus {
-  id: string;
-  path: string;
-  version: string | null;
-  minimum: string | null;
-  source: string;
-  warning: string | null;
-}
+const ownerOf = (session: string, agent: number | undefined) => ({
+  session,
+  ...(agent === undefined ? {} : { agent }),
+});
 
 export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
@@ -279,6 +288,12 @@ export interface RunningServer {
   readonly machine: MachineMonitor;
   // Resolves once the server has stopped, by a client or when idle.
   readonly stopped: Promise<void>;
+}
+
+function binaryStatus({ id, binary }: Harness) {
+  if (!binary) return null;
+  const { path, version, minimum, source } = binary;
+  return { id, path, version, minimum, source, warning: versionWarning(binary) };
 }
 
 interface Connection {
@@ -411,9 +426,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     calmMs: options.pause?.calmMs,
   });
   let pauser: Pauser | undefined;
+  let commands: HeavyCommands | undefined;
   let unread: (() => void) | undefined;
   let relay: Relay;
   let harness: Harness;
+  let others: readonly Harness[] = [];
   let applies: ApplyEngine | undefined;
   // Applies a call of the main waits for, with the lines its answer makes needless.
   const asked = new Map<number, number[]>();
@@ -794,6 +811,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   // What a client may do with each entry.
+  const stepHost = (carnet: Carnet, session: Session): StepLiveHost => ({
+    items: runners.pending(carnet, session),
+    waitReason: (agent) => runners.waitReason(agent),
+    closed: !runners.isOpen(session.id),
+  });
+
   function offered(carnet: Carnet, repo: ApplyRepo): ApplyRepo {
     const closed = (entry: ApplyEntry) =>
       carnet.agents.byId(carnet.applies.agentId(entry.id)!)!.status === 'closed';
@@ -1317,9 +1340,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       params.decisions,
       params.override === true,
     );
+    const { forkUnavailable, efforts } = runners.launchHost(session);
     const fixes = launchFixes(carnet, session.id, result, params.decisions, {
-      forkUnavailable: runners.forkUnavailable(session),
-      efforts: (model) => harness.capabilities.effort(model),
+      forkUnavailable,
+      efforts,
     });
     if (runsAgents(carnet, session.id)) {
       gestureLine(
@@ -1452,7 +1476,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logPath: log.path,
       data: dataStatus(store!.workspace(null)),
       mcp: mcp ? { url: mcp.url } : null,
-      harness: options.harnessStatus ?? null,
+      harness: binaryStatus(harness),
       compact: runners.compactAvailable(),
       harnesses: runners.harnesses(),
       ...(pauser?.shown() ? { machine: pauser.shown() } : {}),
@@ -1473,6 +1497,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const read = () => {
         const capabilities = {
           compact: runners.compactAvailable(),
+          ofSession: (id: string) => {
+            const session = store!.forSession(id).sessions.require(id);
+            return {
+              compact: runners.compactAvailable(session),
+              detachBlocked: runners.detachBlocked(session),
+            };
+          },
           inTurn: (agent: number) => runners.runtime.inTurn!(agent),
         };
         const workspaces = names.map((name) => {
@@ -1581,7 +1612,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         sessions: found.slice(0, params.limit).map(({ score: _score, ...match }) => match),
       };
     },
-    'session.create': (params: Parameters<Runners['create']>[0]) => {
+    'session.choices': async (params: MethodParams<'session.choices'>) => {
+      await runners.readModels();
+      return runners.choices(params);
+    },
+    'session.create': async (params: Parameters<Runners['create']>[0]) => {
+      // What the harness offers, and why it cannot run, is checked against this.
+      await runners.readModels();
       sweepAged([params.workspace]);
       return { session: runners.create(params) };
     },
@@ -1615,6 +1652,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (job.title !== from)
         tellMain(connection, carnet, session.id, [jobRenamedContext(job, from)]);
       return { job: { id: job.id, title: job.title } };
+    },
+    'job.show': (params: MethodParams<'job.show'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return carnet.plans.showJob(session.id, params.job, stepHost(carnet, session));
     },
     'job.stop': async (params: MethodParams<'job.stop'>) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -1768,13 +1809,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.before === undefined && params.after === undefined
           ? { queued: runners.queued(session.id, agent, thread) }
           : {};
-      const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
       const timed = (page: HistoryPage) =>
         page.messages.map((message) => ({ ...message, at: message.at ?? null }));
       if (params.thread !== undefined) {
         const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
         const page = await threadHistory(
-          options.history,
+          runners.historyOf(agent.harness),
           agent.harnessRef,
           agentFence(carnet, agent).cwd,
           carnet.discussions.turns(discussion.id),
@@ -1795,6 +1835,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const { cwd } = ref ? agentFence(carnet, agent) : { cwd: '' };
         const actions =
           agent.role === 'orchestrator' ? actionLines(carnet, session.id, agent.name) : [];
+        const read = (kept: string, folder: string, extra = query) =>
+          runners.historyOf(agent.harness)(kept, folder, extra);
         const own = actions.length
           ? await mainHistory(
               async (extra) => {
@@ -1834,10 +1876,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           left.at.localeCompare(right.at) || Number('message' in right) - Number('message' in left),
       );
       const ref = session.harnessRef ?? session.id;
+      const history = runners.historyOf(session.harness);
       const { page, messages } = await mainHistory(
         async (extra) => {
           const page: HistoryPage = session.cwd
-            ? await read(ref, session.cwd, extra)
+            ? await history(ref, session.cwd, extra)
             : { messages: [], start: 0, total: 0 };
           return { ...page, messages: timed(page) };
         },
@@ -1901,11 +1944,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       refusalNoted(params.session, 'start', startedName(params), async () => {
         const messageAt = new Date().toISOString();
         // Read first: nothing may yield between the checks below and the write.
-        const models = await runners.readModels();
-        const efforts = (model: string) => harness.capabilities.effort(model);
+        await runners.readModels();
         const { carnet, session } = runners.resolve(params.session);
         runners.refuseWhileClosing(session);
-        const forkUnavailable = runners.forkUnavailable(session);
+        const { forkUnavailable, efforts, models } = runners.launchHost(session);
         const stored =
           params.proposal !== undefined
             ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
@@ -1965,7 +2007,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return {
           agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
           mode: result.cold ? 'cold' : 'fork',
-          harness: (result.run.harness ?? harness.id) as HarnessId,
+          harness: (result.run.harness ?? session.harness ?? harness.id) as HarnessId,
           model: result.run.model ?? null,
           effort: isEffort(result.agent.effort) ? result.agent.effort : null,
           sources: result.sources,
@@ -1976,12 +2018,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }),
     'agent.promote': (params: MethodParams<'agent.promote'>, connection) =>
       refusalNoted(params.session, 'promote', [params.agent], async () => {
-        const models = await runners.readModels();
-        const efforts = (model: string) => harness.capabilities.effort(model);
+        await runners.readModels();
         const { carnet, session } = runners.resolve(params.session);
         runners.refuseWhileClosing(session);
+        const { forkUnavailable, efforts, models } = runners.launchHost(session);
         const result = carnet.agents.promoteWith(session.id, params.agent, {
-          forkUnavailable: runners.forkUnavailable(session),
+          forkUnavailable,
           kind: params.kind,
           isolated: params.isolated,
           baseCommit: params.baseCommit,
@@ -2092,15 +2134,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { agent: carnet.status.agent(agent) };
     },
     'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
-      const models = await runners.readModels();
+      await runners.readModels();
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const { label: _label, recommended: _recommended, ...pick } = params.option;
-      const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
-        forkUnavailable: runners.forkUnavailable(session),
-        efforts: (model) => harness.capabilities.effort(model),
-        models,
-      });
+      const result = carnet.agents.next(
+        session.id,
+        params.agent,
+        pick,
+        params.text,
+        runners.launchHost(session),
+      );
       const done = result.server
         ? await serverGesture(connection, session.id, { agent: params.agent, ...result.server })
         : result.done;
@@ -2196,11 +2240,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { session: _session, ...input } = params;
       const mainTokens =
         session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
+      await runners.readModels();
       return carnet.suggestLaunch(session.id, input, {
-        forkUnavailable: runners.forkUnavailable(session),
+        ...runners.launchHost(session),
         mainTokens,
-        efforts: (model) => harness.capabilities.effort(model),
-        models: await runners.readModels(),
       });
     },
     'launch.request': async (params: MethodParams<'launch.request'>) => {
@@ -2208,12 +2251,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { proposal: await runners.request(reference, request) };
     },
     'launch.prepare': async (params: ParsedMethodParams<'launch.prepare'>) => {
-      const models = await runners.readModels();
+      await runners.readModels();
       const { session: reference, proposal, ...fields } = params;
       const { carnet, session } = runners.resolve(reference);
+      const { forkUnavailable, efforts, models } = runners.launchHost(session);
       const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
-        forkUnavailable: runners.forkUnavailable(session),
-        efforts: (model) => harness.capabilities.effort(model),
+        forkUnavailable,
+        efforts,
         ...(models.length ? { models } : {}),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
@@ -2324,11 +2368,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.agent,
         params.version,
         runners.launchHost(session),
-        () => ({
-          items: runners.pending(carnet, session),
-          waitReason: (agent) => runners.waitReason(agent),
-          closed: !runners.isOpen(session.id),
-        }),
+        () => stepHost(carnet, session),
       );
     },
     'plan.save': (params: MethodParams<'plan.save'>, connection) =>
@@ -2359,6 +2399,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           field: params.field,
           value: params.value,
           atWork: (agent) => runners.runtime.atWork!(agent),
+          host: runners.launchHost(runners.resolve(params.session).session),
         }),
       ),
     'pending.list': (params: { session: string }) => {
@@ -2656,21 +2697,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     store.workspace(null).agentLines.purge();
     store.workspace(null).replies.purge();
+    store.workspace(null).loadJournal.purge();
     sweepAged();
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();
     relay = new Relay(store, feed);
+    commands = options.commands && heavyCommands(options.commands);
     const channel: MainChannel = {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
       agentToolDone: (agent) => runners.agentToolDone(agent),
       agentPausing: (agent) => runners.agentPausing(agent),
+      reserves: commands !== undefined,
+      noteCommand: (session, agent, command) => commands?.note(ownerOf(session, agent), command),
       processStarted: (session, agent, pid, mark) =>
-        machine.track({ session, ...(agent === undefined ? {} : { agent }) }, mark, pid),
+        machine.track(ownerOf(session, agent), mark, pid),
     };
     harness = options.harness(store, channel);
+    others = options.otherHarnesses?.(store, channel) ?? [];
     runners = new Runners({
-      others: options.otherHarnesses?.(store, channel),
+      others,
       pick: (lead, names) => chooser.pick(lead, names),
       store,
       env,
@@ -2688,8 +2734,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
       compactTimeoutMs: options.compactTimeoutMs,
+      harnessReadTimeoutMs: options.harnessReadTimeoutMs,
       room,
       machine,
+      commands,
       thaw: (agent) => pauser?.release(agent),
       spare: (agent) => pauser?.spare(agent),
       emergency: () => pauser?.emergency(),
@@ -2700,7 +2748,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     scheduler = new Scheduler({
       store,
       runners,
-      harness,
       // Not awaited: the ready steps ask for room together.
       run: (effects) => {
         for (const effect of effects) void carryOut([effect]);
@@ -2752,7 +2799,35 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   if (process.platform !== 'win32') chmodSync(socketPath, 0o600);
   log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
-  if (options.harnessStatus?.warning) log.write(`warning: ${options.harnessStatus.warning}`);
+  for (const one of [harness, ...others]) {
+    const warning = one.binary && versionWarning(one.binary);
+    if (warning) log.write(`warning: ${warning}`);
+  }
+  // Not awaited: a harness slow to answer does not hold the server back.
+  void runners.readModels();
+
+  function heavyCommands(shares: CommandRoom): HeavyCommands {
+    const { loadJournal } = store!.workspace(null);
+    return new HeavyCommands({
+      env,
+      room: shares,
+      machine,
+      rucher: options.rucher ?? [process.execPath, process.argv[1]!],
+      heavy: (session) => heavyList(store!.forSession(session)),
+      journal: {
+        ask: ({ session, agent = null }, command, points) => {
+          const agentName =
+            agent === null ? null : (store!.workspace(null).agents.byId(agent)?.name ?? null);
+          return loadJournal.askCommand({ session, agent, agentName, command, points });
+        },
+        start: (id) => loadJournal.startCommand(id),
+        end: (id, end) => loadJournal.endCommand(id, end),
+        open: () => loadJournal.openCommands().map(({ id }) => id),
+      },
+      ended: (command) => runners.commandEnded(command),
+      log: (line) => log.write(line),
+    });
+  }
 
   function readChanges(read: 'poll' | 'settleAll'): void {
     try {
@@ -3017,6 +3092,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);
+      commands?.stop();
       machine.stop();
       unread?.();
       // Before anything is asked of them.

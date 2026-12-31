@@ -1,89 +1,63 @@
 # @rucher/gui
 
-## 0.2.0-beta.5
-
-### Minor Changes
-
-- 371a15a: The app's specs are now a panel under the sessions, which you can resize and fold, instead of a window opened from the top bar. An entry opens in its own reading window.
-
-## 0.2.0-beta.4
+## 0.2.0
 
 ### Minor Changes
 
 - 4360796: Applied work you allowed to commit is committed without you, after the work it depends on. The Applies panel stays current, with one row per agent.
-- 4360796: A conflict or a failed check is sent back to its agent by itself, and the app says who works on it. You get the choices once nobody does.
-- 4360796: A job's finished agents fold into one line that opens onto their threads and reports, and the button that ends a job reads "Mark job as done".
-- 4360796: The app's views stay up to date whatever made the change, and you are notified of everything new that waits on you.
-- 4360796: A preset launched from the message field, such as `/feature`, shows in the thread as your own message.
-- 4360796: The protocol changes again: update the CLI and the desktop app together.
-- 4360796: The up arrow takes a queued message back into the message field.
-- 4360796: Attach, move and detach spec folders from the app's Specs window or its palette.
-- 4360796: A read-only `spec-index` agent creates or regenerates a spec's index, from the app too. Rucher writes the file once you accept it.
-
-## 0.2.0-beta.3
-
-### Minor Changes
-
-- ced6be0: Drag the empty area of a plan's graph to move through it, and pick Named or Temporary when creating a session; the status line no longer shows the computer's state. Restarting the app after an update no longer loses text you have not sent.
-- ced6be0: Links open in your default browser from the desktop app, and bare addresses, email links and links with parentheses can be clicked.
-- ced6be0: Write "commit and push until the feature is done" and Rucher keeps it for that job, commits and pushes without asking again, and shows it in the app with Cancel. A push only goes to the branch yours follows, never forced; anything unusual is asked first.
-- ced6be0: Pin a session to keep it at the top and among the recent ones: from its menu in the app, with `/session:pin`, or with `rucher sessions pin`.
-
-## 0.2.0-beta.2
-
-### Minor Changes
-
-- e064d4a: The app shows what is applied, stacked and blocked, with Commit, Unapply and, for a conflict, send back, apply anyway or cancel.
-- 8b369c2: Code blocks have a Copy button.
-- e064d4a: Detach a session from the app or with `rucher detach`, then go on in a terminal or in the app.
-- e064d4a: Agents stopped by a crash, a shutdown or a closed terminal say so, with the cause, and resume in one action. A turn that failed says why and waits on whoever can act.
-- e064d4a: Switching workspaces is fast whatever the length of the threads.
-- e064d4a: A plan shows as a graph: change a step's model before approving, follow each step while the job runs, answer and apply from it, all by keyboard.
-- e064d4a: Each job is one live block in the thread, and each agent started, stopped, paused or resumed is one line with who did it.
-- e064d4a: A job ends when it is declared done, by its orchestrator or by you with Done, which says what is missing.
-- e064d4a: A plan's steps start by themselves once you approve it: side by side when they can, each with its own agent, harness, model and effort, with review loops and the applies between them. Skip, stop, resume or start a step again from the job.
-- e064d4a: Rucher watches the computer: nothing starts without room, the costliest agents pause near a limit, all freeze in an emergency and resume one at a time. Set limits and load levels in `machine`, per sensor if needed.
-- e064d4a: A job of several steps has an orchestrator that reads reports, sends findings back and passes to you only what is yours to decide. It applies and commits only with your words, such as "apply and commit at the end" in the request.
-- e064d4a: Workflows are gone: a plan's steps and presets replace them. A `workflows` folder or key is ignored with a warning (`rucher config check` lists it), and an open session is told once what its runs had left to start. Agents already started go on. This raises the protocol to version 8: update the CLI and the desktop app together, then restart the Claude Code sessions still open in a terminal.
-- e064d4a: Each queued message goes after the turn, after the running call or now, as you choose. A message taken back and sent again is no longer lost.
-- e064d4a: A brief can name one entry or section of an attached spec, and the app shows which specs changed since they were read.
-- e064d4a: Alt+H shows when each item of a thread happened.
-- e064d4a: "Waiting on you" holds only what waits on you: what the session or an orchestrator is to settle is grey, with who has it.
-
-## 0.2.0-beta.1
-
-### Minor Changes
-
-- 3009dbe: A band says when the app is not on your real data, and a copy of your data cannot touch anything outside it.
-- 3009dbe: Mark a session as done or hide it, until its next message or resume.
-- 3009dbe: Text typed before a Resume is no longer lost, a long thread keeps its end, and commands show how long they took.
-- 3009dbe: Kinds, workflows and launches say `isolated` and `changes` where they said `worktree`. In your own kind, workflow or profile files, replace `worktree` in `access` and `deliver` with `isolated`, and in `produces` with `changes`; Carnet's own data is converted.
-- 3009dbe: `Ctrl+F` outside a field goes to the session search. `gg` and `G` outside a field go to the start and the end of the conversation.
-- 3009dbe: A right-click on a session, or its "…" button, opens a menu: Done, Hide, Rename, Archive. Selected text gives Copy, a field gives Cut, Copy and Paste; the browser's own menu, with its Reload, is gone.
-- 3009dbe: The "New" bar sits above the messages that arrived while you were away, and goes 3 seconds after you see it.
-- 3009dbe: Harness, model and effort are chosen in one place for every launch, which says why each was chosen.
-- 3009dbe: Presets: a launch saved as a Markdown file (kind, harness, model, effort, attached specs) starts from its name and a mission, with `rucher presets`, `/` or Ctrl+K. The launch window shows where each value came from.
-- 3009dbe: This raises the protocol to version 7: update the CLI and the desktop app together. The Carnet database is upgraded: to go back to an earlier version, put back the copy Rucher made first, in its `backups` folder.
-- 3009dbe: Spec folders can be attached to a workspace, a session or an agent, which then gets a short map and reads one entry or section with `spec_read`. `rucher spec` attaches, checks and compares them, and can ask an agent to write a missing index.
-- 3009dbe: Text streams smoothly whatever the length of the reply or the conversation, and the message field no longer freezes meanwhile.
-- 3009dbe: Claude's suggested next message can show in grey in the empty message field, taken with Tab. It is off by default: `sessions.promptSuggestions`.
-- 3009dbe: Create a temporary session from the app, with or without a name, in the form or with `/session:tmp`.
-- 3009dbe: `rucher update` updates the CLI and the desktop app together, with one password. In the app, the "CLI too old" warning becomes an "Update" button.
-- 3009dbe: An agent waiting on you shows once in "Waiting on you", with how many findings it has and how many are blocking.
-
-## 0.2.0-beta.0
-
-### Minor Changes
-
 - 2743969: When an answer differs from what an implement agent recommended, resuming it comes before applying its work, so the answer is not lost. Promoting a plan of several steps says that one agent gets the whole plan.
+- ced6be0: Drag the empty area of a plan's graph to move through it, and pick Named or Temporary when creating a session; the status line no longer shows the computer's state. Restarting the app after an update no longer loses text you have not sent.
+- 4360796: A conflict or a failed check is sent back to its agent by itself, and the app says who works on it. You get the choices once nobody does.
+- e064d4a: The app shows what is applied, stacked and blocked, with Commit, Unapply and, for a conflict, send back, apply anyway or cancel.
 - 2743969: A click outside a window does what Esc does, and the launch window keeps what you typed until it is sent.
 - 2743969: Actions are written `namespace:name`, as in `/gui:vim`, the way harness commands are.
 - 2743969: Agents survive a compaction better: a read-only agent keeps a notes file, is told once to bring it up to date before a compaction, and every agent is told what to read again after one. The agent's row and its report say how often it was compacted, and its context turns amber when it is nearly full.
 - 2743969: The external editor (Ctrl+X Ctrl+E) is gone from the message field, a click dismisses the notices above it, and the Ctrl+Enter label of a waiting message is a button.
-- 2743969: Set the effort wherever a harness and a model are set: in the config, at a launch, in a workflow step or a promotion. The model list is the account's own, with the efforts each model takes. This raises the protocol to version 6: update the CLI and the desktop app together. Before going back to 0.7, close the agents of a workflow whose steps set an effort and remove any effort from the global config, or 0.7 refuses to read them.
+- 8b369c2: Code blocks have a Copy button.
+- 3009dbe: A band says when the app is not on your real data, and a copy of your data cannot touch anything outside it.
+- e064d4a: Detach a session from the app or with `rucher detach`, then go on in a terminal or in the app.
+- 3009dbe: Mark a session as done or hide it, until its next message or resume.
+- e064d4a: Agents stopped by a crash, a shutdown or a closed terminal say so, with the cause, and resume in one action. A turn that failed says why and waits on whoever can act.
+- 2743969: Set the effort wherever a harness and a model are set: in the config, at a launch, in a plan's step or a promotion. The model list is the account's own, with the efforts each model takes. Before going back to 0.7, remove any effort from the global config, or 0.7 refuses to read it.
+- e064d4a: Switching workspaces is fast whatever the length of the threads.
+- 3009dbe: Text typed before a Resume is no longer lost, a long thread keeps its end, and commands show how long they took.
+- e064d4a: A plan shows as a graph: change a step's model before approving, follow each step while the job runs, answer and apply from it, all by keyboard.
+- 3009dbe: Kinds, presets and launches say `isolated` and `changes` where they said `worktree`. In your own kind or profile files, replace `worktree` in `access` and `deliver` with `isolated`, and in `produces` with `changes`; Carnet's own data is converted.
+- 4360796: A job's finished agents fold into one line that opens onto their threads and reports, and the button that ends a job reads "Mark job as done".
+- e064d4a: Each job is one live block in the thread, and each agent started, stopped, paused or resumed is one line with who did it.
+- e064d4a: A job ends when it is declared done, by its orchestrator or by you with "Mark job as done", which says what is missing.
+- e064d4a: A plan's steps start by themselves once you approve it: side by side when they can, each with its own agent, harness, model and effort, with review loops and the applies between them. Skip, stop, resume or start a step again from the job.
+- 3009dbe: `Ctrl+F` outside a field goes to the session search. `gg` and `G` outside a field go to the start and the end of the conversation.
+- ced6be0: Links open in your default browser from the desktop app, and bare addresses, email links and links with parentheses can be clicked.
+- 4360796: The app's views stay up to date whatever made the change, and you are notified of everything new that waits on you.
+- e064d4a: Rucher watches the computer: nothing starts without room, the costliest agents pause near a limit, all freeze in an emergency and resume one at a time. Set limits and load levels in `machine`, per sensor if needed.
+- 3009dbe: A right-click on a session, or its "…" button, opens a menu: Done, Hide, Rename, Archive. Selected text gives Copy, a field gives Cut, Copy and Paste; the browser's own menu, with its Reload, is gone.
+- 3009dbe: The "New" bar sits above the messages that arrived while you were away, and goes 3 seconds after you see it.
+- 3009dbe: Harness, model and effort are chosen in one place for every launch, which says why each was chosen.
+- e064d4a: A job of several steps has an orchestrator that reads reports, sends findings back and passes to you only what is yours to decide. It applies and commits only with your words, such as "apply and commit at the end" in the request, or where your `gestures` settings say `auto`.
+- ced6be0: Write "commit and push until the feature is done" and Rucher keeps it for that job, commits and pushes without asking again, and shows it in the app with Cancel. A push only goes to the branch yours follows, never forced; anything unusual is asked first.
+- ced6be0: Pin a session to keep it at the top and among the recent ones: from its menu in the app, with `/session:pin`, or with `rucher sessions pin`.
+- 4360796: A preset launched from the message field, such as `/feature`, shows in the thread as your own message.
+- 3009dbe: Presets: a launch saved as a Markdown file (kind, harness, model, effort, attached specs) starts from its name and a mission, with `rucher presets`, `/` or Ctrl+K. The launch window shows where each value came from.
 - 2743969: In a server session, an agent promoted to its next step stays the same agent: it keeps its conversation, its harness and its model, and it is told where its new report goes.
+- 3009dbe: The Carnet database is upgraded: to go back to an earlier version, put back the copy Rucher made first, in its `backups` folder.
+- e064d4a: Workflows are gone: a plan's steps and presets replace them. A `workflows` folder or key is ignored with a warning (`rucher config check` lists it), and an open session is told once what its runs had left to start. Agents already started go on, except in a Claude Code session left open in a terminal: they cannot hand in until it is restarted, so let them finish before updating. This changes the protocol: update the CLI and the desktop app together, then quit those sessions and reopen them with `rucher resume`; one still open is told so once.
+- e064d4a: Each queued message goes after the turn, after the running call or now, as you choose. A message taken back and sent again is no longer lost.
+- 4360796: The up arrow takes a queued message back into the message field.
 - 2743969: Each queued message says when it goes, and a held queue says so even during a turn.
+- 4360796: Attach, move and detach spec folders from the app's Specs panel or its palette.
+- 4360796: A read-only `spec-index` agent creates or regenerates a spec's index, from the app too. Rucher writes the file once you accept it.
+- e064d4a: A brief can name one entry or section of an attached spec, and the app shows which specs changed since they were read.
+- 371a15a: The app shows specs in a panel under the sessions, which you can resize and fold. An entry opens in its own reading window.
+- 3009dbe: Spec folders can be attached to a workspace, a session or an agent, which then gets a short map and reads one entry or section with `spec_read`. `rucher spec` attaches, checks and compares them, and can ask an agent to write a missing index.
+- 3009dbe: Text streams smoothly whatever the length of the reply or the conversation, and the message field no longer freezes meanwhile.
+- 3009dbe: Claude's suggested next message can show in grey in the empty message field, taken with Tab. It is off by default: `sessions.promptSuggestions`.
 - 2743969: Markdown tables show as tables in the thread, the reports and the plans.
+- 3009dbe: Create a temporary session from the app, with or without a name, in the form or with `/session:tmp`.
+- e064d4a: Alt+H shows when each item of a thread happened.
+- 3009dbe: `rucher update` updates the CLI and the desktop app together, with one password. In the app, the "CLI too old" warning becomes an "Update" button.
+- 3009dbe: An agent waiting on you shows once in "Waiting on you", with how many findings it has and how many are blocking.
+- e064d4a: "Waiting on you" holds only what waits on you: what the session or an orchestrator is to settle is grey, with who has it.
 - 2743969: The last line of a thread says what is happening and for how long: the running command, a thought, a file being written.
 
 ## 0.1.0

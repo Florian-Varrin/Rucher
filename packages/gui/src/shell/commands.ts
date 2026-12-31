@@ -37,6 +37,8 @@ export interface Command<Host> {
   when?: (host: Host) => boolean;
   // Why it could not, or nothing. `args` is the text after the name.
   run: (host: Host, args: string, event?: KeyboardEvent) => Ran;
+  // What it asks for now, when that depends on the harness in view.
+  paramsFor?: (host: Host) => Command<Host>['params'];
 }
 
 export type Ran = void | string | null | Promise<string | null | void>;
@@ -215,6 +217,7 @@ export interface CommandHost {
   readonly canStream: boolean;
   readonly running: boolean;
   readonly canCompact: boolean;
+  readonly compactTakesFocus: boolean;
   readonly canResume: boolean;
   readonly canArchive: boolean;
   readonly canDone: boolean;
@@ -261,6 +264,7 @@ export interface CommandHost {
   workingAgents(): Value[];
   stopAgent(agent: string): Ran;
   compactableAgents(): Value[];
+  agentTakesFocus(name: string): boolean;
   // `<agent> [focus]`.
   compactAgent(args: string): Ran;
   requestedLaunches(): Value[];
@@ -490,8 +494,9 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'session-compact',
     namespace: 'session',
     name: 'compact',
-    explain: 'summarize the conversation, keeping the focus',
+    explain: 'summarize the conversation',
     params: [{ name: 'focus' }],
+    paramsFor: (host) => (host.compactTakesFocus ? [{ name: 'focus' }] : undefined),
     replaces: ['compact'],
     when: (host) => host.canCompact,
     run: (host, args) => host.compact(args || undefined),
@@ -628,6 +633,15 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
       { name: 'agent', required: true, values: (host) => host.compactableAgents() },
       { name: 'focus' },
     ],
+    paramsFor: (host) => {
+      const agent = {
+        name: 'agent',
+        required: true,
+        values: (host: CommandHost) => host.compactableAgents(),
+      };
+      const takes = host.compactableAgents().some((each) => host.agentTakesFocus(each.value));
+      return takes ? [agent, { name: 'focus' }] : [agent];
+    },
     why: 'No agent can be compacted now.',
     when: (host) => host.compactableAgents().length > 0,
     run: (host, args) => host.compactAgent(args),

@@ -100,7 +100,7 @@ export class Outbox {
     return item;
   }
 
-  private show(item: OutboxMessage): void {
+  private show(item: OutboxMessage, before?: string): void {
     if (item.silent) return;
     this.emit('chat.message', {
       ...source(item),
@@ -108,6 +108,7 @@ export class Outbox {
       role: 'user',
       text: item.text,
       ...imagesOf(item),
+      ...(before ? { before } : {}),
     });
   }
 
@@ -211,12 +212,12 @@ export class Outbox {
     });
   }
 
-  read(conversation: Conversation, messageId: string): void {
+  read(conversation: Conversation, messageId: string, before?: string): void {
     const item = this.take(conversation, messageId);
     item?.onRead?.();
     if (!item) return;
     this.settled(item, messageId, false);
-    if (!item.shown) this.show(item);
+    if (!item.shown) this.show(item, before);
   }
 
   remove(conversation: Conversation, messageId: string, reason: 'withdrawn' | 'failed'): void {

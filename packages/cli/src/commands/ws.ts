@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   addWorkspaceRepo,
-  CLAUDE_CODE_HARNESS_NOTES,
-  CLAUDE_NATIVE_FILES,
+  harnessDialect,
+  harnessDialects,
+  harnessNotesFile,
   createWorkspace,
   definitionInstructions,
   dropWorkspace,
@@ -66,7 +67,7 @@ const LOADING_LABELS = { native: 'loaded by Claude Code', listed: 'imported', sk
 
 function instructionLines(workspace: Workspace, colors: ReturnType<typeof paint>): string[] {
   const context = workspaceContext(workspace, {
-    nativeFiles: CLAUDE_NATIVE_FILES,
+    nativeFiles: harnessDialect().nativeInstructionFiles,
     workspaceText: false,
   });
   const dim = (text: string) => colors.dim(text);
@@ -74,8 +75,11 @@ function instructionLines(workspace: Workspace, colors: ReturnType<typeof paint>
   const lines = [
     `  workspace: ${existsSync(join(workspace.definition, file)) ? file : dim('none')}`,
   ];
-  if (existsSync(join(workspace.definition, CLAUDE_CODE_HARNESS_NOTES))) {
-    lines.push(`  Claude Code only: ${CLAUDE_CODE_HARNESS_NOTES}`);
+  for (const { id, displayName } of harnessDialects()) {
+    const notes = harnessNotesFile(id);
+    if (existsSync(join(workspace.definition, notes))) {
+      lines.push(`  ${displayName} only: ${notes}`);
+    }
   }
   for (const repo of context.repos) {
     const own = repo.own.map((file) => `${file.file} ${dim(`(${LOADING_LABELS[file.loading]})`)}`);

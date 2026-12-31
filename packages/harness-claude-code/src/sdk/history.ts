@@ -1,4 +1,12 @@
-import { compactedLabel, type Compaction, launchRequestLabel, wakeLabel } from '@rucher/core';
+import {
+  compactedLabel,
+  type Compaction,
+  type HistoryQuery,
+  launchRequestLabel,
+  type PageOf,
+  pageOf,
+  wakeLabel,
+} from '@rucher/core';
 import type { ToolAct, ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK, unmarkedImages, withoutImageLabels } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
@@ -36,20 +44,10 @@ export interface HistoryTool {
   error?: string;
 }
 
-export interface HistoryPage {
-  messages: HistoryMessage[];
-  start: number;
-  total: number;
-  restarted?: true;
-}
+export type HistoryPage = PageOf<HistoryMessage>;
 
-export interface HistoryQuery {
-  limit: number;
-  // The most entries an `after` page returns; the limit when absent.
-  afterMax?: number;
-  before?: string;
-  after?: string;
-}
+export type { HistoryQuery };
+export { pageOf };
 
 // What a record's entry needs from the rest of the transcript.
 export interface EntryContext {
@@ -435,25 +433,4 @@ export function olderSegments(records: HistoryRecord[]): HistoryRecord[] {
       (record.subtype === 'compact_boundary' ? (record.logicalParentUuid ?? null) : null);
   }
   return chain.reverse();
-}
-
-export function pageOf(entries: HistoryMessage[], query: HistoryQuery): HistoryPage {
-  const total = entries.length;
-  const newest = (restarted?: true): HistoryPage => {
-    const start = Math.max(0, total - query.limit);
-    return { messages: entries.slice(start), start, total, ...(restarted ? { restarted } : {}) };
-  };
-  const cursor = query.before ?? query.after;
-  if (cursor === undefined) return newest();
-  const index = entries.findIndex((entry) => entry.id === cursor);
-  if (index < 0) return newest(true);
-  if (query.before !== undefined) {
-    const start = Math.max(0, index - query.limit);
-    return { messages: entries.slice(start, index), start, total };
-  }
-  return {
-    messages: entries.slice(index + 1, index + 1 + (query.afterMax ?? query.limit)),
-    start: index + 1,
-    total,
-  };
 }

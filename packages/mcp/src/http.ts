@@ -1,5 +1,6 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { type AgentRuntime, type CallerIdentity, type Carnet } from '@rucher/core';
+import { type AgentRuntime, type CallerIdentity, type Carnet, questionToolOf } from '@rucher/core';
+import { QUESTION_TOOL } from '@rucher/protocol';
 import { createCarnetServer } from './server.ts';
 
 export interface HttpHandlerOptions {
@@ -9,6 +10,7 @@ export interface HttpHandlerOptions {
   identify: (token: string) => CallerIdentity | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
   runtime?: AgentRuntime | undefined;
+  progressMs?: number | undefined;
   onerror?: ((error: Error) => void) | undefined;
 }
 
@@ -28,12 +30,16 @@ export function createHttpHandler(options: HttpHandlerOptions): HttpHandler {
   const handler = createMcpHandler(
     ({ authInfo }) => {
       const identity = authInfo?.extra?.identity as CallerIdentity;
+      const carnet = options.carnetOf(identity.session);
+      const harness = carnet.sessions.get(identity.session)?.harness;
       return createCarnetServer({
-        carnet: () => options.carnetOf(identity.session),
+        carnet,
+        asks: identity.agent === null && questionToolOf(harness) === QUESTION_TOOL,
         identity,
         mode: 'server',
         afterTool: options.afterTool,
         runtime: options.runtime,
+        progressMs: options.progressMs,
       });
     },
     options.onerror ? { onerror: options.onerror } : {},

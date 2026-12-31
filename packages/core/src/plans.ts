@@ -27,7 +27,7 @@ import { PLAN_SECTIONS, planContent } from './brief.ts';
 import type { Carnet } from './carnet.ts';
 import { planDiff } from './plan-diff.ts';
 import { noRepoFor } from './no-repo.ts';
-import { checkPlan, resolvePlan, runChoices, type RunField } from './plan-check.ts';
+import { checkPlan, resolvePlan, runChoices, type RunField, stepHarness } from './plan-check.ts';
 import { editStepRun } from './plan-step-edit.ts';
 import type { PlanSteps } from './plan-steps.ts';
 import { confirmPlan } from './scheduler.ts';
@@ -336,6 +336,7 @@ export function stepChoices(
       choices: choices.map((choice) => ({
         value: choice.value,
         label: runChoiceLabel(field, choice.value, choice.model?.label ?? choice.run),
+        ...(choice.unavailable ? { unavailable: choice.unavailable } : {}),
       })),
     })),
   };
@@ -347,6 +348,7 @@ export interface PlanStepEdit {
   field: RunField;
   value: string | null;
   atWork: (agent: number) => boolean;
+  host?: StepRunHost | undefined;
 }
 
 /** One field of a step's run, written into the plan's text as a version by the supervisor. */
@@ -354,8 +356,16 @@ export function setPlanStep(
   carnet: Carnet,
   session: string,
   name: string,
-  { base, step, field, value, atWork }: PlanStepEdit,
+  { base, step, field, value, atWork, host }: PlanStepEdit,
 ): { version: number; content: string } {
+  // Another harness has its own models and efforts.
+  const edited = (text: string): string => {
+    const next = editStepRun(text, step, field, value);
+    if (field !== 'harness') return next;
+    const on = (plan: string) => stepHarness(carnet, session, plan, step, host);
+    if (on(text) === on(next)) return next;
+    return editStepRun(editStepRun(next, step, 'model', null), step, 'effort', null);
+  };
   const agent = carnet.agents.require(session, name);
   const refused = stepsLocked(carnet, agent);
   if (refused !== undefined) {
@@ -371,7 +381,7 @@ export function setPlanStep(
     const read = versions.find((version) => version.n === base)?.content;
     let yours: string | undefined;
     try {
-      yours = read === undefined ? undefined : editStepRun(read, step, field, value);
+      yours = read === undefined ? undefined : edited(read);
     } catch (error) {
       if (!(error instanceof RucherError)) throw error;
     }
@@ -382,7 +392,7 @@ export function setPlanStep(
       { version: current, content: written, ...(yours === undefined ? {} : { yours }) },
     );
   }
-  const content = editStepRun(written, step, field, value);
+  const content = edited(written);
   const edit = { content, base, author: 'supervisor' as const, atWork };
   return { ...editPlan(carnet, session, name, edit), content };
 }
@@ -395,20 +405,37 @@ function approvedSteps(
   const frozen = new Map(held.map((one) => [one.step.id, one]));
   return carnet.steps.views(session, held[0]!.job).flatMap((view) => {
     const found = frozen.get(view.step.id);
-    if (!found) return [];
-    const { step, kindDef } = found;
-    const run = frozenStepRun(found);
-    const context = step.continue === undefined ? run.mode : 'promote';
-    return [
-      {
-        ...view,
-        ...(step.loop ? { rounds: step.loop.rounds! } : {}),
-        abbr: kindDef.abbr,
-        runTag: plannedRunTag({ ...run, context }),
-        level: step.level!,
-      },
-    ];
+    return found ? [frozenView(view, found)] : [];
   });
+}
+
+function frozenView(view: JobStepView, held: PlanJobStep): JobStepView {
+  const { step, kindDef } = held;
+  const run = frozenStepRun(held);
+  const context = step.continue === undefined ? run.mode : 'promote';
+  return {
+    ...view,
+    ...(step.loop ? { rounds: step.loop.rounds! } : {}),
+    abbr: kindDef.abbr,
+    runTag: plannedRunTag({ ...run, context }),
+    level: step.level!,
+  };
+}
+
+/** Every step of a job, with where each stands. */
+export function showJob(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  host: StepLiveHost,
+): MethodResult<'job.show'> {
+  const job = carnet.jobs.require(session, id);
+  const frozen = new Map(carnet.steps.frozen(job.id).map((one) => [one.step.id, one]));
+  const views = carnet.steps.views(session, job.id).map((view) => {
+    const held = frozen.get(view.step.id);
+    return held ? frozenView(view, held) : view;
+  });
+  return { title: job.title, steps: liveSteps(carnet, session, job.id, views, host) };
 }
 
 export interface PlanEdit {

@@ -17,6 +17,7 @@ import {
   openWorkspaceCarnet,
   prepareAgentStart,
   prepareServerNew,
+  registerHarness,
   scratchRoots,
   STOPPED_NOTE,
 } from '../src/index.ts';
@@ -208,7 +209,7 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
   const report = reportPath(carnet.workspace!, 'expiry', agent.id);
   const write = (path: string) => {
     const { access, context } = agentCallContext(carnet, agent.id);
-    return checkToolCall(access, { tool: 'Write', filePath: path }, context).allow;
+    return checkToolCall(access, { action: 'write-file', filePath: path }, context).allow;
   };
   const repoFile = join(carnet.workspace!.repos[0]!.path, 'cart.ts');
   expect(write(report)).toBe(true);
@@ -547,7 +548,7 @@ test('a read-only agent is told the same places by its brief and both refusals',
     });
     const { access, context } = agentCallContext(carnet, agent.id);
     const reason = (roots: string[] | undefined) => {
-      const call = { tool: 'Write', filePath: '/etc/x' };
+      const call = { action: 'write-file' as const, filePath: '/etc/x' };
       const verdict = checkToolCall(access, call, { ...context, roots });
       return verdict.allow ? '' : verdict.reason;
     };
@@ -580,7 +581,7 @@ test('a read-only agent is told the same places by its brief and both refusals',
   expect(plain.brief).toContain('it is removed once you are closed');
   expect(boxed.brief).not.toContain('it is removed once you are closed');
   const { access, context } = agentCallContext(carnet, plain.agent.id);
-  const inTemporary = { tool: 'Write', filePath: join(temporary, 'a.ts') };
+  const inTemporary = { action: 'write-file' as const, filePath: join(temporary, 'a.ts') };
   expect(checkToolCall(access, inTemporary, context).allow).toBe(true);
 });
 
@@ -636,4 +637,37 @@ test('a sandboxed review is told its contract write limits do not apply there', 
   expect(text).toContain(
     "Your contract's limits on Write and on shell commands that write do not apply inside these places.",
   );
+});
+
+test('a harness with no file for them is told the notes and the repo files it does not load', () => {
+  const { carnet, session, repos } = serverSession(2);
+  registerHarness({
+    id: 'noted',
+    displayName: 'Noted',
+    toolCall: () => ({ action: 'other' }),
+    temporaryRoots: () => [tempDirectory('noted-')],
+    nativeInstructionFiles: ['AGENTS.md'],
+    appendsRepoContext: true,
+    hookContextLimit: 1,
+  });
+  writeFileSync(join(repos[0]!, 'AGENTS.md'), 'loaded by the harness\n');
+  mkdirSync(join(repos[1]!, '.claude'));
+  writeFileSync(join(repos[1]!, '.claude', 'CLAUDE.md'), 'not loaded\n');
+  const notes = join(carnet.workspace!.definition, 'harnesses');
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, 'noted.md'), 'A note for Noted.\n');
+  const { agent } = carnet.agents.create(session, {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: MISSION,
+  });
+  const main = carnet.sessions.require(session);
+
+  const { systemAppend } = prepareAgentStart(carnet, { ...agent, harness: 'noted' }, main);
+  expect(systemAppend).toContain('A note for Noted.');
+  expect(systemAppend).toContain(join(repos[1]!, '.claude', 'CLAUDE.md'));
+  expect(systemAppend).not.toContain(join(repos[0]!, 'AGENTS.md'));
+  expect(prepareAgentStart(carnet, agent, main).systemAppend).not.toContain('A note for Noted.');
 });

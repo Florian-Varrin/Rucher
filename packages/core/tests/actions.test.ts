@@ -340,6 +340,7 @@ const LOW_LEVEL = new Set([
   'job-steps.ts',
   'jobs.ts',
   'launch-proposals.ts',
+  'load-journal.ts',
   'main-context.ts',
   'merge.ts',
   'message-queue.ts',

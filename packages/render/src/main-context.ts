@@ -418,10 +418,13 @@ const proposal = (data: ProposalLine) =>
   `launch proposal ${data.proposal}${data.agent ? ` (${data.agent})` : ''}`;
 
 // Who a line says it waits on: `you` is the model that reads it.
-export type Waiter = 'human' | 'you' | 'orchestrator';
+// `answer`: on an answer only the human gives.
+export type Waiter = 'human' | 'answer' | 'you' | 'orchestrator';
 
 const WAITS: Record<Waiter, string> = {
   human: ' · waits on the human',
+  answer:
+    ' · waits on the human, whose question it is: record only an answer they give in this conversation',
   you: ' · waits on you',
   orchestrator: ' · waits on the orchestrator',
 };

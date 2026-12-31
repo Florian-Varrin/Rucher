@@ -116,7 +116,7 @@ test('plan: questions go to Carnet and the report, then answers move it to plan 
     note: null,
   });
   expect(readFileSync(destination('cache'), 'utf8')).toMatch(
-    /## Answers \(\d{4}-\d{2}-\d{2}\)\n\n2\. 10 min\n3\. no\n$/,
+    /## Answers \(\d{4}-\d{2}-\d{2}\)\n\n2\. 10 min \(answered by the user, through the session\)\n3\. no \(answered by the user, through the session\)\n$/,
   );
   expect((await call('agent_questions', { name: 'cache' })).text).toBe('cache: no open questions');
   expect(carnet.events.read(SESSION).filter((event) => event.type === 'answered')).toHaveLength(1);
@@ -585,7 +585,7 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       'worktree: /wt/hook',
       'base: b1',
       'answers:',
-      '  1. Retry? → 5 times',
+      '  1. Retry? → 5 times (answered by the user, through the session)',
       '',
       '## Plan of hook',
       '',
@@ -599,7 +599,7 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       '',
       '1. Retry?',
       '   Recommended: 3 times',
-      '   Answered: 5 times',
+      '   Answered: 5 times (answered by the user, through the session)',
     ].join('\n'),
   );
   await call('agent_start', {
@@ -1043,7 +1043,7 @@ test('reportDocument gives a plan whole, each question beside its answer, withou
       '',
       '1. Where is the key?',
       '   Recommended: Redis',
-      '   Answered: memory',
+      '   Answered: memory (answered by the user, through the session)',
       '2. TTL?',
       '   Recommended: 5 min',
       '   Answered: open',

@@ -1,3 +1,6 @@
+import type { Question } from '@rucher/carnet';
+import { saidAnswer } from './next-options.ts';
+
 interface TakeoverFacts {
   from: string;
   status: string;
@@ -7,7 +10,7 @@ interface TakeoverFacts {
   transcript?: string | undefined;
   handedIn?: boolean | undefined;
   cut?: boolean | undefined;
-  questions: readonly { n: number; text: string; answer: string | null }[];
+  questions: readonly Pick<Question, 'n' | 'text' | 'answer' | 'answeredBy'>[];
   findings: readonly { n: number; text: string; decision: string | null }[];
   changes?: { status: string; diff: string; cut: boolean } | undefined;
 }
@@ -16,7 +19,8 @@ export function takeoverText(facts: TakeoverFacts): string {
   const { from, status, note, report, notes, transcript, questions, findings, changes } = facts;
   const { handedIn, cut } = facts;
   const questionLines = questions.map(
-    ({ n, text, answer }) => `- ${n}. ${text}${answer === null ? ' (open)' : ` Answer: ${answer}`}`,
+    (one) =>
+      `- ${one.n}. ${one.text}${one.answer === null ? ' (open)' : ` Answer: ${saidAnswer(one)}`}`,
   );
   const findingLines = findings.map(
     ({ n, text, decision }) => `- ${n}. ${text} (${decision ?? 'not decided'})`,

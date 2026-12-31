@@ -1,5 +1,6 @@
 import {
   type Carnet,
+  COMPACT_LABEL,
   launchRequestOf,
   type MainContextDelivery,
   wakeLabel,
@@ -140,18 +141,23 @@ export class SessionQueue {
    * The message as it enters the conversation; a launch request as its one line, a command of the
    * server's as the history shows it.
    */
-  show(session: string, input: RunnerInput, label?: string): void {
+  show(session: string, input: RunnerInput, label?: string, before?: string): void {
     const launch = label !== undefined && launchRequestOf(input.text) !== undefined;
     const wake = wakeLabel(input.text);
+    const compaction = label === COMPACT_LABEL;
     const event =
-      launch || wake !== undefined || (label !== undefined && slashName(input.text) !== null);
+      compaction ||
+      launch ||
+      wake !== undefined ||
+      (label !== undefined && slashName(input.text) !== null);
     this.emit('chat.message', {
       session,
       messageId: input.id!,
       role: 'user',
-      text: wake ?? (launch ? label : shownText(input)),
+      text: wake ?? (compaction ? COMPACT_LABEL : launch ? label : shownText(input)),
       ...imageCount(input),
       ...(event ? { kind: 'event' as const } : {}),
+      ...(before ? { before } : {}),
     });
   }
 
@@ -159,7 +165,12 @@ export class SessionQueue {
    * False when the message no longer waited. `kept`: an opener enters the conversation as it is
    * handed over, and its row stays, hidden, until the model has read it.
    */
-  read(carnet: Carnet, session: string, id: string, { kept = false } = {}): boolean {
+  read(
+    carnet: Carnet,
+    session: string,
+    id: string,
+    { kept = false, before }: { kept?: boolean; before?: string | undefined } = {},
+  ): boolean {
     const row = this.waiting(carnet, session, id);
     if (!row) return false;
     const shown = this.openers.get(id) === false;
@@ -167,7 +178,7 @@ export class SessionQueue {
     else if (!carnet.queue.move(id, 'read')) return false;
     else this.openers.delete(id);
     if (shown) return true;
-    this.show(session, rowInput(row), row.label ?? undefined);
+    this.show(session, rowInput(row), row.label ?? undefined, before);
     return true;
   }
 

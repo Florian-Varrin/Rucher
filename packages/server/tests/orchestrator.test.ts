@@ -45,6 +45,9 @@ const idleMachine = (): MachineMonitor => ({
   aboveFor: () => 0,
   track: () => undefined,
   usage: () => [],
+  trackCommand: () => {},
+  useOf: () => undefined,
+  commands: () => [],
   onReading: () => () => undefined,
 });
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 700));
@@ -814,6 +817,19 @@ test('a job of five steps and two loops tells the session its steps and end, in 
   expect(s.leads()).toHaveLength(1);
   expect(s.owner()).toBe('orchestrator');
   expect(s.db((open) => open.prepare('SELECT count(*) AS n FROM jobs').get())).toEqual({ n: 1 });
+  const { workspaces } = await s.client().request('state.snapshot', {});
+  const [job] = workspaces.flatMap(({ sessions }) => sessions.flatMap(({ jobs }) => jobs));
+  expect(job!.progress).toEqual({ text: '0 of 5 steps', graph: true });
+  const { title, steps } = await s.client().request('job.show', { session: s.id, job: job!.id });
+  expect(title).toBe('Export CSV');
+  expect(steps.map(({ step, live }) => [step.id, live?.tone])).toEqual([
+    ['s1', 'working'],
+    ['r1', 'next'],
+    ['s2', 'working'],
+    ['r2', 'next'],
+    ['s3', 'next'],
+  ]);
+  expect(steps[1]).toMatchObject({ abbr: 'rv', rounds: 2, after: ['s1'] });
 
   const named = (step: string) =>
     s.db(
@@ -923,6 +939,20 @@ test('a question its turn left open becomes the user’s, while the other step g
   expect(s.agent('bravo').status).toBe('running');
 }, 45_000);
 
+// Within whatever turn is under way.
+async function callAs(runner: FakeRunner, name: string, args: Record<string, unknown>) {
+  const { url, token } = runner.opts.mcp;
+  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const result = await mcp.callTool({ name, arguments: args });
+  await mcp.close();
+  return JSON.stringify(result.content);
+}
+
 test('a report its own answer left open is the user’s at the end of the same turn', async () => {
   const s = await boot();
   await s.led(KEPT.replaceAll('kind: research', 'kind: free'));
@@ -945,16 +975,8 @@ test('a report its own answer left open is the user’s at the end of the same t
     expected: 'orchestrator',
     action: '→ orchestrator',
   });
-  const { url, token } = lead.opts.mcp;
-  const mcp = new McpClient({ name: 'fake-agent', version: '0.0.0' });
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(url), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    }),
-  );
   const answers = [{ n: 1, answer: QUESTION.recommendation }];
-  await mcp.callTool({ name: 'agent_answer', arguments: { name: 'alpha', answers } });
-  await mcp.close();
+  await callAs(lead, 'agent_answer', { name: 'alpha', answers });
   const item = async () => (await s.pending()).find((entry) => entry.agent === 'alpha');
   expect((await item())!.type).not.toBe('question');
   lead.holding = false;
@@ -963,6 +985,58 @@ test('a report its own answer left open is the user’s at the end of the same t
     .poll(async () => (await item())?.expected, soon)
     .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
   expect(await view()).toMatchObject({ waits: true, expected: undefined });
+}, 45_000);
+
+test('an orchestrator answers its steps, never a planner beside them', async () => {
+  const s = await boot();
+  await s.led(asking(step('s1', 'alpha'), step('s2', 'bravo')));
+  await s.client().request('agent.create', {
+    session: s.id,
+    name: 'next',
+    task: 't',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan more',
+    job: s.agent('alpha').job,
+  });
+  await s.started('next');
+  await s.handIn('next', { questions: [QUESTION] }, TWO);
+  s.host.harness.holdAgents = true;
+  await s.handIn('alpha', { questions: [QUESTION] });
+  await expect.poll(() => s.wakes().length, soon).toBeGreaterThan(0);
+  const lead = s.runnersOf(s.lead().name).at(-1)!;
+  await lead.read('mid-turn');
+  const expected = async (name: string) =>
+    (await s.pending()).find((item) => item.agent === name)?.expected;
+  expect(await expected('next')).toEqual({
+    who: 'human',
+    why: 'no approved step covers the question',
+  });
+  const answers = [{ n: 1, answer: 'memory' }];
+  const next = { name: 'next', answers };
+  expect(await callAs(lead, 'agent_answer', next)).toContain('Waiting on the user');
+  const alpha = await callAs(lead, 'agent_answer', { name: 'alpha', answers });
+  expect(alpha).not.toContain('Waiting on');
+  const given = () =>
+    s.db((open) =>
+      open
+        .prepare(
+          `SELECT name, answered_by AS by FROM agent_questions
+           JOIN agents ON agents.id = agent_id ORDER BY name`,
+        )
+        .all(),
+    );
+  expect(given()).toEqual([
+    { name: 'alpha', by: 'orchestrator' },
+    { name: 'next', by: null },
+  ]);
+  lead.holding = false;
+  s.host.harness.holdAgents = false;
+  lead.report({ type: 'turn-end', reason: 'done' });
+  await quiet();
+  // What the user tells it in its own thread is theirs.
+  await s.call('agent_answer', next);
+  expect(given()[1]).toEqual({ name: 'next', by: 'relayed-orchestrator' });
 }, 45_000);
 
 test('a gesture the orchestrator may not make waits, survives a restart and runs on a yes', async () => {
@@ -1085,6 +1159,148 @@ test('an apply of a job holding the user’s words wakes its owner to judge it',
   await expect
     .poll(() => applyItem(s, 'alpha'), soon)
     .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+const allowApply = async (s: Booted) => {
+  const words = 'Apply until this job is finished';
+  await s.say(`${words}.`);
+  await s.say(`call job_allow ${JSON.stringify({ job: 1, acts: ['apply'], words })}`);
+  await expect
+    .poll(() => s.db((open) => open.prepare('SELECT id FROM permissions').all().length), soon)
+    .toBe(1);
+};
+
+async function startReviewed(s: Booted) {
+  const args = {
+    title: 'Export CSV',
+    words: 'apply and commit at the end',
+    steps: [building('s1', 'alpha'), review('r1', 'check alpha', 's1'), research('s2', 'bravo')],
+  };
+  await s.say(`call job_start ${JSON.stringify(args)}`);
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  await s.started(s.lead().name);
+}
+
+async function reviewedAfterAFix(s: Booted, before?: () => Promise<void>) {
+  await startReviewed(s);
+  await before?.();
+  await handInChange(s, 'alpha');
+  await s.started('check-alpha');
+  await s.handIn('check-alpha', { findings: [{ severity: 'to_fix', text: 'more' }] });
+  await s.call('review_decide', { name: 'check-alpha', decisions: [{ n: 1, decision: 'sent' }] });
+  await expect.poll(() => s.agent('alpha').status, soon).toBe('running');
+  // A turn held open, so the reviewer is back at work before the rework is read.
+  await quiet();
+  await s.say('open', s.lead().name);
+  await expect.poll(() => s.sent(s.lead().name).at(-1), soon).toContain('open');
+  await s.handIn('alpha');
+  await s.say(
+    `call agent_modify ${JSON.stringify({ name: 'check-alpha', text: 'check' })}`,
+    s.lead().name,
+  );
+  await expect.poll(() => s.agent('check-alpha').status, soon).toBe('running');
+  await quiet();
+  await s.handIn('check-alpha');
+}
+
+test('an apply that a passing review frees goes to the user with that turn', async () => {
+  const s = await boot();
+  await reviewedAfterAFix(s);
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+test('under a permission to apply, the orchestrator keeps what a passing review frees', async () => {
+  const s = await boot();
+  await reviewedAfterAFix(s, () => allowApply(s));
+  await quiet();
+  expect((await applyItem(s, 'alpha'))?.who).toBe('owner');
+}, 45_000);
+
+test('a finding ignored in a later turn frees the apply to the user', async () => {
+  const s = await boot();
+  await startReviewed(s);
+  await handInChange(s, 'alpha');
+  await s.started('check-alpha');
+  await s.handIn('check-alpha', { findings: [{ severity: 'to_fix', text: 'more' }] });
+  await quiet();
+  await s.call('review_decide', {
+    name: 'check-alpha',
+    decisions: [{ n: 1, decision: 'ignored', reason: 'no' }],
+  });
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+// An apply the orchestrator was not told of yet, in a turn that then passes up its own.
+async function passUpOwn(s: Booted, before?: () => Promise<void>) {
+  await s.say(
+    `call job_start ${JSON.stringify({
+      title: 'Export CSV',
+      words: 'apply and commit at the end',
+      steps: [building('s1', 'alpha'), research('s2', 'bravo')],
+    })}`,
+  );
+  await expect.poll(() => s.leads().length, soon).toBe(1);
+  await s.started(s.lead().name);
+  await before?.();
+  await quiet();
+  const { name } = s.lead();
+  await s.say('open', name);
+  await expect.poll(() => s.sent(name).at(-1), soon).toContain('open');
+  await handInChange(s, 'alpha');
+  await s.say(`call agent_update ${JSON.stringify({ name, pass_up: 'your call' })}`, name);
+}
+
+test('pass_up under the orchestrator’s own name takes the applies of its job', async () => {
+  const s = await boot();
+  await passUpOwn(s);
+  await expect.poll(() => applyItem(s, 'alpha'), soon).toEqual({ who: 'human', why: 'your call' });
+}, 45_000);
+
+test('under a permission to apply, pass_up under its own name leaves the applies', async () => {
+  const s = await boot();
+  await passUpOwn(s, () => allowApply(s));
+  // Its hand-in is read in the next turn, which leaves it.
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: 'the orchestrator did not decide' });
+}, 45_000);
+
+test('a session that leads loses to the user the apply its review frees', async () => {
+  const s = await boot();
+  const args = {
+    title: 'Export CSV',
+    words: 'apply and commit at the end',
+    steps: [building('s1', 'alpha')],
+  };
+  await s.say(`call job_start ${JSON.stringify(args)}`);
+  await s.started('alpha');
+  expect(s.leads()).toEqual([]);
+  await quiet();
+  // The review is launched in the turn where alpha hands in.
+  await s.say('open');
+  await expect.poll(() => s.main().sent.at(-1)!.text, soon).toContain('open');
+  await handInChange(s, 'alpha');
+  const launch = {
+    name: 'check',
+    task: 't',
+    kind: 'review',
+    target: 'alpha',
+    mode: 'cold',
+    mission: 'Check it.',
+    job: 1,
+  };
+  await s.main().send({ text: `call agent_create ${JSON.stringify(launch)}` });
+  await expect.poll(() => s.agent('check')?.status, soon).toBe('running');
+  await s.started('check');
+  await quiet();
+  await s.handIn('check');
+  await expect
+    .poll(() => applyItem(s, 'alpha'), soon)
+    .toEqual({ who: 'human', why: 'the session did not decide' });
 }, 45_000);
 
 test('without them an apply goes straight to the user and wakes nobody', async () => {

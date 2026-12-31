@@ -3,12 +3,13 @@ export {
   bundledClaudeCode,
   type ClaudeCode,
   type ClaudeCodeSource,
-  compareVersions,
+  claudeCodeBinary,
   findClaudeCode,
   type FindClaudeCodeOptions,
   minimumClaudeCode,
   type VersionReader,
 } from './claude-binary.ts';
+export { compareVersions } from '@rucher/system';
 export {
   BLOCKED_TOOLS,
   causeOf,

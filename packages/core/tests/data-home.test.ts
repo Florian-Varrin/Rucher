@@ -1,3 +1,4 @@
+import { toolPayload } from './guard-helpers.ts';
 import {
   existsSync,
   mkdirSync,
@@ -210,19 +211,27 @@ test('a copy refuses the writes and the launch of a terminal agent outside it', 
   const call = { session_id: SESSION, cwd: run };
   const write = subagentVerdict(
     carnet,
-    { ...call, agent_id: 'sub-1', tool_name: 'Edit', file_path: `${outside.isolatedSpace}/a` },
+    toolPayload({
+      ...call,
+      agent_id: 'sub-1',
+      tool_name: 'Edit',
+      file_path: `${outside.isolatedSpace}/a`,
+    }),
     [],
     ['outside'],
   );
   expect(write).toMatchObject({ allow: false, rule: 'outside-copy' });
 
   agent(carnet, 'waiting', join(real, 'worktrees', 'waiting'));
-  const launch = mainLaunchVerdict(carnet, {
-    ...call,
-    tool_name: 'Agent',
-    subagent_type: 'rucher:implement',
-    launched_names: ['waiting'],
-  });
+  const launch = mainLaunchVerdict(
+    carnet,
+    toolPayload({
+      ...call,
+      tool_name: 'Agent',
+      subagent_type: 'rucher:implement',
+      launched_names: ['waiting'],
+    }),
+  );
   expect(launch).toMatchObject({ allow: false, rule: 'outside-copy' });
 });
 

@@ -33,7 +33,6 @@ steps:
   - id: s1
     title: Cache client
     kind: implement
-    run: { harness: claude-code, model: sonnet, effort: medium }
     level: 2
     brief:
       goal: One cache client shared by the search routes
@@ -42,7 +41,6 @@ steps:
   - id: r1
     title: Review of the cache client
     kind: review
-    run: { harness: claude-code, model: opus, effort: low }
     target: s1
     loop: { back: s1, rounds: 3, exhausted: promote implement }
     level: 1
@@ -54,6 +52,7 @@ steps:
 
 - **Splitting:** a step is one agent's work, handed in and applied on its own. Split where a part needs an earlier one applied, where parts can run side by side, and between work and its review. A small task is one step.
 - **`deps`:** the steps to be applied, or finished with nothing to apply, before this one starts. `target` instead reads another step's work as soon as it is handed in; `target: job` reviews everything the job applied, once all the steps before it are applied; `target: main:<from>..<to>` reviews a git range.
+- **Side by side:** a step waits only for what it cannot start without: code it calls, or files both rewrite. When it needs only the shape of another's work (a type, a protocol field, a format), set that shape in a small first step, run both side by side, and connect them in a last one. Say in the plan why each step of the longest chain waits.
 - **Verify:** add a `verify` step after a risky one, such as a migration. A step written below a `verify` one, that waits for a step it waits for, has to wait for it too.
 - **`loop`,** on the second step of a pair: what it returns goes back to `back`, at most `rounds` times. With items still open then, `exhausted: promote implement` has its agent fix them; without `exhausted` they go to the human. A `target: job` or `main:` step has no agent to send back to: its loop needs `exhausted`, or leave it out.
 - **Way of working:** follow what the human said, then the "Way of working" of your brief, on each step it covers: `preset` when it names one, else `kind` with the `run` it gives; in both cases the `loop` and `mode` it gives. Leave out what neither says: it is resolved at launch.
@@ -69,7 +68,7 @@ The block is checked when saved:
 - `deps`, `target`, `continue` and `loop.back` name other steps (`target` may also be `job` or `main:<range>`), and no chain of them comes back to its start.
 - A kind that works on a target, as review, needs `target`; the others take none.
 - `continue` gives the step to that step's agent: no `mode`, no other harness or model, and a kind it has or is promoted to. A fork keeps the session's harness and model.
-- The only harness is `claude-code`, and the model is one the account has.
+- `run`, written `run: { harness: <harness>, model: <model>, effort: <effort> }`, names only what the human or your brief gave: a step without it runs where the config puts it. A model is one its harness offers.
 - `loop.rounds` is at least 1; `exhausted` is `promote <kind>`, a kind the step's agent can be promoted to.
 - `deliver` is `isolated`, `apply`, `commit` or `pr`, alone or as `{ level, target }` with `target` `main`, `task` or `own`: no `pr` on `main`, no `apply` on `own`, and `own` only when a single step changes code.
 

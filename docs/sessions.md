@@ -30,8 +30,8 @@ The age counts only while the session is idle, in active days of the workspace (
 | Age        | Meaning                                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------------------------- |
 | `recent`   | in the main list, always the age of a pinned session                                                       |
-| `past`     | shown folded, after 3 active days (temp: 1)                                                                |
-| `dormant`  | hidden from the lists, reached by `rucher find` and `rucher sessions --all`, still resumable (10; temp: 3) |
+| `past`     | shown folded, after 3 active days (temp: 2)                                                                |
+| `dormant`  | hidden from the lists, reached by `rucher find` and `rucher sessions --all`, still resumable (10; temp: 4) |
 | `archived` | closed for good after 60 active days (temp: 10), or by hand: its agents are closed, it cannot be resumed   |
 
 The thresholds are `sessions.age.named` and `sessions.age.tmp` in the [config](config.md). Archiving never deletes the journal.

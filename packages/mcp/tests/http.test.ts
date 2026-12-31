@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { expect, test } from 'vite-plus/test';
-import type { CallerIdentity } from '@rucher/core';
+import { type AgentRuntime, type CallerIdentity, registerRucherQuestions } from '@rucher/core';
 import { createHttpHandler } from '../src/index.ts';
 import { makeCarnet, SESSION } from '../../core/tests/helpers.ts';
 
@@ -91,4 +91,33 @@ test('a request without a known token gets 401', async () => {
   expect(
     (await fetch('http://127.0.0.1/mcp', { method: 'POST', body, headers: wrong })).status,
   ).toBe(401);
+});
+
+test('a call waiting on a person reports progress, so its client keeps waiting', async () => {
+  const { carnet } = served();
+  const handler = createHttpHandler({
+    carnetOf: () => {
+      carnet.db.prepare("UPDATE sessions SET harness = 'grok-build' WHERE id = ?").run(SESSION);
+      return carnet;
+    },
+    identify: () => ({ session: SESSION, agent: null }),
+    progressMs: 50,
+    runtime: {
+      ask: () => ({
+        answer: new Promise((resolve) => setTimeout(() => resolve({ text: 'answered' }), 600)),
+        dropped: () => {},
+      }),
+    } as unknown as AgentRuntime,
+  });
+  registerRucherQuestions('grok-build');
+  const { client } = await connect(
+    (input, init) => handler.fetch(new Request(input, init)),
+    'main-token',
+  );
+  const result = await client.callTool(
+    { name: 'question_ask', arguments: { questions: [{ question: 'Which one?' }] } },
+    { timeout: 300, resetTimeoutOnProgress: true, onprogress: () => {} },
+  );
+  expect(result.content).toEqual([{ type: 'text', text: 'answered' }]);
+  await client.close();
 });

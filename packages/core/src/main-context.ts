@@ -1,3 +1,4 @@
+import { harnessDialect } from '@rucher/render';
 import {
   type Agent,
   DISCUSS,
@@ -44,12 +45,11 @@ import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
-import { jobOwner } from './gestures.ts';
+import { asksUser, jobOwner } from './gestures.ts';
 import { dropMerged, noteJobs } from './job-context.ts';
 import { ledJob } from './orchestrator.ts';
 import { pendingItems } from './pending.ts';
 import { recommendedThenOf } from './plan-choice.ts';
-import { HOOK_CONTEXT_MAX_CHARS } from './hook/limits.ts';
 import { queueSpecNews } from './spec-news.ts';
 
 // What reached the server's main without it (spec §9.5). Only a client's or the server's own
@@ -327,7 +327,14 @@ export function waiterOf(carnet: Carnet): (item: MainContextItem) => Waiter {
       kind === 'step.blocked'
         ? stepExpected(carnet, session, data as StepLine)
         : agent && (carnet.status.agent(agent).expected ?? carnet.failedExpected(agent));
-    if (!expected) return 'human';
+    if (!expected) {
+      const asks =
+        !!agent &&
+        agent.status !== 'closed' &&
+        runsAgents(carnet, session) &&
+        asksUser(carnet, session, agent);
+      return asks ? 'answer' : 'human';
+    }
     return expected === 'session' ? 'you' : 'orchestrator';
   };
 }
@@ -335,7 +342,8 @@ export function waiterOf(carnet: Carnet): (item: MainContextItem) => Waiter {
 // What the lines already waiting leave of a hook's context.
 function hookRoom(carnet: Carnet, session: string): number {
   const pending = carnet.mainContext.pending(session);
-  return HOOK_CONTEXT_MAX_CHARS - renderMainContext(pending).text.length;
+  const { hookContextLimit } = harnessDialect(carnet.sessions.get(session)?.harness);
+  return hookContextLimit - renderMainContext(pending).text.length;
 }
 
 /**

@@ -126,6 +126,9 @@ function fakeMachine() {
     aboveFor: () => (temperature > 80 ? 60_000 : 0),
     track: () => undefined,
     usage: () => [],
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

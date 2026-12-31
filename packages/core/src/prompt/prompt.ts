@@ -13,7 +13,7 @@ import { shortId, type SessionKind } from '@rucher/carnet';
 import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { withDomainRules } from '../domains.ts';
-import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
+import { contextAppend, workspaceContext } from '../context-files.ts';
 import { levelsRule } from '../levels.ts';
 import { BRIEF_WRITING_RULE } from '@rucher/render';
 
@@ -72,7 +72,7 @@ export function rulesText(
 export function contextText(workspace: Workspace | null): string {
   if (!workspace) return '';
   const context = workspaceContext(workspace, {
-    nativeFiles: CLAUDE_NATIVE_FILES,
+    nativeFiles: [],
     workspaceText: false,
   });
   return contextAppend(context, { workspace: false, repoFiles: false });

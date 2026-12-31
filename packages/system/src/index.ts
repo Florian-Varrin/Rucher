@@ -1,6 +1,7 @@
 export { editorCommand, openInEditor } from './editor.ts';
 export {
   appendFile,
+  chmod,
   copyFile,
   copyKeepingTime,
   cp,
@@ -11,6 +12,7 @@ export {
   readBytes,
   readdirEntries,
   readFile,
+  readUntrusted,
   readStart,
   readStartBytes,
   removeEmptyFolder,
@@ -38,6 +40,7 @@ export { findGitTrees, type GitTree, type GitTreeKind, repairWorktree } from './
 export {
   backupFolder,
   backupsDirectory,
+  commandsDirectory,
   corePromptPath,
   databasePath,
   defaultRunDirectory,
@@ -71,6 +74,7 @@ export {
   type SensorReading,
 } from './machine.ts';
 export {
+  type CommandUsage,
   createMachineMonitor,
   MACHINE_INTERVAL_MS,
   type MachineMonitor,
@@ -79,9 +83,15 @@ export {
   type OwnerUsage,
   type ProcessOwner,
 } from './machine-monitor.ts';
-export { parsePs, PROCESS_MARK } from './process-table.ts';
-export { endProcesses, freezeProcesses, signalProcess, thawProcesses } from './process-stop.ts';
-export type { ProcessRef, TreeUsage } from './process-usage.ts';
+export { COMMAND_MARK, parsePs, PROCESS_MARK } from './process-table.ts';
+export {
+  endMarked,
+  endProcesses,
+  freezeProcesses,
+  signalProcess,
+  thawProcesses,
+} from './process-stop.ts';
+export type { MachineUse, ProcessRef, TreeUsage } from './process-usage.ts';
 export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
 export {
   git,
@@ -103,3 +113,4 @@ export {
   serverLogPath,
   takeServerLock,
 } from './server-lock.ts';
+export * from './versions.ts';

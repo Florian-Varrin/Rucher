@@ -23,6 +23,7 @@
     "@rucher/carnet": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/harness-claude-code": "workspace:*",
+    "@rucher/harness-grok-build": "workspace:*",
     "@rucher/mcp": "workspace:*",
     "@rucher/protocol": "workspace:*",
     "@rucher/system": "workspace:*",

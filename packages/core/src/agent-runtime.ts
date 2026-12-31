@@ -1,6 +1,12 @@
 import type { CommitInput, ResolveInput } from './apply-engine.ts';
 import type { SupervisorWords } from './actions/reply.ts';
-import { type ContextGaugeView, type Effort, type ModelInfo, RucherError } from '@rucher/protocol';
+import {
+  type ContextGaugeView,
+  type Effort,
+  type ModelInfo,
+  type PermissionQuestion,
+  RucherError,
+} from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
@@ -34,6 +40,8 @@ import { agentResources } from './resources.ts';
 import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
+import { contextAppend, workspaceContext } from './context-files.ts';
+import { findHarnessDialect } from '@rucher/render';
 import { withDomainRules } from './domains.ts';
 import type { HeldPush } from './push.ts';
 
@@ -116,6 +124,12 @@ export interface AgentRuntime {
   resolveApply?(session: string, input: ResolveInput): Promise<PendingAnswer>;
   endJob?(session: string, input: JobDoneRequest): Promise<PendingAnswer>;
   push?(session: string, held: HeldPush): Promise<PendingAnswer>;
+  // Puts a question of the session's main to the person; `input` is the call's own.
+  ask?(
+    session: string,
+    question: PermissionQuestion,
+    input: unknown,
+  ): { answer: Promise<PendingAnswer>; dropped(): void };
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
@@ -129,9 +143,9 @@ export interface AgentRuntime {
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
-  efforts?(model: string): readonly Effort[];
-  // The models last read from the harness; empty before a read succeeds.
-  models?(): readonly ModelInfo[];
+  efforts?(session: string, model: string): readonly Effort[];
+  // The models last read from the session's harness; empty before a read succeeds.
+  models?(session: string): readonly ModelInfo[];
   // Whether a turn of the agent runs, or a message is on its way to one.
   // Records a gesture as a line of its thread; the returned function turns it into a failure.
   noted?: (session: string, note: ActionNote) => (reason: string) => void;
@@ -229,15 +243,21 @@ export interface AgentFence {
 
 export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
   const workspace = requireWorkspace(carnet);
-  const report = reportPath(workspace, agent.name, agent.id);
   const place = agent.isolatedSpace ?? agent.sandbox;
-  const notes = agentNotes(workspace, agent);
   return {
     access: agentAccess(agent),
     cwd: place ?? workspace.runDirectory,
-    roots: [...(place ? [place] : []), report, ...(notes ? [notes] : [])],
-    reportPath: report,
+    roots: agentRoots(workspace, agent),
+    reportPath: reportPath(workspace, agent.name, agent.id),
   };
+}
+
+/** The agent's own places; without a workspace it has no report nor notes. */
+export function agentRoots(workspace: Workspace | undefined, agent: Agent): string[] {
+  const place = agent.isolatedSpace ?? agent.sandbox;
+  const report = workspace && reportPath(workspace, agent.name, agent.id);
+  const notes = workspace && agentNotes(workspace, agent);
+  return [place, report, notes].filter((path) => path != null);
 }
 
 /** The guard's view of a call by an agent the server runs. */
@@ -248,7 +268,7 @@ export function agentCallContext(
   const agent = carnet.agents.byId(agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const fence = agentFence(carnet, agent);
-  const temporaryRoots = scratchRoots(carnet.env);
+  const temporaryRoots = scratchRoots(carnet.env, agent.harness);
   return {
     access: fence.access,
     context: {
@@ -305,12 +325,25 @@ function agentRules(workspace: Workspace): string {
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
+function withRepoContext(append: string, workspace: Workspace, agent: Agent): string {
+  const dialect = findHarnessDialect(agent.harness);
+  if (!dialect?.appendsRepoContext) return append;
+  const context = workspaceContext(workspace, {
+    nativeFiles: dialect.nativeInstructionFiles,
+    harness: dialect.id,
+    // The run directory's own file brings the workspace's instructions.
+    workspaceText: false,
+  });
+  const own = contextAppend(context, { workspace: true, repoFiles: true });
+  return own ? `${append}\n\n${own}` : append;
+}
+
 /** Where the server puts an agent's throwaway folder, and the folder that holds it. */
 export function temporaryPlace(
   carnet: Carnet,
   agent: Agent,
 ): { root: string; path: string } | undefined {
-  const temporaryRoots = scratchRoots(carnet.env);
+  const temporaryRoots = scratchRoots(carnet.env, agent.harness);
   const { temporary } = writePlaces(carnet.workspace, agent, {
     temporaryRoots,
     server: true,
@@ -319,7 +352,7 @@ export function temporaryPlace(
   return temporary ? { root: temporaryRoots[0]!, path: temporary } : undefined;
 }
 
-// Claude Code skips an added directory that is missing. A link standing there is not followed.
+// A harness may skip an added directory that is missing. A link standing there is not followed.
 function temporaryFolder(carnet: Carnet, agent: Agent): string | undefined {
   if (agentAccess(agent) !== 'read-only') return undefined;
   const temporary = temporaryPlace(carnet, agent)?.path;
@@ -377,7 +410,11 @@ export function prepareAgentStart(
     return mode === 'cold'
       ? {
           ...base,
-          systemAppend: coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+          systemAppend: withRepoContext(
+            coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+            workspace,
+            agent,
+          ),
           firstMessage,
         }
       : {
@@ -393,11 +430,15 @@ export function prepareAgentStart(
     return {
       ...base,
       delivered: toSend.delivered,
-      systemAppend: coldSystemAppend({
-        kind: kindWord(agent),
-        contract: contractText(agent),
-        rules: agentRules(workspace),
-      }),
+      systemAppend: withRepoContext(
+        coldSystemAppend({
+          kind: kindWord(agent),
+          contract: contractText(agent),
+          rules: agentRules(workspace),
+        }),
+        workspace,
+        agent,
+      ),
       firstMessage: (live) =>
         coldLaunchMessage(
           launch,

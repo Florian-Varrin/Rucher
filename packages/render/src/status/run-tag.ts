@@ -1,4 +1,5 @@
 import type { HarnessId } from '@rucher/protocol';
+import { findHarnessDialect } from '../harness-dialects.ts';
 
 export const HARNESS_SHORT: Record<HarnessId, string> = {
   'claude-code': 'cc',
@@ -17,14 +18,22 @@ export interface RunParts {
   context?: string | null | undefined;
 }
 
-export function shortModel(model: string): string {
-  return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
+export function shortModel(model: string, harness?: string | null): string {
+  const prefix = findHarnessDialect(harness)?.modelPrefix;
+  const short = prefix && model.startsWith(prefix) ? model.slice(prefix.length) : model;
+  return short.replace(/-\d{8}$/, '');
+}
+
+// A provider's id puts its own words before the vendor's.
+function afterVendor(model: string, harness: string | null | undefined): string {
+  const prefix = findHarnessDialect(harness)?.modelPrefix;
+  const at = prefix ? model.lastIndexOf(prefix) : -1;
+  return prefix && at >= 0 ? model.slice(at + prefix.length) : model;
 }
 
 // `claude-opus-5-6[1m]` is `opus`: the version is left to whoever shows the whole model.
-function modelFamily(model: string): string {
-  const family = model
-    .replace(/^.*claude-/, '')
+function modelFamily(model: string, harness: string | null | undefined): string {
+  const family = afterVendor(model, harness)
     .replace(/\[.*\]$/, '')
     .replace(/^[\d-]+/, '')
     .replace(/-\d.*$/, '');
@@ -34,9 +43,12 @@ function modelFamily(model: string): string {
 /** `claude·fork·opus·medium`, without the parts nobody knows; null when none is known. */
 export function runLongTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_LONG[run.harness as HarnessId] ?? run.harness);
-  const parts = [harness, run.context, run.model && modelFamily(run.model), run.effort].filter(
-    Boolean,
-  );
+  const parts = [
+    harness,
+    run.context,
+    run.model && modelFamily(run.model, run.harness),
+    run.effort,
+  ].filter(Boolean);
   return parts.length > 0 ? parts.join('·') : null;
 }
 
@@ -48,9 +60,12 @@ export function plannedRunTag(run: RunParts): string {
 /** `harness·context·model·effort`, without the parts nobody knows; null when none is known. */
 export function runTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_SHORT[run.harness as HarnessId] ?? run.harness);
-  const parts = [harness, run.context, run.model && shortModel(run.model), run.effort].filter(
-    Boolean,
-  );
+  const parts = [
+    harness,
+    run.context,
+    run.model && shortModel(run.model, run.harness),
+    run.effort,
+  ].filter(Boolean);
   return parts.length > 0 ? parts.join('·') : null;
 }
 

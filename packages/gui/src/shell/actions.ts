@@ -57,6 +57,16 @@ export function actionsOf<Host>(commands: readonly Command<Host>[]): Action<Host
   return commands.filter((command): command is Action<Host> => command.namespace !== undefined);
 }
 
+// Each command with the arguments it takes now.
+export function offered<Host>(commands: readonly Command<Host>[], host: Host): Command<Host>[] {
+  return commands.map((command) => {
+    if (!command.paramsFor) return command;
+    const { params: _params, ...rest } = command;
+    const params = command.paramsFor(host);
+    return params ? { ...rest, params } : rest;
+  });
+}
+
 export const fullName = (action: { namespace: string; name: string }): string =>
   `${action.namespace}:${action.name}`;
 

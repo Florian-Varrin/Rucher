@@ -478,3 +478,11 @@ test('the effort said at launch wins over the step, and both over the config', (
     });
   }
 });
+
+test('heavy lists the commands that reserve points, each with its own if set', () => {
+  const heavy = [{ command: 'pnpm test' }, { command: 'playwright test*', points: 8 }];
+  expect(parse({ heavy }).get('heavy')).toEqual(heavy);
+  for (const wrong of [[{ command: ' ' }], [{ command: 'a', points: 0 }], ['pnpm test']]) {
+    expect(codeOf(() => parse({ heavy: wrong }))).toBe('CONFIG_INVALID');
+  }
+});

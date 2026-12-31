@@ -116,7 +116,8 @@ export interface HookEnv {
   RUCHER_HOME?: string | undefined;
   RUCHER_SESSION_ID?: string | undefined;
   RUCHER_PROMPT_VERSION?: string | undefined;
-  CLAUDE_CONFIG_DIR?: string | undefined;
+  // The harness's variables that say where it keeps its conversations.
+  harnessEnv?: Record<string, string | undefined> | undefined;
 }
 
 export interface CreateSessionInput {
@@ -373,7 +374,7 @@ export function upsertFromHook(
       .run(
         at,
         at,
-        // Claude Code keeps transcripts under the launch cwd; the hook's cwd follows every `cd`.
+        // The harness keeps transcripts under the launch cwd; the hook's cwd follows every `cd`.
         existing.cwd ?? payload.cwd ?? null,
         existing.cwd ? existing.repo : (repo ?? existing.repo),
         id,

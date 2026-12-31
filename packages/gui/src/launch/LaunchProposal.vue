@@ -64,6 +64,8 @@ const sessionTitle = computed(
 
 const choices = computed(() => launchOptions(state.kinds));
 const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
+const harnesses = computed(() => suggestion.value?.harnesses ?? []);
+const refused = computed(() => harnesses.value.filter((harness) => harness.unavailable));
 const models = computed(() => modelChoices(suggestion.value, form.model));
 const efforts = computed(() => effortChoices(suggestion.value, form.effort));
 const defaultEffort = computed(() => {
@@ -113,6 +115,11 @@ watch(
   },
 );
 watch(() => state.step, focusStep);
+// What the server offers changes with them.
+watch(
+  () => JSON.stringify(props.desk.state.snapshot?.harnesses),
+  () => props.launcher.changed(),
+);
 // A long form would else leave the reason a launch failed out of view.
 watch(
   () => state.error,
@@ -453,11 +460,25 @@ function key(event: KeyboardEvent): void {
             <select
               v-model="form.harness"
               data-testid="launch-harness"
-              @change="launcher.changed()"
+              @change="launcher.setHarness()"
             >
               <option :value="null">default ({{ suggestion?.harness }})</option>
-              <option v-for="id in desk.state.harnesses" :key="id" :value="id">{{ id }}</option>
+              <option
+                v-for="harness in harnesses"
+                :key="harness.id"
+                :value="harness.id"
+                :disabled="harness.unavailable !== undefined"
+              >
+                {{ harness.id }}
+              </option>
             </select>
+            <span
+              v-for="harness in refused"
+              :key="harness.id"
+              class="muted"
+              data-testid="launch-harness-refused"
+              >no {{ harness.id }}: {{ harness.unavailable }}</span
+            >
           </label>
           <label class="field">
             <span>Model</span>

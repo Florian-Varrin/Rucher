@@ -37,7 +37,7 @@ test('what waits with no agent row is listed by its title, as the app counts it'
     steps: [step('s1'), step('s2', ['s1'])],
     handover: { words: 'do it', source: 'message' },
   });
-  startReadySteps(carnet, session, { harness: 'claude-code' });
+  startReadySteps(carnet, session, {});
   carnet.agents.drop(session, 's1');
   carnet.agents.start(session, { name: 'spare', task: 't', kind: 'research' });
   const drop = TOOLS.find((tool) => tool.name === 'agent_drop')!;

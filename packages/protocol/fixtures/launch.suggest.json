@@ -37,6 +37,7 @@
       "effort": "high",
       "runSource": "run.kinds.implement (workspace · key)",
       "effortSource": "run.effort (workspace · key)",
+      "modelEfforts": ["low", "medium", "high", "xhigh", "max"],
       "sources": {
         "harness": "run.default (default)",
         "model": "run.kinds.implement (workspace · key)",
@@ -55,6 +56,10 @@
       "thenLabel": null,
       "chains": [],
       "targets": ["main", "redis-plan"],
+      "harnesses": [
+        { "id": "claude-code" },
+        { "id": "grok-build", "unavailable": "no account is connected" }
+      ],
       "models": [
         {
           "id": "opus",

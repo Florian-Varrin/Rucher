@@ -387,14 +387,16 @@ test('a compaction asked during a turn takes its place in the queue', async () =
   });
   await send('second');
   expect(sent()).toEqual(['ask go']);
-  expect(await waiting()).toEqual(['queued first', 'queued /compact the cart', 'queued second']);
+  expect(await waiting()).toEqual(['queued first', 'queued the cart', 'queued second']);
+  runner.compactHeld = true;
   done();
   await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first']));
   await runner.read('prompt');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first', '/compact the cart']));
-  expect(events).toContain('user /compact the cart');
-  await runner.read('prompt');
-  await vi.waitFor(() => expect(sent().at(-1)).toBe('second'));
+  await vi.waitFor(() => expect(runner.compactions).toBe(1));
+  expect(events).toContain('user Compact');
+  expect(sent()).toEqual(['ask go', 'first']);
+  await runner.compactDone();
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first', 'second']));
 });
 
 test('a send the runner refuses leaves the session idle, its queue held', async () => {

@@ -10,6 +10,7 @@ import {
   type UndrawnStep,
 } from '@rucher/protocol';
 import { type Document, isMap, isScalar, isSeq } from 'yaml';
+import { usableHarnessIds } from './harnesses/served.ts';
 import { type StepsBlock, stepsBlocks } from './plan-blocks.ts';
 
 export type PlanSteps = Pick<
@@ -85,8 +86,8 @@ const FORMS: Record<string, string> = {
   title: 'title: <a few words>',
   kind: 'kind: <a kind name>',
   preset: 'preset: <a preset name>',
-  run: 'run: { harness: claude-code, model: <model>, effort: <effort> }',
-  'run.harness': 'harness: claude-code',
+  run: 'run: { harness: <harness>, model: <model>, effort: <effort> }',
+  'run.harness': 'harness: <harness>',
   'run.model': 'model: <a model name>',
   'run.effort': 'effort: low, medium, high, xhigh or max',
   mode: 'mode: fork or mode: cold',
@@ -122,7 +123,9 @@ function shapeFix(field: string, message: string): string | undefined {
   }
   if (field === 'mode' && message.startsWith('a continued step')) return 'remove mode';
   if (message.startsWith('a step cannot')) return 'write the id of another step, or remove it';
-  const form = FORMS[names.join('.')];
+  const usable = usableHarnessIds();
+  const harness = usable.length > 1 ? `<${usable.join(' or ')}>` : (usable[0] ?? '<harness>');
+  const form = FORMS[names.join('.')]?.replace('<harness>', harness);
   return form && `write ${form}`;
 }
 

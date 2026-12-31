@@ -1,3 +1,4 @@
+import { toolPayload } from './guard-helpers.ts';
 import { notesPath, reportPath } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -52,7 +53,7 @@ function agent(carnet: Carnet, session: string, name: string, kind = 'research')
 
 function writes(carnet: Carnet, id: number, path: string): boolean {
   const { access, context } = agentCallContext(carnet, id);
-  return checkToolCall(access, { tool: 'Write', filePath: path }, context).allow;
+  return checkToolCall(access, { action: 'write-file', filePath: path }, context).allow;
 }
 
 test('a read-only brief names the notes, a worktree brief has no Notes section', () => {
@@ -76,7 +77,12 @@ test('an agent writes its own notes, never those of another, in both modes', () 
   const terminal = (path: string) =>
     subagentVerdict(
       carnet,
-      { session_id: session, agent_id: 'sub-look', tool_name: 'Write', file_path: path },
+      toolPayload({
+        session_id: session,
+        agent_id: 'sub-look',
+        tool_name: 'Write',
+        file_path: path,
+      }),
       [],
       ['look'],
     ).allow;
@@ -143,7 +149,12 @@ test('a refused write names the notes of an agent that has them', () => {
   expect(
     subagentVerdict(
       carnet,
-      { session_id: session, agent_id: 'sub-look', tool_name: 'Write', file_path: file },
+      toolPayload({
+        session_id: session,
+        agent_id: 'sub-look',
+        tool_name: 'Write',
+        file_path: file,
+      }),
       [],
       ['look'],
     ),
@@ -151,7 +162,11 @@ test('a refused write names the notes of an agent that has them', () => {
   const report = reportPath(carnet.workspace!, 'look', look.id);
   const { access, context } = agentCallContext(carnet, look.id);
   expect(
-    checkToolCall(access, { tool: 'Write', filePath: file }, { ...context, roots: undefined }),
+    checkToolCall(
+      access,
+      { action: 'write-file', filePath: file },
+      { ...context, roots: undefined },
+    ),
   ).toMatchObject({
     allow: false,
     reason: expect.stringContaining(`the report ${report}, the notes ${look.notes} and`),

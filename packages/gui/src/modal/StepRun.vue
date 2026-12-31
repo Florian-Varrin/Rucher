@@ -21,8 +21,11 @@ const choicesOf = ({ value, choices }: Field): Field['choices'] =>
     ? choices
     : [...choices, { value, label: value! }];
 
-function pick(field: Field, value: string | null): void {
-  if (!props.busy && value !== field.value) emit('set', field.field, value);
+const refusedOf = (field: Field) => field.choices.filter((choice) => choice.unavailable);
+
+function pick(field: Field, choice: Field['choices'][number]): void {
+  if (props.busy || choice.unavailable || choice.value === field.value) return;
+  emit('set', field.field, choice.value);
 }
 
 const rows = (): HTMLButtonElement[][] =>
@@ -75,13 +78,17 @@ defineExpose({
         v-for="choice in choicesOf(field)"
         :key="choice.value ?? ''"
         type="button"
-        :class="{ on: choice.value === field.value }"
+        :class="{ on: choice.value === field.value, refused: choice.unavailable }"
         :aria-pressed="choice.value === field.value"
-        :aria-disabled="busy"
-        @click="pick(field, choice.value)"
+        :aria-disabled="busy || choice.unavailable !== undefined"
+        :title="choice.unavailable"
+        @click="pick(field, choice)"
       >
         {{ choice.label }}
       </button>
+      <span v-for="choice in refusedOf(field)" :key="choice.value!" class="why">
+        no {{ choice.label }}: {{ choice.unavailable }}
+      </span>
     </div>
   </div>
 </template>
@@ -126,6 +133,14 @@ button.on {
 button[aria-disabled='true'] {
   opacity: 0.5;
   cursor: progress;
+}
+button.refused {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.why {
+  color: var(--muted);
+  font-size: var(--fs-s);
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

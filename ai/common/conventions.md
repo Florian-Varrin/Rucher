@@ -64,8 +64,8 @@
 
 The human runs every step; CI does the bumps, tags and publishing (`CONTRIBUTING.md`).
 
-- **Beta:** merge `develop` into `staging` and push. Each beta needs a new changeset.
+- **Beta:** everything goes into `develop` first, then merge `develop` into `staging` and push. Never merge `master` or a feature branch into `staging` by hand. Each beta needs a new changeset.
 - **Stable:** cut `release/<version>` from `develop`, never from `staging`, then merge it into `master` with a merge commit (admin bypass of the pull request rule; a squash loses the merge link) and push. `develop` holds the stable versions and no pre mode, so its pending changesets give the stable bumps directly; `staging` carries beta versions and `.changeset/pre.json`.
 - **Fixes made on the release branch** are merged back into `develop` too. Otherwise the production run's back-merge of `master` into `develop` brings the bump alone.
-- **After the run**, `staging` usually conflicts on its back-merge (beta versions, pre mode). Merge `master` into it by hand, taking `master`'s versions and deleting `.changeset/pre.json`, before the next beta push, or the release guard fails.
+- **After the run**, `develop` holds the release and the next beta's merge of `develop` into `staging` brings it there. That merge usually conflicts (beta versions, pre mode): take `develop`'s versions and changesets and delete `.changeset/pre.json` and `.changeset/pre/`.
 - **Branches cut from `develop` for a later version** merge `develop` once the release is back-merged, to pick up the bump and keep migration numbers in order.

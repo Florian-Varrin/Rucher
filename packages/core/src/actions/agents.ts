@@ -15,11 +15,11 @@ import {
   statusAfterAnswers,
 } from '@rucher/carnet';
 import { type FindingInput } from '@rucher/carnet';
-import { answersMessage, renderFindings } from '@rucher/render';
+import { answerLine, answersMessage, renderFindings } from '@rucher/render';
 import { answeredSinceEnd } from '../next-options.ts';
 import { thenContext } from '../next-steps.ts';
 import { hasInjectable } from './report.ts';
-import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
+import { type Answerer, type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
 import { copyFile, exists, mkdir, reportPath, reportsDirectory, writeFile } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
@@ -243,6 +243,7 @@ export function answer(
   session: string,
   name: string,
   answers: readonly AnswerInput[],
+  by: Answerer,
 ): AnswerResult {
   const agent = requireOpenAgent(carnet, session, name);
   // Later leaves a question open: the next /rucher:next asks it again. Discuss leaves it open too,
@@ -260,7 +261,7 @@ export function answer(
       `No question ${unknown.map((item) => item.n).join(', ')} for ${name}; agent_questions lists them`,
     );
   }
-  const questions = given.length ? carnet.questions.answer(session, name, given) : asked;
+  const questions = given.length ? carnet.questions.answer(session, name, given, by) : asked;
   const answered = discussed.filter(
     (item) => questions.find((question) => question.n === item.n)?.answer !== null,
   );
@@ -300,16 +301,14 @@ export function answer(
       (discussion) =>
         discussion.item === 'question' && discussed.some((item) => item.n === discussion.n),
     );
-  const sent = given.map((item) => ({ n: item.n, answer: item.answer.trim() }));
+  const sent = given.map((item) => ({ n: item.n, answer: item.answer.trim(), answeredBy: by }));
   if (atWork && sent.length) {
     effects = [{ type: 'wake', agent: agent.id, message: answersMessage(sent) }];
   } else if (served && status !== null && current.answerDiffers && !current.committed) {
     const back = answersMessage(answeredSinceEnd(carnet, session, current));
     ({ agent: current, effects } = modify(carnet, session, name, back));
   }
-  const lines = [...given]
-    .sort((first, second) => first.n - second.n)
-    .map((item) => `${item.n}. ${item.answer.trim()}`);
+  const lines = [...sent].sort((first, second) => first.n - second.n).map(answerLine);
   if (lines.length) {
     const today = carnet.now().toISOString().slice(0, 10);
     appendToReport(agent.reportPath, `## Answers (${today})\n\n${lines.join('\n')}`);

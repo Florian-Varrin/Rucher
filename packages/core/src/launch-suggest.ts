@@ -8,7 +8,7 @@ import {
   type HarnessId,
   type KindCatalog,
   type ModelInfo,
-  modelNamed,
+  type RunPair,
   type LaunchSuggestParamsSchema,
   type LaunchSuggestResultSchema,
   RucherError,
@@ -21,12 +21,20 @@ import {
   KIND_REQUIRED,
   kindWordIn,
 } from '@rucher/carnet';
-import { chooseRun, type Harness, kindBases, requireRun } from '@rucher/config';
+import {
+  chooseRun,
+  type ChooseRunInput,
+  type Harness,
+  harnessRefusal,
+  kindBases,
+  requireRun,
+} from '@rucher/config';
 import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import type { OpenSpecs } from './specs.ts';
 import { configLevels } from './config.ts';
+import { harnessCatalogue, modelOffer, servedHarnessIds } from './harnesses/served.ts';
 import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS, textProblem } from './documents.ts';
 import { launchPreset, presetMode, runPreset } from './launch-preset.ts';
@@ -212,30 +220,40 @@ export function suggestLaunch(
     model: session.model ?? undefined,
     effort: (session.effort ?? undefined) as Effort | undefined,
   };
+  const asked = (said: RunPair): ChooseRunInput => ({
+    kind,
+    bases: kindBases(carnet.kinds(), kind),
+    context: mode,
+    said,
+    step: step?.run,
+    preset: preset && runPreset(preset),
+    parent,
+    interface: session.interface,
+    config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
+    home: session.harness ?? undefined,
+    catalogue: harnessCatalogue(session, host),
+  });
   // Undefined when the config cannot be read.
   const choice = attempt(() =>
-    chooseRun({
-      kind,
-      bases: kindBases(carnet.kinds(), kind),
-      context: mode,
-      said: { harness: input.harness, model: input.model, effort: input.effort },
-      step: step?.run,
-      preset: preset && runPreset(preset),
-      parent,
-      interface: 'claude-code',
-      config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
-      catalogue: { models: host.models, efforts: host.efforts },
-    }),
+    chooseRun(asked({ harness: input.harness, model: input.model, effort: input.effort })),
   );
+  // The one asked for is listed even when the server does not hold it, to say why.
+  const listedIds = new Set([...servedHarnessIds(), ...(input.harness ? [input.harness] : [])]);
+  const harnesses = [...listedIds].map((id) => {
+    const reason = choice && harnessRefusal(asked({}), id);
+    return { id: id as HarnessId, ...(reason ? { unavailable: reason } : {}) };
+  });
   // Undefined when the launch would be refused for it.
   const run = choice && attempt(() => requireRun(choice));
-  const harness = (run?.harness ??
+  // A refused one still says what was to run.
+  const resolved = run ?? choice;
+  const harness = (resolved?.harness ??
     input.harness ??
     session.harness ??
     DEFAULT_HARNESS) as HarnessId;
-  const model = run ? (run.model ?? null) : (input.model ?? null);
+  const model = resolved ? (resolved.model ?? null) : (input.model ?? null);
   const notes: string[] = [];
-  let effort = run ? (run.effort ?? null) : (input.effort ?? null);
+  let effort = resolved ? (resolved.effort ?? null) : (input.effort ?? null);
   for (const issue of choice?.issues ?? []) {
     if (issue.type === 'untaken-effort') {
       if (issue.source === 'launch') problems.push(issue.message);
@@ -293,8 +311,9 @@ export function suggestLaunch(
       .flatMap((proposal) => (proposal.fields?.name ? [proposal.fields.name] : [])),
   ]);
 
-  const modelEfforts = model ? modelNamed(host.models ?? [], model)?.efforts : undefined;
-
+  const catalogue = harnessCatalogue(session, host)(harness);
+  const offered = catalogue.models ?? [];
+  const { taken, unheld } = modelOffer(catalogue, input, { model, cold: mode === 'cold' });
   return {
     kind,
     chain: chainStart?.name ?? null,
@@ -306,7 +325,8 @@ export function suggestLaunch(
     effort,
     level: input.level ?? preset?.level ?? defaultLevel(kindDef.access, kindDef.level),
     levels: configuredLevels(carnet.env),
-    ...(modelEfforts ? { modelEfforts: [...modelEfforts] } : {}),
+    modelEfforts: [...(taken ?? [])],
+    ...(unheld.length ? { unheld } : {}),
     runSource: sources ? (sources.model ?? sources.harness) : 'unresolved',
     effortSource: sources?.effort ?? null,
     ...(sources
@@ -339,7 +359,8 @@ export function suggestLaunch(
     name: source ? suggestAgentName(source, carnet.kinds(), openNames) : null,
     label: source ? taskLabel(source) : null,
     targets: kindDef.target === 'none' ? [] : targetChoices(carnet, session.id),
-    models: (host.models ?? []).map(({ id, label, default: isDefault, efforts }) => ({
+    harnesses,
+    models: offered.map(({ id, label, default: isDefault, efforts }) => ({
       id,
       ...(label ? { label } : {}),
       ...(isDefault ? { default: true } : {}),

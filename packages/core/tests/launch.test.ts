@@ -1,7 +1,8 @@
+import { claudeCodeDialect } from '../../harness-claude-code/src/index.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { BUILT_IN_PLAN_DENIED, Carnet, MEMORY_DB, openDatabase } from '../src/index.ts';
+import { builtInPlanDenied, Carnet, MEMORY_DB, openDatabase } from '../src/index.ts';
 import { guardMainLaunch } from './guard-helpers.ts';
 import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
 
@@ -19,14 +20,15 @@ function setup() {
 
 const agentCall = (subagent_type: string, description?: string, promptName?: string) => ({
   session_id: SESSION,
-  tool_name: 'Agent',
-  subagent_type,
+  call: claudeCodeDialect.toolCall('Agent', { subagent_type }),
   launched_names: [description, promptName].filter((name): name is string => Boolean(name)),
 });
 
 test('the built-in Plan subagent is always denied in a Rucher session', () => {
   const carnet = setup();
-  expect(guardMainLaunch(carnet, agentCall('Plan', 'design the cache'))).toBe(BUILT_IN_PLAN_DENIED);
+  expect(guardMainLaunch(carnet, agentCall('Plan', 'design the cache'))).toBe(
+    builtInPlanDenied(claudeCodeDialect.launcher!),
+  );
   expect(guardMainLaunch(carnet, agentCall('Explore', 'find callers'))).toBeUndefined();
   expect(guardMainLaunch(carnet, { ...agentCall('Plan'), session_id: 'unknown' })).toBeUndefined();
 });
@@ -59,12 +61,14 @@ test('a plan or implement agent launches in the mode agent_start chose', () => {
   expect(guardMainLaunch(carnet, agentCall('rucher:plan', 'fork-one'))).toMatch(
     /launch it with subagent_type fork, not rucher:plan/,
   );
-  expect(guardMainLaunch(carnet, agentCall('Plan', 'fork-one'))).toBe(BUILT_IN_PLAN_DENIED);
+  expect(guardMainLaunch(carnet, agentCall('Plan', 'fork-one'))).toBe(
+    builtInPlanDenied(claudeCodeDialect.launcher!),
+  );
 });
 
 test('plan mode is denied only while a plan agent waits for its fork', () => {
   const carnet = setup();
-  const enter = { session_id: SESSION, tool_name: 'EnterPlanMode' };
+  const enter = { session_id: SESSION, call: claudeCodeDialect.toolCall('EnterPlanMode', {}) };
   expect(guardMainLaunch(carnet, enter)).toBeUndefined();
   carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
   expect(guardMainLaunch(carnet, enter)).toMatch(
@@ -94,4 +98,17 @@ test('a subagent name pairs exactly, and the fallback skips blocked agents', () 
   expect(carnet.agents.pairSubagent(SESSION, 'id-n', ['named'])?.name).toBe('named');
   expect(carnet.agents.pairSubagent(SESSION, 'id-b')?.name).toBe('blocker');
   expect(carnet.agents.pairSubagent(SESSION, 'id-x')).toBeUndefined();
+});
+
+test('a launch is refused in a session whose harness nothing can read', () => {
+  const carnet = setup();
+  carnet.sessions.create({
+    id: 'other',
+    kind: 'active',
+    name: 'other',
+    cwd: '/work',
+    harness: 'unregistered',
+  });
+  const launch = { ...agentCall('fork', 'x'), session_id: 'other' };
+  expect(guardMainLaunch(carnet, launch)).toMatch(/cannot read the tool calls/);
 });

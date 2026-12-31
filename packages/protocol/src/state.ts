@@ -213,6 +213,8 @@ export const SessionCanSchema = z.object({
   close: z.boolean(),
   // A process holds it and can be asked to let go. Absent on an older server.
   detach: z.boolean().optional(),
+  // Why no terminal can take over a session the server holds. Absent on an older server.
+  detachBlocked: z.string().optional(),
   archive: z.boolean(),
   // An idle recent session becomes past. Absent on an older server.
   done: z.boolean().optional(),
@@ -379,6 +381,20 @@ export const ContextGaugeSchema = z.object({
 });
 export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 
+export const HarnessModelSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  default: z.boolean().optional(),
+  // Empty: the model takes none. Absent: not known.
+  efforts: z.array(EffortSchema).optional(),
+});
+
+export const HarnessChoiceSchema = z.object({
+  id: z.enum(HARNESS_IDS),
+  // Why this choice would be refused; absent when it can be made.
+  unavailable: z.string().optional(),
+});
+
 export const HarnessCapabilitiesSchema = z.object({
   fork: z.boolean(),
   resume: z.boolean(),
@@ -398,6 +414,8 @@ export const HarnessCapabilitiesSchema = z.object({
   cost: z.boolean(),
   // Compaction on demand, with an optional focus.
   compact: z.boolean(),
+  // A compaction on demand keeps the focus it is given. Absent on an older server.
+  compactFocus: z.boolean().optional(),
   // The model's thinking reaches the stream.
   reasoning: z.boolean(),
   // Reports when the model reads each message, and withdraws one it has not read.
@@ -406,6 +424,8 @@ export const HarnessCapabilitiesSchema = z.object({
   setCompactAt: z.boolean(),
   // Proposes the human's next message. Absent on an older server.
   promptSuggestions: z.boolean().optional(),
+  // Tells the model by itself that a command left in the background ended.
+  tellsCommandEnd: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 
@@ -413,6 +433,12 @@ export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
 export const HarnessInfoSchema = z.object({
   id: z.enum(HARNESS_IDS),
   capabilities: HarnessCapabilitiesSchema,
+  // What its account offers; absent until read, and on an older server.
+  models: z.array(HarnessModelSchema).optional(),
+  // Why no agent can run on it now; absent when one can.
+  unusable: z.string().optional(),
+  // Its binary is outside the versions its adapter supports, which blocks nothing.
+  warning: z.string().optional(),
 });
 export type HarnessInfo = z.infer<typeof HarnessInfoSchema>;
 

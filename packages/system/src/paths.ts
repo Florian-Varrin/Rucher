@@ -74,6 +74,11 @@ export function serverSocketPath(
   return join(rucherPaths(env).run, 'server.sock');
 }
 
+/** Where the server and the commands of its agents ask and answer each other. */
+export function commandsDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  return join(rucherPaths(env).run, 'commands');
+}
+
 export function workspacesDirectory(env?: NodeJS.ProcessEnv): string {
   return join(rucherPaths(env).config, 'workspaces');
 }

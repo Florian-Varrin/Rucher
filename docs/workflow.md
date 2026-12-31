@@ -33,6 +33,8 @@ Every agent has a kind: it sets what the agent may do, what it hands in and its 
 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
+Work of several steps goes through a plan agent, even when you already know the steps: the human then sees and approves them before they start, and the plan can be amended. `job_start` is only for steps the human spelled out themselves. A task for one agent needs no plan.
+
 - **Launch:** `/rucher:start <kind> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line; the contract comes from Carnet, not the prompt.
 - **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on the user". When the agent meant is unclear, ask back.
 

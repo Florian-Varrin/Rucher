@@ -36,6 +36,9 @@ export const GESTURE_REASONS = {
   asked: 'the session acts for the user',
   permitted: 'a permission of the job covers it',
   approved: 'the approval of the job covers it',
+  notApproved: 'no approved step covers the question',
+  asksUser: 'an open question of its agent is for the user',
+  answeredByUser: 'the user answered it',
   nothingLeft: 'its work is done, nothing is left to decide',
   setting: (name: string, value: string) => `autonomy.gestures.${name} is ${value}`,
   needsWords: (act: GestureAct) => `to ${ACT_WORDS[act]} needs the user's words`,
@@ -44,6 +47,9 @@ export const GESTURE_REASONS = {
   humanOnly: 'only the user decides it',
   refused: 'the user refused it',
 };
+
+export const questionKept = (agent: string) =>
+  `${agent} has an open question for the user: it keeps its status until they answer`;
 
 const subject = (agents: readonly string[]) => agents.join(', ');
 

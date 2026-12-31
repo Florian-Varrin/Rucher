@@ -9,6 +9,7 @@ import type {
   HarnessSubagentPayload,
   HarnessToolPayload,
 } from '@rucher/core';
+import { claudeCodeDialect } from './claude-code-dialect.ts';
 import { transcriptTitle } from './claude-code-store.ts';
 import { claudeAutoCompactOff, claudeEstimatedCompactAt } from './claude-code-compaction.ts';
 import { claudeCompactions, claudeSubagentTail } from './claude-code-usage.ts';
@@ -124,6 +125,9 @@ export const claudeCodeHooks: HarnessHooks = {
     'CLAUDE_CODE_ENTRYPOINT',
     'CLAUDE_CODE_SSE_PORT',
   ],
+  configEnv(env) {
+    return env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
+  },
   processId(env) {
     const processId = Number(env.CLAUDE_PID);
     return Number.isInteger(processId) && processId > 0 ? processId : null;
@@ -205,9 +209,7 @@ export const claudeCodeHooks: HarnessHooks = {
       agent_type: text(data, 'agent_type'),
       transcript_path: text(data, 'transcript_path'),
       path: touchedPath(toolName, data.tool_input, cwd),
-      file_path: text(toolInput, 'file_path') ?? text(toolInput, 'notebook_path'),
-      command: text(toolInput, 'command'),
-      subagent_type: text(toolInput, 'subagent_type'),
+      call: toolName ? claudeCodeDialect.toolCall(toolName, data.tool_input, cwd) : undefined,
       launched_names: launchedNames(toolInput),
       effort: effortLevel(data.effort),
       launch_model: text(toolInput, 'model'),

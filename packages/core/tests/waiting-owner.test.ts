@@ -8,7 +8,7 @@ import { SESSION, tempDirectory, testHome, testWorkspace } from './helpers.ts';
 
 const QUESTION = { text: 'Which store?', recommendation: 'redis' };
 
-function handedIn(status: string, apply: 'auto' | 'human') {
+function handedIn(status: string, apply: 'auto' | 'human', step?: 'running' | 'done') {
   const root = tempDirectory();
   mkdirSync(join(root, 'api'));
   const env = testHome();
@@ -25,12 +25,21 @@ function handedIn(status: string, apply: 'auto' | 'human') {
   });
   carnet.sessions.attach(SESSION, { kind: 'server' });
   const { id: job } = carnet.jobs.open(SESSION, 'Carts');
+  const asks = status === 'answer' || status === 'discussing';
   carnet.agents.start(SESSION, {
     name: 'look',
     task: 't',
-    kind: status === 'answer' || status === 'discussing' ? 'free' : 'research',
+    kind: asks ? 'free' : 'research',
     job,
   });
+  if (step) {
+    carnet.db
+      .prepare(
+        `INSERT INTO job_steps (job, id, position, definition, status, agent_id, preset_def, kind_def, updated_at)
+         SELECT job, 's1', 0, '{"id":"s1","title":"look"}', ?, id, '{}', kind_def, 'now' FROM agents`,
+      )
+      .run(step);
+  }
   const notices = new Notices();
   const newly = () => {
     const session = carnet.sessions.require(SESSION);
@@ -41,23 +50,26 @@ function handedIn(status: string, apply: 'auto' | 'human') {
   writeFileSync(reportPath, '## For the main\n\nDone.\n');
   carnet.agents.finishWith(SESSION, 'look', {
     reportPath,
-    ...(status === 'answer' || status === 'discussing' ? { questions: [QUESTION] } : {}),
+    ...(asks ? { questions: [QUESTION] } : {}),
   });
   carnet.db.prepare('UPDATE agents SET status = ?').run(status);
   return { carnet, attention: newly() };
 }
 
 test.each([
-  ['answer', 'auto', 0],
-  ['review', 'auto', 0],
-  ['apply', 'auto', 0],
-  ['test', 'auto', 0],
-  ['discussing', 'auto', 0],
-  ['apply', 'human', 1],
+  ['answer', 'auto', 'running', 0],
+  ['answer', 'auto', 'done', 1],
+  ['answer', 'auto', undefined, 1],
+  ['review', 'auto', undefined, 0],
+  ['apply', 'auto', undefined, 0],
+  ['test', 'auto', undefined, 0],
+  ['discussing', 'auto', 'running', 0],
+  ['discussing', 'auto', undefined, 1],
+  ['apply', 'human', undefined, 1],
 ] as const)(
-  'the view, the entries, the count and the call agree on who waits in %s, apply on %s',
-  (status, apply, waiting) => {
-    const { carnet, attention } = handedIn(status, apply);
+  'the view, the entries, the count and the call agree on who waits in %s, apply on %s, step %s',
+  (status, apply, step, waiting) => {
+    const { carnet, attention } = handedIn(status, apply, step);
     const session = carnet.sessions.require(SESSION);
     expect({
       waiting: carnet.status.session(session).waiting.length,

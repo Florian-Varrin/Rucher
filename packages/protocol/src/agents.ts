@@ -11,6 +11,7 @@ import {
 } from './kinds.ts';
 import { LevelDescriptionSchema, LevelSchema } from './level.ts';
 import { HARNESS_IDS } from './run.ts';
+import { HarnessChoiceSchema, HarnessModelSchema } from './state.ts';
 import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
 import { launchBriefShape } from './step.ts';
@@ -107,6 +108,11 @@ export const QuestionSchema = z.object({
   alternatives: z.array(z.string()),
   answer: z.string().nullable(),
   answeredAt: z.string().nullable(),
+  // The relayed ones are the user's, as the session or the orchestrator recorded them. Null when who
+  // answered is not known.
+  answeredBy: z
+    .enum(['human', 'relayed', 'relayed-orchestrator', 'session', 'orchestrator'])
+    .nullish(),
   // The recommendation, the alternatives, then Later.
   options: z.array(QuestionOptionSchema),
 });
@@ -675,8 +681,10 @@ export const LaunchSuggestResultSchema = z.object({
   effort: EffortSchema.nullable(),
   // Why the model, or the harness when none is named.
   runSource: z.string(),
-  // The efforts the model takes, under any of its names; absent when the harness does not say.
+  // The efforts to offer for the model, under any of its names; empty when none is known.
   modelEfforts: z.array(EffortSchema).optional(),
+  // The sent values the harness this would run on does not take.
+  unheld: z.array(z.enum(['model', 'effort'])).optional(),
   // Where the effort comes from; null without one.
   effortSource: z.string().nullable().optional(),
   level: LevelSchema.optional(),
@@ -705,16 +713,10 @@ export const LaunchSuggestResultSchema = z.object({
   // What this kind can target: main, and the open isolated agents that are not running; empty when
   // the kind takes no target.
   targets: z.array(z.string()),
+  // Every harness the server holds, as this launch may take it; absent on an older server.
+  harnesses: z.array(HarnessChoiceSchema).optional(),
   // What the harness the agent would run on offers; empty when it lists none.
-  models: z.array(
-    z.object({
-      id: z.string(),
-      label: z.string().optional(),
-      default: z.boolean().optional(),
-      // Empty: the model takes none. Absent: not known.
-      efforts: z.array(EffortSchema).optional(),
-    }),
-  ),
+  models: z.array(HarnessModelSchema),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),
 });

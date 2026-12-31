@@ -143,6 +143,27 @@ test('a line is marked once the session has read it, with the text it read', asy
   expect(await entry()).toMatchObject({ received: { text: read, at: received[0]!.at } });
 });
 
+test.each([true, false])(
+  'a steered message carrying the state of a compaction marks each line once, delivery %s',
+  async (delivery) => {
+    const { say, main, launch, agentLines, received, host } = await boot();
+    host.harness.capabilities.delivery = delivery;
+    await say('hello');
+    main().holding = true;
+    await say('open');
+    await main().read('prompt');
+    main().report({ type: 'compacted', id: 'c1', trigger: 'auto' });
+    await launch('look');
+    await expect.poll(() => agentLines('look').length).toBeGreaterThan(0);
+    await say('steered', undefined, { mode: 'steer' });
+    expect(main().sent.at(-1)!.text).toContain('agent look launched');
+    if (delivery) await main().read('mid-turn');
+    await expect.poll(() => received.length).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(received.map((line) => line.id)).toEqual([agentLines('look')[0]!.messageId]);
+  },
+);
+
 test('a gesture that left no line marks none of the agent', async () => {
   const { client, id, say, launch, handIn, agentLines, received } = await boot();
   await say('hello');

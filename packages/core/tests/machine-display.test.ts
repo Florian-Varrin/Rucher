@@ -86,6 +86,9 @@ function monitor(reading: Partial<MachineReading>, lasted: number): MachineMonit
     aboveFor: () => lasted,
     track: () => undefined,
     usage: () => [],
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading: () => () => undefined,
   };
 }

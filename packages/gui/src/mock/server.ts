@@ -29,6 +29,7 @@ import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with {
 import presetsList from '@rucher/protocol/fixtures/presets.list.json' with { type: 'json' };
 import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
 import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
+import sessionChoicesFixture from '@rucher/protocol/fixtures/session.choices.json' with { type: 'json' };
 import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
@@ -222,8 +223,53 @@ function presetLaunch(params: Record<string, unknown>): Record<string, unknown> 
   };
 }
 
+// A second harness, in the state `?mock&second=` asks for.
+export type MockSecond = 'missing' | 'offline' | 'ready';
+const SECOND_REFUSALS: Record<MockSecond, string | undefined> = {
+  missing: 'Grok Build is not installed',
+  offline: 'no account is connected',
+  ready: undefined,
+};
+
+function sessionChoices(
+  params: Record<string, unknown>,
+  second: MockSecond,
+): MethodResult<'session.choices'> {
+  const base = structuredClone(
+    sessionChoicesFixture.response.result,
+  ) as MethodResult<'session.choices'>;
+  const unavailable = SECOND_REFUSALS[second];
+  const other = params.harness === 'grok-build';
+  const model = typeof params.model === 'string' ? params.model : null;
+  const offered = other ? ['scripted-2'] : base.models.map((one) => one.id);
+  const efforts = other ? ['high' as const] : base.efforts;
+  const effort = params.effort as Suggestion['effort'] | undefined;
+  const unheld = [
+    ...(model && !offered.includes(model) ? ['model' as const] : []),
+    ...(effort && !efforts.includes(effort) ? ['effort' as const] : []),
+  ];
+  return {
+    ...base,
+    ...(unheld.length ? { unheld } : {}),
+    model: model ?? (other ? null : base.model),
+    harnesses: [
+      { id: 'claude-code' },
+      { id: 'grok-build', ...(unavailable ? { unavailable } : {}) },
+    ],
+    // Its account takes one model and one effort.
+    ...(other
+      ? {
+          harness: 'grok-build',
+          effort: null,
+          models: [{ id: 'scripted-2', label: 'Scripted 2', default: true }],
+          efforts: ['high'],
+        }
+      : {}),
+  };
+}
+
 // The fixture's proposal, resolved again for the kind and the mode asked.
-function suggest(params: Record<string, unknown>): Suggestion {
+function suggest(params: Record<string, unknown>, second: MockSecond = 'ready'): Suggestion {
   const base = structuredClone(launchSuggest.response.result) as Suggestion;
   const kind = typeof params.kind === 'string' ? params.kind : 'implement';
   const row = kindsList.response.result.kinds.find((item) => item.name === kind);
@@ -233,6 +279,8 @@ function suggest(params: Record<string, unknown>): Suggestion {
   const task = typeof params.task === 'string' ? params.task : undefined;
   const cold = mode === 'cold';
   const repos = row.access?.[0] === 'isolated' ? base.repos : [];
+  const unavailable = SECOND_REFUSALS[second];
+  const other = params.harness === 'grok-build';
   return {
     ...base,
     kind,
@@ -242,6 +290,22 @@ function suggest(params: Record<string, unknown>): Suggestion {
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
     repos,
+    harnesses: [
+      { id: 'claude-code' },
+      { id: 'grok-build', ...(unavailable ? { unavailable } : {}) },
+    ],
+    ...(typeof params.model === 'string' && (params.model === 'scripted-2') !== other
+      ? { unheld: ['model' as const] }
+      : {}),
+    // Its account takes one model and one effort.
+    ...(other
+      ? {
+          harness: 'grok-build' as const,
+          model: typeof params.model === 'string' ? params.model : null,
+          models: [{ id: 'scripted-2', label: 'Scripted 2', default: true }],
+          modelEfforts: ['high' as const],
+        }
+      : {}),
     mission: cold ? `${task ?? 'The task'}.` : null,
     thenLabel: null,
     label: task ? (task.split(/(?<=[.!?])\s/)[0] ?? null) : null,
@@ -254,6 +318,7 @@ function suggest(params: Record<string, unknown>): Suggestion {
           .join('-')
       : null,
     problems: [
+      ...(other && unavailable ? [`grok-build cannot run ${kind}: ${unavailable}`] : []),
       ...(cold && typeof params.mission === 'string' && !params.mission.trim()
         ? ['A cold agent does not see the conversation: it needs a mission']
         : []),
@@ -399,7 +464,7 @@ export function serveMock(
   given?: Snapshot,
   stepMs = 150,
   // Plays a job whose steps go through their states.
-  { liveJob = false } = {},
+  { liveJob = false, second = 'ready' as MockSecond } = {},
 ): void {
   const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
@@ -1157,7 +1222,13 @@ export function serveMock(
         });
         return { interrupted };
       }
+      case 'session.choices':
+        return sessionChoices(params, second);
       case 'session.create': {
+        const choices = sessionChoices(params, second);
+        const refused = choices.harnesses.find((one) => one.id === choices.harness)?.unavailable;
+        if (refused) throw new Error(refused);
+        const other = choices.harness === 'grok-build';
         const name = typeof params.name === 'string' ? params.name : null;
         if (!name && params.kind === 'active') throw new Error('An active session needs a name');
         if (name && sessions.some((session) => session.name === name)) {
@@ -1171,13 +1242,21 @@ export function serveMock(
           workspace: String(params.workspace),
           kind: params.kind as Session['kind'],
           activity: 'idle',
+          harness: choices.harness,
+          model: choices.model,
+          ...(typeof params.effort === 'string' ? { effort: params.effort } : {}),
+          ...(other ? { runTag: 'gb', runLabel: 'grok' } : {}),
         });
+        if (other) {
+          session.can.detach = false;
+          session.can.detachBlocked = 'grok-build has no terminal interface';
+        }
         sessions.push(session);
         queueMicrotask(() => changed(session.id));
         return { session };
       }
       case 'launch.suggest': {
-        const suggestion = suggest(presetLaunch(params));
+        const suggestion = suggest(presetLaunch(params), second);
         if (typeof params.preset !== 'string') return suggestion;
         const source = `preset ${params.preset} (built-in)`;
         const sources = { mode: source, harness: "the session's", model: null, effort: null };
@@ -1211,10 +1290,10 @@ export function serveMock(
         setTimeout(() => {
           const proposal = view.proposals.find((item) => item.id === id);
           if (!proposal) return;
-          const prepared = suggest({
-            kind: request.kind ?? 'research',
-            task: request.instruction,
-          });
+          const prepared = suggest(
+            { kind: request.kind ?? 'research', task: request.instruction },
+            second,
+          );
           proposal.status = 'ready';
           proposal.fields = {
             name: prepared.name ?? `launch-${id}`,
@@ -1278,7 +1357,10 @@ export function serveMock(
           kind: params.kind ?? fields?.kind,
           mode: params.mode ?? fields?.mode,
         });
-        const suggestion = suggest(launched);
+        const suggestion = suggest(launched, second);
+        if (launched.harness === 'grok-build' && SECOND_REFUSALS[second]) {
+          throw new Error(suggestion.problems[0]);
+        }
         const agent: AgentView = {
           ...structuredClone(agentCreate.response.result.agent),
           id: 100 + view.agents.length,

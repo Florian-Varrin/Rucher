@@ -17,6 +17,8 @@ import {
   SessionSummarySchema,
   StatusViewSchema,
   ToolCategorySchema,
+  HarnessChoiceSchema,
+  HarnessModelSchema,
 } from './state.ts';
 
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
@@ -69,8 +71,30 @@ export const SessionCreateParamsSchema = z.object({
   workspace: z.string().min(1),
   name: z.string().min(1).optional(),
   kind: SessionKindSchema,
+  // Kept by the session; else the config's default run.
+  harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+});
+
+export const SessionChoicesParamsSchema = SessionCreateParamsSchema.pick({
+  workspace: true,
+  harness: true,
+  model: true,
+  effort: true,
+});
+// What a session created with these values would run on, and what it can be given instead.
+export const SessionChoicesResultSchema = z.object({
+  harness: z.enum(HARNESS_IDS),
+  // Null: the harness's own.
+  model: z.string().nullable(),
+  effort: EffortSchema.nullable(),
+  models: z.array(HarnessModelSchema),
+  // Those the model takes; empty when none is known.
+  efforts: z.array(EffortSchema),
+  // The sent values the harness this would run on does not take.
+  unheld: z.array(z.enum(['model', 'effort'])).optional(),
+  harnesses: z.array(HarnessChoiceSchema),
 });
 
 export const SessionRefParamsSchema = z.object({ session });
@@ -92,6 +116,12 @@ const jobRef = { session, job: z.number().int().positive() };
 export const JobRenameParamsSchema = z.object({ ...jobRef, title: z.string() });
 export const JobRenameResultSchema = z.object({
   job: z.object({ id: z.number().int().positive(), title: z.string() }),
+});
+export const JobShowParamsSchema = z.object(jobRef);
+export const JobShowResultSchema = z.object({
+  title: z.string(),
+  // Each with its `live`.
+  steps: z.array(JobStepViewSchema),
 });
 export const JobStopParamsSchema = z.object(jobRef);
 export const JobDoneParamsSchema = z.object({
@@ -150,6 +180,11 @@ export const FindResultSchema = z.object({
       partial: z.boolean(),
     }),
   ),
+});
+
+// What a read of the harnesses changed: the whole of `harnesses`.
+export const HarnessesChangedEventSchema = z.object({
+  harnesses: z.array(HarnessInfoSchema),
 });
 
 // takeOver: a detached session of a terminal interface on the server's harness moves to the server.
@@ -569,7 +604,14 @@ export const PlanStepChoicesResultSchema = z.object({
       label: z.string(),
       // What the step writes.
       value: planRunValue,
-      choices: z.array(z.object({ value: planRunValue, label: z.string() })),
+      choices: z.array(
+        z.object({
+          value: planRunValue,
+          label: z.string(),
+          // Why the step cannot write it.
+          unavailable: z.string().optional(),
+        }),
+      ),
     }),
   ),
 });
@@ -625,6 +667,9 @@ export const ChatTextMessageEventSchema = z.object({
   kind: z.literal('event').optional(),
   images: z.number().int().positive().optional(),
   firstImage: z.number().int().positive().optional(),
+  // A message read in mid-turn may be told after what follows it: the `messageId` or tool call `id`
+  // it goes ahead of.
+  before: z.string().optional(),
 });
 // Sent again with the same `messageId` on an edit or a state change.
 export const ChatQueuedEventSchema = z.object({ ...fromChat, ...QueuedMessageSchema.shape });

@@ -526,6 +526,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # develop's push runs verify; staging's would start a beta release with no new changeset.
-      - name: Merge master into develop and staging
-        run: bash .github/scripts/back-merge.sh develop staging:skip-ci
+      # staging gets the release from develop, with the next beta.
+      - name: Merge master into develop
+        run: bash .github/scripts/back-merge.sh develop

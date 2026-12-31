@@ -16,6 +16,15 @@
     "result": {
       "fields": [
         {
+          "field": "harness",
+          "label": "Harness",
+          "value": null,
+          "choices": [
+            { "value": null, "label": "Default · claude-code" },
+            { "value": "grok-build", "label": "grok-build", "unavailable": "not installed" }
+          ]
+        },
+        {
           "field": "model",
           "label": "Model",
           "value": null,

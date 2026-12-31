@@ -12,7 +12,8 @@ import {
 import { direction, matchKey } from '../shell/commands.ts';
 import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import type { Desk } from '../desk/store.ts';
+import type { Desk, SessionRun } from '../desk/store.ts';
+import NewSessionRun from './NewSessionRun.vue';
 import {
   groupSessions,
   hasModifier,
@@ -91,10 +92,19 @@ const creating = reactive({
   temp: false,
   busy: false,
   error: null as string | null,
+  run: {} as SessionRun,
+  held: false,
 });
 
 function openNew(): void {
-  Object.assign(creating, { open: true, name: '', temp: false, busy: false, error: null });
+  Object.assign(creating, {
+    open: true,
+    name: '',
+    temp: false,
+    busy: false,
+    error: null,
+    run: {},
+  });
   focusName();
 }
 
@@ -133,11 +143,11 @@ function closeNew(): void {
 
 async function createSession(): Promise<void> {
   const name = creating.name.trim();
-  if (creating.busy || !workspaceName.value || !(name || creating.temp)) return;
+  if (creating.busy || creating.held || !workspaceName.value || !(name || creating.temp)) return;
   creating.busy = true;
   creating.error = null;
   try {
-    await props.desk.createSession(workspaceName.value, name, creating.temp);
+    await props.desk.createSession(workspaceName.value, name, creating.temp, creating.run);
     creating.open = false;
     void focusComposer();
   } catch (error) {
@@ -280,8 +290,20 @@ function menuItem(session: TreeSession, action: SessionAction): MenuItem {
       return { id: action, label: 'Unpin', run: () => act(() => props.desk.unpinSession(id)) };
     case 'rename':
       return { id: action, label: 'Rename', run: () => startRename(session) };
-    case 'detach':
-      return { id: action, label: 'Detach', run: () => detach(id) };
+    case 'detach': {
+      const can = () => tree.value.flatMap((w) => w.sessions).find((s) => s.id === id)?.can;
+      return {
+        id: action,
+        label: 'Detach',
+        get disabled() {
+          return can()?.detach !== true;
+        },
+        get reason() {
+          return can()?.detachBlocked;
+        },
+        run: () => detach(id),
+      };
+    }
     case 'archive':
       return {
         id: action,
@@ -500,10 +522,17 @@ function key(
             {{ temp ? 'Temporary' : 'Named' }}
           </button>
         </div>
+        <NewSessionRun
+          v-model="creating.run"
+          v-model:held="creating.held"
+          :desk="desk"
+          :workspace="workspaceName!"
+          :disabled="creating.busy"
+        />
         <button
           type="submit"
           data-testid="new-session-create"
-          :disabled="creating.busy || !(creating.name.trim() || creating.temp)"
+          :disabled="creating.busy || creating.held || !(creating.name.trim() || creating.temp)"
         >
           Create
         </button>

@@ -1,3 +1,4 @@
+import type { Answerer, Question } from '@rucher/carnet';
 import type { NextType, StepProblem } from '@rucher/protocol';
 import { problemLine } from './plan-steps.ts';
 
@@ -129,9 +130,25 @@ export function summarizeMessage(agent: string, part: string): string {
   return `Summarize what ${agent} handed in (${part}), just injected, in at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now mine, with a recommendation.`;
 }
 
-export function answersMessage(questions: readonly { n: number; answer: string | null }[]): string {
-  const lines = questions.map((question) => `${question.n}. ${question.answer}`);
-  return ['Your questions are answered:', ...lines].join('\n');
+const ANSWERED_BY: Record<Answerer, string> = {
+  human: 'the user',
+  relayed: 'the user, through the session',
+  'relayed-orchestrator': 'the user, through the orchestrator',
+  session: 'the session',
+  orchestrator: 'the orchestrator',
+};
+
+type GivenAnswer = Pick<Question, 'answer' | 'answeredBy'>;
+
+/** An answer with who gave it, when that is known. */
+export const saidAnswer = ({ answer, answeredBy }: GivenAnswer): string =>
+  answeredBy ? `${answer} (answered by ${ANSWERED_BY[answeredBy]})` : `${answer}`;
+
+export const answerLine = (question: GivenAnswer & { n: number }): string =>
+  `${question.n}. ${saidAnswer(question)}`;
+
+export function answersMessage(questions: readonly (GivenAnswer & { n: number })[]): string {
+  return ['Your questions are answered:', ...questions.map(answerLine)].join('\n');
 }
 
 export const COMPACT_LABEL = 'Compact';

@@ -30,6 +30,7 @@ import {
   type RoomEntry,
   type Session,
   sessionFiles,
+  conversationFiles,
   substituteFor,
   temporaryPlace,
   askedSince,
@@ -43,6 +44,8 @@ import {
   PAUSED_NOTE,
   type TokenLimit,
   WAITING_NOTE,
+  servedHarness,
+  commandEndedText,
 } from '@rucher/core';
 import {
   type ContextGauge,
@@ -80,12 +83,14 @@ import {
   type ProgressState,
   harnessPermissionMode,
   type Permissions,
+  noteTools,
   setCompacting,
   isWorkSign,
 } from './runner-events.ts';
 import { noteAction } from './note-action.ts';
 import { imageCount, type Outbox, shownText } from './outbox.ts';
-import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader, historyReader } from './history.ts';
+import { commandStart, type EndedCommand, type HeavyCommands } from './heavy-commands.ts';
 import type { Tokens } from './tokens.ts';
 import type { Room } from './room.ts';
 import type { Started, TokenLimits } from './token-limits.ts';
@@ -184,6 +189,8 @@ interface AgentLive extends CompactionState, ProgressState {
   lead: boolean;
   // How it started, what its process said of a failure, and whether a turn of it ended.
   how: How;
+  // The model itself did something.
+  answered?: boolean;
   failure?: string | undefined;
   turned?: boolean;
   // Since the last message it was sent.
@@ -325,11 +332,15 @@ export interface AgentRunnersOptions {
   closing: (session: string) => boolean;
   openMain: (session: Session) => void;
   history: HistoryReader;
+  // Why a harness cannot run an agent for now.
+  unusable: (harness: string) => string | undefined;
   env: NodeJS.ProcessEnv;
   closeTimeoutMs?: number | undefined;
   compactTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
+  // Absent while heavy commands reserve nothing.
+  commands?: HeavyCommands | undefined;
   // Lets the frozen processes of an agent run again.
   thaw: (agent: number) => void;
   // A human started it: no close limit pauses it again.
@@ -392,6 +403,15 @@ async function booting(live: AgentLive): Promise<void> {
 function shortNote(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > NOTE_LIMIT ? `${line.slice(0, NOTE_LIMIT - 1)}…` : line;
+}
+
+export function refuseFocus(harness: Harness, focus: string | undefined): void {
+  if (focus && harness.capabilities.compactFocus === false) {
+    throw new ProtocolError(
+      ERROR_CODES.NOT_SUPPORTED,
+      `The ${harness.id} harness takes no compaction focus`,
+    );
+  }
 }
 
 /**
@@ -502,6 +522,13 @@ export class AgentRunners {
     return this.options.others?.find((harness) => harness.id === id) ?? this.options.harness;
   }
 
+  private historyOf(agent: Agent): HistoryReader {
+    const { harness, history } = this.options;
+    const own = this.harnessOf(agent.harness);
+    const known = !agent.harness || own.id === agent.harness;
+    return historyReader(known ? own : undefined, harness, history);
+  }
+
   // The limit that keeps this one from starting now.
   private limitOn({ model, harness }: Agent, besides?: number): TokenLimit | undefined {
     return this.options.limits.blocking(model, besides, harness ?? this.options.harness.id);
@@ -545,6 +572,7 @@ export class AgentRunners {
     if (live.closing || live.briefing || live.resting || live.compaction) return;
     if (this.held.has(id) || this.queued.has(id) || this.threads.has(id)) return;
     if (this.options.permissions.of(live.session, live.name).length > 0) return;
+    if (this.commanding(live)) return;
     const agent = this.options.store.workspace(null).agents.byId(id);
     if (agent?.status !== 'running' || agent.pendingStatus || agent.stopped) return;
     return agent;
@@ -581,10 +609,27 @@ export class AgentRunners {
     }
   }
 
+  // A heavy command of its own waits or runs: its end moves it.
+  private commanding({ session, id }: AgentLive): boolean {
+    return this.options.commands?.busy({ session, agent: id }) ?? false;
+  }
+
+  /** Tells an agent that a heavy command it left in the background ended. */
+  commandEnded(id: number, command: EndedCommand): void {
+    const live = this.live.get(id);
+    if (!live || live.closing || live.harness.capabilities.tellsCommandEnd) return;
+    // One that a call still waits for ends with that call, and one stopped stays so.
+    if (live.tools.size > 0 || live.interrupted) return;
+    void this.send(id, commandEndedText(command), { silent: true, automatic: true }).catch(
+      (error: Error) => this.options.log(`agent ${live.name} not told: ${error.message}`),
+    );
+  }
+
   // Their turn ended with no hand-in: nothing moves them but a message.
   private waitingForHuman(): string[] {
     return [...this.live.values()]
       .filter((live) => live.activity === 'idle' && live.turned && !live.closing && !live.briefing)
+      .filter((live) => !this.commanding(live))
       .filter((live) => {
         const agent = this.options.store.workspace(null).agents.byId(live.id);
         return agent?.status === 'running' && !agent.pendingStatus;
@@ -663,11 +708,7 @@ export class AgentRunners {
   }
 
   private transcriptTokens(carnet: Carnet, agent: Agent, ref: string): number | undefined {
-    const main = carnet.sessions.require(agent.session);
-    const files = sessionFiles(main);
-    const transcript = files
-      ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
-      .find((path) => path.endsWith('.jsonl'));
+    const { files, transcript } = this.agentTranscript(carnet, agent, ref);
     return transcript ? files?.lastContext?.(transcript) : undefined;
   }
 
@@ -766,6 +807,10 @@ export class AgentRunners {
       .map((live) => live.id);
   }
 
+  workingHarnesses(session: string): Harness[] {
+    return this.working(session).map((id) => this.live.get(id)!.harness);
+  }
+
   private locate(id: number): { carnet: Carnet; agent: Agent } {
     const found = this.options.store.workspace(null).agents.byId(id);
     if (!found) throw new RucherError('AGENT_NOT_FOUND', `No agent ${id}`);
@@ -774,7 +819,7 @@ export class AgentRunners {
   }
 
   private canFork(main: Session): boolean {
-    const { harness } = this.options;
+    const harness = this.harnessOf(main.harness);
     return harness.capabilities.fork && !!harness.fork && this.options.main(main).conversed;
   }
 
@@ -1003,7 +1048,7 @@ export class AgentRunners {
     if (!agent.harnessRef) return new Set();
     try {
       const { cwd } = agentFence(carnet, agent);
-      const page = await this.options.history(agent.harnessRef, cwd, { limit: HISTORY_MAX });
+      const page = await this.historyOf(agent)(agent.harnessRef, cwd, { limit: HISTORY_MAX });
       return new Set(page.messages.map((message) => message.id));
     } catch (error) {
       this.options.log(`agent ${agent.name} transcript not read: ${(error as Error).message}`);
@@ -1426,12 +1471,21 @@ export class AgentRunners {
   }
 
   private transcriptOf(carnet: Carnet, agent: Agent): string | undefined {
-    const main = carnet.sessions.require(agent.session);
     const ref = agent.harnessRef;
-    if (!ref || this.harnessOf(agent.harness) !== this.options.harness) return undefined;
-    return sessionFiles(main)
+    return ref ? this.agentTranscript(carnet, agent, ref).transcript : undefined;
+  }
+
+  // In the files of the agent's own harness, which may not be its session's.
+  private agentTranscript(carnet: Carnet, agent: Agent, ref: string) {
+    const main = carnet.sessions.require(agent.session);
+    const files =
+      agent.harness && agent.harness !== main.harness
+        ? conversationFiles(agent.harness)
+        : sessionFiles(main);
+    const transcript = files
       ?.transcriptFiles({ ...main, id: ref, cwd: agentFence(carnet, agent).cwd }, this.options.env)
       .find((path) => path.endsWith('.jsonl'));
+    return { files, transcript };
   }
 
   /** Whether one let go on still waits for room. */
@@ -1823,7 +1877,7 @@ export class AgentRunners {
     const main = carnet.sessions.require(agent.session);
     const fork =
       agent.context !== 'cold' &&
-      this.harnessOf(agent.harness) === this.options.harness &&
+      this.harnessOf(agent.harness) === this.harnessOf(main.harness) &&
       this.canFork(main);
     if (fork && this.options.main(main).working) {
       this.deferred.set(agent.id, { session: agent.session, messages });
@@ -1922,7 +1976,16 @@ export class AgentRunners {
   private takenEffort(agent: Agent): Effort | undefined {
     const { effort, model } = agent;
     if (!isEffort(effort)) return undefined;
-    const takes = model ? this.harnessOf(agent.harness).capabilities.effort(model) : undefined;
+    const harness = this.harnessOf(agent.harness);
+    // One on a conversation of its own with no model named runs the account's default one.
+    const runs =
+      model ??
+      (agent.context === 'cold'
+        ? servedHarness(harness.id)
+            ?.models()
+            ?.find((one) => one.default)?.id
+        : undefined);
+    const takes = runs ? harness.capabilities.effort(runs) : undefined;
     return !takes || takes.includes(effort) ? effort : undefined;
   }
 
@@ -1941,6 +2004,10 @@ export class AgentRunners {
         `${agent.name} runs on ${agent.harness}, this server on ${this.options.harness.id}`,
       );
     }
+    const unusable = this.options.unusable(harness.id);
+    if (unusable) {
+      throw new RucherError('HARNESS_UNAVAILABLE', `${harness.id} cannot run: ${unusable}`);
+    }
     if (this.stopping) throw new RucherError('COMMAND_FAILED', STOPPING_REASON);
     if (agent.role === 'orchestrator' && !moveLead(carnet, agent.id, { to: 'reopen' })) {
       throw new RucherError('INVALID_STATUS', `${agent.name} is stopped`);
@@ -1955,6 +2022,7 @@ export class AgentRunners {
     this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
+    const owner = { session: agent.session, agent: agent.id };
     const opts: StartOpts = {
       cwd: prepared.cwd,
       dirs: prepared.dirs,
@@ -1962,11 +2030,12 @@ export class AgentRunners {
       ...(effort ? { effort } : {}),
       ...(sessionId ? { sessionId } : {}),
       systemAppend: prepared.systemAppend,
-      env: {
+      ...commandStart(this.options.commands, owner, {
         RUCHER_SESSION_ID: agent.session,
         ...(main.name ? { RUCHER_SESSION_NAME: main.name } : {}),
-      },
+      }),
       agent: { session: agent.session, id: agent.id },
+      ...(carnet.workspace ? { runDirectory: carnet.workspace.runDirectory } : {}),
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
@@ -2043,7 +2112,7 @@ export class AgentRunners {
         // The first one of a start is its brief, which a resume never sends.
         if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
-        live.unsent = false;
+        if (!live.closing) live.unsent = false;
       }
       // Until then, a server that stops leaves an agent that never got to work.
       if (sent && how !== 'resume') {
@@ -2537,7 +2606,7 @@ export class AgentRunners {
   private async transcriptEnd(carnet: Carnet, agent: Agent): Promise<string> {
     if (!agent.harnessRef) return '';
     try {
-      const page = await this.options.history(agent.harnessRef, agentFence(carnet, agent).cwd, {
+      const page = await this.historyOf(agent)(agent.harnessRef, agentFence(carnet, agent).cwd, {
         limit: 1,
       });
       return page.messages.at(-1)?.id ?? '';
@@ -2582,6 +2651,7 @@ export class AgentRunners {
         `The ${live.harness.id} harness cannot compact`,
       );
     }
+    refuseFocus(live.harness, focus);
     if (live.compaction) return true;
     live.compaction = live.activity === 'idle' && !live.briefing ? 'running' : 'queued';
     try {
@@ -2647,7 +2717,12 @@ export class AgentRunners {
   private async removeTemporary(id: number): Promise<void> {
     try {
       const { carnet, agent } = this.locate(id);
-      const place = agent.status === 'closed' ? temporaryPlace(carnet, agent) : undefined;
+      if (agent.status !== 'closed') return;
+      this.harnessOf(agent.harness).discardAgent?.(
+        { session: agent.session, id: agent.id },
+        carnet.workspace?.runDirectory,
+      );
+      const place = temporaryPlace(carnet, agent);
       if (place) await removeFolderIn(place.root, place.path);
     } catch (error) {
       this.options.log(`agent ${id} temporary folder not removed: ${(error as Error).message}`);
@@ -2689,6 +2764,8 @@ export class AgentRunners {
   }
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
+    const stopped = this.live.get(id);
+    if (stopped) this.options.commands?.dropWaiting({ session: stopped.session, agent: id });
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
     if (!this.inTurn(id)) {
@@ -2756,6 +2833,15 @@ export class AgentRunners {
     }
   }
 
+  // Closed by hand, it may never have handed in.
+  private isClosed(id: number): boolean {
+    try {
+      return this.locate(id).agent.status === 'closed';
+    } catch {
+      return false;
+    }
+  }
+
   runStart(id: number): number | undefined {
     return this.live.get(id)?.startedAt;
   }
@@ -2805,7 +2891,7 @@ export class AgentRunners {
     // Handed in meanwhile, what it left may be in use. A refused turn must still be ended.
     const spared = () => !live.urgent && !live.limit && this.handedIn(id);
     const inUse = () => !live.urgent && this.handedIn(id);
-    const messages = spared() ? [] : await this.takeBack(live);
+    let messages = spared() ? [] : await this.takeBack(live);
     const processes = await this.processesOf(id);
     if (this.stopping || this.live.get(id) !== live || live.closing) {
       await this.giveBack(live, messages);
@@ -2817,6 +2903,7 @@ export class AgentRunners {
     }
     if (spared()) return this.giveBack(live, messages);
     const { carnet, agent } = this.locate(id);
+    messages = this.stillUnread(live, messages);
     const threaded = this.threads.has(id);
     const running = agent.status === 'running' && !agent.pendingStatus;
     const { limit } = live;
@@ -2854,6 +2941,16 @@ export class AgentRunners {
       live.carried = new Set(messages.flatMap((message) => message.id ?? []));
     }
     if (live.activity !== 'idle') await this.cutTurn(live);
+    if (entry && this.queued.get(id) === entry) {
+      const kept = this.stillUnread(live, messages);
+      if (kept.length < messages.length) {
+        entry.messages = entry.messages.filter(
+          (message) => !messages.includes(message) || kept.includes(message),
+        );
+        live.carried = new Set(kept.flatMap((message) => message.id ?? []));
+        this.dropIfEmpty(id);
+      }
+    }
     await this.stop(id, { keepThread: resumes && threaded });
     if (running || entry) this.notePause(carnet, agent, 'pause', why);
     // Its end is told before it is held, whose note would be lost.
@@ -2901,9 +2998,19 @@ export class AgentRunners {
     return messages;
   }
 
+  // A runner that cannot take a message back may have read it since.
+  private stillUnread(live: AgentLive, messages: RunnerInput[]): RunnerInput[] {
+    const conversation = { session: live.session, agent: live.name };
+    return messages.filter(
+      (message) => message.id === undefined || this.options.outbox.has(conversation, message.id),
+    );
+  }
+
   // A pause given up: the runner that goes on reads them after all. What it does not take is told
   // as unsent, so no turn waits for it.
   private async giveBack(live: AgentLive, messages: RunnerInput[]): Promise<void> {
+    // It never gave them up.
+    if (!live.runner.withdraw) return;
     const conversation = { session: live.session, agent: live.name };
     let taking = true;
     for (const message of messages) {
@@ -2991,9 +3098,9 @@ export class AgentRunners {
   }
 
   private async processesOf(id: number): Promise<ProcessRef[]> {
-    await this.options.machine.sample().catch(() => undefined);
-    return this.options.machine
-      .usage()
+    const { machine } = this.options;
+    await machine.sample().catch(() => undefined);
+    return [...machine.usage(), ...machine.commands()]
       .filter(({ owner }) => owner.agent === id)
       .flatMap(({ processes }) => processes);
   }
@@ -3022,11 +3129,7 @@ export class AgentRunners {
   }
 
   private noteTools(live: AgentLive, event: RunnerEvent): void {
-    if (event.type === 'turn-end') live.tools.clear();
-    else if (event.type !== 'tool') return;
-    else if (event.status === 'started') live.tools.add(event.id);
-    else live.tools.delete(event.id);
-    live.toolsDone?.();
+    if (noteTools(live.tools, event)) live.toolsDone?.();
   }
 
   /** Stops the session's agents; those still working wait for Modify to resume them. */
@@ -3107,11 +3210,12 @@ export class AgentRunners {
     if (!live.closing && !keepThread) this.endThread(id);
     // A frozen process closes nothing.
     this.options.thaw(id);
+    const keepProcesses = this.handedIn(id) && !this.isClosed(id);
     live.closing ??= (async () => {
       const limit = this.options.closeTimeoutMs ?? 10_000;
       let timer: NodeJS.Timeout | undefined;
       const stopped = await Promise.race([
-        live.runner.close().then(
+        live.runner.close({ keepProcesses }).then(
           () => true,
           (error: unknown) => {
             this.options.log(`agent ${live.name} close failed: ${(error as Error).message}`);
@@ -3140,6 +3244,9 @@ export class AgentRunners {
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
+    if (!this.live.has(live.id)) {
+      this.options.commands?.close({ session: live.session, agent: live.id });
+    }
     if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);
     live.activity = 'idle';
@@ -3278,6 +3385,23 @@ export class AgentRunners {
     carnet.mainContext.dropDown(live.session, live.id);
   }
 
+  // As one that never started: nothing is kept of it, and another model or effort can be chosen.
+  private async refuseStart(carnet: Carnet, live: AgentLive): Promise<void> {
+    const cause = shortNote(`did not start: ${live.failure ?? 'refused'}`);
+    this.forgetConversation(live);
+    live.unsent = true;
+    await this.stop(live.id);
+    const agent = carnet.agents.byId(live.id);
+    if (agent?.status !== 'running') return;
+    carnet.agents.moveStatus(live.id, 'running', cause);
+    this.failStarts(carnet, live.id, cause);
+    this.markDown(carnet, live.id, cause);
+    live.failure = cause;
+    this.runnerFailed(live, agent, cause);
+    this.dropDown(carnet, live);
+    this.options.changed();
+  }
+
   // Once per runner: a failed turn is often followed by the death of its process.
   private runnerFailed(live: AgentLive, agent: Agent | undefined, cause: string): void {
     if (live.toldFailure || agent?.status !== 'running') return;
@@ -3347,6 +3471,23 @@ export class AgentRunners {
     } catch (error) {
       this.options.log(`agent ${live.name} compaction not counted: ${(error as Error).message}`);
     }
+  }
+
+  // For a harness that leaves it to the server: before any message goes, so it runs between turns.
+  private compactPast(live: AgentLive): void {
+    const { compactAt, tokens = 0 } = live.context ?? {};
+    if (!live.harness.serverCompacts || !live.runner.compact) return;
+    if (compactAt === undefined || tokens <= compactAt) return;
+    const conversation = { session: live.session, agent: live.name };
+    // One that handed in pays for a summary only if it has more to read.
+    const more =
+      this.options.outbox.waits(conversation) || this.held.has(live.id) || this.later.has(live.id);
+    if (this.handedIn(live.id) && !more) return;
+    live.compaction = 'running';
+    void live.runner.compact().catch((error: Error) => {
+      live.compaction = undefined;
+      this.options.log(`agent ${live.name} not compacted: ${error.message}`);
+    });
   }
 
   private endTurn(carnet: Carnet, live: AgentLive, failed = false): void {
@@ -3442,6 +3583,7 @@ export class AgentRunners {
           );
           continue;
         }
+        live.answered ||= isWorkSign(event);
         if (live.readAt !== live.proved && !live.limited && isWorkSign(event)) {
           live.proved = live.readAt;
           const by = `agent:${live.id}`;
@@ -3509,6 +3651,10 @@ export class AgentRunners {
             break;
           }
           case 'turn-end': {
+            if (event.refused && !live.turned && !live.answered && live.how !== 'resume') {
+              await this.refuseStart(carnet, live);
+              break;
+            }
             if (live.compaction === 'running' || live.compaction === 'followed') {
               this.compactionEnded(live);
               break;
@@ -3516,7 +3662,7 @@ export class AgentRunners {
             // A turn cut short takes the compaction behind it along.
             if (live.compaction) {
               live.compaction = event.reason === 'done' ? 'running' : undefined;
-            }
+            } else if (event.reason === 'done') this.compactPast(live);
             live.turns = (live.turns ?? 0) + 1;
             if (event.reason === 'done') {
               const by = `agent:${live.id}`;
@@ -3550,7 +3696,11 @@ export class AgentRunners {
             live.sent.delete(event.id);
             live.news.delete(event.id);
             this.forget(live.id, event.id);
-            this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
+            this.options.outbox.read(
+              { session: live.session, agent: live.name },
+              event.id,
+              event.before,
+            );
             break;
           }
         }

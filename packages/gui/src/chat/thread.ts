@@ -286,6 +286,26 @@ function message(thread: Thread, id: string, role: 'user' | 'assistant'): Messag
   return thread.items.at(-1) as MessageItem;
 }
 
+// Puts `item` ahead of the message or call `before`, parting the calls around it.
+function moveBefore(thread: Thread, item: ThreadItem, before: string): void {
+  thread.items.splice(thread.items.indexOf(item), 1);
+  for (const [index, each] of thread.items.entries()) {
+    if (each.kind === 'message' && each.id === before) {
+      thread.items.splice(index, 0, item);
+      return;
+    }
+    if (each.kind !== 'tools') continue;
+    const call = each.tools.findIndex((tool) => tool.id === before);
+    if (call < 0) continue;
+    const after = each.tools.splice(call);
+    const parts: ThreadItem[] = [item, { ...each, id: `tools-${before}`, tools: after }];
+    if (each.tools.length > 0) thread.items.splice(index + 1, 0, ...parts);
+    else thread.items.splice(index, 1, ...parts);
+    return;
+  }
+  thread.items.push(item);
+}
+
 function findTool(thread: Thread, id: string): ToolCall | undefined {
   for (let index = thread.items.length - 1; index >= 0; index--) {
     const item = thread.items[index]!;
@@ -393,8 +413,10 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
           ...(at ? { at } : {}),
           ...(waited ? { sentAt: waited } : {}),
         });
+        if (event.before) moveBefore(thread, thread.items.at(-1)!, event.before);
         break;
       }
+      const known = findMessage(thread, event.messageId);
       const item = message(thread, event.messageId, event.role);
       item.text = event.text;
       item.streaming = false;
@@ -406,6 +428,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         if (waited.at) item.sentAt = waited.at;
         thread.queued.splice(sent, 1);
       }
+      if (event.before && !known) moveBefore(thread, item, event.before);
       break;
     }
     case 'queued': {
