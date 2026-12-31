@@ -1442,7 +1442,7 @@ const jobStart = defineTool({
       .array(z.record(z.string(), z.unknown()))
       .min(1)
       .describe(
-        "A plan's steps: {id, title, kind|preset, brief: {goal, why, done}, deps?, target?, continue?, loop?: {back, rounds?}, run?}",
+        "A plan's steps: {id, title, kind|preset, brief: {goal, why, done}, deps?, target?, continue?, loop?: {back, rounds?}, run?}. deps: only what a step cannot start without (code it calls, files both rewrite); the rest runs side by side",
       ),
     words: z.string().min(1).describe('Their request, verbatim'),
     brief: z.string().optional(),
