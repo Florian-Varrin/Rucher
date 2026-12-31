@@ -32,6 +32,7 @@ import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
 import { until } from './until.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -1888,7 +1889,7 @@ test.runIf(process.platform === 'linux')(
       expect(server.machine.usage()).toMatchObject([
         { owner: { session: 's1', agent: 4 }, processes: [{ pid: child.pid }] },
       ]);
-    });
+    }, LONG);
   },
 );
 
@@ -1937,7 +1938,7 @@ test('an agent whose message fails or whose process dies is not left at work', a
       ?.activity;
   await until(() => runner.sent.length === 1, 'the brief');
   runner.report({ type: 'turn-end', reason: 'done' });
-  await vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  await vi.waitFor(async () => expect(await activity()).toBe('idle'), LONG);
   const send = runner.send.bind(runner);
   runner.send = () => Promise.reject(new Error('pipe closed'));
   const say = () =>
@@ -1954,7 +1955,7 @@ test('an agent whose message fails or whose process dies is not left at work', a
   await say();
   expect(await activity()).toBe('working');
   await runner.close();
-  await vi.waitFor(async () => expect(await activity()).toBeUndefined());
+  await vi.waitFor(async () => expect(await activity()).toBeUndefined(), LONG);
 });
 
 test('a verification with nothing to triage or apply closes itself, and its end is told', async () => {
@@ -2019,7 +2020,7 @@ async function compacting(extra: Record<string, unknown> = {}, limit?: number) {
   await say('open');
   await compact();
   await handIn(extra);
-  await vi.waitFor(async () => expect(await status()).not.toBe('running'));
+  await vi.waitFor(async () => expect(await status()).not.toBe('running'), LONG);
   expect(runner.closed).toBe(false);
   return booted;
 }
@@ -2066,7 +2067,7 @@ test('a thread message sent during the compaction stays in its thread', async ()
 test('a Modify made during the compaction is in the conversation at once', async () => {
   const { client, session, runner, runners, status } = await compacting();
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
-  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'), LONG);
   expect(await status()).toBe('running');
   await runner.compactDone();
   await pause();
@@ -2158,7 +2159,7 @@ test('a process that dies at rest is only released', async () => {
 test('a process that dies with a Modify given during the compaction starts no other', async () => {
   const { client, session, runner, runners } = await compacting();
   await client.request('agent.modify', { session: session.id, agent: 'look', text: 'REDO-IT' });
-  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'));
+  await vi.waitFor(() => expect(texts(runner)).toContain('REDO-IT'), LONG);
   runner.die();
   await pause();
   expect(runners()).toHaveLength(1);
@@ -2192,10 +2193,12 @@ test('resuming a paused agent goes on in its own runner', async () => {
     target: { to: 'agent', name: 'look' },
   });
   const before = runner.sent.length;
-  await vi.waitFor(async () =>
-    expect((await client.request('agent.resume', target)).agents).toMatchObject([
-      { agent: 'look', started: true },
-    ]),
+  await vi.waitFor(
+    async () =>
+      expect((await client.request('agent.resume', target)).agents).toMatchObject([
+        { agent: 'look', started: true },
+      ]),
+    LONG,
   );
   await until(() => runner.sent.length > before, 'the message');
   expect(harness.runners.filter((one) => one.opts.agent?.id === agent.id)).toHaveLength(1);
@@ -2208,7 +2211,7 @@ test('agent_list shows an agent whose turn failed as failed', async () => {
   await vi.waitFor(async () => {
     const { items } = await client.request('pending.list', { session: session.id });
     expect(items.map((item) => item.type)).toContain('failed');
-  });
+  }, LONG);
   expect(await status()).toBe('running');
   const reply = next(client, 'chat.message', (message) => message.role === 'assistant');
   await client.request('chat.send', {
@@ -2337,7 +2340,7 @@ async function idleAgent(quietMs: number, busyMs: number) {
 }
 
 test('an agent idle with no hand-in and nothing running is marked down', async () => {
-  const { harness, agent, stopped, rest } = await idleAgent(400, 60_000);
+  const { harness, agent, stopped, rest } = await idleAgent(2_000, 60_000);
   await rest(150);
   expect(stopped()).toBeNull();
   await until(() => stopped() !== null, 'the mark');
@@ -2346,12 +2349,12 @@ test('an agent idle with no hand-in and nothing running is marked down', async (
 });
 
 test('one whose command still runs is given the longer delay', async () => {
-  const { session, channel, agent, stopped, rest } = await idleAgent(100, 1_200);
+  const { session, channel, agent, stopped, rest } = await idleAgent(1_000, 4_000);
   const mark = 'idle-busy';
   const child = spawn('sleep', ['30'], { env: { ...process.env, [PROCESS_MARK]: mark } });
   cleanups.push(() => void child.kill('SIGKILL'));
   channel.processStarted(session.id, agent.id, child.pid!, mark);
-  await rest(600);
+  await rest(2_000);
   expect(stopped()).toBeNull();
   await until(() => stopped() !== null, 'the mark');
 });

@@ -18,6 +18,7 @@ import {
   SESSION,
   status,
 } from './apply-fixture.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -369,12 +370,19 @@ test('a hand-in that lands while its changes are taken back is taken up', async 
   const { f } = await blocked('check');
   f.check('true');
   carnetOf(f).agents.modify(SESSION, 'one', 'more');
-  f.wrapGit('case " $* " in *" apply "*) sleep 1;; esac');
+  const go = join(f.root, 'go');
+  f.wrapGit(
+    `case " $* " in *" apply "*) while [ -d '${f.root}' ] && [ ! -e '${go}' ]; do sleep 0.05; done;; esac`,
+  );
   const engine = f.newEngine();
 
   const passing = engine.advance();
-  await vi.waitFor(() => expect(carnetOf(f).applies.locks()).not.toEqual([]), { interval: 10 });
+  await vi.waitFor(() => expect(carnetOf(f).applies.locks()).not.toEqual([]), {
+    ...LONG,
+    interval: 10,
+  });
   await handIn(f);
+  writeFileSync(go, '');
   await passing;
   await engine.advance();
 

@@ -17,6 +17,7 @@ import { type CommandRoom, HeavyCommands, type HeavyTicket } from '../src/heavy-
 import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -96,7 +97,7 @@ async function boot({ tells = false } = {}) {
     mission: 'Look.',
   });
   const runner = harness.runners.findLast((one) => one.opts.agent?.id === agent.id)!;
-  await vi.waitFor(() => expect(runner.sent.length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(runner.sent.length).toBeGreaterThan(0), LONG);
   const store = openCarnetStore({ env });
   cleanups.unshift(() => store.close());
   const guard = hooks(store, channel);
@@ -149,7 +150,7 @@ test('an agent and a session are told that their command ended, where the harnes
   for (const one of [runner, main]) {
     const before = one.sent.length;
     const { key, say } = asking(one, 'pnpm test');
-    await vi.waitFor(() => expect(asked.at(-1)?.key).toBe(key));
+    await vi.waitFor(() => expect(asked.at(-1)?.key).toBe(key), LONG);
     say({ state: 'running' });
     say({ state: 'ended', exitCode: 2 });
     await vi.waitFor(() => expect(one.sent.length).toBe(before + 1), { timeout: 5000 });
@@ -169,11 +170,12 @@ test('a harness that tells it itself is left to do so', async () => {
   const before = runner.sent.length;
   const { id, key, say } = asking(runner, 'pnpm test');
   say({ state: 'asking' });
-  await vi.waitFor(() =>
-    expect(existsSync(join(runner.opts.commands!.directory, 'out', `${id}.json`))).toBe(true),
+  await vi.waitFor(
+    () => expect(existsSync(join(runner.opts.commands!.directory, 'out', `${id}.json`))).toBe(true),
+    LONG,
   );
   say({ state: 'ended', exitCode: 0 });
-  await vi.waitFor(() => expect(left).toEqual([key]));
+  await vi.waitFor(() => expect(left).toEqual([key]), LONG);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(runner.sent).toHaveLength(before);
 });
@@ -181,19 +183,19 @@ test('a harness that tells it itself is left to do so', async () => {
 test('a stopped agent gives back what its command held', async () => {
   const { runner, asked, left, client, session } = await boot();
   const { key } = asking(runner, 'pnpm test');
-  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await vi.waitFor(() => expect(asked).toHaveLength(1), LONG);
   await client.request('agent.close', { session: session.id, agent: 'look' });
-  await vi.waitFor(() => expect(left).toEqual([key]));
+  await vi.waitFor(() => expect(left).toEqual([key]), LONG);
 });
 
 test('Stop drops the command that waits, and the end of one that runs wakes nobody', async () => {
   const { runner, asked, left, shares, client, session } = await boot();
   const running = asking(runner, 'pnpm test');
-  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await vi.waitFor(() => expect(asked).toHaveLength(1), LONG);
   running.say({ state: 'running' });
   shares.full = true;
   const waiting = asking(runner, 'pnpm test');
-  await vi.waitFor(() => expect(asked).toHaveLength(2));
+  await vi.waitFor(() => expect(asked).toHaveLength(2), LONG);
   await client.request('chat.interrupt', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
@@ -204,7 +206,7 @@ test('Stop drops the command that waits, and the end of one that runs wakes nobo
   waiting.say({});
   const before = runner.sent.length;
   running.say({ state: 'ended', exitCode: 0 });
-  await vi.waitFor(() => expect(left).toEqual([waiting.key, running.key]));
+  await vi.waitFor(() => expect(left).toEqual([waiting.key, running.key]), LONG);
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(asked).toHaveLength(2);
   expect(runner.sent).toHaveLength(before);
@@ -215,16 +217,16 @@ test("a conversation cannot take another's command by its id", async () => {
   const { harness, runner, asked, left } = await boot();
   const main = harness.runners.find((one) => !one.opts.agent)!;
   const theirs = asking(runner, 'pnpm test');
-  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await vi.waitFor(() => expect(asked).toHaveLength(1), LONG);
   theirs.say({ state: 'running' });
   const mine = asking(main, 'make', theirs.id);
   mine.say({ state: 'ended', exitCode: 0 });
   const next = asking(main, 'last');
-  await vi.waitFor(() => expect(asked.at(-1)?.key).toBe(next.key));
+  await vi.waitFor(() => expect(asked.at(-1)?.key).toBe(next.key), LONG);
   expect(asked).toHaveLength(2);
   expect(left).toEqual([]);
   theirs.say({ state: 'ended', exitCode: 0 });
-  await vi.waitFor(() => expect(left).toEqual([theirs.key]));
+  await vi.waitFor(() => expect(left).toEqual([theirs.key]), LONG);
 });
 
 test('a link or a pipe where a request goes is not read', async () => {
@@ -238,7 +240,7 @@ test('a link or a pipe where a request goes is not read', async () => {
     execFileSync('mkfifo', [join(writable, `${randomUUID()}.json`)]);
   }
   asking(runner, 'last');
-  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0), LONG);
   expect(asked.map(({ command }) => command)).toEqual(['last']);
 });
 
@@ -285,10 +287,10 @@ test('a command that waits keeps its place while its agent is frozen', async () 
   const { writable } = commands.open({ session: 's', agent: 1 }).commands;
   const request = { state: 'asking', command: 'pnpm test', beat: 1 };
   writeFileSync(join(writable, `${randomUUID()}.json`), JSON.stringify(request));
-  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await vi.waitFor(() => expect(asked).toHaveLength(1), LONG);
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(left).toEqual([]);
   // Silent on its own, it is gone.
   frozen = false;
-  await vi.waitFor(() => expect(left).toEqual([asked[0]!.key]));
+  await vi.waitFor(() => expect(left).toEqual([asked[0]!.key]), LONG);
 });

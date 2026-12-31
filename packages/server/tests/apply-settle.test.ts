@@ -61,7 +61,10 @@ test('a refused commit runs what was queued during it', async () => {
   put(f.agent('two'), 'new-two', '2\n');
   expect(await f.apply('one')).toMatchObject({ state: 'applied' });
   const hook = join(f.repo, '.git/hooks/pre-commit');
-  writeFileSync(hook, '#!/bin/sh\ntouch .git/hooked\nsleep 1\nexit 1\n');
+  writeFileSync(
+    hook,
+    '#!/bin/sh\ntouch .git/hooked\nwhile [ -d .git ] && [ ! -e .git/go ]; do sleep 0.05; done\nexit 1\n',
+  );
   chmodSync(hook, 0o755);
   f.handIn('two');
   const client = await serve(f);
@@ -71,6 +74,7 @@ test('a refused commit runs what was queued during it', async () => {
   await vi.waitFor(() => expect(read(f.repo, '.git/hooked')).toBe(''), soon);
   await client.request('apply.enqueue', { session: SESSION, agents: ['two'] });
   expect(stateOf(f, 'two')).toBe('queued');
+  writeFileSync(join(f.repo, '.git/go'), '');
   await refused;
 
   await vi.waitFor(() => expect(stateOf(f, 'two')).toBe('applied'), soon);

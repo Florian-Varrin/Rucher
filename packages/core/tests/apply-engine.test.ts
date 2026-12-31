@@ -18,6 +18,7 @@ import {
   staged,
   status,
 } from './apply-fixture.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -599,9 +600,7 @@ describe('apply.check', () => {
     mark(f.agent('one'), 'mod.txt', 3, 'A');
     f.check(`touch '${f.root}/started'; sleep 60`);
     const running = f.apply('one');
-    while (!existsSync(join(f.root, 'started'))) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await vi.waitFor(() => expect(existsSync(join(f.root, 'started'))).toBe(true), LONG);
 
     await f.engine.stop();
 

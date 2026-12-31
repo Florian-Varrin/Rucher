@@ -3,6 +3,7 @@ import { roomView } from '@rucher/core';
 import type { Client, RoomView } from '@rucher/protocol';
 import { statusOnce, statusWatch } from '../src/commands/status.ts';
 import { makeCarnet, makeIo, SESSION } from './helpers.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const server = vi.hoisted(() => ({
   items: [] as { type: string; agent: string | null; title: string }[],
@@ -81,9 +82,9 @@ test('status --watch repaints as the server starts and stops asking', async () =
   });
   const last = () => io.output.findLast((text) => text.includes('\x1b[2J'))!;
   server.items = [permission];
-  await vi.waitFor(() => expect(last()).toContain('asks for permission'));
+  await vi.waitFor(() => expect(last()).toContain('asks for permission'), LONG);
   server.items = [];
-  await vi.waitFor(() => expect(last()).not.toContain('asks for permission'));
+  await vi.waitFor(() => expect(last()).not.toContain('asks for permission'), LONG);
   controller.abort();
   await done;
 });
@@ -96,11 +97,11 @@ test('status --watch lets the server go once it holds no session shown', async (
     intervalMilliseconds: 5,
     signal: controller.signal,
   });
-  await vi.waitFor(() => expect(server.open).toBe(1));
+  await vi.waitFor(() => expect(server.open).toBe(1), LONG);
 
   carnet.sessions.detachServer(SESSION);
 
-  await vi.waitFor(() => expect(server.open).toBe(0));
+  await vi.waitFor(() => expect(server.open).toBe(0), LONG);
   controller.abort();
   await done;
 });

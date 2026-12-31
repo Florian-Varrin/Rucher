@@ -1,5 +1,4 @@
-// Long enough for a loaded computer: a test that passes never waits for it.
-const PATIENCE_MS = 15_000;
+import { PATIENCE_MS } from '../../system/tests/patience.ts';
 
 export async function until(
   check: () => Promise<boolean> | boolean,

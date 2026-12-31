@@ -7,7 +7,7 @@ import {
   rulesVersion,
   statusLinePath,
 } from '@rucher/core';
-import { expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   postToolUse,
   sessionEnd,
@@ -21,6 +21,8 @@ import { reportOnce } from '../src/commands/report.ts';
 import { statusOnce, statusWatch } from '../src/commands/status.ts';
 import { launchVersionEnv } from '../src/update-notice.ts';
 import { makeCarnet, makeIo, SESSION, tempDirectory } from './helpers.ts';
+
+afterEach(() => vi.useRealTimers());
 
 function totalChanges(carnet: Carnet): number {
   return Number(
@@ -54,11 +56,12 @@ test('status, report and log never write', async () => {
 });
 
 test('a status --watch tick publishes an overdue fork and refreshes its status line', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const { carnet } = overdue();
   const io = makeIo();
   const controller = new AbortController();
   const done = statusWatch(carnet, io, { intervalMilliseconds: 5, signal: controller.signal });
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await vi.advanceTimersByTimeAsync(5);
   controller.abort();
   await done;
   expect(carnet.agents.require(SESSION, 'late').status).toBe('review');

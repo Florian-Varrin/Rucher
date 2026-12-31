@@ -9,6 +9,7 @@ import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const stops: (() => unknown)[] = [];
 
@@ -77,7 +78,7 @@ async function boot({ enabled = true, capable = true } = {}) {
   };
   const turn = async (text: string) => {
     await send(text);
-    await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'));
+    await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'), LONG);
   };
   const suggest = async (text: string) => {
     main.report({ type: 'suggestion', text });
@@ -106,12 +107,12 @@ test('a suggestion behind a newer message or turn is dropped', async () => {
   await suggest('during the turn');
   await send('queued');
   await main.read('prompt');
-  await vi.waitFor(() => expect(main.sent).toHaveLength(2));
+  await vi.waitFor(() => expect(main.sent).toHaveLength(2), LONG);
   await suggest('of the turn before');
   expect(told).toEqual([]);
   expect(await mainInfo()).not.toHaveProperty('suggestion');
   await main.read('prompt');
-  await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'));
+  await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'), LONG);
   await settle();
   expect(told).toEqual([]);
 });
@@ -136,7 +137,7 @@ test("an agent's runner is never asked for suggestions, and emits none", async (
     mode: 'cold',
     mission: 'Look.',
   });
-  await vi.waitFor(() => expect(harness.runners).toHaveLength(2));
+  await vi.waitFor(() => expect(harness.runners).toHaveLength(2), LONG);
   const agent = harness.runners[1]!;
   expect(agent.opts).not.toHaveProperty('suggest');
   agent.report({ type: 'suggestion', text: 'unread' });
@@ -196,17 +197,17 @@ test("an agent's wake-up waiting on a held queue withdraws the suggestion", asyn
     mode: 'cold',
     mission: 'Look.',
   });
-  await vi.waitFor(() => expect(harness.runners).toHaveLength(2));
+  await vi.waitFor(() => expect(harness.runners).toHaveLength(2), LONG);
   await send('ask first');
   await client.request('chat.interrupt', { session: session.id, target: { to: 'main' } });
-  await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'));
+  await vi.waitFor(async () => expect((await mainInfo()).activity).toBe('idle'), LONG);
   await suggest('Commit');
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
     text: 'call pass_to_session {"name":"look","text":"Push now."}',
   });
-  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]));
+  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]), LONG);
   await settle();
   expect(main.sent).toHaveLength(1);
   expect(await mainInfo()).toMatchObject({ held: true });
@@ -222,7 +223,7 @@ test('a close withdraws the suggestion at once, and a resume starts without one'
   let stop!: () => void;
   main.closeGate = new Promise((resolve) => (stop = resolve));
   const closed = client.request('session.close', { session: session.id });
-  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]));
+  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]), LONG);
   expect(await mainInfo()).not.toHaveProperty('suggestion');
   stop();
   await closed;
@@ -235,5 +236,5 @@ test('a runner that stops on its own withdraws the suggestion', async () => {
   await turn('hello');
   await suggest('Commit');
   await main.close();
-  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]));
+  await vi.waitFor(() => expect(told.map((event) => event.text)).toEqual(['Commit', null]), LONG);
 });

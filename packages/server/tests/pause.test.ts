@@ -837,10 +837,12 @@ linux('a pause given up for a hand in gives the runner its messages again', asyn
   one.runner.holding = true;
   const withdraw = one.runner.withdraw.bind(one.runner);
   let asked = false;
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
   one.runner.withdraw = async (id) => {
     const taken = await withdraw(id);
     asked = true;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await answered;
     return taken;
   };
   await settle();
@@ -856,6 +858,7 @@ linux('a pause given up for a hand in gives the runner its messages again', asyn
   report(one.runner, 'done');
   await until(() => asked, 'the message taken back');
   await one.runner.send(handIn(root, 'one'));
+  answer();
   await until(() => one.runner.unread.length === 1, 'the message given back');
   expect(one.runner.unread[0]!.text).toBe('one more thing');
   await one.runner.read('prompt');
@@ -967,10 +970,12 @@ linux('a message a given up pause cannot give back holds no turn', async () => {
   const send = one.runner.send.bind(one.runner);
   const withdraw = one.runner.withdraw.bind(one.runner);
   let asked = false;
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
   one.runner.withdraw = async (id) => {
     const taken = await withdraw(id);
     asked = true;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await answered;
     return taken;
   };
   await settle();
@@ -987,6 +992,7 @@ linux('a message a given up pause cannot give back holds no turn', async () => {
   await until(() => asked, 'the message taken back');
   one.runner.send = never;
   await send(handIn(root, 'one'));
+  answer();
   await until(() => agent('one').status === 'review' && one.runner.closed, 'the hand in told');
 });
 

@@ -10,6 +10,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const TERM = 'c1a2b3c4-0000-4000-8000-00000000000a';
 
@@ -130,7 +131,7 @@ test('detach goes from terminal to server and back on one conversation, queue an
     expect(confirm).toBe(
       'Detaching term interrupts the running turn. 1 message waiting in the queue of term will not be sent in a terminal, only once Rucher holds it again: “later”.',
     );
-  });
+  }, LONG);
   const back = await client.request('session.detach', { session: 'term', confirmed: true });
   expect(back.session).toMatchObject({
     attachedTo: null,
@@ -142,7 +143,7 @@ test('detach goes from terminal to server and back on one conversation, queue an
 
   await client.request('session.resume', { session: 'term', takeOver: true });
   expect(harness.runners.map((runner) => runner.id)).toEqual([TERM, TERM]);
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['later']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['later']), LONG);
   expect(carnet.queue.list(TERM)).toEqual([]);
 });
 
@@ -166,7 +167,7 @@ async function slipped(closeTimeoutMs?: number) {
     text: 'slipped',
     mode: 'steer',
   });
-  await vi.waitFor(() => expect(booted.carnet.queue.list(id)[0]?.state).toBe('forced'));
+  await vi.waitFor(() => expect(booted.carnet.queue.list(id)[0]?.state).toBe('forced'), LONG);
   return { ...booted, client, id, runner };
 }
 
@@ -179,9 +180,9 @@ test('a message slipped into the turn and not read is named, kept and sent once'
   expect(carnet.queue.list(id)).toMatchObject([{ text: 'slipped', state: 'queued' }]);
 
   await client.request('session.resume', { session: id, takeOver: true });
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped']), LONG);
   await say(client, id, 'next');
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped', 'next']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped', 'next']), LONG);
 });
 
 test('Now on a message of a detached session takes it over and sends it once', async () => {
@@ -189,7 +190,7 @@ test('Now on a message of a detached session takes it over and sends it once', a
   await client.request('session.detach', { session: id, confirmed: true });
   const messageId = carnet.queue.list(id)[0]!.id;
   await client.request('chat.moment', { session: id, messageId, moment: 'now' });
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['slipped']), LONG);
 });
 
 test('what an agent has not read is named, and sent once the server holds the session again', async () => {
@@ -205,7 +206,7 @@ test('what an agent has not read is named, and sent once the server holds the se
     mission: 'Look.',
   });
   const own = () => harness.runners.find((runner) => runner.opts.agent?.id === agent.id);
-  await vi.waitFor(() => expect(own()).toBeDefined());
+  await vi.waitFor(() => expect(own()).toBeDefined(), LONG);
   const tell = (text: string) =>
     client.request('chat.send', { session: id, target: { to: 'agent', name: 'look' }, text });
   await tell('ask first');
@@ -217,12 +218,14 @@ test('what an agent has not read is named, and sent once the server holds the se
   );
   await client.request('session.detach', { session: id, confirmed: true });
   await client.request('session.resume', { session: id, takeOver: true });
-  await vi.waitFor(() =>
-    expect(
-      harness.runners
-        .filter((runner) => runner.opts.agent?.id === agent.id)
-        .flatMap((runner, at) => (at === 0 ? [] : runner.sent.map((input) => input.text))),
-    ).toContain('and the tests'),
+  await vi.waitFor(
+    () =>
+      expect(
+        harness.runners
+          .filter((runner) => runner.opts.agent?.id === agent.id)
+          .flatMap((runner, at) => (at === 0 ? [] : runner.sent.map((input) => input.text))),
+      ).toContain('and the tests'),
+    LONG,
   );
 });
 
@@ -238,8 +241,9 @@ test('a session made in the server is detached for a terminal, its agents stoppe
     mode: 'cold',
     mission: 'call agent_update {"name":"look","status":"running"}',
   });
-  await vi.waitFor(() =>
-    expect(harness.runners.some((runner) => runner.opts.agent?.id === agent.id)).toBe(true),
+  await vi.waitFor(
+    () => expect(harness.runners.some((runner) => runner.opts.agent?.id === agent.id)).toBe(true),
+    LONG,
   );
 
   const asked = await client.request('session.detach', { session: id });
@@ -277,11 +281,13 @@ test('a runner that does not close keeps the session, until it does', async () =
   await expect(say(client, id, 'hi')).rejects.toThrow(/is closing/);
 
   open();
-  await vi.waitFor(() =>
-    expect(carnet.sessions.require(id)).toMatchObject({
-      attachedTo: null,
-      interface: 'claude-code',
-    }),
+  await vi.waitFor(
+    () =>
+      expect(carnet.sessions.require(id)).toMatchObject({
+        attachedTo: null,
+        interface: 'claude-code',
+      }),
+    LONG,
   );
 });
 
@@ -366,8 +372,8 @@ test('a message sent to an idle main and not read yet survives a detach, sent on
   const asked = await client.request('session.detach', { session: id });
   expect(asked.confirm).toContain('“first”');
   await reattach(client, id);
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['first']));
-  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['first']), LONG);
+  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]), LONG);
 });
 
 test('what was told with an unread message is told again with it, and once only when read', async () => {
@@ -386,11 +392,11 @@ test('what was told with an unread message is told again with it, and once only 
   await say(client, id, 'first');
   expect(told(mains()[0]!)).toEqual([true]);
   await reattach(client, id);
-  await vi.waitFor(() => expect(told(mains()[1]!)).toEqual([true]));
-  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]));
+  await vi.waitFor(() => expect(told(mains()[1]!)).toEqual([true]), LONG);
+  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]), LONG);
   await reattach(client, id);
   await say(client, id, 'next');
-  await vi.waitFor(() => expect(told(mains()[2]!)).toEqual([false]));
+  await vi.waitFor(() => expect(told(mains()[2]!)).toEqual([false]), LONG);
 });
 
 test('a waiting message a take-over sends is kept until the model reads it', async () => {
@@ -401,11 +407,11 @@ test('a waiting message a take-over sends is kept until the model reads it', asy
   // The next one is still starting too when it is handed the first.
   harness.bootsSlowly = true;
   await client.request('session.resume', { session: id, takeOver: true });
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['first']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['first']), LONG);
   delete harness.bootsSlowly;
   await reattach(client, id);
-  await vi.waitFor(() => expect(sentTo(harness.runners[2]!)).toEqual(['first', 'second']));
-  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]));
+  await vi.waitFor(() => expect(sentTo(harness.runners[2]!)).toEqual(['first', 'second']), LONG);
+  await vi.waitFor(() => expect(carnet.queue.list(id)).toEqual([]), LONG);
 });
 
 test('a message the transcript holds is not sent again', async () => {
@@ -415,25 +421,28 @@ test('a message the transcript holds is not sent again', async () => {
   await reattach(client, id);
   expect(carnet.queue.list(id)).toEqual([]);
   await say(client, id, 'next');
-  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['next']));
+  await vi.waitFor(() => expect(sentTo(harness.runners[1]!)).toEqual(['next']), LONG);
 });
 
 test('a close and a process that dies keep the unread message too', async () => {
   const { client, carnet, harness, id } = await starting();
   await say(client, id, 'first');
   await client.request('session.close', { session: id });
-  await vi.waitFor(() =>
-    expect(carnet.queue.list(id)).toMatchObject([{ text: 'first', state: 'queued' }]),
+  await vi.waitFor(
+    () => expect(carnet.queue.list(id)).toMatchObject([{ text: 'first', state: 'queued' }]),
+    LONG,
   );
   await client.request('session.resume', { session: id });
   harness.runners[1]!.booting = [];
   await say(client, id, 'second');
   await harness.runners[1]!.boot('claude exited');
-  await vi.waitFor(() =>
-    expect(carnet.queue.list(id).map((row) => [row.text, row.state])).toEqual([
-      ['second', 'queued'],
-      ['first', 'queued'],
-    ]),
+  await vi.waitFor(
+    () =>
+      expect(carnet.queue.list(id).map((row) => [row.text, row.state])).toEqual([
+        ['second', 'queued'],
+        ['first', 'queued'],
+      ]),
+    LONG,
   );
 });
 
