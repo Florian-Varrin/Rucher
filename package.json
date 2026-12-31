@@ -6,9 +6,10 @@
   "type": "module",
   "scripts": {
     "build": "vp run -r build && node packages/cli/scripts/build-skill.ts",
-    "test": "vp run -r test",
+    "test": "node scripts/linked-tests/run.ts --all && vp test run --dir scripts",
+    "test:linked": "node scripts/linked-tests/run.ts",
     "check": "vp check && pnpm --filter @rucher/gui exec vue-tsc --noEmit",
-    "ready": "pnpm run build && pnpm run check && vp run -r test",
+    "ready": "pnpm run build && pnpm run check && pnpm run test",
     "prepare": "vp config",
     "changeset": "changeset",
     "dev:agent": "pnpm --filter @rucher/gui dev:agent"

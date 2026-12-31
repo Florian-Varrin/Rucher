@@ -9,11 +9,25 @@ git clone https://github.com/Florian-Varrin/Rucher.git && cd Rucher
 pnpm install
 pnpm run check       # format, lint, type check
 pnpm run test        # the built-binary test needs pnpm run build first
+pnpm run test:linked # only the tests linked to your changes
 pnpm run build       # the rucher binary in packages/cli/dist
 pnpm run ready       # build, check, test
 ```
 
 Inside the pnpm workspace, every `@rucher/*` package resolves to its sources through the `development` export condition, so type checks and tests need no prior build. Published packages use `dist`.
+
+### Linked tests
+
+`pnpm run test:linked` runs, in every package, the tests linked to the uncommitted files; with a commit (`pnpm run test:linked <commit>`), to everything changed since it. `--list` prints them without running.
+
+The link comes from `.linked-tests.json` (git-ignored): for each test file, the named functions it ran, in its own process and in the Node processes it starts, and the repo files it read or listed. Every local `pnpm run test` refreshes it (not when `CI` is set), and does so without Vite+'s task cache, so every package really runs. Recording adds about 20 % to a run (measured on `core`); `pnpm exec vp run --filter '@rucher/*' test` runs the packages without it (not `vp run -r test`, which also runs the root script, and so records). `pnpm run test:linked --record <package…>` refreshes some packages and keeps the others. A worktree without a record reads the main checkout's, and starts its own from it. A test file that fails or skips tests adds to its entry instead of replacing it; test files with no entry are counted in the output and searched through imports. A change under `scripts/` also runs the scripts' own tests. A changed file whose functions no test ran (new, or holding only types and constants) is also searched through Vitest's import graph, as `--changed` does. When a change to a known file touches lines outside its functions, the command names the file and the lines.
+
+It is a shortcut, not the check. Not linked:
+
+- a test that only reads a constant or a table of a file, without running its functions (the lines are named);
+- a repo file read by a process a test starts, or through a command such as `git grep`;
+- code a test reaches only through anonymous functions of an otherwise linked file, in a process killed before it ends, or in built `dist` code;
+- a call added since the last record.
 
 ### Packages
 

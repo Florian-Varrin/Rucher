@@ -83,6 +83,9 @@ jobs:
       - name: Check
         run: pnpm run check
 
+      - name: Linked tests script
+        run: pnpm exec vp test run --dir scripts
+
   test:
     name: Test ${{ matrix.name }}
     runs-on: ubuntu-latest

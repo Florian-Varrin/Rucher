@@ -38,6 +38,7 @@
 
 ## Checks and tests
 
+- While working, run `pnpm run test:linked [commit]` rather than the full suite (`CONTRIBUTING.md` § Linked tests). It links by what each test file ran (named functions) and read of the repo, not by imports, which reach most of the suite from any file; only a file whose functions no test ran is searched by imports, and alone, so it does not widen the others. A complete local `pnpm run test` refreshes the record; CI does not. An unsure case is named in the output, never dropped in silence. The root scripts' own tests are in `scripts/`.
 - `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
 - Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/core/tests/helpers.ts`, `packages/carnet/tests/jobs-helpers.ts`.
 - A test never checks elapsed time, except to catch a hang, with a limit of at least 1 s: a slow CI machine fails it with nothing broken. Use a fake clock (`vi.useFakeTimers`), count the calls or reads, or hold each side until the other is there.
