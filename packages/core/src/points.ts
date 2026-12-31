@@ -28,9 +28,23 @@ export function followsOn(readAt: number, now: number): boolean {
   return now >= readAt && now - readAt <= READING_GAP_MS;
 }
 
+/** Why points last changed: what a rise is for, else why they are lower or higher than usual. */
+export type PointsCause =
+  | 'cpu'
+  | 'memory'
+  | 'calm'
+  // Down to 1 for its heavy command.
+  | 'command'
+  // It kept what it held before the machine paused it.
+  | 'paused';
+
 // Times are milliseconds since the epoch.
 export interface AgentPoints {
   points: number;
+  // Those it started with.
+  start: number;
+  // Absent until a change.
+  why?: PointsCause | undefined;
   // When it was last measured, or got these points.
   readAt: number;
   aboveSince?: number | undefined;
@@ -39,12 +53,16 @@ export interface AgentPoints {
 
 /** The points an agent starts with; `paused` is what it held when the machine paused it. */
 export function startPoints(level: Level, now: number, paused = 0): AgentPoints {
-  return { points: Math.max(LEVEL_POINTS[level], paused), readAt: now };
+  const own = LEVEL_POINTS[level];
+  const points = Math.max(own, paused);
+  return { points, start: points, readAt: now, ...(points > own ? { why: 'paused' } : {}) };
 }
 
 /** The points an agent keeps from the moment it asks for a heavy command. */
-export function pointsOnCommand(now: number): AgentPoints {
-  return { points: STEPS[0]!, readAt: now };
+export function pointsOnCommand(held: AgentPoints, now: number): AgentPoints {
+  const points = STEPS[0]!;
+  const { start, why } = held;
+  return { points, start, why: held.points === points ? why : 'command', readAt: now };
 }
 
 export interface AgentReading {
@@ -72,10 +90,12 @@ export function followPoints(held: AgentPoints, reading: AgentReading): AgentPoi
   const above = higher !== undefined && used > held.points ? since(held.aboveSince) : undefined;
   const under = lower !== undefined && used <= lower ? since(held.underSince) : undefined;
   if (above !== undefined && now - above >= RISE_MS) {
-    return followPoints({ points: higher!, readAt: now }, reading);
+    const why = cpu >= memory ? 'cpu' : 'memory';
+    return followPoints({ points: higher!, start: held.start, why, readAt: now }, reading);
   }
   if (under !== undefined && now - under >= FALL_MS) {
-    return followPoints({ points: lower!, readAt: now }, reading);
+    const { start } = held;
+    return followPoints({ points: lower!, start, why: 'calm', readAt: now }, reading);
   }
-  return { points: held.points, readAt: now, aboveSince: above, underSince: under };
+  return { ...held, readAt: now, aboveSince: above, underSince: under };
 }

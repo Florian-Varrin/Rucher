@@ -134,6 +134,8 @@ import {
   SessionRenameParamsSchema,
   JobRenameParamsSchema,
   JobRenameResultSchema,
+  CommandStartParamsSchema,
+  CommandStartResultSchema,
   JobShowParamsSchema,
   JobShowResultSchema,
   JobStopParamsSchema,
@@ -153,6 +155,7 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
+import { RoomViewSchema } from './room.ts';
 import {
   HarnessInfoSchema,
   MachineStateSchema,
@@ -180,6 +183,8 @@ export const InitializeResultSchema = z.object({
 export const ServerStatusResultSchema = z.object({
   // Absent while the machine is calm, and on an older server.
   machine: MachineStateSchema.optional(),
+  // Absent where no points are followed, and on an older server.
+  room: RoomViewSchema.optional(),
   version: z.string().min(1),
   protocolVersion: z.number().int().positive(),
   pid: z.number().int().positive(),
@@ -262,6 +267,8 @@ export const METHODS = {
   'job.step': finalMethod(JobStepParamsSchema, JobStepResultSchema),
   'job.resume': finalMethod(JobResumeParamsSchema, JobResumeResultSchema),
   'permission.cancel': finalMethod(PermissionCancelParamsSchema, JobResumeResultSchema),
+  // A heavy command that waits for room, started without.
+  'command.start': finalMethod(CommandStartParamsSchema, CommandStartResultSchema),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),

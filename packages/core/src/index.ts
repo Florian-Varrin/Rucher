@@ -333,6 +333,7 @@ export { type FixOutcome, launchFixes } from './actions/fixes.ts';
 export { type NextOutcome, type NextPick, type ServerGesture } from './actions/next.ts';
 export {
   answeredContexts,
+  jobAnsweredContexts,
   closedContext,
   confirmMainContext,
   jobRenamedContext,
@@ -384,6 +385,11 @@ export {
   renderAgentListLine,
   renderReportHeader,
   renderSections,
+  COMMANDS_HEADER,
+  commandLines,
+  forceCommandQuestion,
+  type RoomData,
+  roomView,
   CONTEXT_HINT_SUFFIX,
   renderStatus,
   renderMainLine,
@@ -484,6 +490,7 @@ export * from './room.ts';
 export * from './points.ts';
 export * from './points-queue.ts';
 export * from './moving-total.ts';
+export * from './raise-limit.ts';
 export * from './takeover.ts';
 export * from './token-limits.ts';
 export { withoutSessionEnv } from './session-env.ts';

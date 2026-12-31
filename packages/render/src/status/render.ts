@@ -15,6 +15,8 @@ import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
 import { runTag } from './run-tag.ts';
 import { CONTEXT_HINT, contextHint } from '../agents/compaction.ts';
 import { PAUSED_NOTE, WAITING_NOTE } from '../agents/machine.ts';
+import { COMMANDS_HEADER, commandLine } from '../agents/room.ts';
+import type { RoomView } from '@rucher/protocol';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
@@ -237,6 +239,32 @@ export interface SectionOptions {
   waiting?: readonly (AgentView | string)[] | undefined;
   // For the supervisor only: an agent cannot narrow its own scope.
   contextHints?: boolean | undefined;
+  // From the server that shares out the points.
+  room?: RoomView | undefined;
+}
+
+// What the server says of an agent's points; why it waits now replaces what its note holds.
+function inRoom(agent: AgentView, room: RoomView | undefined): { agent: AgentView; text?: string } {
+  const wait = room?.waits.find(({ id }) => id === agent.id)?.text;
+  if (wait && roomWait(agent)) return { agent: { ...agent, note: `${WAITING_NOTE}: ${wait}` } };
+  const text = wait ?? room?.agents.find(({ id }) => id === agent.id)?.text;
+  return text ? { agent, text } : { agent };
+}
+
+/** The heavy commands as a section, nothing when there is none. */
+export function commandLines(
+  commands: RoomView['commands'],
+  now: Date,
+  session?: string,
+): string[] {
+  if (commands.length === 0) return [];
+  return [
+    COMMANDS_HEADER,
+    ...commands.map(
+      (one) =>
+        `  ${one.state === 'running' ? EMOJI.running : '⏸'} ${commandLine(one, now, session)}`,
+    ),
+  ];
 }
 
 export function renderSections(view: SessionView, options: SectionOptions = {}): string {
@@ -244,8 +272,10 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Aligns the actions of one section, so the eye reads them as a column.
   const widthOf = (agents: readonly AgentView[]) =>
     Math.max(0, ...agents.map((agent) => labelOf(agent, tagOf(agent)).length));
-  const line = (agent: AgentView, width: number) => {
-    const text = renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
+  const line = (row: AgentView, width: number) => {
+    const { agent, text: points } = inRoom(row, options.room);
+    const action = [agentAction(agent), points].filter(Boolean).join(' · ');
+    const text = renderAgentLine(agent, width, action, tagOf(agent));
     return options.contextHints && contextHint(agent) ? `${text}${CONTEXT_HINT_SUFFIX}` : text;
   };
   const out: string[] = [];
@@ -308,7 +338,8 @@ export function renderReportHeader(agent: AgentView): string {
   return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 
-export function renderAgentListLine(agent: AgentView, failure?: string): string {
+export function renderAgentListLine(row: AgentView, failure?: string, room?: RoomView): string {
+  const { agent, text } = inRoom(row, room);
   const next = agent.planApproved ? agent.action : `→ ${agent.gesture}`;
   const action = agent.status === 'running' ? '' : ` ${next}`;
   const target = agent.target ? ` on ${agent.target}` : '';
@@ -321,9 +352,10 @@ export function renderAgentListLine(agent: AgentView, failure?: string): string 
   const note = beside ? ` — ${beside}` : '';
   const wait = roomWait(agent);
   const held = wait ? ` [${wait}]` : '';
+  const points = text ? ` [${text}]` : '';
   const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
   const state = failure === undefined ? (stopText(agent) ?? agent.status) : `failed: ${failure}`;
-  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${blocked}${action}${note}${report}${sandbox}${job}`;
+  return `${agentMark(agent)} ${agent.name} ${agent.kind}${target} [${state}]${held}${points}${blocked}${action}${note}${report}${sandbox}${job}`;
 }

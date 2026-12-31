@@ -50,10 +50,27 @@ export const ENVIRONMENT_FIXED_MESSAGE =
   'The environment is fixed: go on where you stopped, then end with `agent_done` again.';
 
 /** What the agent is told when a heavy command it left in the background ended. */
-export function commandEndedText(input: { command: string; exitCode: number | null }): string {
-  const how =
-    input.exitCode === null ? 'ended without a return code' : `ended with code ${input.exitCode}`;
-  return `Your background command \`${input.command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
+export function commandEndedText(input: {
+  command: string;
+  exitCode: number | null;
+  // It started under an earlier server.
+  recovered: boolean;
+}): string {
+  const { command, exitCode, recovered } = input;
+  if (exitCode === null && recovered) {
+    return `Your background command \`${command}\` ended without a return code: a restart of Rucher's server probably cut it, so do not count it as done. If you still need its result, run it again with \`rucher run\`. Then go on with your task.`;
+  }
+  const how = exitCode === null ? 'ended without a return code' : `ended with code ${exitCode}`;
+  return `Your background command \`${command}\` ${how}. Its output is where the call that started it said. Go on with your task.`;
+}
+
+/** What `agent_done` answers once while heavy commands of the agent run. */
+export function commandsRunningText(commands: readonly string[]): string {
+  const names = commands.map((command) => `\`${command}\``).join(', ');
+  const one = commands.length === 1;
+  const [run, them] = one ? ['still runs', 'it'] : ['still run', 'them'];
+  const wait = one ? 'when it ends' : 'when each ends';
+  return `Not handed in yet: your heavy command${one ? '' : 's'} ${names} ${run}, and handing in ends ${them}. To keep ${them}, end your turn: you are told ${wait}. To hand in without ${them}, call \`agent_done\` again with the same arguments.`;
 }
 
 export const GO_ON_MESSAGE = 'Go on with your task, then end with `agent_done` again.';

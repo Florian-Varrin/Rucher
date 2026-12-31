@@ -31,9 +31,12 @@ function agent(level: Level, start: AgentPoints = startPoints(level, 0)) {
       return held.points;
     },
     sleep: (ms: number) => void (now += ms),
-    command: () => void (held = pointsOnCommand(now)),
+    command: () => void (held = pointsOnCommand(held, now)),
     get points() {
       return held.points;
+    },
+    get told() {
+      return { start: held.start, why: held.why };
     },
   };
 }
@@ -137,6 +140,24 @@ test('an agent that cannot be measured keeps 1 point for the time of its command
   one.command();
   expect(one.during(60_000, undefined, true)).toBe(1);
   expect(one.read(undefined)).toBe(4);
+});
+
+test('what it started with stays, with the cause of the last change', () => {
+  const one = agent(3);
+  expect(one.told).toEqual({ start: 4, why: undefined });
+  one.during(RISE_MS + STEP, busy(12, 4));
+  expect([one.points, one.told]).toEqual([8, { start: 4, why: 'cpu' }]);
+  one.during(FALL_MS + STEP, busy(1, 1));
+  expect(one.told).toEqual({ start: 4, why: 'calm' });
+  one.command();
+  expect(one.told).toEqual({ start: 4, why: 'command' });
+  one.during(RISE_MS + STEP, busy(1, 7), true);
+  expect([one.points, one.told]).toEqual([2, { start: 4, why: 'memory' }]);
+  // Already at 1 point, a command changes nothing.
+  const calm = agent(1);
+  calm.command();
+  expect(calm.told.why).toBeUndefined();
+  expect(startPoints(1, 0, 4)).toMatchObject({ start: 4, why: 'paused' });
 });
 
 test('a heavy command takes 4 points by default', () => {

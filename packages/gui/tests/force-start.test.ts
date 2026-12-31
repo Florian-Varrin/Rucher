@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick, shallowRef } from 'vue';
 import { afterEach, expect, test } from 'vite-plus/test';
-import type { MethodResult } from '@rucher/protocol';
+import type { MethodResult, RoomView } from '@rucher/protocol';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { createChat } from '../src/chat/store.ts';
+import RoomPanel from '../src/desk/RoomPanel.vue';
+import { createStops } from '../src/desk/resume.ts';
 import AgentRow from '../src/desk/AgentRow.vue';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import type { Desk } from '../src/desk/store.ts';
@@ -130,4 +132,44 @@ test('a start under way offers no second one until what follows is read', async 
   await settle();
   // Still offered by what was read, as after a refusal.
   expect(find(element, 'start-big')).not.toBeNull();
+});
+
+test('only a waiting command offers a start, sent once it is confirmed', async () => {
+  const room = snapshotFixture.response.result.room as RoomView;
+  const [running, held] = room.commands;
+  const starting = shallowRef(new Set<string>());
+  const told = shallowRef<string | null>(null);
+  const asked: string[] = [];
+  const element = mount(() =>
+    h(RoomPanel, {
+      room,
+      told: told.value,
+      session: 's',
+      starting: starting.value,
+      onStart: (id: string) => {
+        asked.push(id);
+        starting.value = new Set([id]);
+      },
+    }),
+  );
+  expect(find(element, `start-${running!.id}`)).toBeNull();
+  await press(find(element, `start-${held!.id}`));
+  expect(asked).toEqual([]);
+  expect(find(element, `start-question-${held!.id}`)!.textContent).toBe(held!.forceStart!.question);
+  await press(find(element, `start-confirm-${held!.id}`));
+  expect(asked).toEqual([held!.id]);
+  expect(find(element, `start-${held!.id}`)).toBeNull();
+  expect(document.activeElement).toBe(find(element, 'room-line'));
+  told.value = 'started without room';
+  await nextTick();
+  expect(find(element, 'room-told')!.textContent).toBe('started without room');
+});
+
+test('a forced command says its warning, or why it did not start', async () => {
+  const answered = (answer: object) =>
+    createStops({} as never, (() => Promise.resolve(answer)) as never).startCommand('a');
+  expect(await answered({ started: true, warning: 'may overheat' })).toEqual(['may overheat']);
+  expect(await answered({ started: false, reason: 'an emergency' })).toEqual([
+    'the command did not start: an emergency',
+  ]);
 });

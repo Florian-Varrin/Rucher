@@ -17,7 +17,7 @@ export const PATIENCE_MS = 10 * 60_000;
 export const ROOM_FULL = 'the room is full';
 /** How long no limit must be passed before a paused agent starts again. */
 export const CALM_MS = 2 * 60_000;
-const NOT_CALM = 'the machine has not been calm for long enough';
+export const NOT_CALM = 'the machine has not been calm for long enough';
 const PAUSED_FIRST = 'a paused agent goes first';
 // Under these, pausing an agent would change nothing.
 const BUSY_CPU = 0.25;
@@ -56,10 +56,9 @@ export interface RoomChoices {
   held: Map<string, string>;
 }
 
-/** What chooses who starts: the single place to put another decider. */
-export type Decider = (state: RoomState) => RoomChoices;
-
-export const plainDecider: Decider = ({ free, close, bootSlots, now, calm = true, waiting }) => {
+/** Which agents start in the points left to them. */
+export function plainDecider(state: RoomState): RoomChoices {
+  const { free, close, bootSlots, now, calm = true, waiting } = state;
   // What was paused goes first, and nothing new starts while one still waits.
   const paused = waiting.filter((one) => one.paused);
   const choices: RoomChoices = { start: [], held: new Map() };
@@ -89,7 +88,7 @@ export const plainDecider: Decider = ({ free, close, bootSlots, now, calm = true
     }
   }
   return choices;
-};
+}
 
 export interface Costing {
   agent: number;

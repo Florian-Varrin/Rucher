@@ -263,7 +263,74 @@
             "setCompactAt": true
           }
         }
-      ]
+      ],
+      "room": {
+        "used": 7,
+        "total": 8,
+        "limit": 10,
+        "lowered": {
+          "heat": true
+        },
+        "text": "7 of 8 points used · limit 10, lowered: the machine was hot",
+        "agents": [
+          {
+            "id": 13,
+            "now": 1,
+            "start": 2,
+            "why": "command",
+            "text": "1 point, 2 at the start · last change: its heavy command holds its own points"
+          },
+          {
+            "id": 15,
+            "now": 2,
+            "start": 2,
+            "text": "2 points"
+          }
+        ],
+        "waits": [
+          {
+            "id": 16,
+            "points": 4,
+            "reason": "a heavy command goes first",
+            "text": "needs 4 points: a heavy command goes first"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cache-13/a1",
+            "session": {
+              "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+              "name": "cache"
+            },
+            "agent": {
+              "id": 13,
+              "name": "redis-client"
+            },
+            "command": "pnpm test",
+            "points": 4,
+            "state": "running",
+            "since": "2026-12-06T09:57:00.000Z",
+            "text": "redis-client · 4 points · running"
+          },
+          {
+            "id": "docs-main/b2",
+            "session": {
+              "id": "7a1d3c52-0e44-4b8f-a6c9-2f5b9d10e7a3",
+              "name": "docs"
+            },
+            "agent": null,
+            "command": "pnpm build",
+            "points": 2,
+            "state": "waiting",
+            "since": "2026-12-06T09:59:00.000Z",
+            "reason": "the room is full",
+            "forceStart": {
+              "question": "Start this command of the session now? It waits for room (2 points): the room is full. Starting it without room can overload this computer."
+            },
+            "text": "the session · 2 points · waiting: the room is full"
+          }
+        ]
+      }
     }
   }
 }

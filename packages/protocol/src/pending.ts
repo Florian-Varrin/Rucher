@@ -5,7 +5,7 @@ import { JobStepViewSchema } from './step.ts';
 
 // What waits on the supervisor, the line a reply leaves and the jobs agents belong to, as plain
 // data. An item's id is `permission:<id>`, `question:<agentId>:<n>`, `finding:<agentId>:<n>`,
-// `agent:<agentId>` or `proposal:<id>`.
+// `agent:<agentId>`, `proposal:<id>`, or `raise:<id>` to raise `machine.points`.
 const jobId = z.number().int().positive();
 
 // What the harness's own question tool (AskUserQuestion) asks, as plain data.

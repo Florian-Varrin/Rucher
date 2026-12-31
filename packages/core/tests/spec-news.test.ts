@@ -1,8 +1,23 @@
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { sessionContext, specNews, takeMainContext } from '../src/index.ts';
 import { makeCarnet, SESSION, tempDirectory } from './helpers.ts';
+
+// The files of a folder read while `check` runs.
+function readsOf(folder: string, check: () => void): number {
+  const read = vi.spyOn(fs, 'readFileSync');
+  // Named imports of the module see the spy, then the real function again.
+  syncBuiltinESMExports();
+  try {
+    check();
+    return read.mock.calls.filter(([path]) => String(path).startsWith(folder)).length;
+  } finally {
+    read.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
 
 let clock = 1_700_000_000;
 
@@ -145,7 +160,7 @@ test('a session is told what it read itself, and not its agents reads', () => {
   expect(main()).toBeUndefined();
 });
 
-test('a check of 200 entries costs no visible time', { timeout: 30_000 }, () => {
+test('a check of 200 entries reads no file when none changed', { timeout: 30_000 }, () => {
   const made = setup();
   const { carnet, folder, start, main } = made;
   const entries = Array.from({ length: 200 }, (_, at) => {
@@ -160,14 +175,14 @@ test('a check of 200 entries costs no visible time', { timeout: 30_000 }, () => 
   main();
   reader();
 
-  const from = performance.now();
-  for (let i = 0; i < 20; i++) {
+  const check = () => {
     main();
     reader();
-  }
-  const each = (performance.now() - from) / 40;
-  console.log(`one check of 200 entries: ${each.toFixed(1)} ms`);
-  expect(each).toBeLessThan(50);
+  };
+  expect(readsOf(folder, check)).toBe(0);
+  write(folder, 'e7.md', '# E7\n\n## 1 Rules\nOther.\n');
+  expect(readsOf(folder, check)).toBeGreaterThan(0);
+  expect(readsOf(folder, check)).toBe(0);
 });
 
 test('a piece told as removed is said to be back, once', () => {
@@ -214,7 +229,7 @@ test('a tool result takes a map that fits beside the lines already waiting', () 
   expect(text.length).toBeLessThanOrEqual(10_000);
 });
 
-test('an index that stays invalid is not parsed at each check', () => {
+test('an index that stays invalid is not read at each check', () => {
   const made = setup();
   const { carnet, folder, start, main } = made;
   const entries = Array.from({ length: 200 }, (_, at) => {
@@ -226,11 +241,6 @@ test('an index that stays invalid is not parsed at each check', () => {
   start();
   carnet.specs.piece(SESSION, 'e0');
   write(folder, 'rucher-index.yaml', `version: 2\nentries:\n${entries}`);
-  main();
-
-  const from = performance.now();
-  for (let i = 0; i < 20; i++) main();
-  const each = (performance.now() - from) / 20;
-  console.log(`one check of an invalid index: ${each.toFixed(1)} ms`);
-  expect(each).toBeLessThan(10);
+  expect(readsOf(folder, main)).toBeGreaterThan(0);
+  expect(readsOf(folder, main)).toBe(0);
 });

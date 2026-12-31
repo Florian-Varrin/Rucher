@@ -27,6 +27,7 @@ export const LEAD_CRASHED = 'it failed again right after its restart';
 
 const SESSION_LINES: ReadonlySet<string> = new Set([
   'plan.approved',
+  'job.answered',
   'job.launched',
   'job.step',
   'job.ended',

@@ -1,0 +1,19 @@
+{
+  "method": "command.start",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 90,
+    "method": "command.start",
+    "params": {
+      "key": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11-13/7a1d9c52-3f0b-4a8e-8c6d-2b5e9f1a4d70"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 90,
+    "result": {
+      "started": true,
+      "warning": "started without room: the machine may overheat or run out of memory"
+    }
+  }
+}

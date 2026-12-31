@@ -2,7 +2,7 @@
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
-import type { Notice } from '../shell/notice.ts';
+import { createNotice, type Notice } from '../shell/notice.ts';
 import {
   activityLine,
   agentActivity,
@@ -22,6 +22,8 @@ import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
+import RoomPanel from './RoomPanel.vue';
+import { pointsOf, waitOf } from './room.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -123,6 +125,24 @@ async function startNow(agent: string): Promise<void> {
   }
 }
 
+const startingCommands = ref(new Set<string>());
+
+// Said beside the commands: the panel's own notice is out of view from there.
+const commandNotice = createNotice();
+
+async function startCommand(key: string): Promise<void> {
+  startingCommands.value.add(key);
+  try {
+    const told = await props.desk.stops.startCommand(key);
+    if (told.length > 0) commandNotice.show(told.join(' · '));
+    await props.desk.refresh();
+  } catch (error) {
+    commandNotice.show((error as Error).message);
+  } finally {
+    startingCommands.value.delete(key);
+  }
+}
+
 async function resumeLead(job: number): Promise<void> {
   try {
     await props.desk.resumeJob(props.session!.id, job);
@@ -217,6 +237,8 @@ function row(agent: AgentView, job: JobGroup) {
     running: !stopped && agent.status === 'running' && !agent.blocked,
     waits: !stopped && item !== undefined && isMine(item),
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
+    points: pointsOf(state.snapshot?.room, agent.id),
+    wait: waitOf(state.snapshot?.room, agent.id),
     warning: warning ?? null,
     title: [
       agent.kind,
@@ -587,6 +609,14 @@ function move(event: KeyboardEvent): void {
           </ul>
         </div>
       </section>
+      <RoomPanel
+        v-if="session && state.snapshot?.room"
+        :room="state.snapshot.room"
+        :session="session.id"
+        :starting="startingCommands"
+        :told="commandNotice.state.text"
+        @start="startCommand"
+      />
       <template v-if="session">
         <ApplyReports
           :key="session.id"

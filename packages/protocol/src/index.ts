@@ -222,4 +222,5 @@ export {
 export * from './pending.ts';
 export * from './server.ts';
 export * from './spec-index.ts';
+export * from './room.ts';
 export * from './state.ts';

@@ -21,8 +21,11 @@ export interface PointsState extends Omit<RoomState, 'free' | 'waiting'> {
   waiting: readonly PointsWaiting[];
 }
 
+/** What chooses who starts: the single place to put another decider. */
+export type Decider = (state: PointsState) => RoomChoices;
+
 /** Who starts: heavy commands, then paused agents, then new ones. */
-export function pointsDecider(state: PointsState): RoomChoices {
+export const pointsDecider: Decider = (state) => {
   const { total, held, close, waiting } = state;
   const choices: RoomChoices = { start: [], held: new Map() };
   let free = total - held;
@@ -55,4 +58,4 @@ export function pointsDecider(state: PointsState): RoomChoices {
     start: [...choices.start, ...rest.start],
     held: new Map([...choices.held, ...rest.held]),
   };
-}
+};

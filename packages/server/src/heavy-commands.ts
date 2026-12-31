@@ -43,6 +43,10 @@ export interface HeavyTicket {
   points: number;
   // Milliseconds since the epoch.
   since: number;
+  // Absent while it waits.
+  startedAt?: number | undefined;
+  // In the journal.
+  row: number;
 }
 
 /** Whoever shares out the points between the agents and the heavy commands. */
@@ -68,6 +72,8 @@ export interface EndedCommand {
   command: string;
   // Null when a signal ended it, or its end was not seen.
   exitCode: number | null;
+  // It started under an earlier server: the harness of its conversation no longer follows it.
+  recovered: boolean;
 }
 
 export interface HeavyCommandsOptions {
@@ -79,19 +85,27 @@ export interface HeavyCommandsOptions {
   // How this machine runs `rucher`.
   rucher: readonly string[];
   ended: (command: EndedCommand) => void;
+  // Its processes are held where they are: they write nothing.
+  frozen: (owner: ProcessOwner) => boolean;
   log: (line: string) => void;
   pollMs?: number | undefined;
   silentMs?: number | undefined;
 }
 
 // What the server wrote for a command, which it finds again after a restart.
-type Kept = Exclude<CommandAnswer, { state: 'dropped' }> & { since: number; row: number };
+type Kept = Exclude<CommandAnswer, { state: 'dropped' }> & {
+  since: number;
+  row: number;
+  startedAt?: number;
+};
 
 interface Running {
   ticket: HeavyTicket;
-  row: number;
   granted: boolean;
+  recovered: boolean;
   tracked: boolean;
+  // Its conversation was told that handing in ends it.
+  warned: boolean;
   // What its file last said, and for how many polls it has said nothing new.
   beat: number;
   silent: number;
@@ -108,13 +122,12 @@ interface Channel {
   notes: Map<string, number>;
 }
 
-/** What a conversation starts with, its command channel included once heavy commands reserve. */
+/** What a conversation starts with, its command channel included. */
 export function commandStart(
-  commands: HeavyCommands | undefined,
+  commands: HeavyCommands,
   owner: ProcessOwner,
   env: Record<string, string>,
-): { env: Record<string, string>; commands?: CommandChannel } {
-  if (!commands) return { env };
+): { env: Record<string, string>; commands: CommandChannel } {
   const opened = commands.open(owner);
   return { env: { ...env, ...opened.env }, commands: opened.commands };
 }
@@ -140,6 +153,7 @@ export class HeavyCommands {
   private readonly channels = new Map<string, Channel>();
   private readonly timer: NodeJS.Timeout;
   private readonly unread: () => void;
+  private stopped = false;
 
   constructor(private readonly options: HeavyCommandsOptions) {
     this.recover();
@@ -180,6 +194,17 @@ export class HeavyCommands {
     return (this.channels.get(ownerName(owner))?.commands.size ?? 0) > 0;
   }
 
+  /** The commands that still run and that a hand-in would end; each is named once. */
+  warnOfEnd(owner: ProcessOwner): string[] {
+    const channel = this.channels.get(ownerName(owner));
+    if (!channel) return [];
+    // One that just ended is no longer in the way.
+    this.read(channel);
+    const running = [...channel.commands.values()].filter((one) => one.granted && !one.warned);
+    for (const one of running) one.warned = true;
+    return running.map(({ ticket }) => ticket.command);
+  }
+
   /** The conversation was interrupted: what waits never starts, what runs keeps its points. */
   dropWaiting(owner: ProcessOwner): void {
     const channel = this.channels.get(ownerName(owner));
@@ -197,9 +222,11 @@ export class HeavyCommands {
     if (!channel) return;
     this.channels.delete(ownerName(owner));
     for (const [id, one] of channel.commands) {
+      // The next server tells its end.
+      if (this.stopped && one.granted) continue;
       this.leave(one, null);
-      // One that outlives its conversation must not start.
-      if (!one.granted) this.drop(channel, id);
+      // One that outlives its conversation must not start, nor be found again.
+      this.drop(channel, id);
     }
     // Kept only for those still to read it: the next start clears it.
     if (channel.commands.size === 0) rmSync(channel.directory, { recursive: true, force: true });
@@ -207,6 +234,7 @@ export class HeavyCommands {
 
   /** Leaves what runs to the next server. */
   stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
     this.unread();
   }
@@ -307,6 +335,7 @@ export class HeavyCommands {
 
   // Counted in polls: a machine asleep silences both sides.
   private unheard(channel: Channel, id: string, one: Running): void {
+    if (this.options.frozen(channel.owner)) return;
     one.silent += 1;
     const { pollMs = POLL_MS, silentMs = SILENT_MS, machine } = this.options;
     if (one.silent * pollMs < silentMs) return;
@@ -320,15 +349,16 @@ export class HeavyCommands {
     const { room, journal, heavy } = this.options;
     if (request.note !== undefined) this.unnote(channel, request.note);
     const points = commandPoints(request.command, heavy(owner.session));
+    const row = journal.ask(owner, request.command, points);
     const ticket = {
       key: ticketKey(owner, id),
       owner,
       command: request.command,
       points,
       since: Date.now(),
+      row,
     };
-    const row = journal.ask(owner, request.command, points);
-    const one = this.running(ticket, row, request.beat);
+    const one = this.running(ticket, request.beat);
     channel.commands.set(id, one);
     const kept = { points, since: ticket.since, row };
     room.ask(ticket, {
@@ -336,7 +366,7 @@ export class HeavyCommands {
         if (channel.commands.get(id) !== one || one.granted) return;
         one.granted = true;
         journal.start(row);
-        this.answer(channel, id, { state: 'granted', ...kept });
+        this.answer(channel, id, { state: 'granted', ...kept, startedAt: Date.now() });
       },
       held: (reason) => {
         if (channel.commands.get(id) !== one || one.granted) return;
@@ -345,13 +375,14 @@ export class HeavyCommands {
     });
   }
 
-  private running(ticket: HeavyTicket, row: number, beat: number): Running {
+  private running(ticket: HeavyTicket, beat: number): Running {
     return {
       ticket,
-      row,
       beat,
       granted: false,
+      recovered: false,
       tracked: false,
+      warned: false,
       silent: 0,
       use: { samples: 0, cpu: 0, peakCpu: 0, peakMemory: 0 },
     };
@@ -376,18 +407,19 @@ export class HeavyCommands {
     return 0;
   }
 
-  private leave({ ticket, row, use }: Running, exitCode: number | null): void {
+  private leave({ ticket, use }: Running, exitCode: number | null): void {
     this.options.room.leave(ticket.key);
     const { samples, cpu, peakCpu, peakMemory } = use;
     const usage = samples > 0 ? { averageCpu: cpu / samples, peakCpu, peakMemory } : null;
-    this.options.journal.end(row, { exitCode, usage });
+    this.options.journal.end(ticket.row, { exitCode, usage });
   }
 
   private end(channel: Channel, id: string, one: Running, exitCode: number | null): void {
     channel.commands.delete(id);
     this.leave(one, exitCode);
     if (!one.granted) return;
-    this.options.ended({ owner: channel.owner, command: one.ticket.command, exitCode });
+    const { command } = one.ticket;
+    this.options.ended({ owner: channel.owner, command, exitCode, recovered: one.recovered });
   }
 
   private forget(channel: Channel, id: string): void {
@@ -434,15 +466,24 @@ export class HeavyCommands {
         const id = commandIdOf(file);
         const request = id && readRequest(commandFile(folders.requests, id));
         const given = id && (readAnswer(commandFile(folders.answers, id)) as Kept | undefined);
-        if (!channel || !id || !request || request.state === 'ended') continue;
+        if (!channel || !id || !request) continue;
         if (!given || given.state !== 'granted' || this.taken(id)) {
           this.drop(channel, id);
           continue;
         }
-        const { points, since, row } = given;
+        const { points, since, row, startedAt = since } = given;
         const key = ticketKey(channel.owner, id);
-        const ticket = { key, owner: channel.owner, command: request.command, points, since };
-        channel.commands.set(id, { ...this.running(ticket, row, request.beat), granted: true });
+        const ticket = {
+          key,
+          owner: channel.owner,
+          command: request.command,
+          points,
+          since,
+          startedAt,
+          row,
+        };
+        const one = this.running(ticket, request.beat);
+        channel.commands.set(id, { ...one, granted: true, recovered: true });
         kept.add(row);
         room.keep(ticket);
       }

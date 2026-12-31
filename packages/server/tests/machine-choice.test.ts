@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { type Decider, globalConfigPath, plainDecider } from '@rucher/core';
+import { type Decider, globalConfigPath, pointsDecider } from '@rucher/core';
 import { type MachineMonitor, type OwnerUsage, rucherPaths } from '@rucher/system';
 import { Chooser, type Lead } from '../src/chooser.ts';
 import { Leaders } from '../src/leaders.ts';
@@ -114,7 +114,13 @@ function room({ decider, machine = fakeMachine() }: { decider?: Decider; machine
     ...(decider ? { decider } : {}),
   });
   const running = new Map<string, 1 | 2 | 3>();
-  queue.running = () => [...running.values()];
+  queue.running = () =>
+    [...running].map(([name, level]) => ({
+      id: Number(name.slice(1)) || name.charCodeAt(0),
+      session: 's',
+      name,
+      level,
+    }));
   const started: string[] = [];
   const request = (
     agent: number,
@@ -125,6 +131,7 @@ function room({ decider, machine = fakeMachine() }: { decider?: Decider; machine
     queue.request(
       {
         key: String(agent),
+        owner: { session: 's', agent },
         level: () => level,
         since,
         boot: false,
@@ -433,7 +440,7 @@ test('once the paused ones have gone on, room that frees up is asked about', asy
 test('no choice holds anyone while no agent runs', async () => {
   // Never starts a1, so the choice of it stays one that could still lead to a start.
   const decider: Decider = (state) => {
-    const choices = plainDecider(state);
+    const choices = pointsDecider(state);
     return { ...choices, start: choices.start.filter((key) => key !== '1') };
   };
   const r = await empty({ decider });

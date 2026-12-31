@@ -15,7 +15,7 @@ import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { withDomainRules } from '../domains.ts';
 import { contextAppend, workspaceContext } from '../context-files.ts';
 import { levelsRule } from '../levels.ts';
-import { BRIEF_WRITING_RULE } from '@rucher/render';
+import { BRIEF_WRITING_RULE, HEAVY_COMMAND_RULE } from '@rucher/render';
 
 export const PROMPT_FILE = 'prompt.md';
 
@@ -47,7 +47,7 @@ export function baseRules(
   env: NodeJS.ProcessEnv = process.env,
   mode: Mode = 'interactive',
 ): string {
-  if (mode === 'server') return withDomainRules('server', SERVER_RULES);
+  if (mode === 'server') return `${withDomainRules('server', SERVER_RULES)}\n${HEAVY_COMMAND_RULE}`;
   return readIfPresent(corePromptPath(env)) ?? withDomainRules('core', CORE_RULES);
 }
 

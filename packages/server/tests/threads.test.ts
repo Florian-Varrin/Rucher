@@ -1011,10 +1011,14 @@ test('a thread message that leaves the queue with no runner frees its agent', as
 
   room.full = true;
   await say(second, 'lost to a failed start');
-  harness.startError = new Error('no process');
+  let failed = false;
+  Object.defineProperty(harness, 'startError', {
+    configurable: true,
+    get: () => ((failed = true), new Error('no process')),
+  });
   room.full = false;
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  harness.startError = undefined;
+  await until(() => failed, 'the failed start');
+  delete harness.startError;
   await say(second, 'after the failure');
   await until(() => read('after the failure'), 'the message after the failure');
   expect(opened('after the failure')).toBe(true);

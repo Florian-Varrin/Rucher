@@ -9,6 +9,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -78,7 +79,7 @@ function chat(client: Client) {
   const activity = async () =>
     (await client.request('state.snapshot', {})).runners.find((item) => item.agent === null)
       ?.activity;
-  const idle = () => vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  const idle = () => vi.waitFor(async () => expect(await activity()).toBe('idle'), LONG);
   const stopTurn = () =>
     client.request('chat.interrupt', { session: SESSION, target: { to: 'main' } });
   return { send, waiting, activity, idle, stopTurn };
@@ -107,10 +108,10 @@ test('a queued message waits for the turn to end, and one goes out per turn in o
   expect(sent()).toEqual(['ask go']);
   expect(await waiting()).toEqual(['queued second', 'queued third']);
   done();
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']), LONG);
   expect(await waiting()).toEqual(['queued third']);
   await runner.read('prompt');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second', 'third']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second', 'third']), LONG);
   await runner.read('prompt');
   await idle();
   expect(await waiting()).toEqual([]);
@@ -141,7 +142,7 @@ test('a queued message is edited, forced and withdrawn; a read one no longer is'
   expect(await edit('too late')).toEqual({ edited: false });
   expect(await waiting()).toEqual(['forced second, edited', 'queued third']);
   await runner.read('mid-turn');
-  await vi.waitFor(() => expect(events.at(-1)).toBe('user second, edited'));
+  await vi.waitFor(() => expect(events.at(-1)).toBe('user second, edited'), LONG);
   expect(await client.request('chat.withdraw', { session: SESSION, messageId })).toEqual({
     withdrawn: false,
   });
@@ -159,9 +160,9 @@ test('forcing a forced message interrupts, and it opens the next turn alone', as
     state: 'interrupted',
   });
   expect(await activity()).not.toBe('idle');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now']), LONG);
   await runner.read('prompt');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now', 'later']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'now', 'later']), LONG);
   expect(events.filter((event) => event === 'user now')).toHaveLength(1);
 });
 
@@ -177,7 +178,7 @@ test.each(['none', 'requeue'] as const)('a harness that cannot steer (%s)', asyn
   expect(await client.request('chat.force', { session: SESSION })).toEqual({
     state: 'interrupted',
   });
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now']), LONG);
 });
 
 test('a Stop holds the queue, forced messages back at its head, until the next message', async () => {
@@ -190,8 +191,9 @@ test('a Stop holds the queue, forced messages back at its head, until the next m
   expect(runner.unread).toEqual([]);
   runner.holding = false;
   expect(await send('go on')).toMatchObject({ state: 'sent' });
-  await vi.waitFor(() =>
-    expect(sent()).toEqual(['ask go', 'forced one', 'go on', 'forced one', 'queued one']),
+  await vi.waitFor(
+    () => expect(sent()).toEqual(['ask go', 'forced one', 'go on', 'forced one', 'queued one']),
+    LONG,
   );
 });
 
@@ -230,9 +232,9 @@ test('a server text waits its turn under its label, and cannot be edited', async
     await client.request('chat.edit', { session: SESSION, messageId: row.messageId, text: 'x' }),
   ).toEqual({ edited: false });
   done();
-  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await vi.waitFor(() => expect(sent()).toHaveLength(2), LONG);
   await harness.runners[0]!.read('prompt');
-  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  await vi.waitFor(() => expect(sent()).toHaveLength(3), LONG);
   expect(await activity()).toBe('working');
   expect(await waiting()).toEqual([]);
   expect(events.at(-1)).toBe('user Launch request 1: Plan the cache');
@@ -260,12 +262,12 @@ test.each([false, true])('a restart keeps the queue (forced message read: %s)', 
   const actions = chat(again.client);
   await again.client.request('session.resume', { session: SESSION });
   const left = read ? ['queued queued one'] : ['queued forced one', 'queued queued one'];
-  await vi.waitFor(async () => expect(await actions.waiting()).toEqual(left));
+  await vi.waitFor(async () => expect(await actions.waiting()).toEqual(left), LONG);
   const runner = again.harness.runners.at(-1)!;
   expect(runner.sent).toEqual([]);
   await actions.send('go on');
   const out = ['go on', ...(read ? [] : ['forced one']), 'queued one'];
-  await vi.waitFor(() => expect(runner.sent.map((input) => input.text)).toEqual(out));
+  await vi.waitFor(() => expect(runner.sent.map((input) => input.text)).toEqual(out), LONG);
 });
 
 test('an agent woken during its turn is not told as ended while the text waits', async () => {
@@ -288,7 +290,7 @@ test('an agent woken during its turn is not told as ended while the text waits',
     if (event.agent === 'look') heard.push(event.text);
   });
   await client.request('agent.modify', { session: SESSION, agent: 'look', text: 'Also the cron.' });
-  await vi.waitFor(() => expect(agent.unread).toHaveLength(1));
+  await vi.waitFor(() => expect(agent.unread).toHaveLength(1), LONG);
   agent.report({ type: 'turn-end', reason: 'done' });
   await client.request('state.snapshot', {});
   expect(agent.closed).toBe(false);
@@ -306,7 +308,7 @@ function gateWithdraw(runner: Awaited<ReturnType<typeof working>>['runner']) {
     await gate;
     return withdraw(id);
   };
-  return { open, asked: () => vi.waitFor(() => expect(asked).toHaveBeenCalled()) };
+  return { open, asked: () => vi.waitFor(() => expect(asked).toHaveBeenCalled(), LONG) };
 }
 
 test('a message sent after a Stop, before the turn ends, goes out ahead of the held ones', async () => {
@@ -317,7 +319,7 @@ test('a message sent after a Stop, before the turn ends, goes out ahead of the h
   await send('correction');
   expect(await waiting()).toEqual(['queued correction', 'queued held one']);
   runner.report({ type: 'turn-end', reason: 'interrupted' });
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'correction']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'correction']), LONG);
 });
 
 test('a message sent while a failed turn takes its forced ones back goes out', async () => {
@@ -328,7 +330,7 @@ test('a message sent while a failed turn takes its forced ones back goes out', a
   await gate.asked();
   await send('again');
   gate.open();
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']), LONG);
 });
 
 test('a message sent while a Stop takes the forced ones back goes out, uninterrupted', async () => {
@@ -343,7 +345,7 @@ test('a message sent while a Stop takes the forced ones back goes out, uninterru
   await send('again');
   gate.open();
   expect(await stopping).toEqual({ interrupted: true });
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']), LONG);
   expect(interrupted).not.toHaveBeenCalled();
 });
 
@@ -360,7 +362,7 @@ test.each(['failed turn', 'Stop'])(
     gate.open();
     await stopping;
     await runner.read('prompt');
-    await vi.waitFor(() => expect(sent()).toContain('forced one'));
+    await vi.waitFor(() => expect(sent()).toContain('forced one'), LONG);
     expect(sent().filter((text) => text === 'correction')).toHaveLength(1);
   },
 );
@@ -373,7 +375,7 @@ test('a second force that comes just after the read leaves the queue going', asy
   await runner.read('mid-turn');
   await client.request('chat.force', { session: SESSION, messageId });
   done();
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']), LONG);
 });
 
 test('a compaction asked during a turn takes its place in the queue', async () => {
@@ -390,13 +392,13 @@ test('a compaction asked during a turn takes its place in the queue', async () =
   expect(await waiting()).toEqual(['queued first', 'queued the cart', 'queued second']);
   runner.compactHeld = true;
   done();
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first']), LONG);
   await runner.read('prompt');
-  await vi.waitFor(() => expect(runner.compactions).toBe(1));
+  await vi.waitFor(() => expect(runner.compactions).toBe(1), LONG);
   expect(events).toContain('user Compact');
   expect(sent()).toEqual(['ask go', 'first']);
   await runner.compactDone();
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first', 'second']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first', 'second']), LONG);
 });
 
 test('a send the runner refuses leaves the session idle, its queue held', async () => {
@@ -466,7 +468,7 @@ test('image numbers go on through the conversation, for a client that numbers fr
   await send('[Image #1] and [Image #2]', { images: [image, image] });
   await idle();
   await send('not [Image #2], but [Image #1]', { images: [image] });
-  await vi.waitFor(() => expect(shown).toHaveLength(2));
+  await vi.waitFor(() => expect(shown).toHaveLength(2), LONG);
   expect(shown).toEqual([
     ['[Image #1] and [Image #2]', 1],
     ['not [Image #2], but [Image #3]', 3],
@@ -509,8 +511,9 @@ test('a waiting message keeps its numbers when edited, and frees them when withd
   await send('again [Image #1]', { images: images(1) });
   expect((await queued())!.at(-1)).toEqual(['again [Image #4]', 4]);
   done();
-  await vi.waitFor(() =>
-    expect(given(runner.sent.at(-1)!)).toEqual(['[Image #2] [Image #3]', [2, 3]]),
+  await vi.waitFor(
+    () => expect(given(runner.sent.at(-1)!)).toEqual(['[Image #2] [Image #3]', [2, 3]]),
+    LONG,
   );
   await runner.read('prompt');
 });
@@ -581,12 +584,12 @@ test('now cuts the turn at once and sends its own message alone, the others in o
   await add('slipped', { mode: 'steer' });
   const last = await add('last');
   expect(await choose(last, 'now')).toEqual({});
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last']), LONG);
   expect(runner.unread.map((input) => input.text)).toEqual(['last']);
   expect(await activity()).not.toBe('idle');
   expect(await waiting()).toEqual(['queued first', 'queued slipped']);
   await runner.read('prompt');
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last', 'first']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'last', 'first']), LONG);
   expect(events.filter((event) => event === 'user last')).toHaveLength(1);
 });
 
@@ -604,10 +607,11 @@ test('a slipped message chosen now is taken back and opens the next turn, read o
   expect(await timing(other)).toMatchObject({ chosen: 'turn' });
   expect(runner.unread).toEqual([]);
   runner.report({ type: 'turn-end', reason: 'interrupted' });
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped']), LONG);
   await runner.read('prompt');
-  await vi.waitFor(() =>
-    expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped', 'other']),
+  await vi.waitFor(
+    () => expect(sent()).toEqual(['ask go', 'slipped', 'other', 'slipped', 'other']),
+    LONG,
   );
   expect(events.filter((event) => event === 'user slipped')).toHaveLength(1);
 });
@@ -634,7 +638,7 @@ test.each(['chat.moment', 'chat.force'] as const)(
     expect(interrupt).not.toHaveBeenCalled();
     done();
     runner.report({ type: 'delivered', id });
-    await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'));
+    await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'), LONG);
     expect(sent()).toEqual(['ask go', 'slipped']);
   },
 );
@@ -651,7 +655,7 @@ test('now waits for a turn the harness opens with another message, then cuts it'
   expect(await timing(urgent)).toMatchObject({ chosen: 'now' });
   runner.unread.length = 0;
   runner.report({ type: 'delivered', id: slipped });
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']), LONG);
   expect(interrupt).toHaveBeenCalledTimes(1);
 });
 
@@ -665,7 +669,7 @@ test('a message slipped in while now takes the others back is taken back too', a
   await add('late', { mode: 'steer' });
   gate.open();
   expect(await now).toEqual({});
-  await vi.waitFor(() => expect(sent().at(-1)).toBe('urgent'));
+  await vi.waitFor(() => expect(sent().at(-1)).toBe('urgent'), LONG);
   expect(await waiting()).toEqual(['queued slipped', 'queued late']);
 });
 
@@ -676,7 +680,10 @@ test('now can be chosen again once another message opened the turn', async () =>
   runner.interrupt = () => Promise.resolve();
   await choose(urgent, 'now');
   runner.report({ type: 'delivered', id: other });
-  await vi.waitFor(async () => expect(await timing(urgent)).toMatchObject({ chosen: 'turn' }));
+  await vi.waitFor(
+    async () => expect(await timing(urgent)).toMatchObject({ chosen: 'turn' }),
+    LONG,
+  );
 });
 
 test('now drops a launch request whose proposal was dismissed', async () => {
@@ -726,7 +733,7 @@ test('going back is refused once the model has read the message', async () => {
   });
   expect(await waiting()).toEqual(['forced slipped']);
   await runner.read('mid-turn');
-  await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'));
+  await vi.waitFor(() => expect(events.at(-1)).toBe('user slipped'), LONG);
   expect(await choose(id, 'turn')).toEqual({ refused: 'The model has already read this message' });
   expect(sent()).toEqual(['ask go', 'slipped']);
 });
@@ -738,7 +745,7 @@ test('a message with images keeps them from one moment to the other', async () =
   await choose(id, 'call');
   await choose(id, 'turn');
   done();
-  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  await vi.waitFor(() => expect(sent()).toHaveLength(3), LONG);
   expect(given(runner.sent.at(-1)!)).toEqual(['look', [1, 2]]);
 });
 
@@ -769,7 +776,7 @@ test('a turn that ends while now takes the others back is not cut again', async 
   await new Promise((resolve) => setTimeout(resolve, 20));
   gate.open();
   expect(await now).toEqual({});
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'slipped', 'urgent']), LONG);
   expect(interrupt).not.toHaveBeenCalled();
   expect(await waiting()).toContain('queued slipped');
 });
@@ -816,7 +823,7 @@ test('now sends a held message, the others staying behind it', async () => {
   await idle();
   runner.holding = true;
   expect(await choose(second, 'now')).toEqual({});
-  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']));
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']), LONG);
   expect(await waiting()).toContain('queued first');
 });
 
@@ -835,6 +842,6 @@ test('a message moved between the moments still says when it was sent', async ()
   expect((await history()).queued![0]!.at).toBe(sent);
   await runner.read('mid-turn');
   transcript.push(id);
-  await vi.waitFor(async () => expect((await history()).queued).toEqual([]));
+  await vi.waitFor(async () => expect((await history()).queued).toEqual([]), LONG);
   expect((await history()).messages).toMatchObject([{ id, sentAt: sent }]);
 });

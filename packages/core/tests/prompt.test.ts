@@ -1,4 +1,5 @@
 import { CODE_RULES, CORE_RULES, SERVER_RULES } from '@rucher/config';
+import { HEAVY_COMMAND_RULE } from '@rucher/render';
 import { corePromptPath } from '@rucher/system';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -41,10 +42,12 @@ test('a server session gets the server rules, never the config prompt.md', () =>
   const session = { id: SESSION, name: 'cache', kind: 'active' as const };
   const server = assemblePrompt(workspace, { ...session, interface: 'rucher' }, env);
   expect(server.text).toContain(SERVER_RULES);
+  expect(server.text).toContain(HEAVY_COMMAND_RULE);
   expect(server.text).not.toContain('my own rules');
   expect(server.text).toContain('shop-api tests need REDIS_URL');
   const interactive = assemblePrompt(workspace, { ...session, interface: 'claude-code' }, env);
   expect(interactive.text).toContain('my own rules');
+  expect(interactive.text).not.toContain(HEAVY_COMMAND_RULE);
   expect(interactive.version).not.toBe(server.version);
 });
 

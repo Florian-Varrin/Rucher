@@ -55,6 +55,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'job.step',
     'job.resume',
     'permission.cancel',
+    'command.start',
     'launch.suggest',
     'launch.request',
     'launch.prepare',

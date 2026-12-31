@@ -123,6 +123,8 @@ import {
 } from '@rucher/protocol';
 import {
   AgentRunners,
+  emergencyRefusal,
+  FORCED_WARNING,
   type MainState,
   type Resumed,
   type IdleDelays,
@@ -285,8 +287,7 @@ export interface RunnersOptions {
   harnessReadTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
-  // Absent while heavy commands reserve nothing.
-  commands?: HeavyCommands | undefined;
+  commands: HeavyCommands;
   thaw: (agent: number) => void;
   spare: (agent: number) => void;
   emergency: () => string | undefined;
@@ -526,18 +527,34 @@ export class Runners {
     return !!live && !live.closing && !this.leaving(session) && !this.stopping;
   }
 
+  /** A person starts a heavy command that waits, without room for it. */
+  startCommand(key: string): { started: boolean; reason?: string; warning?: string } {
+    const { emergency, room, spare } = this.options;
+    const brake = emergency();
+    if (brake) return { started: false, reason: emergencyRefusal(brake) };
+    const forced = room.force(key);
+    if (!forced) return { started: false, reason: 'it does not wait for room' };
+    const { owner, check } = forced;
+    // A check is none of its agent's processes: no pause of the agent ends it.
+    if (owner.agent !== undefined && !check) spare(owner.agent);
+    return { started: true, warning: FORCED_WARNING };
+  }
+
   /** Tells whoever left a heavy command in the background that it ended, unless its harness does. */
   commandEnded(command: EndedCommand): void {
     const { session, agent } = command.owner;
     if (agent !== undefined) return this.agents.commandEnded(agent, command);
-    const live = this.live.get(session);
-    if (!live || !this.isOpen(session)) return;
-    if (live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    const live = this.isOpen(session) ? this.live.get(session) : undefined;
+    if (!command.recovered) {
+      if (!live || live.harness.capabilities.tellsCommandEnd || live.tools.size > 0) return;
+    }
     try {
       const { carnet } = this.resolve(session);
+      if (carnet.sessions.require(session).archivedAt || !runsAgents(carnet, session)) return;
       const text = commandEndedText(command);
       this.queue.add(carnet, session, { id: randomUUID(), text }, 'wake');
-      if (live.activity === 'idle') this.dispatch(carnet, live);
+      // One not open yet keeps it queued.
+      if (live?.activity === 'idle') this.dispatch(carnet, live);
     } catch (error) {
       this.options.log(`session ${session} not told: ${(error as Error).message}`);
     }
@@ -2088,7 +2105,7 @@ export class Runners {
       this.queue.restoreContext(carnet, live.session, live.queue, id);
     }
     this.options.tokens.revoke(live.token);
-    this.options.commands?.close({ session: live.session });
+    this.options.commands.close({ session: live.session });
     this.permissions.forget(live.runner);
     this.cancelQuestions(live, { dropped: true });
     this.agents.mainIdle(live.session);
@@ -2846,7 +2863,7 @@ export class Runners {
         `Session ${session.name ?? session.id} is not open in this server: session.resume first`,
       );
     }
-    this.options.commands?.dropWaiting({ session: session.id });
+    this.options.commands.dropWaiting({ session: session.id });
     await live.reconciled;
     if (live.activity === 'idle') return false;
     const carnet = this.resolve(session.id).carnet;

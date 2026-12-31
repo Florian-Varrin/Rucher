@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MEMORY_DB, openDatabase, refuseOutsideTests } from '@rucher/carnet';
+import { MEMORY_DB, openDatabase, refuseOutsideTests, reuseStatements } from '@rucher/carnet';
 import { databasePath } from '@rucher/system';
 
 let image: Uint8Array | undefined;
@@ -17,7 +17,7 @@ function migrated(): Uint8Array {
 }
 
 export function memoryDatabase(): DatabaseSync {
-  const db = new DatabaseSync(MEMORY_DB);
+  const db = reuseStatements(new DatabaseSync(MEMORY_DB));
   db.deserialize(migrated());
   // As openDatabase sets them.
   db.exec('PRAGMA busy_timeout = 5000');

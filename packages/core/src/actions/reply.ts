@@ -62,6 +62,7 @@ import {
   triagedContexts,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
+import { raisePoints } from '../raise-limit.ts';
 import {
   APPLY_OPTION,
   APPROVE_OPTION,
@@ -71,6 +72,7 @@ import {
   HELD_OPTION,
   RESUME_OPTION,
   LEAD_OPTION,
+  RAISE_OPTION,
   STEP_OPTION,
   VERIFY_OPTION,
   type AskedPermission,
@@ -781,7 +783,15 @@ function limitReply({ carnet, item, chosen }: Call): Done {
   return { line: { to: toServer, text: chosen!.label } };
 }
 
+function raiseReply({ carnet, item, chosen }: Call): Done {
+  const accepted = chosen!.id === RAISE_OPTION.accept;
+  if (accepted) raisePoints(carnet.env, carnet.raiseProposals.last()!);
+  carnet.raiseProposals.answer(Number(item.id.split(':')[1]), accepted ? 'accepted' : 'refused');
+  return { line: { to: toServer, text: chosen!.label } };
+}
+
 function handle(call: Call): Done {
+  if (call.item.id.startsWith('raise:')) return raiseReply(call);
   if (call.item.id.startsWith('limit:')) return limitReply(call);
   if (call.item.id.startsWith('gesture:')) return heldReply(call);
   if (call.item.id.startsWith('lead:')) return leadReply(call);

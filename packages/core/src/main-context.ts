@@ -13,6 +13,7 @@ import {
 import { LATER } from '@rucher/protocol';
 import {
   type AnsweredLine,
+  type JobAnsweredLine,
   type ClosedLine,
   type DiscussionLine,
   type EndedLine,
@@ -244,6 +245,20 @@ export function answeredContexts(
     ...(answers.length > 0 ? { answers: answers.map(({ n, answer }) => ({ n, answer })) } : {}),
   };
   return [{ kind: 'questions.answered', agentId: result.agent.id, data }];
+}
+
+/** The same answers for the session, when an orchestrator reads them in its place. */
+export function jobAnsweredContexts(
+  carnet: Carnet,
+  { agent }: AnswerResult,
+  contexts: readonly EnqueueMainContextInput[],
+): EnqueueMainContextInput[] {
+  const { session, job } = agent;
+  if (job === null || carnet.jobs.require(session, job).owner !== 'orchestrator') return [];
+  return contexts.map(({ data }) => ({
+    kind: 'job.answered',
+    data: { ...(data as AnsweredLine), job } satisfies JobAnsweredLine,
+  }));
 }
 
 export function closedContext(agent: Agent, reason?: string): EnqueueMainContextInput {

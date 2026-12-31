@@ -109,7 +109,8 @@ export const ALREADY_RUNNING = 'already running';
 const STOPPING_REASON = 'the server is stopping';
 // What heads a later message of a thread, in place of its opening.
 const FOLLOW_UP = /<rucher-context>\nRe [^\n]*\n<\/rucher-context>\n\n/;
-const FORCED_WARNING = 'started without room: the machine may overheat or run out of memory';
+export const FORCED_WARNING = 'started without room: the machine may overheat or run out of memory';
+export const emergencyRefusal = (brake: string) => `the machine is at an emergency level: ${brake}`;
 // Past this, a runner that says nothing no longer holds its slot.
 const BOOT_WAIT_MS = 60_000;
 // What only its process sends: an adapter reports it at work as soon as a message is queued.
@@ -254,6 +255,8 @@ interface Queued {
   reason?: string | undefined;
   // Why it was paused; it then starts only once the machine is calm.
   paused?: string | undefined;
+  // What it held when the machine paused it.
+  points?: number | undefined;
   // Out of tokens: kept out of the queue for room until a person starts it.
   limit?: boolean | undefined;
   byHand?: boolean | undefined;
@@ -273,6 +276,7 @@ interface KeptEntry extends RoomEntry {
   cut?: string | undefined;
   note: string | null;
   paused?: string | undefined;
+  points?: number | undefined;
   limit?: boolean | undefined;
   // The thread it answers, where its turn began, and the wakes held behind that answer.
   thread?: number | undefined;
@@ -339,8 +343,7 @@ export interface AgentRunnersOptions {
   compactTimeoutMs?: number | undefined;
   room: Room;
   machine: MachineMonitor;
-  // Absent while heavy commands reserve nothing.
-  commands?: HeavyCommands | undefined;
+  commands: HeavyCommands;
   // Lets the frozen processes of an agent run again.
   thaw: (agent: number) => void;
   // A human started it: no close limit pauses it again.
@@ -498,6 +501,8 @@ export class AgentRunners {
   // Those that wait for the end of the turn under way.
   private readonly later = new Map<number, Row[]>();
   private readonly delivering = new Set<number>();
+  // Commands of an earlier server that ended before their agent was back.
+  private readonly endedAway = new Map<number, EndedCommand[]>();
   private readonly starting = new Map<number, Promise<void>>();
   private readonly closingSessions = new Map<string, Promise<void>>();
   // How often each was closed: what waited through a close must not reopen it.
@@ -537,7 +542,9 @@ export class AgentRunners {
   constructor(private readonly options: AgentRunnersOptions) {
     // An orchestrator takes no room: asking it must not change what there is to share.
     options.room.running = () =>
-      [...this.live.values()].filter((live) => !live.lead).map((live) => this.levelOf(live.id));
+      [...this.live.values()]
+        .filter((live) => !live.lead)
+        .map(({ id, session, name }) => ({ id, session, name, level: this.levelOf(id) }));
     options.room.idle = () => this.waitingForHuman();
   }
 
@@ -611,15 +618,21 @@ export class AgentRunners {
 
   // A heavy command of its own waits or runs: its end moves it.
   private commanding({ session, id }: AgentLive): boolean {
-    return this.options.commands?.busy({ session, agent: id }) ?? false;
+    return this.options.commands.busy({ session, agent: id });
   }
 
   /** Tells an agent that a heavy command it left in the background ended. */
   commandEnded(id: number, command: EndedCommand): void {
     const live = this.live.get(id);
-    if (!live || live.closing || live.harness.capabilities.tellsCommandEnd) return;
-    // One that a call still waits for ends with that call, and one stopped stays so.
-    if (live.tools.size > 0 || live.interrupted) return;
+    if (!live || live.closing) {
+      if (command.recovered) this.endedAway.set(id, [...(this.endedAway.get(id) ?? []), command]);
+      return;
+    }
+    // One stopped stays so.
+    if (live.interrupted) return;
+    // One that a call still waits for ends with that call.
+    const told = live.harness.capabilities.tellsCommandEnd || live.tools.size > 0;
+    if (told && !command.recovered) return;
     void this.send(id, commandEndedText(command), { silent: true, automatic: true }).catch(
       (error: Error) => this.options.log(`agent ${live.name} not told: ${error.message}`),
     );
@@ -1169,14 +1182,14 @@ export class AgentRunners {
 
   private async force(id: number, cut: string): Promise<Resumed> {
     const brake = this.options.emergency();
-    if (brake) return { reason: `the machine is at an emergency level: ${brake}` };
+    if (brake) return { reason: emergencyRefusal(brake) };
     const { agent } = this.locate(id);
     const held = this.queued.get(id);
     // One not yet told it waits only waits for a boot slot.
     const hasRoom =
       held && held.paused === undefined && !held.limit
         ? !held.told
-        : this.options.room.fits(agent.level);
+        : this.options.room.fits(agent.level, agent.id);
     this.options.spare(id);
     held?.settle?.({});
     let result: Resumed = {};
@@ -1185,7 +1198,7 @@ export class AgentRunners {
     queued.limit = undefined;
     queued.byHand = true;
     this.queued.set(id, queued);
-    this.options.room.drop(String(id));
+    this.options.room.drop(String(id), 'forced');
     await this.startQueued(id);
     return { ...result, ...(hasRoom || result.reason ? {} : { warning: FORCED_WARNING }) };
   }
@@ -1228,7 +1241,9 @@ export class AgentRunners {
     this.options.room.request(
       {
         key: String(id),
+        owner: { session: entry.session, agent: id },
         level: () => this.levelOf(id),
+        points: entry.points,
         since: entry.since,
         boot: entry.boot,
         paused: entry.paused !== undefined,
@@ -1538,6 +1553,7 @@ export class AgentRunners {
         shown: this.options.outbox.queued(conversation, thread),
         ...(queued.cut === undefined ? {} : { cut: queued.cut }),
         ...(queued.paused === undefined ? {} : { paused: queued.paused }),
+        ...(queued.points === undefined ? {} : { points: queued.points }),
         ...(queued.limit ? { limit: true } : {}),
         note: queued.note,
         ...(thread === undefined ? {} : { thread, turn: this.turns.get(id) }),
@@ -1624,6 +1640,7 @@ export class AgentRunners {
     };
     const failure = cut === undefined ? 'did not start' : 'did not resume';
     this.dequeued.add(id);
+    this.options.room.begin(id, this.levelOf(id), queued.points);
     await this.guarded(id, failure, async () => {
       const { carnet, agent } = this.locate(id);
       if (agent.status === 'closed' || this.live.has(id) || this.deferred.has(id)) return;
@@ -1649,6 +1666,7 @@ export class AgentRunners {
       }
     });
     this.dequeued.delete(id);
+    if (!this.live.has(id)) this.options.room.end(id);
     // One the machine paused and takes up again by itself.
     if (queued.paused !== undefined && !queued.settle) {
       const { carnet, agent } = this.locate(id);
@@ -1717,7 +1735,7 @@ export class AgentRunners {
     const { id, session, name } = agent;
     const entry = kept as KeptEntry;
     const { since, boot, messages, shown, cut, note, paused, thread, turn, held, limit } = entry;
-    const { waitsSince } = entry;
+    const { waitsSince, points } = entry;
     if (thread !== undefined) this.threads.set(id, thread);
     if (turn !== undefined) this.turns.set(id, turn);
     // An entry of an older server holds the wakes themselves.
@@ -1737,7 +1755,11 @@ export class AgentRunners {
     const told = waitsSince !== undefined;
     // The calm it waits for is counted from now.
     if (paused !== undefined) this.options.room.troubled();
-    this.hold(agent, { since, boot, messages, cut, note, told, paused, limit }, { later: true });
+    this.hold(
+      agent,
+      { since, boot, messages, cut, note, told, paused, points, limit },
+      { later: true },
+    );
   }
 
   /**
@@ -1896,7 +1918,7 @@ export class AgentRunners {
     // An orchestrator starts by itself only when its leader says so, which a limit holds back.
     if (agent.role === 'orchestrator') return true;
     if (this.limitOn(agent)) return false;
-    return this.options.room.fits(agent.level);
+    return this.options.room.fits(agent.level, agent.id);
   }
 
   /** After a restart, a deferred fork starts when its session is opened: the main is idle. */
@@ -1925,6 +1947,7 @@ export class AgentRunners {
     };
     return {
       key: String(id),
+      owner: { session: this.locate(id).agent.session, agent: id },
       level: () => this.levelOf(id),
       since: Date.now(),
       boot: true,
@@ -2100,6 +2123,7 @@ export class AgentRunners {
       if (how !== 'resume') await this.refresh(agent.id);
       const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
       const inputs = [...first.map((text) => ({ text })), ...messages];
+      const ended = this.endedAway.get(agent.id);
       for (const input of how === 'resume' ? this.telling(carnet, agent, inputs) : inputs) {
         if (live.closing || this.live.get(agent.id) !== live) {
           if (messages.length === 0) break;
@@ -2109,6 +2133,8 @@ export class AgentRunners {
           );
         }
         await this.sendTo(live, input);
+        // Another may have ended as it closes.
+        if (this.endedAway.get(agent.id) === ended) this.endedAway.delete(agent.id);
         // The first one of a start is its brief, which a resume never sends.
         if (!sent && how !== 'resume') prepared.delivered?.();
         sent = true;
@@ -2140,7 +2166,12 @@ export class AgentRunners {
     const ended =
       agent.stopped?.kind === 'paused' &&
       !inputs.some((input) => input.text.includes(PAUSED_OPENING));
-    const notes = [ended ? ENDED_TEXT : undefined, untoldPromotion(carnet, agent)];
+    const commands = agent.status === 'running' ? (this.endedAway.get(agent.id) ?? []) : [];
+    const notes = [
+      ended ? ENDED_TEXT : undefined,
+      untoldPromotion(carnet, agent),
+      ...commands.map(commandEndedText),
+    ];
     const message = notes.filter(Boolean).join('\n\n');
     if (!message || inputs.some((input) => input.text.includes(message))) return inputs;
     const [head, ...rest] = inputs;
@@ -2158,7 +2189,7 @@ export class AgentRunners {
     if (live && !live.closing) return live.activity !== 'idle' || live.briefing !== undefined;
     // Held for room, it is read once its agent starts.
     if (!agent.harnessRef) return true;
-    return agent.role !== 'orchestrator' && !this.options.room.fits(agent.level);
+    return agent.role !== 'orchestrator' && !this.options.room.fits(agent.level, agent.id);
   }
 
   // A message with an id is followed until the agent reads it.
@@ -2765,7 +2796,7 @@ export class AgentRunners {
 
   async interrupt(id: number, options: { untold?: boolean | undefined } = {}): Promise<boolean> {
     const stopped = this.live.get(id);
-    if (stopped) this.options.commands?.dropWaiting({ session: stopped.session, agent: id });
+    if (stopped) this.options.commands.dropWaiting({ session: stopped.session, agent: id });
     if (this.exempt(id)) return this.stopLead(id);
     this.leaveHeld(id);
     if (!this.inTurn(id)) {
@@ -2872,6 +2903,8 @@ export class AgentRunners {
     let done!: () => void;
     live.pausing = new Promise<void>((resolve) => (done = resolve));
     const paused = live.pausing;
+    // A call would wait for it to the end.
+    this.options.commands.dropWaiting({ session: live.session, agent: id });
     void this.pauseLive(live, cause)
       .catch((error: Error) => this.options.log(`agent ${live.name} not paused: ${error.message}`))
       .finally(() => {
@@ -2931,7 +2964,7 @@ export class AgentRunners {
             : resumeText(why, cut, messages.length > 0 ? undefined : this.asked.get(id)),
         boot: true,
         told: true,
-        ...(limit ? { limit: true } : { paused: why }),
+        ...(limit ? { limit: true } : { paused: why, points: this.options.room.heldBy(id) }),
         refusal: this.gone(id, this.closes.get(session)),
       });
       // Written with the mark: a server that dies from here on finds its place.
@@ -3245,7 +3278,8 @@ export class AgentRunners {
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
     if (!this.live.has(live.id)) {
-      this.options.commands?.close({ session: live.session, agent: live.id });
+      this.options.room.end(live.id);
+      this.options.commands.close({ session: live.session, agent: live.id });
     }
     if (live.temporary) removeEmptyFolder(live.temporary);
     this.options.permissions.forget(live.runner);

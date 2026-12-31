@@ -82,7 +82,7 @@ Common options:
 
 ## `rucher run`
 
-`rucher run -- <command>` runs a command that is heavy for the machine, such as a full test suite or a large build. It is made to reserve points of the machine first, wait for them, and give them back at the end; no command reserves points yet, so it starts the command at once.
+`rucher run -- <command>` runs a command that is heavy for the machine, such as a full test suite or a large build. In a session of the Rucher server it first waits for [points of the machine](../server/limits.md#heavy-commands), and says why it waits.
 
 - **The command is unchanged**: same folder, input, outputs and return code, and a signal reaches it. What `rucher run` says itself goes to the error output, after `rucher run:`.
 - **It gives no right.** Rucher's guards judge the command after `--` as if it were run alone, and so do Claude Code's permission rules in Rucher's sessions: `rucher run` is taken out of the call before they read it. Claude Code's `Monitor` tool takes no command under `rucher run`. Grok Build asks about the whole line, and an "allow for the session" is for that line only.

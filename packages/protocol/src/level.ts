@@ -7,13 +7,8 @@ export type Level = (typeof LEVELS)[number];
 
 export const LevelSchema = z.literal(LEVELS, { error: 'a level is 1, 2, 3 or 4' });
 
-/** The points of the machine an agent of each level takes. */
+/** The points of the machine an agent of each level starts with. */
 export const LEVEL_POINTS: Readonly<Record<Level, number>> = { 1: 1, 2: 2, 3: 4, 4: 8 };
-
-/** The points an agent takes of a room: at most all of it, so any agent can start alone. */
-export function levelCost(level: Level, points: number): number {
-  return Math.min(LEVEL_POINTS[level], points);
-}
 
 /** The level of an agent nothing else gives one: its kind's, else more when it may change code. */
 export function defaultLevel(access: readonly KindAccess[], kindLevel?: Level): Level {

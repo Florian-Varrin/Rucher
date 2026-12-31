@@ -5,6 +5,7 @@ import {
   type Effort,
   type ModelInfo,
   type PermissionQuestion,
+  type RoomView,
   RucherError,
 } from '@rucher/protocol';
 import {
@@ -41,7 +42,7 @@ import { roundMessage } from './verify-rounds.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { contextAppend, workspaceContext } from './context-files.ts';
-import { findHarnessDialect } from '@rucher/render';
+import { findHarnessDialect, HEAVY_COMMAND_RULE } from '@rucher/render';
 import { withDomainRules } from './domains.ts';
 import type { HeldPush } from './push.ts';
 
@@ -133,6 +134,10 @@ export interface AgentRuntime {
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  // The points of the machine and who holds them; undefined while none are followed.
+  room?(): RoomView | undefined;
+  // The heavy commands of the agent that still run and that its hand-in would end; each named once.
+  endsWithHandIn?(session: string, agent: number): readonly string[];
   // An orchestrator's answer on who the machine takes first; throws when it is refused.
   pick?(lead: number, names: readonly string[]): string;
   blocked(agent: number, blocked: boolean): Promise<void>;
@@ -321,7 +326,7 @@ export interface AgentStart {
 
 function agentRules(workspace: Workspace): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}`;
+  const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}\n${HEAVY_COMMAND_RULE}`;
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
@@ -411,7 +416,11 @@ export function prepareAgentStart(
       ? {
           ...base,
           systemAppend: withRepoContext(
-            coldSystemAppend({ kind: kindWord(agent), contract: undefined, rules: '' }),
+            coldSystemAppend({
+              kind: kindWord(agent),
+              contract: undefined,
+              rules: HEAVY_COMMAND_RULE,
+            }),
             workspace,
             agent,
           ),

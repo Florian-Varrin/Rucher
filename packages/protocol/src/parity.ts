@@ -45,6 +45,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'job.step': { action: 'steps.skip', tool: 'unblock' },
   'job.resume': { action: 'steps.hold', tool: 'unblock' },
   'permission.cancel': { action: 'permissions.cancel', tool: null, reason: HUMAN },
+  'command.start': {
+    action: 'runners.startCommand',
+    tool: null,
+    reason: 'No model starts anything without room',
+  },
   find: { action: 'search.find', tool: 'session_find' },
   'launch.suggest': {
     action: 'suggestLaunch',

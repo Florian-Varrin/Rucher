@@ -187,7 +187,7 @@ Each rule section is a generic block, then a code block with what only the code 
 
 ### Server rules
 
-A session of the [Rucher server](server/sessions.md#server-sessions) (interface `rucher`) gets these rules instead of the core rules: the server runs its agents and shows their state, so its main needs no launch procedure. `~/.config/rucher/prompt.md` replaces only the core rules; a workspace's `prompt.md` applies to both.
+A session of the [Rucher server](server/sessions.md#server-sessions) (interface `rucher`) gets these rules instead of the core rules: the server runs its agents and shows their state, so its main needs no launch procedure. `~/.config/rucher/prompt.md` replaces only the core rules; a workspace's `prompt.md` applies to both. After them comes the rule on [heavy commands](server/limits.md#heavy-commands), which cold agents and orchestrators get too and a fork inherits.
 
 <!-- prompt:server start -->
 

@@ -24,7 +24,12 @@ export interface RunServerOptions {
   grokScripts?: { worker: string; hookScript: string };
 }
 
-export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
+export function hooks(
+  store: CarnetStore,
+  main: MainChannel,
+  // Claude Code's commands reserve nothing on Windows: refusing one there would only cost a call.
+  reserves = process.platform !== 'win32',
+): ClaudeCodeHooks {
   return {
     preToolUse: ({ session, agent, tool, input, cwd, access, fenced }) => {
       // Its hand in still passes: it is short, and ends the work.
@@ -40,15 +45,10 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         cwd,
         access,
         fenced,
-        reserves: main.reserves,
+        reserves,
       });
     },
-    ...(main.reserves
-      ? {
-          commandNoted: (session: string, agent: number | undefined, command: string) =>
-            main.noteCommand(session, agent, command),
-        }
-      : {}),
+    commandNoted: (session, agent, command) => main.noteCommand(session, agent, command),
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
@@ -74,7 +74,7 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
 }
 
 function grokHooks(store: CarnetStore, main: MainChannel): GrokBuildHooks {
-  const claude = hooks(store, main);
+  const claude = hooks(store, main, true);
   return {
     preToolUse: (call) => claude.preToolUse(call),
     postToolUse: (session, agent) => claude.postToolUse(session, agent),

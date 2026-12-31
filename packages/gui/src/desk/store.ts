@@ -316,6 +316,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         void refreshSessions().catch(fail);
       });
     }
+    current.on('room.changed', ({ room }) => {
+      if (state.snapshot) state.snapshot.room = room;
+    });
     // A message released mid-turn is told by its queue alone.
     for (const event of ['apply.changed', 'apply.blocked'] as const) {
       current.on(event, () => void readApplies());

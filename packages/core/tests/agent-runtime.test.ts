@@ -1,4 +1,5 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
+import { HEAVY_COMMAND_RULE } from '@rucher/render';
 import { dataSuffix } from '../src/data-home.ts';
 import { notesPath, reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
@@ -136,6 +137,7 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start.mode).toBe('cold');
   expect(start.systemAppend).toContain('Your contract (research):');
   expect(start.systemAppend).toContain(SERVER_AGENT_RULES);
+  expect(start.systemAppend).toContain(HEAVY_COMMAND_RULE);
   expect(start.firstMessage()).toContain(MISSION);
   expect(start.firstMessage()).toContain(`Your report: ${report}`);
   expect(start.firstMessage()).not.toContain('## Contract');
@@ -195,6 +197,7 @@ test('a fork starts from the main conversation with its launch line', () => {
   expect(start.firstMessage()).toContain('`agent_brief` with your name');
   expect(start.firstMessage()).toContain(SERVER_AGENT_RULES);
   expect(start.systemAppend).toContain('This is the Rucher session cart');
+  expect(start.systemAppend.split(HEAVY_COMMAND_RULE)).toHaveLength(2);
   expect(prepareAgentStart(carnet, agent, main, { cold: true }).mode).toBe('cold');
 });
 
