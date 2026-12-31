@@ -443,12 +443,19 @@ test('a server stop closes its sessions together', async () => {
   for (const name of ['one', 'two', 'three', 'four']) {
     await client.request('session.create', { workspace: 'shop', name, kind: 'active' });
   }
+  let closing = 0;
+  let allClosing = () => {};
+  const together = new Promise<void>((resolve) => (allClosing = resolve));
   for (const runner of harness.runners) {
     const close = runner.close.bind(runner);
-    runner.close = () => new Promise((resolve) => setTimeout(() => resolve(close()), 500));
+    runner.close = async () => {
+      closing += 1;
+      if (closing === 4) allClosing();
+      await together;
+      await close();
+    };
   }
   client.close();
-  const started = Date.now();
   await server.stop();
-  expect(Date.now() - started).toBeLessThan(1500);
+  expect(closing).toBe(4);
 });

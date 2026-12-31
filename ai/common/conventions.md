@@ -40,6 +40,7 @@
 
 - `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
 - Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/core/tests/helpers.ts`, `packages/carnet/tests/jobs-helpers.ts`.
+- A test never checks elapsed time, except to catch a hang, with a limit of at least 1 s: a slow CI machine fails it with nothing broken. Use a fake clock (`vi.useFakeTimers`), count the calls or reads, or hold each side until the other is there.
 - Tests clean up their temporary folders: they create them under `tmpdir()`, never at a fixed path, and the shared `globalSetup` removes them (pitfall in `pitfalls.md`, "CLI and tests"). A new package's `vite.config.ts` lists `../system/tests/temp-root.ts` in `test.globalSetup`.
 - Every method and tool that writes has a scenario in `packages/gui/tests/mirror.test.ts`, or a written reason in its `NO_SCENARIO`: the test reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
 
