@@ -72,6 +72,7 @@ export {
   type SensorReading,
 } from './machine.ts';
 export {
+  type CommandUsage,
   createMachineMonitor,
   MACHINE_INTERVAL_MS,
   type MachineMonitor,
@@ -80,7 +81,7 @@ export {
   type OwnerUsage,
   type ProcessOwner,
 } from './machine-monitor.ts';
-export { parsePs, PROCESS_MARK } from './process-table.ts';
+export { COMMAND_MARK, parsePs, PROCESS_MARK } from './process-table.ts';
 export {
   endMarked,
   endProcesses,
@@ -88,7 +89,7 @@ export {
   signalProcess,
   thawProcesses,
 } from './process-stop.ts';
-export type { ProcessRef, TreeUsage } from './process-usage.ts';
+export type { MachineUse, ProcessRef, TreeUsage } from './process-usage.ts';
 export { processAlive, processMatches, processParent, processStart, sameStart } from './process.ts';
 export {
   git,

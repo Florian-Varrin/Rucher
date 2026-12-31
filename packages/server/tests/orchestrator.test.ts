@@ -45,6 +45,9 @@ const idleMachine = (): MachineMonitor => ({
   aboveFor: () => 0,
   track: () => undefined,
   usage: () => [],
+  trackCommand: () => {},
+  useOf: () => undefined,
+  commands: () => [],
   onReading: () => () => undefined,
 });
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 700));

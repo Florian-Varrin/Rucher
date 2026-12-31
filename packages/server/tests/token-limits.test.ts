@@ -18,6 +18,7 @@ import {
 import type { RunnerInput } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import {
+  COMMAND_MARK,
   createMachineMonitor,
   databasePath,
   type MachineMonitor,
@@ -1490,10 +1491,19 @@ test('nothing the old agent left running outlives the start of its substitute', 
   });
   cleanups.push(() => void left.kill('SIGKILL'));
   monitor.track({ session: s.ids[0]!, agent: id }, mark, left.pid!);
+  const heavy = randomUUID();
+  const command = spawn('sleep', ['60'], {
+    env: { ...process.env, [PROCESS_MARK]: mark, [COMMAND_MARK]: heavy },
+    stdio: 'ignore',
+  });
+  cleanups.push(() => void command.kill('SIGKILL'));
+  monitor.trackCommand({ session: s.ids[0]!, agent: id }, heavy, command.pid!);
   const ended: boolean[] = [];
   const start = s.harness.start.bind(s.harness);
   s.harness.start = (opts) => {
-    if (opts.agent?.id === id) ended.push(left.signalCode !== null);
+    if (opts.agent?.id === id) {
+      ended.push(left.signalCode !== null && command.signalCode !== null);
+    }
     return start(opts);
   };
 

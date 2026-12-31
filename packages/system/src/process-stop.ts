@@ -1,6 +1,6 @@
 import { processMatches, processParent } from './process.ts';
-import { processTable } from './process-table.ts';
-import type { ProcessRef } from './process-usage.ts';
+import { createProcessTable, type ProcessRow } from './process-table.ts';
+import { members, newTree, type ProcessRef } from './process-usage.ts';
 
 const POLL_MS = 50;
 const END_GRACE_MS = 3000;
@@ -57,11 +57,12 @@ export async function endProcesses(
 }
 
 /**
- * Ends whatever still carries `PROCESS_MARK=mark`. Nothing where the machine does not give a
- * process's variables.
+ * Ends whatever still carries `PROCESS_MARK=mark`, with all it started. Nothing where the machine
+ * does not give a process's variables.
  */
 export async function endMarked(mark: string): Promise<void> {
   const roots = { procRoot: '/proc', sysRoot: '/sys', platform: process.platform };
-  const rows = await processTable(roots, new Map());
-  await endProcesses((rows ?? []).filter((row) => row.mark() === mark));
+  const list = await createProcessTable(roots).read({ ps: false });
+  const claims = (row: ProcessRow) => row.tags().mark === mark;
+  await endProcesses(members(newTree(), list?.rows ?? [], { claims }));
 }

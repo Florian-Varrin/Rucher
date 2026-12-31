@@ -102,6 +102,9 @@ function fakeMachine() {
     aboveFor: () => seen.nearFor,
     track: () => undefined,
     usage: () => owners,
+    trackCommand: () => {},
+    useOf: () => undefined,
+    commands: () => [],
     onReading(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

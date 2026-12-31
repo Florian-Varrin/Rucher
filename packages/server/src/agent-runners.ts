@@ -3072,9 +3072,9 @@ export class AgentRunners {
   }
 
   private async processesOf(id: number): Promise<ProcessRef[]> {
-    await this.options.machine.sample().catch(() => undefined);
-    return this.options.machine
-      .usage()
+    const { machine } = this.options;
+    await machine.sample().catch(() => undefined);
+    return [...machine.usage(), ...machine.commands()]
       .filter(({ owner }) => owner.agent === id)
       .flatMap(({ processes }) => processes);
   }
