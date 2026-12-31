@@ -58,6 +58,27 @@ import {
   putTokenLimit,
   type TokenLimit,
   type TokenLimitInput,
+  addPointsChange,
+  askHeavyCommand,
+  endHeavyCommand,
+  endLoadWait,
+  type HeavyCommandEnd,
+  type HeavyCommandInput,
+  listHeavyCommands,
+  listLoadWaits,
+  listPointsChanges,
+  type LoadPeriod,
+  type LoadState,
+  type LoadWaitInput,
+  type LoadWaitOutcome,
+  loseLoadWaits,
+  noteLoadWaits,
+  openHeavyCommands,
+  openLoadWaits,
+  type PointsChangeInput,
+  purgeLoadJournal,
+  startHeavyCommand,
+  startLoadWait,
   listRoomEntries,
   keepAgentMessage,
   dropAgentMessage,
@@ -785,6 +806,32 @@ export class Carnet {
       this.write(() => chooseTokenLimit(this.ctx, id, choice)),
     lift: (id: number) => this.write(() => liftTokenLimit(this.ctx, id)),
     drop: (id: number) => this.write(() => dropTokenLimit(this.ctx, id)),
+  };
+
+  // What waited, whose points moved and what heavy commands used, across every workspace.
+  readonly loadJournal = {
+    startWait: (wait: LoadWaitInput, reason: string, state: LoadState) =>
+      this.write(() => startLoadWait(this.ctx, wait, reason, state)),
+    // Called at each reading: it takes the write lock only when it has something to write.
+    noteWaits: (state: LoadState, waits: readonly { id: number; reason: string }[]) =>
+      noteLoadWaits(this.ctx, state, waits),
+    endWait: (id: number, outcome: LoadWaitOutcome, state?: LoadState) =>
+      this.write(() => endLoadWait(this.ctx, id, outcome, state)),
+    loseWaits: (kept: readonly number[]) => this.write(() => loseLoadWaits(this.ctx, kept)),
+    waits: (period?: LoadPeriod) => listLoadWaits(this.ctx, period),
+    openWaits: () => openLoadWaits(this.ctx),
+    changePoints: (change: PointsChangeInput) =>
+      this.write(() => addPointsChange(this.ctx, change)),
+    pointsChanges: (options?: Parameters<typeof listPointsChanges>[1]) =>
+      listPointsChanges(this.ctx, options),
+    askCommand: (command: HeavyCommandInput) =>
+      this.write(() => askHeavyCommand(this.ctx, command)),
+    startCommand: (id: number) => this.write(() => startHeavyCommand(this.ctx, id)),
+    endCommand: (id: number, end: HeavyCommandEnd) =>
+      this.write(() => endHeavyCommand(this.ctx, id, end)),
+    commands: (period?: LoadPeriod) => listHeavyCommands(this.ctx, period),
+    openCommands: () => openHeavyCommands(this.ctx),
+    purge: (olderThanDays?: number) => this.write(() => purgeLoadJournal(this.ctx, olderThanDays)),
   };
 
   readonly passedUp = {

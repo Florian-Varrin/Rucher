@@ -134,6 +134,7 @@ export function handleSessionStart(
   carnet.changes.purge();
   carnet.agentLines.purge();
   carnet.replies.purge();
+  carnet.loadJournal.purge();
   carnet.sessions.sweepAged();
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };

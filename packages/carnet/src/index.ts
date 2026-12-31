@@ -24,6 +24,7 @@ export * from './step-journal.ts';
 export * from './step-records.ts';
 export * from './step-runs.ts';
 export * from './launch-proposals.ts';
+export * from './load-journal.ts';
 export * from './main-context.ts';
 export * from './merge.ts';
 export * from './message-queue.ts';

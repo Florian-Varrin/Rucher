@@ -1506,6 +1506,69 @@ CREATE TABLE spec_given (
   `
 ALTER TABLE agent_questions ADD COLUMN answered_by TEXT;
 `,
+  // The journal of the machine's load. No reference to sessions or agents: it outlives them.
+  `
+-- One reading of the machine with the points then, shared by all that waited.
+CREATE TABLE load_moments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  reading TEXT,
+  worst TEXT,
+  holders TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  ceiling INTEGER NOT NULL
+);
+CREATE TABLE load_waits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session TEXT NOT NULL,
+  agent INTEGER,
+  agent_name TEXT,
+  command INTEGER,
+  points INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  outcome TEXT,
+  end_moment INTEGER REFERENCES load_moments(id)
+);
+CREATE INDEX load_waits_end_moment ON load_waits(end_moment);
+CREATE TABLE load_wait_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  wait INTEGER NOT NULL REFERENCES load_waits(id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  moment INTEGER NOT NULL REFERENCES load_moments(id),
+  reason TEXT NOT NULL
+);
+CREATE INDEX load_wait_steps_wait ON load_wait_steps(wait);
+CREATE INDEX load_wait_steps_moment ON load_wait_steps(moment);
+CREATE TABLE load_points (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  session TEXT,
+  agent INTEGER,
+  agent_name TEXT,
+  from_points INTEGER NOT NULL,
+  to_points INTEGER NOT NULL,
+  cause TEXT NOT NULL,
+  usage TEXT,
+  reading TEXT
+);
+CREATE INDEX load_points_at ON load_points(at);
+CREATE TABLE load_commands (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session TEXT NOT NULL,
+  agent INTEGER,
+  agent_name TEXT,
+  command TEXT NOT NULL,
+  points INTEGER NOT NULL,
+  asked_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT,
+  exit_code INTEGER,
+  average_cpu REAL,
+  peak_cpu REAL,
+  peak_memory INTEGER
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
