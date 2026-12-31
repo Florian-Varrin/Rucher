@@ -7,7 +7,11 @@ import {
   pausedCause,
   renderAgentListLine,
   renderSections,
+  roomView,
+  TOOLS,
 } from '../src/index.ts';
+import type { AgentRuntime } from '../src/index.ts';
+import { startLeader } from '../src/orchestrator.ts';
 import { SESSION, withSession } from './helpers.ts';
 import { machineSettings } from '@rucher/config';
 import type { MachineMonitor, MachineReading } from '@rucher/system';
@@ -131,4 +135,58 @@ test('a sensor known to read high does not hide a real one past its limit', () =
   const alone = monitor({ sensors: [sensors[0]!] }, 60_000);
   expect(limitPassed(alone, settings, 'brake', trusted)).toBeUndefined();
   expect(limitPassed(alone, settings, 'close', trusted)).toBe('sensor-a is too hot');
+});
+
+test('agent_list and session_resume_info tell the room, an orchestrator only the commands of its job', () => {
+  const { carnet } = withSession();
+  const { id: job } = carnet.jobs.open(SESSION, 'Cart');
+  const agent = carnet.agents.start(SESSION, { name: 'cart', task: 't', kind: 'research', job });
+  const other = carnet.agents.start(SESSION, { name: 'search', task: 't', kind: 'research' });
+  const command = (
+    owner: { id: number; name: string } | null,
+    text: string,
+    session = SESSION,
+  ) => ({
+    id: text,
+    session: { id: session, name: null },
+    agent: owner,
+    command: text,
+    points: 4,
+    state: 'running' as const,
+    since: carnet.now().toISOString(),
+  });
+  const room = roomView({
+    used: 13,
+    total: 8,
+    limit: 8,
+    agents: [{ id: agent.id, now: 1, start: 2, why: 'command' }],
+    waits: [],
+    commands: [
+      command(agent, 'pnpm test'),
+      command(other, 'pnpm build'),
+      command(null, 'pnpm e2e'),
+      command(null, 'elsewhere', 'another-session'),
+    ],
+  });
+  const call = (name: string, caller?: number) =>
+    TOOLS.find((one) => one.name === name)!.run(
+      carnet,
+      SESSION,
+      {},
+      undefined,
+      { room: () => room } as unknown as AgentRuntime,
+      caller,
+    ).text;
+  for (const name of ['agent_list', 'session_resume_info']) {
+    const text = call(name);
+    expect(text).toContain('Room: 13 of 8 points used');
+    for (const one of ['pnpm test', 'pnpm build', 'pnpm e2e']) expect(text).toContain(one);
+    expect(text).not.toContain('elsewhere');
+  }
+  expect(call('agent_list')).toContain('[running] [1 point, 2 at the start');
+
+  const led = call('agent_list', startLeader(carnet, SESSION, job).id);
+  expect(led).toContain('pnpm test');
+  expect(led).toContain('Room: 13 of 8');
+  expect(led).not.toContain('pnpm e2e');
 });

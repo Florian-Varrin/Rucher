@@ -22,6 +22,8 @@ import { contextGauge } from './context.ts';
 import { createHold } from './hold.ts';
 import JobDone from './JobDone.vue';
 import Permissions from './Permissions.vue';
+import RoomPanel from './RoomPanel.vue';
+import { pointsOf, waitOf } from './room.ts';
 import { isMine, itemOf, type JobGroup, jobGroups, waitingLines, waitingRows } from './jobs.ts';
 import { isResuming, offerCount, type StoppedAgent, stopsLine } from './resume.ts';
 import { type AgentView, statusEmoji, stepLabel } from './status.ts';
@@ -217,6 +219,8 @@ function row(agent: AgentView, job: JobGroup) {
     running: !stopped && agent.status === 'running' && !agent.blocked,
     waits: !stopped && item !== undefined && isMine(item),
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
+    points: pointsOf(state.snapshot?.room, agent.id),
+    wait: waitOf(state.snapshot?.room, agent.id),
     warning: warning ?? null,
     title: [
       agent.kind,
@@ -587,6 +591,11 @@ function move(event: KeyboardEvent): void {
           </ul>
         </div>
       </section>
+      <RoomPanel
+        v-if="session && state.snapshot?.room"
+        :room="state.snapshot.room"
+        :session="session.id"
+      />
       <template v-if="session">
         <ApplyReports
           :key="session.id"

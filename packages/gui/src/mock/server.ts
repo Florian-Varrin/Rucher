@@ -12,6 +12,7 @@ import {
   renumberImages,
   shownMessage,
   PROTOCOL_VERSION,
+  type RoomView,
   RucherError,
   success,
   type SpecFolderView,
@@ -36,6 +37,7 @@ import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { mockLiveJob } from './live-job.ts';
+import { mockRooms } from './room.ts';
 import { entriesOf, withPending } from './pending.ts';
 import { longConversation, pageHistory, withActions, mockCall } from './history.ts';
 
@@ -531,6 +533,15 @@ export function serveMock(
         emit('job.changed', { session: sessions[0]!.id, line }),
       )
     : undefined;
+  function playRooms([room, ...next]: RoomView[]): void {
+    if (!room) return;
+    state.room = room;
+    setTimeout(() => {
+      if (next[0]) emit('room.changed', { room: next[0] });
+      playRooms(next);
+    }, stepMs * 100);
+  }
+  if (liveJob) playRooms(mockRooms());
   // Items answered here leave the list: the fixtures do not play what a reply does.
   const replied = new Set<string>();
 

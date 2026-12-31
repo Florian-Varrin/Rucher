@@ -34,4 +34,5 @@ export * from './agents/apply.ts';
 export * from './agents/levels.ts';
 export * from './agents/heavy-commands.ts';
 export * from './agents/machine.ts';
+export * from './agents/room.ts';
 export * from './agents/takeover.ts';

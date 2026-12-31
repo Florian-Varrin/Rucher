@@ -13,6 +13,9 @@ const props = defineProps<{
   cause: string | null;
   running: boolean;
   context: string | null;
+  points?: { count: string; text: string } | undefined;
+  // What it needs to start, and why it waits now.
+  wait?: string | undefined;
   warning: string | null;
   title: string;
   unread: boolean;
@@ -72,9 +75,11 @@ const tag = computed(() => {
       :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${
         cause ? `${what}: ${cause}` : agent.waitingForRoom || agent.role ? what : agent.status
-      }${
+      }${wait ? `, ${wait}` : ''}${
         agent.compactionsText ? `, ${agent.compactionsText}` : ''
-      }${agent.contextHint ? `, ${agent.contextHint}` : ''}${unread ? ', unread' : ''}`"
+      }${points ? `, ${points.text}` : ''}${
+        agent.contextHint ? `, ${agent.contextHint}` : ''
+      }${unread ? ', unread' : ''}`"
       :title="title"
       @click="emit('open')"
     >
@@ -104,6 +109,13 @@ const tag = computed(() => {
           ><span class="tail">{{ tag.tail }}</span></span
         >
         <span
+          v-if="points"
+          class="points"
+          :data-testid="`points-${agent.name}`"
+          :title="points.text"
+          >{{ points.count }}</span
+        >
+        <span
           v-if="agent.compactionsText"
           class="compactions"
           :data-testid="`compactions-${agent.name}`"
@@ -118,6 +130,7 @@ const tag = computed(() => {
           >{{ context }}</span
         >
         <span v-if="cause" class="cause" :data-testid="`cause-${agent.name}`">{{ cause }}</span>
+        <span v-if="wait" class="wait" :data-testid="`wait-${agent.name}`">{{ wait }}</span>
       </span>
     </button>
     <div v-if="agent.forceStart && !starting" ref="block" class="force">
@@ -287,9 +300,14 @@ const tag = computed(() => {
 .tail {
   flex: none;
 }
+.points,
 .compactions,
 .context {
   flex: none;
+}
+.wait {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 .cause {
   min-width: 0;

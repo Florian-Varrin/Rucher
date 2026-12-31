@@ -14,6 +14,7 @@ import {
   type Mode,
   RucherError,
   PermissionActSchema,
+  type RoomView,
   type SpecLaunch,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
@@ -69,7 +70,12 @@ import {
   USER_ACTION_STATUSES,
 } from '@rucher/carnet';
 import { EMOJI } from '@rucher/render';
-import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
+import {
+  commandLines,
+  renderAgentLine,
+  renderAgentListLine,
+  renderTableLine,
+} from '@rucher/render';
 import { turnFailure } from '../turn-failure.ts';
 import { AGENT_STEPS } from '../steps.ts';
 import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
@@ -153,6 +159,22 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
     // The agent making the call; absent for the main.
     caller?: number,
   ) => ToolOutput;
+}
+
+// The room, and the heavy commands of a session, or of one job of it.
+function roomLines(
+  carnet: Carnet,
+  session: string,
+  room: RoomView | undefined,
+  job?: number | null,
+): string[] {
+  if (!room) return [];
+  const commands = room.commands.filter(
+    ({ session: of, agent }) =>
+      of.id === session &&
+      (job === undefined || (agent !== null && carnet.agents.byId(agent.id)?.job === job)),
+  );
+  return [`Room: ${room.text}`, ...commandLines(commands, carnet.now(), session)];
 }
 
 // The job an orchestrator calls for, or undefined for any other caller.
@@ -776,15 +798,21 @@ const agentList = defineTool({
     kind: z.string().min(1).optional().describe('Only this kind'),
     session,
   }),
-  run: (carnet, sessionId, args, _currentId, _runtime, caller) => {
+  run: (carnet, sessionId, args, _currentId, runtime, caller) => {
     const [view] = carnet.status.view({ session: sessionId, kind: args.kind }).sessions;
     const lead = ledBy(carnet, caller);
+    const room = runtime?.room?.();
     const lines = (view?.agents ?? [])
       .filter((agent) => !lead || carnet.agents.byId(agent.id)?.job === lead.job)
       .map((agent) =>
-        renderAgentListLine(agent, turnFailure(carnet, carnet.agents.byId(agent.id)!)?.cause),
+        renderAgentListLine(agent, turnFailure(carnet, carnet.agents.byId(agent.id)!)?.cause, room),
       );
-    return { text: lines.length ? lines.join('\n') : 'no open agents' };
+    return {
+      text: [
+        ...(lines.length ? lines : ['no open agents']),
+        ...roomLines(carnet, sessionId, room, lead?.job),
+      ].join('\n'),
+    };
   },
 });
 
@@ -1366,11 +1394,16 @@ const sessionResumeInfo = defineTool({
   schema: z.object({
     name: z.string().trim().min(1).optional().describe('Name, id or id prefix'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const target = args.name ? carnet.sessions.find(args.name) : carnet.sessions.require(sessionId);
     const resume = `rucher resume ${target.name ?? target.id} --ws ${target.workspace}`;
+    const room = roomLines(carnet, target.id, runtime?.room?.());
     return {
-      text: `${resumeContext(carnet, target)}\n\nResume with: ${resume}`,
+      text: [
+        resumeContext(carnet, target),
+        ...(room.length ? [room.join('\n')] : []),
+        `Resume with: ${resume}`,
+      ].join('\n\n'),
     };
   },
 });

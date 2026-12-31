@@ -25,6 +25,7 @@ import {
 // main, and the state pushed to clients.
 
 import { EffortSchema } from './effort.ts';
+import { RoomViewSchema } from './room.ts';
 
 export { EFFORTS, EffortSchema, isEffort, modelNamed } from './effort.ts';
 
@@ -40,6 +41,8 @@ export const StateSnapshotResultSchema = z.object({
   harnesses: z.array(HarnessInfoSchema),
   // Absent while the machine is calm, and on an older server.
   machine: MachineStateSchema.optional(),
+  // Absent where no points are followed, and on an older server.
+  room: RoomViewSchema.optional(),
 });
 
 // Without `machine` once calm again.

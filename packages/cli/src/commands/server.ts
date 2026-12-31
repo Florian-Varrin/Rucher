@@ -265,6 +265,7 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       ...(status.harness ? [harnessLine(status.harness)] : []),
       ...(status.machine?.text ? [`machine: ${status.machine.text}`] : []),
       ...(status.machine?.warning ? [status.machine.warning] : []),
+      ...(status.room ? [`room: ${status.room.text}`] : []),
       `clients: ${status.clients}, sessions: ${status.runners}`,
       ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',

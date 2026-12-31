@@ -5,6 +5,7 @@ import {
   type Effort,
   type ModelInfo,
   type PermissionQuestion,
+  type RoomView,
   RucherError,
 } from '@rucher/protocol';
 import {
@@ -133,6 +134,8 @@ export interface AgentRuntime {
   interrupt(agent: number, options?: { untold?: boolean | undefined }): Promise<unknown>;
   compact(agent: number, focus?: string): Promise<unknown>;
   passOn(passed: PassOn): Promise<void>;
+  // The points of the machine and who holds them; undefined while none are followed.
+  room?(): RoomView | undefined;
   // An orchestrator's answer on who the machine takes first; throws when it is refused.
   pick?(lead: number, names: readonly string[]): string;
   blocked(agent: number, blocked: boolean): Promise<void>;
