@@ -33,7 +33,7 @@ check_synced() {
     [ -n "$version" ] || continue
     commit=$(git rev-parse "$pkg-v$version^{commit}")
     if ! git merge-base --is-ancestor "$commit" HEAD; then
-      echo "::error::$pkg $version was released on master (${commit:0:7}) but this branch does not contain it. Merge master back first: git fetch origin && git merge origin/master, then push."
+      echo "::error::$pkg $version was released on master (${commit:0:7}) but this branch does not contain it. On staging, merge develop; on any other branch, merge master back first: git fetch origin && git merge origin/master, then push."
       failed=1
     fi
   done
@@ -61,7 +61,7 @@ check_version() {
       continue
     fi
     if [ "$channel" = "beta" ] && git rev-parse -q --verify "refs/tags/$pkg-v$base" >/dev/null; then
-      echo "::error::$pkg $version is a pre-release of $base, already released. Merge master into staging so the beta line starts above $base."
+      echo "::error::$pkg $version is a pre-release of $base, already released. Merge develop, which holds the release, into staging so the beta line starts above $base."
       failed=1
       continue
     fi

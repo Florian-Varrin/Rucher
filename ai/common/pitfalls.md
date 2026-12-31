@@ -170,7 +170,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The reflog of `HEAD` still names commits that were reset away**: check a commit found there is still in `HEAD` before using it (2026-12).
 
 - The `.deb` is built on `ubuntu-22.04` so it installs on older glibc; dpkg reads `-` as a revision, so `build-deb` rewrites a beta version to `0.7.0~beta.1`.
-- **After a stable release, `master` must be merged back into `develop`, and reach `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it. The production run tries both (`back-merge.sh`). When `staging` conflicts, ignore the command of the notice: the next merge of `develop` into `staging` brings the release.
+- **After a stable release, `master` must be merged back into `develop`, and reach `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it. The production run merges it into `develop` (`back-merge.sh`), a conflict being left to a human with a notice; the next merge of `develop` into `staging` brings it there.
 - **pnpm packs a missing `files` entry silently**: the CLI's `plugin/` is a git-ignored copy, so the cli package's own build makes it (`vp pack` then `copy-plugin.ts`), since the publish jobs build that package alone; `pack-guard.sh` fails the publish when the packed plugin is missing or of another version. 0.6.0-beta.0 shipped without it.
 - **The release guard matches changesets by file name** against those a stable release consumed: never reuse a name a past release shipped.
 - **`verify.yml` runs only on `develop` pushes and pull requests**: another pushed branch gets no CI without a pull request.
