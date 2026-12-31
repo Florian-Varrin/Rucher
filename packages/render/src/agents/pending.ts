@@ -1,4 +1,5 @@
 // The wording of what waits on the supervisor.
+import { formatDuration } from './resources.ts';
 import { findingsCount } from '../status/render.ts';
 
 export type HandedType = 'plan' | 'report' | 'apply' | 'commit' | 'blocked';
@@ -203,6 +204,34 @@ export function substituteText(
   const until = timed ? 'for the expected time, then go on by themselves' : 'until you act';
   const others = waiting.length > 0 ? ` Left to wait ${until}: ${waiting.join(', ')}.` : '';
   return ` Substitute replaces ${who.join('; ')}, in the same worktree.${others}`;
+}
+
+export interface RaiseFigures {
+  from: number;
+  to: number;
+  // Milliseconds.
+  waited: number;
+  // Shares, 0 to 1.
+  cpu: number;
+  memory: number;
+}
+
+export const raiseTitle = (to: number) => `Raise the room to ${to} points?`;
+export const RAISE_LABELS = {
+  accept: (to: number) => `Raise to ${to}`,
+  refuse: (from: number) => `Keep ${from}`,
+};
+
+export function raiseText({ from, to, waited, cpu, memory }: RaiseFigures, config: string): string {
+  const percent = (share: number) => `${Math.round(share * 100)} %`;
+  return (
+    `In 7 days, agents and heavy commands waited ${formatDuration(waited / 1000)} in all for the ` +
+    `room's ${from} points while this computer was far from its limits: processors at ` +
+    `${percent(cpu)} at most, ${percent(memory)} of the memory available at least, and no sensor ` +
+    `that stayed within 10 °C of its limit. Raising sets machine.points to ${to} in ${config}; the ` +
+    `heat, memory and processor limits do not change. If you keep ${from}, this is not asked again ` +
+    `for 7 days.`
+  );
 }
 
 export const LIMIT_GO_ON =

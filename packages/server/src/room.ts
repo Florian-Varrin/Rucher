@@ -4,9 +4,13 @@ import {
   type Carnet,
   type Decider,
   followPoints,
+  followTotal,
+  hotSensor,
   limitPassed,
   type LoadState,
   type LoadWaitOutcome,
+  type MovingTotal,
+  NOT_CALM,
   pointsDecider,
   pointsOnCommand,
   type PointsCause,
@@ -16,10 +20,12 @@ import {
   roomSettings,
   sensorProblem,
   startPoints,
+  startTotal,
   type SurvivedBy,
   type Usage,
+  withLimit,
 } from '@rucher/core';
-import type { Level } from '@rucher/protocol';
+import type { Level, RoomLowered } from '@rucher/protocol';
 import type { MachineMonitor, ProcessOwner } from '@rucher/system';
 import type { Chooser, Lead } from './chooser.ts';
 import type { CommandRoom, HeavyTicket } from './heavy-commands.ts';
@@ -78,6 +84,12 @@ interface Queued extends Omit<Ticket, 'level' | 'points'> {
 export interface RoomContents {
   // By the agents and commands that run; may be over the total.
   used: number;
+  // Offered now, never over the limit.
+  total: number;
+  // `machine.points`.
+  limit: number;
+  // Why the total is under the limit.
+  lowered?: RoomLowered;
   agents: { id: number; now: number; start: number; why?: PointsCause }[];
   // The agents without room, in the order they will start.
   waits: { id: number; points: number; reason?: string }[];
@@ -150,6 +162,10 @@ export class Room implements CommandRoom {
   private readonly said = new Set<string>();
   // By orchestrator.
   private readonly standing = new Map<number, Standing>();
+  // Unset until the machine is read.
+  private moving: MovingTotal | undefined;
+  // The limit passed when last decided.
+  private close: string | undefined;
   private booting = 0;
   private pumping = false;
   private again = false;
@@ -230,14 +246,16 @@ export class Room implements CommandRoom {
 
   /** What the room holds now. */
   contents(): RoomContents {
-    const { env, machine } = this.options;
-    const { points: total } = roomSettings(env, machine);
+    const { total, limit, reasons } = this.offered();
     const running = this.counted().map((one) => ({ ...one, state: 'running' as const }));
     const asking = this.queue.flatMap(({ command, now }) =>
       command ? [{ ...command, state: 'waiting' as const, reason: now }] : [],
     );
     return {
       used: this.held(),
+      total,
+      limit,
+      ...(total < limit ? { lowered: reasons } : {}),
       agents: this.running().map((agent) => {
         const { points, start, why } = this.pointsOf(agent);
         return { id: agent.id, now: points, start, ...(why ? { why } : {}) };
@@ -353,11 +371,20 @@ export class Room implements CommandRoom {
     setImmediate(() => this.pump());
   }
 
-  /** The machine was read: each agent's points follow its use, and each wait is noted. */
+  /** For each agent or command kept waiting by the limit alone: whose it is, and since when. */
+  shortOfPoints(): { session: string; since: number }[] {
+    const { total, limit } = this.offered();
+    if (total < limit || this.close !== undefined) return [];
+    return this.queue
+      .filter(({ now }) => now !== undefined && now !== ASKING && now !== NOT_CALM)
+      .map(({ owner, since }) => ({ session: owner.session, since }));
+  }
+
+  /** The machine was read: the total and each agent's points follow it, and each wait is noted. */
   read(): void {
     if (this.stopped) return;
     try {
-      let freed = false;
+      let freed = this.followMachine();
       for (const agent of this.running()) freed = this.follow(agent) || freed;
       if (freed) this.pump();
     } catch (error) {
@@ -368,6 +395,56 @@ export class Room implements CommandRoom {
       wait === undefined || reason === undefined ? [] : [{ id: wait, reason }],
     );
     if (waits.length > 0) this.note((journal) => journal.noteWaits(this.load(), waits));
+  }
+
+  // Whether the total went up.
+  private followMachine(): boolean {
+    const { env, machine, survived } = this.options;
+    const reading = machine.reading();
+    if (!reading) return false;
+    const settings = roomSettings(env, machine);
+    const was = this.offered(settings.points);
+    this.setTotal(was, 'limit');
+    const { processors, memory, others } = reading;
+    const next = followTotal(was, {
+      now: this.now(),
+      limit: settings.points,
+      size: { processors, memory: memory.total },
+      others,
+      hot: (['close', 'brake'] as const).filter((stage) =>
+        hotSensor(machine, settings, stage, survived),
+      ),
+    });
+    const fall = next.total < next.ceiling ? 'heat' : (next.short ?? UNMEASURED);
+    this.setTotal(next, next.total > was.total ? 'calm' : fall);
+    return next.total > was.total;
+  }
+
+  // The config may have changed since the last reading.
+  private offered(limit = this.limit()): MovingTotal {
+    return this.moving ? withLimit(this.moving, limit) : startTotal(limit, this.now());
+  }
+
+  private limit(): number {
+    const { env, machine } = this.options;
+    return roomSettings(env, machine).points;
+  }
+
+  private setTotal(next: MovingTotal, cause: string): void {
+    const from = this.moving?.total ?? next.total;
+    this.moving = next;
+    if (next.total === from) return;
+    const reading = this.options.machine.reading() ?? null;
+    this.note((journal) =>
+      journal.changePoints({
+        agent: null,
+        from,
+        to: next.total,
+        cause,
+        usage: reading?.others ?? null,
+        reading,
+      }),
+    );
   }
 
   // Whether it gave some back.
@@ -457,10 +534,9 @@ export class Room implements CommandRoom {
   }
 
   private load(): LoadState {
-    const { env, machine } = this.options;
-    const { points } = roomSettings(env, machine);
+    const { total, limit } = this.offered();
     return {
-      reading: machine.reading() ?? null,
+      reading: this.options.machine.reading() ?? null,
       holders: [
         ...this.running().map((agent) => ({
           kind: 'agent' as const,
@@ -475,8 +551,8 @@ export class Room implements CommandRoom {
           points: held,
         })),
       ],
-      total: points,
-      ceiling: points,
+      total,
+      ceiling: limit,
     };
   }
 
@@ -519,6 +595,7 @@ export class Room implements CommandRoom {
     if (this.stopped) return;
     if (this.queue.length === 0) return this.forget();
     const state = this.state(this.queue);
+    this.close = state.close;
     // A limit passed ends what was asked: what follows it is asked anew.
     if (state.close) this.forget();
     this.prune(state.total - state.held);
@@ -732,7 +809,7 @@ export class Room implements CommandRoom {
     const { env, machine, survived } = this.options;
     const settings = roomSettings(env, machine);
     this.noteSensorConfig(settings);
-    const total = settings.points;
+    const { total } = this.offered(settings.points);
     const waiting: PointsWaiting[] = queue.map(({ key, cost, since, boot, paused, command }) => ({
       key,
       // At most all of it, so that any agent can start alone.

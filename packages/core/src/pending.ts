@@ -6,6 +6,8 @@ import {
   type SessionView,
   type TokenLimit,
 } from '@rucher/carnet';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import {
   LATER,
   type NextOptionData,
@@ -82,6 +84,9 @@ import {
   LEAD_LABELS,
   leadItemText,
   LIMIT_LABELS,
+  RAISE_LABELS,
+  raiseText,
+  raiseTitle,
   noSubstituteLabel,
   substituteLabel,
   substituteText,
@@ -710,6 +715,7 @@ function serverEntries(scope: Scope): Entry[] {
     ...failedEntries(scope),
     ...leadEntries(scope),
     ...limitEntries(scope),
+    ...raiseEntries(scope),
   ];
 }
 
@@ -1232,6 +1238,39 @@ function limitEntries(scope: Scope): Entry[] {
       },
     };
   });
+}
+
+export const RAISE_OPTION = { accept: 'raise:accept', refuse: 'raise:refuse' } as const;
+
+// One question for the machine, shown in each session that waited.
+function raiseEntries({ carnet, session }: Scope): Entry[] {
+  if (!runsAgents(carnet, session)) return [];
+  const proposal = carnet.raiseProposals.last();
+  if (proposal?.answer !== null || !proposal.sessions.includes(session)) return [];
+  const { id, at, from, to } = proposal;
+  return [
+    {
+      later: false,
+      item: {
+        id: `raise:${id}`,
+        type: 'blocked',
+        what: 'room limit',
+        author: 'server',
+        agent: null,
+        job: null,
+        title: raiseTitle(to),
+        text: raiseText(proposal, globalConfigPath(rucherPaths(carnet.env).config)),
+        note: null,
+        options: [
+          option(RAISE_OPTION.accept, RAISE_LABELS.accept(to), { recommended: true }),
+          option(RAISE_OPTION.refuse, RAISE_LABELS.refuse(from), { role: 'close' }),
+        ],
+        freeText: null,
+        detail: null,
+        at,
+      },
+    },
+  ];
 }
 
 function besideEntries(carnet: Carnet, session: string, closed: boolean): Entry[] {

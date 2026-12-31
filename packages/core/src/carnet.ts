@@ -44,7 +44,10 @@ import {
   clearAgentWaitingForRoom,
   markAgentWaitingForRoom,
   keepRoomEntry,
+  addRaiseProposal,
+  addSpareWaits,
   addTokenLimitSession,
+  answerRaiseProposal,
   chooseTokenLimit,
   holdForTokens,
   closeTokenHolds,
@@ -53,7 +56,13 @@ import {
   releaseTokenHold,
   reopenTokenHolds,
   type TokenHold,
+  dropRaiseProposal,
   dropTokenLimit,
+  lastRaiseProposal,
+  type RaiseAnswer,
+  setRaiseSessions,
+  type SpareWaitInput,
+  spareWaits,
   liftTokenLimit,
   listTokenLimits,
   putTokenLimit,
@@ -810,6 +819,17 @@ export class Carnet {
     drop: (id: number) => this.write(() => dropTokenLimit(this.ctx, id)),
   };
 
+  readonly raiseProposals = {
+    last: () => lastRaiseProposal(this.ctx),
+    add: (proposal: Parameters<typeof addRaiseProposal>[1]) =>
+      this.write(() => addRaiseProposal(this.ctx, proposal)),
+    askIn: (id: number, sessions: readonly string[]) =>
+      this.write(() => setRaiseSessions(this.ctx, id, sessions)),
+    answer: (id: number, answer: RaiseAnswer) =>
+      this.write(() => answerRaiseProposal(this.ctx, id, answer)),
+    drop: (id: number) => this.write(() => dropRaiseProposal(this.ctx, id)),
+  };
+
   // What waited, whose points moved and what heavy commands used, across every workspace.
   readonly loadJournal = {
     startWait: (wait: LoadWaitInput, reason: string, state: LoadState) =>
@@ -833,6 +853,9 @@ export class Carnet {
       this.write(() => endHeavyCommand(this.ctx, id, end)),
     commands: (period?: LoadPeriod) => listHeavyCommands(this.ctx, period),
     openCommands: () => openHeavyCommands(this.ctx),
+    addSpareWaits: (waits: readonly SpareWaitInput[]) =>
+      this.write(() => addSpareWaits(this.ctx, waits)),
+    spareWaits: (since: string, points: number) => spareWaits(this.ctx, since, points),
     purge: (olderThanDays?: number) => this.write(() => purgeLoadJournal(this.ctx, olderThanDays)),
   };
 

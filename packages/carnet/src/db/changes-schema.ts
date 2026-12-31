@@ -29,6 +29,7 @@ export const CHANGE_ENTITIES = [
   'permission',
   'token_limit',
   'spec_folder',
+  'raise_proposal',
 ] as const;
 
 export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
@@ -88,6 +89,17 @@ export const PASSED_UP_CHANGE_SOURCE: ChangeSource = {
   payload: 'NULL',
 };
 
+// One question, asked in several sessions.
+export const RAISE_PROPOSAL_CHANGE_SOURCE: ChangeSource = {
+  table: 'raise_proposals',
+  entity: 'raise_proposal',
+  id: '{r}.id',
+  session: 'asked.value',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = asked.value)',
+  payload: 'NULL',
+  from: 'json_each({r}.sessions) AS asked',
+};
+
 // Why each other table needs no trigger of its own.
 export const UNFED_TABLES: Readonly<Record<string, string>> = {
   agent_lines: 'written by the feed from the changes it reads, and told with them',
@@ -98,6 +110,7 @@ export const UNFED_TABLES: Readonly<Record<string, string>> = {
   load_commands: 'a journal of the load, read when asked for',
   load_moments: 'a journal of the load, read when asked for',
   load_points: 'a journal of the load, read when asked for',
+  load_spare_waits: 'a journal of the load, read when asked for',
   load_wait_steps: 'a journal of the load, read when asked for',
   load_waits: 'a journal of the load, read when asked for',
   main_context: 'what the session is yet to be told, which no view holds',
@@ -119,6 +132,7 @@ const CHANGE_SOURCES: readonly ChangeSource[] = [
   JOB_CHANGE_SOURCE,
   PASSED_UP_CHANGE_SOURCE,
   ...V68_CHANGE_SOURCES,
+  RAISE_PROPOSAL_CHANGE_SOURCE,
 ];
 
 const OPS = [

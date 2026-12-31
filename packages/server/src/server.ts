@@ -195,6 +195,7 @@ import { Pauser, type PauserTimes } from './pauser.ts';
 import { Scheduler } from './scheduler.ts';
 import { Chooser } from './chooser.ts';
 import { type CommandRoom, HeavyCommands } from './heavy-commands.ts';
+import { RaiseProposer } from './raise-proposer.ts';
 import { Room } from './room.ts';
 import type { IdleDelays } from './agent-runners.ts';
 import {
@@ -2838,8 +2839,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         end: (id, end) => loadJournal.endCommand(id, end),
         open: () => loadJournal.openCommands().map(({ id }) => id),
       },
-      // One found again may end before there is anyone to tell.
       frozen: ({ agent }) => agent !== undefined && pauser?.holds(agent) === true,
+      // One found again may end before there is anyone to tell.
       ended: (command) => (runners as Runners | undefined)?.commandEnded(command),
       log: (line) => log.write(line),
     });
@@ -2897,6 +2898,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   } catch (error) {
     unwatched(error as Error);
   }
+  const proposer = new RaiseProposer({
+    env,
+    machine,
+    room,
+    carnet: () => store!.workspace(null),
+    survived: notes.survived,
+    log: (line) => log.write(line),
+  });
   pauser = new Pauser({
     chooser,
     env,
@@ -2924,12 +2933,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     changed: (machine) => {
       broadcast('machine.changed', machine ? { machine } : {}, true);
     },
+    strained: () => proposer.strained(),
     log: (line) => log.write(line),
     ...options.pause,
   });
   unread = machine.onReading(() => {
     pauser!.read();
     room.read();
+    proposer.read();
   });
   machine.start();
   for (const { id, session, entry } of store!.workspace(null).agents.roomEntries()) {

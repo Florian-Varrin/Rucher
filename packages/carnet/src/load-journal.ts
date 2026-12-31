@@ -634,6 +634,7 @@ export function purgeLoadJournal(ctx: Ctx, olderThanDays = LOAD_JOURNAL_KEEP_DAY
   const purged = [
     'DELETE FROM load_waits WHERE ended_at < ?',
     'DELETE FROM load_points WHERE at < ?',
+    'DELETE FROM load_spare_waits WHERE at < ?',
     'DELETE FROM load_commands WHERE ended_at < ?',
   ].reduce((sum, sql) => sum + Number(ctx.db.prepare(sql).run(cutoff).changes), 0);
   ctx.db.exec(`

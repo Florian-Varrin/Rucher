@@ -64,6 +64,17 @@ The total is what the room offers now. [`machine.points`](../config.md#the-machi
 - **Never under 2 points**, or `machine.points` when that is less.
 - **Not measured**: other programs are measured on Linux only, and lower nothing elsewhere. If their measure fails after they lowered the total, what they took comes back only once they are measured again; what heat took comes back as usual.
 
+### Raising the limit
+
+The server never goes over `machine.points` by itself. When the limit alone keeps work waiting on a machine with plenty left, it asks you whether to raise it, with its figures.
+
+- **When**: agents and heavy commands waited more than an hour in all over the last 7 days, under the present limit. Each one's wait counts, so two that wait 30 minutes together make an hour.
+- **What counts**: only time with the total at its limit, processors under 60 %, more than 30 % of the memory available, and no sensor that stayed within 10 °C of its first limit for `machine.close.seconds` (a shorter peak is ignored). Time from 2 minutes before a pause or a freeze to 10 minutes after it does not count, nor do the first 10 minutes of a server, which does not know what the one before it paused.
+- **The question** offers 2 points more. It shows in each session that waited, with one notification. Accepted, it writes `machine.points` in the global config and changes nothing else there; the new limit applies at once, and only waits after your answer count from then on, even if you put the old limit back by hand. Refused, it writes nothing and is not asked again for 7 days.
+- **If the limit is changed by hand** meanwhile, the question goes away.
+
+The heat, memory and processor limits do not change.
+
 ### The orchestrator chooses
 
 The server says what may run; the orchestrator of a job says which of its agents go first. It is asked only where there is something to choose between at least two of its agents:
@@ -115,7 +126,7 @@ Some sensors declare a critical point far under what they reach at work. The ser
 - Sensors that share a name are noted each on its own, by id, and ids can move at a reboot: a reboot forgets them, and no line is suggested for them.
 - If what was noted cannot be written, nothing is trusted and the file is removed.
 - [`machine.sensors`](../config.md#sensors) wins over all of it: a sensor it names is judged by the config and its declared limit only.
-- `rucher server status` then says what was seen and the lines to put in the config, until the sensor has its own limits or is ignored. The suggestion fits what the config already holds and puts every sensor in one. The suggested `brake` is 2 °C above the highest survived, never above 105 °C; `close` is as far under it as your two margins are apart. The server never writes the config.
+- `rucher server status` then says what was seen and the lines to put in the config, until the sensor has its own limits or is ignored. The suggestion fits what the config already holds and puts every sensor in one. The suggested `brake` is 2 °C above the highest survived, never above 105 °C; `close` is as far under it as your two margins are apart. The server never writes these limits itself.
 - When the emergency lasts 3 minutes, or comes back within 3 minutes of a release, the sessions of the agents frozen, paused or waiting are told once which sensor holds it, with the same suggestion, or to add it to [`machine.ignoredSensors`](../config.md#the-machine) when no limit can be suggested.
 
 ## Machine readings

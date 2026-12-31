@@ -49,6 +49,7 @@ function home(points: number) {
 // What each agent uses, by id; a machine always calm.
 function fakeMachine() {
   const uses = new Map<number, MachineUse>();
+  const state: { others: MachineUse | undefined; hot: number } = { others: undefined, hot: 0 };
   const listeners = new Set<() => void>();
   const monitor: MachineMonitor = {
     start: () => undefined,
@@ -59,10 +60,12 @@ function fakeMachine() {
       cpu: 0.2,
       processors: 16,
       memory: { total: 32 * GIB, available: 20 * GIB },
-      sensors: [],
+      sensors: state.hot ? [{ id: 'z', name: 'board', temperature: state.hot, critical: 100 }] : [],
+      ...(state.others ? { others: state.others } : {}),
     }),
     heldFor: () => 0,
-    aboveFor: () => 0,
+    // It has been as hot for long.
+    aboveFor: (_, level) => (state.hot >= level ? 300_000 : 0),
     track: () => undefined,
     trackCommand: () => undefined,
     usage: () => [],
@@ -73,7 +76,7 @@ function fakeMachine() {
       return () => void listeners.delete(listener);
     },
   };
-  return { uses, monitor, read: () => listeners.forEach((listener) => listener()) };
+  return { uses, state, monitor, read: () => listeners.forEach((listener) => listener()) };
 }
 
 function shared(points: number) {
@@ -155,6 +158,8 @@ function shared(points: number) {
     journal,
     clock,
     uses: machine.uses,
+    machine: machine.state,
+    env,
   };
 }
 
@@ -389,6 +394,83 @@ test('a wait goes on under the next server, and what nobody waits for any more i
   next.recoverWaits();
   expect(journal.openWaits().map(({ agent, command }) => [agent, command])).toEqual([[2, null]]);
   expect(journal.waits().map(({ outcome }) => outcome)).toEqual(['lost', null]);
+});
+
+test('other programs lower the total with its reason, stop nobody, and it comes back', () => {
+  const { room, runs, running, ticket, pass, machine, journal } = shared(8);
+  runs(1, 3);
+  // 8 points by processor as by memory: 3 are left.
+  machine.others = { cpu: 10, memory: GIB };
+  pass(55);
+  expect(room.contents()).toMatchObject({ total: 8, limit: 8 });
+  expect(room.contents()).not.toHaveProperty('lowered');
+  pass(10);
+  expect(room.contents()).toMatchObject({ used: 4, total: 3, limit: 8 });
+  expect(room.contents().lowered).toEqual({ others: 'cpu' });
+  room.request(ticket(2, 1));
+  expect([...running.keys()]).toEqual([1]);
+  machine.others = { cpu: 0.2, memory: GIB };
+  // 1 point for every 3 calm minutes: at 5, there is room for the other.
+  pass(5 * 60);
+  expect([...running.keys()]).toEqual([1]);
+  pass(65);
+  expect(room.contents().total).toBe(5);
+  expect([...running.keys()]).toEqual([1, 2]);
+  pass(60 * 60);
+  expect(room.contents()).toMatchObject({ total: 8, limit: 8 });
+  expect(room.contents()).not.toHaveProperty('lowered');
+  const changes = journal.pointsChanges({ of: 'total' });
+  expect(changes.map(({ agent, from, to, cause }) => [agent, from, to, cause])).toEqual([
+    [null, 8, 3, 'cpu'],
+    ...[3, 4, 5, 6, 7].map((from) => [null, from, from + 1, 'calm']),
+  ]);
+  expect(changes[0]!.usage).toEqual({ cpu: 10, memory: GIB });
+});
+
+test('a load of the agents alone lowers nothing, unless the machine gets hot', () => {
+  const { room, runs, pass, uses, machine, journal } = shared(8);
+  runs(1, 4);
+  uses.set(1, { cpu: 16, memory: 20 * GIB });
+  machine.others = { cpu: 0.2, memory: GIB };
+  pass(10 * 60);
+  expect(room.contents().total).toBe(8);
+  // 8 °C under its critical point.
+  machine.hot = 93;
+  pass(5);
+  expect(room.contents()).toMatchObject({ total: 6, lowered: { heat: true } });
+  machine.hot = 97;
+  pass(5);
+  expect(room.contents().total).toBe(4);
+  expect(journal.pointsChanges({ of: 'total' }).map(({ cause }) => cause)).toEqual([
+    'heat',
+    'heat',
+  ]);
+});
+
+test('an agent larger than the total starts once it is alone', () => {
+  const { room, runs, running, ticket, pass, machine } = shared(8);
+  runs(1, 1);
+  machine.others = { cpu: 16, memory: GIB };
+  pass(65);
+  expect(room.contents().total).toBe(2);
+  room.request(ticket(2, 4));
+  expect([...running.keys()]).toEqual([1]);
+  running.delete(1);
+  room.end(1);
+  room.pump();
+  expect([...running.keys()]).toEqual([2]);
+});
+
+test('a new limit in the config counts without waiting for a reading', () => {
+  const { room, env, pass, journal } = shared(8);
+  pass(5);
+  const config = globalConfigPath(rucherPaths(env).config);
+  writeFileSync(config, JSON.stringify({ machine: { points: 10 } }));
+  expect(room.contents()).toMatchObject({ total: 10, limit: 10 });
+  pass(5);
+  expect(journal.pointsChanges({ of: 'total' })).toMatchObject([
+    { from: 8, to: 10, cause: 'limit' },
+  ]);
 });
 
 async function serve(points: number, given = home(points), machine = fakeMachine()) {

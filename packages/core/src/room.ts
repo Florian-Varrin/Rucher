@@ -17,7 +17,7 @@ export const PATIENCE_MS = 10 * 60_000;
 export const ROOM_FULL = 'the room is full';
 /** How long no limit must be passed before a paused agent starts again. */
 export const CALM_MS = 2 * 60_000;
-const NOT_CALM = 'the machine has not been calm for long enough';
+export const NOT_CALM = 'the machine has not been calm for long enough';
 const PAUSED_FIRST = 'a paused agent goes first';
 // Under these, pausing an agent would change nothing.
 const BUSY_CPU = 0.25;
