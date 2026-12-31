@@ -1,6 +1,6 @@
 # Overview
 
-Rucher is a set of components for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
+Rucher is a set of components for multi-agent development with coding agents. Claude Code is the main harness; sessions and agents of the Rucher server can also run on Grok Build. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
 
 ## Parts
 
@@ -10,6 +10,7 @@ Rucher is a set of components for multi-agent development with coding agents. Cl
 | Core: the facade, actions, hooks, guard, launch, briefs, search, workspaces, MCP tools, attach                           | `packages/core`                                                                                           | `ai/common/architecture.md`                                |
 | Text: status, status line, digest, usage, agent results, next steps, MCP instructions                                    | `packages/render`                                                                                         | `docs/status-pane.md`                                      |
 | Claude Code harness: launch, hook payloads, transcripts, run directory                                                   | `packages/harness-claude-code`                                                                            | `ai/common/architecture.md`                                |
+| Grok Build harness: SDK worker, guard hook, history, for the server only                                                 | `packages/harness-grok-build`                                                                             | `ai/common/architecture.md`, `docs/server/sessions.md`     |
 | MCP server `rucher` over stdio                                                                                           | `packages/mcp`                                                                                            | `docs/reference/mcp.md`                                    |
 | CLI `rucher`: workspaces, sessions, status pane, hooks entry, MCP entry; bundles the private packages                    | `packages/cli`                                                                                            | `docs/reference/cli.md`                                    |
 | Claude Code plugin: hooks, skills (`rucher`, `start`, `next`), cold agents, status line mod; shipped in the CLI          | `plugins/claude-code`                                                                                     | `plugins/claude-code/README.md`, `docs/getting-started.md` |
@@ -28,7 +29,7 @@ Rucher is a set of components for multi-agent development with coding agents. Cl
 ## Vocabulary
 
 - **Workspace:** a set of related repos with shared instructions. Its definition lives in the user's config dir; its run directory is the cwd of its sessions. Nothing is written in the repos.
-- **Session:** a Claude Code conversation tracked in Carnet, `active` (named) or temporary.
+- **Session:** a conversation of a harness tracked in Carnet, `active` (named) or temporary.
 - **Main agent:** the session's own conversation. It prepares and launches agents only when the human asks.
 - **Agent:** a sub-agent with a kind, a fork (sees the conversation) or cold (sees only its prompt).
 - **Job:** the objective agents work for, with a short title; every launched agent belongs to one.
@@ -42,4 +43,4 @@ Rucher is a set of components for multi-agent development with coding agents. Cl
 
 ## Packages and versions
 
-`@rucher/carnet`, `@rucher/cli` and `@rucher/protocol` are published to npm and versioned independently. `system`, `config`, `core`, `render`, `harness-claude-code` and `mcp` are private, never versioned, and bundled into the CLI; the Claude Code plugin ships inside the CLI package, at its version. Releases and betas: `CONTRIBUTING.md`.
+`@rucher/carnet`, `@rucher/cli` and `@rucher/protocol` are published to npm and versioned independently. `system`, `config`, `core`, `render`, `harness-claude-code`, `harness-grok-build`, `mcp` and `server` are private, never versioned, and bundled into the CLI; the Claude Code plugin ships inside the CLI package, at its version. Releases and betas: `CONTRIBUTING.md`.

@@ -7,7 +7,7 @@ General context of the Rucher repository, for any agent and any human. The rules
 | [overview.md](overview.md)         | what Rucher is, its parts, where each is documented                                    |
 | [architecture.md](architecture.md) | the packages and their rules, Carnet, core, the harness, MCP, hooks, the guard, attach |
 | [decisions.md](decisions.md)       | choices that hold today and their reasons, including what was ruled out                |
-| [pitfalls.md](pitfalls.md)         | traps met in this code, SQLite, Claude Code and the release pipeline                   |
+| [pitfalls.md](pitfalls.md)         | traps met in this code, SQLite, Claude Code, Grok Build and the release pipeline       |
 | [conventions.md](conventions.md)   | code, docs, tests, branches, commits, local data                                       |
 | [open-points.md](open-points.md)   | what is not settled or not built yet                                                   |
 
