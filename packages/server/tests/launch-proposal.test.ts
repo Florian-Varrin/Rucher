@@ -8,6 +8,7 @@ import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -226,7 +227,7 @@ test('a launch request reaches the main, which readies a proposal the human laun
   await vi.waitFor(async () => {
     view = await proposalsOf(client, SESSION);
     expect(view?.proposals[0]?.status).toBe('ready');
-  });
+  }, LONG);
   expect(view?.activity).toBe('waiting');
   expect(view?.agents).toEqual([]);
 
@@ -397,7 +398,7 @@ test('agent.create with a proposal takes the stored cold mode when the client om
   });
   await vi.waitFor(async () => {
     expect((await proposalsOf(client, SESSION))?.proposals[0]?.status).toBe('ready');
-  });
+  }, LONG);
   const created = await client.request('agent.create', { session: SESSION, proposal });
   expect(created).toMatchObject({ mode: 'cold', agent: { name: 'expiry', kind: 'research' } });
 });
@@ -415,7 +416,7 @@ test("the main's own proposal shows in the snapshot and launches when the human 
     expect((await proposalsOf(client, SESSION))?.proposals).toMatchObject([
       { id: 1, status: 'ready', label: 'Find where carts expire.' },
     ]);
-  });
+  }, LONG);
   expect((await proposalsOf(client, SESSION))?.agents).toEqual([]);
   const created = await client.request('agent.create', { session: SESSION, proposal: 1 });
   expect(created.agent.name).toBe('expiry');
@@ -478,7 +479,7 @@ test('a request shows in the main thread live, as an event line', async () => {
     session: SESSION,
     instruction: `Find where carts expire ${'and so on '.repeat(20)}\nsecond line`,
   });
-  await vi.waitFor(() => expect(lines).toHaveLength(1));
+  await vi.waitFor(() => expect(lines).toHaveLength(1), LONG);
   expect(lines[0]).toHaveLength(120);
   expect(lines[0]).toMatch(/^Launch request 1: Find where carts expire and so on.*…$/);
 });

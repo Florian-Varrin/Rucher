@@ -38,11 +38,13 @@
 
 ## Checks and tests
 
+- While working, run `pnpm run test:linked [commit]` rather than the full suite (`CONTRIBUTING.md` § Linked tests). It links by what each test file ran (named functions) and read of the repo, not by imports, which reach most of the suite from any file; only a file whose functions no test ran is searched by imports, and alone, so it does not widen the others. A complete local `pnpm run test` refreshes the record; CI does not. An unsure case is named in the output, never dropped in silence. The root scripts' own tests are in `scripts/`.
 - `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
 - Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/core/tests/helpers.ts`, `packages/carnet/tests/jobs-helpers.ts`.
 - A test never checks elapsed time, except to catch a hang, with a limit of at least 1 s: a slow CI machine fails it with nothing broken. Use a fake clock (`vi.useFakeTimers`), count the calls or reads, or hold each side until the other is there.
+- A test waits for what happens, not for a time: `vi.waitFor` always takes a limit, `LONG` from `packages/system/tests/patience.ts`, since its default is 1 s. A shell command that must still be running is held until the test writes a file, not for a `sleep`.
 - Tests clean up their temporary folders: they create them under `tmpdir()`, never at a fixed path, and the shared `globalSetup` removes them (pitfall in `pitfalls.md`, "CLI and tests"). A new package's `vite.config.ts` lists `../system/tests/temp-root.ts` in `test.globalSetup`.
-- Every method and tool that writes has a scenario in `packages/gui/tests/mirror.test.ts`, or a written reason in its `NO_SCENARIO`: the test reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
+- Every method and tool that writes has a scenario in a `packages/gui/tests/mirror-*.test.ts` story, its key listed in `STORY_KEYS`, or a written reason in `NO_SCENARIO` (both in `mirror-keys.ts`): a story reads the views again only on the events the app listens to and compares with a fresh read. A table no trigger sees feeds `changes` by hand (`noteWorkspaceSpecs`).
 
 ## Local data
 

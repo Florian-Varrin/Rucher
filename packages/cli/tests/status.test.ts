@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { LEGEND } from '@rucher/core';
 import { takeServerLock } from '@rucher/system';
 import { renderStatusView, statusWatch } from '../src/commands/status.ts';
@@ -17,6 +17,10 @@ function seeded() {
   carnet.turn.start(SESSION);
   return made;
 }
+
+afterEach(() => vi.useRealTimers());
+
+const fakeTicks = () => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 
 test('renders the default session as plain text without color', () => {
   const { carnet } = seeded();
@@ -194,15 +198,17 @@ test('--all shows the clock and the legend once, and a header on every block', (
 });
 
 test('watch repaints only on change and stops on abort', async () => {
+  fakeTicks();
   const { carnet } = seeded();
+  vi.spyOn(carnet, 'now').mockReturnValue(new Date('2026-10-31T15:41:10'));
   const io = makeIo();
   const controller = new AbortController();
   const done = statusWatch(carnet, io, { intervalMilliseconds: 5, signal: controller.signal });
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await vi.advanceTimersByTimeAsync(30);
   const paints = io.output.filter((output) => output.startsWith('\x1b[H\x1b[2J')).length;
   expect(paints).toBe(1);
   carnet.agents.update(SESSION, 'banner', { status: 'running', note: 'moved' });
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await vi.advanceTimersByTimeAsync(30);
   expect(io.output.filter((output) => output.startsWith('\x1b[H\x1b[2J')).length).toBe(2);
   controller.abort();
   await done;
@@ -210,11 +216,12 @@ test('watch repaints only on change and stops on abort', async () => {
 });
 
 test('watch renders again only when the changes feed moves or the minute turns', async () => {
+  fakeTicks();
   const { carnet } = seeded();
   const io = makeIo();
   const view = vi.spyOn(carnet.status, 'view');
   const clock = vi.spyOn(carnet, 'now').mockReturnValue(new Date('2026-10-31T15:41:10'));
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
+  const tick = () => vi.advanceTimersByTimeAsync(40);
   const controller = new AbortController();
   const done = statusWatch(carnet, io, { intervalMilliseconds: 5, signal: controller.signal });
   await tick();
@@ -268,6 +275,7 @@ test('an archived --session says so instead of showing stale data', () => {
 });
 
 test('--all --watch picks up a session that starts after the watch', async () => {
+  fakeTicks();
   const { carnet, root } = seeded();
   const io = makeIo();
   const controller = new AbortController();
@@ -278,7 +286,7 @@ test('--all --watch picks up a session that starts after the watch', async () =>
   });
   carnet.sessions.upsertFromHook({ session_id: 'later', cwd: root, session_title: 'shop-cart' });
   carnet.agents.start('later', { name: 'cart', task: 't', kind: 'plan' });
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await vi.advanceTimersByTimeAsync(30);
   controller.abort();
   await done;
   expect(io.output.join('')).toContain('shop-cart');

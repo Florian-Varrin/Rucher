@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite-plus';
+import { PATIENCE_MS } from '../system/tests/patience.ts';
 
 export default defineConfig({
   pack: {
@@ -14,6 +15,6 @@ export default defineConfig({
     setupFiles: ['tests/setup.ts', 'tests/mocks.ts'],
     // Real servers and Git runs: many seconds under load.
     testTimeout: 60_000,
-    expect: { poll: { timeout: 15_000 } },
+    expect: { poll: { timeout: PATIENCE_MS } },
   },
 });

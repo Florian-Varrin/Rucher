@@ -17,6 +17,7 @@ import {
 import { startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy, toggled } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -26,7 +27,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const until = <T>(check: () => T) => vi.waitFor(check, { timeout: 15_000 });
+const until = <T>(check: () => T) => vi.waitFor(check, LONG);
 
 /** A served session whose agents each mark one line of `mod.txt`, handed in. */
 function setup(...names: string[]) {
@@ -257,8 +258,9 @@ test('a commit whose check waits for room says so, and goes on once there is som
     );
 
   const commit = served.client.request('apply.commit', { session: SESSION });
-  await vi.waitFor(async () =>
-    expect(await notes()).toEqual([expect.stringContaining('commit waiting for room')]),
+  await vi.waitFor(
+    async () => expect(await notes()).toEqual([expect.stringContaining('commit waiting for room')]),
+    LONG,
   );
   await expect(served.client.request('apply.commit', { session: SESSION })).rejects.toMatchObject({
     message: expect.stringContaining('Already under way'),

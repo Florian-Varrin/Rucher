@@ -21,6 +21,7 @@ import { rucherPaths, serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -693,7 +694,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   send(1, 'initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
-  await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
+  await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true), LONG);
   const result = lines.findIndex((line) => line.id === 2);
   const changes = lines.findIndex((line) => line.method === 'changes');
   expect(result).toBeGreaterThan(-1);
@@ -712,7 +713,7 @@ test("a closing session refuses another client and ignores its runner's late eve
   let open!: () => void;
   harness.runners[0]!.closeGate = new Promise((resolve) => (open = resolve));
   const closing = closer.request('session.close', { session: 'shut' });
-  await vi.waitFor(() => expect(harness.runners[0]!.closed).toBe(true));
+  await vi.waitFor(() => expect(harness.runners[0]!.closed).toBe(true), LONG);
   await expect(
     sender.request('chat.send', { session: 'shut', target: { to: 'main' }, text: 'hi' }),
   ).rejects.toThrow(/is closing/);
@@ -778,8 +779,9 @@ test('a session whose harness fails to start leaves its name free', async () => 
     harness.streamError = new Error('claude died');
     harness.deathReported = reported;
     await client.request('session.create', { workspace: 'shop', name, kind: 'active' });
-    await vi.waitFor(async () =>
-      expect((await client.request('server.status', {})).runners).toBe(1),
+    await vi.waitFor(
+      async () => expect((await client.request('server.status', {})).runners).toBe(1),
+      LONG,
     );
     delete harness.streamError;
     expect(
@@ -835,7 +837,7 @@ test.each(['nothing', 'a message', 'an agent', 'a closed agent', 'a reference'])
       const { sessions } = await client.request('session.list', { workspace: 'shop' });
       expect(sessions.filter((item) => item.holder === 'server')).toEqual([]);
       expect(sessions.map((item) => item.name)).toEqual(got === 'nothing' ? [] : ['early']);
-    });
+    }, LONG);
     const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
     expect(log.includes('never started: removed')).toBe(got === 'nothing');
     expect(log).not.toContain('not removed');
@@ -858,7 +860,10 @@ test('a failed reopen keeps an existing session that has no conversation yet', a
   delete harness.startError;
   harness.streamError = new Error('claude died');
   await client.request('session.resume', { session: 'keep' });
-  await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(0));
+  await vi.waitFor(
+    async () => expect((await client.request('server.status', {})).runners).toBe(0),
+    LONG,
+  );
   const store = openCarnetStore({ env });
   expect(store.workspace('shop').sessions.get(session.id)).toMatchObject({
     name: 'keep',
@@ -913,7 +918,7 @@ test('an agent on a closed session reopens its main, and starts even when the ma
   const agentRunner = (id: number) =>
     harness.runners.find((runner) => runner.opts.agent?.id === id && !runner.closed);
   const first = (await create('first')).agent.id;
-  await vi.waitFor(async () => expect(await attached()).toMatchObject({ kind: 'server' }));
+  await vi.waitFor(async () => expect(await attached()).toMatchObject({ kind: 'server' }), LONG);
   expect(agentRunner(first)).toBeDefined();
 
   await client.request('session.close', { session: 'detached' });
@@ -925,14 +930,14 @@ test('an agent on a closed session reopens its main, and starts even when the ma
   harness.start = (opts) => (refuseMain(opts), start(opts));
   harness.resume = (id, opts) => (refuseMain(opts), resume(id, opts));
   const second = (await create('second')).agent.id;
-  await vi.waitFor(() => expect(agentRunner(second)).toBeDefined());
+  await vi.waitFor(() => expect(agentRunner(second)).toBeDefined(), LONG);
   expect(await attached()).toBeNull();
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'first' },
     text: 'again',
   });
-  await vi.waitFor(() => expect(agentRunner(first)).toBeDefined());
+  await vi.waitFor(() => expect(agentRunner(first)).toBeDefined(), LONG);
   const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
   expect(log.match(/did not reopen: .*main gone/g)).toHaveLength(2);
 });
@@ -1021,7 +1026,7 @@ test('agent.later puts a waiting agent off, and refuses an agent that is not run
     (await client.request('state.snapshot', {})).workspaces[0]!.sessions[0]!.waiting.map(
       (agent) => agent.name,
     );
-  await vi.waitFor(async () => expect((await waiting()).sort()).toEqual(['look', 'scan']));
+  await vi.waitFor(async () => expect((await waiting()).sort()).toEqual(['look', 'scan']), LONG);
   const first = (await waiting())[0]!;
   const result = await client.request('agent.later', { session: session.id, agent: first });
   expect(result.agent).toMatchObject({ name: first, later: 'plain', laterAfter: null });
@@ -1063,7 +1068,7 @@ test('queue.reorder, kinds.delete and agent.context answer a client', async () =
   await vi.waitFor(async () => {
     const view = (await client.request('state.snapshot', {})).workspaces[0]!.sessions[0]!;
     expect(view.waiting.map((agent) => agent.name).sort()).toEqual(['look', 'scan']);
-  });
+  }, LONG);
   expect(
     await client.request('queue.reorder', { session: session.id, agents: ['scan', 'look'] }),
   ).toEqual({ agents: ['scan', 'look'] });
@@ -1258,16 +1263,16 @@ test("a message sent during the main's turn is queued, and told where the main r
   runner.report({ type: 'turn-end', reason: 'done' });
   expect(await turn()).toBe('working');
   await runner.read('prompt');
-  await vi.waitFor(() => expect(events).toContain('assistant echo: fourth'));
+  await vi.waitFor(() => expect(events).toContain('assistant echo: fourth'), LONG);
   expect(events.slice(6)).toEqual(['user fourth', 'assistant echo: fourth']);
-  await vi.waitFor(async () => expect(await turn()).toBe('idle'));
+  await vi.waitFor(async () => expect(await turn()).toBe('idle'), LONG);
   expect(await waiting()).toEqual([]);
 
   await send('ask again', randomUUID());
   await send('unread', randomUUID());
   await client.request('session.close', { session: 'queue' });
   // The runner holds both: neither was read.
-  await vi.waitFor(async () => expect(await waiting()).toEqual(['ask again', 'unread']));
+  await vi.waitFor(async () => expect(await waiting()).toEqual(['ask again', 'unread']), LONG);
 });
 
 test('a turn that waits on a message taken back ends with it', async () => {
@@ -1304,7 +1309,7 @@ test('what the model writes is told for the main and an agent, and ends with the
   agent.report({ type: 'turn-end', reason: 'failed' });
   main.report({ type: 'progress', doing: 'writing' });
   main.report({ type: 'turn-end', reason: 'interrupted' });
-  await vi.waitFor(() => expect(events).toHaveLength(6));
+  await vi.waitFor(() => expect(events).toHaveLength(6), LONG);
   expect(events.filter((event) => event.name === 'main')).toEqual([
     { name: 'main', doing: 'thinking' },
     { name: 'main', doing: null },
@@ -1322,9 +1327,9 @@ test('a runner that stops mid-block ends what it was writing', async () => {
   const events: unknown[] = [];
   client.on('chat.progress', (event) => events.push(event.doing));
   main.report({ type: 'progress', doing: 'writing' });
-  await vi.waitFor(() => expect(events).toEqual(['writing']));
+  await vi.waitFor(() => expect(events).toEqual(['writing']), LONG);
   await client.request('session.close', { session: session.id });
-  await vi.waitFor(() => expect(events).toEqual(['writing', null]));
+  await vi.waitFor(() => expect(events).toEqual(['writing', null]), LONG);
 });
 
 // A server session with an agent at work, and what clients hear of its compactions.
@@ -1362,7 +1367,7 @@ test('a compaction is told while it runs, then leaves its line, in the main and 
   const { main, agent, events, compacting } = await compactions('packed');
   main.report({ type: 'compacting', active: true });
   agent.report({ type: 'compacting', active: true });
-  await vi.waitFor(async () => expect(await compacting()).toEqual([null, 'look']));
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null, 'look']), LONG);
   main.report({ type: 'compacting', active: false });
   main.report({
     type: 'compacted',
@@ -1372,7 +1377,7 @@ test('a compaction is told while it runs, then leaves its line, in the main and 
     postTokens: 25_000,
   });
   agent.report({ type: 'compacted', id: 'b2', trigger: 'auto', preTokens: 180_000 });
-  await vi.waitFor(() => expect(events).toHaveLength(6));
+  await vi.waitFor(() => expect(events).toHaveLength(6), LONG);
   const of = (who: string) => events.filter((event) => (event as unknown[])[0] === who);
   expect(of('main')).toEqual([
     ['main', true],
@@ -1391,22 +1396,24 @@ test('a failed compaction says why; a turn end or a stopped runner ends one left
   const { client, session, main, events, compacting } = await compactions('unpacked');
   main.report({ type: 'compacting', active: true });
   main.report({ type: 'compacting', active: false, error: 'too short' });
-  await vi.waitFor(() => expect(events).toHaveLength(3));
+  await vi.waitFor(() => expect(events).toHaveLength(3), LONG);
   expect(events[2]).toEqual(['main', expect.any(String), 'Compaction failed: too short']);
 
   main.report({ type: 'compacting', active: true });
   main.report({ type: 'turn-end', reason: 'done' });
-  await vi.waitFor(() =>
-    expect(events.slice(3)).toEqual([
-      ['main', true],
-      ['main', false],
-    ]),
+  await vi.waitFor(
+    () =>
+      expect(events.slice(3)).toEqual([
+        ['main', true],
+        ['main', false],
+      ]),
+    LONG,
   );
 
   main.report({ type: 'compacting', active: true });
-  await vi.waitFor(async () => expect(await compacting()).toEqual([null]));
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null]), LONG);
   await client.request('session.close', { session: session.id });
-  await vi.waitFor(() => expect(events.at(-1)).toEqual(['main', false]));
+  await vi.waitFor(() => expect(events.at(-1)).toEqual(['main', false]), LONG);
 });
 
 test('chat.commands lists what the harness runs, and the last list once its runner stopped', async () => {
@@ -1507,7 +1514,7 @@ test('done and hide age a session by hand, kept over a restart until a resume or
     const reply = next(other, 'chat.message', (payload) => payload.role === 'assistant');
     await other.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' });
     await reply;
-    await vi.waitFor(async () => expect((await listed(other)).activity).toBe('idle'));
+    await vi.waitFor(async () => expect((await listed(other)).activity).toBe('idle'), LONG);
     expect((await listed(other)).age).toBe('recent');
   }
 });

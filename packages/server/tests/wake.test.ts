@@ -9,11 +9,11 @@ import { createMachineMonitor, databasePath } from '@rucher/system';
 import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 import { roomy } from './roomy.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const DELAY = 150;
 // Two hand-ins fit in it, however loaded the computer.
 const TOGETHER = 1000;
-const LONG = { timeout: 10_000 };
 const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -93,7 +93,7 @@ async function boot(delay = DELAY) {
       mission: 'Look.',
     });
     const runner = harness.runners.findLast((item) => item.opts.agent?.id === created.id)!;
-    await vi.waitFor(() => expect(runner.sent.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(runner.sent.length).toBeGreaterThan(0), LONG);
     await settle(20);
     return runner;
   };
@@ -115,13 +115,13 @@ test('an idle session is woken once by an end, and its woken turn wakes nothing 
   const { agent, handIn, wakes, shown } = await boot();
   await agent('look');
   await handIn('look');
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('agent look ');
   expect(wakes()[0]).toContain('ended · review');
   expect(wakes()[0]).toContain('look waits on you');
   await settle();
   expect(wakes()).toHaveLength(1);
-  await vi.waitFor(() => expect(shown).toContain('Session woken up · look ended'));
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · look ended'), LONG);
 });
 
 test('ends that arrive together make one turn, one after the other two', async () => {
@@ -132,11 +132,11 @@ test('ends that arrive together make one turn, one after the other two', async (
   await handIn('one');
   await handIn('two');
   await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
-  await vi.waitFor(() => expect(shown).toContain('Session woken up · one and two ended'));
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · one and two ended'), LONG);
   await settle();
   await handIn('three');
   await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
-  await vi.waitFor(() => expect(shown).toContain('Session woken up · three ended'));
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · three ended'), LONG);
 }, 20_000);
 
 test('a working session is woken when its turn ends without having read the end', async () => {
@@ -147,7 +147,7 @@ test('a working session is woken when its turn ends without having read the end'
   await settle();
   expect(wakes()).toEqual([]);
   main.report({ type: 'turn-end', reason: 'done' });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
 });
 
 test('a message of the user takes the end with it: typed meanwhile, or queued', async () => {
@@ -175,7 +175,7 @@ test.each(['a failed turn', 'a dead process'])('%s of an agent wakes the session
   const runner = await agent('look');
   if (how === 'a failed turn') runner.report({ type: 'turn-end', reason: 'failed' });
   else await runner.close();
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('agent look ');
   expect(wakes()[0]).toContain('failed:');
 });
@@ -186,7 +186,7 @@ test('an agent closed before the session is woken wakes nobody', async () => {
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   await client.request('agent.close', { session: session.id, agent: 'look' });
   await settle();
   expect(wakes()).toEqual([]);
@@ -203,7 +203,7 @@ test('a plan approved before the session is woken wakes nobody', async () => {
     mission: 'Plan.',
   });
   const runner = () => harness.runners.findLast((item) => item.opts.agent?.id === agent.id)!;
-  await vi.waitFor(() => expect(runner().sent.length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(runner().sent.length).toBeGreaterThan(0), LONG);
   const path = join(where.root, 'csv.md');
   writeFileSync(
     path,
@@ -216,7 +216,7 @@ test('a plan approved before the session is woken wakes nobody', async () => {
     target: { to: 'agent', name: 'csv' },
     text: `call agent_done ${JSON.stringify({ name: 'csv', report_path: path })}`,
   });
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   const { items } = await client.request('pending.list', { session: session.id });
   const item = items.find((entry) => entry.agent === 'csv')!;
   await client.request('pending.reply', {
@@ -256,13 +256,13 @@ test('a closed session is not started, and is woken once it is open again', asyn
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   await client.request('session.close', { session: session.id });
   const started = harness.runners.length;
   await settle();
   expect(harness.runners).toHaveLength(started);
   await client.request('session.resume', { session: session.id });
-  await vi.waitFor(() => expect(harness.runners.at(-1)!.sent).toHaveLength(1));
+  await vi.waitFor(() => expect(harness.runners.at(-1)!.sent).toHaveLength(1), LONG);
   expect(harness.runners.at(-1)!.sent[0]!.text).toContain('look ended');
 });
 
@@ -279,7 +279,7 @@ test('a restart between an end and its wake loses nothing, and tells it once', a
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   client.close();
   await booted.stop();
   const again = await serve(where);
@@ -353,7 +353,7 @@ async function endUnread(
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   client.close();
   await booted.stop();
   const store = openCarnetStore({ env: where.env });
@@ -422,8 +422,9 @@ test('a Stop holds after a restart, until the next message', async () => {
     target: { to: 'main' },
     text: 'go on',
   });
-  await vi.waitFor(() =>
-    expect(again.harness.runners.at(-1)!.sent.at(-1)!.text).toContain('agent look '),
+  await vi.waitFor(
+    () => expect(again.harness.runners.at(-1)!.sent.at(-1)!.text).toContain('agent look '),
+    LONG,
   );
 }, 20_000);
 
@@ -456,7 +457,7 @@ test('an agent that does not start wakes the session', async () => {
     mode: 'cold',
     mission: 'Look.',
   });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('failed: did not start: no process');
 });
 
@@ -483,7 +484,7 @@ test('an agent that sets itself blocked wakes the session once a turn, with its 
   await tell(block, block, handIn('no network'));
   await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   expect(wakes()[0]).toContain('blocked: no network');
-  await vi.waitFor(() => expect(shown).toContain('Session woken up · look blocked'));
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · look blocked'), LONG);
   await settle(TOGETHER * 2);
   expect(wakes()).toHaveLength(1);
   await tell(handIn('no key'));
@@ -506,26 +507,26 @@ test('an end a compaction took wakes the session when the turn ends without outp
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   expect(channel.context(session.id, 'compaction')).toContain('agent look ');
   await settle();
   main.report({ type: 'turn-end', reason: 'done' });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
 });
 
 test('an agent that fails again after a message wakes the session again', async () => {
   const { agent, wakes, shown, client, session } = await boot();
   const runner = await agent('look');
   runner.report({ type: 'turn-end', reason: 'failed' });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
-  await vi.waitFor(() => expect(shown).toContain('Session woken up · look failed'));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
+  await vi.waitFor(() => expect(shown).toContain('Session woken up · look failed'), LONG);
   await settle();
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
     text: 'fail again',
   });
-  await vi.waitFor(() => expect(wakes()).toHaveLength(2));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
 });
 
 test('an agent that dies again, its first death still unread, wakes the session', async () => {
@@ -542,7 +543,7 @@ test('an agent that dies again, its first death still unread, wakes the session'
   const resumed = harness.runners.at(-1)!;
   expect(resumed).not.toBe(runner);
   await resumed.close();
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
 });
 
 test('a finished agent asked something wakes the session for its hand-in once it stops', async () => {
@@ -551,7 +552,7 @@ test('a finished agent asked something wakes the session for its hand-in once it
   const done = vi.fn();
   client.on('agent.done', done);
   await handIn('look');
-  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  await vi.waitFor(() => expect(done).toHaveBeenCalled(), LONG);
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'look' },
@@ -573,13 +574,13 @@ test('a block, then work again, then a block in one turn wakes twice', async () 
   const update = (status: string, note: string) =>
     mcp.callTool({ name: 'agent_update', arguments: { name: 'look', status, note } });
   await update('blocked', 'no network');
-  await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(1), LONG);
   await update('blocked', 'no network');
   await settle();
   expect(wakes()).toHaveLength(1);
   await update('running', 'going on');
   await update('blocked', 'no key');
-  await vi.waitFor(() => expect(wakes()).toHaveLength(2));
+  await vi.waitFor(() => expect(wakes()).toHaveLength(2), LONG);
   expect(wakes()[1]).toContain('no key');
 });
 

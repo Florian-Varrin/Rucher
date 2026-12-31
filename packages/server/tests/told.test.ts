@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import type { EventPayload, MethodParams } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { bootHost } from './bare-host.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -232,7 +233,7 @@ test('a held queue keeps the wake until the supervisor writes again', async () =
   const activity = async () =>
     (await client.request('state.snapshot', {})).runners.find((runner) => runner.agent === null)
       ?.activity;
-  await vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  await vi.waitFor(async () => expect(await activity()).toBe('idle'), LONG);
   const before = main().sent.length;
   await passOn('api', 'Drop the cron.');
   await expect.poll(() => queued.length).toBe(1);
@@ -414,7 +415,7 @@ test('what a hook hands over is marked once the model writes, never for a cut tu
   await expect.poll(() => agentLines('look').length).toBeGreaterThan(0);
   expect(host.channel.context(id, 'tool')).toContain('agent look launched');
   await client.request('chat.interrupt', { session: id, target: { to: 'main' } });
-  await vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  await vi.waitFor(async () => expect(await activity()).toBe('idle'), LONG);
   await say('ask again');
   main().report({ type: 'delta', messageId: 'm1', text: 'ok' });
   await new Promise((resolve) => setTimeout(resolve, 100));

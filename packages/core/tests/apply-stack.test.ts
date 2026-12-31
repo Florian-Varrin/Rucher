@@ -18,6 +18,7 @@ import {
   staged,
   status,
 } from './apply-fixture.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 // Real repos and processes: slow beside the other suites.
 vi.setConfig({ testTimeout: 30_000 });
@@ -416,13 +417,15 @@ describe('a commit and hooks that move things', () => {
     hook(
       f.repo,
       'pre-commit',
-      'git stash push -q --keep-index; touch .git/held; sleep 1; git stash pop -q',
+      'git stash push -q --keep-index; touch .git/held; while [ -d .git ] && [ ! -e .git/go ]; do sleep 0.05; done; git stash pop -q',
     );
     const before = { files: files(f.repo), head: head(f.repo) };
 
     const commit = f.engine.commit(SESSION);
     await vi.waitFor(() => expect(existsSync(join(f.repo, '.git/held'))).toBe(true), 10_000);
-    await f.engine.stop();
+    const stopping = f.engine.stop();
+    writeFileSync(join(f.repo, '.git/go'), '');
+    await stopping;
 
     expect(await commit).toMatchObject({ done: false });
     expect(files(f.repo)).toEqual(before.files);
@@ -670,7 +673,7 @@ describe('apply.check before a commit', () => {
     await vi.waitFor(() => {
       const [entry] = carnetOf(f).applies.repo(f.repo).stack;
       expect(engine.waitingOn(entry!.id)).toMatchObject({ reason: 'the machine is full' });
-    });
+    }, LONG);
     expect(carnetOf(f).applies.locks()).toEqual([]);
     expect(await engine.commit(SESSION)).toMatchObject({
       done: false,
@@ -701,7 +704,7 @@ describe('apply.check before a commit', () => {
     });
 
     const commit = engine.commit(SESSION);
-    await vi.waitFor(() => expect(go).toBeDefined());
+    await vi.waitFor(() => expect(go).toBeDefined(), LONG);
     expect(await f.engine.unapply(SESSION, 'two')).toMatchObject({ done: true });
     go!();
     expect(await commit).toMatchObject({ done: false, blocked: [{ cause: 'target' }] });

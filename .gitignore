@@ -44,3 +44,6 @@ dist-ssr
 /scratch/
 /CLAUDE.md
 /Kookfile
+
+# What each test file ran, for test:linked
+/.linked-tests.json*

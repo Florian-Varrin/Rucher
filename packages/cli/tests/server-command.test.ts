@@ -50,6 +50,7 @@ import { newSessionInterface } from '../src/commands/launch.ts';
 import packageJson from '../package.json' with { type: 'json' };
 import { fakeHarness } from '../../server/tests/fake-harness.ts';
 import { makeIo, tempDirectory } from './helpers.ts';
+import { LONG } from '../../system/tests/patience.ts';
 
 const running: RunningServer[] = [];
 
@@ -293,7 +294,7 @@ test('chat shows a queued permission only once it reaches the head', async () =>
       await vi.waitFor(async () => {
         const { runners } = await other.request('state.snapshot', {});
         expect(runners[0]!.permissions).toHaveLength(2);
-      });
+      }, LONG);
       expect(io.output.join('')).not.toContain('Keep the cron?');
       yield 'y';
       await until(() => io.output.join('').includes('Keep the cron?'));
