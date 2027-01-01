@@ -6,7 +6,7 @@ import {
   type Session,
 } from '@rucher/carnet';
 import { chooseRun, type Harness, harnessOffText, kindBases, type RunChoice } from '@rucher/config';
-import { configLevels, resolvedConfig } from '../config.ts';
+import { launchConfig, resolvedConfig } from '../config.ts';
 import { type Effort, RucherError } from '@rucher/protocol';
 import { noRepoStepText } from '@rucher/render';
 import { mkdir, notesDirectory, realPath, reportsDirectory } from '@rucher/system';
@@ -49,13 +49,20 @@ function requireRunnable(
   const catalogue = harnessCatalogue(main, host);
   const unavailable = harness && catalogue(harness).unavailable;
   if (unavailable) refuse(`it was approved for ${harness}: ${unavailable}`);
-  if (
-    harness &&
-    resolvedConfig(carnet.env, carnet.workspace, { strict: false }).values.get(
-      `harness.${harness}.enabled`,
-    ) === false
-  ) {
-    refuse(`it was approved for ${harness}: ${harnessOffText(harness)}`);
+  if (harness) {
+    let off = false;
+    try {
+      off =
+        resolvedConfig(carnet.env, carnet.workspace, { strict: false }).values.get(
+          `harness.${harness}.enabled`,
+        ) === false;
+    } catch (error) {
+      if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+      // A fork, or a continue that its agent may carry on, starts: whether the harness is off
+      // cannot be known. A cold step is refused.
+      if (step.mode !== 'fork' && step.continue === undefined) throw error;
+    }
+    if (off) refuse(`it was approved for ${harness}: ${harnessOffText(harness)}`);
   }
   if (step.mode !== 'fork' || step.continue !== undefined) return;
   if (host.forkUnavailable) refuse(`it cannot fork: ${host.forkUnavailable}`);
@@ -69,7 +76,7 @@ function requireRunnable(
       model: main.model ?? undefined,
     },
     interface: main.interface,
-    config: configLevels(carnet.env, carnet.workspace, { strict: false }),
+    config: launchConfig(carnet.env, carnet.workspace, false),
     catalogue,
   }).issues.find((issue) => issue.type === 'fixed');
   if (fixed) refuse(fixed.message);
@@ -257,6 +264,8 @@ export function startPlanStep(
     // A new agent starts without what was reviewed until it is applied.
     if (reviewUnapplied(carnet, frozen)) return [];
   }
+  // A new agent: a cold one is refused when the config cannot be read.
+  if (step.mode !== 'fork') launchConfig(carnet.env, carnet.workspace, true);
   const target = targetOf(carnet, job, frozen);
   // Another loop holds it: it is taken once that one ends.
   if (target && heldBy(carnet, session, target.name)) return [];

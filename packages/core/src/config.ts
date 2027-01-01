@@ -15,6 +15,7 @@ import {
   usableWorkspaceConfig,
   type WorkspaceConfigOwner,
 } from '@rucher/config';
+import { RucherError } from '@rucher/protocol';
 import { rucherPaths } from '@rucher/system';
 import { heldGlobalConfig } from './config-store.ts';
 import { type CommandDirectories, takenCommandNames } from './preset-commands.ts';
@@ -81,6 +82,26 @@ export function resolvedConfig(
   options?: ConfigLevelsOptions,
 ): ResolvedConfig {
   return resolveConfig(configLevels(env, workspace, options));
+}
+
+/**
+ * Config a launch reads. A cold agent is refused when nothing valid can be read. A fork or a
+ * promotion starts: whether a harness is off cannot be known. A fork keeps the session's run; a
+ * promotion that continues keeps the agent's; one that starts a new agent is given that run.
+ */
+export function launchConfig(
+  env: NodeJS.ProcessEnv,
+  workspace: WorkspaceConfigOwner | null | undefined,
+  refuseBroken: boolean,
+): Omit<ConfigLevels, 'session'> {
+  try {
+    return configLevels(env, workspace, { strict: refuseBroken });
+  } catch (error) {
+    if (refuseBroken || !(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') {
+      throw error;
+    }
+    return configLevels(env, workspace, { strict: false, global: new Map() });
+  }
 }
 
 export interface Definitions {

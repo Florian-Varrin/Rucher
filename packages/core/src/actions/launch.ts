@@ -45,7 +45,7 @@ import {
   runPreset,
 } from '../launch-preset.ts';
 import { launchDocument, suggestAgentName } from '../launch-suggest.ts';
-import { allowedOfSession, configLevels } from '../config.ts';
+import { allowedOfSession, launchConfig } from '../config.ts';
 import { harnessCatalogue } from '../harnesses/served.ts';
 import { chooseRun, requireRun, type RunChoice } from '@rucher/config';
 import { jobOwner } from '../gestures.ts';
@@ -457,7 +457,8 @@ function createAgent(
       preset: preset && runPreset(preset),
       parent: cold ? undefined : parent,
       interface: main.interface,
-      config: configLevels(carnet.env, carnet.workspace, { strict: cold }),
+      // A promotion that starts a new agent is still a promotion.
+      config: launchConfig(carnet.env, carnet.workspace, cold && !input.origin),
       home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, {
         models: input.models,
@@ -875,7 +876,7 @@ function promoteAgent(
       effort: (current.effort ?? undefined) as Effort | undefined,
     },
     interface: main.interface,
-    config: configLevels(carnet.env, carnet.workspace, { strict: false }),
+    config: launchConfig(carnet.env, carnet.workspace, false),
     catalogue: harnessCatalogue(main, {
       models: input.models,
       efforts: server ? input.efforts : undefined,
@@ -983,6 +984,25 @@ function successorBrief(former: LaunchBrief, input: PromoteInput) {
   };
 }
 
+// run.allowed keeps the former run; when the config cannot be read, that run is said instead.
+function keptRun(
+  carnet: Carnet,
+  current: Agent,
+): Pick<CreateAgentInput, 'keep' | 'harness' | 'model'> {
+  const run = {
+    harness: (current.harness ?? undefined) as Harness | undefined,
+    model: current.model ?? undefined,
+  };
+  if (allowedOfSession(carnet.env, carnet.workspace).length) return { keep: run };
+  try {
+    launchConfig(carnet.env, carnet.workspace, true);
+    return {};
+  } catch (error) {
+    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+    return run;
+  }
+}
+
 // The new agent starts from what the old one produced, which closes.
 function promoteAsNew(
   carnet: Carnet,
@@ -1029,14 +1049,7 @@ function promoteAsNew(
       job: current.job ?? undefined,
       cold: true,
       mission,
-      ...(allowedOfSession(carnet.env, carnet.workspace).length
-        ? {
-            keep: {
-              harness: (current.harness ?? undefined) as Harness | undefined,
-              model: current.model ?? undefined,
-            },
-          }
-        : {}),
+      ...keptRun(carnet, current),
       ...successorBrief(asked, input),
       target: input.target,
       isolated: isolatedSpace,

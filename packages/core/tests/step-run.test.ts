@@ -157,3 +157,19 @@ test("a broken config is reported as the config's, not the step's", () => {
     chooseStepRun(carnet, SESSION, step({ kind: 'implement', mode: 'cold' }), host).issues,
   ).toMatchObject([{ type: 'config', field: 'config', source: 'config' }]);
 });
+
+test('a broken config with no last valid copy still chooses a fork or a promotion', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ atonomy: 'auto' }));
+  expect(chooseStepRun(carnet, SESSION, step({ kind: 'plan', mode: 'fork' }), host).issues).toEqual(
+    [],
+  );
+  expect(
+    chooseStepRun(carnet, SESSION, step({ kind: 'implement', continue: 's0' }), host, {
+      harness: 'claude-code',
+      model: 'opus',
+    }).issues,
+  ).toEqual([]);
+});

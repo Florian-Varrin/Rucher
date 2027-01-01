@@ -550,4 +550,24 @@ test('two typed launches keep a message each, and a refused one adds none', asyn
     ['You started', '/feature two'],
     ['You could not start', undefined],
   ]);
+  expect(actions!.at(-1)?.agents).toEqual([{ name: 'nothing', known: false }]);
+});
+
+test('a refused preset launch names the preset before the agent has a name', async () => {
+  const { client, session, preset, file, env } = await boot();
+  file(
+    globalConfigPath(rucherPaths(env).config),
+    JSON.stringify({ harness: { 'claude-code': { enabled: false } } }),
+  );
+  preset('look', '---\nkind: research\nmode: cold\n---\n');
+  await expect(
+    client.request('agent.create', { session: session.id, preset: 'look', mission: MISSION }),
+  ).rejects.toThrow(/off in Harnesses/);
+  const { actions } = await client.request('chat.history', { session: session.id });
+  expect(actions!.at(-1)).toMatchObject({
+    text: 'You could not start',
+    failed: true,
+    agents: [{ name: 'look', known: false }],
+    reason: expect.stringContaining('off in Harnesses'),
+  });
 });

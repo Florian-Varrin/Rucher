@@ -36,7 +36,7 @@ import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/rend
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import type { OpenSpecs } from './specs.ts';
-import { configLevels } from './config.ts';
+import { launchConfig } from './config.ts';
 import { harnessCatalogue, modelOffer, servedHarnessIds } from './harnesses/served.ts';
 import { configuredLevels } from './levels.ts';
 import { DISK_DOCUMENTS, textProblem } from './documents.ts';
@@ -240,7 +240,7 @@ export function suggestLaunch(
   } catch (error) {
     if (!(error instanceof RucherError) || error.code !== 'JOB_NOT_FOUND') throw error;
   }
-  let levels: ReturnType<typeof configLevels> | undefined;
+  let levels: ReturnType<typeof launchConfig> | undefined;
   const asked = (said: RunPair): ChooseRunInput => ({
     kind,
     bases: kindBases(carnet.kinds(), kind),
@@ -258,7 +258,7 @@ export function suggestLaunch(
   });
   // Undefined when the config cannot be read.
   const choice = attempt(() => {
-    levels = configLevels(carnet.env, carnet.workspace, { strict: mode === 'cold' });
+    levels = launchConfig(carnet.env, carnet.workspace, mode === 'cold');
     return chooseRun(asked({ harness: input.harness, model: input.model, effort: input.effort }));
   });
   // The one asked for is listed even when the server does not hold it, to say why.

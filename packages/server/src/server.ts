@@ -1493,9 +1493,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { level, session, agent };
   }
 
-  // A launch on a folder is named by the server: a refusal before that names its kind.
-  const startedName = ({ name, spec }: { name?: string | undefined; spec?: unknown }) =>
-    name ? [name] : spec ? [SPEC_KIND] : [];
+  // A launch on a folder or a preset is named by the server: a refusal before that names its kind or preset.
+  const startedName = ({
+    name,
+    spec,
+    preset,
+  }: {
+    name?: string | undefined;
+    spec?: unknown;
+    preset?: string | undefined;
+  }) => (name ? [name] : spec ? [SPEC_KIND] : preset ? [preset] : []);
 
   function attachSpec(
     workspace: string,

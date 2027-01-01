@@ -521,6 +521,7 @@ export {
   definitions,
   type Definitions,
   globalConfig,
+  launchConfig,
   resolvedConfig,
 } from './config.ts';
 export { globalConfigProblem } from './config-store.ts';

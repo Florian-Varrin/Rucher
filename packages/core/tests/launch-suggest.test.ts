@@ -285,6 +285,18 @@ test('a broken config is a problem of the suggestion, not its failure', () => {
   });
 });
 
+test('a broken config with no last valid copy is a problem of a cold suggestion only', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ atonomy: 'auto' }));
+  expect(suggest(carnet, { kind: 'plan', task: 'Cache the reads' }).problems).toEqual([]);
+  expect(suggest(carnet, { kind: 'research', mode: 'cold', mission: 'Look.' })).toMatchObject({
+    runSource: 'unresolved',
+    problems: [expect.stringContaining('atonomy')],
+  });
+});
+
 test('an unknown job is a problem of the suggestion, not its failure', () => {
   const { carnet } = withSession();
   expect(suggest(carnet, { kind: 'research', mode: 'cold', job: 99 })).toMatchObject({
