@@ -2088,9 +2088,16 @@ export class AgentRunners {
     agent: Agent,
     main: Session,
     how: How,
-    messages: readonly RunnerInput[],
+    messages: readonly Input[],
   ): Promise<void> {
     const { tokens } = this.options;
+    const toSend = messages.filter((message) => message.compact);
+    // Until it has a runner, a start that fails leaves them to the next.
+    const before = this.cutOff.get(agent.id) ?? [];
+    if (toSend.length > 0 && agent.role !== 'orchestrator') {
+      const ids = new Set(toSend.map((message) => message.id));
+      this.cutOff.set(agent.id, [...before.filter((kept) => !ids.has(kept.id)), ...toSend]);
+    }
     const harness = this.harnessOf(agent.harness);
     if (agent.harness && agent.harness !== harness.id) {
       throw new RucherError(
@@ -2172,12 +2179,14 @@ export class AgentRunners {
       tools: new Set(),
       sent: new Map(),
       news: new Map(),
-      toSend: messages.filter((message: Input) => message.compact),
+      toSend,
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
     live.briefing = { done, settle };
     this.live.set(agent.id, live);
+    if (before.length > 0) this.cutOff.set(agent.id, before);
+    else this.cutOff.delete(agent.id);
     void runner.harnessRef.then(
       (ref) => {
         if (ref !== (sessionId ?? agent.harnessRef) && this.live.get(agent.id) === live) {
@@ -2335,10 +2344,7 @@ export class AgentRunners {
     try {
       await this.dispatch(id, input, messageId, kept, options);
     } catch (error) {
-      if (kept && !this.keeps(this.locate(id).agent.session)) {
-        this.keepUnstarted(id, kept.input);
-        this.giveUp(id, messageId);
-      }
+      if (kept && !this.keeps(this.locate(id).agent.session)) this.giveUp(id, messageId);
       throw error;
     }
   }
@@ -3568,13 +3574,6 @@ export class AgentRunners {
     clearTimeout(live.resting);
     // Its room is free: not from within the stop that freed it.
     setImmediate(() => this.options.room.pump());
-  }
-
-  // A start that failed before it had a runner to release.
-  private keepUnstarted(id: number, input: Input): void {
-    if (!input.compact || this.live.has(id) || this.locate(id).agent.status === 'closed') return;
-    const kept = this.cutOff.get(id) ?? [];
-    if (!kept.some((one) => one.id === input.id)) this.cutOff.set(id, [...kept, input]);
   }
 
   private keepCutOff(live: AgentLive): void {

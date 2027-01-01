@@ -2864,21 +2864,61 @@ test('a runner that dies while its size is read leaves the round to the next', a
   await readOnce(pair);
 });
 
-test('a round whose resume fails to start goes with the next one', async () => {
-  const pair = await handedPair();
-  const { harness } = pair;
-  harness.live = { turnTokens: 0, context: HIGH };
+// Its harness refuses to resume it until the returned call.
+function refusing(harness: ReturnType<typeof fakeHarness>) {
   const resume = harness.resume.bind(harness);
-  let failed = 0;
+  const refused = { count: 0, end: () => void (harness.resume = resume) };
   harness.resume = () => {
-    failed += 1;
+    refused.count += 1;
     throw new Error('no binary');
   };
+  return refused;
+}
+
+test('a round whose resume fails to start goes with the next one', async () => {
+  const pair = await handedPair();
+  pair.harness.live = { turnTokens: 0, context: HIGH };
+  const refused = refusing(pair.harness);
   await round(pair).catch(() => undefined);
-  await until(() => failed === 1, 'the failed resume');
+  await until(() => refused.count === 1, 'the failed resume');
   await resumeCache(pair).catch(() => undefined);
-  await until(() => failed === 2, 'the second failed resume');
-  harness.resume = resume;
+  await until(() => refused.count === 2, 'the second failed resume');
+  refused.end();
+  await resumeCache(pair);
+  await readOnce(pair);
+});
+
+test('a round whose resume fails to start survives a server restart', async () => {
+  const pair = await handedPair();
+  const { root, env, server, client, session } = pair;
+  const refused = refusing(pair.harness);
+  await round(pair).catch(() => undefined);
+  await until(() => refused.count === 1, 'the failed resume');
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const client2 = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client2.close());
+  await client2.request('session.resume', { session: session.id });
+  await client2.request('agent.resume', { session: session.id, agents: ['cache'] });
+  await readOnce({ ...pair, harness: again.harness });
+});
+
+test('a round that waited for room, then fails to start, goes with the next one', async () => {
+  const room = toggled();
+  const pair = await handedPair(room.decider);
+  const refused = refusing(pair.harness);
+  room.full = true;
+  await round(pair).catch(() => undefined);
+  room.full = false;
+  await until(async () => {
+    await pair.client.request('server.status', {});
+    return refused.count === 1;
+  }, 'the failed resume');
+  refused.end();
   await resumeCache(pair);
   await readOnce(pair);
 });
