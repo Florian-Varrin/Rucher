@@ -477,6 +477,7 @@ onUnmounted(() => {
             :series="series"
             :unsaved="unsaved?.agent"
             :unsaved-item="unsavedItem"
+            :modal="modal"
             @edit="editProposal"
             @detail="host.openDetail"
             @plan="host.openDetail"

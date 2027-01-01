@@ -9,6 +9,7 @@ import {
   provide,
   ref,
   watch,
+  watchEffect,
 } from 'vue';
 import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
@@ -18,10 +19,12 @@ import { keepRows, type ViewItem, workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
+import type { Modal } from '../modal/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import TextEditor from '../ui/TextEditor.vue';
 import { cardKey, isTextField } from './keys.ts';
 import OptionList from './OptionList.vue';
+import PlanApproval from './PlanApproval.vue';
 import QuestionForm from './QuestionForm.vue';
 import { heldCall } from './raw.ts';
 import { cutBelow, optionRows } from './rows.ts';
@@ -35,6 +38,7 @@ const props = defineProps<{
   series: Series;
   session: string;
   item: PendingItem;
+  modal?: Modal | undefined;
   // The plan this item is about has an edit neither saved nor discarded.
   unsaved?: 'here' | 'elsewhere' | undefined;
 }>();
@@ -67,6 +71,14 @@ const writing = ref(false);
 const freeKey = ref<HTMLButtonElement | null>(null);
 const questions = ref<InstanceType<typeof QuestionForm> | null>(null);
 const options = ref<InstanceType<typeof OptionList> | null>(null);
+const planApproval = ref<InstanceType<typeof PlanApproval> | null>(null);
+const planAgent = computed(() =>
+  props.modal && props.item.detail?.type === 'plan' ? props.item.detail.agent : null,
+);
+const graphDrawn = ref(false);
+watchEffect(() => {
+  graphDrawn.value = planApproval.value?.drawn === true;
+});
 const position = computed(() => props.series.position());
 const locked = computed(() => state.busy || state.frozen !== null);
 const describedBy = computed(() => (props.item.note ? 'item-text item-note' : 'item-text'));
@@ -276,15 +288,23 @@ function keydown(event: KeyboardEvent): void {
     return;
   }
   if (event.altKey || event.isComposing) return;
+  const element = event.target as HTMLElement;
+  const inGraph = element.closest('[data-testid="plan-approval"]') !== null;
   if (key === 'Escape') {
     if (event.defaultPrevented) return;
     event.preventDefault();
     if (asking.value) back();
+    else if (inGraph) select(onFree.value ? rows.value.length : active.value);
     else props.series.leave();
     return;
   }
-  const element = event.target as HTMLElement;
+  if (inGraph) return;
   if (asking.value || isTextField(element)) return;
+  if (graphDrawn.value && key.toLowerCase() === 'g' && !event.shiftKey) {
+    event.preventDefault();
+    planApproval.value?.focus();
+    return;
+  }
   if (form.value) {
     if (key.toLowerCase() === 'i' && !event.shiftKey) {
       event.preventDefault();
@@ -326,6 +346,7 @@ defineExpose({ focus });
   <section
     ref="root"
     class="dock"
+    :class="{ 'with-plan': planAgent }"
     tabindex="-1"
     :aria-label="item.title"
     :aria-describedby="describedBy"
@@ -356,6 +377,17 @@ defineExpose({ focus });
         {{ visible(item.note) }}
       </p>
       <pre v-if="held.raw" data-testid="item-raw">{{ held.raw }}</pre>
+      <div v-if="planAgent && modal" class="plan-slot">
+        <PlanApproval
+          ref="planApproval"
+          :desk="desk"
+          :modal="modal"
+          :session="session"
+          :agent="planAgent"
+          :version="item.version"
+          :unsaved="unsaved"
+        />
+      </div>
 
       <div v-if="target && thread" class="thread" data-testid="item-thread">
         <ol role="log" aria-live="polite">
@@ -386,7 +418,12 @@ defineExpose({ focus });
       </div>
     </div>
 
-    <p v-if="overflows" class="hint more" :class="{ end: atEnd }" data-testid="item-more">
+    <p
+      v-if="overflows && !planAgent"
+      class="hint more"
+      :class="{ end: atEnd }"
+      data-testid="item-more"
+    >
       PgDn for more
     </p>
     <div ref="choices" class="choices" @scroll.capture="measureChoices">
@@ -515,6 +552,7 @@ defineExpose({ focus });
       <template v-else-if="onFree">Enter to write ·</template>
       <template v-else-if="hasFree">Enter to select · i to write ·</template>
       <template v-else-if="item.options.length > 0">Enter to select ·</template>
+      <template v-if="graphDrawn">{{ ' ' }}G for the graph ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
         {{ ' ' }}
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">
@@ -560,6 +598,37 @@ defineExpose({ focus });
 .about {
   flex: 0 100 auto;
   min-height: 1.7rem;
+}
+.dock.with-plan {
+  flex: 1 1 auto;
+  max-height: 100%;
+  gap: 6px;
+  padding: 10px 14px 8px;
+}
+.dock.with-plan .about {
+  flex: 1 1 auto;
+  min-height: 11rem;
+  overflow: hidden;
+  gap: 4px;
+}
+.dock.with-plan .note {
+  max-height: 2.8em;
+  overflow-y: auto;
+}
+.dock.with-plan .plan-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.dock.with-plan .choices {
+  min-height: 5.5rem;
+}
+.dock.with-plan .hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .choices {
   flex: 0 1 auto;

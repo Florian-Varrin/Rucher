@@ -1,0 +1,291 @@
+// @vitest-environment happy-dom
+import { createApp, nextTick } from 'vue';
+import { afterEach, expect, test } from 'vite-plus/test';
+import type { JobStepView, PendingItem, PendingOption } from '@rucher/protocol';
+import ItemDock from '../src/item/ItemDock.vue';
+import { createModal } from '../src/modal/store.ts';
+
+const option = (id: string): PendingOption => ({
+  id,
+  label: id,
+  recommended: id.startsWith('approve'),
+  role: 'act',
+  turn: false,
+  ask: [],
+});
+
+const step = (id: string, title: string): JobStepView => ({
+  step: { id, title, kind: 'implement', brief: { goal: title, why: 'w', done: 'd' } },
+  wave: 1,
+  column: 0,
+  row: 0,
+  after: [],
+  state: 'ready',
+  waitsOn: [],
+  move: null,
+  agent: null,
+  round: 0,
+  abbr: 'im',
+  runTag: 'claude·cold·opus·medium',
+  level: 2,
+});
+
+function item(extra: Partial<PendingItem> = {}): PendingItem {
+  return {
+    id: 'agent:1',
+    type: 'plan',
+    author: 'agent',
+    agent: 'cart',
+    job: { id: 1, title: 'Carts' },
+    title: 'cart asks',
+    text: 'Approve the plan?',
+    note: 'Two steps.',
+    options: [option('approve:1')],
+    freeText: 'Ask cart for changes',
+    detail: { type: 'plan', agent: 'cart' },
+    version: 1,
+    at: '2026-12-02T00:00:00.000Z',
+    ...extra,
+  };
+}
+
+const storage = {
+  data: new Map<string, string>(),
+  getItem(key: string) {
+    return this.data.get(key) ?? null;
+  },
+  setItem(key: string, value: string) {
+    this.data.set(key, value);
+  },
+  removeItem(key: string) {
+    this.data.delete(key);
+  },
+  key(index: number) {
+    return [...this.data.keys()][index] ?? null;
+  },
+  get length() {
+    return this.data.size;
+  },
+};
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+  storage.data.clear();
+});
+
+async function show(
+  plan: Record<string, unknown>,
+  extra: {
+    modal?: ReturnType<typeof createModal>;
+    versions?: Record<number, Record<string, unknown>>;
+  } = {},
+) {
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  const modal = extra.modal ?? createModal(storage);
+  const desk = {
+    state: { runners: [], snapshot: { harnesses: [] }, connection: 'open' },
+    request: (async (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params });
+      if (method === 'questions.list') return { questions: [] };
+      if (method === 'plan.stepChoices') {
+        return {
+          fields: [
+            {
+              field: 'model',
+              label: 'Model',
+              value: null,
+              choices: [
+                { value: null, label: 'Default · sonnet' },
+                { value: 'opus', label: 'Opus' },
+              ],
+            },
+          ],
+        };
+      }
+      if (method === 'plan.setStep') return { version: 2 };
+      if (method === 'plan.show') {
+        const version = params.version as number | undefined;
+        if (version !== undefined && extra.versions?.[version]) return extra.versions[version];
+        return {
+          version: 1,
+          author: 'agent',
+          content: '## Plan\n',
+          frozen: false,
+          stepEdit: {},
+          versions: [{ n: 1, author: 'agent', at: '' }],
+          ...plan,
+        };
+      }
+      throw new Error(method);
+    }) as never,
+  };
+  const host = document.body.appendChild(document.createElement('div'));
+  const app = createApp(ItemDock, {
+    desk,
+    chat: { thread: () => null, open: async () => {}, withdraw: async () => {} },
+    series: {
+      state: { typed: {}, option: null, busy: false, frozen: null, error: null, armedAt: 0 },
+      textOf: () => '',
+      position: () => ({ at: 1, of: 1 }),
+      leave: () => {},
+      reply: async () => {},
+    },
+    session: 's1',
+    item: item(),
+    modal,
+  });
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  await viWait();
+  return { host, sent, modal };
+}
+
+function key(target: EventTarget, name: string): void {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+}
+
+async function viWait() {
+  for (let i = 0; i < 20; i++) {
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test('a plan waiting for approval shows its graph on the card', async () => {
+  const { host } = await show({ steps: [step('s1', 'Cart store'), step('s2', 'Cart page')] });
+  expect(host.querySelector('[data-testid="plan-graph"]')).not.toBeNull();
+  expect(host.textContent).toContain('Cart store');
+  expect(host.textContent).toContain('G for the graph');
+});
+
+test('a plan with no steps block says there is no graph', async () => {
+  const { host } = await show({});
+  expect(host.querySelector('[data-testid="plan-graph"]')).toBeNull();
+  expect(host.querySelector('[data-testid="plan-approval-missing"]')?.textContent).toContain(
+    'no steps block',
+  );
+  expect(host.textContent).not.toContain('G for the graph');
+});
+
+test('a refused steps block says there is no graph when nothing can be drawn', async () => {
+  const { host } = await show({
+    problems: [{ field: 'steps', message: 'unreadable', line: 4 }],
+  });
+  expect(host.querySelector('[data-testid="plan-approval-missing"]')?.textContent).toContain(
+    'refused',
+  );
+});
+
+test('a refused block still draws the steps that can be shown', async () => {
+  const { host } = await show({
+    draft: [step('s1', 'Cart store')],
+    problems: [{ step: 's2', field: 'id', message: 'missing', line: 8 }],
+    undrawn: [{ title: 'Cart page', line: 8, problems: [{ field: 'id', message: 'missing' }] }],
+  });
+  expect(host.querySelector('[data-testid="plan-graph"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plan-approval-partial"]')?.textContent).toContain(
+    '1 of 2',
+  );
+});
+
+test('choosing a model on a step writes it through plan.setStep', async () => {
+  const { host, sent } = await show({ steps: [step('s1', 'Cart store')] });
+  host.querySelector<HTMLElement>('[data-step="s1"]')?.click();
+  await viWait();
+  const opus = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opus');
+  opus?.click();
+  await viWait();
+  expect(sent.some((one) => one.method === 'plan.setStep' && one.params.field === 'model')).toBe(
+    true,
+  );
+});
+
+test('an unchanged edit left in the modal does not block a step change', async () => {
+  const modal = createModal(storage);
+  modal.state.edits['s1/cart'] = {
+    session: 's1',
+    agent: 'cart',
+    text: '## Plan\n',
+    base: 1,
+    original: '## Plan\n',
+  };
+  const { host, sent } = await show({ steps: [step('s1', 'Cart store')] }, { modal });
+  host.querySelector<HTMLElement>('[data-step="s1"]')?.click();
+  await viWait();
+  const opus = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opus');
+  expect(opus).toBeDefined();
+  opus?.click();
+  await viWait();
+  expect(sent.some((one) => one.method === 'plan.setStep' && one.params.field === 'model')).toBe(
+    true,
+  );
+});
+
+test('Esc from the graph returns to the free answer when that row was selected', async () => {
+  const { host } = await show({ steps: [step('s1', 'Cart store')] });
+  const dock = host.querySelector<HTMLElement>('[data-testid="item-dock"]')!;
+  const free = host.querySelector<HTMLElement>('[data-testid="item-free"]')!;
+  free.focus();
+  await nextTick();
+  key(free, 'g');
+  await viWait();
+  const stepButton = host.querySelector<HTMLElement>('[data-step="s1"]')!;
+  expect(document.activeElement).toBe(stepButton);
+  key(stepButton, 'Enter');
+  await nextTick();
+  key(document.activeElement!, 'Escape');
+  await nextTick();
+  key(document.activeElement!, 'Escape');
+  await nextTick();
+  expect(document.activeElement).toBe(free);
+  expect(dock.contains(document.activeElement)).toBe(true);
+});
+
+test('the card says when the agent handed in without the user edit', async () => {
+  const { host } = await show(
+    {
+      version: 3,
+      author: 'agent',
+      content: '## Plan\n',
+      steps: [step('s1', 'Cart store')],
+      versions: [
+        { n: 1, author: 'agent', at: '' },
+        { n: 2, author: 'supervisor', at: '' },
+        { n: 3, author: 'agent', at: '' },
+      ],
+    },
+    {
+      versions: {
+        1: {
+          version: 1,
+          author: 'agent',
+          content: '## Plan\n',
+          frozen: false,
+          stepEdit: {},
+          versions: [{ n: 1, author: 'agent', at: '' }],
+        },
+        2: {
+          version: 2,
+          author: 'supervisor',
+          content: '## Plan\nrun: { model: opus }\n',
+          frozen: false,
+          stepEdit: {},
+          versions: [
+            { n: 1, author: 'agent', at: '' },
+            { n: 2, author: 'supervisor', at: '' },
+          ],
+        },
+      },
+    },
+  );
+  expect(host.querySelector('[data-testid="plan-approval-dropped"]')?.textContent).toContain(
+    'handed in without your edit (version 2)',
+  );
+  expect(host.querySelector('[data-testid="plan-approval-dropped"]')?.textContent).toContain(
+    'Ctrl+O to compare',
+  );
+});
