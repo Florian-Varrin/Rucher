@@ -1,0 +1,24 @@
+{
+  "method": "instructions.delete",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 102,
+    "method": "instructions.delete",
+    "params": {
+      "id": "rules/check.md"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 102,
+    "result": {
+      "id": "rules/check.md",
+      "path": "/home/dev/.config/rucher/rules/check.md",
+      "label": "check",
+      "editable": true,
+      "group": "Rules for every agent",
+      "note": "Nothing yet",
+      "exists": false
+    }
+  }
+}

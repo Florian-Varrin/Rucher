@@ -20,6 +20,7 @@ const props = defineProps<{
   // Never vim: a single Esc belongs to what holds the field.
   plain?: boolean;
   cursorAtEnd?: boolean;
+  readonly?: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -30,6 +31,7 @@ const host = ref<HTMLElement | null>(null);
 let view: EditorView | null = null;
 const vimSlot = new Compartment();
 const hint = new Compartment();
+const lock = new Compartment();
 
 function vimState() {
   const cm = view && getCM(view);
@@ -142,6 +144,10 @@ onMounted(() => {
           '&.cm-focused': { outline: '1px solid var(--focus)' },
         }),
         hint.of(placeholderText(props.placeholder ?? '')),
+        lock.of([
+          EditorView.editable.of(!props.readonly),
+          EditorState.readOnly.of(props.readonly === true),
+        ]),
         attributes(),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString());
@@ -182,6 +188,17 @@ watch(
 watch(
   () => props.placeholder,
   (text) => view?.dispatch({ effects: hint.reconfigure(placeholderText(text ?? '')) }),
+);
+watch(
+  () => props.readonly,
+  (readonly) => {
+    view?.dispatch({
+      effects: lock.reconfigure([
+        EditorView.editable.of(!readonly),
+        EditorState.readOnly.of(readonly === true),
+      ]),
+    });
+  },
 );
 
 defineExpose({ focus: () => view?.focus() });

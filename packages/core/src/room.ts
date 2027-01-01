@@ -11,6 +11,7 @@ import { RucherError } from '@rucher/protocol';
 import type { PassedLimit } from '@rucher/render';
 import type { MachineMonitor, SensorReading } from '@rucher/system';
 import { globalConfig } from './config.ts';
+import { globalConfigProblem } from './config-store.ts';
 
 /** How long what has no room is passed by lighter ones, before nothing passes it. */
 export const PATIENCE_MS = 10 * 60_000;
@@ -136,10 +137,11 @@ export interface MachineConfig {
 
 /** The global config, or while it is broken the one that last loaded. */
 export function machineConfig(env: NodeJS.ProcessEnv): MachineConfig {
+  const problem = globalConfigProblem(env);
   try {
     const global = globalConfig(env);
-    lastLoaded.set(env, global);
-    return { global };
+    if (!problem) lastLoaded.set(env, global);
+    return problem ? { global, problem: problem.message } : { global };
   } catch (error) {
     if (!(error instanceof RucherError)) throw error;
     const last = lastLoaded.get(env);

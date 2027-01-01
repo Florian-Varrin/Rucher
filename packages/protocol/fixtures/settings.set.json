@@ -1,0 +1,52 @@
+{
+  "method": "settings.set",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 81,
+    "method": "settings.set",
+    "params": {
+      "workspace": "shop",
+      "key": "apply.check",
+      "value": "pnpm typecheck"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 81,
+    "result": {
+      "setting": {
+        "group": null,
+        "values": null,
+        "version": null,
+        "error": null,
+        "locked": null,
+        "unit": null,
+        "placeholder": "none",
+        "input": "text",
+        "typed": "pnpm typecheck",
+        "parts": null,
+        "columns": null,
+        "choices": null,
+        "reading": null,
+        "changed": true,
+        "reset": "Use the inherited value",
+        "key": "apply.check",
+        "label": "Check command",
+        "explanation": "Runs after every apply and before every commit. Keep it light, for example a type check.",
+        "category": "general",
+        "control": "text",
+        "value": "pnpm typecheck",
+        "source": {
+          "level": "workspace",
+          "origin": "key"
+        },
+        "default": "",
+        "inherited": "",
+        "sourceText": "Set here, instead of the default.",
+        "fixed": null
+      },
+      "undo": "apply.check:1",
+      "message": "Saved to workspace.json."
+    }
+  }
+}

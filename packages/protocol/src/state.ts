@@ -144,6 +144,8 @@ export const LaunchProposalFieldsSchema = z.object({
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
+  // The person named the harness or model.
+  person: z.literal(true).optional(),
   effort: EffortSchema.optional(),
   level: LevelSchema.optional(),
   repo: z.string().min(1).optional(),

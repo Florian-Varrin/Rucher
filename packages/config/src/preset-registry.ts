@@ -12,6 +12,7 @@ import {
   type Definition,
   type DefinitionOwner,
   definitionDirectories,
+  type DraftFile,
   type Layered,
   type LayerProblem,
   loadLayered,
@@ -70,6 +71,16 @@ function presetFields(meta: Record<string, unknown>): PresetFields {
   return parsed.data!;
 }
 
+function presetFieldsPartial(meta: Record<string, unknown>): PresetFields {
+  const fields: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(PresetFieldsSchema.shape)) {
+    if (meta[key] === undefined) continue;
+    const parsed = schema.safeParse(meta[key]);
+    if (parsed.success) fields[key] = parsed.data;
+  }
+  return fields as PresetFields;
+}
+
 // Another harness has its own models and efforts, so none of the base's is kept.
 export function mergeRun(base: RunPair | undefined, child: RunPair): RunPair {
   const moved = child.harness && child.harness !== (base?.harness ?? DEFAULT_HARNESS);
@@ -101,6 +112,7 @@ export function loadPresets(
   userFolder: string,
   workspace?: DefinitionOwner | null,
   commands: PresetCommandNames = { shipped: new Map(), files: new Map() },
+  draft?: DraftFile,
 ): PresetRegistry {
   const { shipped, files } = commands;
   const layered = loadLayered<PresetFields>({
@@ -111,6 +123,7 @@ export function loadPresets(
     })),
     directories: definitionDirectories(PRESETS_DIRECTORY, userFolder, workspace),
     parse: presetFields,
+    parsePartial: presetFieldsPartial,
     merge: (base, child) => ({
       ...base,
       ...child,
@@ -122,6 +135,7 @@ export function loadPresets(
         .filter((name) => shipped.has(name))
         .map((name) => ({ name, message: `name: /${name} is already ${shipped.get(name)}` })),
     fallback: true,
+    draft,
     // What it checks against, kinds and commands, is not in its own folders.
     uncached: true,
   });

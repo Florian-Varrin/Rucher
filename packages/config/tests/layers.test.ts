@@ -113,6 +113,26 @@ test('unknown bases, cycles, invalid files, failed checks and twins are problems
   expect([...resolved.keys()]).toEqual(['base']);
 });
 
+test('a draft is read in place of its file and is never cached', () => {
+  const user = layer({ 'mine.md': '---\na: 2\n---\nMine.\n' });
+  const path = join(user, 'mine.md');
+  const drafted = loadLayered<Values>({
+    builtIns: [{ name: 'base', value: { a: 1, b: 1 }, body: 'Built in.' }],
+    directories: [
+      { layer: 'user', path: user },
+      { layer: 'workspace', path: layer({}) },
+    ],
+    parse: (meta) => meta,
+    merge: (base, child) => ({ ...base, ...child }),
+    draft: { path, source: '---\na: 9\n---\nDraft.\n' },
+  });
+  expect(drafted.resolved.get('mine')!.value).toMatchObject({ a: 9 });
+  expect(drafted.resolved.get('mine')!.body).toBe('Draft.');
+  expect(load({ 'mine.md': '---\na: 2\n---\nMine.\n' }).resolved.get('mine')!.value).toMatchObject({
+    a: 2,
+  });
+});
+
 test('a missing directory is an empty layer', () => {
   const { resolved, problems } = loadLayered<Values>({
     builtIns: [{ name: 'base', value: {} }],

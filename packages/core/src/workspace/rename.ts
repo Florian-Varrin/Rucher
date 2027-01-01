@@ -12,6 +12,7 @@ import {
   workspaceDefinition,
   writeFile,
 } from '@rucher/system';
+import { workspaceOriginalsFolder } from '../definition-files.ts';
 import { renderRunDirectory } from '../render.ts';
 import {
   renameWorkspaceRows,
@@ -71,6 +72,10 @@ function requireFree(db: DatabaseSync, name: string, env: NodeJS.ProcessEnv): vo
       ? 'a definition folder'
       : null,
     exists(defaultRunDirectory(name, env)) ? 'a run directory' : null,
+    exists(workspaceOriginalsFolder(env, 'kinds', name)) ||
+    exists(workspaceOriginalsFolder(env, 'presets', name))
+      ? 'stored originals'
+      : null,
     rows.sessions > 0 ? 'sessions kept after a drop' : null,
   ].filter((reason): reason is string => reason !== null);
   if (taken.length) {
@@ -105,6 +110,15 @@ export function planWorkspaceRename(
   const runDirectory = defaultRunDirectory(to, env);
   if (exists(workspace.runDirectory)) {
     moves.push({ what: 'run directory', from: workspace.runDirectory, to: runDirectory });
+  }
+  for (const family of ['kinds', 'presets'] as const) {
+    const fromFolder = workspaceOriginalsFolder(env, family, from);
+    if (!exists(fromFolder)) continue;
+    moves.push({
+      what: `${family} originals`,
+      from: fromFolder,
+      to: workspaceOriginalsFolder(env, family, to),
+    });
   }
   const trees = findGitTrees(workspace.runDirectory).map((tree) => ({
     ...tree,

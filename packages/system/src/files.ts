@@ -61,14 +61,19 @@ export function removeFile(path: string): void {
 }
 
 // A reader never sees a half-written file: a watcher reloading it mid-write would read it as invalid.
-export function writeFileAtomic(path: string, text: string): void {
+export function writeFileAtomic(path: string, text: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  // A file that is replaced keeps its permissions.
-  const mode = statSync(path, { throwIfNoEntry: false })?.mode;
-  writeFileSync(temporary, text, mode === undefined ? {} : { mode });
-  if (mode !== undefined) chmodSync(temporary, mode);
-  renameSync(temporary, path);
+  // A file that is replaced keeps its permissions, unless a mode is given.
+  const kept = mode ?? statSync(path, { throwIfNoEntry: false })?.mode;
+  try {
+    writeFileSync(temporary, text, kept === undefined ? {} : { mode: kept });
+    if (kept !== undefined) chmodSync(temporary, kept);
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 export function exists(path: string): boolean {

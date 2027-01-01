@@ -1,8 +1,11 @@
 import { RucherError } from '@rucher/protocol';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { jsonProblem } from './json.ts';
+import { lastValidGlobalPath, readLastValid } from './last-valid.ts';
 import { machineProblems } from './machine.ts';
 import {
+  HARNESS_ELSEWHERE,
   MACHINE_ELSEWHERE,
   obsoleteKeys,
   obsoleteMessage,
@@ -17,20 +20,30 @@ export function globalConfigPath(userFolder: string): string {
 }
 
 export function readJson(path: string): unknown {
+  const text = readFileSync(path, 'utf8');
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    return JSON.parse(text);
   } catch (error) {
-    throw new RucherError(
-      'CONFIG_INVALID',
-      `${path}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new RucherError('CONFIG_INVALID', jsonProblem(path, text, error).message);
   }
 }
 
-export function loadGlobalConfig(userFolder: string): Source {
-  const path = globalConfigPath(userFolder);
-  if (!existsSync(path)) return new Map();
-  const source = parseConfig(readJson(path), path);
+export interface GlobalConfigRead {
+  source: Source;
+  text?: string | undefined;
+  problem?: string | undefined;
+  line?: number | null | undefined;
+  held?: boolean | undefined;
+}
+
+export function parseGlobalText(text: string, path: string): Source {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new RucherError('CONFIG_INVALID', jsonProblem(path, text, error).message);
+  }
+  const source = parseConfig(value, path);
   const problems = machineProblems(source);
   if (problems.length) {
     throw new RucherError('CONFIG_INVALID', `${path}: ${problems.join('; ')}`);
@@ -38,7 +51,41 @@ export function loadGlobalConfig(userFolder: string): Source {
   return source;
 }
 
-const WORKSPACE_KEYS = ['name', 'repos', 'harnesses', 'specs'];
+export function inspectGlobalConfig(userFolder: string): GlobalConfigRead {
+  const path = globalConfigPath(userFolder);
+  if (!existsSync(path)) return { source: new Map() };
+  const text = readFileSync(path, 'utf8');
+  try {
+    return { source: parseGlobalText(text, path), text };
+  } catch (error) {
+    if (!(error instanceof RucherError)) throw error;
+    const line = /invalid JSON at line (\d+)/.exec(error.message);
+    return {
+      source: new Map(),
+      text,
+      problem: error.message,
+      line: line ? Number(line[1]) : null,
+    };
+  }
+}
+
+export function loadGlobalConfig(userFolder: string, stateFolder?: string): Source {
+  const live = inspectGlobalConfig(userFolder);
+  if (!live.problem) return live.source;
+  if (stateFolder) {
+    const kept = readLastValid(lastValidGlobalPath(stateFolder));
+    if (kept !== undefined) {
+      try {
+        return parseGlobalText(kept, lastValidGlobalPath(stateFolder));
+      } catch {
+        // A copy that no longer parses is ignored: the live error stands.
+      }
+    }
+  }
+  throw new RucherError('CONFIG_INVALID', live.problem);
+}
+
+const WORKSPACE_KEYS = ['name', 'repos', 'harnesses', 'specs', 'hosts', 'backends'];
 
 /** The config keys of a workspace.json; any other key besides the workspace's own is refused. */
 export function workspaceConfig(file: Record<string, unknown>, origin: string): Source {
@@ -47,6 +94,9 @@ export function workspaceConfig(file: Record<string, unknown>, origin: string): 
   );
   if ('machine' in picked) {
     throw new RucherError('CONFIG_INVALID', `${origin}: ${MACHINE_ELSEWHERE}`);
+  }
+  if ('harness' in picked) {
+    throw new RucherError('CONFIG_INVALID', `${origin}: ${HARNESS_ELSEWHERE}`);
   }
   return parseConfig(picked, origin);
 }

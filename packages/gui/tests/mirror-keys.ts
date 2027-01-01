@@ -7,6 +7,7 @@
 
 const READS = 'Writes nothing';
 const DEFINITIONS = 'Writes definition files, which no view of the desk shows';
+const SETTINGS = 'The Settings window is not built yet';
 
 export const NO_SCENARIO: Record<string, string> = {
   initialize: 'The handshake, made by every app',
@@ -36,8 +37,33 @@ export const NO_SCENARIO: Record<string, string> = {
   'kinds.save': DEFINITIONS,
   'kinds.customize': DEFINITIONS,
   'kinds.delete': DEFINITIONS,
+  'kinds.rename': DEFINITIONS,
+  'kinds.original': DEFINITIONS,
+  'kinds.undo': DEFINITIONS,
   'presets.list': READS,
+  'presets.show': READS,
+  'presets.check': READS,
+  'presets.save': SETTINGS,
+  'presets.customize': SETTINGS,
+  'presets.delete': SETTINGS,
+  'presets.rename': SETTINGS,
+  'presets.original': SETTINGS,
+  'presets.undo': SETTINGS,
   'config.show': READS,
+  'settings.list': READS,
+  'settings.set': SETTINGS,
+  'settings.reset': SETTINGS,
+  'settings.undo': SETTINGS,
+  'instructions.list': READS,
+  'instructions.show': READS,
+  'instructions.save': SETTINGS,
+  'instructions.rename': SETTINGS,
+  'instructions.delete': SETTINGS,
+  'harness.loginStatus': READS,
+  'harness.login': SETTINGS,
+  'harness.loginCancel': SETTINGS,
+  'keys.set': SETTINGS,
+  'keys.reveal': SETTINGS,
   'apply.status': READS,
   'ref.list': READS,
   'spec.list': READS,

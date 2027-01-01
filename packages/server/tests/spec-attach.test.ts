@@ -40,8 +40,8 @@ async function served() {
   const { definition } = createWorkspace('shop', { repos: [], env });
   createWorkspace('blog', { repos: [], env });
   const file = join(definition, 'workspace.json');
-  // Written by hand: an unknown key, four spaces, an inline list.
-  const source = '{\n    "repos": [],\n    "mine": [1, 2],\n    "harnesses": {}\n}\n';
+  // Written by hand: four spaces and an inline list.
+  const source = '{\n    "repos": [],\n    "harnesses": {}\n}\n';
   writeFileSync(file, source);
   const server = await startServer({
     env,
@@ -159,6 +159,16 @@ test('a move onto the same holder keeps the attachment, whatever else the holder
     to: { ...onSession, level: 'workspace' },
   });
   expect(await holders()).toEqual(['workspace']);
+});
+
+test('a broken workspace.json refuses attach and leaves the file', async () => {
+  const { client, file, written, holders, at } = await served();
+  writeFileSync(file, '{ broken');
+  await expect(client.request('spec.attach', { ...at, holder: onWorkspace })).rejects.toThrow(
+    /workspace\.json/,
+  );
+  expect(written()).toBe('{ broken');
+  expect(await holders()).toEqual([]);
 });
 
 test('a holder that names no owner of the workspace is refused', async () => {

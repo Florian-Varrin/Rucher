@@ -25,14 +25,17 @@ function text(fields: Record<string, unknown>, key: string): string | undefined 
 function toolCall(tool: string, input: unknown, cwd?: string): ToolCall {
   const fields =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
-  const filePath = PATH_FIELDS.map((key) => text(fields, key)).find(Boolean);
+  const given = PATH_FIELDS.map((key) => text(fields, key)).find(Boolean);
+  const from = text(fields, 'cwd') ?? cwd;
+  const search = tool === 'Grep' || tool === 'SemanticSearch';
   let action = Object.hasOwn(ACTIONS, tool) ? ACTIONS[tool]! : 'other';
-  if (tool === 'FetchMcpResource' && !filePath) action = 'other';
+  if (tool === 'FetchMcpResource' && !given) action = 'other';
   return {
     action,
-    filePath,
+    filePath: given ?? (search ? from : undefined),
     command: text(fields, 'command'),
-    cwd: text(fields, 'cwd') ?? cwd,
+    cwd: from,
+    ...(search ? { search: true } : {}),
   };
 }
 

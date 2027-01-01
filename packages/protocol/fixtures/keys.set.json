@@ -1,0 +1,20 @@
+{
+  "method": "keys.set",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "method": "keys.set",
+    "params": {
+      "id": "typesafe",
+      "value": "example-key-not-real"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "result": {
+      "id": "typesafe",
+      "set": true
+    }
+  }
+}

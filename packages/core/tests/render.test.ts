@@ -59,6 +59,7 @@ test('render copies the instructions with the marker, generates CLAUDE.md and th
       deny: ['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)', 'Edit(/glossary.md)'],
     },
     enabledPlugins: { 'rucher@rucher': false, 'rucher-beta@rucher': false },
+    autoMemoryEnabled: false,
   });
   expect(renderRunDirectory(workspace).written).toEqual([]);
 });
@@ -208,15 +209,10 @@ test('a hand-written file in the run directory harnesses folder stays', () => {
   expect(existsSync(join(workspace.runDirectory, 'harnesses', 'mine.md'))).toBe(true);
 });
 
-test('a repo with only an AGENTS.md is imported, checked on every render', () => {
+test('a repo AGENTS.md is listed to the agent, not imported into the run directory', () => {
   const { workspace, api } = shop();
   writeFileSync(join(api, 'AGENTS.md'), 'API rules\n');
   renderRunDirectory(workspace);
-  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(
-    `${MARKDOWN_MARKER}@AGENTS.md\n@${join(api, 'AGENTS.md')}\n`,
-  );
-  writeFileSync(join(api, 'CLAUDE.md'), 'API rules for Claude\n');
-  expect(renderRunDirectory(workspace).written).toEqual(['CLAUDE.md']);
   expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}@AGENTS.md\n`);
 });
 

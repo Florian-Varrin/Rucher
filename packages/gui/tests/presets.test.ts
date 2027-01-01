@@ -26,6 +26,7 @@ const row = (name: string, over: Partial<PresetsListed['presets'][number]> = {})
   kind: 'plan',
   mode: 'fork' as const,
   run: null,
+  level: null,
   text: '',
   ...over,
 });

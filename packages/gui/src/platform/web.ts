@@ -53,5 +53,8 @@ export function webPlatform(options: WebOptions): Platform {
     setTitle(title) {
       document.title = title;
     },
+    async openFile(path) {
+      window.prompt('File', path);
+    },
   };
 }

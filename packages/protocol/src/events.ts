@@ -32,6 +32,11 @@ import {
 } from './server.ts';
 import { RoomChangedEventSchema } from './room.ts';
 import { PresetsChangedEventSchema } from './catalog.ts';
+import {
+  HarnessLoginEventSchema,
+  InstructionsChangedEventSchema,
+  SettingsChangedEventSchema,
+} from './settings.ts';
 
 // Payloads of events caused by a command carry the command's `actor`. Carnet state (agents, questions,
 // findings, discussions, the Main line) reaches clients only through `changes`: an event names only
@@ -70,6 +75,9 @@ export const EVENTS = {
   'apply.changed': finalEvent(ApplyChangedEventSchema),
   'apply.blocked': finalEvent(ApplyBlockedEventSchema),
   'presets.changed': finalEvent(PresetsChangedEventSchema),
+  'settings.changed': finalEvent(SettingsChangedEventSchema),
+  'instructions.changed': finalEvent(InstructionsChangedEventSchema),
+  'harness.login': finalEvent(HarnessLoginEventSchema),
   'machine.changed': finalEvent(MachineChangedEventSchema),
   // Absent on an older server.
   'room.changed': finalEvent(RoomChangedEventSchema),

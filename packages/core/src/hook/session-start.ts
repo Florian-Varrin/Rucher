@@ -10,6 +10,7 @@ import { specMap } from '../spec-map.ts';
 import { type Reference } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import type { HookEnv, HookSessionPayload, Session } from '@rucher/carnet';
+import { allowedPickLine } from '../config.ts';
 
 export interface SessionStartResult {
   session: Session;
@@ -79,6 +80,8 @@ export function sessionContext(
   reserved = 0,
 ): string[] {
   const parts: string[] = [];
+  const allowed = allowedPickLine(carnet.env, carnet.workspace);
+  if (allowed) parts.push(allowed);
   if (source === 'resume') parts.push(resumeSummary(carnet, session));
   if (source === 'compact' || source === 'clear') {
     const digest = carnet.status.digest(session);

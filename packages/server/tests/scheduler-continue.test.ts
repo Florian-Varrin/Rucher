@@ -107,7 +107,7 @@ test('an agent promoted off its plan keeps its step until the new work is in', a
   expect(s.named()).toEqual(['ttl', 'alpha']);
 });
 
-test('a broken waves.launch asks, and leaves what waits readable', async () => {
+test('a broken waves.launch keeps the last valid value, and leaves what waits readable', async () => {
   const s = await boot(AUTO);
   await s.approve(plan(research('s1', 'alpha'), research('s2', 'bravo', ', deps: [s1]')));
   await s.started('alpha');
@@ -115,7 +115,8 @@ test('a broken waves.launch asks, and leaves what waits readable', async () => {
   configure(s, { waves: { launch: 'never' } });
   await s.handIn('alpha');
   await s.client().request('agent.close', { session: s.id, agent: 'alpha' });
-  await expect.poll(() => ids(s)).toContain(`wave:${s.job()}:2`);
+  await s.started('bravo');
+  expect((await s.pending()).filter((item) => item.id.startsWith('wave:'))).toEqual([]);
 });
 
 test('steps that are ready in a session not open say they wait for it', async () => {

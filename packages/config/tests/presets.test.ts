@@ -19,6 +19,8 @@ function setup(commands?: PresetCommandNames) {
   };
   const workspace = { definition };
   return {
+    user,
+    workspace,
     preset: (name: string, text: string) => write(user, 'presets', name, text),
     shared: (name: string, text: string) => write(definition, 'presets', name, text),
     kind: (name: string, text: string) => write(user, 'kinds', name, text),
@@ -126,6 +128,24 @@ test('mode cold needs a kind a cold agent can run', () => {
   );
   preset('jot', '---\nkind: notes\nmode: cold\n---\n');
   expect(load().problems[0]?.message).toContain('mode: cold needs a built-in kind');
+});
+
+test('a draft is read in place of its file, and a partial draft still merges', () => {
+  const { preset, load, user, workspace } = setup();
+  preset('study', '---\nkind: research\nmode: cold\n---\nOld.\n');
+  const path = [...load().all].find((definition) => definition.name === 'study')!.path!;
+  const kinds = loadKinds(user, workspace);
+  const drafted = loadPresets(kinds, user, workspace, undefined, {
+    path,
+    source: '---\nkind: research\nmode: cold\n---\nNew.\n',
+  });
+  expect(presetText(drafted.resolved.get('study')!)).toBe('New.');
+  const partial = loadPresets(kinds, user, workspace, undefined, {
+    path,
+    source: '---\nkind: research\nmode: nope\n---\nNew.\n',
+  });
+  expect(partial.problems[0]?.message).toMatch(/mode/);
+  expect(partial.merged.get(partial.top.get('study')!)?.value.kind).toBe('research');
 });
 
 test('a shipped command refuses its name, a file only warns', () => {

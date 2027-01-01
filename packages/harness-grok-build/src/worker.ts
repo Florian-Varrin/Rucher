@@ -64,6 +64,8 @@ let asked = 0;
 let sandboxed = false;
 // One run at a time: the SDK refuses a second one.
 let chain: Promise<void> = Promise.resolve();
+let loginAbort: AbortController | undefined;
+let loginWas: 'out' | 'expired' | 'in' = 'out';
 
 function post(message: FromWorker): void {
   if (process.connected) process.send!(message);
@@ -98,6 +100,84 @@ async function probe(): Promise<void> {
   } catch (error) {
     post({ type: 'probed', failure: failure(error) });
   }
+}
+
+function envKey(): string | undefined {
+  return ENV_KEYS.find((name) => process.env[name]);
+}
+
+function tellLogin(
+  state: 'out' | 'wait' | 'in' | 'expired' | 'env',
+  variable: string | null = null,
+  error: string | null = null,
+): void {
+  post({ type: 'login', state, variable, error });
+}
+
+// status() reads expired as logged-out. The store still holds the expired record, key included:
+// only the date is looked at, and nothing of it is posted.
+async function storedExpired(sdk: Sdk): Promise<boolean> {
+  try {
+    const stored = await new sdk.FileCredentialStore().load();
+    return !!stored?.apiKeyExpiresAtMs && stored.apiKeyExpiresAtMs <= Date.now();
+  } catch {
+    return false;
+  }
+}
+
+async function loginStatus(): Promise<void> {
+  try {
+    const variable = envKey();
+    if (variable) return tellLogin('env', variable);
+    if (loginAbort) return tellLogin('wait');
+    const sdk = await load();
+    const { status } = await sdk.Cursor.auth.status();
+    if (status === 'logged-in') return tellLogin('in');
+    tellLogin((await storedExpired(sdk)) ? 'expired' : 'out');
+  } catch (error) {
+    const missing = failure(error).kind === 'missing';
+    tellLogin('out', null, missing ? 'Grok Build is not installed' : 'Sign-in status failed');
+  }
+}
+
+function canOpenBrowser(): boolean {
+  return (
+    !process.env.NO_OPEN_BROWSER &&
+    !(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY)
+  );
+}
+
+async function login(): Promise<void> {
+  const variable = envKey();
+  if (variable) return tellLogin('env', variable);
+  if (loginAbort) return tellLogin('wait');
+  loginAbort = new AbortController();
+  loginWas = 'out';
+  try {
+    const sdk = await load();
+    if (loginAbort.signal.aborted) throw new Error('aborted');
+    const { status } = await sdk.Cursor.auth.status();
+    loginWas = status === 'logged-in' ? 'in' : (await storedExpired(sdk)) ? 'expired' : 'out';
+    if (loginAbort.signal.aborted) throw new Error('aborted');
+    tellLogin('wait');
+    if (!canOpenBrowser()) {
+      loginAbort = undefined;
+      return tellLogin(loginWas, null, 'No browser could be opened');
+    }
+    // The result holds the minted key: nothing of it is kept or posted. The SDK opens the page.
+    await sdk.Cursor.auth.login({ signal: loginAbort.signal, openBrowser: true });
+    loginAbort = undefined;
+    tellLogin('in');
+  } catch {
+    const cancelled = loginAbort?.signal.aborted;
+    loginAbort = undefined;
+    if (cancelled) return tellLogin(loginWas);
+    tellLogin(loginWas, null, 'Sign-in failed');
+  }
+}
+
+function loginCancel(): void {
+  loginAbort?.abort();
 }
 
 function judge(call: HookCall): Promise<HookVerdict> {
@@ -494,6 +574,7 @@ async function steer(seq: number, text: string): Promise<void> {
 // Closing the agent stops the background commands it started. A failed exit tells the runner they
 // may not be.
 async function shutdown(): Promise<void> {
+  loginAbort?.abort();
   setTimeout(() => process.exit(1), DISPOSE_MS);
   try {
     await agent?.[Symbol.asyncDispose]();
@@ -529,6 +610,12 @@ process.on('message', (message: ToWorker) => {
       return void shutdown();
     case 'probe':
       return void probe();
+    case 'login-status':
+      return void loginStatus();
+    case 'login':
+      return void login();
+    case 'login-cancel':
+      return loginCancel();
     case 'verdict':
       verdicts.get(message.id)?.(message);
       verdicts.delete(message.id);

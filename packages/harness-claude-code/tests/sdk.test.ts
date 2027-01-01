@@ -245,6 +245,16 @@ test('thinking is asked as a summary through the flag settings', () => {
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
 });
 
+test('automatic memory is off unless harnessMemory is on', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
+    autoMemoryEnabled: false,
+  });
+  expect(
+    sessionOptions(harness, startOpts({ harnessMemory: true }), runner).settings,
+  ).not.toHaveProperty('autoMemoryEnabled');
+});
+
 test('prompt suggestions are asked only on request, and come as their event', () => {
   const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
   expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('promptSuggestions');
@@ -284,14 +294,18 @@ test('an agent edits its own roots without an ask, and its shell is sandboxed wh
     enabled: true,
     failIfUnavailable: true,
     autoAllowBashIfSandboxed: true,
-    filesystem: { allowWrite: [dir, file] },
+    filesystem: { allowWrite: [dir, file], denyRead: [expect.stringContaining('keys.json')] },
   });
   const withRepo = sessionOptions(
     { ...harness, writeFence: true },
     { ...startOpts({ cwd: dir, roots: [dir, file], agent }), dirs: ['/repo'] },
     runner,
   );
-  expect(withRepo.sandbox?.filesystem).toEqual({ allowWrite: [dir, file], denyWrite: ['/repo'] });
+  expect(withRepo.sandbox?.filesystem).toEqual({
+    allowWrite: [dir, file],
+    denyRead: [expect.stringContaining('keys.json')],
+    denyWrite: ['/repo'],
+  });
   const pre = fenced.hooks!.PreToolUse![0]!.hooks[0]!;
   const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, cwd: dir };
   await pre(input as unknown as HookInput, 't', { signal: new AbortController().signal });

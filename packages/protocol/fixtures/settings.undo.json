@@ -1,0 +1,51 @@
+{
+  "method": "settings.undo",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 83,
+    "method": "settings.undo",
+    "params": {
+      "workspace": "shop",
+      "token": "apply.check:1"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 83,
+    "result": {
+      "setting": {
+        "group": null,
+        "values": null,
+        "version": null,
+        "error": null,
+        "locked": null,
+        "unit": null,
+        "placeholder": "none",
+        "input": "text",
+        "typed": "",
+        "parts": null,
+        "columns": null,
+        "choices": null,
+        "reading": null,
+        "changed": false,
+        "reset": null,
+        "key": "apply.check",
+        "label": "Check command",
+        "explanation": "Runs after every apply and before every commit. Keep it light, for example a type check.",
+        "category": "general",
+        "control": "text",
+        "value": "",
+        "source": {
+          "level": "default",
+          "origin": "default"
+        },
+        "default": "",
+        "inherited": "",
+        "sourceText": "Default.",
+        "fixed": null
+      },
+      "undo": null,
+      "message": "Undone."
+    }
+  }
+}

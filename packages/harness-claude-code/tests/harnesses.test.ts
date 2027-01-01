@@ -10,6 +10,7 @@ import {
   interfaceById,
   harnessLaunch,
   loadWorkspace,
+  renderRunDirectory,
 } from '@rucher/core';
 import { claudeCodeLaunch, claudeLiveSession } from '../src/index.ts';
 import { tempDirectory } from './helpers.ts';
@@ -24,6 +25,26 @@ test('a workspace works with its harnesses, claude-code when workspace.json name
   writeFileSync(file, JSON.stringify({ name: 'shop', harnesses: { 'claude-code': {} } }));
   expect(workspaceHarnesses(loadWorkspace('shop', env))).toEqual(['claude-code']);
   expect(JSON.parse(readFileSync(file, 'utf8')).repos).toBeUndefined();
+});
+
+test('the terminal launch turns Claude Code automatic memory off by default', () => {
+  const env = { RUCHER_HOME: tempDirectory('home-') };
+  const workspace = createWorkspace('shop', { env });
+  renderRunDirectory(workspace, { env });
+  const settings = JSON.parse(
+    readFileSync(join(workspace.runDirectory, '.claude', 'settings.json'), 'utf8'),
+  ) as { autoMemoryEnabled?: boolean };
+  expect(settings.autoMemoryEnabled).toBe(false);
+  mkdirSync(join(env.RUCHER_HOME, 'config'), { recursive: true });
+  writeFileSync(
+    join(env.RUCHER_HOME, 'config', 'config.json'),
+    JSON.stringify({ context: { harnessMemory: true } }),
+  );
+  renderRunDirectory(loadWorkspace('shop', env), { env });
+  const kept = JSON.parse(
+    readFileSync(join(workspace.runDirectory, '.claude', 'settings.json'), 'utf8'),
+  ) as { autoMemoryEnabled?: boolean };
+  expect(kept.autoMemoryEnabled).toBeUndefined();
 });
 
 test('an unknown interface is refused', () => {

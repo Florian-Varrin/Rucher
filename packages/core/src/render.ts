@@ -43,7 +43,7 @@ export function renderRunDirectory(
     ? [interfaceById(options.interface)]
     : workspaceInterfaces(workspace);
   for (const iface of interfaces) {
-    const rendered = iface.renderRunDirectory(workspace);
+    const rendered = iface.renderRunDirectory(workspace, options.env);
     result.written.push(...rendered.written);
     result.removed.push(...rendered.removed);
   }

@@ -1,4 +1,5 @@
 mod desktop;
+mod files;
 mod links;
 mod relay;
 mod server;
@@ -178,6 +179,11 @@ fn open_spec_page(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_rucher_file(path: String) -> Result<(), String> {
+    files::open_rucher_file(std::path::Path::new(&path))
+}
+
+#[tauri::command]
 async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageData, String> {
     desktop::read_image(&state.allowed, &path).await
 }
@@ -324,6 +330,7 @@ pub fn run() {
             pick_files,
             pick_folder,
             open_spec_page,
+            open_rucher_file,
             read_image,
             clipboard_image,
             clipboard_text,

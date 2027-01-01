@@ -20,7 +20,7 @@ import {
 } from '@rucher/protocol';
 import type { FrozenStep } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
-import { configLevels } from './config.ts';
+import { launchConfig } from './config.ts';
 import { harnessCatalogue } from './harnesses/served.ts';
 import { type LaunchPreset, launchPreset, runPreset } from './launch-preset.ts';
 
@@ -108,9 +108,10 @@ export function chooseStepRun(
       preset: preset && runPreset(preset),
       parent: context === 'cold' ? undefined : parent,
       interface: main.interface,
-      config: context === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
+      config: launchConfig(carnet.env, carnet.workspace, context === 'cold'),
       home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, host),
+      owner: 'session',
     };
     return {
       kind,

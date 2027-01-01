@@ -1,7 +1,21 @@
-import { lstatSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
+
+const { modes } = vi.hoisted(() => ({ modes: [] as number[] }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+      modes.push(actual.statSync(from).mode & 0o777);
+      return actual.renameSync(from, to);
+    },
+  };
+});
 import {
   appendFile,
   copyFile,
@@ -18,6 +32,7 @@ import {
   rm,
   stat,
   writeFile,
+  writeFileAtomic,
 } from '../src/index.ts';
 
 const temporary = () => mkdtempSync(join(tmpdir(), 'rucher-system-'));
@@ -91,4 +106,24 @@ test('only the start of a file is read, all of it when shorter', () => {
   writeFile(path, 'abcdef');
   expect(readStart(path, 3)).toBe('abc');
   expect(readStart(path, 100)).toBe('abcdef');
+});
+
+test('an atomic write with a mode is already that mode at the rename', () => {
+  const path = join(temporary(), 'secret');
+  const previous = process.umask(0o002);
+  modes.length = 0;
+  try {
+    writeFileAtomic(path, 'secret', 0o600);
+    expect(modes).toEqual([0o600]);
+    expect(fs.statSync(path).mode & 0o777).toBe(0o600);
+  } finally {
+    process.umask(previous);
+  }
+});
+
+test('a failed atomic write leaves no temporary file', () => {
+  const path = join(temporary(), 'taken');
+  mkdirSync(path);
+  expect(() => writeFileAtomic(path, 'x', 0o600)).toThrow();
+  expect(fs.existsSync(`${path}.${process.pid}.tmp`)).toBe(false);
 });

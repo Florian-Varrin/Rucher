@@ -17,7 +17,7 @@ import {
   definitionInstructions,
 } from '@rucher/core';
 import { PROMPT_FILE } from '@rucher/core';
-import { harnessNotesFile, workspaceContext } from '@rucher/core';
+import { harnessNotesFile, resolvedConfig } from '@rucher/core';
 import { claudeCodeDialect } from './claude-code-dialect.ts';
 import {
   GENERATED_MARKER,
@@ -49,14 +49,6 @@ export function instructionFiles(workspace: Workspace): string[] {
     .sort();
 }
 
-function repoAgentsImports(workspace: Workspace): string[] {
-  return workspaceContext(workspace, {
-    nativeFiles: claudeCodeDialect.nativeInstructionFiles,
-  }).repos.flatMap((repo) =>
-    repo.own.filter((own) => own.loading === 'listed').map((own) => `@${own.path}`),
-  );
-}
-
 // Claude Code has no reliable native AGENTS.md loading, so a generated CLAUDE.md imports it.
 function runDirectoryCopies(workspace: Workspace): Map<string, string> {
   const agents = definitionInstructions(workspace) === AGENTS_FILE;
@@ -70,12 +62,21 @@ function runDirectoryCopies(workspace: Workspace): Map<string, string> {
     copies.set(HARNESS_NOTES, markdownCopy(read(HARNESS_NOTES)));
     imports.push(`@${HARNESS_NOTES}`);
   }
-  imports.push(...repoAgentsImports(workspace));
   if (imports.length) copies.set(INSTRUCTIONS_FILE, markdownCopy(`${imports.join('\n')}\n`));
   return copies;
 }
 
-export function workspaceSettings(workspace: Workspace): Record<string, unknown> {
+function harnessMemoryOn(workspace: Workspace, env?: NodeJS.ProcessEnv): boolean {
+  if (!env) return false;
+  return (
+    resolvedConfig(env, workspace, { strict: false }).values.get('context.harnessMemory') === true
+  );
+}
+
+export function workspaceSettings(
+  workspace: Workspace,
+  env?: NodeJS.ProcessEnv,
+): Record<string, unknown> {
   return mergeSettings(
     {
       '//': GENERATED_MARKER,
@@ -88,6 +89,7 @@ export function workspaceSettings(workspace: Workspace): Record<string, unknown>
       },
       // The launcher injects the plugin: a marketplace install would load its hooks a second time.
       enabledPlugins: { 'rucher@rucher': false, 'rucher-beta@rucher': false },
+      ...(harnessMemoryOn(workspace, env) ? {} : { autoMemoryEnabled: false }),
     },
     workspace.harnesses['claude-code']?.settings ?? {},
   );
@@ -107,7 +109,10 @@ function removeStaleHarnessNotes(workspace: Workspace, keep: ReadonlySet<string>
   return removed.map((name) => join(dirname(HARNESS_NOTES), name));
 }
 
-function renderClaudeRunDirectory(workspace: Workspace): RunDirectoryRender {
+function renderClaudeRunDirectory(
+  workspace: Workspace,
+  env?: NodeJS.ProcessEnv,
+): RunDirectoryRender {
   const rendered: RunDirectoryRender = { written: [], removed: [] };
   const copies = runDirectoryCopies(workspace);
   for (const [name, content] of [...copies].sort(([a], [b]) => a.localeCompare(b))) {
@@ -116,7 +121,7 @@ function renderClaudeRunDirectory(workspace: Workspace): RunDirectoryRender {
   const names = new Set(copies.keys());
   rendered.removed.push(...removeStaleCopies(workspace.runDirectory, names));
   rendered.removed.push(...removeStaleHarnessNotes(workspace, names));
-  const settings = `${JSON.stringify(workspaceSettings(workspace), null, 2)}\n`;
+  const settings = `${JSON.stringify(workspaceSettings(workspace, env), null, 2)}\n`;
   if (writeGenerated(join(workspace.runDirectory, SETTINGS_FILE), settings)) {
     rendered.written.push(SETTINGS_FILE);
   }

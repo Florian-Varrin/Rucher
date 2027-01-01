@@ -730,8 +730,13 @@ export class Carnet {
     return { named: pick('named'), tmp: pick('tmp') };
   }
 
-  suggestLaunch(session: string, input: LaunchSuggestInput, host: LaunchHost): LaunchSuggestion {
-    return suggestLaunch(this, session, input, host);
+  suggestLaunch(
+    session: string,
+    input: LaunchSuggestInput,
+    host: LaunchHost,
+    byOwner = false,
+  ): LaunchSuggestion {
+    return suggestLaunch(this, session, input, host, byOwner);
   }
 
   // A job's steps.

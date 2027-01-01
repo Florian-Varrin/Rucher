@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, rmSync, watch } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  watch,
+} from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type AgentEffect,
@@ -63,6 +73,7 @@ import {
   decideResultData,
   definitions,
   discussionContexts,
+  type EditorCatalogue,
   type EnqueueMainContextInput,
   findingsData,
   injectedContext,
@@ -70,7 +81,6 @@ import {
   kindsListData,
   presetsListData,
   launchFixes,
-  kindsShowData,
   launchProposalView,
   launchedContext,
   laterContext,
@@ -184,7 +194,12 @@ import {
   takeServerLock,
   versionWarning,
 } from '@rucher/system';
+import { apiKeyHandlers } from './api-keys.ts';
 import { definitionHandlers } from './definitions.ts';
+import { harnessLoginHandlers, harnessPageStatus } from './harness-login.ts';
+import { instructionHandlers } from './instructions.ts';
+import { presetHandlers } from './presets.ts';
+import { settingsHandlers } from './settings.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
@@ -406,6 +421,42 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
   let runners: Runners;
+  let lastHarnessLive: { login: Record<string, Awaited<ReturnType<typeof harnessPageStatus>>> } = {
+    login: {},
+  };
+  const loginGen: Record<string, number> = {};
+  const lastSignIn: typeof lastHarnessLive.login = {};
+  const keepLogin = (status: Awaited<ReturnType<typeof harnessPageStatus>>) => {
+    loginGen[status.harness] = (loginGen[status.harness] ?? 0) + 1;
+    lastHarnessLive = { login: { ...lastHarnessLive.login, [status.harness]: status } };
+  };
+  const readHarnessLive = async () => {
+    const wait = options.harnessReadTimeoutMs ?? 5_000;
+    await Promise.all(
+      (['claude-code', 'grok-build'] as const).map(async (id) => {
+        const harness = runners.held(id);
+        if (!harness) return;
+        const started = loginGen[id];
+        const read = harnessPageStatus(harness).then(
+          (read) => {
+            if (loginGen[id] !== started) return;
+            const signIn = lastSignIn[id];
+            // A read does not know why the last sign-in failed.
+            const status =
+              !read.error && signIn?.state === read.state ? { ...read, error: signIn.error } : read;
+            if (JSON.stringify(lastHarnessLive.login[id]) === JSON.stringify(status)) return;
+            keepLogin(status);
+            broadcast('harness.login', status, true);
+          },
+          () => {
+            // Keep the last known status.
+          },
+        );
+        // A read past the limit still tells its status once it ends.
+        await Promise.race([read, new Promise((done) => setTimeout(done, wait).unref())]);
+      }),
+    );
+  };
   let scheduler: Scheduler | undefined;
   const boot = { boot: machineBootTime(), bootId: machineBootId() };
   const notes = new SensorNotes({
@@ -1445,9 +1496,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { level, session, agent };
   }
 
-  // A launch on a folder is named by the server: a refusal before that names its kind.
-  const startedName = ({ name, spec }: { name?: string | undefined; spec?: unknown }) =>
-    name ? [name] : spec ? [SPEC_KIND] : [];
+  // A launch on a folder or a preset is named by the server: a refusal before that names its kind or preset.
+  const startedName = ({
+    name,
+    spec,
+    preset,
+  }: {
+    name?: string | undefined;
+    spec?: unknown;
+    preset?: string | undefined;
+  }) => (name ? [name] : spec ? [SPEC_KIND] : preset ? [preset] : []);
 
   function attachSpec(
     workspace: string,
@@ -1506,6 +1564,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
     return { version, ...(problems ? { problems } : {}), ...(warnings ? { warnings } : {}) };
   }
+
+  const catalogues = () =>
+    Object.fromEntries(
+      runners.harnesses().map((harness) => [
+        harness.id,
+        {
+          models: harness.models,
+          efforts: (model: string) =>
+            harness.models?.find((entry) => entry.id === model)?.efforts ?? [],
+        },
+      ]),
+    ) as Partial<Record<string, EditorCatalogue>>;
 
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
@@ -2347,8 +2417,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
-    'kinds.show': (params: { workspace?: string; name: string }) =>
-      kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
     'ref.add': (params: { session: string; path: string; agent?: string }) => {
       absolutePath(params.path);
       const { carnet, session } = runners.resolve(params.session);
@@ -2533,6 +2601,59 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     ...definitionHandlers(env),
+    ...settingsHandlers(
+      env,
+      (workspace) => {
+        broadcast('settings.changed', { workspace }, true);
+        if (workspace === null) runners.announceHarnesses();
+      },
+      async (params) => {
+        if (params.workspace) return undefined;
+        if (Object.keys(lastHarnessLive.login).length) {
+          void readHarnessLive();
+          return lastHarnessLive;
+        }
+        await readHarnessLive();
+        return lastHarnessLive;
+      },
+      catalogues,
+      () => {
+        const reading = machine.reading();
+        if (!reading) return undefined;
+        const total = reading.memory.total;
+        return {
+          processors: reading.processors,
+          memory: total,
+          ...(reading.cpu === undefined ? {} : { cpu: reading.cpu * 100 }),
+          ...(total > 0 ? { available: (reading.memory.available / total) * 100 } : {}),
+          sensors: reading.sensors.map((sensor) => {
+            const survived = notes.survived(sensor, reading.sensors);
+            return {
+              ...sensor,
+              ...(survived === undefined ? {} : { survived }),
+              ...(notes.sharesName(sensor, reading.sensors) ? { shared: true } : {}),
+            };
+          }),
+        };
+      },
+    ),
+    ...presetHandlers(env, catalogues),
+    ...instructionHandlers(env, (workspace) =>
+      broadcast('instructions.changed', { workspace }, true),
+    ),
+    ...harnessLoginHandlers({
+      of: (id) => runners.held(id),
+      reread: () => runners.readModels(),
+      emit: (status) => {
+        lastSignIn[status.harness] = status;
+        keepLogin(status);
+        broadcast('harness.login', status, true);
+      },
+      log: (line) => log.write(line),
+    }),
+    ...apiKeyHandlers(env, () => {
+      broadcast('settings.changed', { workspace: null }, true);
+    }),
   };
 
   // What an orchestrator passed up and still waits, by item id.
@@ -2951,16 +3072,218 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   let settling: NodeJS.Timeout | undefined;
   const { config } = rucherPaths(env);
-  let settings: ReturnType<typeof watch> | undefined;
+  type FolderStamp = { ino: number; birthtimeMs: number };
+  type HeldWatch = FolderStamp & {
+    watcher: ReturnType<typeof watch>;
+    directory: string;
+  };
+  const folders = new Map<string, HeldWatch>();
+  const linked = new Map<string, HeldWatch>();
+  const touched = new Set<string | null>();
+  const instructionsTouched = new Set<string | null>();
+  const repoHolders = new Map<string, Set<string>>();
+  const definitionFolders = ['profiles', 'kinds', 'presets'] as const;
+  const instructionNames = new Set(['AGENTS.md', 'CLAUDE.md']);
   const unwatched = (error: Error) => log.write(`settings not watched: ${error.message}`);
+  const arm = () => {
+    clearTimeout(settling);
+    settling = setTimeout(announce, 100);
+    settling.unref();
+  };
+  const dropWatch = (held: Map<string, HeldWatch>, key: string) => {
+    const current = held.get(key);
+    if (!current) return;
+    current.watcher.close();
+    held.delete(key);
+  };
+  const sameFolder = (held: HeldWatch, stamp: FolderStamp, directory: string) =>
+    held.ino === stamp.ino &&
+    held.birthtimeMs === stamp.birthtimeMs &&
+    held.directory === directory;
+  const folderStamp = (directory: string): FolderStamp | undefined => {
+    try {
+      const stat = statSync(directory);
+      return stat.isDirectory() ? { ino: stat.ino, birthtimeMs: stat.birthtimeMs } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // Watch the folder, not the tree: on Linux a recursive watch goes silent after a rename.
+  const watchFolder = (directory: string, onChange: (filename: string) => unknown) => {
+    const stamp = folderStamp(directory);
+    if (!stamp) {
+      dropWatch(folders, directory);
+      return;
+    }
+    const current = folders.get(directory);
+    if (current && sameFolder(current, stamp, directory)) return;
+    dropWatch(folders, directory);
+    try {
+      const watcher = watch(directory, { persistent: false }, (_event, filename) => {
+        if (onChange(filename ? String(filename) : '') !== false) arm();
+      });
+      watcher.on('error', (error) => {
+        unwatched(error);
+        dropWatch(folders, directory);
+      });
+      folders.set(directory, { watcher, directory, ...stamp });
+    } catch (error) {
+      unwatched(error as Error);
+    }
+  };
+  const watchLinked = (path: string, workspace: string | null, instructions = false) => {
+    const key = `${workspace ?? ''}\n${path}`;
+    try {
+      if (!lstatSync(path).isSymbolicLink()) {
+        dropWatch(linked, key);
+        return;
+      }
+      const directory = dirname(realpathSync(path));
+      const stamp = folderStamp(directory);
+      if (!stamp) {
+        dropWatch(linked, key);
+        return;
+      }
+      const current = linked.get(key);
+      if (current && sameFolder(current, stamp, directory)) return;
+      dropWatch(linked, key);
+      const watcher = watch(directory, { persistent: false }, () => {
+        if (instructions) instructionsTouched.add(workspace);
+        else touched.add(workspace);
+        arm();
+      });
+      watcher.on('error', (error) => {
+        unwatched(error);
+        dropWatch(linked, key);
+      });
+      linked.set(key, { watcher, directory, ...stamp });
+    } catch {
+      // A dangling or unreadable link is left to the next write.
+      dropWatch(linked, key);
+    }
+  };
+  const watchDefinitions = (root: string, workspace: string | null) => {
+    for (const name of definitionFolders) {
+      watchFolder(join(root, name), () => touched.add(workspace));
+    }
+  };
+  const workspaces = join(config, 'workspaces');
+  const watchRepoRoots = (listed: Iterable<string>) => {
+    const next = new Map<string, Set<string>>();
+    for (const name of listed) {
+      try {
+        for (const repo of loadWorkspace(name, env).repos) {
+          const holders = next.get(repo.path) ?? new Set<string>();
+          holders.add(name);
+          next.set(repo.path, holders);
+        }
+      } catch {
+        // A workspace that cannot be loaded is left to the next write.
+      }
+    }
+    for (const path of repoHolders.keys()) {
+      if (!next.has(path)) dropWatch(folders, path);
+    }
+    repoHolders.clear();
+    for (const [path, holders] of next) {
+      repoHolders.set(path, holders);
+      watchFolder(path, (filename) => {
+        if (filename && !instructionNames.has(filename)) return false;
+        for (const workspace of repoHolders.get(path) ?? []) instructionsTouched.add(workspace);
+      });
+    }
+  };
+  const watchRepos = (name: string) => {
+    const directory = join(workspaces, name);
+    watchFolder(join(directory, 'repos'), () => instructionsTouched.add(name));
+  };
+  const watchWorkspace = (name: string) => {
+    const directory = join(workspaces, name);
+    watchFolder(directory, (filename) => {
+      if (!filename || filename === 'workspace.json') {
+        touched.add(name);
+        watchRepos(name);
+      }
+      if (!filename || instructionNames.has(filename) || filename === 'repos') {
+        instructionsTouched.add(name);
+        watchRepos(name);
+      }
+      if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
+        watchDefinitions(directory, name);
+      }
+    });
+    watchDefinitions(directory, name);
+    watchRepos(name);
+    watchLinked(join(directory, 'workspace.json'), name);
+    watchLinked(join(directory, 'AGENTS.md'), name, true);
+    watchLinked(join(directory, 'CLAUDE.md'), name, true);
+  };
+  const workspaceNameOf = (path: string): string | undefined => {
+    const rest = relative(workspaces, path);
+    if (!rest || rest.startsWith(`..${sep}`) || rest === '..') return undefined;
+    return rest.split(sep)[0];
+  };
+  const dropMissingWorkspaces = (listed: Set<string>) => {
+    for (const path of folders.keys()) {
+      const name = workspaceNameOf(path);
+      if (name && !listed.has(name)) dropWatch(folders, path);
+    }
+    for (const key of linked.keys()) {
+      const name = key.split('\n')[0];
+      if (name && !listed.has(name)) dropWatch(linked, key);
+    }
+  };
+  const watchListedWorkspaces = () => {
+    try {
+      if (!existsSync(workspaces)) {
+        dropMissingWorkspaces(new Set());
+        watchRepoRoots([]);
+        return;
+      }
+      const listed = readdirSync(workspaces);
+      dropMissingWorkspaces(new Set(listed));
+      for (const name of listed) watchWorkspace(name);
+      watchRepoRoots(listed);
+    } catch (error) {
+      unwatched(error as Error);
+    }
+  };
+  const watchWorkspaces = () => {
+    watchFolder(workspaces, () => watchListedWorkspaces());
+    watchListedWorkspaces();
+  };
+  const announce = () => {
+    watchDefinitions(config, null);
+    watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
+    watchWorkspaces();
+    watchLinked(join(config, 'config.json'), null);
+    settingsChanged();
+    if (touched.size > 0 || instructionsTouched.size === 0) {
+      const pages = touched.size ? [...touched] : [null];
+      for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+      if (pages.includes(null)) runners.announceHarnesses();
+    }
+    touched.clear();
+    const files = [...instructionsTouched];
+    instructionsTouched.clear();
+    for (const workspace of files) broadcast('instructions.changed', { workspace }, true);
+  };
   try {
     mkdirSync(config, { recursive: true });
-    settings = watch(config, { recursive: true, persistent: false }, () => {
-      clearTimeout(settling);
-      settling = setTimeout(settingsChanged, 100);
-      settling.unref();
+    watchFolder(config, (filename) => {
+      if (!filename || filename === 'config.json' || filename === 'keys.json') touched.add(null);
+      if (!filename || filename === 'workspaces') watchWorkspaces();
+      if (!filename || filename === 'rules') {
+        watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
+      }
+      if (!filename || definitionFolders.includes(filename as (typeof definitionFolders)[number])) {
+        watchDefinitions(config, null);
+      }
     });
-    settings.on('error', unwatched);
+    watchDefinitions(config, null);
+    watchFolder(join(config, 'rules'), () => instructionsTouched.add(null));
+    watchLinked(join(config, 'config.json'), null);
+    watchWorkspaces();
   } catch (error) {
     unwatched(error as Error);
   }
@@ -3193,7 +3516,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       readChanges('settleAll');
       clearInterval(presetPoll);
       clearInterval(applyPoll);
-      settings?.close();
+      for (const held of folders.values()) held.watcher.close();
+      for (const held of linked.values()) held.watcher.close();
       clearTimeout(settling);
       clearInterval(idle);
       clearInterval(alive);

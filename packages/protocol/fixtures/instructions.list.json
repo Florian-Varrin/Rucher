@@ -1,0 +1,46 @@
+{
+  "method": "instructions.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 89,
+    "method": "instructions.list",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 89,
+    "result": {
+      "files": [
+        {
+          "id": "AGENTS.md",
+          "path": "/home/dev/.config/rucher/workspaces/shop/AGENTS.md",
+          "label": "AGENTS.md",
+          "editable": true,
+          "group": "This workspace",
+          "note": "All repos",
+          "exists": true
+        },
+        {
+          "id": "repos/shop-api.md",
+          "path": "/home/dev/.config/rucher/workspaces/shop/repos/shop-api.md",
+          "label": "shop-api",
+          "editable": true,
+          "group": "Your notes by repo",
+          "note": "Nothing yet",
+          "exists": false
+        },
+        {
+          "id": "repo:shop-api",
+          "path": "/home/dev/src/shop-api/AGENTS.md",
+          "label": "shop-api/AGENTS.md",
+          "editable": false,
+          "group": "Found in the repos",
+          "note": "Listed to every agent",
+          "exists": true
+        }
+      ]
+    }
+  }
+}

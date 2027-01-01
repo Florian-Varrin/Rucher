@@ -115,6 +115,13 @@ function spawnProposal(
     kind: suggestion.kind,
   });
   const cold = suggestion.mode === 'cold';
+  const source = suggestion.runSource;
+  const named =
+    !!source &&
+    source !== 'unresolved' &&
+    source !== "the session's" &&
+    !source.startsWith('run.') &&
+    !suggestion.problems.some((problem) => problem.includes('run.allowed'));
   const fields = {
     name,
     task: suggestion.label ?? taskLabel(task),
@@ -122,8 +129,12 @@ function spawnProposal(
     ...target,
     ...job,
     mode: suggestion.mode,
-    harness: suggestion.harness,
-    ...(suggestion.model ? { model: suggestion.model } : {}),
+    ...(named
+      ? {
+          harness: suggestion.harness,
+          ...(suggestion.model ? { model: suggestion.model } : {}),
+        }
+      : {}),
     ...(cold && suggestion.mission ? { mission: suggestion.mission } : {}),
   };
   carnet.launchProposals.ready(

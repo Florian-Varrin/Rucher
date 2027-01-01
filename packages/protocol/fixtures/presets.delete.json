@@ -1,0 +1,21 @@
+{
+  "method": "presets.delete",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 88,
+    "method": "presets.delete",
+    "params": {
+      "workspace": "shop",
+      "name": "review-light"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 88,
+    "result": {
+      "name": "review-light",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/presets/review-light.md"
+    }
+  }
+}

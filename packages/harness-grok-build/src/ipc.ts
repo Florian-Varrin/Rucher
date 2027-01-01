@@ -94,7 +94,10 @@ export type ToWorker =
   // Answered by `pong`, whatever the agent is doing.
   | { type: 'ping' }
   | { type: 'close' }
-  | { type: 'probe' };
+  | { type: 'probe' }
+  | { type: 'login-status' }
+  | { type: 'login' }
+  | { type: 'login-cancel' };
 
 export type FromWorker =
   | { type: 'hook'; id: number; call: HookCall }
@@ -118,4 +121,11 @@ export type FromWorker =
   | { type: 'pong' }
   | { type: 'steered'; seq: number; outcome: 'delivered' | 'requeue' }
   | { type: 'failed'; failure: Failure }
-  | { type: 'probed'; models?: CatalogueItem[]; failure?: Failure };
+  | { type: 'probed'; models?: CatalogueItem[]; failure?: Failure }
+  // Status of the account. The key never leaves the worker.
+  | {
+      type: 'login';
+      state: 'out' | 'wait' | 'in' | 'expired' | 'env';
+      variable: string | null;
+      error: string | null;
+    };

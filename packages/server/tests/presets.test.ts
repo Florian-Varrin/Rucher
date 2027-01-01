@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -434,6 +434,139 @@ test('a typed launch is kept whole as the human’s message, before what it star
   expect((await read(again.client)).line).toEqual(before.line);
 });
 
+test('the preset editor customizes, follows an untouched text, and settles a changed original', async () => {
+  const { client, preset } = await boot();
+  preset('study', '---\nkind: research\nmode: cold\n---\nFirst text.\n');
+  const customized = await client.request('presets.customize', {
+    workspace: 'shop',
+    name: 'study',
+    layer: 'workspace',
+  });
+  expect(customized).toMatchObject({ name: 'study', layer: 'workspace', created: true });
+  const shown = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(shown.file).toEqual({ extends: 'study', fields: {}, body: '' });
+  expect(shown.sources).toMatchObject({ kind: 'study', text: 'study' });
+  expect(shown.choices.starts).toEqual([
+    { value: 'fork', label: 'Fork' },
+    { value: 'cold', label: 'Cold' },
+  ]);
+
+  preset('study', '---\nkind: research\nmode: cold\n---\nSecond text.\n');
+  const followed = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(followed.preset?.text).toBe('Second text.');
+  expect(followed.originalChanged).toBe(false);
+
+  await client.request('presets.save', {
+    workspace: 'shop',
+    layer: 'workspace',
+    name: 'study',
+    extends: 'study',
+    fields: {},
+    body: 'Mine.',
+  });
+  preset('study', '---\nkind: research\nmode: cold\n---\nThird text.\n');
+  const flagged = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(flagged.originalChanged).toBe(true);
+  expect(flagged.differences).toEqual({ before: 'Second text.', after: 'Third text.' });
+
+  const kept = await client.request('presets.original', {
+    workspace: 'shop',
+    name: 'study',
+    choice: 'keep',
+  });
+  expect(kept.preset?.text).toBe('Mine.');
+  expect(kept.originalChanged).toBe(false);
+
+  preset('study', '---\nkind: research\nmode: cold\n---\nFourth text.\n');
+  const taken = await client.request('presets.original', {
+    workspace: 'shop',
+    name: 'study',
+    choice: 'take',
+  });
+  expect(taken.preset?.text).toBe('Fourth text.');
+  expect(taken.file?.body).toBe('');
+});
+
+test('a fork preset on another model is flagged, and a preset can be renamed or deleted', async () => {
+  const { client } = await boot();
+  await client.request('presets.save', {
+    workspace: 'shop',
+    layer: 'workspace',
+    name: 'study',
+    fields: { kind: 'research', mode: 'fork', run: { model: 'opus' } },
+    body: '',
+  });
+  const shown = await client.request('presets.show', { workspace: 'shop', name: 'study' });
+  expect(shown.warnings.join('\n')).toMatch(/fork keeps the session's harness and model/);
+  const unsaved = await client.request('presets.check', {
+    workspace: 'shop',
+    draft: {
+      layer: 'workspace',
+      name: 'draft',
+      fields: { kind: 'research', mode: 'fork', run: { model: 'opus' } },
+      body: '',
+    },
+  });
+  expect(unsaved.warnings.join('\n')).toMatch(/fork keeps the session's harness and model/);
+  const checked = await client.request('presets.check', {
+    workspace: 'shop',
+    draft: {
+      layer: 'workspace',
+      name: 'study',
+      fields: { kind: 'research', mode: 'cold' },
+      body: 'Read.',
+    },
+  });
+  expect(checked.preview).toContain('kind: research');
+  expect(checked.problems).toEqual([]);
+  expect(checked.warnings.join('\n')).not.toMatch(/fork keeps the session's harness and model/);
+
+  const renamed = await client.request('presets.rename', {
+    workspace: 'shop',
+    name: 'study',
+    to: 'notes',
+    layer: 'workspace',
+  });
+  expect(renamed.name).toBe('notes');
+  expect(
+    await client.request('presets.delete', { workspace: 'shop', name: 'notes' }),
+  ).toMatchObject({
+    name: 'notes',
+    layer: 'workspace',
+  });
+});
+
+test('a type and a preset change is undone over the protocol, unless a file changed since', async () => {
+  const { client } = await boot();
+  for (const workspace of [undefined, 'shop']) {
+    const page = workspace ? { workspace } : {};
+    const layer = workspace ? ('workspace' as const) : ('user' as const);
+    for (const [family, name] of [
+      ['kinds', 'review'],
+      ['presets', 'feature'],
+    ] as const) {
+      const show = () => client.request(`${family}.show`, { ...page, name });
+      const built = await show();
+      const customized = await client.request(`${family}.customize`, { ...page, name, layer });
+      const own = await show();
+      const removed = await client.request(`${family}.delete`, { ...page, name });
+      await expect(
+        client.request(`${family}.undo`, { ...page, token: customized.undo! }),
+      ).rejects.toThrow(/changed since: nothing was undone/);
+      await client.request(`${family}.undo`, { ...page, token: removed.undo! });
+      expect(await show()).toEqual(own);
+      const again = await client.request(`${family}.delete`, { ...page, name });
+      writeFileSync(customized.path, 'by hand');
+      await expect(
+        client.request(`${family}.undo`, { ...page, token: again.undo! }),
+      ).rejects.toThrow(/changed since/);
+      expect(readFileSync(customized.path, 'utf8')).toBe('by hand');
+      rmSync(customized.path);
+      expect((await show()).path).toBe(built.path);
+    }
+  }
+});
+
 test('two typed launches keep a message each, and a refused one adds none', async () => {
   const { client, session } = await boot();
   const launch = (preset: string, message: string) =>
@@ -448,4 +581,24 @@ test('two typed launches keep a message each, and a refused one adds none', asyn
     ['You started', '/feature two'],
     ['You could not start', undefined],
   ]);
+  expect(actions!.at(-1)?.agents).toEqual([{ name: 'nothing', known: false }]);
+});
+
+test('a refused preset launch names the preset before the agent has a name', async () => {
+  const { client, session, preset, file, env } = await boot();
+  file(
+    globalConfigPath(rucherPaths(env).config),
+    JSON.stringify({ harness: { 'claude-code': { enabled: false } } }),
+  );
+  preset('look', '---\nkind: research\nmode: cold\n---\n');
+  await expect(
+    client.request('agent.create', { session: session.id, preset: 'look', mission: MISSION }),
+  ).rejects.toThrow(/off in Harnesses/);
+  const { actions } = await client.request('chat.history', { session: session.id });
+  expect(actions!.at(-1)).toMatchObject({
+    text: 'You could not start',
+    failed: true,
+    agents: [{ name: 'look', known: false }],
+    reason: expect.stringContaining('off in Harnesses'),
+  });
 });

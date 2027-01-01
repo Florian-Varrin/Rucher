@@ -45,7 +45,8 @@ export function numberSetting(
   carnet: Pick<Carnet, 'env' | 'workspace'>,
   key: string,
 ): number | undefined {
-  const value = lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, key);
+  const paths = rucherPaths(carnet.env);
+  const value = lenientSetting(paths.config, carnet.workspace, key, paths.state);
   return typeof value === 'number' ? value : undefined;
 }
 
@@ -61,17 +62,17 @@ export function pastCompactAbove(
 }
 
 export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
-  const value = lenientSetting(
-    rucherPaths(carnet.env).config,
-    carnet.workspace,
-    'autonomy.permissions',
-  );
+  const paths = rucherPaths(carnet.env);
+  const value = lenientSetting(paths.config, carnet.workspace, 'autonomy.permissions', paths.state);
   return value === 'auto' ? 'auto' : 'default';
 }
 
 export function promptSuggestionsSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): boolean {
-  const config = rucherPaths(carnet.env).config;
-  return lenientSetting(config, carnet.workspace, 'sessions.promptSuggestions') === true;
+  const paths = rucherPaths(carnet.env);
+  return (
+    lenientSetting(paths.config, carnet.workspace, 'sessions.promptSuggestions', paths.state) ===
+    true
+  );
 }
 
 export function coldAboveSetting(carnet: Pick<Carnet, 'env' | 'workspace'>): number | undefined {
@@ -82,11 +83,15 @@ export function contextSettings(carnet: Pick<Carnet, 'env' | 'workspace'>): {
   coldAbove?: number | undefined;
   compactAbove?: number | undefined;
   compactAt?: number | undefined;
+  harnessMemory: boolean;
 } {
   return {
     coldAbove: coldAboveSetting(carnet),
     compactAbove: numberSetting(carnet, 'context.compactAbove'),
     compactAt: numberSetting(carnet, 'context.compactAt'),
+    harnessMemory:
+      lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, 'context.harnessMemory') ===
+      true,
   };
 }
 
