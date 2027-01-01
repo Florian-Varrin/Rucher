@@ -5,7 +5,8 @@ import {
   readsApplied,
   type Session,
 } from '@rucher/carnet';
-import { chooseRun, type Harness, kindBases, type RunChoice } from '@rucher/config';
+import { chooseRun, type Harness, harnessOffText, kindBases, type RunChoice } from '@rucher/config';
+import { configLevels, resolvedConfig } from '../config.ts';
 import { type Effort, RucherError } from '@rucher/protocol';
 import { noRepoStepText } from '@rucher/render';
 import { mkdir, notesDirectory, realPath, reportsDirectory } from '@rucher/system';
@@ -48,6 +49,14 @@ function requireRunnable(
   const catalogue = harnessCatalogue(main, host);
   const unavailable = harness && catalogue(harness).unavailable;
   if (unavailable) refuse(`it was approved for ${harness}: ${unavailable}`);
+  if (
+    harness &&
+    resolvedConfig(carnet.env, carnet.workspace, { strict: false }).values.get(
+      `harness.${harness}.enabled`,
+    ) === false
+  ) {
+    refuse(`it was approved for ${harness}: ${harnessOffText(harness)}`);
+  }
   if (step.mode !== 'fork' || step.continue !== undefined) return;
   if (host.forkUnavailable) refuse(`it cannot fork: ${host.forkUnavailable}`);
   const fixed = chooseRun({
@@ -60,6 +69,7 @@ function requireRunnable(
       model: main.model ?? undefined,
     },
     interface: main.interface,
+    config: configLevels(carnet.env, carnet.workspace),
     catalogue,
   }).issues.find((issue) => issue.type === 'fixed');
   if (fixed) refuse(fixed.message);

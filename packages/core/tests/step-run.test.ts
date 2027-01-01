@@ -104,6 +104,49 @@ test("a continued step's preset is refused another model, and keeps its effort",
   expect(chosen.issues[0]!.message).toContain('the preset');
 });
 
+test('a preset on a harness that is off is reported, and the harness is kept', () => {
+  const carnet = configured();
+  writeFileSync(
+    globalConfigPath(rucherPaths(carnet.env).config),
+    JSON.stringify({ harness: { 'claude-code': { enabled: false } } }),
+  );
+  const folder = join(rucherPaths(carnet.env).config, 'presets');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, 'look.md'),
+    '---\nkind: research\nmode: cold\nrun: { harness: claude-code, model: opus }\n---\n',
+  );
+  const chosen = chooseStepRun(carnet, SESSION, step({ preset: 'look' }), host);
+  expect(chosen.harness).toBe('claude-code');
+  expect(chosen.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'unavailable-harness',
+        message: expect.stringContaining('claude-code is off in Harnesses'),
+      }),
+    ]),
+  );
+});
+
+test('a step on a harness that is off is reported, and the harness is kept', () => {
+  const carnet = configured();
+  writeFileSync(
+    globalConfigPath(rucherPaths(carnet.env).config),
+    JSON.stringify({ harness: { 'claude-code': { enabled: false } } }),
+  );
+  const chosen = chooseStepRun(
+    carnet,
+    SESSION,
+    step({ kind: 'implement', mode: 'cold', run: { harness: 'claude-code' } }),
+    host,
+  );
+  expect(chosen.harness).toBe('claude-code');
+  expect(chosen.issues[0]).toMatchObject({
+    type: 'unavailable-harness',
+    message: expect.stringContaining('claude-code is off in Harnesses'),
+  });
+});
+
 test("a broken config is reported as the config's, not the step's", () => {
   const carnet = configured();
   writeFileSync(

@@ -20,9 +20,11 @@ import {
   INTERFACES,
   RucherError,
   type SettingCategory,
+  type SettingColumn,
   type SettingControl,
   type SettingRow,
   SettingsListResultSchema,
+  type HarnessLoginStatus,
 } from '@rucher/protocol';
 import { exists, lstat, readFile, realPath, rucherPaths, writeFileAtomic } from '@rucher/system';
 import { createHash } from 'node:crypto';
@@ -44,6 +46,8 @@ interface CatalogRow {
   unit?: string | null;
   placeholder?: string | null;
   input?: 'text' | 'number' | null;
+  locked?: string | null;
+  columns?: SettingColumn[] | null;
 }
 
 const CATEGORIES = [
@@ -84,7 +88,8 @@ const CATEGORIES = [
     label: 'Harnesses',
     global: true,
     workspace: false,
-    applies: 'Applies to the next agents.',
+    applies:
+      'The tools that run your agents. One that is off is no longer offered anywhere. Applies to the next agents.',
     device: false,
   },
   {
@@ -429,9 +434,117 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       group: null,
       control: 'switch',
     },
+    {
+      key: 'harness.claude-code.enabled',
+      path: ['harness', 'claude-code', 'enabled'],
+      label: 'Claude Code',
+      explanation: 'Off: no new agent starts on this harness.',
+      category: 'harnesses',
+      group: 'Claude Code',
+      control: 'switch',
+      globalOnly: true,
+    },
+    {
+      key: 'harness.claude-code.login',
+      path: ['harness', 'claude-code', 'login'],
+      label: 'Claude Code account',
+      explanation: 'Claude Code signs in on its own.',
+      category: 'harnesses',
+      group: 'Claude Code',
+      control: 'login',
+      globalOnly: true,
+    },
+    {
+      key: 'harness.claude-code.billing',
+      path: ['harness', 'claude-code', 'billing'],
+      label: 'Claude billing',
+      explanation: 'ANTHROPIC_API_KEY replaces the Claude subscription.',
+      category: 'harnesses',
+      group: 'Claude Code',
+      control: 'env',
+      globalOnly: true,
+    },
+    {
+      key: 'harness.grok-build.enabled',
+      path: ['harness', 'grok-build', 'enabled'],
+      label: 'Grok Build',
+      explanation: 'Off: no new agent starts on this harness.',
+      category: 'harnesses',
+      group: 'Grok Build',
+      control: 'switch',
+      globalOnly: true,
+    },
+    {
+      key: 'harness.grok-build.login',
+      path: ['harness', 'grok-build', 'login'],
+      label: 'Grok Build account',
+      explanation:
+        'Sign in with your browser. Grok Build keeps the key itself, Rucher never stores it.',
+      category: 'harnesses',
+      group: 'Grok Build',
+      control: 'login',
+      globalOnly: true,
+    },
+    {
+      key: 'harness.opencode.enabled',
+      path: ['harness', 'opencode', 'enabled'],
+      label: 'OpenCode',
+      explanation: 'Coming later.',
+      category: 'harnesses',
+      group: 'OpenCode',
+      control: 'switch',
+      globalOnly: true,
+      locked: 'Coming later',
+    },
+    {
+      key: 'tokens.nearHours',
+      path: ['tokens', 'nearHours'],
+      label: 'Back soon within',
+      explanation: 'A token limit that ends within this many hours is said to be back soon.',
+      category: 'harnesses',
+      group: 'Out of tokens',
+      control: 'text',
+      globalOnly: true,
+      unit: 'hours',
+      input: 'number',
+    },
+    {
+      key: 'tokens.equivalents',
+      path: ['tokens', 'equivalents'],
+      label: 'Equivalents',
+      explanation: 'What goes on in place of an agent whose model is out of tokens.',
+      category: 'harnesses',
+      group: 'Out of tokens',
+      control: 'records',
+      globalOnly: true,
+      columns: [
+        {
+          id: 'from',
+          label: 'From',
+          control: 'text',
+          values: null,
+          unit: null,
+          readOnly: false,
+        },
+        {
+          id: 'to',
+          label: 'To',
+          control: 'text',
+          values: null,
+          unit: null,
+          readOnly: false,
+        },
+      ],
+    },
   ];
   return rows;
 }
+
+export interface HarnessLive {
+  login: Partial<Record<string, HarnessLoginStatus>>;
+}
+
+type PageLive = { workspace?: string | undefined; live?: HarnessLive | undefined };
 
 interface UndoRecord {
   path: string;
@@ -516,6 +629,27 @@ function parseValue(row: CatalogRow, raw: unknown): unknown {
   }
   if (row.control === 'chips' || row.control === 'records') {
     if (!Array.isArray(raw)) throw new RucherError('CONFIG_INVALID', `${row.key}: a list`);
+    if (row.key === 'tokens.equivalents') {
+      const map: Record<string, string> = {};
+      for (const item of raw) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+          throw new RucherError('CONFIG_INVALID', `${row.key}: from and to`);
+        }
+        const fromRaw = (item as { from?: unknown }).from;
+        const toRaw = (item as { to?: unknown }).to;
+        if (typeof fromRaw !== 'string' || typeof toRaw !== 'string') {
+          throw new RucherError('CONFIG_INVALID', `${row.key}: from and to`);
+        }
+        const from = fromRaw.trim();
+        const to = toRaw.trim();
+        if (!from || !to) throw new RucherError('CONFIG_INVALID', `${row.key}: from and to`);
+        if (map[from] !== undefined) {
+          throw new RucherError('CONFIG_INVALID', `${row.key}: ${from} is listed twice`);
+        }
+        map[from] = to;
+      }
+      return map;
+    }
     return raw;
   }
   if (row.control === 'triple') {
@@ -693,7 +827,13 @@ function resolvedValue(
         ? []
         : key.startsWith('run.kinds.')
           ? {}
-          : undefined;
+          : key.endsWith('.enabled') && key.startsWith('harness.')
+            ? key !== 'harness.opencode.enabled'
+            : key === 'tokens.nearHours'
+              ? 5
+              : key === 'tokens.equivalents'
+                ? {}
+                : undefined;
   return {
     value: resolved.values.has(key) ? resolved.values.get(key) : fallback,
     source: resolved.sources.get(key) ?? { level: 'default', origin: 'default' },
@@ -710,16 +850,16 @@ function inheritedValue(
       const resolved = resolveConfig({
         profiles: configLevels(env, null, { strict: false }).profiles,
       });
-      return resolvedValueFrom(resolved, key);
+      return resolvedValueFrom(resolved, key) ?? defaultValue(key);
     }
     const loaded = loadedWorkspace(env, workspace);
     const resolved = resolveConfig({
       global: configLevels(env, loaded, { strict: false }).global,
       profiles: configLevels(env, loaded, { strict: false }).profiles,
     });
-    return resolvedValueFrom(resolved, key);
+    return resolvedValueFrom(resolved, key) ?? defaultValue(key);
   } catch {
-    return resolvedValueFrom(resolveConfig(), key);
+    return defaultValue(key);
   }
 }
 
@@ -742,6 +882,10 @@ function resolvedValueFrom(resolved: ReturnType<typeof resolveConfig>, key: stri
 }
 
 function defaultValue(key: string): unknown {
+  if (key === 'harness.opencode.enabled') return false;
+  if (key.startsWith('harness.') && key.endsWith('.enabled')) return true;
+  if (key === 'tokens.nearHours') return 5;
+  if (key === 'tokens.equivalents') return {};
   return resolvedValueFrom(resolveConfig(), key);
 }
 
@@ -757,7 +901,14 @@ function sourceText(
   return 'Set here.';
 }
 
-function runChoices(kind: boolean) {
+function runChoices(env: NodeJS.ProcessEnv, workspace: string | undefined, kind: boolean) {
+  const loaded = loadedWorkspace(env, workspace);
+  let resolved;
+  try {
+    resolved = resolvedConfig(env, loaded, { strict: false });
+  } catch {
+    resolved = resolveConfig();
+  }
   return {
     empty: {
       harness: kind ? 'Same as default' : 'Harness default',
@@ -768,34 +919,102 @@ function runChoices(kind: boolean) {
     harnesses: HARNESS_IDS.map((id) => ({
       id,
       label: id === 'claude-code' ? 'Claude Code' : 'Grok Build',
-      off: false,
+      off: resolved.values.get(`harness.${id}.enabled`) === false,
       models: [],
     })),
     starts: null,
   };
 }
 
-function rowOf(env: NodeJS.ProcessEnv, workspace: string | undefined, row: CatalogRow): SettingRow {
+function equivalentsRows(value: unknown): { from: string; to: string }[] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+  return Object.entries(value as Record<string, unknown>).map(([from, to]) => ({
+    from,
+    to: String(to),
+  }));
+}
+
+function loginValue(row: CatalogRow, live: HarnessLive | undefined): HarnessLoginStatus {
+  const harness = row.key.includes('grok-build') ? 'grok-build' : 'claude-code';
+  const found = live?.login[harness];
+  if (found) return found;
+  return {
+    harness,
+    state: 'out',
+    variable: null,
+    installed: false,
+    version: null,
+    error: null,
+    status: harness === 'claude-code' ? 'Claude Code signs in on its own' : 'Not signed in',
+    action: null,
+  };
+}
+
+function harnessExplain(row: CatalogRow, live: HarnessLive | undefined): string {
+  if (row.key === 'harness.opencode.enabled') return row.explanation;
+  const id = row.key.includes('grok-build')
+    ? 'grok-build'
+    : row.key.includes('claude-code')
+      ? 'claude-code'
+      : null;
+  if (!id || !row.key.endsWith('.enabled')) return row.explanation;
+  const status = live?.login[id];
+  if (!status) return row.explanation;
+  const installed = status.installed
+    ? `Installed${status.version ? `, version ${status.version}` : ''}.`
+    : 'Not installed.';
+  if (id === 'claude-code' && status.installed) {
+    return `${installed} Claude Code signs in on its own. ${row.explanation}`;
+  }
+  return `${installed} ${row.explanation}`;
+}
+
+function rowOf(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  row: CatalogRow,
+  live?: HarnessLive,
+): SettingRow {
   const page = workspace !== undefined;
+  const billing = row.key === 'harness.claude-code.billing';
+  const anthropic = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY !== '';
+  const login = row.control === 'login' ? loginValue(row, live) : null;
   const { value, source } = resolvedValue(env, workspace, row.key);
   const inherited = inheritedValue(env, workspace, row.key);
   const fallback = defaultValue(row.key);
-  const changed = source.origin === 'key' && source.level === (page ? 'workspace' : 'global');
+  const shown =
+    row.key === 'tokens.equivalents'
+      ? equivalentsRows(value ?? fallback ?? {})
+      : row.key === 'harness.opencode.enabled'
+        ? false
+        : login
+          ? login
+          : billing
+            ? { id: 'anthropic', variable: 'ANTHROPIC_API_KEY', found: anthropic }
+            : (value ?? fallback ?? null);
+  const changed =
+    row.control !== 'login' &&
+    row.control !== 'env' &&
+    row.key !== 'harness.opencode.enabled' &&
+    source.origin === 'key' &&
+    source.level === (page ? 'workspace' : 'global');
   return {
     key: row.key,
     label: row.label,
-    explanation: row.explanation,
+    explanation: harnessExplain(row, live),
     category: row.category,
     group: row.group,
     control: row.control,
     values: valuesOf(env, workspace, row),
-    value: value ?? fallback ?? null,
-    source: source as SettingRow['source'],
+    value: shown,
+    source: (row.control === 'login' || row.control === 'env'
+      ? { level: 'global', origin: 'key' }
+      : source) as SettingRow['source'],
     default: fallback ?? null,
     inherited: inherited ?? fallback ?? null,
     version: null,
-    error: null,
-    locked: null,
+    error: billing && anthropic ? 'ANTHROPIC_API_KEY replaces the Claude subscription.' : null,
+    locked: row.locked ?? null,
     unit: row.unit ?? null,
     placeholder: row.placeholder ?? null,
     input: row.input ?? null,
@@ -809,7 +1028,8 @@ function rowOf(env: NodeJS.ProcessEnv, workspace: string | undefined, row: Catal
           ]
         : null,
     columns:
-      row.control === 'records'
+      row.columns ??
+      (row.control === 'records'
         ? [
             {
               id: 'command',
@@ -828,11 +1048,14 @@ function rowOf(env: NodeJS.ProcessEnv, workspace: string | undefined, row: Catal
               readOnly: false,
             },
           ]
-        : null,
+        : null),
     fixed: row.control === 'records' ? false : null,
-    choices: row.control === 'run' ? runChoices(row.key !== 'run.default') : null,
+    choices: row.control === 'run' ? runChoices(env, workspace, row.key !== 'run.default') : null,
     reading: null,
-    sourceText: sourceText(source, page, changed),
+    sourceText:
+      row.control === 'login' || row.control === 'env'
+        ? 'From this computer.'
+        : sourceText(source, page, changed),
     changed,
     reset: changed ? (page ? 'Use the inherited value' : 'Back to default') : null,
   };
@@ -841,7 +1064,12 @@ function rowOf(env: NodeJS.ProcessEnv, workspace: string | undefined, row: Catal
 function rowsFor(env: NodeJS.ProcessEnv, workspace: string | undefined): CatalogRow[] {
   const loaded = loadedWorkspace(env, workspace);
   const kinds = [...definitions(env, loaded).kinds().resolved.keys()];
-  return catalog(kinds).filter((row) => !(workspace && row.globalOnly));
+  const anthropic = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY !== '';
+  return catalog(kinds).filter((row) => {
+    if (workspace && row.globalOnly) return false;
+    if (row.key === 'harness.claude-code.billing' && !anthropic) return false;
+    return true;
+  });
 }
 
 function findRow(env: NodeJS.ProcessEnv, workspace: string | undefined, key: string): CatalogRow {
@@ -850,7 +1078,7 @@ function findRow(env: NodeJS.ProcessEnv, workspace: string | undefined, key: str
   return row;
 }
 
-export function settingsList(env: NodeJS.ProcessEnv, params: Page) {
+export function settingsList(env: NodeJS.ProcessEnv, params: PageLive) {
   const workspace = params.workspace;
   const file = fileOf(env, workspace);
   const globalPath = globalConfigPath(rucherPaths(env).config);
@@ -862,7 +1090,7 @@ export function settingsList(env: NodeJS.ProcessEnv, params: Page) {
     global: workspace ? { path: globalPath, broken: globalBroken } : null,
     writable: !broken && !globalBroken,
     categories: CATEGORIES.filter((category) => (workspace ? category.workspace : category.global)),
-    settings: rowsFor(env, workspace).map((row) => rowOf(env, workspace, row)),
+    settings: rowsFor(env, workspace).map((row) => rowOf(env, workspace, row, params.live)),
   };
   return SettingsListResultSchema.parse(result);
 }
@@ -875,6 +1103,10 @@ function applyChange(
 ): { setting: SettingRow; undo: string; message: string } {
   refuseBroken(env, workspace);
   const row = findRow(env, workspace, key);
+  if (row.locked) throw new RucherError('CONFIG_INVALID', row.locked);
+  if (row.control === 'login' || row.control === 'env') {
+    throw new RucherError('CONFIG_INVALID', `${key} is not a config setting`);
+  }
   const file = fileOf(env, workspace);
   const before = liveText(file.path);
   const written = deliverWrite(env, workspace, row, value, before);

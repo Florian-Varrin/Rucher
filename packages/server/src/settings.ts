@@ -1,11 +1,19 @@
-import { settingsList, settingsReset, settingsSet, settingsUndo } from '@rucher/core';
+import {
+  type HarnessLive,
+  settingsList,
+  settingsReset,
+  settingsSet,
+  settingsUndo,
+} from '@rucher/core';
 
 export function settingsHandlers(
   env: NodeJS.ProcessEnv,
   changed: (workspace: string | null) => void,
+  live: (params: { workspace?: string }) => Promise<HarnessLive | undefined>,
 ) {
   return {
-    'settings.list': (params: { workspace?: string }) => settingsList(env, params),
+    'settings.list': async (params: { workspace?: string }) =>
+      settingsList(env, { ...params, live: await live(params) }),
     'settings.set': (params: { workspace?: string; key: string; value: unknown }) => {
       const result = settingsSet(env, params);
       changed(params.workspace ?? null);

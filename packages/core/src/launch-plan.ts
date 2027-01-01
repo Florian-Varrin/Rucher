@@ -1,4 +1,10 @@
-import { type ChooseRunInput, chooseRun, harnessRefusal, requireRun } from '@rucher/config';
+import {
+  type ChooseRunInput,
+  chooseRun,
+  harnessOffText,
+  harnessRefusal,
+  requireRun,
+} from '@rucher/config';
 import {
   DEFAULT_HARNESS,
   type Effort,
@@ -6,7 +12,7 @@ import {
   type MethodResult,
   RucherError,
 } from '@rucher/protocol';
-import { configLevels } from './config.ts';
+import { configLevels, resolvedConfig } from './config.ts';
 import { type HarnessCatalogue, modelOffer, servedHarnessIds } from './harnesses/served.ts';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -15,6 +21,7 @@ import type { Carnet } from './carnet.ts';
 import type { Mode } from '@rucher/protocol';
 import { exists, readFile } from '@rucher/system';
 import {
+  DEFAULT_INTERFACE,
   type Interface,
   interfaceById,
   harnessLaunch,
@@ -156,6 +163,21 @@ function sessionLabel(session: Pick<Session, 'id' | 'name'>): string {
   return session.name ?? session.id.slice(0, 8);
 }
 
+function refuseOffInterface(
+  env: NodeJS.ProcessEnv,
+  workspace: Workspace | null,
+  iface: Interface,
+): void {
+  const harness = iface.harness;
+  if (!harness) return;
+  if (
+    resolvedConfig(env, workspace, { strict: false }).values.get(`harness.${harness}.enabled`) ===
+    false
+  ) {
+    throw new RucherError('HARNESS_UNAVAILABLE', harnessOffText(harness));
+  }
+}
+
 // Harnesses store conversations per project directory, so a session only reopens from its original cwd.
 function sessionDirectory(session: Session): string {
   if (session.cwd && exists(session.cwd)) return session.cwd;
@@ -184,6 +206,7 @@ export function prepareNew(carnet: Carnet, options: PrepareNewOptions): LaunchPl
     );
   }
   const workspace = carnet.requireWorkspace();
+  refuseOffInterface(options.env, workspace, interfaceById(DEFAULT_INTERFACE));
   const session = carnet.sessions.create({
     id: randomUUID(),
     kind: options.kind,
@@ -230,6 +253,7 @@ export function prepareResume(
   options: { model?: string | undefined; injection: RucherInjection },
 ): PreparedResume {
   refuseArchived(carnet, session);
+  refuseOffInterface(env, sessionWorkspace(carnet, session, env), interfaceById(session.interface));
   const workspace = prepareSession(carnet, session, env);
   const cwd = sessionDirectory(session);
   const systemAppend = appendPromptFile(workspace, session, env);
@@ -283,6 +307,7 @@ export function prepareFork(
 ): LaunchPlan {
   checkForkOptions(carnet, options);
   const iface = interfaceById(parent.interface);
+  refuseOffInterface(options.env, sessionWorkspace(carnet, parent, options.env), iface);
   if (!harnessLaunch(iface.id).hasConversation(parent, options.env)) {
     const label = sessionLabel(parent);
     throw new RucherError(

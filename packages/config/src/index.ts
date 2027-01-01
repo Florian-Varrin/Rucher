@@ -131,6 +131,8 @@ export {
 } from './resolve.ts';
 export {
   chooseRun,
+  harnessIsOff,
+  harnessOffText,
   harnessRefusal,
   type Catalogue,
   type ChooseRunInput,

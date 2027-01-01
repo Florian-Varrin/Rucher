@@ -1,10 +1,16 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
+import { type RucherError } from '@rucher/protocol';
+import { rucherPaths } from '@rucher/system';
 import {
   buildLaunchPlan,
   createWorkspace,
+  globalConfigPath,
   openWorkspaceCarnet,
+  prepareFork,
+  prepareNew,
+  prepareResume,
   prepareServerNew,
   registerHarness,
 } from '../src/index.ts';
@@ -166,4 +172,87 @@ test('a Claude session and a Grok session of a two-repo workspace get the same r
   }
   expect(claude.systemAppend).toContain('Plan first');
   expect(grok.systemAppend).toContain('Plan first');
+});
+
+function shop() {
+  const env = {
+    RUCHER_HOME: tempDirectory('home-'),
+    CLAUDE_CONFIG_DIR: tempDirectory('claude-'),
+  };
+  const api = tempDirectory('api-');
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  return { env, api, workspace, carnet: openWorkspaceCarnet(workspace, { env }) };
+}
+
+function turnClaudeOff(env: NodeJS.ProcessEnv): void {
+  const path = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(rucherPaths(env).config, { recursive: true });
+  writeFileSync(path, JSON.stringify({ harness: { 'claude-code': { enabled: false } } }));
+}
+
+function writeConversation(env: NodeJS.ProcessEnv, cwd: string, id: string): void {
+  const project = join(env.CLAUDE_CONFIG_DIR ?? '', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${id}.jsonl`), '{}\n');
+}
+
+function refused(run: () => unknown): RucherError {
+  try {
+    run();
+  } catch (error) {
+    return error as RucherError;
+  }
+  throw new Error('expected a refusal');
+}
+
+test('prepareNew refuses a terminal session when Claude Code is off, and writes no row', () => {
+  const { env, api, carnet } = shop();
+  turnClaudeOff(env);
+  const error = refused(() =>
+    prepareNew(carnet, {
+      kind: 'active',
+      name: 'shop-auth',
+      repoCwd: api,
+      env,
+      injection,
+    }),
+  );
+  expect(error.code).toBe('HARNESS_UNAVAILABLE');
+  expect(error.message).toMatch(/claude-code is off in Harnesses/);
+  expect(carnet.sessions.list()).toHaveLength(0);
+});
+
+test('prepareResume refuses when Claude Code is off', () => {
+  const { env, api, carnet } = shop();
+  const plan = prepareNew(carnet, {
+    kind: 'active',
+    name: 'shop-auth',
+    repoCwd: api,
+    env,
+    injection,
+  });
+  turnClaudeOff(env);
+  const session = carnet.sessions.require(plan.sessionId);
+  const error = refused(() => prepareResume(carnet, session, env, { injection }));
+  expect(error.code).toBe('HARNESS_UNAVAILABLE');
+  expect(error.message).toMatch(/claude-code is off in Harnesses/);
+  expect(carnet.sessions.require(plan.sessionId).id).toBe(plan.sessionId);
+});
+
+test('prepareFork refuses when Claude Code is off, and writes no row', () => {
+  const { env, api, workspace, carnet } = shop();
+  const plan = prepareNew(carnet, {
+    kind: 'active',
+    name: 'shop-auth',
+    repoCwd: api,
+    env,
+    injection,
+  });
+  writeConversation(env, workspace.runDirectory, plan.sessionId);
+  turnClaudeOff(env);
+  const parent = carnet.sessions.require(plan.sessionId);
+  const error = refused(() => prepareFork(carnet, parent, { env, injection, name: 'shop-alt' }));
+  expect(error.code).toBe('HARNESS_UNAVAILABLE');
+  expect(error.message).toMatch(/claude-code is off in Harnesses/);
+  expect(carnet.sessions.list()).toHaveLength(1);
 });

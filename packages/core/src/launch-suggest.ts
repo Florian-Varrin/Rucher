@@ -229,7 +229,7 @@ export function suggestLaunch(
     preset: preset && runPreset(preset),
     parent,
     interface: session.interface,
-    config: mode === 'cold' ? configLevels(carnet.env, carnet.workspace) : undefined,
+    config: configLevels(carnet.env, carnet.workspace),
     home: session.harness ?? undefined,
     catalogue: harnessCatalogue(session, host),
   });

@@ -196,7 +196,7 @@ import {
 } from '@rucher/system';
 import { apiKeyHandlers } from './api-keys.ts';
 import { definitionHandlers } from './definitions.ts';
-import { harnessLoginHandlers } from './harness-login.ts';
+import { harnessLoginHandlers, harnessPageStatus } from './harness-login.ts';
 import { instructionHandlers } from './instructions.ts';
 import { presetHandlers } from './presets.ts';
 import { settingsHandlers } from './settings.ts';
@@ -421,6 +421,44 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let mcp: McpListener | undefined;
   let net: NetServer | undefined;
   let runners: Runners;
+  let lastHarnessLive: { login: Record<string, Awaited<ReturnType<typeof harnessPageStatus>>> } = {
+    login: {},
+  };
+  const loginGen: Record<string, number> = {};
+  const keepLogin = (status: Awaited<ReturnType<typeof harnessPageStatus>>) => {
+    loginGen[status.harness] = (loginGen[status.harness] ?? 0) + 1;
+    lastHarnessLive = { login: { ...lastHarnessLive.login, [status.harness]: status } };
+  };
+  const readHarnessLive = async () => {
+    const wait = options.harnessReadTimeoutMs ?? 5_000;
+    const started = { ...loginGen };
+    const found: typeof lastHarnessLive.login = {};
+    await Promise.all(
+      (['claude-code', 'grok-build'] as const).map(async (id) => {
+        const harness = runners.held(id);
+        if (!harness) return;
+        try {
+          found[id] = await Promise.race([
+            harnessPageStatus(harness),
+            new Promise<never>((_, reject) => {
+              const timer = setTimeout(() => reject(new Error('timeout')), wait);
+              timer.unref();
+            }),
+          ]);
+        } catch {
+          // Keep the last known status.
+        }
+      }),
+    );
+    for (const id of ['claude-code', 'grok-build'] as const) {
+      const status = found[id];
+      if (!status || (loginGen[id] ?? 0) !== (started[id] ?? 0)) continue;
+      const previous = lastHarnessLive.login[id];
+      if (previous && JSON.stringify(previous) === JSON.stringify(status)) continue;
+      keepLogin(status);
+      if (previous) broadcast('harness.login', status, true);
+    }
+  };
   let scheduler: Scheduler | undefined;
   const boot = { boot: machineBootTime(), bootId: machineBootId() };
   const notes = new SensorNotes({
@@ -2528,9 +2566,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     ...definitionHandlers(env),
-    ...settingsHandlers(env, (workspace) => {
-      broadcast('settings.changed', { workspace }, true);
-    }),
+    ...settingsHandlers(
+      env,
+      (workspace) => {
+        broadcast('settings.changed', { workspace }, true);
+        if (workspace === null) runners.announceHarnesses();
+      },
+      async (params) => {
+        if (params.workspace) return undefined;
+        if (Object.keys(lastHarnessLive.login).length) {
+          void readHarnessLive();
+          return lastHarnessLive;
+        }
+        await readHarnessLive();
+        return lastHarnessLive;
+      },
+    ),
     ...presetHandlers(
       env,
       () =>
@@ -2551,7 +2602,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ...harnessLoginHandlers({
       of: (id) => runners.held(id),
       reread: () => runners.readModels(),
-      emit: (status) => broadcast('harness.login', status, true),
+      emit: (status) => {
+        keepLogin(status);
+        broadcast('harness.login', status, true);
+      },
       log: (line) => log.write(line),
     }),
     ...apiKeyHandlers(),
@@ -3162,6 +3216,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (touched.size > 0 || instructionsTouched.size === 0) {
       const pages = touched.size ? [...touched] : [null];
       for (const workspace of pages) broadcast('settings.changed', { workspace }, true);
+      if (pages.includes(null)) runners.announceHarnesses();
     }
     touched.clear();
     const files = [...instructionsTouched];

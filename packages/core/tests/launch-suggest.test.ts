@@ -244,6 +244,36 @@ test('name and label come from the task, else from the mission', () => {
   expect(suggest(carnet, { kind: 'plan' })).toMatchObject({ name: null, label: null });
 });
 
+test('a default on a harness that is off is a problem of the suggestion', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ harness: { 'claude-code': { enabled: false } } }));
+  const result = suggest(carnet, { kind: 'research', mode: 'cold', mission: 'Look.' });
+  expect(result.harness).toBe('claude-code');
+  expect(result.problems.join(' ')).toMatch(/claude-code is off in Harnesses/);
+});
+
+test('a type on a harness that is off is a problem of the suggestion', () => {
+  const { carnet } = withSession();
+  const path = globalConfigPath(rucherPaths(carnet.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    JSON.stringify({
+      harness: { 'claude-code': { enabled: false } },
+      run: { review: 'claude-code/opus' },
+    }),
+  );
+  const result = suggest(carnet, {
+    kind: 'review',
+    mode: 'cold',
+    target: 'main',
+    mission: 'Review it.',
+  });
+  expect(result.problems.join(' ')).toMatch(/claude-code is off in Harnesses/);
+});
+
 test('a broken config is a problem of the suggestion, not its failure', () => {
   const { carnet } = withSession();
   const path = globalConfigPath(rucherPaths(carnet.env).config);

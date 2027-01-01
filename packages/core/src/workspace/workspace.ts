@@ -476,6 +476,9 @@ export function addWorkspaceRepo(name: string, repo: string, env?: NodeJS.Proces
   const workspace = loadWorkspace(name, env);
   refuseHeld(workspace);
   const file = readWorkspaceFile(name, env);
+  if (file.held) {
+    throw new RucherError('CONFIG_INVALID', file.liveProblem ?? 'workspace.json is broken');
+  }
   const path = checkedRepo(repo, env);
   if (workspace.repos.some((existing) => existing.path === path)) return workspace;
   requireDistinctNames(name, [...workspace.repos, { path, name: basename(path) }]);
@@ -495,6 +498,9 @@ export function removeWorkspaceRepo(
   const workspace = loadWorkspace(name, env);
   refuseHeld(workspace);
   const file = readWorkspaceFile(name, env);
+  if (file.held) {
+    throw new RucherError('CONFIG_INVALID', file.liveProblem ?? 'workspace.json is broken');
+  }
   const path = resolve(expandHome(repo, env));
   const index = workspace.repos.findIndex(
     (existing) => existing.path === path || existing.name === repo,

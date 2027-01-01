@@ -20,6 +20,12 @@ function grokOf(harness: Harness | undefined): GrokBuildHarness | undefined {
   return harness && 'loginStatus' in harness ? (harness as GrokBuildHarness) : undefined;
 }
 
+export async function harnessPageStatus(harness: Harness): Promise<HarnessLoginStatus> {
+  const grok = grokOf(harness);
+  if (!grok) return claudeStatus(harness);
+  return shown(harness, await grok.loginStatus());
+}
+
 function shown(
   harness: Harness,
   info: Pick<LoginInfo, 'state' | 'variable' | 'error'>,

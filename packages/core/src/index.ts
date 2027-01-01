@@ -529,6 +529,7 @@ export {
   settingsReset,
   settingsSet,
   settingsUndo,
+  type HarnessLive,
 } from './settings.ts';
 export {
   effectiveRun,
@@ -540,6 +541,8 @@ export {
   SENSOR_CEILING,
   SUGGESTED_HEADROOM,
   suggestedLimits,
+  harnessIsOff,
+  harnessOffText,
   kindBases,
   obsoleteFileWarnings,
   obsoleteProfileWarnings,

@@ -439,7 +439,7 @@ function createAgent(
       preset: preset && runPreset(preset),
       parent: cold ? undefined : parent,
       interface: main.interface,
-      config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
+      config: configLevels(carnet.env, carnet.workspace),
       home: main.harness ?? undefined,
       catalogue: harnessCatalogue(main, {
         models: input.models,
@@ -854,6 +854,7 @@ function promoteAgent(
       effort: (current.effort ?? undefined) as Effort | undefined,
     },
     interface: main.interface,
+    config: configLevels(carnet.env, carnet.workspace),
     catalogue: harnessCatalogue(main, {
       models: input.models,
       efforts: server ? input.efforts : undefined,

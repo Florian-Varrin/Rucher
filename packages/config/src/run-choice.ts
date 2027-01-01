@@ -104,6 +104,33 @@ function catalogueOf(input: ChooseRunInput, harness: string | undefined): Catalo
   return typeof catalogue === 'function' ? catalogue(harness ?? DEFAULT_HARNESS) : catalogue;
 }
 
+export function harnessOffText(harness: string): string {
+  return `${harness} is off in Harnesses. Choose another one, or turn it on.`;
+}
+
+export function harnessIsOff(config: ChooseRunInput['config'], harness: string): boolean {
+  if (!config) return false;
+  try {
+    return resolveConfig(config).values.get(`harness.${harness}.enabled`) === false;
+  } catch {
+    return false;
+  }
+}
+
+function offIssue(input: ChooseRunInput, choice: RunChoice): RunIssue | undefined {
+  const harness = choice.harness ?? DEFAULT_HARNESS;
+  if (!harnessIsOff(input.config, harness)) return undefined;
+  const reason = harnessOffText(harness);
+  return {
+    type: 'unavailable-harness',
+    field: 'harness',
+    source: choice.sources.harness ?? 'launch',
+    message: `${harness} cannot run ${input.kind}: ${reason}`,
+    code: 'HARNESS_UNAVAILABLE',
+    reason,
+  };
+}
+
 function defined(pair: RunPair | undefined): RunPair {
   return Object.fromEntries(
     Object.entries(pair ?? {}).filter(([, value]) => value !== undefined),
@@ -401,7 +428,9 @@ function saidApart(input: ChooseRunInput): ChooseRunInput {
 export function chooseRun(asked: ChooseRunInput): RunChoice {
   const input = saidApart(asked);
   const choice = input.context === 'cold' ? configuredRun(input) : inheritedRun(input);
-  choice.issues.push(...catalogueIssues(input, choice));
+  const off = offIssue(input, choice);
+  if (off) choice.issues.push(off);
+  else choice.issues.push(...catalogueIssues(input, choice));
   return choice;
 }
 
@@ -410,6 +439,7 @@ export function chooseRun(asked: ChooseRunInput): RunChoice {
  * can. Its own reason comes before a rule a change of mode would lift.
  */
 export function harnessRefusal(input: ChooseRunInput, harness: string): string | undefined {
+  if (harnessIsOff(input.config, harness)) return harnessOffText(harness);
   const own = catalogueOf(input, harness)?.unavailable;
   if (own) return own;
   if (!runsHere(input, harness)) return "this session's interface runs claude-code only";

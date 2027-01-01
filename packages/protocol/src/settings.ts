@@ -79,6 +79,7 @@ export const SettingColumnSchema = z.object({
   unit: z.string().nullable(),
   readOnly: z.boolean(),
 });
+export type SettingColumn = z.infer<typeof SettingColumnSchema>;
 
 export const SettingPartSchema = z.object({
   id: z.string().min(1),

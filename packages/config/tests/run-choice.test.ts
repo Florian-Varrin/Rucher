@@ -187,3 +187,62 @@ test('a model said as harness/model is read as its two parts', () => {
   });
   expect(fork).toMatchObject({ model: 'opus', issues: [] });
 });
+
+const off = {
+  global: parseConfig({ harness: { 'grok-build': { enabled: false } } }, 'test'),
+};
+
+test.each([
+  [
+    'a default',
+    {
+      config: {
+        ...off,
+        global: parseConfig({ harness: { 'claude-code': { enabled: false } } }, 'test'),
+      },
+    },
+  ],
+  [
+    'a type',
+    {
+      config: {
+        global: parseConfig(
+          {
+            harness: { 'grok-build': { enabled: false } },
+            run: { kinds: { review: { harness: 'grok-build', model: 'grok-4.7' } } },
+          },
+          'test',
+        ),
+      },
+    },
+  ],
+  ['a preset', { config: off, preset: preset({ harness: 'grok-build', model: 'grok-4.7' }) }],
+  ['a step', { config: off, step: { harness: 'grok-build' as const } }],
+] as const)('%s on a harness that is off does not start, and names why', (name, input) => {
+  const choice = cold({ ...input, kind: 'review' });
+  expect(choice.harness).toBe(name === 'a default' ? 'claude-code' : 'grok-build');
+  expect(choice.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'unavailable-harness',
+        message: expect.stringMatching(/is off in Harnesses/),
+      }),
+    ]),
+  );
+});
+
+test('an off harness with the same catalogue reason is one issue', () => {
+  const reason = 'grok-build is off in Harnesses. Choose another one, or turn it on.';
+  const choice = cold({
+    config: off,
+    step: { harness: 'grok-build' },
+    catalogue: { unavailable: reason },
+  });
+  expect(choice.issues).toEqual([
+    expect.objectContaining({
+      type: 'unavailable-harness',
+      reason,
+      message: expect.stringContaining(reason),
+    }),
+  ]);
+});
