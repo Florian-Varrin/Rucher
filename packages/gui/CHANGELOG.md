@@ -1,5 +1,11 @@
 # @rucher/gui
 
+## 0.3.0-beta.1
+
+### Minor Changes
+
+- 844b241: Pausing an agent now really pauses it: it gives its points back, shows ⏸ and `paused`, and only you, your session or the orchestrator of its job start it again, with Resume or a message. Neither free room nor a restart of the server does. `/agent:stop` and `/job:stop` are now `/agent:pause` and `/job:pause`, with `/agent:resume` and `/job:resume` beside them. Waiting for a permission shows 🔐, and waiting for an answer ❓.
+
 ## 0.3.0-beta.0
 
 ### Minor Changes
