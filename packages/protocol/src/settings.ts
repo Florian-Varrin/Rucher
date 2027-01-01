@@ -144,6 +144,8 @@ export const SettingRowSchema = z.object({
   sourceText: z.string().min(1),
   changed: z.boolean(),
   reset: z.string().nullable(),
+  // The Agents list item this row belongs to: `default`, or a kind name. Older servers omit it.
+  item: z.string().min(1).nullable().optional(),
 });
 export type SettingRow = z.infer<typeof SettingRowSchema>;
 

@@ -197,6 +197,7 @@
           "reading": null,
           "changed": true,
           "reset": "Back to default",
+          "item": "default",
           "key": "run.default",
           "label": "Default",
           "explanation": "Used when neither you, the step nor the preset says anything.",
@@ -217,6 +218,42 @@
             "harness": "claude-code"
           },
           "sourceText": "Set here.",
+          "fixed": null
+        },
+        {
+          "group": null,
+          "values": [
+            { "value": "low", "label": "low" },
+            { "value": "medium", "label": "medium" },
+            { "value": "high", "label": "high" }
+          ],
+          "version": null,
+          "error": null,
+          "locked": null,
+          "unit": null,
+          "placeholder": null,
+          "input": null,
+          "typed": null,
+          "parts": null,
+          "columns": null,
+          "choices": null,
+          "reading": null,
+          "changed": false,
+          "reset": null,
+          "item": "default",
+          "key": "run.effort",
+          "label": "Effort",
+          "explanation": "Effort of every agent whose entry names none.",
+          "category": "agents",
+          "control": "list",
+          "value": "high",
+          "source": {
+            "level": "default",
+            "origin": "default"
+          },
+          "default": "high",
+          "inherited": "high",
+          "sourceText": "Default.",
           "fixed": null
         },
         {
@@ -276,6 +313,7 @@
           "reading": null,
           "changed": false,
           "reset": null,
+          "item": "review",
           "key": "run.review",
           "label": "Review",
           "explanation": "Used for review agents when the launch names none.",
@@ -322,6 +360,7 @@
           "reading": null,
           "changed": true,
           "reset": "Back to default",
+          "item": "default",
           "key": "run.allowed",
           "label": "Models an agent may choose from",
           "explanation": "When nothing is said, the owner of the job picks in this list. Empty: always the default.",

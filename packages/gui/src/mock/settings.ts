@@ -5,8 +5,13 @@ import harnessLoginStatus from '@rucher/protocol/fixtures/harness.loginStatus.js
 import instructionsList from '@rucher/protocol/fixtures/instructions.list.json' with { type: 'json' };
 import instructionsListGlobal from '@rucher/protocol/fixtures/instructions.list.global.json' with { type: 'json' };
 import instructionsShow from '@rucher/protocol/fixtures/instructions.show.json' with { type: 'json' };
+import kindsCheck from '@rucher/protocol/fixtures/kinds.check.json' with { type: 'json' };
+import kindsCustomize from '@rucher/protocol/fixtures/kinds.customize.json' with { type: 'json' };
+import kindsDelete from '@rucher/protocol/fixtures/kinds.delete.json' with { type: 'json' };
 import kindsOriginal from '@rucher/protocol/fixtures/kinds.original.json' with { type: 'json' };
 import kindsRename from '@rucher/protocol/fixtures/kinds.rename.json' with { type: 'json' };
+import kindsSave from '@rucher/protocol/fixtures/kinds.save.json' with { type: 'json' };
+import kindsShow from '@rucher/protocol/fixtures/kinds.show.json' with { type: 'json' };
 import presetsCheck from '@rucher/protocol/fixtures/presets.check.json' with { type: 'json' };
 import presetsCustomize from '@rucher/protocol/fixtures/presets.customize.json' with { type: 'json' };
 import presetsDelete from '@rucher/protocol/fixtures/presets.delete.json' with { type: 'json' };
@@ -254,6 +259,16 @@ export function createSettingsMock() {
         return presetsRename.response.result;
       case 'presets.original':
         return presetsOriginal.response.result;
+      case 'kinds.show':
+        return kindsShow.response.result;
+      case 'kinds.check':
+        return kindsCheck.response.result;
+      case 'kinds.save':
+        return kindsSave.response.result;
+      case 'kinds.customize':
+        return kindsCustomize.response.result;
+      case 'kinds.delete':
+        return kindsDelete.response.result;
       case 'kinds.rename':
         return kindsRename.response.result;
       case 'kinds.original':

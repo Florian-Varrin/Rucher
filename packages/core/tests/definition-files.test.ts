@@ -201,6 +201,7 @@ test('a draft check gives the definition it merges to, even with problems', () =
     problems: [],
     resolved: null,
     sources: null,
+    preview: '',
   });
   const valid = checkDraft(env, workspace, draft);
   expect(valid.problems).toEqual([]);
@@ -529,6 +530,42 @@ test('a raw save that still holds the inherited text does not copy it', () => {
   expect(presetsShowData(definitions(env, workspace).presets(), 'study').preset?.text).toBe(
     'Second text.',
   );
+});
+
+test('a raw save whose declared name differs is refused for kinds and presets', () => {
+  const { env, workspace, user } = setup();
+  saveDefinition(env, workspace, {
+    layer: 'user',
+    name: 'checker',
+    fields: CHECKER,
+    body: 'Check the docs.',
+  });
+  expect(() =>
+    saveDefinition(
+      env,
+      workspace,
+      { layer: 'user', name: 'checker', fields: {}, body: '' },
+      '---\nname: other\nabbr: ck\nmode: fork\naccess: read-only\nproduces: [report]\nsupervisor: [read]\nthen: [inject]\n---\nCheck the docs.\n',
+    ),
+  ).toThrow(/kind checker not saved: the file names other; use Rename to change the name/);
+  expect(readFileSync(join(user, 'kinds', 'checker.md'), 'utf8')).toContain('name: checker');
+  expect(existsSync(join(user, 'kinds', 'other.md'))).toBe(false);
+  savePreset(env, workspace, {
+    layer: 'user',
+    name: 'study',
+    fields: { kind: 'research', mode: 'cold' },
+    body: 'Read first.',
+  });
+  expect(() =>
+    savePreset(
+      env,
+      workspace,
+      { layer: 'user', name: 'study', fields: {}, body: '' },
+      '---\nname: notes\nkind: research\nmode: cold\n---\nRead first.\n',
+    ),
+  ).toThrow(/preset study not saved: the file names notes; use Rename to change the name/);
+  expect(readFileSync(join(user, 'presets', 'study.md'), 'utf8')).toContain('name: study');
+  expect(existsSync(join(user, 'presets', 'notes.md'))).toBe(false);
 });
 
 test('rename is refused while another definition or a run key still uses the old name', () => {

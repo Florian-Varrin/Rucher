@@ -315,12 +315,14 @@ export function checkDraft(
   problems: DefinitionProblem[];
   resolved: KindDraftDefinition | null;
   sources: Record<string, string | null> | null;
+  preview: string;
 } {
   if (!draft) {
     return {
       problems: problemsOf(registry(env, workspace)),
       resolved: null,
       sources: null,
+      preview: '',
     };
   }
   const file = draftFile(env, workspace, draft, 'kinds');
@@ -328,6 +330,7 @@ export function checkDraft(
   return {
     problems: newProblems(env, workspace, file, found, 'kinds'),
     ...mergedDraft(found, file, draft),
+    preview: file.source,
   };
 }
 
@@ -511,6 +514,17 @@ function saveRaw(
     );
   }
   if (!existing && exists(path)) takenPath(path, family);
+  try {
+    const declared = parseFrontmatter(raw).meta.name;
+    if (typeof declared === 'string' && declared !== draft.name) {
+      throw new RucherError(
+        familyCode(family),
+        `${familyWord(family)} ${draft.name} not saved: the file names ${declared}; use Rename to change the name`,
+      );
+    }
+  } catch (error) {
+    if (error instanceof RucherError) throw error;
+  }
   const problems = draftProblems(env, workspace, { path, source: raw }, family);
   if (problems.length) {
     throw new RucherError(

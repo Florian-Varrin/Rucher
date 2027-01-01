@@ -6,7 +6,9 @@ import {
   parseConfig,
   readJsonKey,
   REMOVE,
+  kindBases,
   resolveConfig,
+  resolveDeliver,
   type Source,
   workspaceConfig,
 } from '@rucher/config';
@@ -51,6 +53,7 @@ interface CatalogRow {
   columns?: SettingColumn[] | null;
   version?: string | null;
   keyId?: string;
+  item?: string;
 }
 
 const CATEGORIES = [
@@ -265,6 +268,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       category: 'agents',
       group: null,
       control: 'run',
+      item: 'default',
     },
     {
       key: 'run.effort',
@@ -274,16 +278,40 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       category: 'agents',
       group: null,
       control: 'list',
+      item: 'default',
     },
-    ...kindNames.map((kind, index) => ({
-      key: `run.kinds.${kind}`,
-      path: ['run', 'kinds', kind],
-      label: kind[0]!.toUpperCase() + kind.slice(1),
-      explanation: KIND_TEXT[kind] ?? `Used for ${kind} agents when the launch names none.`,
-      category: 'agents' as const,
-      group: index ? null : 'By agent type',
-      control: 'run' as const,
-    })),
+    ...kindNames.flatMap((kind, index) => [
+      {
+        key: `run.kinds.${kind}`,
+        path: ['run', 'kinds', kind],
+        label: kind[0]!.toUpperCase() + kind.slice(1),
+        explanation: KIND_TEXT[kind] ?? `Used for ${kind} agents when the launch names none.`,
+        category: 'agents' as const,
+        group: index ? null : 'By agent type',
+        control: 'run' as const,
+        item: kind,
+      },
+      {
+        key: `deliver.kinds.${kind}.level`,
+        path: ['deliver', 'kinds', kind, 'level'],
+        label: 'How far the code goes',
+        explanation: `Where a ${kind} agent stops once its changes are ready.`,
+        category: 'agents' as const,
+        group: null,
+        control: 'list' as const,
+        item: kind,
+      },
+      {
+        key: `deliver.kinds.${kind}.target`,
+        path: ['deliver', 'kinds', kind, 'target'],
+        label: 'Where the code goes',
+        explanation: `Your checkout, one branch for the whole task, or one branch per ${kind} agent.`,
+        category: 'agents' as const,
+        group: null,
+        control: 'list' as const,
+        item: kind,
+      },
+    ]),
     {
       key: 'run.allowed',
       path: ['run', 'allowed'],
@@ -293,6 +321,7 @@ function catalog(kindNames: readonly string[]): CatalogRow[] {
       category: 'agents',
       group: 'Automatic choice',
       control: 'chips',
+      item: 'default',
     },
     {
       key: 'autonomy.profile',
@@ -823,10 +852,10 @@ function valuesOf(
   row: CatalogRow,
 ): { value: unknown; label: string }[] | null {
   if (row.key === 'interface') return INTERFACES.map((value) => ({ value, label: value }));
-  if (row.key === 'deliver.level') {
+  if (row.key === 'deliver.level' || row.key.endsWith('.level')) {
     return DELIVER_LEVELS.map((value) => ({ value, label: value }));
   }
-  if (row.key === 'deliver.target') {
+  if (row.key === 'deliver.target' || row.key.endsWith('.target')) {
     return DELIVER_TARGETS.map((value) => ({ value, label: value }));
   }
   if (row.key === 'run.effort') return EFFORTS.map((value) => ({ value, label: value }));
@@ -937,6 +966,12 @@ function resolvedValue(
       source: resolved.sources.get('deliver') ?? { level: 'default', origin: 'default' },
     };
   }
+  const kindDeliver = /^deliver\.kinds\.([^.]+)\.(level|target)$/.exec(key);
+  if (kindDeliver) {
+    const found = kindDeliverValue(env, workspace, kindDeliver[1]!);
+    const field = kindDeliver[2] as 'level' | 'target';
+    return { value: found.value[field], source: found.source };
+  }
   if (key === 'sessions.age.named' || key === 'sessions.age.tmp') {
     const kind = key.endsWith('tmp') ? 'tmp' : 'named';
     return {
@@ -978,12 +1013,37 @@ function inheritedValue(
 ): unknown {
   try {
     if (!workspace) {
+      const kindDeliver = /^deliver\.kinds\.([^.]+)\.(level|target)$/.exec(key);
+      if (kindDeliver) {
+        const kinds = definitions(env, null).kinds();
+        const found = resolveDeliver({
+          kind: kindDeliver[1]!,
+          bases: kindBases(kinds, kindDeliver[1]!),
+          kindDefault: kinds.resolved.get(kindDeliver[1]!)?.value.deliver,
+          config: { profiles: configLevels(env, null, { strict: false }).profiles },
+        });
+        return found.value[kindDeliver[2] as 'level' | 'target'];
+      }
       const resolved = resolveConfig({
         profiles: configLevels(env, null, { strict: false }).profiles,
       });
       return resolvedValueFrom(resolved, key) ?? defaultValue(key);
     }
     const loaded = loadedWorkspace(env, workspace);
+    const kindDeliver = /^deliver\.kinds\.([^.]+)\.(level|target)$/.exec(key);
+    if (kindDeliver) {
+      const kinds = definitions(env, loaded).kinds();
+      const found = resolveDeliver({
+        kind: kindDeliver[1]!,
+        bases: kindBases(kinds, kindDeliver[1]!),
+        kindDefault: kinds.resolved.get(kindDeliver[1]!)?.value.deliver,
+        config: {
+          global: configLevels(env, loaded, { strict: false }).global,
+          profiles: configLevels(env, loaded, { strict: false }).profiles,
+        },
+      });
+      return found.value[kindDeliver[2] as 'level' | 'target'];
+    }
     const resolved = resolveConfig({
       global: configLevels(env, loaded, { strict: false }).global,
       profiles: configLevels(env, loaded, { strict: false }).profiles,
@@ -1000,6 +1060,13 @@ function resolvedValueFrom(resolved: ReturnType<typeof resolveConfig>, key: stri
       | { level?: string; target?: string }
       | undefined;
     return deliver?.[key === 'deliver.level' ? 'level' : 'target'];
+  }
+  const kindDeliver = /^deliver\.kinds\.([^.]+)\.(level|target)$/.exec(key);
+  if (kindDeliver) {
+    const deliver = resolved.values.get(`deliver.kinds.${kindDeliver[1]}`) as
+      | { level?: string; target?: string }
+      | undefined;
+    return deliver?.[kindDeliver[2] as 'level' | 'target'];
   }
   if (key === 'sessions.age.named' || key === 'sessions.age.tmp') {
     const kind = key.endsWith('tmp') ? 'tmp' : 'named';
@@ -1269,7 +1336,35 @@ function rowOf(
         : sourceText(source, page, changed),
     changed,
     reset: changed ? (page ? 'Use the inherited value' : 'Back to default') : null,
+    item: row.item ?? null,
   };
+}
+
+function kindDeliverValue(
+  env: NodeJS.ProcessEnv,
+  workspace: string | undefined,
+  kind: string,
+): { value: { level: string; target: string }; source: { level: string; origin: string } } {
+  const loaded = loadedWorkspace(env, workspace);
+  const kinds = definitions(env, loaded).kinds();
+  const resolved = kinds.resolved.get(kind);
+  try {
+    const found = resolveDeliver({
+      kind,
+      bases: kindBases(kinds, kind),
+      kindDefault: resolved?.value.deliver,
+      config: configLevels(env, loaded, { strict: false }),
+    });
+    if (found.source === 'kind' || found.source === 'launch') {
+      return { value: found.value, source: { level: 'default', origin: 'default' } };
+    }
+    return { value: found.value, source: found.source.source };
+  } catch {
+    return {
+      value: resolved?.value.deliver ?? { level: 'apply', target: 'main' },
+      source: { level: 'default', origin: 'default' },
+    };
+  }
 }
 
 function rowsFor(env: NodeJS.ProcessEnv, workspace: string | undefined): CatalogRow[] {
@@ -1408,18 +1503,43 @@ function deliverWrite(
     }
     return { path: ['decider'], value };
   }
-  if (row.key !== 'deliver.level' && row.key !== 'deliver.target') {
+  const kindDeliver = /^deliver\.kinds\.([^.]+)\.(level|target)$/.exec(row.key);
+  if (row.key !== 'deliver.level' && row.key !== 'deliver.target' && !kindDeliver) {
     return { path: row.path, value };
   }
   const own = pageDeliver(before);
   const loaded = loadedWorkspace(env, workspace);
   let resolved: { level?: string; target?: string } | undefined;
   try {
-    resolved = resolvedConfig(env, loaded, { strict: false }).values.get('deliver') as
+    const values = resolvedConfig(env, loaded, { strict: false }).values;
+    const key = kindDeliver ? `deliver.kinds.${kindDeliver[1]}` : 'deliver';
+    resolved = (values.get(key) ?? values.get('deliver')) as
       | { level?: string; target?: string }
       | undefined;
   } catch {
     resolved = undefined;
+  }
+  if (kindDeliver) {
+    const kinds = {
+      ...(own.kinds as Record<string, { level?: string; target?: string }> | undefined),
+    };
+    const written = kinds[kindDeliver[1]!];
+    const current = {
+      ...(typeof written === 'string' ? { level: written } : written),
+    };
+    const field = kindDeliver[2] as 'level' | 'target';
+    if (value === REMOVE) {
+      delete current[field];
+      if (field === 'level') delete current.target;
+    } else current[field] = value as string;
+    if (value !== REMOVE && field === 'target' && current.level === undefined) {
+      current.level = kindDeliverValue(env, workspace, kindDeliver[1]!).value.level;
+    }
+    if (Object.keys(current).length) kinds[kindDeliver[1]!] = current;
+    else delete kinds[kindDeliver[1]!];
+    if (Object.keys(kinds).length) own.kinds = kinds;
+    else delete own.kinds;
+    return { path: ['deliver'], value: Object.keys(own).length ? own : REMOVE };
   }
   if (value === REMOVE) {
     if (row.key === 'deliver.level') {

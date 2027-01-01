@@ -92,6 +92,39 @@ function fakeClient(page: Page, wait?: Promise<void>): Client {
           revision: '1',
         };
       }
+      if (method === 'kinds.show') {
+        return {
+          kind: null,
+          path: null,
+          chain: [{ name: String(params.name), layer: 'built-in', path: null }],
+          sources: {},
+          file: null,
+          raw: null,
+          valid: true,
+        };
+      }
+      if (method === 'presets.show') {
+        return {
+          preset: null,
+          path: null,
+          chain: [{ name: String(params.name), layer: 'built-in', path: null }],
+          sources: {},
+          file: null,
+          raw: null,
+          valid: true,
+          warnings: [],
+          choices: {
+            empty: {
+              harness: 'Default',
+              model: 'Default',
+              effort: 'Default',
+              start: 'From the type',
+            },
+            harnesses: [],
+            starts: [],
+          },
+        };
+      }
       if (method === 'settings.set') {
         const key = (params as { key: string }).key;
         const row = current.settings.find((item) => item.key === key)!;
@@ -613,6 +646,7 @@ test('a refusal stays on its page, and a later typing is not overwritten', async
   });
   const again = settings.change('apply.check', 'nope');
   await vi.waitFor(() => expect(settings.state.error).toBe('The server refused.'), LONG);
+  expect(settings.state.loading).toBe(true);
   const moved = settings.setPage('shop');
   releaseList();
   holdList = undefined;
@@ -620,6 +654,36 @@ test('a refusal stays on its page, and a later typing is not overwritten', async
   expect(settings.state.page).toBe('shop');
   expect(settings.state.error).toBeNull();
   app.unmount();
+});
+
+test('a refusal keeps the page of the edit that was sent', async () => {
+  let holdSet: Promise<void> | undefined;
+  let releaseSet: () => void = () => {};
+  const base = fakeClient(pageOf());
+  const client = {
+    ...base,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'settings.set') {
+        if (holdSet) await holdSet;
+        throw new Error('The server refused.');
+      }
+      return base.request(method as never, params as never);
+    },
+  } as unknown as Client;
+  const settings = createSettings(device());
+  settings.attach(client);
+  await settings.show();
+  settings.setCategory('general');
+  holdSet = new Promise((resolve) => {
+    releaseSet = resolve;
+  });
+  const pending = settings.change('apply.check', 'nope');
+  await settings.setPage('shop');
+  releaseSet();
+  holdSet = undefined;
+  await pending;
+  expect(settings.state.page).toBe('shop');
+  expect(settings.state.error).toBeNull();
 });
 
 test('a successful login clears a failed sign-in', async () => {

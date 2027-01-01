@@ -182,6 +182,67 @@ test('deliver writes keep kinds, and undo restores them', () => {
   });
 });
 
+test('a kind deliver writes only that kind', () => {
+  const { env, global, read } = setup();
+  settingsSet(env, { key: 'deliver.kinds.implement.level', value: 'commit' });
+  expect(JSON.parse(read(global)).deliver).toEqual({
+    kinds: { implement: { level: 'commit' } },
+  });
+  settingsSet(env, { key: 'deliver.kinds.implement.target', value: 'own' });
+  expect(JSON.parse(read(global)).deliver.kinds.implement).toEqual({
+    level: 'commit',
+    target: 'own',
+  });
+  settingsReset(env, { key: 'deliver.kinds.implement.level' });
+  settingsReset(env, { key: 'deliver.kinds.implement.target' });
+  expect(JSON.parse(read(global))).not.toHaveProperty('deliver');
+});
+
+test('a kind deliver target keeps the level shown for a type with a base', () => {
+  const { env, global, read } = setup();
+  const kinds = join(rucherPaths(env).config, 'kinds');
+  mkdirSync(kinds, { recursive: true });
+  writeFileSync(
+    join(kinds, 'audit.md'),
+    '---\nname: audit\nextends: implement\nabbr: au\n---\nAudit.\n',
+  );
+  settingsSet(env, { key: 'deliver.kinds.implement.level', value: 'commit' });
+  const page = settingsList(env, {});
+  expect(page.settings.find((row) => row.key === 'deliver.kinds.audit.level')?.value).toBe(
+    'commit',
+  );
+  settingsSet(env, { key: 'deliver.kinds.audit.target', value: 'task' });
+  expect(JSON.parse(read(global)).deliver.kinds.audit).toEqual({
+    level: 'commit',
+    target: 'task',
+  });
+});
+
+test('a kind deliver written as a level string still takes a target', () => {
+  const { env, global, read } = setup();
+  writeFileSync(
+    global,
+    `${JSON.stringify({ deliver: { kinds: { implement: 'commit' } } }, null, 2)}\n`,
+  );
+  settingsSet(env, { key: 'deliver.kinds.implement.target', value: 'own' });
+  expect(JSON.parse(read(global)).deliver.kinds.implement).toEqual({
+    level: 'commit',
+    target: 'own',
+  });
+});
+
+test('settings rows name the Agents item they belong to', () => {
+  const { env } = setup();
+  const page = settingsList(env, {});
+  expect(page.settings.find((row) => row.key === 'run.default')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.effort')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.allowed')?.item).toBe('default');
+  expect(page.settings.find((row) => row.key === 'run.kinds.review')?.item).toBe('review');
+  expect(page.settings.find((row) => row.key === 'deliver.kinds.review.level')?.item).toBe(
+    'review',
+  );
+});
+
 test('an unknown global profile still gives the last valid branches.prefix', () => {
   const { env, global } = setup();
   writeFileSync(global, `${JSON.stringify({ branches: { prefix: 'mine/' } }, null, 2)}\n`);

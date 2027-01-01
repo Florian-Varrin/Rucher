@@ -37,6 +37,21 @@ interface InstructionUndo {
   recreate?: boolean;
 }
 
+export type KindShow = MethodResult<'kinds.show'>;
+export type PresetShow = MethodResult<'presets.show'>;
+export type KindDefaults = MethodResult<'kinds.list'>['defaults'];
+
+export interface DefinitionDraft {
+  fields: Record<string, unknown>;
+  body: string;
+  raw: string;
+  extends: string | null;
+  fileBody: string;
+  dirtyBody: boolean;
+  dirtyRaw: boolean;
+  dirtyFields: boolean;
+}
+
 export interface SettingsState {
   open: boolean;
   page: string | null;
@@ -56,6 +71,14 @@ export interface SettingsState {
   instructionPage: string | null;
   draft: string;
   disk: { text: string; revision: string } | null;
+  defaults: KindDefaults | null;
+  kind: KindShow | null;
+  preset: PresetShow | null;
+  preview: string;
+  problems: string[];
+  warnings: string[];
+  showDiff: boolean;
+  definitionDraft: DefinitionDraft | null;
 }
 
 export interface Settings {
@@ -76,7 +99,6 @@ export interface Settings {
   saveKey(id: string, value: string): Promise<boolean>;
   login(harness: string, action: 'login' | 'cancel'): Promise<void>;
   openFile(line?: number | null): Promise<void>;
-  select(id: string): Promise<void>;
   setDraft(text: string): void;
   saveInstruction(): Promise<boolean>;
   keepMine(): Promise<void>;
@@ -91,6 +113,34 @@ export interface Settings {
   broken(): { file: File; line: number | null } | null;
   locked(): boolean;
   frame(): boolean;
+  select(id: string): Promise<void>;
+  customize(): Promise<void>;
+  create(): Promise<void>;
+  remove(): Promise<void>;
+  saveKind(
+    fields: Record<string, unknown>,
+    body: string,
+    extendsName?: string | null,
+  ): Promise<void>;
+  savePreset(
+    fields: Record<string, unknown>,
+    body: string,
+    extendsName?: string | null,
+  ): Promise<void>;
+  saveRaw(raw: string): Promise<void>;
+  original(choice: 'keep' | 'take'): Promise<void>;
+  toggleDiff(): void;
+  openDefinition(): Promise<void>;
+  editable(): boolean;
+  shownReady(): boolean;
+  layer(): 'user' | 'workspace';
+  setField(key: string, value: unknown): Promise<void>;
+  resetField(key: string): Promise<void>;
+  setBody(body: string): Promise<void>;
+  resetBody(): Promise<void>;
+  noteBody(body: string): void;
+  noteRaw(raw: string): void;
+  rename(to: string): Promise<void>;
 }
 
 const EDITORS: SettingCategory[] = ['agents', 'presets', 'instructions'];
@@ -118,26 +168,33 @@ export function createSettings(
     instructionPage: null,
     draft: '',
     disk: null,
+    defaults: null,
+    kind: null,
+    preset: null,
+    preview: '',
+    problems: [],
+    warnings: [],
+    showDiff: false,
+    definitionDraft: null,
   });
   let client: Client | undefined;
   let asked = 0;
   let pending = 0;
   let epoch = 0;
+  let shownAsk = 0;
+  let refuseHold = 0;
+  let shownPage: string | null | undefined;
+  let queued: Promise<void> = Promise.resolve();
+  const drafts = new Map<string, DefinitionDraft>();
+  const instructionDrafts = new Map<string, HeldDraft>();
   const undos = new Map<string, { key: InterfaceKey; value: boolean }>();
   const instructionUndos = new Map<string, InstructionUndo>();
-  const drafts = new Map<string, HeldDraft>();
   let undoSeq = 0;
   let saveLock = Promise.resolve();
   let heldReason: string | null = null;
 
   const params = (workspace: string | null = state.page) => (workspace ? { workspace } : {});
-  const draftKey = (workspace: string | null, id: string) => `${workspace ?? ''}\n${id}`;
-
-  function apply(row: SettingRow): void {
-    if (!state.list) return;
-    const index = state.list.settings.findIndex((item) => item.key === row.key);
-    if (index >= 0) state.list.settings[index] = row;
-  }
+  const instructionKey = (workspace: string | null, id: string) => `${workspace ?? ''}\n${id}`;
 
   function dirty(): boolean {
     return Boolean(state.instruction && state.draft !== state.instruction.text);
@@ -146,10 +203,10 @@ export function createSettings(
   function rememberDraft(): void {
     const file = state.instruction;
     if (!file) return;
-    const key = draftKey(state.instructionPage, file.id);
-    if (state.draft === file.text && !state.disk) drafts.delete(key);
+    const key = instructionKey(state.instructionPage, file.id);
+    if (state.draft === file.text && !state.disk) instructionDrafts.delete(key);
     else {
-      drafts.set(key, {
+      instructionDrafts.set(key, {
         workspace: state.instructionPage,
         id: file.id,
         text: file.text,
@@ -157,6 +214,12 @@ export function createSettings(
         draft: state.draft,
       });
     }
+  }
+
+  function apply(row: SettingRow): void {
+    if (!state.list) return;
+    const index = state.list.settings.findIndex((item) => item.key === row.key);
+    if (index >= 0) state.list.settings[index] = row;
   }
 
   async function load(): Promise<void> {
@@ -168,7 +231,7 @@ export function createSettings(
       const list = await client.request('settings.list', params());
       if (ask !== asked) return;
       state.list = list;
-      state.error = null;
+      if (refuseHold === 0) state.error = null;
       await loadFrames();
     } catch (error) {
       if (ask === asked) state.error = (error as Error).message;
@@ -183,10 +246,12 @@ export function createSettings(
     const workspace = state.page ?? undefined;
     try {
       const kinds = await client.request('kinds.list', workspace ? { workspace } : {});
+      state.defaults = kinds.defaults;
       state.kinds = kinds.kinds.map((kind) => ({
         id: kind.name,
         label: kind.name,
-        layer: kind.layer ?? 'built-in',
+        layer: layerWord(kind.layer ?? 'built-in'),
+        group: 'Types',
       }));
     } catch {
       state.kinds = [];
@@ -195,8 +260,9 @@ export function createSettings(
       const presets = await client.request('presets.list', workspace ? { workspace } : {});
       state.presets = presets.presets.map((preset) => ({
         id: preset.name,
-        label: preset.name,
-        layer: preset.layer ?? 'built-in',
+        label: `/${preset.name}`,
+        layer: layerWord(preset.layer ?? 'built-in'),
+        group: 'Presets',
       }));
     } catch {
       state.presets = [];
@@ -214,6 +280,10 @@ export function createSettings(
       state.error = (error as Error).message;
     }
     if (state.category === 'instructions') await showInstruction();
+    else {
+      pickFrame();
+      await loadShow();
+    }
   }
 
   async function showInstruction(): Promise<void> {
@@ -234,7 +304,7 @@ export function createSettings(
         id,
       });
       if (state.selected !== shown.id || state.page !== workspace) return;
-      const held = drafts.get(draftKey(workspace, id));
+      const held = instructionDrafts.get(instructionKey(workspace, id));
       const same =
         state.instruction?.id === shown.id && state.instructionPage === workspace && dirty();
       if (same || held) {
@@ -265,6 +335,178 @@ export function createSettings(
       state.disk = null;
     } catch (error) {
       state.error = (error as Error).message;
+    }
+  }
+
+  function layerWord(layer: string): string {
+    if (layer === 'built-in') return 'Built-in';
+    if (layer === 'user') return 'Global';
+    if (layer === 'workspace') return state.page ?? 'Workspace';
+    return layer;
+  }
+
+  function layer(): 'user' | 'workspace' {
+    return state.page ? 'workspace' : 'user';
+  }
+
+  function draftKey(
+    page = state.page,
+    category = state.category,
+    name = state.selected,
+  ): string | null {
+    if (!name || name === 'default') return null;
+    if (category !== 'agents' && category !== 'presets') return null;
+    return `${page ?? ''}|${category}|${name}`;
+  }
+
+  function shownName(): string | null {
+    if (state.category === 'agents') {
+      return state.kind?.kind?.name ?? state.kind?.chain[0]?.name ?? null;
+    }
+    if (state.category === 'presets') {
+      return state.preset?.preset?.name ?? state.preset?.chain[0]?.name ?? null;
+    }
+    return null;
+  }
+
+  function currentFile() {
+    if (state.category === 'agents') return state.kind?.file ?? null;
+    if (state.category === 'presets') return state.preset?.file ?? null;
+    return null;
+  }
+
+  function inheritedText(): string {
+    if (state.category === 'presets') return state.preset?.preset?.text ?? '';
+    return state.kind?.kind?.contract ?? '';
+  }
+
+  function displayBody(): string {
+    const file = currentFile();
+    if (file?.body) return file.body;
+    return inheritedText();
+  }
+
+  function shownMatches(): boolean {
+    return Boolean(state.selected && shownName() === state.selected && shownPage === state.page);
+  }
+
+  function clearShown(): void {
+    state.kind = null;
+    state.preset = null;
+    shownPage = undefined;
+    state.definitionDraft = null;
+    state.preview = '';
+    state.problems = [];
+    state.warnings = [];
+  }
+
+  function draftDirty(draft: DefinitionDraft): boolean {
+    return draft.dirtyBody || draft.dirtyRaw || draft.dirtyFields;
+  }
+
+  function sameFields(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+
+  function ensureDraft(): DefinitionDraft | null {
+    const id = draftKey();
+    if (!id) {
+      state.definitionDraft = null;
+      return null;
+    }
+    let draft = drafts.get(id);
+    if (!draft) {
+      if (!shownMatches()) {
+        state.definitionDraft = null;
+        return null;
+      }
+      const file = currentFile();
+      const shown = state.category === 'presets' ? state.preset : state.kind;
+      const fileBody = file?.body ?? '';
+      draft = {
+        fields: { ...file?.fields },
+        body: fileBody || inheritedText(),
+        raw: shown?.raw ?? '',
+        extends: file?.extends ?? null,
+        fileBody,
+        dirtyBody: false,
+        dirtyRaw: false,
+        dirtyFields: false,
+      };
+      drafts.set(id, draft);
+    }
+    state.definitionDraft = draft;
+    return draft;
+  }
+
+  function syncDraft(): void {
+    const id = draftKey();
+    if (!id) {
+      state.definitionDraft = null;
+      return;
+    }
+    if (!shownMatches()) {
+      state.definitionDraft = drafts.get(id) ?? null;
+      return;
+    }
+    const existing = drafts.get(id);
+    if (existing && draftDirty(existing)) {
+      state.definitionDraft = existing;
+      return;
+    }
+    drafts.delete(id);
+    ensureDraft();
+  }
+
+  function enqueue(work: () => Promise<void>): Promise<void> {
+    const run = queued.then(work, work);
+    queued = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  async function loadShow(): Promise<void> {
+    if (!client) return;
+    const ask = ++shownAsk;
+    const selected = state.selected;
+    const category = state.category;
+    const page = state.page;
+    const workspace = page ?? undefined;
+    const params = {
+      ...(workspace ? { workspace } : {}),
+      name: selected ?? '',
+    };
+    try {
+      if (category === 'agents' && selected && selected !== 'default') {
+        const shown = await client.request('kinds.show', params);
+        if (ask !== shownAsk || state.selected !== selected || state.category !== category) return;
+        if (state.page !== page) return;
+        state.kind = shown;
+        shownPage = page;
+        state.warnings = shown.warnings ?? [];
+        state.preview = shown.raw ?? '';
+        state.problems = [];
+        syncDraft();
+      } else if (category === 'presets' && selected) {
+        const shown = await client.request('presets.show', params);
+        if (ask !== shownAsk || state.selected !== selected || state.category !== category) return;
+        if (state.page !== page) return;
+        state.preset = shown;
+        shownPage = page;
+        state.warnings = shown.warnings ?? [];
+        state.preview = shown.raw ?? '';
+        state.problems = [];
+        syncDraft();
+      } else {
+        state.problems = [];
+        state.warnings = [];
+        state.preview = '';
+        state.definitionDraft = null;
+      }
+    } catch (error) {
+      if (ask === shownAsk) state.error = (error as Error).message;
     }
   }
 
@@ -309,15 +551,23 @@ export function createSettings(
     return broken() !== null || state.list?.writable === false;
   }
 
-  async function refused(error: unknown): Promise<void> {
+  async function refused(error: unknown, pageSent: string | null): Promise<void> {
     const reason = (error as Error).message;
-    const page = state.page;
     const token = ++epoch;
+    if (state.page !== pageSent) {
+      await load();
+      return;
+    }
     state.message = '';
     state.undo = null;
     state.error = reason;
-    await load();
-    if (token === epoch && state.page === page) state.error = reason;
+    refuseHold += 1;
+    try {
+      await load();
+      if (token === epoch && state.page === pageSent) state.error = reason;
+    } finally {
+      refuseHold -= 1;
+    }
   }
 
   async function change(key: string, value: unknown): Promise<boolean> {
@@ -332,6 +582,7 @@ export function createSettings(
       return true;
     }
     if (!client) return false;
+    const pageSent = state.page;
     try {
       const result = await client.request('settings.set', { ...params(), key, value });
       apply(result.setting);
@@ -342,7 +593,7 @@ export function createSettings(
       await load();
       return true;
     } catch (error) {
-      await refused(error);
+      await refused(error, pageSent);
       return false;
     }
   }
@@ -354,6 +605,7 @@ export function createSettings(
       return;
     }
     if (!client || locked()) return;
+    const pageSent = state.page;
     try {
       const result = await client.request('settings.reset', { ...params(), key });
       apply(result.setting);
@@ -363,20 +615,7 @@ export function createSettings(
       state.error = result.setting.error;
       await load();
     } catch (error) {
-      await refused(error);
-    }
-  }
-
-  async function openPath(path: string, line?: number): Promise<void> {
-    if (!openFile) {
-      state.message = path;
-      return;
-    }
-    try {
-      await openFile(path, line);
-      state.error = null;
-    } catch (error) {
-      state.error = (error as Error).message;
+      await refused(error, pageSent);
     }
   }
 
@@ -413,6 +652,7 @@ export function createSettings(
       return;
     }
     if (!client) return;
+    const pageSent = state.page;
     try {
       const result = await client.request('settings.undo', { ...params(), token });
       apply(result.setting);
@@ -422,7 +662,20 @@ export function createSettings(
       state.error = result.setting.error;
       await load();
     } catch (error) {
-      await refused(error);
+      await refused(error, pageSent);
+    }
+  }
+
+  async function openPath(path: string, line?: number): Promise<void> {
+    if (!openFile) {
+      state.message = path;
+      return;
+    }
+    try {
+      await openFile(path, line);
+      state.error = null;
+    } catch (error) {
+      state.error = (error as Error).message;
     }
   }
 
@@ -468,7 +721,7 @@ export function createSettings(
         state.instruction = { ...file, ...saved, text: sent, revision: saved.revision };
         if (state.draft === sent) state.disk = null;
       }
-      drafts.delete(draftKey(workspace, file.id));
+      instructionDrafts.delete(instructionKey(workspace, file.id));
       epoch += 1;
       state.undo = `instruction:${file.id}:${++undoSeq}`;
       instructionUndos.set(state.undo, {
@@ -499,6 +752,30 @@ export function createSettings(
     return saveInstruction();
   }
 
+  async function flushDraft(): Promise<void> {
+    const draft = state.definitionDraft;
+    const category = state.category;
+    const name = shownName();
+    const page = state.page;
+    if (!draft || !name || state.selected !== name || !editableNow()) return;
+    const shown = category === 'presets' ? state.preset : state.kind;
+    if (shown?.valid === false) {
+      if (draft.dirtyRaw) await saveRawNow(draft.raw, name, category, page);
+      return;
+    }
+    if (draft.dirtyBody || draft.dirtyFields) {
+      await enqueue(() => saveFromDraft(name, category, page, draft));
+    }
+  }
+
+  function editableNow(): boolean {
+    if (locked() || !shownMatches()) return false;
+    const shown = state.category === 'presets' ? state.preset : state.kind;
+    if (!shown) return false;
+    const top = shown.chain[0];
+    return Boolean(top?.path) && top?.layer === layer();
+  }
+
   return {
     state,
     attach(next) {
@@ -519,7 +796,10 @@ export function createSettings(
     },
     async show(page) {
       state.open = true;
-      if (page !== undefined) state.page = page;
+      if (page !== undefined && page !== state.page) {
+        state.page = page;
+        clearShown();
+      } else if (page !== undefined) state.page = page;
       state.query = '';
       state.message = '';
       state.undo = null;
@@ -534,6 +814,7 @@ export function createSettings(
     },
     async hide() {
       rememberDraft();
+      await flushDraft();
       if (state.category === 'instructions') {
         const saved = await saveInstruction();
         if (!saved && dirty()) {
@@ -558,6 +839,7 @@ export function createSettings(
     async setPage(page) {
       if (!(await leaveInstruction())) return;
       rememberDraft();
+      await flushDraft();
       state.page = page;
       state.query = '';
       state.selected = null;
@@ -568,6 +850,7 @@ export function createSettings(
       state.undo = null;
       state.message = '';
       state.error = null;
+      clearShown();
       epoch += 1;
       await load();
       const shown = categories();
@@ -581,11 +864,15 @@ export function createSettings(
         return;
       }
       if (state.category === 'instructions' && !(await leaveInstruction())) return;
+      await flushDraft();
       state.category = category;
       state.query = '';
       state.selected = category === 'agents' ? 'default' : null;
+      state.showDiff = false;
+      state.definitionDraft = null;
       pickFrame();
       if (category === 'instructions') await showInstruction();
+      else void loadShow();
     },
     setQuery(query) {
       state.query = query;
@@ -608,6 +895,7 @@ export function createSettings(
     },
     async saveKey(id, value) {
       if (!client || locked()) return false;
+      const pageSent = state.page;
       try {
         await client.request('keys.set', { id, value });
         delete state.revealed[id];
@@ -618,7 +906,7 @@ export function createSettings(
         await load();
         return true;
       } catch (error) {
-        await refused(error);
+        await refused(error, pageSent);
         return false;
       }
     },
@@ -638,13 +926,6 @@ export function createSettings(
       const file = broken()?.file ?? state.list?.file;
       if (!file) return;
       await openPath(file.path, line ?? undefined);
-    },
-    async select(id) {
-      if (state.category === 'instructions' && id !== state.selected) {
-        if (!(await leaveInstruction())) return;
-      }
-      state.selected = id;
-      if (state.category === 'instructions') await showInstruction();
     },
     setDraft(text) {
       state.draft = text;
@@ -674,7 +955,7 @@ export function createSettings(
     async discardDraft() {
       const file = state.instruction;
       if (!file) return;
-      drafts.delete(draftKey(state.instructionPage, file.id));
+      instructionDrafts.delete(instructionKey(state.instructionPage, file.id));
       heldReason = null;
       state.error = null;
       state.disk = null;
@@ -707,7 +988,7 @@ export function createSettings(
           const held = instructionUndos.get(state.undo);
           if (held?.id === file.id) held.id = saved.id;
         }
-        drafts.delete(draftKey(null, file.id));
+        instructionDrafts.delete(instructionKey(null, file.id));
         state.selected = saved.id;
         state.message = `Renamed to ${saved.path}.`;
         state.error = null;
@@ -723,7 +1004,7 @@ export function createSettings(
       try {
         await client.request('instructions.delete', { id: file.id });
         const gone = await client.request('instructions.show', { id: file.id });
-        drafts.delete(draftKey(null, file.id));
+        instructionDrafts.delete(instructionKey(null, file.id));
         state.undo = `instruction:${file.id}:${++undoSeq}`;
         instructionUndos.set(state.undo, {
           workspace: null,
@@ -775,5 +1056,382 @@ export function createSettings(
     broken,
     locked,
     frame: () => !state.query.trim() && EDITORS.includes(state.category),
+    async select(id) {
+      if (state.category === 'instructions' && id !== state.selected) {
+        if (!(await leaveInstruction())) return;
+        state.selected = id;
+        await showInstruction();
+        return;
+      }
+      await flushDraft();
+      state.selected = id;
+      state.showDiff = false;
+      const key = draftKey();
+      state.definitionDraft = key ? (drafts.get(key) ?? null) : null;
+      await loadShow();
+    },
+    async customize() {
+      if (!client || locked() || !state.selected || state.selected === 'default') return;
+      await flushDraft();
+      const method = state.category === 'presets' ? 'presets.customize' : 'kinds.customize';
+      const pageSent = state.page;
+      try {
+        await client.request(method, {
+          ...params(),
+          name: state.selected,
+          layer: layer(),
+        });
+        epoch += 1;
+        state.message = 'Your version is ready.';
+        state.error = null;
+        await load();
+      } catch (error) {
+        await refused(error, pageSent);
+      }
+    },
+    async create() {
+      if (!client || locked()) return;
+      await flushDraft();
+      const family = state.category === 'presets' ? 'presets' : 'kinds';
+      const taken = new Set(
+        (family === 'presets' ? state.presets : state.kinds).map((item) => item.id),
+      );
+      let name = family === 'presets' ? 'new-preset' : 'new-type';
+      let n = 2;
+      while (taken.has(name)) name = `${family === 'presets' ? 'new-preset' : 'new-type'}-${n++}`;
+      const abbr = name
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 4)
+        .padEnd(2, 'x');
+      const pageSent = state.page;
+      try {
+        if (family === 'presets') {
+          await client.request('presets.save', {
+            ...params(),
+            layer: layer(),
+            name,
+            fields: { kind: 'implement' },
+            body: '',
+          });
+        } else {
+          await client.request('kinds.save', {
+            ...params(),
+            layer: layer(),
+            name,
+            extends: 'review',
+            fields: { abbr },
+            body: '',
+          });
+        }
+        state.selected = name;
+        epoch += 1;
+        state.message = 'Saved.';
+        state.error = null;
+        await load();
+      } catch (error) {
+        await refused(error, pageSent);
+      }
+    },
+    async remove() {
+      if (!client || locked() || !state.selected || state.selected === 'default') return;
+      await flushDraft();
+      const method = state.category === 'presets' ? 'presets.delete' : 'kinds.delete';
+      const pageSent = state.page;
+      try {
+        const name = state.selected;
+        await client.request(method, { ...params(), name });
+        const id = draftKey();
+        if (id) drafts.delete(id);
+        epoch += 1;
+        state.message = 'Removed.';
+        state.error = null;
+        await load();
+        const listed = state.category === 'presets' ? state.presets : state.kinds;
+        if (!listed.some((item) => item.id === name)) {
+          state.selected = state.category === 'agents' ? 'default' : (listed[0]?.id ?? null);
+        }
+        await loadShow();
+      } catch (error) {
+        await refused(error, pageSent);
+      }
+    },
+    saveKind(fields, body, extendsName) {
+      const draft = ensureDraft();
+      if (draft) {
+        draft.fields = { ...fields };
+        draft.body = body;
+        draft.dirtyFields = true;
+        draft.dirtyBody = body !== displayBody();
+        if (extendsName !== undefined) draft.extends = extendsName;
+      }
+      return enqueue(() => saveKindNow(fields, body, extendsName));
+    },
+    savePreset(fields, body, extendsName) {
+      const draft = ensureDraft();
+      if (draft) {
+        draft.fields = { ...fields };
+        draft.body = body;
+        draft.dirtyFields = true;
+        draft.dirtyBody = body !== displayBody();
+        if (extendsName !== undefined) draft.extends = extendsName;
+      }
+      return enqueue(() => savePresetNow(fields, body, extendsName));
+    },
+    saveRaw(raw) {
+      return enqueue(() => saveRawNow(raw));
+    },
+    async original(choice) {
+      if (!client || locked() || !state.selected) return;
+      await flushDraft();
+      const method = state.category === 'presets' ? 'presets.original' : 'kinds.original';
+      const pageSent = state.page;
+      try {
+        await client.request(method, { ...params(), name: state.selected, choice });
+        epoch += 1;
+        state.message = choice === 'keep' ? 'Your text is kept.' : 'Back to the text of Rucher.';
+        state.error = null;
+        state.showDiff = false;
+        await load();
+      } catch (error) {
+        await refused(error, pageSent);
+      }
+    },
+    toggleDiff() {
+      state.showDiff = !state.showDiff;
+    },
+    async openDefinition() {
+      const path =
+        (state.category === 'presets' ? state.preset?.path : state.kind?.path) ??
+        state.list?.file.path;
+      if (!path) return;
+      await openPath(path);
+    },
+    editable: editableNow,
+    shownReady: shownMatches,
+    layer,
+    async setField(key, value) {
+      const draft = ensureDraft();
+      if (!draft) return;
+      if (value === undefined || value === '') delete draft.fields[key];
+      else draft.fields[key] = value;
+      draft.dirtyFields = true;
+      await enqueue(() => saveFromDraft());
+    },
+    async resetField(key) {
+      await this.setField(key, undefined);
+    },
+    async setBody(body) {
+      await setBodyNow(body);
+    },
+    async resetBody() {
+      await this.setBody('');
+    },
+    noteBody(body) {
+      const draft = ensureDraft();
+      if (!draft) return;
+      draft.body = body;
+      draft.dirtyBody = body !== displayBody();
+    },
+    noteRaw(raw) {
+      const draft = ensureDraft();
+      if (!draft) return;
+      draft.raw = raw;
+      const shown = state.category === 'presets' ? state.preset : state.kind;
+      draft.dirtyRaw = raw !== (shown?.raw ?? '');
+    },
+    async rename(to) {
+      if (!client || locked() || !state.selected || state.selected === 'default') return;
+      await flushDraft();
+      const method = state.category === 'presets' ? 'presets.rename' : 'kinds.rename';
+      const pageSent = state.page;
+      const from = state.selected;
+      try {
+        const saved = await client.request(method, {
+          ...params(),
+          name: from,
+          to,
+          layer: layer(),
+        });
+        const id = draftKey(state.page, state.category, from);
+        if (id) drafts.delete(id);
+        state.selected = saved.name;
+        epoch += 1;
+        state.message = 'Saved.';
+        state.error = null;
+        await load();
+      } catch (error) {
+        await refused(error, pageSent);
+      }
+    },
   };
+
+  async function saveFromDraft(
+    name = shownName(),
+    category = state.category,
+    page = state.page,
+    draft = ensureDraft(),
+  ): Promise<void> {
+    if (!draft || !name) return;
+    if (category === 'presets')
+      await savePresetNow(draft.fields, draft.body, draft.extends, name, page);
+    else await saveKindNow(draft.fields, draft.body, draft.extends, name, page);
+  }
+
+  async function setBodyNow(body: string): Promise<void> {
+    const draft = ensureDraft();
+    if (!draft) return;
+    draft.body = body;
+    draft.dirtyBody = body !== displayBody();
+    await enqueue(() => saveFromDraft());
+  }
+
+  async function saveKindNow(
+    fields: Record<string, unknown>,
+    body: string,
+    extendsName?: string | null,
+    named?: string | null,
+    pageSent = state.page,
+  ): Promise<void> {
+    const name = named ?? shownName();
+    if (!client || locked() || !name || name === 'default') return;
+    if (!named && state.selected !== name) return;
+    const latest = named ? draftOf(pageSent, 'agents', name) : ensureDraft();
+    const base = latest?.extends ?? extendsName;
+    const sentBody = latest?.body ?? body;
+    const sentFields = { ...(latest?.fields ?? fields) };
+    const sentExtends = latest?.extends ?? extendsName ?? null;
+    const draft = {
+      layer: (pageSent ? 'workspace' : 'user') as 'user' | 'workspace',
+      name,
+      ...(typeof base === 'string' && base ? { extends: base } : {}),
+      fields: sentFields,
+      body: latest ? (latest.dirtyBody ? latest.body : latest.fileBody) : body,
+    };
+    try {
+      const checked = await client.request('kinds.check', {
+        ...(pageSent ? { workspace: pageSent } : {}),
+        draft,
+      });
+      state.preview = checked.preview ?? '';
+      state.problems = checked.problems.map((problem) => problem.message);
+      if (checked.problems.length) {
+        state.error = checked.problems[0]!.message;
+        return;
+      }
+      await client.request('kinds.save', {
+        ...draft,
+        ...(pageSent ? { workspace: pageSent } : {}),
+      });
+      if (latest) {
+        if (latest.body === sentBody) {
+          latest.dirtyBody = false;
+          latest.fileBody = draft.body;
+        }
+        if (sameFields(latest.fields, sentFields) && latest.extends === sentExtends) {
+          latest.dirtyFields = false;
+        }
+      }
+      epoch += 1;
+      state.message = 'Saved.';
+      state.error = null;
+      await load();
+    } catch (error) {
+      await refused(error, pageSent);
+    }
+  }
+
+  async function savePresetNow(
+    fields: Record<string, unknown>,
+    body: string,
+    extendsName?: string | null,
+    named?: string | null,
+    pageSent = state.page,
+  ): Promise<void> {
+    const name = named ?? shownName();
+    if (!client || locked() || !name) return;
+    if (!named && state.selected !== name) return;
+    const latest = named ? draftOf(pageSent, 'presets', name) : ensureDraft();
+    const base = latest?.extends ?? extendsName;
+    const sentBody = latest?.body ?? body;
+    const sentFields = { ...(latest?.fields ?? fields) };
+    const sentExtends = latest?.extends ?? extendsName ?? null;
+    const draft = {
+      layer: (pageSent ? 'workspace' : 'user') as 'user' | 'workspace',
+      name,
+      ...(typeof base === 'string' && base ? { extends: base } : {}),
+      fields: sentFields,
+      body: latest ? (latest.dirtyBody ? latest.body : latest.fileBody) : body,
+    };
+    try {
+      const checked = await client.request('presets.check', {
+        ...(pageSent ? { workspace: pageSent } : {}),
+        draft,
+      });
+      state.preview = checked.preview ?? '';
+      state.problems = checked.problems.map((problem) => problem.message);
+      state.warnings = checked.warnings ?? [];
+      if (checked.problems.length) {
+        state.error = checked.problems[0]!.message;
+        return;
+      }
+      await client.request('presets.save', {
+        ...draft,
+        ...(pageSent ? { workspace: pageSent } : {}),
+      });
+      if (latest) {
+        if (latest.body === sentBody) {
+          latest.dirtyBody = false;
+          latest.fileBody = draft.body;
+        }
+        if (sameFields(latest.fields, sentFields) && latest.extends === sentExtends) {
+          latest.dirtyFields = false;
+        }
+      }
+      epoch += 1;
+      state.message = 'Saved.';
+      state.error = null;
+      await load();
+    } catch (error) {
+      await refused(error, pageSent);
+    }
+  }
+
+  function draftOf(
+    page: string | null,
+    category: SettingCategory,
+    name: string,
+  ): DefinitionDraft | null {
+    const id = draftKey(page, category, name);
+    return id ? (drafts.get(id) ?? null) : null;
+  }
+
+  async function saveRawNow(
+    raw: string,
+    named?: string | null,
+    category = state.category,
+    pageSent = state.page,
+  ): Promise<void> {
+    const name = named ?? shownName();
+    if (!client || locked() || !name || name === 'default') return;
+    if (!named && state.selected !== name) return;
+    const method = category === 'presets' ? 'presets.save' : 'kinds.save';
+    try {
+      await client.request(method, {
+        ...(pageSent ? { workspace: pageSent } : {}),
+        layer: pageSent ? 'workspace' : 'user',
+        name,
+        fields: {},
+        body: '',
+        raw,
+      });
+      const draft = draftOf(pageSent, category, name);
+      if (draft && draft.raw === raw) draft.dirtyRaw = false;
+      epoch += 1;
+      state.message = 'Saved.';
+      state.error = null;
+      await load();
+    } catch (error) {
+      await refused(error, pageSent);
+    }
+  }
 }
