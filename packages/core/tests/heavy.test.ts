@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
@@ -6,6 +6,9 @@ import { readUntrusted, rucherPaths } from '@rucher/system';
 import { expect, test } from 'vite-plus/test';
 import {
   commandPoints,
+  exitFolders,
+  readRequest,
+  WORKSPACE_PROVIDER,
   notedCommand,
   noteName,
   reservedForm,
@@ -224,4 +227,144 @@ test('heavy sits under the check command and a records write keeps command and p
     { command: 'pnpm test', points: 4 },
     { command: 'playwright test*', points: 8 },
   ]);
+});
+
+test('a return code is that of the line only without anything that can hide one', () => {
+  for (const command of [
+    'pnpm test',
+    'CI=1 pnpm test > out.log 2>&1',
+    'pnpm build && pnpm test &> out.log',
+    "bash -c 'pnpm build && pnpm test'",
+    "pnpm test -g 'a | b; c'",
+  ]) {
+    expect(exitFolders(command, '/shop'), command).toEqual(['/shop']);
+  }
+  expect(exitFolders('cd api && pnpm test', '/shop')).toEqual(['/shop', '/shop/api']);
+  expect(exitFolders("bash -lc 'pnpm test'", '/shop')).toEqual(['/shop']);
+  for (const command of [
+    'cd /other && bash run-tests.sh',
+    'cd /other && CI=1 zsh ./t.sh',
+    'bash t.sh --dir /other',
+  ]) {
+    expect(exitFolders(command, '/shop'), command).toEqual(['/shop', '/other']);
+  }
+  expect(exitFolders('env -i -u CI pnpm test', '/shop')).toEqual(['/shop']);
+  for (const command of [
+    'pnpm -C /other test',
+    'pnpm --dir /other test',
+    'pnpm --dir=/other test',
+    'npm --prefix /other test',
+    'make -C /other',
+    'make -sC/other',
+    'yarn --cwd /other test',
+    'cargo test --manifest-path=/other',
+    "bash -c 'pnpm -C /other test'",
+  ]) {
+    expect(exitFolders(command, '/shop'), command).toEqual(['/shop', '/other']);
+  }
+  for (const command of [
+    'pnpm test | tail',
+    'pnpm test |& tail',
+    'pnpm test; echo done',
+    'pnpm test || true',
+    'pnpm test &',
+    'pnpm test\necho done',
+    '! pnpm test',
+    'echo $(pnpm test)',
+    'echo `pnpm test`',
+    'if pnpm test; then ls; fi',
+    "trap 'exit 0' EXIT && pnpm test",
+    'find . -exec pnpm test {} \\;',
+    "bash -c 'pnpm test | tail'",
+    'bash -c "$SCRIPT"',
+    'bash -c "bash -c \'pnpm test | tail\'"',
+    'cd $DIR && pnpm test',
+    'cd - && pnpm test',
+    'cd $DIR && sh run-tests.sh',
+    'pushd /other && bash t.sh',
+    'env -C /other pnpm test',
+    'env -iC /other pnpm test',
+    "env -S 'pnpm test'",
+    'sudo -D /other pnpm test',
+    'sudo -i pnpm test',
+    "bash -Ec 'false | tail'",
+    "bash -c -e 'false | tail'",
+    'bash -c "bash -lc \'false | tail\'"',
+    "bash <<< 'false | tail'",
+    "bash -c $'false\\necho ok'",
+    'script -qc false /dev/null',
+    'setsid pnpm test',
+    "fish -c 'false | tail'",
+    'time ! pnpm test',
+    'pnpm -C "$DIR" test',
+    'make --directory=$DIR',
+  ]) {
+    expect(exitFolders(command, '/shop'), command).toBeUndefined();
+  }
+});
+
+test('the folder of a request is kept only when it is a plain absolute path', () => {
+  const path = join(tempDirectory(), 'request.json');
+  const read = (folder: unknown) => {
+    writeFileSync(path, JSON.stringify({ state: 'asking', command: 'a', beat: 1, folder }));
+    return readRequest(path);
+  };
+  expect(read('/shop')?.folder).toBe('/shop');
+  for (const folder of [undefined, 3, 'shop', '/a\0b', `/${'a'.repeat(5000)}`]) {
+    expect(read(folder)).toMatchObject({ command: 'a' });
+    expect(read(folder)).not.toHaveProperty('folder');
+  }
+});
+
+test('the code of a worktree names its files, committed or not', async () => {
+  const root = tempDirectory('shop-');
+  const repo = join(root, 'shop-api');
+  const other = join(root, 'shop-web');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo });
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  mkdirSync(other);
+  git('init', '-q');
+  writeFileSync(join(repo, '.gitignore'), 'dist/\n');
+  writeFileSync(join(repo, 'src', 'cart.ts'), 'one\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  const agent = { isolatedSpace: repo, providerData: null } as Parameters<
+    typeof WORKSPACE_PROVIDER.codeOf
+  >[0];
+  const code = (...folders: string[]) =>
+    WORKSPACE_PROVIDER.codeOf(agent, folders.length ? folders : [repo], process.env);
+
+  writeFileSync(join(repo, 'src', 'new.ts'), 'two\n');
+  const before = await code();
+  expect(before).toMatch(/^[0-9a-f]{40}$/);
+  mkdirSync(join(repo, 'dist'));
+  writeFileSync(join(repo, 'dist', 'out.js'), 'built\n');
+  expect(await code(join(repo, 'src'))).toBe(before);
+  git('add', '.');
+  git('commit', '-q', '-m', 'second');
+  expect(await code()).toBe(before);
+  writeFileSync(join(repo, 'src', 'cart.ts'), 'three\n');
+  expect(await code()).not.toBe(before);
+
+  expect(await code(repo, other)).toBeUndefined();
+  expect(await code(join(repo, 'dist'))).toBeUndefined();
+  symlinkSync(other, join(repo, 'web'));
+  expect(await code(join(repo, 'web'))).toBeUndefined();
+  expect(
+    await WORKSPACE_PROVIDER.codeOf({ ...agent, isolatedSpace: null }, [repo], process.env),
+  ).toBeUndefined();
+
+  // A nested repo, whose files the tree would not follow.
+  mkdirSync(join(repo, 'vendor'));
+  const inner = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: join(repo, 'vendor'),
+    });
+  inner('init', '-q');
+  inner('commit', '-q', '--allow-empty', '-m', 'first');
+  expect(await code()).toBeUndefined();
+
+  rmSync(repo, { recursive: true, force: true });
+  expect(await code()).toBeUndefined();
 });

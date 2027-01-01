@@ -1644,6 +1644,10 @@ WHERE session IN (SELECT id FROM sessions WHERE archived_at IS NOT NULL);
 ${changeTriggers([V73_DETACHED_SPECS_CHANGE_SOURCE])}
 `,
   'ALTER TABLE jobs ADD COLUMN destination TEXT;',
+  `
+ALTER TABLE load_commands ADD COLUMN folder TEXT;
+ALTER TABLE load_commands ADD COLUMN code TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

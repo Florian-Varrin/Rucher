@@ -141,6 +141,8 @@ import {
   SPEC_KIND,
   missingIndexLaunch,
   resumeAll,
+  exitFolders,
+  WORKSPACE_PROVIDER,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -3087,11 +3089,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       machine,
       rucher: options.rucher ?? [process.execPath, process.argv[1]!],
       heavy: (session) => heavyList(store!.forSession(session)),
+      code: async ({ session, agent }, command, folder, signal) => {
+        const folders = agent === undefined ? undefined : exitFolders(command, folder);
+        if (!folders) return undefined;
+        const found = store!.forSession(session).agents.byId(agent!);
+        return found && WORKSPACE_PROVIDER.codeOf(found, folders, env, signal);
+      },
       journal: {
-        ask: ({ session, agent = null }, command, points) => {
+        ask: ({ session, agent = null }, command, points, folder) => {
           const name = agent === null ? null : agentName(agent);
-          return loadJournal.askCommand({ session, agent, agentName: name, command, points });
+          return loadJournal.askCommand({
+            session,
+            agent,
+            agentName: name,
+            command,
+            points,
+            folder,
+          });
         },
+        code: (id, code) => loadJournal.setCommandCode(id, code),
         start: (id) => loadJournal.startCommand(id),
         end: (id, end) => loadJournal.endCommand(id, end),
         open: () => loadJournal.openCommands().map(({ id }) => id),

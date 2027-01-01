@@ -43,7 +43,7 @@ export {
 } from './apply-engine.ts';
 export { applyChoices, offeredChoices } from './apply-choices.ts';
 export { atWork, serverMove } from './apply-tries.ts';
-export { REVIEW_TARGETS } from './domains.ts';
+export { REVIEW_TARGETS, WORKSPACE_PROVIDER } from './domains.ts';
 export type { PreparedTarget } from './review-target.ts';
 export { applyLine, applyRefusedText, blockedCauses, blockedText } from '@rucher/render';
 export {
@@ -501,6 +501,7 @@ export {
   shellCommands,
   shellWrites,
   withoutRun,
+  exitFolders,
 } from './shell.ts';
 export * from './heavy.ts';
 export * from './command-channel.ts';

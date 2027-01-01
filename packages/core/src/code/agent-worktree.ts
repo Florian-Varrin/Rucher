@@ -14,7 +14,7 @@ import type { Carnet } from '../carnet.ts';
 import type { Aim, WorkspaceProvider } from '../workspace-provider.ts';
 import { ApplyRefusal } from '../apply-provider.ts';
 import { outsideCopy, refuseOutsideCopy } from '../data-home.ts';
-import { integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
+import { Git, integratedCommit, SNAPSHOT_EMAIL } from './apply-git.ts';
 import { resolveFor } from './deliver.ts';
 import {
   destinationFolder,
@@ -165,6 +165,38 @@ export function worktreeUnchanged(agent: Agent): boolean {
     return git(agent.isolatedSpace, ['rev-list', '--count', `${base}..HEAD`]).trim() === '0';
   } catch {
     return false;
+  }
+}
+
+// A folder of another repo, or an ignored one, holds code its tree leaves out.
+async function partOf(worktree: Git, folder: string): Promise<boolean> {
+  const root = realPath(worktree.path);
+  const path = realPath(folder);
+  if (path === root) return true;
+  if (!strictlyInside(path, root)) return false;
+  // 1 says it is not ignored.
+  const { status } = await worktree.run(['check-ignore', '-q', path], { accept: [1] });
+  return status === 1;
+}
+
+async function worktreeCode(
+  agent: Agent,
+  folders: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    for (const { path } of spacesOf(agent)) {
+      const worktree = new Git(path, env, signal);
+      const parts = await Promise.all(folders.map((folder) => partOf(worktree, folder)));
+      if (!parts.every(Boolean)) continue;
+      const tree = await worktree.text(['rev-parse', `${await worktree.snapshot()}^{tree}`]);
+      // A nested repo stands in the tree by its commit alone, whatever its files are.
+      const listed = await worktree.run(['ls-tree', '-r', '-z', '--format=%(objectmode)', tree]);
+      return listed.stdout.toString('utf8').split('\0').includes('160000') ? undefined : tree;
+    }
+  } catch {
+    return undefined;
   }
 }
 
@@ -417,6 +449,7 @@ export const WORKTREE_PROVIDER: WorkspaceProvider = {
     sameReason(one, other, sessionLabel(carnet.sessions.require(session))),
   unapplied: unappliedWork,
   release: releaseAgentWorktree,
+  codeOf: worktreeCode,
   unpublishable: (agent) => !!agent.isolatedSpace && holdsSnapshot(agent.isolatedSpace),
   atBase: worktreeAtBase,
   unchanged: worktreeUnchanged,

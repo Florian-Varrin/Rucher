@@ -59,9 +59,13 @@ class Request {
   private request: CommandRequest;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(directory: string, command: string, note: string | undefined, beatMs: number) {
+  constructor(
+    directory: string,
+    asked: Pick<CommandRequest, 'command' | 'folder' | 'note'>,
+    beatMs: number,
+  ) {
     this.folders = channelFolders(directory);
-    this.request = { state: 'asking', command, beat: 0, ...(note ? { note } : {}) };
+    this.request = { state: 'asking', beat: 0, ...asked };
     this.write();
     this.timer = setInterval(() => this.write(), beatMs);
     this.timer.unref();
@@ -192,7 +196,8 @@ export async function run(args: readonly string[], io: Io, times: RunTimes = {})
     if (!nested && (noted ? found : true)) {
       if (open) {
         const command = found?.command ?? rest.slice(1).map(quoted).join(' ');
-        request = new Request(directory, command, found?.note, beatMs);
+        const asked = { command, folder: io.cwd, ...(found ? { note: found.note } : {}) };
+        request = new Request(directory, asked, beatMs);
         const admission = await admitted(request, say, () => stopped !== undefined, {
           pollMs,
           answerMs,

@@ -75,6 +75,7 @@ import {
   endLoadWait,
   type HeavyCommandEnd,
   type HeavyCommandInput,
+  listCommandsOnCode,
   listHeavyCommands,
   listLoadWaits,
   heatedTotal,
@@ -89,6 +90,7 @@ import {
   openLoadWaits,
   type PointsChangeInput,
   purgeLoadJournal,
+  setHeavyCommandCode,
   startHeavyCommand,
   startLoadWait,
   listRoomEntries,
@@ -884,7 +886,10 @@ export class Carnet {
     startCommand: (id: number) => this.write(() => startHeavyCommand(this.ctx, id)),
     endCommand: (id: number, end: HeavyCommandEnd) =>
       this.write(() => endHeavyCommand(this.ctx, id, end)),
+    setCommandCode: (id: number, code: string) =>
+      this.write(() => setHeavyCommandCode(this.ctx, id, code)),
     commands: (period?: LoadPeriod) => listHeavyCommands(this.ctx, period),
+    commandsOnCode: (code: string) => listCommandsOnCode(this.ctx, code),
     openCommands: () => openHeavyCommands(this.ctx),
     addSpareWaits: (waits: readonly SpareWaitInput[]) =>
       this.write(() => addSpareWaits(this.ctx, waits)),

@@ -52,6 +52,10 @@ interface Output {
   unread: number;
   // Every word, quotes removed.
   texts: string[];
+  // Its return code may not be that of all it runs.
+  masked: boolean;
+  // All that runs, shells included.
+  ran: Pick<ShellCommand, 'words' | 'cwd'>[];
 }
 
 // What a command is inside of.
@@ -86,6 +90,17 @@ const XARGS_VALUES = new Set(['-I', '-L', '-n', '-P', '-d', '-E', '-s', '-a']);
 const TIMEOUT_VALUES = new Set(['-k', '--kill-after', '-s', '--signal']);
 const NICE_VALUES = new Set(['-n', '--adjustment']);
 const STDBUF_VALUES = new Set(['-i', '-o', '-e', '--input', '--output', '--error']);
+const MASKING_SEPARATORS = new Set([';', '|', '||', '&']);
+// Negations, branches and what runs apart from the line.
+const MASKING_WORDS = new Set(['!', '{', 'if', 'while', 'until', 'case', 'for', 'coproc', 'trap']);
+// They may hide a failure, or end before what they run.
+const MASKING_PROGRAMS = new Set(['fish', 'csh', 'tcsh', 'su', 'script']);
+const COMMAND_FLAG = /^(-[A-Za-z]*c[A-Za-z]*|--command(=.*)?)$/;
+// The value of one of these is where a program works, or what it works on.
+const FOLDER_OPTION =
+  /^(?:--(?:dir|prefix|cwd|directory|chdir|manifest-path)(?:=(.*))?|-[A-Za-z]*?C=?(.*))$/;
+// sudo options that change the folder, or let the command outlive it.
+const SUDO_ELSEWHERE = /^(-[A-Za-z]*[DRib]|--(chdir|chroot|login|background))/;
 const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 const GIT_VALUES = new Set([
   '-C',
@@ -145,6 +160,7 @@ class Reader {
     };
     const endCommand = (separator: string | null) => {
       endWord();
+      if (separator !== null && MASKING_SEPARATORS.has(separator)) this.out.masked = true;
       const piped = previous === '|' || separator === '|';
       this.command(words, state, piped);
       words = [];
@@ -152,6 +168,7 @@ class Reader {
       previous = separator;
     };
     const nested = (until: ')' | '`') => {
+      this.out.masked = true;
       this.walk(copy(state), until);
       dynamic = true;
       started = true;
@@ -220,7 +237,11 @@ class Reader {
       } else if (c === '$' && next === "'") {
         this.pos += 2;
         while (this.pos < this.src.length && this.src[this.pos] !== "'") {
-          if (this.src[this.pos] === '\\') this.pos++;
+          if (this.src[this.pos] === '\\') {
+            // Escapes are not decoded.
+            this.out.masked = true;
+            this.pos++;
+          }
           text += this.src[this.pos] ?? '';
           this.pos++;
         }
@@ -257,6 +278,7 @@ class Reader {
         this.pos++;
         this.walk(copy(state), ')');
       } else if ((c === '<' || c === '>') && next === '(') {
+        this.out.masked = true;
         endWord();
         this.pos += 2;
         this.walk(copy(state), ')');
@@ -283,6 +305,8 @@ class Reader {
 
   // The target word that follows, if any; a heredoc's delimiter is read here.
   private redirect(): 'read' | 'write' | false {
+    // A shell would read its script there.
+    if (this.src.startsWith('<<', this.pos)) this.out.masked = true;
     if (this.src.startsWith('<<<', this.pos)) {
       this.pos += 3;
       return 'read';
@@ -331,6 +355,7 @@ class Reader {
   private command(all: Word[], state: State, piped: boolean, within = this.within): void {
     let words = all;
     this.out.texts.push(...all.map((word) => word.text));
+    if (MASKING_WORDS.has(words[0]?.text ?? '')) this.out.masked = true;
     while (words[0] && KEYWORDS.has(words[0].text)) words = words.slice(1);
     const env = new Map(state.env);
     const assigned = new Map<string, string | undefined>();
@@ -361,6 +386,12 @@ class Reader {
     for (const [name, value] of assigned) env.set(name, value);
     const name = words[0]?.text ?? '';
     const args = words.slice(1);
+    if (MASKING_WORDS.has(name) || MASKING_PROGRAMS.has(basename(name))) this.out.masked = true;
+    // Only one plain `-c` script is read for sure.
+    if (SHELLS.has(basename(name)) && args.some((word) => COMMAND_FLAG.test(word.text))) {
+      const plain = args.length === 2 && ['-c', '-lc'].includes(args[0]!.text) && !args[1]!.dynamic;
+      if (this.depth > 0 || !plain) this.out.masked = true;
+    }
 
     // Run by a program, they change nothing for what follows.
     if (!unwrapped.byProgram && (name === 'cd' || name === 'pushd' || name === 'popd')) {
@@ -372,6 +403,7 @@ class Reader {
       if (!piped) for (const [key, value] of assigned) state.env.set(key, value);
       return;
     }
+    this.out.ran.push({ words, cwd: state.cwd });
     if (this.depth < MAX_DEPTH && SHELLS.has(basename(name))) {
       const flag = args.findIndex((word) => /^-[a-z]*c[a-z]*$/.test(word.text));
       const script = flag === -1 ? undefined : args[flag + 1];
@@ -381,6 +413,11 @@ class Reader {
     if (this.depth < MAX_DEPTH && name === 'eval') {
       this.nested(args.map((word) => word.text).join(' '), { cwd: state.cwd, env }, inner);
       return;
+    }
+    // Too deep to be read.
+    if (name === 'eval') this.out.masked = true;
+    if (basename(name) === 'find' && args.some((word) => FIND_EXEC.has(word.text))) {
+      this.out.masked = true;
     }
     if (basename(name) === 'find') this.found(args, { cwd: state.cwd, env }, inner);
     if (basename(name) === 'tee') {
@@ -438,16 +475,24 @@ class Reader {
       } else if (name === 'env') {
         while (words[i] && (words[i]?.text.startsWith('-') || words[i]?.text.includes('='))) {
           const word = words[i] as Word;
+          // Others may run it elsewhere, or split a string into a command.
+          if (word.text.startsWith('-') && !['-i', '-u'].includes(word.text)) {
+            this.out.masked = true;
+          }
           if (word.text.includes('=') && !word.text.startsWith('-')) assign(word);
           i += word.text === '-u' || word.text === '-C' ? 2 : 1;
         }
       } else if (PLAIN_WRAPPERS.has(name)) {
         while (words[i]?.text.startsWith('-')) i++;
       } else if (name === 'sudo') {
-        while (words[i]?.text.startsWith('-')) i += SUDO_VALUES.has(words[i]?.text ?? '') ? 2 : 1;
+        while (words[i]?.text.startsWith('-')) {
+          if (SUDO_ELSEWHERE.test(words[i]!.text)) this.out.masked = true;
+          i += SUDO_VALUES.has(words[i]?.text ?? '') ? 2 : 1;
+        }
       } else if (name === 'xargs') {
         while (words[i]?.text.startsWith('-')) i += XARGS_VALUES.has(words[i]?.text ?? '') ? 2 : 1;
       } else if (name === 'setsid') {
+        this.out.masked = true;
         while (words[i]?.text.startsWith('-')) i++;
       } else if (name === 'nice' || name === 'stdbuf' || name === 'timeout') {
         const values =
@@ -491,7 +536,15 @@ const isRun = (words: readonly Word[], at: number) =>
 const runsIn = (words: readonly Word[]) => words.filter((_, at) => isRun(words, at)).length;
 
 function read(command: string, cwd: string | undefined, depth: number): Output {
-  const out: Output = { commands: [], writes: [], wrappers: [], unread: 0, texts: [] };
+  const out: Output = {
+    commands: [],
+    writes: [],
+    wrappers: [],
+    unread: 0,
+    texts: [],
+    masked: false,
+    ran: [],
+  };
   new Reader(command, depth, out).walk({ cwd, env: new Map() }, null);
   return out;
 }
@@ -506,6 +559,39 @@ export function shellWrites(command: string, cwd: string | undefined): ShellWrit
 
 export function shellCommands(command: string, cwd: string | undefined): ShellCommand[] {
   return commandsOf(command, cwd, 0);
+}
+
+// The folders named by the options of one command; undefined when one cannot be known.
+function optionFolders(words: readonly Word[], cwd: string): string[] | undefined {
+  const folders: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    const found = FOLDER_OPTION.exec(words[i]!.text);
+    if (!found) continue;
+    const attached = found[1] ?? found[2];
+    const word = attached ? words[i]! : words[i + 1];
+    if (!word) continue;
+    if (word.dynamic) return undefined;
+    folders.push(absolute(attached || word.text, cwd));
+  }
+  return folders;
+}
+
+/**
+ * The folders what this line runs is in, when its return code is that of all of it: undefined with
+ * a pipe, `;`, `||`, `&`, several lines, or a folder that cannot be known.
+ */
+export function exitFolders(command: string, cwd: string): string[] | undefined {
+  if (command.trim().includes('\n')) return undefined;
+  const { ran, masked } = read(command, cwd, 0);
+  if (masked) return undefined;
+  const folders = new Set([cwd]);
+  for (const one of ran) {
+    if (one.cwd === undefined) return undefined;
+    const named = optionFolders(one.words, one.cwd);
+    if (!named) return undefined;
+    for (const folder of [one.cwd, ...named]) folders.add(folder);
+  }
+  return [...folders];
 }
 
 export const RUN_UNREAD =

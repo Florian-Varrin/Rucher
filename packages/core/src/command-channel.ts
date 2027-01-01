@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { CommandChannel } from '@rucher/protocol';
 import { readUntrusted } from '@rucher/system';
 import { quotedTexts } from './shell.ts';
@@ -15,12 +15,15 @@ export const COMMAND_CHANNEL = 'RUCHER_COMMAND_CHANNEL';
 export const COMMAND_BEAT_MS = 2000;
 
 const FILE_BYTES = 256 * 1024;
+const PATH_CHARACTERS = 4096;
 const ID = /^[0-9a-f-]{36}$/;
 
 /** What a command says of itself. */
 export interface CommandRequest {
   state: 'asking' | 'running' | 'ended';
   command: string;
+  // Where it runs.
+  folder?: string;
   // The note it answers, when an adapter left one.
   note?: string;
   beat: number;
@@ -74,14 +77,21 @@ function parsed(path: string): Record<string, unknown> | undefined {
 
 const whole = (value: unknown): value is number => Number.isSafeInteger(value);
 
+const isFolder = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= PATH_CHARACTERS &&
+  isAbsolute(value) &&
+  !value.includes('\0');
+
 export function readRequest(path: string): CommandRequest | undefined {
-  const { state, command, note, beat, pid, exitCode } = parsed(path) ?? {};
+  const { state, command, folder, note, beat, pid, exitCode } = parsed(path) ?? {};
   if (state !== 'asking' && state !== 'running' && state !== 'ended') return undefined;
   if (typeof command !== 'string' || !whole(beat)) return undefined;
   return {
     state,
     command,
     beat,
+    ...(isFolder(folder) ? { folder } : {}),
     ...(typeof note === 'string' ? { note } : {}),
     ...(whole(pid) && pid > 0 ? { pid } : {}),
     exitCode: whole(exitCode) ? exitCode : null,

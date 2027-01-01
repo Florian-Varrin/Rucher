@@ -78,6 +78,14 @@ export interface WorkspaceProvider {
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
   // Whether the agent's space already holds the commit it starts from.
   atBase(agent: Agent): boolean;
+  // A name for everything the agent's space holds now, the same for the same files; undefined when
+  // it has none, when one of the folders is not part of it, or when that cannot be told.
+  codeOf(
+    agent: Agent,
+    folders: readonly string[],
+    env: NodeJS.ProcessEnv,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
   // Whether two refusals to provide one say the same thing.
   sameRefusal(carnet: Carnet, session: string, one: string, other: string): boolean;
   // Whether the agent leaves its isolated space as it found it; false when that cannot be told.

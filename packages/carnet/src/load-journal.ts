@@ -108,6 +108,8 @@ export interface PointsChange extends PointsChangeInput {
 export interface HeavyCommandInput extends LoadOwner {
   command: string;
   points: number;
+  // Where it was asked from; absent when not said.
+  folder?: string | null | undefined;
 }
 
 export interface HeavyCommandEnd {
@@ -127,6 +129,9 @@ export interface HeavyCommandUsage {
 
 export interface HeavyCommand extends HeavyCommandInput, HeavyCommandEnd {
   id: number;
+  folder: string | null;
+  // What it ran on; null when that is not certain.
+  code: string | null;
   askedAt: string;
   // Null while it waits, or when it ended without running.
   startedAt: string | null;
@@ -208,6 +213,8 @@ interface CommandRow {
   average_cpu: number | null;
   peak_cpu: number | null;
   peak_memory: number | null;
+  folder: string | null;
+  code: string | null;
 }
 
 const parsed = <T>(value: string | null): T | null =>
@@ -311,6 +318,8 @@ function commandOf(row: CommandRow): HeavyCommand {
     agentName: row.agent_name,
     command: row.command,
     points: row.points,
+    folder: row.folder,
+    code: row.code,
     askedAt: row.asked_at,
     startedAt: row.started_at,
     endedAt: row.ended_at,
@@ -591,11 +600,18 @@ export function askHeavyCommand(ctx: Ctx, input: HeavyCommandInput): number {
   return Number(
     ctx.db
       .prepare(
-        `INSERT INTO load_commands (session, agent, agent_name, command, points, asked_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO load_commands (session, agent, agent_name, command, points, folder, asked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.session, input.agent, input.agentName, input.command, input.points, nowIso(ctx))
-      .lastInsertRowid,
+      .run(
+        input.session,
+        input.agent,
+        input.agentName,
+        input.command,
+        input.points,
+        input.folder ?? null,
+        nowIso(ctx),
+      ).lastInsertRowid,
   );
 }
 
@@ -623,6 +639,20 @@ export function endHeavyCommand(ctx: Ctx, id: number, { exitCode, usage }: Heavy
       usage?.peakMemory ?? null,
       id,
     );
+}
+
+export function setHeavyCommandCode(ctx: Ctx, id: number, code: string): void {
+  ctx.db
+    .prepare('UPDATE load_commands SET code = ? WHERE id = ? AND ended_at IS NOT NULL')
+    .run(code, id);
+}
+
+/** The commands that ended on this code, the oldest end first. */
+export function listCommandsOnCode(ctx: Ctx, code: string): HeavyCommand[] {
+  const rows = ctx.db
+    .prepare('SELECT * FROM load_commands WHERE code = ? ORDER BY ended_at, id')
+    .all(code) as unknown as CommandRow[];
+  return rows.map(commandOf);
 }
 
 /** The commands asked for or running at some time of the period, the oldest first. */

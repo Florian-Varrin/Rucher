@@ -34,6 +34,8 @@ const SILENT_MS = COMMAND_BEAT_MS * 10;
 const MOST_REQUESTS = 32;
 // A noted command whose call was refused never starts.
 const NOTE_KEEP_MS = 10 * 60_000;
+// Well under what a command waits for an answer before it starts on its own.
+const START_CODE_MS = 2000;
 
 /** A heavy command, for whoever shares out the points. */
 export interface HeavyTicket {
@@ -64,10 +66,12 @@ export interface CommandRoom {
 
 /** Where the heavy commands are kept for later. */
 export interface CommandJournal {
-  ask(owner: ProcessOwner, command: string, points: number): number;
+  ask(owner: ProcessOwner, command: string, points: number, folder: string | undefined): number;
   start(id: number): void;
   end(id: number, end: { exitCode: number | null; usage: HeavyCommandUsage | null }): void;
   open(): number[];
+  // Said after its end.
+  code(id: number, code: string): void;
 }
 
 export interface EndedCommand {
@@ -85,6 +89,13 @@ export interface HeavyCommandsOptions {
   machine: MachineMonitor;
   journal: CommandJournal;
   heavy: (session: string) => readonly HeavyEntry[];
+  // The code a command run from this folder would test; undefined when that is not certain.
+  code: (
+    owner: ProcessOwner,
+    command: string,
+    folder: string,
+    signal?: AbortSignal,
+  ) => Promise<string | undefined>;
   // How this machine runs `rucher`.
   rucher: readonly string[];
   ended: (command: EndedCommand) => void;
@@ -113,6 +124,10 @@ interface Running {
   beat: number;
   silent: number;
   use: { samples: number; cpu: number; peakCpu: number; peakMemory: number };
+  folder?: string | undefined;
+  startCode?: string | undefined;
+  // Granted, but not told yet: it has not started.
+  reading?: boolean;
 }
 
 interface Channel {
@@ -212,7 +227,7 @@ export class HeavyCommands {
   dropWaiting(owner: ProcessOwner): void {
     const channel = this.channels.get(ownerName(owner));
     for (const [id, one] of channel?.commands ?? []) {
-      if (one.granted) continue;
+      if (one.granted && !one.reading) continue;
       channel!.commands.delete(id);
       this.leave(one, null);
       this.drop(channel!, id);
@@ -352,7 +367,7 @@ export class HeavyCommands {
     const { room, journal, heavy } = this.options;
     if (request.note !== undefined) this.unnote(channel, request.note);
     const points = commandPoints(request.command, heavy(owner.session));
-    const row = journal.ask(owner, request.command, points);
+    const row = journal.ask(owner, request.command, points, request.folder);
     const ticket = {
       key: ticketKey(owner, id),
       owner,
@@ -362,14 +377,27 @@ export class HeavyCommands {
       row,
     };
     const one = this.running(ticket, request.beat);
+    one.folder = request.folder;
     channel.commands.set(id, one);
     const kept = { points, since: ticket.since, row };
     room.ask(ticket, {
       start: () => {
         if (channel.commands.get(id) !== one || one.granted) return;
         one.granted = true;
-        journal.start(row);
-        this.answer(channel, id, { state: 'granted', ...kept, startedAt: Date.now() });
+        const answer = () => {
+          one.reading = false;
+          journal.start(row);
+          this.answer(channel, id, { state: 'granted', ...kept, startedAt: Date.now() });
+        };
+        if (one.folder === undefined) return answer();
+        one.reading = true;
+        // Read before the command may start, else what changes early would pass for its own.
+        void this.startCode(owner, request.command, one.folder).then((code) => {
+          const name = ownerName(owner);
+          if (this.channels.get(name) !== channel || channel.commands.get(id) !== one) return;
+          one.startCode = code;
+          answer();
+        });
       },
       held: (reason, sentence) => {
         if (channel.commands.get(id) !== one || one.granted) return;
@@ -422,8 +450,53 @@ export class HeavyCommands {
     channel.commands.delete(id);
     this.leave(one, exitCode);
     if (!one.granted) return;
+    if (exitCode !== null) this.keepCode(channel.owner, one);
     const { command } = one.ticket;
     this.options.ended({ owner: channel.owner, command, exitCode, recovered: one.recovered });
+  }
+
+  private async code(
+    owner: ProcessOwner,
+    command: string,
+    folder: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    try {
+      return await this.options.code(owner, command, folder, signal);
+    } catch (error) {
+      this.options.log(`code of a command not read: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  private async startCode(
+    owner: ProcessOwner,
+    command: string,
+    folder: string,
+  ): Promise<string | undefined> {
+    const limit = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        limit.abort();
+        resolve(undefined);
+      }, START_CODE_MS);
+    });
+    try {
+      return await Promise.race([this.code(owner, command, folder, limit.signal), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Kept only when it is the same at its end as at its start.
+  private keepCode(owner: ProcessOwner, { ticket, folder, startCode }: Running): void {
+    if (folder === undefined || startCode === undefined) return;
+    void this.code(owner, ticket.command, folder)
+      .then((code) => {
+        if (code === startCode && !this.stopped) this.options.journal.code(ticket.row, code);
+      })
+      .catch((error: Error) => this.options.log(`code of a command not kept: ${error.message}`));
   }
 
   private forget(channel: Channel, id: string): void {

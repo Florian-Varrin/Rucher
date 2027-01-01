@@ -4,7 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import { owner, setup, start, until } from './run-helpers.ts';
 
 test('the command waits for its points, then runs as if alone: input, outputs, folder, code', async () => {
-  const { env, room, server, journal, ended, tracked, home } = setup({ free: false });
+  const { env, room, server, journal, ended, tracked, home, tested } = setup({ free: false });
   const started = { ...env, ...server.open(owner).env };
   const script =
     'cat; pwd; echo problem >&2; echo "$RUCHER_COMMAND_MARK"; until [ -e "$1" ]; do sleep 0.02; done; exit 7';
@@ -31,6 +31,8 @@ test('the command waits for its points, then runs as if alone: input, outputs, f
     'end 1 7',
   ]);
   expect(ended).toMatchObject([{ owner, exitCode: 7 }]);
+  // At its start and at its end, from where it runs.
+  expect(tested).toEqual([home, home]);
   expect(server.busy(owner)).toBe(false);
 });
 
